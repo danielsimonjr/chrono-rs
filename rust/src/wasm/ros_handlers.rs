@@ -502,6 +502,122 @@ pub extern "C" fn ros_manager_initialized(id: u32) -> u32 {
     with_manager(id, |m| Some(u32::from(m.manager.is_initialized()))).unwrap_or(0)
 }
 
+/// ChROSManager::SetChannelCapacity in bytes, each at most
+/// `WASM_CAPACITY` of wasm/net.rs. Returns 1, or 0 with nothing changed
+/// after initialize or for a limit that the node refuses.
+#[no_mangle]
+pub extern "C" fn ros_manager_capacity(id: u32, sim_to_node: f64, node_to_sim: f64) -> u32 {
+    let most = super::net::WASM_CAPACITY as f64;
+    let limit = |v: f64| (v >= 0. && v <= most).then_some(v as usize);
+    let (Some(out), Some(inbound)) = (limit(sim_to_node), limit(node_to_sim)) else {
+        return 0;
+    };
+    with_manager(id, |m| {
+        let manager = &m.manager;
+        super::net::with(m.node, |n| {
+            manager.set_channel_capacity(n, out, inbound).ok()
+        })?
+    })
+    .map_or(0, |()| 1)
+}
+
+/// A ChROSSubscription on a node of wasm/net.rs.
+struct Subscription {
+    node: u32,
+    subscription: RosSubscription,
+}
+
+const MAX_SUBSCRIPTIONS: usize = 256;
+
+thread_local! {
+    static SUBSCRIPTIONS: RefCell<Vec<Option<Subscription>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// ChROSBridge::CreateSubscription on the node NODE with a queue depth.
+/// INPUT holds `[topic length u16][topic][type name]` in UTF-8. Returns the
+/// subscription id, or 0 with the node unchanged.
+#[no_mangle]
+pub extern "C" fn ros_subscription_open(node: u32, depth: u32) -> u32 {
+    let names = INPUT.with_borrow(|b| {
+        let n = usize::from(u16::from_le_bytes(b.get(..2)?.try_into().ok()?));
+        let topic = std::str::from_utf8(b.get(2..2 + n)?).ok()?.to_owned();
+        let type_name = std::str::from_utf8(b.get(2 + n..)?).ok()?.to_owned();
+        Some((topic, type_name))
+    });
+    let Some((topic, type_name)) = names else {
+        return 0;
+    };
+    let depth = depth.min(u32::from(u16::MAX)) as u16;
+    SUBSCRIPTIONS.with_borrow_mut(|subs| {
+        let slot = match subs.iter().position(Option::is_none) {
+            Some(i) => i,
+            None if subs.len() < MAX_SUBSCRIPTIONS => {
+                subs.push(None);
+                subs.len() - 1
+            }
+            None => return 0,
+        };
+        let qos = Qos::new(true, false, depth);
+        let Some(Ok(subscription)) =
+            super::net::with(node, |n| RosSubscription::new(n, &topic, &type_name, qos))
+        else {
+            return 0;
+        };
+        subs[slot] = Some(Subscription { node, subscription });
+        slot as u32 + 1
+    })
+}
+
+fn with_subscription<T>(id: u32, f: impl FnOnce(&mut Subscription) -> Option<T>) -> Option<T> {
+    SUBSCRIPTIONS.with_borrow_mut(|s| f(s.get_mut(id.checked_sub(1)? as usize)?.as_mut()?))
+}
+
+/// The ProcessIncoming of one subscription: the received samples of its
+/// topic go to INPUT as `[count u32]` then `[from u32][length u32][bytes]`
+/// each. Returns the length of INPUT, or 0 for an unknown subscription or
+/// node.
+#[no_mangle]
+pub extern "C" fn ros_subscription_poll(id: u32) -> usize {
+    let out = with_subscription(id, |s| {
+        let sub = &mut s.subscription;
+        super::net::with(s.node, |n| {
+            let mut out = vec![0; 4];
+            let count = sub.process_incoming(n, |sample| {
+                out.extend(sample.from.to_le_bytes());
+                out.extend((sample.bytes.len() as u32).to_le_bytes());
+                out.extend(&sample.bytes);
+            });
+            out[..4].copy_from_slice(&(count as u32).to_le_bytes());
+            out
+        })
+    });
+    let Some(out) = out else {
+        return 0;
+    };
+    let len = out.len();
+    INPUT.with(|slot| slot.replace(out));
+    len
+}
+
+/// ChROSSubscription::GetReceivedCount, or -1.
+#[no_mangle]
+pub extern "C" fn ros_subscription_received(id: u32) -> f64 {
+    with_subscription(id, |s| Some(s.subscription.received_count() as f64)).unwrap_or(-1.)
+}
+
+/// Close the subscription and withdraw its topic from the node.
+#[no_mangle]
+pub extern "C" fn ros_subscription_close(id: u32) {
+    let taken = SUBSCRIPTIONS.with_borrow_mut(|subs| {
+        id.checked_sub(1)
+            .and_then(|i| subs.get_mut(i as usize))
+            .and_then(Option::take)
+    });
+    if let Some(s) = taken {
+        super::net::with(s.node, |n| s.subscription.unsubscribe(n));
+    }
+}
+
 /// ChROSManager::Update with INPUT `[json length][json][payloads]`; the JSON
 /// is `{time, dt, inputs}` with one advance input of createRosHandler for
 /// each handler (an omitted tail is `{}`), and `payload` the byte length of

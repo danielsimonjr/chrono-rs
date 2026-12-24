@@ -17,6 +17,7 @@ mod manager;
 mod message;
 mod reader;
 mod schema;
+mod subscription;
 mod vehicle;
 pub use cdr::{CdrError, CdrReader, CdrWriter};
 pub use handlers::{
@@ -29,6 +30,7 @@ pub use manager::{ManagerError, RosHandler, RosManager};
 pub use message::{Decoded, Field, FieldError, Kind, MessageBuilder, Schema, Shape, TypeDef, Val};
 pub use reader::{BlobView, MessageReader};
 pub use schema::{FieldRecord, SchemaBuilder, BLOB_VERSION};
+pub use subscription::RosSubscription;
 pub use vehicle::{BridgeError, BridgeUpdate, ScanConfig, VehicleBridge};
 
 fn valid_frame(frame: &str) -> bool {

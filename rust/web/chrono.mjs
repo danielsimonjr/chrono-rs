@@ -20840,6 +20840,8 @@ export async function createRosManager(source, { nodeName = "", ...config } = {}
             check(index >= 0);
             return index;
         },
+        /** ChROSManager::SetChannelCapacity in bytes; throws after initialize or for a limit that the node refuses. */
+        setChannelCapacity: (simToNode, nodeToSim) => check(wasm.ros_manager_capacity(id, simToNode, nodeToSim) === 1),
         initialize: () => check(wasm.ros_manager_initialize(id) === 1),
         get initialized() {
             return wasm.ros_manager_initialized(id) === 1;
@@ -20923,7 +20925,7 @@ function netNode(wasm, config) {
         tick: now => wasm.net_tick(id, now),
         join: () => wasm.net_join(id),
         get admitted() {
-            return wasm.net_admitted(id);
+            return wasm.net_admitted(id) === 1;
         },
         transmit() {
             const length = wasm.net_transmit(id);
@@ -20991,6 +20993,67 @@ function netNode(wasm, config) {
         members: () => Array.from(new Uint32Array(take(wasm.net_list(id, 0)).buffer)),
         peers: () => Array.from(new Uint32Array(take(wasm.net_list(id, 1)).buffer)),
         dropped: () => wasm.net_dropped(id),
+        /**
+         * ChROSBridge::SetChannelCapacity: bytes of frames that may wait to be
+         * sent and of topic samples that may wait to be taken, each at most
+         * 24 MiB (the default) in Wasm. Throws a RangeError (code 2) with the
+         * limits unchanged above that, below one frame or below the bytes
+         * that wait now.
+         */
+        setChannelCapacity(simToNode, nodeToSim) {
+            status(wasm.net_set_capacity(id, simToNode, nodeToSim));
+        },
+        channelCapacity: () => [wasm.net_capacity(id, 0), wasm.net_capacity(id, 1)],
+        /**
+         * ChROSBridge::CreateSubscription: a ChROSSubscription of `topic` with
+         * { topic, typeName, receivedCount, processIncoming(callback), waitForMessage(pump, callback), close() }.
+         * processIncoming gives each received sample { from, bytes } of the
+         * topic to the callback and returns their number. waitForMessage
+         * polls, then calls pump() (drive the links) until a sample arrived
+         * (true) or pump returns false (false); a pump that returns false at
+         * once polls once, as a timeout of zero.
+         */
+        subscription(topic, typeName, depth = 10) {
+            check(typeof topic === "string" && typeof typeName === "string" && Number.isInteger(depth) && depth >= 0);
+            const t = text.encode(topic), y = text.encode(typeName);
+            check(t.length <= 1024 && y.length <= 1024);
+            const all = new Uint8Array(2 + t.length + y.length);
+            new DataView(all.buffer).setUint16(0, t.length, true);
+            all.set(t, 2);
+            all.set(y, 2 + t.length);
+            put(all);
+            const sub = wasm.ros_subscription_open(id, depth);
+            check(sub !== 0);
+            function processIncoming(callback = () => {}) {
+                const length = wasm.ros_subscription_poll(sub);
+                check(length >= 4);
+                const bytes = take(length);
+                const view = new DataView(bytes.buffer);
+                let at = 4;
+                for (let i = 0; i < word(view, 0); i++) {
+                    const size = word(view, at + 4);
+                    callback({ from: word(view, at), bytes: bytes.slice(at + 8, at + 8 + size) });
+                    at += 8 + size;
+                }
+                return word(view, 0);
+            }
+            return {
+                topic,
+                typeName,
+                get receivedCount() {
+                    return wasm.ros_subscription_received(sub);
+                },
+                processIncoming,
+                waitForMessage(pump, callback) {
+                    check(typeof pump === "function");
+                    for (;;) {
+                        if (processIncoming(callback) > 0) return true;
+                        if (!pump()) return false;
+                    }
+                },
+                close: () => wasm.ros_subscription_close(sub),
+            };
+        },
         close: () => wasm.net_close(id),
     };
 }

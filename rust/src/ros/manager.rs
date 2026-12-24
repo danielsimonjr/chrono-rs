@@ -57,6 +57,8 @@ pub enum ManagerError {
     Publish(usize, NetError),
     /// The node refused the subscription of the handler with this index.
     Subscribe(usize, NetError),
+    /// The node refused a channel capacity.
+    Capacity(NetError),
 }
 
 /// Depth of the subscriptions, the default QoS of ChROSBridge::CreateSubscription.
@@ -134,6 +136,23 @@ impl<H: RosHandler> RosManager<H> {
         }
         self.handlers.push(handler);
         Ok(index)
+    }
+
+    /// ChROSManager::SetChannelCapacity: the outbound and inbound byte
+    /// limits of the node ([Node::set_channel_capacity]). As in C++ only
+    /// before [Self::initialize]: `Err(ManagerError::Config)` then, and no
+    /// change; a limit that the node refuses is `ManagerError::Capacity`.
+    pub fn set_channel_capacity(
+        &self,
+        node: &mut Node,
+        sim_to_node: usize,
+        node_to_sim: usize,
+    ) -> Result<(), ManagerError> {
+        if self.initialized {
+            return Err(ManagerError::Config);
+        }
+        node.set_channel_capacity(sim_to_node, node_to_sim)
+            .map_err(ManagerError::Capacity)
     }
 
     /// ChROSManager::Initialize: subscribe the topics of the subscribing

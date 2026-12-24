@@ -121,7 +121,7 @@ item or a test that never names the item.
 | src/chrono_peridynamics | 9 | 248 | 139 | 0 | 109 | 44.0% |
 | src/chrono_postprocess | 5 | 148 | 32 | 0 | 116 | 78.4% |
 | src/chrono_precice | 5 | 288 | 185 | 0 | 103 | 35.8% |
-| src/chrono_ros | 9 | 101 | 20 | 13 | 68 | 77.3% |
+| src/chrono_ros | 9 | 101 | 0 | 13 | 88 | 100.0% |
 | src/chrono_ros/core | 6 | 162 | 0 | 17 | 145 | 100.0% |
 | src/chrono_ros/core/transport | 3 | 3 | 0 | 3 | 0 | — |
 | src/chrono_ros/handlers | 3 | 22 | 9 | 0 | 13 | 59.1% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13424 | 2010 | 14702 | 52.3% |
+| **All folders** | 1523 | 30136 | 13404 | 2010 | 14722 | 52.3% |
 
 ## Entries by header
 
@@ -1238,14 +1238,14 @@ item or a test that never names the item.
 | [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 47 | 0 | 0 | 47 / 0 / 0 | 47 / 0 / 0 | 47 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 11 | 0 | 21 | 10 / 0 / 22 | 11 / 0 / 21 | 8 / 0 / 24 | 68.8% | 65.6% | 75.0% |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
-| [ChROSBridge.h](ChROSBridge.h.tsv) | 21 | 12 | 3 | 6 | 2 / 3 / 16 | 12 / 3 / 6 | 2 / 3 / 16 | 88.9% | 33.3% | 88.9% |
+| [ChROSBridge.h](ChROSBridge.h.tsv) | 21 | 0 | 3 | 18 | 0 / 3 / 18 | 0 / 3 / 18 | 0 / 3 / 18 | 100.0% | 100.0% | 100.0% |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
-| [ChROSManager.h](ChROSManager.h.tsv) | 11 | 1 | 3 | 7 | 1 / 3 / 7 | 1 / 3 / 7 | 1 / 3 / 7 | 87.5% | 87.5% | 87.5% |
+| [ChROSManager.h](ChROSManager.h.tsv) | 11 | 0 | 3 | 8 | 0 / 3 / 8 | 0 / 3 / 8 | 0 / 3 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChROSMessage.h](ChROSMessage.h.tsv) | 33 | 0 | 0 | 33 | 0 / 0 / 33 | 0 / 0 / 33 | 0 / 0 / 33 | 100.0% | 100.0% | 100.0% |
 | [ChROSNodeProcess.h](ChROSNodeProcess.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChROSPublisher.h](ChROSPublisher.h.tsv) | 11 | 1 | 3 | 7 | 1 / 3 / 7 | 1 / 3 / 7 | 1 / 3 / 7 | 87.5% | 87.5% | 87.5% |
+| [ChROSPublisher.h](ChROSPublisher.h.tsv) | 11 | 0 | 3 | 8 | 0 / 3 / 8 | 0 / 3 / 8 | 0 / 3 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [ChROSSubscription.h](ChROSSubscription.h.tsv) | 10 | 6 | 0 | 4 | 4 / 0 / 6 | 6 / 0 / 4 | 4 / 0 / 6 | 60.0% | 40.0% | 60.0% |
+| [ChROSSubscription.h](ChROSSubscription.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 0 | 0 | 47 | 0 / 0 / 47 | 0 / 0 / 47 | 0 / 0 / 47 | 100.0% | 100.0% | 100.0% |
 | [ChROSControl.h](ChROSControl.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChROSFrame.h](ChROSFrame.h.tsv) | 12 | 0 | 12 | 0 | 0 / 12 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | — | — | — |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13424 | 2010 | 14702 | 10474 / 2014 / 17648 | 12216 / 2015 / 15905 | 12345 / 2043 / 15748 | 62.8% | 56.6% | 56.1% |
+| **All reviewed declarations** | 30136 | 13404 | 2010 | 14722 | 10466 / 2014 / 17656 | 12196 / 2015 / 15925 | 12337 / 2043 / 15756 | 62.8% | 56.6% | 56.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

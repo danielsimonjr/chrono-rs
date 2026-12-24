@@ -90,4 +90,98 @@ const outside = await createRosManager(wasm, { rank: 4, founders: [] });
 outside.register({ kind: "clock", rate: 0, topic: "/clock" });
 outside.initialize();
 assert.equal(outside.update(0.01, 0.01).alive, false);
+// ChROSManager::SetChannelCapacity and ChROSBridge::GetDroppedOutboundCount:
+// the outbound limit drops the frame that the channel cannot take, the
+// inbound limit drops the oldest samples; refusals keep the limits.
+const capped = await createRosManager(wasm, { nodeName: "capacity", rank: 0, founders: [0, 1] });
+const peer = await createNetNode(wasm, { rank: 1, founders: [0, 1] });
+const move = (a, b) => {
+    for (let moved = true; moved;) {
+        moved = false;
+        for (const [from, to] of [[a, b], [b, a]]) {
+            for (let t = from.transmit(); t; t = from.transmit()) {
+                assert.equal(to.frame(from.rank, t.bytes, 0), 0);
+                moved = true;
+            }
+        }
+    }
+};
+const MiB = 2 ** 20;
+assert.deepEqual(capped.node.channelCapacity(), [24 * MiB, 24 * MiB]);
+capped.setChannelCapacity(24 * MiB, 24 * MiB);
+assert.throws(() => capped.setChannelCapacity(24 * MiB + 1, 30000));
+assert.throws(() => capped.node.setChannelCapacity(30000, 24 * MiB + 1), { code: 2 });
+capped.setChannelCapacity(20000, 30000);
+for (const [out, inbound] of [[16383, 30000], [30000, 16383], [NaN, 30000], [-1, 30000]]) {
+    assert.throws(() => capped.setChannelCapacity(out, inbound));
+    assert.deepEqual(capped.node.channelCapacity(), [20000, 30000]);
+}
+capped.node.peerUp(1, 0);
+peer.peerUp(0, 0);
+peer.subscribe("/big");
+move(capped.node, peer);
+const qos = { reliable: true, latched: false, depth: 10 };
+for (let i = 0; i < 3; i++) assert.equal(capped.node.publish("/big", "t/msg/T", qos, new Uint8Array(9000).fill(7)), 1);
+assert.equal(capped.node.dropped(), 1);
+assert.throws(() => capped.node.setChannelCapacity(16384, 30000), { code: 2 });
+move(capped.node, peer);
+capped.initialize();
+assert.throws(() => capped.setChannelCapacity(40000, 40000));
+assert.deepEqual(capped.node.channelCapacity(), [20000, 30000]);
+for (let e = peer.event(); e; e = peer.event());
+peer.setChannelCapacity(20000, 20000);
+for (let i = 0; i < 3; i++) {
+    capped.node.publish("/big", "t/msg/T", qos, new Uint8Array(8000).fill(i));
+    move(capped.node, peer);
+}
+assert.equal(peer.dropped(), 1);
+assert.deepEqual([peer.event().bytes[0], peer.event().bytes[0], peer.event()], [1, 2, null]);
+
+// ChROSSubscription: GetTopic, GetTypeName, GetReceivedCount and
+// WaitForMessage with a pump; refused names leave the node unchanged.
+const DRIVER = "chrono_ros_interfaces/msg/DriverInputs";
+assert.throws(() => capped.node.subscription("/cmd", ""));
+assert.throws(() => capped.node.subscription("", DRIVER));
+assert.throws(() => capped.node.subscription("/cmd", "t".repeat(1025)));
+move(capped.node, peer);
+assert.equal(peer.subscribers("/cmd"), 0);
+const sub = capped.node.subscription("/cmd", DRIVER, 10);
+assert.deepEqual([sub.topic, sub.typeName, sub.receivedCount], ["/cmd", DRIVER, 0]);
+move(capped.node, peer);
+assert.equal(peer.subscribers("/cmd"), 1);
+let pumps = 0;
+assert.equal(sub.waitForMessage(() => (pumps++, false), () => assert.fail("no message")), false);
+assert.equal(pumps, 1);
+peer.publish("/cmd", DRIVER, qos, inputs);
+peer.publish("/cmd", DRIVER, qos, inputs);
+move(capped.node, peer);
+const got = [];
+assert.equal(sub.waitForMessage(() => false, s => got.push(s)), true);
+assert.deepEqual(got.map(s => [s.from, Array.from(s.bytes)]), [[1, Array.from(inputs)], [1, Array.from(inputs)]]);
+assert.equal(sub.receivedCount, 2);
+peer.publish("/cmd", DRIVER, qos, inputs);
+let rounds = 0;
+assert.equal(sub.waitForMessage(() => {
+    rounds++;
+    for (let t = peer.transmit(); t; t = peer.transmit()) capped.node.frame(1, t.bytes, 0);
+    return rounds < 5;
+}), true);
+assert.deepEqual([rounds, sub.receivedCount, sub.processIncoming()], [1, 3, 0]);
+sub.close();
+move(capped.node, peer);
+assert.equal(peer.subscribers("/cmd"), 0);
+// The bridge lifecycle on the node: IsInitialized (admitted), IsNodeAlive
+// (the peers that are up), Unadvertise and Shutdown (close).
+assert.equal(capped.node.admitted, true);
+assert.deepEqual(capped.node.peers(), [1]);
+assert.equal(outside.node.admitted, false);
+outside.node.join();
+assert.equal(outside.node.admitted, false);
+peer.unsubscribe("/big");
+move(capped.node, peer);
+assert.equal(capped.node.publish("/big", "t/msg/T", qos, new Uint8Array(1)), 0);
+capped.node.peerDown(1, 1);
+assert.deepEqual(capped.node.peers(), []);
+capped.close();
+assert.equal(capped.node.admitted, false);
 console.log(`ros manager: ${rows.length} clock rows and the inbound order match`);
