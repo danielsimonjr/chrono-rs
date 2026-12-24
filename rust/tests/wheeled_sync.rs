@@ -233,6 +233,11 @@ fn run(lag: bool, steps: usize, shift_at: Option<usize>) -> Vec<Vec<f64>> {
 }
 
 fn reference() -> Vec<Vec<f64>> {
+    reference_of(0.)
+}
+
+/// The rows of one variant of wheeled-sync.csv after the variant column.
+fn reference_of(variant: f64) -> Vec<Vec<f64>> {
     include_str!("wheeled-sync.csv")
         .lines()
         .map(|l| {
@@ -240,7 +245,7 @@ fn reference() -> Vec<Vec<f64>> {
                 .map(|v| v.parse().unwrap())
                 .collect::<Vec<f64>>()
         })
-        .filter(|r| r[0] == 0.)
+        .filter(|r| r[0] == variant)
         .map(|r| r[1..].to_vec())
         .collect()
 }
@@ -457,13 +462,19 @@ struct State {
 
 /// The masses of the moving bodies, the shaft inertias and the state rows.
 fn states() -> (Vec<f64>, Vec<f64>, Vec<State>) {
-    let mut rows = include_str!("wheeled-sync-state.csv").lines().map(|l| {
+    states_of(include_str!("wheeled-sync-state.csv"), 0.)
+}
+
+/// The masses, the shaft inertias and the state rows of a state table whose
+/// first column is `variant`.
+fn states_of(text: &str, variant: f64) -> (Vec<f64>, Vec<f64>, Vec<State>) {
+    let mut rows = text.lines().map(|l| {
         l.split(',')
             .map(|v| v.parse::<f64>().unwrap())
             .collect::<Vec<_>>()
     });
     let head = rows.next().unwrap();
-    assert_eq!(head[..2], [0., -1.]);
+    assert_eq!(head[..2], [variant, -1.]);
     let (nb, ns, nt) = (head[2] as usize, head[3] as usize, head[4] as usize);
     let masses = head[5..5 + nb].to_vec();
     let inertias = head[5 + nb..5 + nb + ns].to_vec();
@@ -618,7 +629,11 @@ fn capture(s: &Scene, map: &[usize]) -> Captured {
 /// The installed scene with the tire force lag, as the compiled ChWheel
 /// applies the force of the last Advance.
 fn lagged_scene() -> Scene {
-    let mut s = scene(150);
+    lagged_scene_with(150)
+}
+
+fn lagged_scene_with(iterations: usize) -> Scene {
+    let mut s = scene(iterations);
     for &wheel in &s.car.car.wheels {
         assert!(s.world.set_tire_force_lag(wheel, true));
     }
@@ -883,6 +898,126 @@ fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
     let mut many = values.clone();
     many[0] = (chrono_rs::wheeled::MAX_RESTART_ITEMS + 1) as f64;
     assert!(VehicleState::from_values(&many).is_none());
+    // The item limit with whole records: the largest count parses, one more is
+    // refused, for the bodies, the shafts, the tires and the brakes.
+    let limit = chrono_rs::wheeled::MAX_RESTART_ITEMS;
+    let flat = |list: usize, n: usize| {
+        let mut v = Vec::new();
+        for (k, width) in [14, 3, 9, 1].into_iter().enumerate() {
+            let count = if k == list { n } else { 0 };
+            v.push(count as f64);
+            for _ in 0..count {
+                let mut record = vec![0.; width];
+                if k == 0 {
+                    record[4] = 1.;
+                }
+                v.extend(record);
+            }
+        }
+        v.extend([1., 0., 0., 0.5, 0., 0., 0., 0., 0., 0., 0.]);
+        v
+    };
+    for list in 0..4 {
+        let state = VehicleState::from_values(&flat(list, limit)).unwrap();
+        let counts = [
+            state.bodies.len(),
+            state.shafts.len(),
+            state.tires.len(),
+            state.brakes.len(),
+        ];
+        assert_eq!(counts[list], limit);
+        assert!(VehicleState::from_values(&flat(list, limit + 1)).is_none());
+    }
+}
+
+/// Tolerance of each column after step and time over the 20 steps after a
+/// restart with 4096 sweeps on both sides (variant 2 of wheeled-sync.csv and
+/// wheeled-sync-converged.csv), where 16384 sweeps give the same errors to
+/// three digits: 1.25 times the largest error measured natively. What
+/// remains is not solver noise: the motorshafts keep 4.9e-3 rad/s in the
+/// median at every sweep count, and the 1e-9 m geometry difference of the
+/// steering frame (see the module documentation).
+const CONVERGED: [Option<f64>; 19] = [
+    None,
+    None,
+    Some(1.2e-6),
+    Some(4.0e-5),
+    Some(4.8e-6),
+    Some(3.4e-7),
+    Some(7.2e-5),
+    Some(2.4e-7),
+    Some(1.2e-5),
+    Some(5.8e-4),
+    Some(4.4e-3),
+    Some(0.0114),
+    Some(1.03e-3),
+    Some(5.9e-3),
+    None,
+    Some(8.2e-3),
+    Some(0.0142),
+    Some(5.3e-3),
+    Some(1.28),
+];
+
+/// Every eighth window and the windows around the steering step at 1.65 s,
+/// where the compiled state carries a drift of 9 mm in the front-left
+/// spindle joint that the recovery clamp of 0.6 m/s takes back over 15 steps.
+fn converged_window(k: usize) -> bool {
+    k % 8 == 0 || (81..=85).contains(&k)
+}
+
+#[test]
+fn converged_restarts_match_the_compiled_rows() {
+    let cpp = reference_of(2.);
+    let (masses, _, states) = states_of(include_str!("wheeled-sync-converged.csv"), 2.);
+    assert_eq!(states.len(), cpp.len());
+    let base = lagged_scene_with(4096);
+    let map = body_map(&base, &masses, &states[0]);
+    let mut worst = [0f64; 19];
+    let mut at = [0usize; 19];
+    for (k, state) in states.iter().enumerate().take(states.len() - 1) {
+        if !converged_window(k) {
+            continue;
+        }
+        let mut s = copy(&base);
+        s.car
+            .restart_from(&mut s.world, &mut s.train, &vehicle_state(&map, state))
+            .unwrap();
+        let mut t = state.time;
+        let mut shift = (cpp[k][20] >= 0.).then_some(cpp[k][20] as usize);
+        for i in state.step..state.step + ROW_STEPS {
+            s.car
+                .synchronize(&mut s.world, &mut s.train, &inputs(t))
+                .unwrap();
+            t += TIME_STEP;
+            let gear = s.car.gear(&s.train);
+            s.car
+                .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
+                .unwrap();
+            if s.car.gear(&s.train) != gear {
+                shift = Some(i);
+            }
+        }
+        let (r, c) = (row(&s, states[k + 1].step, shift), &cpp[k + 1]);
+        assert_eq!(r[14], c[14], "gear at step {}", c[0]);
+        assert_eq!(r[20], c[20], "shift step at step {}", c[0]);
+        for column in 2..19 {
+            let error = (r[column] - c[column]).abs();
+            if error > worst[column] {
+                (worst[column], at[column]) = (error, c[0] as usize);
+            }
+            if let Some(limit) = CONVERGED[column] {
+                assert!(
+                    error <= limit,
+                    "converged: column {column} at step {}: {} vs {}",
+                    c[0],
+                    r[column],
+                    c[column]
+                );
+            }
+        }
+    }
+    eprintln!("converged: largest errors by column {worst:?} at steps {at:?}");
 }
 
 /// The window from the row before braking starts (2.3 s): with the lag of the
