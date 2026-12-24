@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Usage: bash models-cars2.sh BUILD OUT
+# Reads the subsystem classes of the BMW E90, Gator, Jeep Cherokee and G500
+# models of chrono_models/vehicle that no other table holds, and writes into OUT:
+#  - FAMILY.tsv for each model folder (bmw, ...): their parameters, as the JSON
+#    keys of the matching template (see models-doc.h for the columns). These are
+#    rust/src/vehicle_models/FAMILY.tsv. Springs and dampers are written with
+#    models-tsda.h; a DegressiveDamperForce, which no C++ JSON template reads,
+#    takes the port keys "Damping Coefficient Compression", "Damping
+#    Coefficient Expansion", "Degressivity Compression" and "Degressivity
+#    Expansion" of rust/src/tsda.rs.
+#  - cars2.csv: the values of each class from its getters, one row per class:
+#    variant, kind, then the values of the kind:
+#      kind 0 AntirollBarRSD (10): arm mass [kg], arm inertia xyz [kg.m2], arm
+#        length, width and radius [m], droplink height [m], spring coefficient
+#        [N.m/rad], damping coefficient [N.m.s/rad];
+#      kind 1 MacPhersonStrut (69): spindle mass, COM xyz, inertia xyz, radius,
+#        width; upright mass, COM, inertia, radius; control arm mass, COM,
+#        inertia, radius, chassis front, chassis back and upright points;
+#        strut mass, inertia, radius; tierod bodies flag (1 or 0), tierod mass,
+#        radius, inertia; tierod chassis and upright points, spring chassis
+#        and upright points, shock chassis and upright points; axle inertia,
+#        camber and toe [rad], spring and shock rest lengths [m], GetTrack [m].
+#    Variants: 0 BMW_E90_AntiRollBarFront, 1 BMW_E90_AntiRollBarRear, 2
+#    BMW_E90_MacPhersonStrut.
+#  - cars2-forces.csv: forces [N] of the spring and shock functors, positive
+#    in extension as ChLinkTSDA applies them: variant, element (0 spring, 1
+#    shock), length [m], velocity [m/s], force. Springs at rest from 0.1 m
+#    below to 0.1 m above their free length; shocks at 0.4 m and the speeds
+#    -2 to 2 m/s in steps of 0.25 and at -15 and 15 m/s.
+#  - roundtrip.csv: per variant, the largest difference, relative to
+#    max(1, |value|), between the values of the class and those of the C++
+#    JSON template built from the exported keys (the damper port keys left
+#    out, which only change the shock law).
+# The program reads private members of the compiled objects, so it is built
+# with -fno-access-control. The build needs Chrono_vehicle; the model sources
+# are compiled here.
+set -euo pipefail
+here=$(dirname "$(realpath "$0")")
+build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-cars2.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cat > "$tmp/reference.cpp" <<'CPP'
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <map>
+#include "models-doc.h"
+#include "models-tsda.h"
+
+#include "chrono_vehicle/wheeled_vehicle/antirollbar/AntirollBarRSD.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/MacPhersonStrut.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_AntiRollBarFront.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_AntiRollBarRear.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_MacPhersonStrut.h"
+
+using namespace chrono;
+using namespace chrono::vehicle;
+using modeldoc::Doc;
+
+// The damper keys of a linear, tabulated or degressive damper; the degressive
+// one takes port keys unless the description is for the C++ template.
+static void damper(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f, bool port) {
+    if (auto* g = dynamic_cast<utils::DegressiveDamperForce*>(f)) {
+        if (!port)
+            return d.n(p + "|Damping Coefficient", g->m_c_compression);
+        d.n(p + "|Damping Coefficient Compression", g->m_c_compression);
+        d.n(p + "|Damping Coefficient Expansion", g->m_c_expansion);
+        d.n(p + "|Degressivity Compression", g->m_degr_compression);
+        d.n(p + "|Degressivity Expansion", g->m_degr_expansion);
+        return;
+    }
+    modeldoc::damper(d, p, f);
+}
+
+static void push(std::vector<double>& v, const ChVector3d& x) {
+    v.insert(v.end(), {x.x(), x.y(), x.z()});
+}
+
+// ---- AntirollBarRSD
+static Doc antiroll_doc(const std::string& vehicle, const std::string& name, ChAntirollBarRSD& a, bool) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Antirollbar", "AntirollBarRSD");
+    d.n("Arm|Mass", a.getArmMass());
+    d.v3("Arm|Inertia", a.getArmInertia());
+    d.n("Arm|Length", a.getArmLength());
+    d.n("Arm|Width", a.getArmWidth());
+    d.n("Arm|Radius", a.getArmRadius());
+    d.n("Droplink|Height", a.getDroplinkHeight());
+    d.n("RSD|Spring Coefficient", a.getSpringCoefficient());
+    d.n("RSD|Damping Coefficient", a.getDampingCoefficient());
+    return d;
+}
+
+static std::vector<double> antiroll_values(ChAntirollBarRSD& a) {
+    std::vector<double> v{a.getArmMass()};
+    push(v, a.getArmInertia());
+    for (double x : {a.getArmLength(), a.getArmWidth(), a.getArmRadius(), a.getDroplinkHeight(),
+                     a.getSpringCoefficient(), a.getDampingCoefficient()})
+        v.push_back(x);
+    return v;
+}
+
+// ---- MacPhersonStrut
+using M = ChMacPhersonStrut;
+static Doc strut_doc(const std::string& vehicle, const std::string& name, M& x, bool port) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "MacPhersonStrut");
+    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
+    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
+    d.n("Spindle|Mass", x.getSpindleMass());
+    d.v3("Spindle|COM", x.getLocation(M::SPINDLE));
+    d.v3("Spindle|Inertia", x.getSpindleInertia());
+    d.n("Spindle|Radius", x.getSpindleRadius());
+    d.n("Spindle|Width", x.getSpindleWidth());
+    d.n("Upright|Mass", x.getUprightMass());
+    d.v3("Upright|COM", x.getLocation(M::UPRIGHT));
+    d.v3("Upright|Inertia", x.getUprightInertia());
+    d.n("Upright|Radius", x.getUprightRadius());
+    d.n("Control Arm|Mass", x.getLCAMass());
+    d.v3("Control Arm|COM", x.getLocation(M::LCA_CM));
+    d.v3("Control Arm|Inertia", x.getLCAInertia());
+    d.n("Control Arm|Radius", x.getLCARadius());
+    d.v3("Control Arm|Location Chassis Front", x.getLocation(M::LCA_F));
+    d.v3("Control Arm|Location Chassis Back", x.getLocation(M::LCA_B));
+    d.v3("Control Arm|Location Upright", x.getLocation(M::LCA_U));
+    if (x.getLCABushingData() || x.getTierodBushingData())
+        throw std::runtime_error("bushings are not exported");
+    d.n("Strut|Mass", x.getStrutMass());
+    d.v3("Strut|Inertia", x.getStrutInertia());
+    d.n("Strut|Radius", x.getStrutRadius());
+    if (x.UseTierodBodies()) {
+        d.n("Tierod|Mass", x.getTierodMass());
+        d.n("Tierod|Radius", x.getTierodRadius());
+        d.v3("Tierod|Inertia", x.getTierodInertia());
+    }
+    d.v3("Tierod|Location Chassis", x.getLocation(M::TIEROD_C));
+    d.v3("Tierod|Location Upright", x.getLocation(M::TIEROD_U));
+    d.v3("Spring|Location Chassis", x.getLocation(M::SPRING_C));
+    d.v3("Spring|Location Upright", x.getLocation(M::SPRING_U));
+    // Stop curves other than those of enable_stops take the port keys of models-tsda.h.
+    modeldoc::spring(d, "Spring", x.getSpringForceFunctor().get(), x.getSpringRestLength());
+    d.v3("Shock|Location Chassis", x.getLocation(M::SHOCK_C));
+    d.v3("Shock|Location Upright", x.getLocation(M::SHOCK_U));
+    damper(d, "Shock", x.getShockForceFunctor().get(), port);
+    d.n("Axle|Inertia", x.getAxleInertia());
+    return d;
+}
+
+static std::vector<double> strut_values(M& x) {
+    std::vector<double> v{x.getSpindleMass()};
+    push(v, x.getLocation(M::SPINDLE));
+    push(v, x.getSpindleInertia());
+    v.insert(v.end(), {x.getSpindleRadius(), x.getSpindleWidth(), x.getUprightMass()});
+    push(v, x.getLocation(M::UPRIGHT));
+    push(v, x.getUprightInertia());
+    v.insert(v.end(), {x.getUprightRadius(), x.getLCAMass()});
+    push(v, x.getLocation(M::LCA_CM));
+    push(v, x.getLCAInertia());
+    v.push_back(x.getLCARadius());
+    for (auto p : {M::LCA_F, M::LCA_B, M::LCA_U})
+        push(v, x.getLocation(p));
+    v.push_back(x.getStrutMass());
+    push(v, x.getStrutInertia());
+    v.push_back(x.getStrutRadius());
+    const bool bodies = x.UseTierodBodies();
+    v.insert(v.end(), {bodies ? 1.0 : 0.0, bodies ? x.getTierodMass() : 0, bodies ? x.getTierodRadius() : 0});
+    push(v, bodies ? x.getTierodInertia() : ChVector3d(0));
+    for (auto p : {M::TIEROD_C, M::TIEROD_U, M::SPRING_C, M::SPRING_U, M::SHOCK_C, M::SHOCK_U})
+        push(v, x.getLocation(p));
+    v.insert(v.end(), {x.getAxleInertia(), x.getCamberAngle(), x.getToeAngle(), x.getSpringRestLength(),
+                       x.getShockRestLength(), x.GetTrack()});
+    return v;
+}
+
+static double difference(const std::vector<double>& a, const std::vector<double>& b) {
+    double worst = a.size() == b.size() ? 0 : 1e300;
+    for (size_t i = 0; i < a.size() && i < b.size(); i++)
+        worst = std::max(worst, std::abs(a[i] - b[i]) / std::max(1.0, std::abs(b[i])));
+    return worst;
+}
+
+int main(int, char** argv) {
+    const std::string dir = argv[1];
+    std::map<std::string, std::ofstream> tables;
+    std::ofstream csv(dir + "/cars2.csv"), forces(dir + "/cars2-forces.csv"), trip(dir + "/roundtrip.csv");
+    for (auto* o : {&csv, &forces, &trip})
+        *o << std::setprecision(17);
+    const std::string file = dir + "/part.json";
+    int variant = 0;
+    ChLinkTSDA link;
+    auto table = [&](const Doc& d) -> std::ofstream& {
+        auto it = tables.find(d.vehicle);
+        if (it == tables.end())
+            it = tables.emplace(d.vehicle, std::ofstream(dir + "/" + d.vehicle + ".tsv")).first;
+        return it->second;
+    };
+    auto row = [&](int kind, const Doc& d, const std::vector<double>& cls, const std::vector<double>& json) {
+        d.tsv(table(d));
+        csv << variant << ',' << kind;
+        for (double x : cls)
+            csv << ',' << x;
+        csv << '\n';
+        trip << variant << ',' << d.vehicle << ',' << d.name << ',' << difference(cls, json) << '\n';
+    };
+    auto sample = [&](int element, std::shared_ptr<ChLinkTSDA::ForceFunctor> f, double rest) {
+        auto put = [&](double length, double vel) {
+            forces << variant << ',' << element << ',' << length << ',' << vel << ','
+                   << f->evaluate(0, rest, length, vel, link) << '\n';
+        };
+        if (element == 0)
+            for (int i = -4; i <= 4; i++)
+                put(rest + 0.025 * i, 0);
+        else {
+            // A damper force does not depend on the length; 0.4 m keeps the sample away from a zero length.
+            for (int i = -8; i <= 8; i++)
+                put(0.4, 0.25 * i);
+            put(0.4, -15);
+            put(0.4, 15);
+        }
+    };
+    auto antiroll = [&](const std::string& vehicle, const std::string& name, ChAntirollBarRSD& a) {
+        Doc d = antiroll_doc(vehicle, name, a, true);
+        std::ofstream(file) << d.json();
+        AntirollBarRSD j(file);
+        row(0, d, antiroll_values(a), antiroll_values(j));
+        variant++;
+    };
+    auto strut = [&](const std::string& vehicle, const std::string& name, M& x) {
+        Doc d = strut_doc(vehicle, name, x, true);
+        std::ofstream(file) << strut_doc(vehicle, name, x, false).json();
+        MacPhersonStrut j(file);
+        auto v = strut_values(x), w = strut_values(j);
+        row(1, d, v, w);
+        sample(0, x.getSpringForceFunctor(), x.getSpringRestLength());
+        sample(1, x.getShockForceFunctor(), x.getShockRestLength());
+        variant++;
+    };
+    {
+        bmw::BMW_E90_AntiRollBarFront f("front");
+        bmw::BMW_E90_AntiRollBarRear r("rear");
+        antiroll("bmw", "BMW_E90_AntiRollBarFront", f);
+        antiroll("bmw", "BMW_E90_AntiRollBarRear", r);
+        bmw::BMW_E90_MacPhersonStrut s("front");
+        strut("bmw", "BMW_E90_MacPhersonStrut", s);
+    }
+    std::remove(file.c_str());
+    for (auto& t : tables)
+        if (!t.second)
+            throw std::runtime_error("failed to write " + t.first);
+    if (!csv || !forces || !trip)
+        throw std::runtime_error("failed to write the outputs");
+}
+CPP
+models="$root/src/chrono_models/vehicle"
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
+    -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
+    -isystem "$eigen" "$tmp/reference.cpp" "$models/bmw/BMW_E90_AntiRollBarFront.cpp" \
+    "$models/bmw/BMW_E90_AntiRollBarRear.cpp" "$models/bmw/BMW_E90_MacPhersonStrut.cpp" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
+"$tmp/reference" "$out"

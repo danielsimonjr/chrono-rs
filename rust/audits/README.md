@@ -66,7 +66,7 @@ item or a test that never names the item.
 | src/chrono_models/robot/turtlebot | 1 | 77 | 35 | 0 | 42 | 54.5% |
 | src/chrono_models/robot/viper | 1 | 109 | 31 | 0 | 78 | 71.6% |
 | src/chrono_models/vehicle/artcar | 13 | 175 | 120 | 3 | 52 | 30.2% |
-| src/chrono_models/vehicle/bmw | 18 | 181 | 87 | 16 | 78 | 47.3% |
+| src/chrono_models/vehicle/bmw | 18 | 181 | 64 | 16 | 101 | 61.2% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 107 | 16 | 96 | 47.3% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
 | src/chrono_models/vehicle/feda | 16 | 211 | 154 | 3 | 54 | 26.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 11067 | 2710 | 16570 | 60.0% |
+| **All folders** | 1523 | 30347 | 11044 | 2710 | 16593 | 60.0% |
 
 ## Entries by header
 
@@ -802,8 +802,8 @@ item or a test that never names the item.
 | [ARTcar_Vehicle.h](ARTcar_Vehicle.h.tsv) | 18 | 17 | 1 | 0 | 17 / 1 / 0 | 17 / 1 / 0 | 17 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [ARTcar_Wheel.h](ARTcar_Wheel.h.tsv) | 16 | 9 | 0 | 7 | 9 / 0 / 7 | 9 / 0 / 7 | 9 / 0 / 7 | 43.8% | 43.8% | 43.8% |
 | [BMW_E90.h](BMW_E90.h.tsv) | 32 | 31 | 1 | 0 | 31 / 1 / 0 | 31 / 1 / 0 | 31 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [BMW_E90_AntiRollBarFront.h](BMW_E90_AntiRollBarFront.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [BMW_E90_AntiRollBarRear.h](BMW_E90_AntiRollBarRear.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [BMW_E90_AntiRollBarFront.h](BMW_E90_AntiRollBarFront.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
+| [BMW_E90_AntiRollBarRear.h](BMW_E90_AntiRollBarRear.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_AutomaticTransmissionSimpleMap.h](BMW_E90_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_BrakeShafts.h](BMW_E90_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_Chassis.h](BMW_E90_Chassis.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -811,7 +811,7 @@ item or a test that never names the item.
 | [BMW_E90_Driveline.h](BMW_E90_Driveline.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_EngineSimpleMap.h](BMW_E90_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_FrontWheel.h](BMW_E90_FrontWheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [BMW_E90_MacPhersonStrut.h](BMW_E90_MacPhersonStrut.h.tsv) | 4 | 3 | 1 | 0 | 3 / 1 / 0 | 3 / 1 / 0 | 3 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [BMW_E90_MacPhersonStrut.h](BMW_E90_MacPhersonStrut.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_RearWheel.h](BMW_E90_RearWheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_Steering.h](BMW_E90_Steering.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [BMW_E90_TMeasyTireFront.h](BMW_E90_TMeasyTireFront.h.tsv) | 9 | 4 | 1 | 4 | 4 / 1 / 4 | 4 / 1 / 4 | 4 / 1 / 4 | 50.0% | 50.0% | 50.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 11067 | 2710 | 16570 | 8787 / 2714 / 18846 | 10126 / 2720 / 17501 | 10256 / 2765 / 17326 | 68.2% | 63.3% | 62.8% |
+| **All reviewed declarations** | 30347 | 11044 | 2710 | 16593 | 8764 / 2714 / 18869 | 10103 / 2720 / 17524 | 10233 / 2765 / 17349 | 68.3% | 63.4% | 62.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
