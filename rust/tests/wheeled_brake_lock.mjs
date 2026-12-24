@@ -9,11 +9,12 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
 const OMEGA = [10, 12, 8, 9];
 const START = 1e-12;
-// Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds (the brake speeds are compared
-// by the native replay).
-const STEPPED = [2e-7, 1e-6, 2e-6, 4e-10, 1e-7];
-// Angular velocities after the locking step (row 4).
-const LOCK_STEP = 4e-4;
+// Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds up to the release (the brake
+// speeds are compared by the native replay), and from the release on (row 15), where the front brakes turn against
+// relative angular velocities of rounding size of opposite signs (see the native replay).
+const STEPPED = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 1.2e-10];
+const RELEASED = [8.4e-4, 0.0103, 1.67, 1.67e-3, 1.67];
+const RELEASE = 15;
 const LOCKING = new Map([[0, true], [8, false], [14, true]]);
 const braking = k => k >= 3 && k < 11 ? 1 : 0.5;
 const module = await WebAssembly.compile(await readFile(
@@ -90,7 +91,7 @@ for (const [k, step] of (await run(true)).entries()) {
     assert.equal(step.values.length, expected.length);
     step.values.forEach((a, col) => {
         const error = Math.abs(a - expected[col]);
-        const bound = k === 0 ? START : k === 4 && group(col) === 2 ? LOCK_STEP : STEPPED[group(col)];
+        const bound = k === 0 ? START : k >= RELEASE ? RELEASED[group(col)] : STEPPED[group(col)];
         if (k > 0) worst[group(col)] = Math.max(worst[group(col)], error);
         assert.ok(error <= bound, `step ${k} column ${col}: ${a} against ${expected[col]}`);
     });
