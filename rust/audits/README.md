@@ -77,7 +77,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/generic/driveline | 3 | 25 | 0 | 3 | 22 | 100.0% |
 | src/chrono_models/vehicle/generic/powertrain | 6 | 38 | 25 | 3 | 10 | 28.6% |
 | src/chrono_models/vehicle/generic/steering | 2 | 22 | 0 | 2 | 20 | 100.0% |
-| src/chrono_models/vehicle/generic/suspension | 8 | 248 | 136 | 11 | 101 | 42.6% |
+| src/chrono_models/vehicle/generic/suspension | 8 | 248 | 108 | 11 | 129 | 54.4% |
 | src/chrono_models/vehicle/generic/tire | 7 | 58 | 17 | 7 | 34 | 66.7% |
 | src/chrono_models/vehicle/hmmwv | 6 | 81 | 28 | 3 | 50 | 64.1% |
 | src/chrono_models/vehicle/hmmwv/brake | 2 | 7 | 0 | 1 | 6 | 100.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 10979 | 2706 | 16662 | 60.3% |
+| **All folders** | 1523 | 30347 | 10951 | 2706 | 16690 | 60.4% |
 
 ## Entries by header
 
@@ -915,7 +915,7 @@ item or a test that never names the item.
 | [Generic_PitmanArm.h](Generic_PitmanArm.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [Generic_RackPinion.h](Generic_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Generic_DoubleWishbone.h](Generic_DoubleWishbone.h.tsv) | 81 | 0 | 3 | 78 | 0 / 3 / 78 | 0 / 3 / 78 | 0 / 3 / 78 | 100.0% | 100.0% | 100.0% |
-| [Generic_DoubleWishboneReduced.h](Generic_DoubleWishboneReduced.h.tsv) | 30 | 28 | 2 | 0 | 28 / 2 / 0 | 28 / 2 / 0 | 28 / 2 / 0 | 0.0% | 0.0% | 0.0% |
+| [Generic_DoubleWishboneReduced.h](Generic_DoubleWishboneReduced.h.tsv) | 30 | 0 | 2 | 28 | 0 / 2 / 28 | 0 / 2 / 28 | 0 / 2 / 28 | 100.0% | 100.0% | 100.0% |
 | [Generic_HendricksonPRIMAXX.h](Generic_HendricksonPRIMAXX.h.tsv) | 29 | 28 | 1 | 0 | 28 / 1 / 0 | 28 / 1 / 0 | 28 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [Generic_MacPhersonStrut.h](Generic_MacPhersonStrut.h.tsv) | 23 | 22 | 1 | 0 | 22 / 1 / 0 | 22 / 1 / 0 | 22 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [Generic_MultiLink.h](Generic_MultiLink.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 10979 | 2706 | 16662 | 8699 / 2710 / 18938 | 10038 / 2716 / 17593 | 10168 / 2761 / 17418 | 68.5% | 63.7% | 63.1% |
+| **All reviewed declarations** | 30347 | 10951 | 2706 | 16690 | 8671 / 2710 / 18966 | 10010 / 2716 / 17621 | 10140 / 2761 / 17446 | 68.6% | 63.8% | 63.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

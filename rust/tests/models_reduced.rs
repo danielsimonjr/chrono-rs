@@ -1,4 +1,4 @@
-//! The reduced double wishbone classes of the HMMWV and mrole models against
+//! The reduced double wishbone classes of the HMMWV, mrole and Generic models against
 //! their descriptions in [chrono_rs::vehicle_models], read by the existing
 //! ReducedSpec reader. Generator: src/tests/rust/models-reduced.sh. Columns:
 //! variant, kind (0 DoubleWishboneReduced), then 53 values (see the
@@ -7,17 +7,19 @@
 //!
 //! Tolerance, declared before the comparison: exact, except for the camber and
 //! toe angles, which the descriptions hold in degrees, as the template reads
-//! them: 1e-15 relative (all four classes have zero angles, which round trip
+//! them: 1e-15 relative (all six classes have zero angles, which round trip
 //! exactly).
 use chrono_rs::{axle::ReducedSpec, math::Vec3, vehicle_models};
 
 const COLUMNS: usize = 53;
 /// Classes of the variants, in the order of the generator.
-const CLASSES: [&str; 4] = [
+const CLASSES: [&str; 6] = [
     "HMMWV_DoubleWishboneReducedFront",
     "HMMWV_DoubleWishboneReducedRear",
     "mrole_DoubleWishboneReducedFront",
     "mrole_DoubleWishboneReducedRear",
+    "Generic_DoubleWishboneReducedFront",
+    "Generic_DoubleWishboneReducedRear",
 ];
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
