@@ -36,6 +36,7 @@
 //! `Synchronize` and `Advance` wait for the stepped `ChTrackedVehicle` of the
 //! track lane. Units are SI.
 use super::{
+    tracked::{part_visuals, ModelShape},
     tracked_json,
     wrapper::{ChassisCollision, EngineKind, TransmissionKind},
     BrakeType,
@@ -44,11 +45,12 @@ use crate::{
     chassis::Chassis,
     coupled::Couplings,
     driveline::track::{
-        DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline,
-        TrackedVehicleDescription, TrackedVehicleParts,
+        DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline, TrackShoe,
+        TrackedVehicleDescription, TrackedVehicleParts, VisualSelection,
     },
     joints::Solver,
     math::{Frame, Quat, Vec3},
+    mbs_yaml::utils::VisualizationType,
     physics::{contact_material::ContactMethod, BbContactSettings, Nsc, System},
     shaft::{checkpoint::Train, Shaft},
 };
@@ -665,6 +667,7 @@ impl TrackedModel {
             tracks: [left, right],
             gyration: o.gyration,
             aerodynamic_drag: o.aerodynamic_drag,
+            visualization: TrackedVisualization::default(),
         })
     }
 }
@@ -684,6 +687,167 @@ pub struct InstalledTracked {
     pub gyration: bool,
     /// The drag of `SetAerodynamicDrag`.
     pub aerodynamic_drag: Option<[f64; 3]>,
+    /// The visualization types of the subsystems ([Self::visual_shapes]).
+    pub visualization: TrackedVisualization,
+}
+
+/// The visualization type of each subsystem of a tracked wrapper
+/// (`SetChassisVisualizationType` and its siblings); all `NONE` after
+/// `Initialize`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackedVisualization {
+    pub chassis: VisualizationType,
+    pub sprocket: VisualizationType,
+    pub idler: VisualizationType,
+    pub suspension: VisualizationType,
+    pub idler_wheel: VisualizationType,
+    pub road_wheel: VisualizationType,
+    pub roller: VisualizationType,
+    pub track_shoe: VisualizationType,
+}
+
+impl Default for TrackedVisualization {
+    fn default() -> Self {
+        let none = VisualizationType::None;
+        Self {
+            chassis: none,
+            sprocket: none,
+            idler: none,
+            suspension: none,
+            idler_wheel: none,
+            road_wheel: none,
+            roller: none,
+            track_shoe: none,
+        }
+    }
+}
+
+impl InstalledTracked {
+    /// `SetChassisVisualizationType`: only `NONE` is accepted (false
+    /// otherwise, unchanged): the box primitives and the mesh file of
+    /// `M113_Chassis` and `Marder_Chassis` are not in the tables.
+    pub fn set_chassis_visualization_type(&mut self, vis: VisualizationType) -> bool {
+        let ok = vis == VisualizationType::None;
+        if ok {
+            self.visualization.chassis = vis;
+        }
+        ok
+    }
+
+    /// `SetSprocketVisualizationType`.
+    pub fn set_sprocket_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.sprocket = vis;
+    }
+
+    /// `SetIdlerVisualizationType`: the idler carrier and tensioner; any
+    /// type but `NONE` shows the primitives, as `ChTranslationalIdler` does.
+    pub fn set_idler_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.idler = vis;
+    }
+
+    /// `SetSuspensionVisualizationType`: the suspension arms; any type but
+    /// `NONE` shows the primitives, as `ChTranslationalDamperSuspension` does.
+    pub fn set_suspension_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.suspension = vis;
+    }
+
+    /// `SetIdlerWheelVisualizationType`.
+    pub fn set_idler_wheel_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.idler_wheel = vis;
+    }
+
+    /// `SetRoadWheelVisualizationType`.
+    pub fn set_road_wheel_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.road_wheel = vis;
+    }
+
+    /// `SetRollerVisualizationType` (the Marder rollers; the M113 has none).
+    pub fn set_roller_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.roller = vis;
+    }
+
+    /// `SetTrackShoeVisualizationType`: any type for band shoes; only `NONE`
+    /// for single-pin and double-pin shoes (false otherwise, unchanged): the
+    /// boxes, cylinders and mesh file of their classes are not in the tables.
+    pub fn set_track_shoe_visualization_type(&mut self, vis: VisualizationType) -> bool {
+        let band = matches!(self.vehicle.tracks[0].shoe, TrackShoe::Band(_));
+        let ok = band || vis == VisualizationType::None;
+        if ok {
+            self.visualization.track_shoe = vis;
+        }
+        ok
+    }
+
+    /// The visualization shapes of the subsystems after their
+    /// `Set*VisualizationType` calls, as `(body ID, shape)` pairs: the
+    /// sprocket gears, the track wheels and the band shoes with their web
+    /// segments take the shapes of [super::tracked::part_visuals] of their
+    /// classes, the idler carriers and the suspension arms those of
+    /// [TrackAssembly::visuals]. Bodies in the order of the left track then
+    /// the right: sprocket, idler carrier, idler wheel, suspension arms, road
+    /// wheels, rollers, shoes. `None` when a part class has no shapes in the
+    /// tables.
+    pub fn visual_shapes(&self) -> Option<Vec<(usize, ModelShape)>> {
+        use VisualizationType as V;
+        let v = self.visualization;
+        let mut out = Vec::new();
+        // The class that a description key of `class` names.
+        let named = |class: &str, key: &str| {
+            super::rows()
+                .find(|r| r.class == class && r.path == key)
+                .map(|r| r.value)
+        };
+        let add = |out: &mut Vec<(usize, ModelShape)>, bodies: &[usize], class: &str, vis| {
+            let shapes = part_visuals(class, vis)?;
+            for (body, list) in bodies.iter().zip(shapes) {
+                out.extend(list.into_iter().map(|shape| (*body, shape)));
+            }
+            Some(())
+        };
+        for (a, p) in self.tracks.iter().zip(&self.vehicle.tracks) {
+            let d = &p.description;
+            add(&mut out, &[a.sprocket], &d.sprocket.file, v.sprocket)?;
+            let select = VisualSelection {
+                idler: v.idler != V::None,
+                suspension: v.suspension != V::None,
+                ..VisualSelection::default()
+            };
+            let primitives = a.visuals(p, select)?.parts;
+            let shapes = |body: usize| {
+                primitives
+                    .iter()
+                    .filter(move |s| s.body == body)
+                    .map(move |s| {
+                        let shape = ModelShape::Primitive {
+                            shape: s.shape.clone(),
+                            name: String::new(),
+                        };
+                        (body, shape)
+                    })
+            };
+            out.extend(shapes(a.carrier));
+            let wheel = named(&d.idler.file, "Idler Wheel Input File")?;
+            add(&mut out, &[a.idler_wheel], wheel, v.idler_wheel)?;
+            for &arm in &a.arms {
+                out.extend(shapes(arm));
+            }
+            for (&body, s) in a.road_wheels.iter().zip(&d.suspensions) {
+                let wheel = named(&s.file, "Road Wheel Input File")?;
+                add(&mut out, &[body], wheel, v.road_wheel)?;
+            }
+            for (&body, r) in a.rollers.iter().zip(&d.rollers) {
+                add(&mut out, &[body], &r.file, v.roller)?;
+            }
+            if v.track_shoe != V::None {
+                for (&shoe, webs) in a.shoes.iter().zip(&a.connectors) {
+                    let bodies: Vec<usize> =
+                        std::iter::once(shoe).chain(webs.iter().copied()).collect();
+                    add(&mut out, &bodies, &d.shoes.file, v.track_shoe)?;
+                }
+            }
+        }
+        Some(out)
+    }
 }
 
 /// An initialized wrapper with its own system: `GetSystem`, `GetVehicle`,

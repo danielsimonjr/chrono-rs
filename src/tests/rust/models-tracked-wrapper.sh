@@ -13,6 +13,13 @@
 #    index (a web segment: shoe index * 1000 + segment), mass [kg], centre of mass xyz [m] and the rotation of the
 #    centre of mass frame e0..e3, after Initialize. Shoes and their connectors: the first two and the last of each
 #    side; web segments of the first shoe.
+# and OUT/wrapper-visual.csv, the shapes that the Set*VisualizationType methods of the wrappers add after Initialize,
+# one row per shape: vehicle (0 M113 single pin, 1 M113 band bushing, 2 Marder), run r (0 to 3: subsystem k of
+# sprocket, idler, suspension, idler wheel, road wheel, roller, track shoe gets the type (k + r) % 4 of NONE,
+# PRIMITIVES, MESH, COLLISION; the chassis and segmented shoes stay NONE), side, body kind and index as in
+# wrapper.csv (shoe 0 and the web segments of shoe 0), shape index in the visual model of the body (-1 for a body
+# without shapes), shape type (0 triangle mesh, 1 cylinder, 2 box, 3 line, 4 sphere, 9 other), vertex and face
+# count of a mesh (0 otherwise), the cylinder radius or the box length along x [m] (0 otherwise).
 # The cases (see rust/tests/models_tracked_wrapper.rs):
 #   0 M113 defaults; 1 M113 double pin with BDS driveline, shafts brake, an initial pose and forward speed;
 #   2 M113 double pin with two connectors, track bushings and RSDA, simple engine, fixed chassis with forward speed;
@@ -33,11 +40,17 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-tracked-wrapper.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 
+#include "chrono/assets/ChVisualShapeBox.h"
+#include "chrono/assets/ChVisualShapeCylinder.h"
+#include "chrono/assets/ChVisualShapeLine.h"
+#include "chrono/assets/ChVisualShapeSphere.h"
+#include "chrono/assets/ChVisualShapeTriangleMesh.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeShafts.h"
 #include "chrono_vehicle/tracked_vehicle/driveline/ChTrackDrivelineBDS.h"
@@ -57,7 +70,84 @@ cat > "$tmp/reference.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 
-static std::ofstream csv;
+static std::ofstream csv, vis_csv;
+
+// The shapes of the part bodies of a wrapper whose subsystems were given their visualization types.
+static void visuals(int vehicle, int run, ChTrackedVehicle& t) {
+    struct Row {
+        int side, kind;
+        size_t index;
+        ChBody* body;
+    };
+    std::vector<Row> rows;
+    for (auto side : {LEFT, RIGHT}) {
+        auto a = t.GetTrackAssembly(side);
+        rows.push_back({side, 1, 0, a->GetSprocket()->GetGearBody().get()});
+        rows.push_back({side, 2, 0, a->GetIdler()->GetCarrierBody().get()});
+        rows.push_back({side, 3, 0, a->GetIdler()->GetWheelBody().get()});
+        for (size_t i = 0; i < a->GetTrackSuspensions().size(); i++) {
+            rows.push_back({side, 4, i, a->GetTrackSuspension(i)->GetCarrierBody().get()});
+            rows.push_back({side, 5, i, a->GetTrackSuspension(i)->GetWheelBody().get()});
+        }
+        for (size_t i = 0; i < a->GetNumRollers(); i++)
+            rows.push_back({side, 6, i, a->GetRoller(i)->GetBody().get()});
+        auto s = a->GetTrackShoe(0);
+        rows.push_back({side, 7, 0, s->GetShoeBody().get()});
+        if (auto bb = std::dynamic_pointer_cast<ChTrackShoeBandBushing>(s))
+            for (size_t k = 0; k < bb->m_web_segments.size(); k++)
+                rows.push_back({side, 10, k, bb->m_web_segments[k].get()});
+    }
+    for (auto& r : rows) {
+        const auto model = r.body->GetVisualModel();
+        const size_t n = model ? model->GetNumShapes() : 0;
+        auto start = [&](long i) { vis_csv << vehicle << ',' << run << ',' << r.side << ',' << r.kind << ',' << r.index << ',' << i; };
+        if (n == 0) {
+            start(-1);
+            vis_csv << ",9,0,0,0\n";
+        }
+        for (size_t i = 0; i < n; i++) {
+            auto shape = model->GetShape(i);
+            int type = 9;
+            size_t nv = 0, nf = 0;
+            double size = 0;
+            if (auto m = std::dynamic_pointer_cast<ChVisualShapeTriangleMesh>(shape)) {
+                type = 0;
+                nv = m->GetMesh()->GetCoordsVertices().size();
+                nf = m->GetMesh()->GetIndicesVertices().size();
+            } else if (auto c = std::dynamic_pointer_cast<ChVisualShapeCylinder>(shape)) {
+                type = 1;
+                size = c->GetRadius();
+            } else if (auto b = std::dynamic_pointer_cast<ChVisualShapeBox>(shape)) {
+                type = 2;
+                size = b->GetLengths().x();
+            } else if (std::dynamic_pointer_cast<ChVisualShapeLine>(shape)) {
+                type = 3;
+            } else if (std::dynamic_pointer_cast<ChVisualShapeSphere>(shape)) {
+                type = 4;
+            }
+            start(long(i));
+            vis_csv << ',' << type << ',' << nv << ',' << nf << ',' << size << '\n';
+        }
+    }
+}
+
+// Subsystem k gets the visualization type (k + run) % 4; the chassis, and the track shoes unless band, NONE.
+template <class W>
+static void set_visuals(W& m, int run, bool band, bool rollers) {
+    const VisualizationType types[] = {VisualizationType::NONE, VisualizationType::PRIMITIVES, VisualizationType::MESH,
+                                       VisualizationType::COLLISION};
+    auto vis = [&](int k) { return types[(k + run) % 4]; };
+    m.SetChassisVisualizationType(VisualizationType::NONE);
+    m.SetSprocketVisualizationType(vis(0));
+    m.SetIdlerVisualizationType(vis(1));
+    m.SetSuspensionVisualizationType(vis(2));
+    m.SetIdlerWheelVisualizationType(vis(3));
+    m.SetRoadWheelVisualizationType(vis(4));
+    if constexpr (std::is_same_v<W, marder::Marder>)
+        if (rollers)
+            m.SetRollerVisualizationType(vis(5));
+    m.SetTrackShoeVisualizationType(band ? vis(6) : VisualizationType::NONE);
+}
 
 static void record(int c, ChTrackedVehicle& t) {
     struct Row {
@@ -147,6 +237,8 @@ int main(int, char** argv) {
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
     csv.open(std::string(argv[1]) + "/wrapper.csv");
     csv << std::setprecision(17);
+    vis_csv.open(std::string(argv[1]) + "/wrapper-visual.csv");
+    vis_csv << std::setprecision(17);
     using m113::M113;
     using marder::Marder;
     const ChCoordsys<> pose(ChVector3d(1.5, -2, 0.75), QuatFromAngleZ(0.4));
@@ -210,7 +302,28 @@ int main(int, char** argv) {
         m.Initialize();
         record(6, m.GetVehicle());
     }
-    if (!csv)
+    for (int run = 0; run < 4; run++) {
+        {
+            m113::M113 m;
+            m.Initialize();
+            set_visuals(m, run, false, false);
+            visuals(0, run, m.GetVehicle());
+        }
+        {
+            m113::M113 m;
+            m.SetTrackShoeType(TrackShoeType::BAND_BUSHING);
+            m.Initialize();
+            set_visuals(m, run, true, false);
+            visuals(1, run, m.GetVehicle());
+        }
+        {
+            marder::Marder m;
+            m.Initialize();
+            set_visuals(m, run, false, true);
+            visuals(2, run, m.GetVehicle());
+        }
+    }
+    if (!csv || !vis_csv)
         throw std::runtime_error("failed to write the output");
 }
 CPP
@@ -222,4 +335,4 @@ sources=("$models"/m113/*.cpp "$models"/m113/*/*.cpp "$models"/marder/*.cpp "$mo
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 mkdir -p "$tmp/files"
 "$tmp/reference" "$tmp/files" "$root/data" > "$tmp/log.txt" 2>&1 || { cat "$tmp/log.txt"; exit 1; }
-mv "$tmp/files/wrapper.csv" "$out/"
+mv "$tmp/files/wrapper.csv" "$tmp/files/wrapper-visual.csv" "$out/"

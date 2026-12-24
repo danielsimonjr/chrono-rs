@@ -91,7 +91,8 @@ fn part_info(class: &str) -> Option<String> {
     ))
 }
 
-fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String {
+// The JSON of a shape of [crate::vehicle_models::tracked::ModelShape].
+fn shape_json(s: &crate::vehicle_models::tracked::ModelShape) -> String {
     use crate::driveline::track::VisualShape;
     use crate::math::{Frame, Vec3};
     use crate::vehicle_models::tracked::ModelShape;
@@ -107,8 +108,7 @@ fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String
             q.z
         )
     };
-    let shape = |s: &ModelShape| {
-        match s {
+    match s {
         ModelShape::MeshFile { file, name } => format!(
             "{{\"type\":\"meshFile\",\"file\":{},\"name\":{}}}",
             quoted(Some(file)),
@@ -152,9 +152,15 @@ fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String
             format!("{{{body},\"name\":{}}}", quoted(Some(name)))
         }
     }
+}
+
+fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String {
+    let body = |b: &Vec<crate::vehicle_models::tracked::ModelShape>| {
+        format!(
+            "[{}]",
+            b.iter().map(shape_json).collect::<Vec<_>>().join(",")
+        )
     };
-    let body =
-        |b: &Vec<ModelShape>| format!("[{}]", b.iter().map(shape).collect::<Vec<_>>().join(","));
     format!(
         "[{}]",
         bodies.iter().map(body).collect::<Vec<_>>().join(",")
@@ -336,12 +342,16 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
     model.set_init_position(frame).then_some(model)
 }
 
+// The most numbers of one option (a rotation quaternion or the four wheel speeds).
+const MAX_OPTION_NUMBERS: usize = 4;
+
 // A `key=value` option of a wrapper INPUT with its numbers.
 type Setting<'a> = (&'a str, Vec<f64>);
 
 // The name and the `key=value` options of a NUL-separated wrapper INPUT,
 // each value a comma-separated list of finite numbers; None for a repeated
-// key, more than 32 options or a value that is not such a list.
+// key, more than 32 options, more than four numbers in one option or a value
+// that is not such a list.
 fn read_options(text: &str) -> Option<(&str, Vec<Setting<'_>>)> {
     let mut fields = text.split('\0');
     let name = fields.next()?;
@@ -349,6 +359,11 @@ fn read_options(text: &str) -> Option<(&str, Vec<Setting<'_>>)> {
     for field in fields {
         let (key, value) = field.split_once('=')?;
         if list.iter().any(|(k, _)| *k == key) || list.len() >= 32 {
+            return None;
+        }
+        // No option takes more than MAX_OPTION_NUMBERS numbers: refuse a longer
+        // list before it is collected.
+        if value.split(',').nth(MAX_OPTION_NUMBERS).is_some() {
             return None;
         }
         let numbers = value
@@ -396,10 +411,14 @@ fn pick(numbers: &[f64], n: usize) -> Option<usize> {
 /// or an option that the port does not build yet.
 #[no_mangle]
 pub extern "C" fn vehicle_model_tracked() -> usize {
-    let Some(model) = INPUT.with_borrow(|bytes| read_tracked(std::str::from_utf8(bytes).ok()?))
+    let Some((model, vis)) =
+        INPUT.with_borrow(|bytes| read_tracked(std::str::from_utf8(bytes).ok()?))
     else {
         return 0;
     };
+    if !vis.is_empty() {
+        return 0;
+    }
     let Ok(v) = model.initialize() else {
         return 0;
     };
@@ -413,18 +432,103 @@ pub extern "C" fn vehicle_model_tracked() -> usize {
     }
 }
 
-fn read_tracked(text: &str) -> Option<crate::vehicle_models::tracked_model::TrackedModel> {
+/// [crate::vehicle_models::tracked_model::InstalledTracked::visual_shapes]:
+/// build and `Initialize` the tracked wrapper of INPUT as
+/// [vehicle_model_tracked] does, give its subsystems the visualization types
+/// of the options `visChassis`, `visSprocket`, `visIdler`, `visSuspension`,
+/// `visIdlerWheel`, `visRoadWheel`, `visRoller` and `visTrackShoe` (0 NONE, 1
+/// PRIMITIVES, 2 MESH, 3 COLLISION; NONE when not given) and replace INPUT
+/// with the JSON array of the shapes: `{side, kind, index, shape}` with the
+/// body codes of [vehicle_model_tracked] and the shapes of
+/// [vehicle_model_get] kind 9. Returns the length in bytes, or -1 with
+/// nothing changed for refused options or a type that the setter refuses
+/// (the chassis and single-pin or double-pin shoes take only NONE).
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
+    let Some((model, vis)) =
+        INPUT.with_borrow(|bytes| read_tracked(std::str::from_utf8(bytes).ok()?))
+    else {
+        return -1;
+    };
+    let Ok(mut v) = model.initialize() else {
+        return -1;
+    };
+    let i = &mut v.installed;
+    for (k, t) in vis {
+        let ok = match k {
+            0 => i.set_chassis_visualization_type(t),
+            7 => i.set_track_shoe_visualization_type(t),
+            _ => {
+                match k {
+                    1 => i.set_sprocket_visualization_type(t),
+                    2 => i.set_idler_visualization_type(t),
+                    3 => i.set_suspension_visualization_type(t),
+                    4 => i.set_idler_wheel_visualization_type(t),
+                    5 => i.set_road_wheel_visualization_type(t),
+                    _ => i.set_roller_visualization_type(t),
+                }
+                true
+            }
+        };
+        if !ok {
+            return -1;
+        }
+    }
+    let Some(shapes) = v.installed.visual_shapes() else {
+        return -1;
+    };
+    let codes = tracked_bodies(&v);
+    let mut items = Vec::with_capacity(shapes.len());
+    for (body, shape) in &shapes {
+        let Some(&(side, kind, index, _)) = codes.iter().find(|c| c.3 == *body) else {
+            return -1;
+        };
+        items.push(format!(
+            "{{\"side\":{side},\"kind\":{kind},\"index\":{index},\"shape\":{}}}",
+            shape_json(shape)
+        ));
+    }
+    output(Some(format!("[{}]", items.join(","))))
+}
+
+// A visualization setting of [vehicle_model_tracked_visuals]: the subsystem
+// (0 chassis, 1 sprocket, 2 idler, 3 suspension, 4 idler wheel, 5 road wheel,
+// 6 roller, 7 track shoe) and the type.
+type VisSetting = (usize, crate::mbs_yaml::utils::VisualizationType);
+
+fn read_tracked(
+    text: &str,
+) -> Option<(
+    crate::vehicle_models::tracked_model::TrackedModel,
+    Vec<VisSetting>,
+)> {
     use crate::driveline::track::DoublePinTopology;
     use crate::math::{Quat, Vec3};
+    use crate::mbs_yaml::utils::VisualizationType as V;
     use crate::physics::contact_material::ContactMethod;
     use crate::vehicle_models::tracked_model::*;
     use crate::vehicle_models::wrapper::*;
+    const SUBSYSTEMS: [&str; 8] = [
+        "visChassis",
+        "visSprocket",
+        "visIdler",
+        "visSuspension",
+        "visIdlerWheel",
+        "visRoadWheel",
+        "visRoller",
+        "visTrackShoe",
+    ];
     let (name, fields) = read_options(text)?;
     let mut model = TrackedModel::new(name)?;
     let mut frame = model.options().init_position;
+    let mut vis = Vec::new();
     for (key, numbers) in fields {
         let pick = |n: usize| pick(&numbers, n);
         let flag = || pick(2).map(|x| x == 1);
+        if let Some(k) = SUBSYSTEMS.iter().position(|s| *s == key) {
+            vis.push((k, [V::None, V::Primitives, V::Mesh, V::Collision][pick(4)?]));
+            continue;
+        }
         let ok = match key {
             "contact" => {
                 model.set_contact_method([ContactMethod::Nsc, ContactMethod::Smc][pick(2)?]);
@@ -515,7 +619,40 @@ fn read_tracked(text: &str) -> Option<crate::vehicle_models::tracked_model::Trac
             return None;
         }
     }
-    model.set_init_position(frame).then_some(model)
+    model.set_init_position(frame).then_some((model, vis))
+}
+
+// The bodies of an initialized tracked wrapper in the order and with the
+// codes of [vehicle_model_tracked]: side, kind, index and body ID.
+fn tracked_bodies(
+    v: &crate::vehicle_models::tracked_model::TrackedVehicle,
+) -> Vec<(f64, f64, usize, usize)> {
+    use crate::driveline::track::TrackShoe;
+    let band = matches!(v.installed.vehicle.tracks[0].shoe, TrackShoe::Band(_));
+    let mut out = vec![(-1., 0., 0, v.chassis_body())];
+    for (s, a) in v.installed.tracks.iter().enumerate() {
+        let side = s as f64;
+        out.extend([(side, 1., 0, a.sprocket), (side, 2., 0, a.carrier)]);
+        out.push((side, 3., 0, a.idler_wheel));
+        for (kind, list) in [
+            (4., &a.arms),
+            (5., &a.road_wheels),
+            (6., &a.rollers),
+            (7., &a.shoes),
+        ] {
+            out.extend(list.iter().enumerate().map(|(i, &id)| (side, kind, i, id)));
+        }
+        for (i, list) in a.connectors.iter().enumerate() {
+            for (j, &id) in list.iter().enumerate() {
+                out.push(if band {
+                    (side, 10., 1000 * i + j, id)
+                } else {
+                    (side, 8. + j as f64, i, id)
+                });
+            }
+        }
+    }
+    out
 }
 
 // The values of [vehicle_model_tracked] for an initialized vehicle.
@@ -548,7 +685,6 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
         },
         _ => 0.,
     };
-    let band = matches!(v.installed.vehicle.tracks[0].shoe, TrackShoe::Band(_));
     let mut out = vec![
         tracks[0].shoes.len() as f64,
         tracks[1].shoes.len() as f64,
@@ -567,49 +703,11 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
         connectors,
         v.drag_force().map_or(0., |f| f.x),
     ];
-    let mut push = |side: f64, kind: f64, index: usize, id: usize| -> Option<()> {
+    for (side, kind, index, id) in tracked_bodies(v) {
         let b = w.body(id)?;
         let (p, q) = (b.position, b.orientation);
-        out.extend([
-            side,
-            kind,
-            index as f64,
-            b.mass(),
-            p.x,
-            p.y,
-            p.z,
-            q.w,
-            q.x,
-            q.y,
-            q.z,
-        ]);
-        Some(())
-    };
-    push(-1., 0., 0, v.chassis_body())?;
-    for (s, a) in tracks.iter().enumerate() {
-        let side = s as f64;
-        push(side, 1., 0, a.sprocket)?;
-        push(side, 2., 0, a.carrier)?;
-        push(side, 3., 0, a.idler_wheel)?;
-        for (kind, list) in [
-            (4., &a.arms),
-            (5., &a.road_wheels),
-            (6., &a.rollers),
-            (7., &a.shoes),
-        ] {
-            for (i, &id) in list.iter().enumerate() {
-                push(side, kind, i, id)?;
-            }
-        }
-        for (i, list) in a.connectors.iter().enumerate() {
-            for (j, &id) in list.iter().enumerate() {
-                if band {
-                    push(side, 10., 1000 * i + j, id)?;
-                } else {
-                    push(side, 8. + j as f64, i, id)?;
-                }
-            }
-        }
+        out.extend([side, kind, index as f64, b.mass(), p.x, p.y, p.z]);
+        out.extend([q.w, q.x, q.y, q.z]);
     }
     Some(out)
 }

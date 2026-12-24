@@ -9,7 +9,7 @@
 // and classes exactly.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createVehicleModels } from "../web/chrono.mjs";
+import { createVehicleModels, inspectConnectedObj } from "../web/chrono.mjs";
 
 const TOLERANCE = 1e-12;
 const module = await WebAssembly.compile(await readFile(
@@ -73,6 +73,69 @@ for (const r of rows.filter(row => row[0] === 0)) {
     near(`${what} mass`, mass, r[19]);
 }
 
+// The shapes of the Set*VisualizationType methods (models-tracked-wrapper-visual.csv): vehicle 0 M113, 1 M113 band
+// bushing, 2 Marder; in run r subsystem k gets type (k + r) % 4. Per body the count, type, mesh counts (the mesh files
+// as inspectConnectedObj reads them without normals and texture coordinates; not for the gear mesh, which is not
+// built) and the cylinder radius or box length along x.
+const visualRows = (await readFile(new URL("models-tracked-wrapper-visual.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const meshCounts = new Map();
+async function shapeNumbers(shape) {
+    switch (shape.type) {
+        case "meshFile": {
+            if (!meshCounts.has(shape.file)) {
+                const text = await readFile(new URL(`../../data/vehicle/${shape.file}`, import.meta.url), "utf8");
+                const obj = await inspectConnectedObj(module, text, { loadNormals: false, loadUV: false });
+                meshCounts.set(shape.file, [obj.positions.length / 3, obj.indices.length / 3]);
+            }
+            return [0, ...meshCounts.get(shape.file), 0];
+        }
+        case "gearMesh": return [0, Number.NaN, Number.NaN, 0];
+        case "mesh": return [0, shape.vertices.length, shape.faces.length, 0];
+        case "cylinder": return [1, 0, 0, shape.radius];
+        case "box": return [2, 0, 0, shape.size[0]];
+        case "outline": return [3, 0, 0, 0];
+        default: return [4, 0, 0, 0];
+    }
+}
+const subsystems = ["sprocket", "idler", "suspension", "idlerWheel", "roadWheel", "roller", "trackShoe"];
+const visTypes = ["none", "primitives", "mesh", "collision"];
+let visualShapes = 0;
+for (let vehicle = 0; vehicle < 3; vehicle++) {
+    for (let run = 0; run < 4; run++) {
+        const visualization = { chassis: "none" };
+        subsystems.forEach((s, k) => { visualization[s] = visTypes[(k + run) % 4]; });
+        if (vehicle !== 2) delete visualization.roller;
+        if (vehicle !== 1) visualization.trackShoe = "none";
+        const options = vehicle === 1 ? { trackShoe: "bandBushing" } : {};
+        const shapes = models.trackedModelVisuals(vehicle < 2 ? "M113" : "Marder", options, visualization);
+        const mine = visualRows.filter(r => r[0] === vehicle && r[1] === run);
+        const seen = new Set();
+        for (const r of mine) {
+            const key = r.slice(2, 5).join(" ");
+            if (seen.has(key)) continue;
+            seen.add(key);
+            // The web segments of shoe 0 have the index 1000 * 0 + segment in trackedModel.
+            const want = mine.filter(b => b.slice(2, 5).join(" ") === key && b[5] >= 0).map(b => b.slice(6, 10));
+            const got = [];
+            for (const s of shapes.filter(x => x.side === r[2] && x.kind === kinds[r[3]] && x.index === r[4])) {
+                got.push(await shapeNumbers(s.shape));
+            }
+            const at = `vehicle ${vehicle} run ${run} body ${key}`;
+            assert.equal(got.length, want.length, at);
+            got.forEach((g, i) => {
+                assert.equal(g[0], want[i][0], at);
+                if (!Number.isNaN(g[1])) assert.deepEqual(g.slice(1, 3), want[i].slice(1, 3), at);
+                near(at, g[3], want[i][3]);
+            });
+            visualShapes += want.length;
+        }
+    }
+}
+assert.throws(() => models.trackedModelVisuals("M113", {}, { chassis: "mesh" }), RangeError);
+assert.throws(() => models.trackedModelVisuals("M113", {}, { trackShoe: "primitives" }), RangeError);
+assert.equal(models.trackedModelVisuals("M113").length, 0);
+
 // Refused options throw and change nothing: unknown names and keys, setters of the M113 alone on the Marder, values
 // out of range, and options that the port does not build yet.
 for (const [name, options] of [
@@ -90,8 +153,27 @@ for (const [name, options] of [
 ]) {
     assert.throws(() => models.trackedModel(name, options), Error, `${name} ${JSON.stringify(options)}`);
 }
+// The raw export: an option takes at most four numbers, refused before they are collected; a refused call leaves
+// the output of the last accepted one.
+const raw = (await WebAssembly.instantiate(module, {})).exports;
+function rawTracked(text) {
+    const bytes = new TextEncoder().encode(text);
+    const at = raw.input_buffer(bytes.length) >>> 0;
+    new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    return raw.vehicle_model_tracked();
+}
+const accepted = rawTracked("M113\0rotation=1,0,0,0");
+assert.ok(accepted > 16);
+const before = new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, accepted).slice();
+assert.equal(rawTracked("M113\0rotation=1,0,0,0,0"), 0);
+assert.equal(rawTracked(`M113\0position=${Array(1 << 20).fill(1).join(",")}`), 0);
+assert.equal(rawTracked(`M113${"\0x=1".repeat(40)}`), 0);
+assert.equal(rawTracked("M113\0speed=1\0speed=2"), 0);
+assert.deepEqual(new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, accepted).slice(), before);
+assert.ok(raw.memory.buffer.byteLength < 96 << 20);
+
 const again = models.trackedModel("M113");
 assert.equal(again.bodies.length, models.trackedModel("M113", {}).bodies.length);
 
 console.log(`models_tracked_wrapper.mjs: ${rows.filter(r => r[0] === 0).length} cases, ${bodies} bodies, `
-    + `largest error ${worst.toExponential(3)}`);
+    + `${visualShapes} visual shapes, largest error ${worst.toExponential(3)}`);

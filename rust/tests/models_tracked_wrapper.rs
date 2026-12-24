@@ -21,10 +21,13 @@
 //! centre of mass), 1e-12 for the quaternion components; flags and counts
 //! exactly.
 use chrono_rs::{
-    driveline::track::{DoublePinTopology, TrackDriveline, TrackShoe},
+    driveline::track::{DoublePinTopology, TrackDriveline, TrackShoe, VisualShape},
     math::{Frame, Quat, Vec3},
+    mbs_yaml::utils::VisualizationType,
     physics::contact_material::ContactMethod,
+    surface::ObjReport,
     vehicle_models::{
+        tracked::ModelShape,
         tracked_model::{
             DrivelineTypeTv, TrackShoeType, TrackedModel, TrackedModelError, TrackedVehicle,
         },
@@ -338,4 +341,152 @@ fn a_second_vehicle_joins_a_given_system() {
     assert_eq!(second.chassis.body, n);
     assert_eq!(t.shafts.len(), 4);
     assert!(w.bodies().len() > 2 * n);
+}
+
+/// Type code, mesh vertex and face counts and size (cylinder radius, box
+/// length along x) of a shape, the columns of models-tracked-wrapper-visual.csv.
+fn shape_numbers(shape: &ModelShape) -> [f64; 4] {
+    match shape {
+        ModelShape::MeshFile { file, .. } => {
+            let text = std::fs::read_to_string(format!(
+                "{}/../data/vehicle/{file}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap();
+            let mesh = ObjReport::from_obj(&text, false, false).unwrap();
+            [
+                0.,
+                mesh.vertices.len() as f64,
+                mesh.indices.len() as f64,
+                0.,
+            ]
+        }
+        // The gear mesh of ChSprocket::CreateVisualizationMesh is not built: its
+        // counts are not compared (NaN).
+        ModelShape::GearMesh { .. } => [0., f64::NAN, f64::NAN, 0.],
+        ModelShape::Primitive { shape, .. } => match shape {
+            VisualShape::Mesh { vertices, faces } => {
+                [0., vertices.len() as f64, faces.len() as f64, 0.]
+            }
+            VisualShape::Cylinder { radius, .. } => [1., 0., 0., *radius],
+            VisualShape::Box { size, .. } => [2., 0., 0., size.x],
+            VisualShape::Outline { .. } => [3., 0., 0., 0.],
+            VisualShape::Sphere { .. } => [4., 0., 0., 0.],
+        },
+    }
+}
+
+/// The wrapper of a vehicle of the visual rows with the visualization types
+/// of a run: subsystem k gets type (k + run) % 4; the chassis and segmented
+/// shoes stay NONE.
+fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
+    let mut m = TrackedModel::new(if vehicle < 2 { "M113" } else { "Marder" }).unwrap();
+    if vehicle == 1 {
+        assert!(m.set_track_shoe_type(TrackShoeType::BandBushing));
+    }
+    let mut v = m.initialize().unwrap();
+    let types = [
+        VisualizationType::None,
+        VisualizationType::Primitives,
+        VisualizationType::Mesh,
+        VisualizationType::Collision,
+    ];
+    let vis = |k: usize| types[(k + run) % 4];
+    let i = &mut v.installed;
+    assert!(i.set_chassis_visualization_type(VisualizationType::None));
+    i.set_sprocket_visualization_type(vis(0));
+    i.set_idler_visualization_type(vis(1));
+    i.set_suspension_visualization_type(vis(2));
+    i.set_idler_wheel_visualization_type(vis(3));
+    i.set_road_wheel_visualization_type(vis(4));
+    if vehicle == 2 {
+        i.set_roller_visualization_type(vis(5));
+    }
+    let shoe = if vehicle == 1 {
+        vis(6)
+    } else {
+        VisualizationType::None
+    };
+    assert!(i.set_track_shoe_visualization_type(shoe));
+    v
+}
+
+#[test]
+fn visualization_types_match_the_compiled_wrappers() {
+    let rows: Vec<Vec<f64>> = include_str!("models-tracked-wrapper-visual.csv")
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    let mut shapes = 0;
+    for vehicle in 0..3 {
+        for run in 0..4 {
+            let v = visual_case(vehicle, run);
+            let port = v.installed.visual_shapes().unwrap();
+            let mut bodies = std::collections::BTreeSet::new();
+            let mine: Vec<&Vec<f64>> = rows
+                .iter()
+                .filter(|r| r[0] == vehicle as f64 && r[1] == run as f64)
+                .collect();
+            assert!(!mine.is_empty());
+            for r in &mine {
+                let (side, kind, index) = (r[2] as i64, r[3] as i64, r[4] as usize);
+                let id = match kind {
+                    10 => v.installed.tracks[side as usize].connectors[0][index],
+                    _ => body(&v, side, kind, index),
+                };
+                if !bodies.insert(id) {
+                    continue;
+                }
+                let want: Vec<[f64; 4]> = mine
+                    .iter()
+                    .filter(|b| b[2..5] == r[2..5] && b[5] >= 0.)
+                    .map(|b| [b[6], b[7], b[8], b[9]])
+                    .collect();
+                let got: Vec<[f64; 4]> = port
+                    .iter()
+                    .filter(|(b, _)| *b == id)
+                    .map(|(_, s)| shape_numbers(s))
+                    .collect();
+                let at = format!("vehicle {vehicle} run {run} body {:?}", &r[2..5]);
+                assert_eq!(got.len(), want.len(), "{at}: {got:?} against {want:?}");
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!(g[0], w[0], "{at}");
+                    if !g[1].is_nan() {
+                        assert_eq!([g[1], g[2]], [w[1], w[2]], "{at}");
+                    }
+                    near(&at, g[3], w[3]);
+                }
+                shapes += want.len();
+            }
+            // Every shape of the port is on a compared body or on a shoe past
+            // the first (with its web segments), which takes the shapes of the first.
+            let later: Vec<usize> = v
+                .installed
+                .tracks
+                .iter()
+                .flat_map(|a| {
+                    let webs = a.connectors.iter().skip(1).flatten().copied();
+                    a.shoes.iter().skip(1).copied().chain(webs)
+                })
+                .collect();
+            assert!(port
+                .iter()
+                .all(|(b, _)| bodies.contains(b) || later.contains(b)));
+        }
+    }
+    println!("visual: {shapes} shapes");
+}
+
+#[test]
+fn refused_visualization_types_leave_the_vehicle_unchanged() {
+    let mut v = TrackedModel::new("M113").unwrap().initialize().unwrap();
+    let before = v.installed.visualization;
+    assert!(!v
+        .installed
+        .set_chassis_visualization_type(VisualizationType::Mesh));
+    assert!(!v
+        .installed
+        .set_track_shoe_visualization_type(VisualizationType::Primitives));
+    assert_eq!(v.installed.visualization, before);
+    assert!(v.installed.visual_shapes().unwrap().is_empty());
 }
