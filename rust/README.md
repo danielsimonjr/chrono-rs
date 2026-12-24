@@ -11465,6 +11465,22 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   `laws.create("SINE")`, with methods named as in C++ (`getAmplitude`,
   `setFrequency`, `addPoint`, `setOperandFunction`). The replay
   core-function-law checks them against the compiled classes.
+- `particle::creator` holds the creators of ChRandomShapeCreator.h with a
+  `Distribution` for each size, ratio, twist and density: spheres, boxes,
+  cylinders along local Y, convex hulls, shavings and nested families by
+  count or mass, with callbacks. `particle::source::Source` is
+  ChParticleEmitter with these creators and the random positions,
+  velocities and alignments, and returns the births of a step.
+  `particle::processor::Processor` is ChParticleProcessor with its
+  triggers and events, and `Processor::remover_box` is
+  ChParticleRemoverBox. `await createParticleFactory(source, seed)` offers
+  the same classes. All laws share one ChRandom stream, where the C++ laws
+  seed themselves. `Families::setup` can be repeated, and `OnGeometry` places
+  its geometry at the given frame and covers the whole box;
+  `setup_compiled` and `set_compiled` (JavaScript `compiled: true`) give
+  the results of the C++ code. The particles are not wired into
+  `particle::Emitter` or a `System`. The replay particle-factory checks
+  them, with the number of draws.
 - `torque_functors::TorqueFunctor` holds the rotational functors of
   ChForceFunctors for a ChLinkRSDA (`linear_spring`, `nonlinear_spring`,
   `linear_damper`, `nonlinear_damper`, `linear_spring_damper`,
@@ -12320,7 +12336,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_models/robot | [Industrial robots](#industrial-robots), joint and tool trajectories, kinematics, gravity loads | Prescribed configurations. Transient motor loads, CAD models and controllers remain open. |
 | input_output, serialization | [ASCII component checkpoints](#curves-elements-and-component-state) and [JSON motor archives](#json-motor-archives) | ASCII covers ordered bodies and shafts without joints. JSON supports centered flywheels with shared angle and speed commands. Live checkpoints preserve shared commands and accumulated turns. |
 | geometry, collision | Primitive properties and queries, planar cams, spline curves and rational surface patches, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
-| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders from fixed or moving sources. Up to 2,048 active particles. |
+| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders from fixed or moving sources. Up to 2,048 active particles. `createParticleFactory` returns the births of the C++ creators, hulls and shavings included, without simulating them. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | gpu, multicore_math | [Double-precision Mat33 batches](#batched-33-matrices), serial and threaded CPU execution, [rectangular products on native and browser GPUs](gpu/README.md) | No multicore dynamics solver. Its GPU operations are limited to the rectangular products. |

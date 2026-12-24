@@ -550,6 +550,7 @@ mod nurbs_surface;
 mod opensim;
 mod output;
 mod particle_cloud;
+mod particle_factory;
 mod path_view;
 mod physical_smc;
 mod physics_core;
