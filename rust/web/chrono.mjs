@@ -1429,6 +1429,8 @@ function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
 }
 
 // The clipping distance 1e-3 (float) of ChLidarSensor.h:103 and ChRadarSensor.h:76.
+// SetSpindleConstraint of ChLinkMotorRotation, in the order of the Wasm codes.
+const SPINDLES = ["free", "revolute", "cylindrical", "oldham"];
 const CLIP_NEAR = Math.fround(1e-3);
 // The velocities of a compiled back-end of ChRadarSensor: false, "optix" or "vulkan".
 function radarQuirks(compiledQuirks = false) {
@@ -3207,12 +3209,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
-        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping.
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
+        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                ...unknown } = options;
-            const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies];
+                revoluteSphericalJacobian = false, ...unknown } = options;
+            const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
+                revoluteSphericalJacobian];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -4394,7 +4398,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // spindle is the SetSpindleConstraint of ChLinkMotorRotation: "revolute" (default), "free", "cylindrical" or
         // "oldham".
         addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, spindle = "revolute", ...unknown } = {}) {
-            const code = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            const code = SPINDLES.indexOf(spindle);
             check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) && code >= 0 &&
                 frame?.rotation?.length === 4);
             check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
@@ -4403,6 +4407,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setRotationSpeed(handle, speed) {
             check(wasm.set_rotation_speed(index(handle, wasm.joint_count()), speed));
+        },
+        // SetSpindleConstraint from the next step. A row that becomes active recovers the present gap.
+        // rotationSpeedTorque throws until that step.
+        setRotationSpindle(handle, spindle) {
+            const code = SPINDLES.indexOf(spindle);
+            check(code >= 0 && wasm.set_rotation_spindle(index(handle, wasm.joint_count()), code));
         },
         // GetMotorAngleDt in rad/s.
         rotationSpeedRate(handle) {
@@ -4475,6 +4485,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         addRevoluteSpherical(a, b, pivot, axis, ball) {
             check(wasm.compound_joint(1, id(a), id(b), ...vector(pivot), ...vector(axis), ...vector(ball)));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkRevoluteSpherical::GetConstraintViolation and its Jacobian at the present pose: for the length row
+        // and the plane row, the violation (m) and 12 entries (translation of A, rotation of A in A's axes,
+        // translation of B, rotation of B in B's axes); compiled gives the plane row of the compiled class.
+        revoluteSphericalRows(handle, compiled = false) {
+            check(typeof compiled === "boolean");
+            const count = wasm.revolute_spherical_rows(index(handle, wasm.joint_count()), compiled ? 1 : 0);
+            check(count === 26);
+            const values = Array.from(geometryResult(wasm, count));
+            return [values.slice(0, 13), values.slice(13, 26)];
         },
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
@@ -4636,19 +4657,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setPositionSetpoint(handle, value) {
             check(Number.isFinite(value) && wasm.motor_position_setpoint(index(handle, wasm.joint_count()), value));
         },
+        // Command an angle motor of addAngleSetpointMotor with the angle in radians (at most the travel in size).
+        setAngleSetpoint(handle, angle) {
+            check(Number.isFinite(angle) && wasm.motor_angle_setpoint(index(handle, wasm.joint_count()), angle));
+        },
         // ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a lock revolute at the frame and an angle drive about
         // its Z axis. Returns the drive; command it with setSteering (input in [-1, 1] times travel radians, travel
-        // below 2 pi in size). As for addLinearSetpointMotor, a motor added at time T takes its first rate over T.
+        // below 2 pi in size) or with setAngleSetpoint (radians, as SetSetpoint takes them). As for
+        // addLinearSetpointMotor, a motor added at time T takes its first rate over T.
         addAngleSetpointMotor(a, b, point, rotation, travel) {
             check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite) && Number.isFinite(travel));
             const handle = wasm.motor_angle_setpoint_add(id(a), id(b), ...vector(point), ...rotation, travel);
             check(handle >= 0);
             return handle;
         },
-        // The ChFunctionSetpoint of a setpoint motor: { value, rate, since, updated }, in the units of its command (the
-        // steering input for addAngleSetpointMotor, metres for addLinearSetpointMotor). SetSetpoint takes the rate over
-        // the seconds since the last command, and the function holds value and rate through steps without a command;
-        // updated is the value of the last Update, which the residual holds, or null before the first step.
+        // The ChFunctionSetpoint of a setpoint motor: { value, rate, since, updated }, in radians for
+        // addAngleSetpointMotor (travel times the steering input) and metres for addLinearSetpointMotor. SetSetpoint
+        // takes the rate over the difference of the summed system times since the last command (since), and the
+        // function holds value and rate through steps without a command; updated is the value of the last Update, which
+        // the residual holds, or null before the first step.
         setpointState(handle) {
             check(wasm.drive_setpoint_state(index(handle, wasm.joint_count())) === 5);
             const [value, rate, since, stepped, updated] = geometryResult(wasm, 5);
@@ -10739,11 +10766,14 @@ function shaftApi(wasm, coupled) {
     function driveLaw(law) {
         if (Number.isFinite(law)) return [0, law, 0, 0, 0];
         check(["ramp", "sine", "setpoint"].includes(law?.kind));
-        // A setpoint is either the state drivenMotorState returns ({ value, rate, since, updated }) or the record of one
-        // command per step ({ value, last, step }).
-        const state = law.kind === "setpoint" && (law.rate !== undefined || law.since !== undefined || law.updated !== undefined);
-        const values = state ? [law.updated === null || law.updated === undefined ? 5 : 4, law.value ?? 0, law.rate ?? 0,
-            law.since ?? 0, law.updated ?? 0] :
+        // A setpoint is either the state drivenMotorState returns ({ value, rate, clock, lastCall, updated }: the summed
+        // time of the motor and of its last command, in seconds) or the record of one command per step
+        // ({ value, last, step }). A value of the last Update that differs from the value needs a command at the clock.
+        const state = law.kind === "setpoint" && (law.rate !== undefined || law.clock !== undefined || law.updated !== undefined);
+        const updated = law.updated ?? null, clock = law.clock ?? 0, lastCall = law.lastCall ?? clock;
+        const values = state ? (updated === null ? [8, law.value ?? 0, law.rate ?? 0, clock, lastCall] :
+            Object.is(updated, law.value ?? 0) ? [6, law.value ?? 0, law.rate ?? 0, clock, lastCall] :
+            [7, law.value ?? 0, law.rate ?? 0, clock, lastCall === clock ? updated : NaN]) :
             law.kind === "setpoint" ? [3, law.value ?? 0, law.last ?? 0, law.step ?? 0, 0] :
             law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
             [2, law.amplitude, law.frequency, law.phase === undefined ? 0 : law.phase, law.shift === undefined ? 0 : law.shift];
@@ -10829,7 +10859,8 @@ function shaftApi(wasm, coupled) {
             check(wasm.shaft_drive_function(index(id, counts.links), ...driveLaw(law)));
         },
         // Command a motor with the law { kind: "setpoint" } for the next step. As ChFunctionSetpoint does, its rate is the
-        // difference over the time since the last command, and it holds value and rate through steps without a command.
+        // difference over the difference of the summed times since the last command, and it holds value and rate through
+        // steps without a command.
         setMotorSetpoint(id, value) {
             check(Number.isFinite(value) && wasm.shaft_drive_setpoint(index(id, counts.links), value));
         },
@@ -10858,7 +10889,8 @@ function shaftApi(wasm, coupled) {
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
                 tracked, acceleration, turns, wrapped, load, reactionA, reactionB, violation] = geometryResult(wasm, size);
             const law = kind === 0 ? x : kind === 1 ? { kind: "ramp", intercept: x, slope: y } :
-                kind === 4 || kind === 5 ? { kind: "setpoint", value: x, rate: y, since: z, updated: kind === 4 ? w : null } :
+                kind >= 6 && kind <= 8 ? { kind: "setpoint", value: x, rate: y, clock: z, lastCall: kind === 7 ? z : w,
+                    updated: kind === 8 ? null : kind === 6 ? x : w } :
                 { kind: "sine", amplitude: x, frequency: y, phase: z, shift: w };
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
@@ -11477,6 +11509,40 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             relocate([x, y], yaw) {
                 check(wasm.wheeled_sync_relocate(x, y, yaw));
             },
+            // WheeledVehicle::restart_from: write a recorded state (bodies with their id, position, rotation
+            // [w, x, y, z], velocity and angularVelocity in world axes; shafts with id, angle and speed; one tire
+            // history per wheel, bristles [brx, bry] and lagged { force, moment } or null; brakes, the braking input
+            // of the last synchronize of each brake (an empty list keeps them); gear, shiftElapsed,
+            // outputTorque, the throttle of the last synchronize and the steering setpoint { value, rate, clock,
+            // lastX, updated } or null). Throws, with the systems unchanged, for a state the vehicle refuses.
+            restartFrom(state) {
+                const { bodies, shafts, tires, brakes = [], gear, shiftElapsed, outputTorque, throttle, steering } =
+                    state ?? {};
+                const MAX = 4096;
+                check([bodies, shafts, tires, brakes].every(list => Array.isArray(list) && list.length <= MAX));
+                const values = [bodies.length];
+                for (const b of bodies) {
+                    check(b?.rotation?.length === 4);
+                    values.push(b.id, ...vector(b.position), ...b.rotation, ...vector(b.velocity),
+                        ...vector(b.angularVelocity));
+                }
+                values.push(shafts.length);
+                for (const h of shafts) values.push(h.id, h.angle, h.speed);
+                values.push(tires.length);
+                for (const t of tires) {
+                    check(t?.bristles?.length === 2);
+                    const lag = t.lagged ?? null;
+                    values.push(...t.bristles, lag === null ? 0 : 1,
+                        ...(lag === null ? [0, 0, 0, 0, 0, 0] : [...vector(lag.force), ...vector(lag.moment)]));
+                }
+                values.push(brakes.length, ...brakes);
+                const s = steering ?? null;
+                const updated = s?.updated ?? null;
+                values.push(gear, shiftElapsed, outputTorque, throttle, s === null ? 0 : 1, s?.value ?? 0,
+                    s?.rate ?? 0, s?.clock ?? 0, s?.lastX ?? 0, updated === null ? 0 : 1, updated ?? 0);
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.wheeled_sync_restart(values.length));
+            },
             // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
             // index; each call adds another one, up to 256 chassis loads.
             setAerodynamicDrag(cd, area, airDensity) {
@@ -11540,6 +11606,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             enableBrakeLocking(lock, { compiledQuirks = false } = {}) {
                 check(typeof lock === "boolean" && typeof compiledQuirks === "boolean" &&
                     wasm.wheeled_sync_switch(compiledQuirks ? 4 : 0, lock ? 1 : 0));
+            },
+            // WheeledVehicle::set_brake_lag: the brakes apply the command of the previous step, as the compiled
+            // ChLinkLockBrake does in a system without contacts; off by default.
+            setBrakeLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(5, lag ? 1 : 0));
             },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).

@@ -1,8 +1,9 @@
 // Setpoint motors commanded every fourth step through Wasm: the table of motor_setpoint_substeps.rs (compiled
 // ChLinkMotorRotationAngle and ChLinkMotorLinearPosition with a ChFunctionSetpoint that holds its value and rate through
-// the steps without a call; a second call at the same time keeps the rate). setpointState gives the value and rate of
-// the function. Tolerance 1e-11 relative to the larger of one and the expected value. Rejected calls leave the motor
-// as it was.
+// the steps without a call; a second call at the same time keeps the rate; scene 3 is commanded before every step from
+// step 3 on). setpointState gives the value and rate of the function, compared bit for bit: the rate is the difference
+// over the difference of the summed system times. Tolerance of the other columns 1e-11 relative to the larger of one
+// and the expected value. Rejected calls leave the motor as it was.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftSystem, createSystem } from "../web/chrono.mjs";
@@ -11,15 +12,20 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("motor-setpoint-substeps.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 180);
+assert.equal(rows.length, 240);
 assert.ok(rows.every(r => r.length === 19));
 // Scene 2 is the angle motor with 6.5 times the schedule and a travel of 6 rad: it turns beyond pi.
 const TOLERANCE = 1e-11, DT = 1e-3, TAU = 2 * Math.PI;
 const travel = scene => scene === 2 ? 6 : 1;
-const called = step => (step - 1) % 4 === 0 && step < 49;
+// The setpoints that the generator gives SetSetpoint before a step.
+const everyStep = k => 0.1 + 0.02 * (k - 3) - 0.0003 * (k - 3) * (k - 3);
+const calls = (scene, step, scheduled) => {
+    const [called, twice, first] = scene === 3 ? [step >= 3 && (step < 40 || step > 44), step === 30 || step === 50, 0.7] :
+        [(step - 1) % 4 === 0 && step < 49, step === 21, [1, 0.5, 6.5][scene] * 0.9];
+    return !called ? [] : twice ? [first, scheduled] : [scheduled];
+};
 let worst = 0;
-for (let scene = 0; scene < 3; scene++) {
-    const scale = [1, 0.5, 6.5][scene];
+for (let scene = 0; scene < 4; scene++) {
     const world = await createSystem(module, [0, 0, 0]);
     world.setNsc();
     world.setJointSolver("chrono-psor");
@@ -29,18 +35,15 @@ for (let scene = 0; scene < 3; scene++) {
     const truss = world.addBody({ mass: 1, fixed: true });
     const motor = scene !== 1 ? world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], travel(scene)) :
         world.addLinearSetpointMotor(truss, body, [0, 0, 0], [0, 0, 1]);
-    const command = value => scene !== 1 ? world.setSteering(motor, -value / travel(scene)) :
+    const command = value => scene !== 1 ? world.setAngleSetpoint(motor, -value) :
         world.setPositionSetpoint(motor, value);
     assert.deepEqual(world.setpointState(motor), { value: 0, rate: 0, since: 0, updated: null });
     if (scene !== 1) assert.throws(() => world.setpointState(0), RangeError);
     assert.throws(() => world.setpointState(motor + 1), RangeError);
     for (const v of rows.filter(r => r[0] === scene)) {
-        if (called(v[1])) {
-            if (v[1] === 21) command(scale * 0.9);
-            command(v[3]);
-        }
+        for (const setpoint of calls(scene, v[1], scene === 3 ? everyStep(v[1]) : v[3])) command(setpoint);
         world.step(DT);
-        // A checkpoint keeps the history of the function and the residual of the last Update (drive tags 15 and 16).
+        // A checkpoint keeps the history of the function and the residual of the last Update (drive tags 19 and 20).
         const kept = world.setpointState(motor);
         world.restore(world.checkpoint());
         assert.deepEqual(world.setpointState(motor), kept);
@@ -49,7 +52,9 @@ for (let scene = 0; scene < 3; scene++) {
         assert.deepEqual(world.setpointState(motor), before);
         const s = world.state(body);
         const q = s.orientation[0] * v[6] < 0 ? s.orientation.map(x => -x) : s.orientation;
-        const sign = scene !== 1 ? -travel(scene) : 1;
+        const sign = scene !== 1 ? -1 : 1;
+        assert.ok(sign * before.value === v[3] && sign * before.rate === v[4],
+            `scene ${scene} step ${v[1]}: function ${[sign * before.value, sign * before.rate]} vs ${v.slice(3, 5)}`);
         // GetMotorAngle counts the turns: the angle takes the turn of the expected value.
         const angle = 2 * Math.atan2(q[3], q[0]);
         const actual = [world.time, sign * before.value, sign * before.rate,
@@ -92,12 +97,18 @@ for (const angle of [true, false]) {
         assert.deepEqual(t.drivenMotorState(id).command, [0.2, (0.2 - 0.1) / DT]);
     }
     const { law } = t.drivenMotorState(id);
-    assert.deepEqual(law, { kind: "setpoint", value: 0.2, rate: (0.2 - 0.1) / DT, since: DT + DT + DT, updated: 0.2 });
+    assert.deepEqual(law,
+        { kind: "setpoint", value: 0.2, rate: (0.2 - 0.1) / DT, clock: DT + DT + DT + DT, lastCall: DT, updated: 0.2 });
     t.setMotorFunction(id, law);
     assert.deepEqual(t.drivenMotorState(id).law, law);
     t.setMotorFunction(id, { ...law, updated: null });
     assert.deepEqual(t.drivenMotorState(id).law, { ...law, updated: null });
-    for (const bad of [{ rate: NaN }, { since: -1 }, { updated: Infinity }, { value: Infinity }]) {
+    // A value of the last Update apart from the value needs a command at the clock.
+    t.setMotorFunction(id, { ...law, updated: 0.1, lastCall: law.clock });
+    assert.deepEqual(t.drivenMotorState(id).law, { ...law, updated: 0.1, lastCall: law.clock });
+    t.setMotorFunction(id, law);
+    for (const bad of [{ rate: NaN }, { clock: -1 }, { lastCall: 1 }, { updated: 0.1 }, { updated: Infinity },
+        { value: Infinity }]) {
         assert.throws(() => t.setMotorFunction(id, { ...law, ...bad }), RangeError);
     }
     assert.throws(() => t.setMotorSetpoint(id, NaN), RangeError);

@@ -30,17 +30,27 @@ impl Drive {
                 modulation,
                 can_lock,
                 locked,
+                updated,
             } => {
                 // Tag 18: locked while locking is disabled, the one state in
-                // which the lock does not follow from the command.
-                w.u8(if locked == (can_lock && modulation > 0.99) {
-                    5
-                } else {
-                    18
+                // which the lock does not follow from the command. Tags 21 and
+                // 22 are tags 5 and 18 of a brake with the torque of the last
+                // Update and add the command of its last step.
+                let follows = locked == (can_lock && modulation > 0.99);
+                w.u8(match (self.stale, follows) {
+                    (false, true) => 5,
+                    (false, false) => 18,
+                    (true, true) => 21,
+                    (true, false) => 22,
                 })?;
                 w.f64(max_torque)?;
                 w.f64(modulation)?;
-                w.bool(can_lock)
+                w.bool(can_lock)?;
+                if self.stale {
+                    w.bool(updated.is_some())?;
+                    w.f64(updated.unwrap_or(0.))?;
+                }
+                Some(())
             }
             Kind::Linear { local_b } => {
                 w.u8(1)?;
@@ -111,26 +121,29 @@ impl Drive {
                 setpoint,
             } => {
                 // A constant function has tag 12. A motor without history and without the residual of the last Update
-                // keeps the original tag 7. Tags 15 and 16 (with the residual of the last Update) store the rate, the
-                // time since the last command and the value of the last Update; tags 11 and 13 are the records of one
-                // command per step and are only read.
+                // keeps the original tag 7. Tags 19 and 20 (with the residual of the last Update) store the held angle,
+                // the rate, the clock, the time of the last command and the value of the last Update, in radians; tags 11
+                // and 13 are the records of one command per step and are only read. Tags 15 and 16 held the time since
+                // the last command and the input in steering units, and are refused; tag 17 is the stale rack.
                 let fresh = SetpointState {
-                    value: input,
+                    value: travel * input,
                     ..SetpointState::default()
                 };
                 let history = setpoint.filter(|s| self.stale || *s != fresh);
                 w.u8(match (setpoint, history) {
                     (None, _) => 12,
                     (Some(_), None) => 7,
-                    (Some(_), Some(_)) if self.stale => 16,
-                    (Some(_), Some(_)) => 15,
+                    (Some(_), Some(_)) if self.stale => 20,
+                    (Some(_), Some(_)) => 19,
                 })?;
                 w.quat(neutral)?;
                 w.f64(travel)?;
                 w.f64(input)?;
                 if let Some(history) = history {
+                    w.f64(history.value)?;
                     w.f64(history.rate)?;
-                    w.f64(history.since)?;
+                    w.f64(history.clock)?;
+                    w.f64(history.last_x)?;
                     w.bool(history.updated.is_some())?;
                     w.f64(history.updated.unwrap_or(0.))?;
                 }
@@ -227,21 +240,31 @@ impl Drive {
                     helix,
                 }
             }
-            tag @ (5 | 18) if speed == 0. && limit.is_none() => {
+            tag @ (5 | 18 | 21 | 22) if speed == 0. && limit.is_none() => {
                 let max_torque = r.f64()?;
                 let modulation = r.f64()?;
                 if max_torque <= 0. || !(0.0..=1.).contains(&modulation) {
                     return None;
                 }
                 let can_lock = r.bool()?;
-                if tag == 18 && can_lock {
+                stale = tag >= 21;
+                let held = tag == 18 || tag == 22;
+                let updated = if stale && r.bool()? {
+                    Some(r.f64()?)
+                } else if stale {
+                    (r.f64()? == 0.).then_some(None)?
+                } else {
+                    None
+                };
+                if updated.is_some_and(|u| !(0.0..=1.).contains(&u)) || (held && can_lock) {
                     return None;
                 }
                 Kind::Brake {
                     max_torque,
                     modulation,
                     can_lock,
-                    locked: tag == 18 || (can_lock && modulation > 0.99),
+                    locked: held || (can_lock && modulation > 0.99),
+                    updated,
                 }
             }
             tag @ (6 | 8 | 17) if speed == 0. && limit.is_none() => {
@@ -281,11 +304,11 @@ impl Drive {
                     updated,
                 }
             }
-            tag @ (7 | 11 | 12 | 13 | 15 | 16) if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12 | 13 | 19 | 20) if speed == 0. && limit.is_none() => {
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
-                stale = tag == 13 || tag == 16;
+                stale = tag == 13 || tag == 20;
                 let setpoint = match tag {
                     12 => None,
                     11 | 13 => {
@@ -294,29 +317,37 @@ impl Drive {
                         if !(-1.0..=1.).contains(&last) || !(dt > 0. || (stale && dt == 0.)) {
                             return None;
                         }
-                        Some(SetpointState::from_last_step(input, last, dt)?)
+                        Some(SetpointState::from_last_step(
+                            travel * input,
+                            travel * last,
+                            dt,
+                        )?)
                     }
-                    15 | 16 => {
+                    19 | 20 => {
+                        let value = r.f64()?;
                         let rate = r.f64()?;
-                        let since = r.f64()?;
+                        let clock = r.f64()?;
+                        let last_x = r.f64()?;
                         let stepped = r.bool()?;
                         let updated = r.f64()?;
                         let state = SetpointState {
-                            value: input,
+                            value,
                             rate,
-                            since,
+                            clock,
+                            last_x,
                             updated: stepped.then_some(updated),
                         };
                         if !state.valid()
                             || (!stepped && updated != 0.)
-                            || !state.updated.is_none_or(|u| (-1.0..=1.).contains(&u))
+                            || value.abs() > travel.abs()
+                            || !state.updated.is_none_or(|u| u.abs() <= travel.abs())
                         {
                             return None;
                         }
                         Some(state)
                     }
                     _ => Some(SetpointState {
-                        value: input,
+                        value: travel * input,
                         ..SetpointState::default()
                     }),
                 };
@@ -532,6 +563,60 @@ mod tests {
     }
 
     #[test]
+    fn a_brake_with_the_torque_of_the_last_update_keeps_its_last_command() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        let mut brake = Drive::brake(0, 1, Vec3::X, 500., false, &bodies).unwrap();
+        assert!(brake.set_stale_residual(true));
+        assert_eq!(restore(brake, &bodies), Some(brake));
+        assert!(brake.set_braking(0.25));
+        brake.advance_target(1e-3);
+        assert!(brake.set_braking(0.75));
+        assert_eq!(brake.brake_lagged_command(), Some(0.25));
+        let back = restore(brake, &bodies).unwrap();
+        assert_eq!(back, brake);
+        assert_eq!(back.brake_lagged_command(), Some(0.25));
+        // The record of tag 21 written field by field: it reads back with the
+        // flag set and a command in 0 to 1; a clear flag with a nonzero command
+        // and a command above 1 are refused.
+        let record = |flag: bool, command: f64| {
+            let mut w = Writer::new(*b"TEST");
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.vec3(brake.axis_a).unwrap();
+            w.f64(0.).unwrap();
+            w.bool(false).unwrap();
+            w.u8(21).unwrap();
+            w.f64(500.).unwrap();
+            w.f64(0.75).unwrap();
+            w.bool(false).unwrap();
+            w.bool(flag).unwrap();
+            w.f64(command).unwrap();
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, *b"TEST").unwrap();
+            Drive::read(&mut r, &bodies).filter(|_| r.done())
+        };
+        assert_eq!(record(true, 0.25), Some(brake));
+        assert_eq!(
+            record(false, 0.),
+            Some(Drive {
+                kind: Kind::Brake {
+                    max_torque: 500.,
+                    modulation: 0.75,
+                    can_lock: false,
+                    locked: false,
+                    updated: None
+                },
+                ..brake
+            })
+        );
+        assert_eq!(record(false, 0.25), None);
+        assert_eq!(record(true, 1.5), None);
+    }
+
+    #[test]
     fn brake_records_validate_commands_and_motor_fields() {
         let bodies = [
             Body::new(1., Vec3::ZERO).unwrap(),
@@ -546,6 +631,7 @@ mod tests {
             modulation,
             can_lock: true,
             locked: false,
+            updated: None,
         };
         for invalid in [
             Drive { speed: 1., ..brake },
@@ -794,10 +880,14 @@ mod tests {
                 continue;
             };
             assert_eq!(stale, tag == 13);
-            let rate = if dt > 0. { (0.5 - last) / dt } else { 0. };
+            let rate = if dt > 0. {
+                (travel * 0.5 - travel * last) / dt
+            } else {
+                0.
+            };
             assert_eq!(state.rate, rate);
-            assert_eq!(state.updated, (dt > 0.).then_some(last));
-            assert_eq!(state.since, if dt > 0. && last == 0.5 { dt } else { 0. });
+            assert_eq!(state.updated, (dt > 0.).then_some(travel * last));
+            assert_eq!(state.since(), if dt > 0. && last == 0.5 { dt } else { 0. });
         }
     }
 
@@ -816,6 +906,10 @@ mod tests {
         arm.advance_target(0.001);
         let copy = restore(arm, &bodies).unwrap();
         assert_eq!(copy, arm);
+        // Without the residual of the last Update the history has a tag of its own, apart from the stale rack (17).
+        let mut updating = arm;
+        assert!(updating.set_stale_residual(false));
+        assert_eq!(restore(updating, &bodies), Some(updating));
         let Kind::AngularSteering {
             neutral,
             travel,
@@ -825,10 +919,11 @@ mod tests {
         else {
             unreachable!()
         };
-        let history = |rate, since, updated| SetpointState {
-            value: input,
+        let history = |rate, clock, updated| SetpointState {
+            value: travel * input,
             rate,
-            since,
+            clock,
+            last_x: clock,
             updated,
         };
         for setpoint in [

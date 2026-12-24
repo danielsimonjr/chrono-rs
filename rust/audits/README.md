@@ -30,12 +30,12 @@ item or a test that never names the item.
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
 | src/chrono/fea | 88 | 3229 | 653 | 93 | 2483 | 79.2% |
 | src/chrono/fea/multiphysics | 38 | 937 | 553 | 0 | 384 | 41.0% |
-| src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
+| src/chrono/functions | 33 | 625 | 64 | 94 | 467 | 87.9% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 73 | 7 | 90 | 55.2% |
-| src/chrono/physics | 110 | 3593 | 1618 | 191 | 1784 | 52.4% |
+| src/chrono/physics | 110 | 3593 | 1615 | 191 | 1787 | 52.5% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 7034 | 3602 | 20229 | 74.2% |
+| **All folders** | 1528 | 30865 | 7030 | 3603 | 20232 | 74.2% |
 
 ## Entries by header
 
@@ -449,7 +449,7 @@ item or a test that never names the item.
 | [ChFunctionRotationSQUAD.h](ChFunctionRotationSQUAD.h.tsv) | 19 | 3 | 3 | 13 | 3 / 3 / 13 | 3 / 3 / 13 | 3 / 3 / 13 | 81.3% | 81.3% | 81.3% |
 | [ChFunctionRotationSetpoint.h](ChFunctionRotationSetpoint.h.tsv) | 19 | 2 | 3 | 14 | 2 / 3 / 14 | 2 / 3 / 14 | 2 / 3 / 14 | 87.5% | 87.5% | 87.5% |
 | [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 1 | 5 | 35 | 0 / 5 / 36 | 1 / 5 / 35 | 0 / 5 / 36 | 100.0% | 97.2% | 100.0% |
-| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 1 | 2 | 17 | 1 / 2 / 17 | 1 / 5 / 14 | 1 / 2 / 17 | 94.4% | 93.3% | 94.4% |
+| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 6 / 14 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChFunctionSine.h](ChFunctionSine.h.tsv) | 23 | 2 | 3 | 18 | 0 / 3 / 20 | 2 / 3 / 18 | 0 / 3 / 20 | 100.0% | 90.0% | 100.0% |
 | [ChFunctionSineStep.h](ChFunctionSineStep.h.tsv) | 15 | 2 | 3 | 10 | 2 / 3 / 10 | 2 / 3 / 10 | 2 / 3 / 10 | 83.3% | 83.3% | 83.3% |
 | [ChAABB.h](ChAABB.h.tsv) | 37 | 0 | 0 | 37 | 0 / 0 / 37 | 0 / 0 / 37 | 0 / 0 / 37 | 100.0% | 100.0% | 100.0% |
@@ -564,7 +564,7 @@ item or a test that never names the item.
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 7 | 0 | 5 | 5 / 0 / 7 | 5 / 0 / 7 | 7 / 0 / 5 | 58.3% | 58.3% | 41.7% |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 0 | 18 | 15 / 0 / 18 | 15 / 0 / 18 | 15 / 0 / 18 | 54.5% | 54.5% | 54.5% |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 18 | 0 | 6 | 6 / 0 / 18 | 11 / 0 / 13 | 14 / 0 / 10 | 75.0% | 54.2% | 41.7% |
-| [ChLinkRevoluteSpherical.h](ChLinkRevoluteSpherical.h.tsv) | 26 | 21 | 0 | 5 | 11 / 0 / 15 | 18 / 0 / 8 | 17 / 0 / 9 | 57.7% | 30.8% | 34.6% |
+| [ChLinkRevoluteSpherical.h](ChLinkRevoluteSpherical.h.tsv) | 26 | 18 | 0 | 8 | 10 / 0 / 16 | 16 / 0 / 10 | 14 / 0 / 12 | 61.5% | 38.5% | 46.2% |
 | [ChLinkRevoluteTranslational.h](ChLinkRevoluteTranslational.h.tsv) | 33 | 25 | 0 | 8 | 18 / 0 / 15 | 18 / 0 / 15 | 25 / 0 / 8 | 45.5% | 45.5% | 24.2% |
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 53 | 0 | 11 | 51 / 0 / 13 | 51 / 0 / 13 | 53 / 0 / 11 | 20.3% | 20.3% | 17.2% |
 | [ChLinkUniversal.h](ChLinkUniversal.h.tsv) | 17 | 10 | 0 | 7 | 3 / 0 / 14 | 8 / 0 / 9 | 7 / 0 / 10 | 82.4% | 52.9% | 58.8% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 7034 | 3602 | 20229 | 5529 / 3607 / 21729 | 6319 / 3631 / 20915 | 6530 / 3648 / 20687 | 79.7% | 76.8% | 76.0% |
+| **All reviewed declarations** | 30865 | 7030 | 3603 | 20232 | 5527 / 3608 / 21730 | 6316 / 3632 / 20917 | 6526 / 3649 / 20690 | 79.7% | 76.8% | 76.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

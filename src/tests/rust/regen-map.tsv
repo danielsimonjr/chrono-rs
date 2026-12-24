@@ -40,6 +40,7 @@ archive-revolute.csv	archive-hinge	--revolute	cpp.csv
 archive-slider.csv	archive-hinge	--slider	cpp.csv
 archive-smc.csv	archive-hinge	--smc	cpp.csv
 archive-spherical.csv	archive-hinge	--spherical	cpp.csv
+archive-spindle.csv	archive-spindle		cpp.csv
 archive-spring.csv	archive-hinge	--spring	cpp.csv
 archive-tilted.csv	archive-hinge	--tilted	cpp.csv
 archive-torque.csv	archive-hinge	--torque	cpp.csv
@@ -120,6 +121,7 @@ vehicle-record.csv	vehicle-record		vehicle-record.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
 powertrain-queries.csv	powertrain-queries		queries.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
+wheeled-sync-state.csv	wheeled-sync		state.csv
 wheeled-queries.csv	wheeled-queries		queries.csv
 wheeled-reverse.csv	wheeled-reverse		reverse.csv
 wheeled-parking.csv	wheeled-parking		parking.csv
@@ -506,6 +508,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+rev-sph-jacobian.csv	rev-sph-jacobian		rows.csv
 joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
 joint-power.csv	joint-power		cpp.csv
@@ -632,6 +635,7 @@ motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
 motor-rotation-spindle.csv	motor-rotation-spindle		cpp.csv
+motor-rotation-spindle-switch.csv	motor-rotation-spindle-switch		cpp.csv
 joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
 modal-analysis-hz.csv	modal-analysis-hz		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
