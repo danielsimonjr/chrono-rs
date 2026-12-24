@@ -163,24 +163,41 @@ pub extern "C" fn wheeled_sync_add(
     qz: f64,
     speed: f64,
 ) -> usize {
-    let source = super::world_source();
-    if with_vehicle(|_| ()).is_some() {
-        return 0;
-    }
     let Some((spec, power)) = read_vehicle() else {
         return 0;
     };
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
+    install(|world, train, couplings| {
+        WheeledVehicle::install(
+            &spec,
+            power.as_ref(),
+            (world, train, couplings),
+            frame,
+            speed,
+        )
+    })
+}
+
+/// Install the vehicle that `build` adds to the shared world, train and
+/// couplings as the vehicle of these calls, and write DATA as
+/// [wheeled_sync_add] does. Returns the number of values, or 0 without
+/// calling `build` while the bodies of an installed vehicle are in the world,
+/// and 0 when `build` fails (it leaves the systems unchanged then).
+pub(super) fn install(
+    build: impl FnOnce(
+        &mut crate::physics::System,
+        &mut Train,
+        &mut crate::coupled::Couplings,
+    ) -> Option<WheeledVehicle>,
+) -> usize {
+    let source = super::world_source();
+    if with_vehicle(|_| ()).is_some() {
+        return 0;
+    }
     let installed = WORLD.with_borrow_mut(|world| {
         TRAIN.with_borrow_mut(|train| {
             COUPLINGS.with_borrow_mut(|couplings| {
-                let car = WheeledVehicle::install(
-                    &spec,
-                    power.as_ref(),
-                    (world, train, couplings),
-                    frame,
-                    speed,
-                )?;
+                let car = build(world, train, couplings)?;
                 Some((car, world.bodies().len()))
             })
         })

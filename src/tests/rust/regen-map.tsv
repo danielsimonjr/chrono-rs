@@ -561,6 +561,7 @@ models-tires-right.csv	models-tires		right.csv
 models-tires.csv	models-tires		tires.csv
 models-feda-tire-pressure.csv	models-feda-tire		pressure.csv
 models-feda-tire.csv	models-feda-tire		sweep.csv
+models-wrapper.csv	models-wrapper		run.csv
 models-wishbones-bodies.csv	models-wishbones		wishbones-bodies.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv

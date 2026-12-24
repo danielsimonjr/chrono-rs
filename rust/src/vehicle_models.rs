@@ -155,6 +155,7 @@ const TIR: [(&str, &str); 9] = [
 ];
 
 pub mod feda;
+pub mod wrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Row<'a> {
