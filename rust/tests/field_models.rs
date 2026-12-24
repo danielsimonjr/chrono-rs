@@ -190,6 +190,10 @@ fn run<M: FieldModel>(
     let [a, b, c] = material(&m);
     let [g0, g1] = gravity(&mut m);
     after(&m, model, rows, [a, b, c, g0, g1]);
+    // Nodes 4 to 11 belong to no element once C is removed as well: the
+    // model holds 12 nodes and its elements reach 4 of them.
+    assert!(m.remove_element(2));
+    assert_eq!((m.model_nodes(), m.num_nodes(false)), (12, 4));
 }
 
 #[test]
