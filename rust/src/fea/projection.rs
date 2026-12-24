@@ -225,15 +225,13 @@ fn face_speed(nodes: [&super::Node; 3], witness: Vec3) -> Result<Vec3, Error> {
     Ok(nodes[0].velocity * a + nodes[1].velocity * b + nodes[2].velocity * c)
 }
 
+// ChContactTriangleXYZ::ComputeUVfromP (fea::contact::triangle_plane_uv),
+// with a degenerate face rejected instead of the weights (3, -1, -1).
 fn face_weights([a, b, c]: [Vec3; 3], witness: Vec3) -> Result<[f64; 3], Error> {
-    let cross = (b - a).cross(c - a);
-    let length = super::chrono_length(cross);
-    if length < 1e-10 {
+    if super::chrono_length((b - a).cross(c - a)) < 1e-10 {
         return Err(Error::InvalidProjection);
     }
-    let normal = super::direction(cross, length);
-    let point = witness - normal * (witness - a).dot(normal);
-    let [u, v] = crate::geometry::triangle_uv([a, b, c], point);
+    let (u, v) = super::contact::triangle_plane_uv(witness, a, b, c);
     let weights = [1. - u - v, u, v];
     if weights.iter().any(|w| !w.is_finite()) {
         return Err(Error::InvalidProjection);

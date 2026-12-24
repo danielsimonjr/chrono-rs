@@ -222,3 +222,81 @@ pub extern "C" fn node_bushing_evaluate(commit: u32) -> usize {
         })
         .unwrap_or(0)
 }
+
+/// The code of a law at creation: 0 spherical, 1 plastic, 2 mate, 3 generic.
+fn law_code(law: NodeBushingLaw) -> f64 {
+    match law {
+        NodeBushingLaw::Spherical { .. } => 0.,
+        NodeBushingLaw::Plastic { .. } => 1.,
+        NodeBushingLaw::Mate { .. } => 2.,
+        NodeBushingLaw::Generic { .. } => 3.,
+    }
+}
+
+fn with_bushing<R>(f: impl FnOnce(&mut NodeBushing) -> Option<R>) -> Option<R> {
+    BUSHING.with_borrow_mut(|cell| f(&mut cell.as_mut()?.0))
+}
+
+/// The bushing (107 values): law (0 spherical, 1 plastic, 2 mate, 3 generic), stiffness and damping matrices
+/// (row-major 6×6), yield force (zero unless plastic), application frames A and B in the axes of A and B
+/// (position, rotation wxyz), neutral force, torque and displacement frame, plastic deformation and
+/// `SupportsCheckpoint`.
+#[no_mangle]
+pub extern "C" fn node_bushing_query() -> usize {
+    with_bushing(|b| {
+        let law = b.law();
+        let (k, d, y) = law.matrices();
+        let mut out = vec![law_code(law)];
+        out.extend(k.iter().chain(&d).flatten());
+        let y = y.unwrap_or(Vec3::ZERO);
+        let (fa, fb) = b.application_frames();
+        let (nf, nt, nd) = b.neutral();
+        let p = b.plastic_deformation();
+        out.extend([y.x, y.y, y.z]);
+        for f in [fa, fb] {
+            let (x, r) = (f.position, f.rotation);
+            out.extend([x.x, x.y, x.z, r.w, r.x, r.y, r.z]);
+        }
+        out.extend([nf.x, nf.y, nf.z, nt.x, nt.y, nt.z]);
+        out.extend([nd.position.x, nd.position.y, nd.position.z]);
+        out.extend([nd.rotation.w, nd.rotation.x, nd.rotation.y, nd.rotation.z]);
+        out.extend([p.x, p.y, p.z, b.supports_checkpoint() as u8 as f64]);
+        Some(publish(&out))
+    })
+    .unwrap_or(0)
+}
+
+/// Change the bushing: `what` 0 sets the law of the same kind from the stiffness and damping matrices and the yield
+/// force (75 values, read as at creation), 1 the application frames A and B (14), 2 the neutral force, torque and
+/// displacement frame of the generic law (13). Returns false and keeps the bushing for a rejected change.
+#[no_mangle]
+pub extern "C" fn node_bushing_set(what: u32) -> bool {
+    let count = [75, 14, 13];
+    let Some(v) = count.get(what as usize).and_then(|&n| input(n)) else {
+        return false;
+    };
+    with_bushing(|b| {
+        let ok = match what {
+            0 => {
+                let matrix =
+                    |s: usize| std::array::from_fn(|i| std::array::from_fn(|j| v[s + 6 * i + j]));
+                b.set_law(law(
+                    law_code(b.law()),
+                    matrix(0),
+                    matrix(36),
+                    vector(&v[72..]),
+                )?)
+            }
+            1 => b.set_application_frames(frame(&v), frame(&v[7..])),
+            _ => b.set_neutral(vector(&v), vector(&v[3..]), frame(&v[6..])),
+        };
+        ok.then_some(())
+    })
+    .is_some()
+}
+
+/// `SupportsCheckpoint` of `ChLoadNodeXYZRotForceAbs`: 1.
+#[no_mangle]
+pub extern "C" fn node_load_supports_checkpoint() -> u32 {
+    NodeForce::new(Vec3::ZERO).supports_checkpoint() as u32
+}
