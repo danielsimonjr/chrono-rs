@@ -279,3 +279,22 @@ fn jacobians_match_differences_of_the_violation_away_from_the_attachment() {
     }
     println!("largest difference {worst:.1e}");
 }
+
+// ConstraintsBiLoad_C adds factor C to the right-hand sides that are
+// already there (ChLinkFieldNode.cpp:599 to 601), here those that
+// IntToDescriptor wrote, without ConstraintsBiReset in between. Exact.
+#[test]
+fn bi_load_c_adds_to_the_right_hand_sides() {
+    let f = field(Vec3::new(1.3, 2.1, 2.7));
+    let body = Frame::new(Vec3::new(0.4, -0.2, 0.5), q(0.7, Vec3::new(0., 0., 1.)));
+    let mut l = FieldFrameLink::new(&f, 0, body, Some(Vec3::new(0.9, 1.7, 2.2))).unwrap();
+    let qc = [0.25, -0.5, 2.];
+    l.to_descriptor(0, &[0.; 3], &qc).unwrap();
+    let c = l.constraint_violation(&f, body).unwrap();
+    l.bi_load_c(&f, body, 0.5).unwrap();
+    let want: [f64; 3] = std::array::from_fn(|i| qc[i] + 0.5 * c[i]);
+    assert_eq!(l.right_hand_sides(), want);
+    l.bi_load_c(&f, body, 0.5).unwrap();
+    let want: [f64; 3] = std::array::from_fn(|i| want[i] + 0.5 * c[i]);
+    assert_eq!(l.right_hand_sides(), want);
+}
