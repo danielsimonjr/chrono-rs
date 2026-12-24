@@ -9940,8 +9940,9 @@ const material = k.material(steel, k.plasticity(myReturnMapping), damping);
 `createShellBst(source)` holds ChElementShellBST elements as the implicit FEA solvers use them (Rust `fea::elements::ShellBst` on `FeaNode` xyz nodes): `node(position)`, `material(kind, values, density)` with the elasticities of `createKirchhoffMaterials`, and `element()` with `setNodes([a, b, c], [farOf12, farOf20, farOf01])`, `addLayer(thickness, angle, material)` and `setupInitial()`.
 
 - `computeInternalForces()` returns the forces of the used nodes with the strains, curvatures, resultants and edge angles; `computeKRMmatricesGlobal(k, r, m)` is the forward difference of step 1e-10 of the C++ class with its lumped mass, so the material damping (left out by the C++ code) does not enter.
+- The solver hooks of ChElementBase and ChElementGeneric (`eleIntLoadResidualF`, `eleIntLoadResidualMv`, `eleIntLoadResidualFGravity`, `genericLumpedMassMd`, `loadKRMMatrices` and the others) scatter at the velocity offsets of the free nodes; in Rust they are the trait `fea::elements::FeaElement` and the functions of `fea::elements::generic`, written once for every element.
 - With `setCompiledQuirks(true)`, `evaluateSectionVelNorm(u, v, result)` adds the velocity to `result`, as ChElementShellBST.cpp:646 does; by default it returns the velocity.
-- `fea-shell-bst.csv` replays two elements, with three and with two neighbours: closed forms within 1e-16 of the largest entry, the stiffness within 7.3e-7, natively and in Wasm. The explicit `createShell` meshes above keep their own formulation of the element. One instance holds at most 4096 nodes, materials and elements each.
+- `fea-shell-bst.csv` replays two elements, with three and with two neighbours, and the ChElementGeneric hooks on them: closed forms within 3e-15 of the largest entry, the stiffness within 7.3e-7, natively and in Wasm. The explicit `createShell` meshes above keep their own formulation of the element. One instance holds at most 4096 nodes, materials and elements each.
 
 #### Contact forces on a shell
 

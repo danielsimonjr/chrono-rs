@@ -3,7 +3,7 @@
 
 use super::geometry::{index, Input};
 use super::kirchhoff::elasticity;
-use crate::fea::elements::{FeaNode, ShellBst};
+use crate::fea::elements::{generic, FeaElement, FeaNode, ShellBst};
 use crate::math::Vec3;
 use crate::shell_material::KirchhoffMaterial;
 use std::cell::RefCell;
@@ -301,6 +301,53 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
                 .concat(),
             )
         }
+        22 if !a.is_empty() => {
+            let mut r = a[1..].to_vec();
+            FeaElement::ele_int_load_residual_f(el, nodes, &mut r, a[0]).map(|_| r)
+        }
+        23 if a.len() % 2 == 1 => {
+            let l = (a.len() - 1) / 2;
+            let mut r = a[1..1 + l].to_vec();
+            el.ele_int_load_residual_mv(nodes, &mut r, &a[1 + l..], a[0])
+                .map(|_| r)
+        }
+        24 if a.len() >= 2 => {
+            let (mut md, mut error) = (a[2..].to_vec(), a[1]);
+            generic::ele_int_load_lumped_mass_md(el, nodes, &mut md, &mut error, a[0])?;
+            md.push(error);
+            Some(md)
+        }
+        25 if a.len() >= 4 => {
+            let mut r = a[4..].to_vec();
+            el.ele_int_load_residual_f_gravity(nodes, &mut r, v3(&a[..3])?, a[3])
+                .map(|_| r)
+        }
+        26 => el.compute_gravity_forces(nodes, v3(a)?),
+        27 if a.is_empty() => el.compute_mmatrix_global(nodes),
+        28 if a.len() == 3 => {
+            el.load_krm_matrices(nodes, a[0], a[1], a[2])?;
+            Some(el.generic().krm.clone())
+        }
+        30 if a.is_empty() => {
+            let b = |x: bool| f64::from(u8::from(x));
+            Some(vec![
+                b(el.generic().forces_up_to_date),
+                b(el.supports_checkpoint()),
+                el.num_coords_pos_level_active() as f64,
+                el.node_num_coords_pos_level_active(0) as f64,
+            ])
+        }
+        31 if a.len() == 1 => el.variables_fb_load_internal_forces(a[0]).map(|_| vec![1.]),
+        32 if a.is_empty() => el.variables_fb_increment_mq().map(|_| vec![1.]),
+        33 if a.is_empty() => Some([vec![0.], el.save_internal_state()].concat()),
+        34 => el.load_internal_state(a).and(one),
+        35 if a.len() == 1 => {
+            el.ele_do_integration();
+            el.element_update_end_step(a[0]);
+            el.compute_nodal_mass();
+            one
+        }
+        36 if a.is_empty() => Some(el.inject_krm_matrices().iter().map(|&i| i as f64).collect()),
         _ => None,
     }
 }

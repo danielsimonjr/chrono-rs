@@ -2,7 +2,7 @@
 //! one with its three neighbours and one without the second, set up, moved and
 //! asked for every output block of the generator (listed there).
 use chrono_rs::fea::elements::shell_bst::{BstLayer, ShapeVector, STIFFNESS_DELTA};
-use chrono_rs::fea::elements::{FeaNode, ShellBst};
+use chrono_rs::fea::elements::{generic, FeaElement, FeaNode, ShellBst};
 use chrono_rs::math::Vec3;
 use chrono_rs::shell_material::{KirchhoffElasticity, KirchhoffMaterial};
 use std::rc::Rc;
@@ -196,6 +196,43 @@ fn blocks(c: usize) -> Vec<Vec<f64>> {
         ]
         .concat(),
     );
+    // The generic hooks on vectors of 40 entries, with the offsets and the fixed node above.
+    let mut r = vec![0.5; 40];
+    FeaElement::ele_int_load_residual_f(&mut el, &nodes, &mut r, 0.7).unwrap();
+    assert!(el.generic().forces_up_to_date);
+    out.push(r);
+    let mut r = vec![0.5; 40];
+    let w: Vec<f64> = (0..40).map(|i| 0.1 * (i + 1) as f64).collect();
+    el.ele_int_load_residual_mv(&nodes, &mut r, &w, 0.3)
+        .unwrap();
+    out.push(r);
+    let (mut md, mut error) = (vec![0.25; 40], 0.125);
+    generic::ele_int_load_lumped_mass_md(&mut el, &nodes, &mut md, &mut error, 0.5).unwrap();
+    md.push(error);
+    let (mut own, mut error) = (vec![0.25; 40], 0.125);
+    FeaElement::ele_int_load_lumped_mass_md(&mut el, &nodes, &mut own, &mut error, 0.5).unwrap();
+    md.extend(own);
+    md.push(error);
+    out.push(md);
+    let g = Vec3::new(0.5, -9.81, 1.2);
+    let mut r = vec![0.5; 40];
+    el.ele_int_load_residual_f_gravity(&nodes, &mut r, g, 0.6)
+        .unwrap();
+    r.extend(el.compute_gravity_forces(&nodes, g).unwrap());
+    out.push(r);
+    out.push(el.compute_mmatrix_global(&nodes).unwrap());
+    el.load_krm_matrices(&nodes, 0., 0., 0.4).unwrap();
+    let mut o = el.generic().krm.clone();
+    FeaElement::update(&mut el);
+    assert!(!el.generic().forces_up_to_date);
+    el.load_krm_matrices(&nodes, 1.1, 0.2, 0.3).unwrap();
+    o.extend(&el.generic().krm);
+    o.extend([
+        b(el.supports_checkpoint()),
+        el.num_coords_pos_level_active() as f64,
+        el.node_num_coords_pos_level_active(0) as f64,
+    ]);
+    out.push(o);
     out
 }
 
@@ -205,28 +242,29 @@ fn replay_matches_the_compiled_bst_element() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 24);
+    assert_eq!(rows.len(), 36);
     let (mut worst, mut worst_k) = (0f64, 0f64);
     for c in 0..2 {
         let got = blocks(c);
-        let force_scale = rows[12 * c + 3]
+        let force_scale = rows[18 * c + 3]
             .iter()
             .skip(2)
             .fold(1f64, |s, v| s.max(v.abs()));
         for (blk, g) in got.iter().enumerate() {
-            let row = &rows[12 * c + blk];
+            let row = &rows[18 * c + blk];
             assert_eq!((row[0], row[1]), (c as f64, blk as f64));
             let e = &row[2..];
             assert_eq!(g.len(), e.len(), "case {c} block {blk}");
             let scale = e.iter().fold(1f64, |s, v| s.max(v.abs()));
-            let tol = if blk == 4 {
+            let stiffness = blk == 4 || blk == 17;
+            let tol = if stiffness {
                 stiffness_tolerance(force_scale)
             } else {
                 CLOSED * scale
             };
             for (i, (a, b)) in g.iter().zip(e).enumerate() {
                 let err = (a - b).abs();
-                if blk == 4 {
+                if stiffness {
                     worst_k = worst_k.max(err);
                 } else {
                     worst = worst.max(err / scale);
@@ -414,3 +452,65 @@ fn queries_of_the_set_up_element() {
     assert_eq!(el.k0(), Vec3::ZERO);
     assert_eq!(el.e0(), Vec3::ZERO);
 }
+
+#[test]
+fn generic_hooks_refuse_short_vectors_and_deprecated_calls() {
+    let (mut nodes, mut el, index) = build(0);
+    move_nodes(&mut nodes, &index);
+    for (k, node) in nodes.iter_mut().enumerate() {
+        node.set_offsets(0, 7 + 5 * k as u32);
+    }
+    let before = snapshot(&el);
+    // The last node writes at 32..35: a vector of 34 entries is refused and left as it was.
+    let mut r = vec![0.5; 34];
+    assert!(FeaElement::ele_int_load_residual_f(&mut el, &nodes, &mut r, 1.).is_none());
+    assert!(el
+        .ele_int_load_residual_mv(&nodes, &mut r, &vec![0.; 40], 1.)
+        .is_none());
+    assert!(el
+        .ele_int_load_residual_mv(&nodes, &mut vec![0.; 40], &r, 1.)
+        .is_none());
+    assert!(el
+        .ele_int_load_residual_f_gravity(&nodes, &mut r, Vec3::new(f64::NAN, 0., 0.), 1.)
+        .is_none());
+    let mut error = 0.;
+    assert!(
+        generic::ele_int_load_lumped_mass_md(&mut el, &nodes, &mut r, &mut error, 1.).is_none()
+    );
+    assert!(el.load_krm_matrices(&nodes, f64::NAN, 0., 0.).is_none());
+    assert_eq!(r, vec![0.5; 34]);
+    assert!(!el.generic().forces_up_to_date && el.generic().krm.is_empty());
+    assert_eq!(snapshot(&el), before);
+    // Only both factors zero select the mass branch: K alone loads the stiffness block.
+    el.load_krm_matrices(&nodes, 1.1, 0., 0.3).unwrap();
+    let k = el
+        .compute_krm_matrices_global(&nodes, 1.1, 0., 0.3)
+        .unwrap();
+    assert_eq!(el.generic().krm, k);
+    let m = el.compute_mmatrix_global(&nodes).unwrap();
+    assert!(k.iter().zip(&m).any(|(a, b)| (a - 0.3 * b).abs() > 1e-3));
+    // The deprecated C++ methods throw; here they are refused.
+    assert!(el.variables_fb_load_internal_forces(1.).is_none());
+    assert!(el.variables_fb_increment_mq().is_none());
+    // Checkpoints hold nothing beyond the state vectors.
+    assert!(el.save_internal_state().is_empty());
+    assert!(el.load_internal_state(&[]).is_some() && el.load_internal_state(&[1.]).is_none());
+    el.ele_do_integration();
+    el.element_update_end_step(0.5);
+    el.compute_nodal_mass();
+    assert_eq!(el.inject_krm_matrices(), vec![0, 1, 2, 3, 4, 5]);
+    assert_eq!(FeaElement::node(&el, 3), Some(3));
+    assert_eq!(FeaElement::state_block(&el, &nodes), el.state_block(&nodes));
+    // No gravity without density or acceleration.
+    assert!(el
+        .compute_gravity_forces(&nodes, Vec3::ZERO)
+        .unwrap()
+        .iter()
+        .all(|&f| f == 0.));
+    let mut g = GenericStateCheck::default();
+    g.0.forces_up_to_date = true;
+    assert_ne!(g.0, chrono_rs::fea::elements::GenericState::default());
+}
+
+#[derive(Default)]
+struct GenericStateCheck(chrono_rs::fea::elements::GenericState);

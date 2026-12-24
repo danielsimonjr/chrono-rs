@@ -9687,6 +9687,32 @@ export async function createShellBst(source) {
             // GetLayer for each layer: thickness, fiber angle and material density.
             layers: () => chunks(op(18), 3).map(([thickness, fiberAngle, density]) => ({ thickness, fiberAngle, density })),
             update: () => done(20),
+            // The hooks of ChElementBase and ChElementGeneric on solver vectors (R, w and Md indexed by the node offsets).
+            eleIntLoadResidualF: (r, c) => op(22, [c, ...r]),
+            eleIntLoadResidualMv: (r, w, c) => (check(r.length === w.length), op(23, [c, ...r, ...w])),
+            // The qualified ChElementGeneric::EleIntLoadLumpedMass_Md: the diagonal of M; the error is its off-diagonal sum.
+            genericLumpedMassMd(md, error, c) {
+                const o = op(24, [c, error, ...md]);
+                return { md: o.slice(0, md.length), error: o[md.length] };
+            },
+            eleIntLoadResidualFGravity: (r, g, c) => op(25, [...vector(g), c, ...r]),
+            computeGravityForces: g => op(26, vector(g)),
+            computeMmatrixGlobal: () => rows(op(27), size()),
+            // LoadKRMMatrices: returns the block Kstiffness() then holds.
+            loadKRMMatrices: (kFactor, rFactor, mFactor) => rows(op(28, [kFactor, rFactor, mFactor]), size()),
+            generic() {
+                const o = op(30);
+                return { forcesUpToDate: o[0] === 1, supportsCheckpoint: o[1] === 1, numCoordsPosLevelActive: o[2],
+                    nodeNumCoordsPosLevelActive: o[3] };
+            },
+            // Deprecated in C++, where they throw: refused here.
+            variablesFbLoadInternalForces: (factor = 1) => done(31, [factor]),
+            variablesFbIncrementMq: () => done(32),
+            saveInternalState: () => op(33).slice(1),
+            loadInternalState: values => done(34, values),
+            // EleDoIntegration, ElementUpdateEndStep(time) and ComputeNodalMass: no work for this element.
+            eleDoIntegration: (time = 0) => done(35, [time]),
+            injectKRMMatrices: () => op(36),
             // ShapeFunctions, ...DerivativeU, ...DerivativeV, ...DerivativeX and ...DerivativeY (with Jux).
             shapeFunctions(u, v) {
                 const o = op(21, [u, v]);

@@ -14,6 +14,7 @@
 //! shared pointers. A call returns `None`, with the element and the vectors unchanged, when a node index is out
 //! of range, a node is not an xyz node, a vector is too short or an input is not finite.
 
+use super::generic::{gravity_forces_triangle_prism, FeaElement, GenericState};
 use super::node::{FeaNode, NodeKind};
 use crate::math::{Quat, Vec3};
 use crate::shell_material::KirchhoffMaterial;
@@ -91,6 +92,7 @@ pub struct ShellBst {
     n: Vec3,
     m: Vec3,
     compiled_quirks: bool,
+    generic: GenericState,
 }
 
 impl Default for ShellBst {
@@ -124,6 +126,7 @@ impl ShellBst {
             n: z,
             m: z,
             compiled_quirks: false,
+            generic: GenericState::default(),
         }
     }
     /// Reproduce the compiled `EvaluateSectionVelNorm`, which adds the velocity to the vector it is given.
@@ -427,8 +430,14 @@ impl ShellBst {
         Some(())
     }
 
-    /// `Update`: nothing beyond the base class.
-    pub fn update(&mut self) {}
+    /// `Update`: as `ChElementGeneric::Update`, the internal forces are no longer current.
+    pub fn update(&mut self) {
+        self.generic.forces_up_to_date = false;
+    }
+    /// `ChElementGeneric::Kstiffness`: the state of the generic element, with the last loaded K, R, M block.
+    pub fn generic(&self) -> &GenericState {
+        &self.generic
+    }
 
     /// `GetDensity`: the thickness-weighted mean density of the layers (kg/m³); NaN without layers, as in C++.
     pub fn density(&self) -> f64 {
@@ -836,5 +845,63 @@ impl ShellBst {
             self.pos(nodes, 2)?,
         );
         Some(unit((b - a).cross(c - a)))
+    }
+}
+
+impl FeaElement for ShellBst {
+    fn num_nodes(&self) -> usize {
+        ShellBst::num_nodes(self)
+    }
+    fn num_coords_pos_level(&self) -> usize {
+        ShellBst::num_coords_pos_level(self)
+    }
+    fn node_num_coords_pos_level(&self, n: usize) -> usize {
+        ShellBst::node_num_coords_pos_level(self, n)
+    }
+    fn node(&self, n: usize) -> Option<usize> {
+        ShellBst::node(self, n)
+    }
+    fn state_block(&self, nodes: &[FeaNode]) -> Option<Vec<f64>> {
+        ShellBst::state_block(self, nodes)
+    }
+    fn compute_krm_matrices_global(
+        &mut self,
+        nodes: &[FeaNode],
+        kfactor: f64,
+        rfactor: f64,
+        mfactor: f64,
+    ) -> Option<Vec<f64>> {
+        ShellBst::compute_krm_matrices_global(self, nodes, kfactor, rfactor, mfactor)
+    }
+    fn compute_internal_forces(&mut self, nodes: &[FeaNode]) -> Option<Vec<f64>> {
+        ShellBst::compute_internal_forces(self, nodes)
+    }
+    /// The gravity of `ChElementGeneric` through the volume `ComputeNF` of the element and its mean density.
+    fn compute_gravity_forces(&self, nodes: &[FeaNode], g: Vec3) -> Option<Vec<f64>> {
+        self.check_nodes(nodes)?;
+        g.is_finite().then_some(())?;
+        let nf = |u: f64, v: f64, w: f64, q: &mut [f64], f: &[f64]| {
+            self.compute_nf_volume(u, v, w, q, f)
+        };
+        gravity_forces_triangle_prism(self.loadable_num_coords_vel_level(), self.density(), g, nf)
+    }
+    fn generic_state(&mut self) -> &mut GenericState {
+        &mut self.generic
+    }
+    fn update(&mut self) {
+        ShellBst::update(self)
+    }
+    /// The override of ChElementShellBST: a third of the mass on each main node.
+    fn ele_int_load_lumped_mass_md(
+        &mut self,
+        nodes: &[FeaNode],
+        md: &mut [f64],
+        error: &mut f64,
+        c: f64,
+    ) -> Option<()> {
+        ShellBst::ele_int_load_lumped_mass_md(self, nodes, md, error, c)
+    }
+    fn inject_krm_matrices(&self) -> Vec<usize> {
+        self.loadable_get_variables()
     }
 }

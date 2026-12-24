@@ -21,6 +21,14 @@
 #  9 LoadableStateIncrement of the position block by 0.01 (i + 1) per coordinate
 # 10 sub block offsets after NodeSetOffsetVelLevel(7 + 5 i), sizes, activity with node 1 fixed
 # 11 shape functions N, Nu, Nv at (0.2, 0.3), Nx and Ny of Jux
+# With the offsets and the fixed node of block 10, on vectors of 40 entries (R and Md start at 0.5 and 0.25):
+# 12 EleIntLoadResidual_F (c 0.7)
+# 13 EleIntLoadResidual_Mv of w_i = 0.1 (i + 1) (c 0.3)
+# 14 the qualified ChElementGeneric::EleIntLoadLumpedMass_Md (c 0.5, error 0.125) and its error, then the element's own
+# 15 EleIntLoadResidual_F_gravity of g (0.5, -9.81, 1.2) (c 0.6), then ComputeGravityForces
+# 16 ComputeMmatrixGlobal
+# 17 LoadKRMMatrices(0, 0, 0.4), Update, LoadKRMMatrices(1.1, 0.2, 0.3) (each Kstiffness matrix), SupportsCheckpoint,
+#    GetNumCoordsPosLevelActive and GetNodeNumCoordsPosLevelActive(0)
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -189,6 +197,50 @@ int main() {
         el->ShapeFunctionsDerivativeY(N, el->Jux, 0.2, 0.3);
         for (int i = 0; i < 3; i++) put(N(i));
         emit(11);
+        auto vec40 = [](double v) { ChVectorDynamic<> r(40); r.setConstant(v); return r; };
+        ChVectorDynamic<> R = vec40(0.5);
+        el->EleIntLoadResidual_F(R, 0.7);
+        for (int i = 0; i < 40; i++) put(R(i));
+        emit(12);
+        R = vec40(0.5);
+        ChVectorDynamic<> wv(40);
+        for (int i = 0; i < 40; i++) wv(i) = 0.1 * (i + 1);
+        el->EleIntLoadResidual_Mv(R, wv, 0.3);
+        for (int i = 0; i < 40; i++) put(R(i));
+        emit(13);
+        ChVectorDynamic<> Mg = vec40(0.25);
+        double err = 0.125;
+        el->ChElementGeneric::EleIntLoadLumpedMass_Md(Mg, err, 0.5);
+        for (int i = 0; i < 40; i++) put(Mg(i));
+        put(err);
+        Mg = vec40(0.25);
+        err = 0.125;
+        el->EleIntLoadLumpedMass_Md(Mg, err, 0.5);
+        for (int i = 0; i < 40; i++) put(Mg(i));
+        put(err);
+        emit(14);
+        R = vec40(0.5);
+        ChVector3d g(0.5, -9.81, 1.2);
+        el->EleIntLoadResidual_F_gravity(R, g, 0.6);
+        for (int i = 0; i < 40; i++) put(R(i));
+        ChVectorDynamic<> Fg(n);
+        el->ComputeGravityForces(Fg, g);
+        for (int i = 0; i < n; i++) put(Fg(i));
+        emit(15);
+        ChMatrixDynamic<> M(n, n);
+        el->ComputeMmatrixGlobal(M);
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++) put(M(i, j));
+        emit(16);
+        el->LoadKRMMatrices(0, 0, 0.4);
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++) put(el->Kstiffness().GetMatrix()(i, j));
+        el->Update();
+        el->LoadKRMMatrices(1.1, 0.2, 0.3);
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++) put(el->Kstiffness().GetMatrix()(i, j));
+        put(el->SupportsCheckpoint()), put(el->GetNumCoordsPosLevelActive()), put(el->GetNodeNumCoordsPosLevelActive(0));
+        emit(17);
     }
 }
 CPP

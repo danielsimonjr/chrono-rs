@@ -28,7 +28,7 @@ item or a test that never names the item.
 | src/chrono/collision/bullet | 3 | 109 | 29 | 40 | 40 | 58.0% |
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
-| src/chrono/fea | 88 | 3229 | 1232 | 49 | 1948 | 61.3% |
+| src/chrono/fea | 88 | 3229 | 1191 | 51 | 1987 | 62.5% |
 | src/chrono/fea/multiphysics | 38 | 937 | 553 | 0 | 384 | 41.0% |
 | src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 8568 | 3242 | 19055 | 69.0% |
+| **All folders** | 1528 | 30865 | 8527 | 3244 | 19094 | 69.1% |
 
 ## Entries by header
 
@@ -311,7 +311,7 @@ item or a test that never names the item.
 | [ChContinuumThermal.h](ChContinuumThermal.h.tsv) | 10 | 2 | 0 | 8 | 0 / 0 / 10 | 2 / 0 / 8 | 0 / 0 / 10 | 100.0% | 80.0% | 100.0% |
 | [ChElementANCF.h](ChElementANCF.h.tsv) | 3 | 3 | 0 | 0 | 2 / 0 / 1 | 3 / 0 / 0 | 3 / 0 / 0 | 33.3% | 0.0% | 0.0% |
 | [ChElementBar.h](ChElementBar.h.tsv) | 34 | 5 | 0 | 29 | 5 / 0 / 29 | 5 / 0 / 29 | 5 / 0 / 29 | 85.3% | 85.3% | 85.3% |
-| [ChElementBase.h](ChElementBase.h.tsv) | 32 | 28 | 0 | 4 | 26 / 0 / 6 | 27 / 0 / 5 | 24 / 0 / 8 | 18.8% | 15.6% | 25.0% |
+| [ChElementBase.h](ChElementBase.h.tsv) | 32 | 0 | 1 | 31 | 0 / 1 / 31 | 0 / 1 / 31 | 0 / 1 / 31 | 100.0% | 100.0% | 100.0% |
 | [ChElementBeam.h](ChElementBeam.h.tsv) | 13 | 13 | 0 | 0 | 8 / 0 / 5 | 13 / 0 / 0 | 8 / 0 / 5 | 38.5% | 0.0% | 38.5% |
 | [ChElementBeamANCF_3243.h](ChElementBeamANCF_3243.h.tsv) | 75 | 14 | 0 | 61 | 14 / 0 / 61 | 14 / 0 / 61 | 14 / 0 / 61 | 81.3% | 81.3% | 81.3% |
 | [ChElementBeamANCF_3333.h](ChElementBeamANCF_3333.h.tsv) | 76 | 15 | 0 | 61 | 15 / 0 / 61 | 15 / 0 / 61 | 15 / 0 / 61 | 80.3% | 80.3% | 80.3% |
@@ -321,7 +321,7 @@ item or a test that never names the item.
 | [ChElementBeamTaperedTimoshenkoFPM.h](ChElementBeamTaperedTimoshenkoFPM.h.tsv) | 19 | 5 | 0 | 14 | 4 / 0 / 15 | 5 / 0 / 14 | 4 / 0 / 15 | 78.9% | 73.7% | 78.9% |
 | [ChElementCableANCF.h](ChElementCableANCF.h.tsv) | 51 | 18 | 0 | 33 | 16 / 0 / 35 | 18 / 0 / 33 | 17 / 0 / 34 | 68.6% | 64.7% | 66.7% |
 | [ChElementCorotational.h](ChElementCorotational.h.tsv) | 5 | 4 | 0 | 1 | 3 / 0 / 2 | 4 / 0 / 1 | 3 / 0 / 2 | 40.0% | 20.0% | 40.0% |
-| [ChElementGeneric.h](ChElementGeneric.h.tsv) | 16 | 13 | 0 | 3 | 12 / 0 / 4 | 13 / 0 / 3 | 12 / 0 / 4 | 25.0% | 18.8% | 25.0% |
+| [ChElementGeneric.h](ChElementGeneric.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
 | [ChElementHexaANCF_3813.h](ChElementHexaANCF_3813.h.tsv) | 63 | 16 | 0 | 47 | 16 / 0 / 47 | 16 / 0 / 47 | 16 / 0 / 47 | 74.6% | 74.6% | 74.6% |
 | [ChElementHexaANCF_3813_9.h](ChElementHexaANCF_3813_9.h.tsv) | 80 | 11 | 0 | 69 | 11 / 0 / 69 | 11 / 0 / 69 | 11 / 0 / 69 | 86.3% | 86.3% | 86.3% |
 | [ChElementHexaANCF_3843.h](ChElementHexaANCF_3843.h.tsv) | 90 | 15 | 0 | 75 | 15 / 0 / 75 | 15 / 0 / 75 | 15 / 0 / 75 | 83.3% | 83.3% | 83.3% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 8568 | 3242 | 19055 | 6795 / 3247 / 20823 | 7770 / 3259 / 19836 | 7928 / 3297 / 19640 | 75.4% | 71.9% | 71.2% |
+| **All reviewed declarations** | 30865 | 8527 | 3244 | 19094 | 6757 / 3249 / 20859 | 7730 / 3261 / 19874 | 7892 / 3299 / 19674 | 75.5% | 72.0% | 71.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -77,29 +77,46 @@ function blocks(c) {
     out.push(el.subBlocks().flatMap(b => [b.offset, b.size, b.active ? 1 : 0]));
     const sf = el.shapeFunctions(0.2, 0.3);
     out.push([...sf.N, ...sf.Nu, ...sf.Nv, ...sf.Nx, ...sf.Ny]);
+    const v40 = x => Array(40).fill(x);
+    out.push(el.eleIntLoadResidualF(v40(0.5), 0.7));
+    assert.equal(el.generic().forcesUpToDate, true);
+    out.push(el.eleIntLoadResidualMv(v40(0.5), v40(0).map((_, i) => 0.1 * (i + 1)), 0.3));
+    const gm = el.genericLumpedMassMd(v40(0.25), 0.125, 0.5);
+    const own = el.eleIntLoadLumpedMassMd(v40(0.25), 0.125, 0.5);
+    out.push([...gm.md, gm.error, ...own.md, own.error]);
+    const g = [0.5, -9.81, 1.2];
+    out.push([...el.eleIntLoadResidualFGravity(v40(0.5), g, 0.6), ...el.computeGravityForces(g)]);
+    out.push(el.computeMmatrixGlobal().flat());
+    const k1 = el.loadKRMMatrices(0, 0, 0.4).flat();
+    el.update();
+    assert.equal(el.generic().forcesUpToDate, false);
+    const k2 = el.loadKRMMatrices(1.1, 0.2, 0.3).flat();
+    const gs = el.generic();
+    out.push([...k1, ...k2, gs.supportsCheckpoint ? 1 : 0, gs.numCoordsPosLevelActive, gs.nodeNumCoordsPosLevelActive]);
     return { out, el, nodes };
 }
 
 let worst = 0, worstK = 0;
 for (const c of [0, 1]) {
     const { out } = blocks(c);
-    const forceScale = rows[12 * c + 3].slice(2).reduce((s, v) => Math.max(s, Math.abs(v)), 1);
+    const forceScale = rows[18 * c + 3].slice(2).reduce((s, v) => Math.max(s, Math.abs(v)), 1);
     out.forEach((got, blk) => {
-        const row = rows[12 * c + blk];
+        const row = rows[18 * c + blk];
         assert.deepEqual(row.slice(0, 2), [c, blk]);
         const expected = row.slice(2);
         assert.equal(got.length, expected.length, `case ${c} block ${blk}`);
         const scale = expected.reduce((s, v) => Math.max(s, Math.abs(v)), 1);
-        const tol = blk === 4 ? stiffnessTolerance(forceScale) : CLOSED * scale;
+        const stiffness = blk === 4 || blk === 17;
+        const tol = stiffness ? stiffnessTolerance(forceScale) : CLOSED * scale;
         got.forEach((g, i) => {
             const err = Math.abs(g - expected[i]);
-            if (blk === 4) worstK = Math.max(worstK, err);
+            if (stiffness) worstK = Math.max(worstK, err);
             else worst = Math.max(worst, err / scale);
             assert.ok(err <= tol, `case ${c} block ${blk} entry ${i}: ${g} vs ${expected[i]}`);
         });
     });
 }
-assert.equal(rows.length, 24);
+assert.equal(rows.length, 36);
 
 // Queries, the velocity quirk and rejections.
 const { el, nodes } = blocks(1);
@@ -134,6 +151,15 @@ assert.throws(() => bst.material("isotropic", [70, 0.3], -1));
 assert.throws(() => bst.material("isotropic", [70, 1.5], 1));
 assert.throws(() => bst.node([NaN, 0, 0]));
 assert.deepEqual(el.setup(), before);
+assert.throws(() => el.variablesFbLoadInternalForces(1));
+assert.throws(() => el.variablesFbIncrementMq());
+assert.deepEqual(el.saveInternalState(), []);
+el.loadInternalState([]);
+assert.throws(() => el.loadInternalState([1]));
+el.eleDoIntegration(0.5);
+assert.deepEqual(el.injectKRMMatrices(), q.variables);
+assert.throws(() => el.eleIntLoadResidualF(Array(10).fill(0), 1));
+assert.deepEqual(el.computeGravityForces([0, 0, 0]), Array(15).fill(0));
 // A degenerate triangle: the set-up is refused and the nodes keep their reference.
 const line = bst.element();
 const p = [bst.node([0, 0, 0]), bst.node([1, 0, 0]), bst.node([2, 0, 0])];

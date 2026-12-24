@@ -4,9 +4,11 @@
 //! modules keep their own node arrays; these types carry the per-object
 //! queries and solver hooks of the C++ classes.
 
+pub mod generic;
 pub mod node;
 pub mod node_rot;
 pub mod shell_bst;
+pub use generic::{FeaElement, GenericState};
 pub use node::{FeaNode, NodeKind};
 pub use node_rot::FeaFrameNode;
 pub use shell_bst::ShellBst;
