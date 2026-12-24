@@ -148,24 +148,55 @@ impl Projection {
     }
 }
 
-// Compute the nine CalcInvRadialModel coefficients once per projection.
-// For P(z) = 1 + k1 z + k2 z² + k3 z³, Lagrange inversion gives the
-// coefficient of r^(2n) in the inverse ratio as [z^n] P(z)^(-m) / m,
-// m = 2n + 1. Expand B = P^(-m) using P B' = -m P' B.
-fn inverse_radial(k: [f64; 3]) -> [f64; 9] {
-    std::array::from_fn(|index| {
-        let n = index + 1;
-        let mut b = [0.; 10];
-        b[0] = 1.;
-        for i in 1..=n {
-            let mut sum = 0.;
-            for j in 1..=i.min(3) {
-                sum += (i + 2 * n * j) as f64 * k[j - 1] * b[i - j];
-            }
-            b[i] = -sum / i as f64;
-        }
-        b[n] / (2 * n + 1) as f64
-    })
+/// `CalcInvRadialModel`: the nine coefficients of the inverse ratio of
+/// P(z) = 1 + k1 z + k2 z² + k3 z³. The coefficient of r^(2n) is
+/// `[z^n] P(z)^(-m) / m` with m = 2n + 1 (Lagrange inversion). The terms are
+/// in the order of ChCameraSensor.cpp:104-128, so that the f32 values equal
+/// the compiled ones.
+pub(crate) fn inverse_radial([k1, k2, k3]: [f64; 3]) -> [f64; 9] {
+    let k21 = k1 * k1;
+    let k31 = k21 * k1;
+    let k41 = k21 * k21;
+    let k51 = k31 * k21;
+    let k61 = k31 * k31;
+    let k71 = k41 * k31;
+    let k81 = k41 * k41;
+    let k91 = k51 * k41;
+    let k22 = k2 * k2;
+    let k32 = k2 * k22;
+    let k42 = k22 * k22;
+    let k23 = k3 * k3;
+    let k33 = k23 * k3;
+    [
+        -k1,
+        3. * k21 - k2,
+        -12. * k31 + 8. * k1 * k2 - k3,
+        55. * k41 - 55. * k21 * k2 + 5. * k22 + 10. * k1 * k3,
+        -273. * k51 + 364. * k31 * k2 - 78. * k1 * k22 - 78. * k21 * k3 + 12. * k2 * k3,
+        1428. * k61 - 2380. * k41 * k2 + 840. * k21 * k22 - 35. * k32 + 560. * k31 * k3
+            - 210. * k1 * k2 * k3
+            + 7. * k23,
+        -7752. * k71 + 15504. * k51 * k2 - 7752. * k31 * k22 + 816. * k1 * k32 - 3876. * k41 * k3
+            + 2448. * k21 * k2 * k3
+            - 136. * k22 * k3
+            - 136. * k1 * k23,
+        43263. * k81 - 100947. * k61 * k2 + 65835. * k41 * k22 - 11970. * k21 * k32
+            + 285. * k42
+            + 26334. * k51 * k3
+            - 23940. * k31 * k2 * k3
+            + 3420. * k1 * k22 * k3
+            + 1710. * k21 * k23
+            - 171. * k2 * k23,
+        -246675. * k91 + 657800. * k71 * k2 - 531300. * k51 * k22 + 141680. * k31 * k32
+            - 8855. * k1 * k42
+            - 177100. * k61 * k3
+            + 212520. * k41 * k2 * k3
+            - 53130. * k21 * k22 * k3
+            + 1540. * k32 * k3
+            - 17710. * k31 * k23
+            + 4620. * k1 * k2 * k23
+            - 70. * k33,
+    ]
 }
 
 #[cfg(test)]

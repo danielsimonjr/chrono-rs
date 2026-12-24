@@ -178,9 +178,13 @@ impl RoundedBox {
             .unwrap_or_default()
     }
 
+    /// Read the class archive. None for dimensions that `new` refuses, such
+    /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChRoundedBox")? {
-            AnyGeometry::RoundedBox(solid) => solid,
+            AnyGeometry::RoundedBox(solid) => {
+                solid.filter(|s| Self::new(s.lengths(), s.sphere_radius()).is_some())
+            }
             _ => None,
         }
     }
@@ -277,9 +281,13 @@ impl RoundedCylinder {
             .unwrap_or_default()
     }
 
+    /// Read the class archive. None for dimensions that `new` refuses, such
+    /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChRoundedCylinder")? {
-            AnyGeometry::RoundedCylinder(solid) => solid,
+            AnyGeometry::RoundedCylinder(solid) => {
+                solid.filter(|s| Self::new(s.radius(), s.height(), s.sphere_radius()).is_some())
+            }
             _ => None,
         }
     }

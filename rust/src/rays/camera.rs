@@ -310,7 +310,7 @@ impl ColorCamera {
     }
 
     /// Rays for each pixel, or `None` for an invalid camera.
-    pub(super) fn samples(&self) -> Option<usize> {
+    pub(crate) fn samples(&self) -> Option<usize> {
         let samples = self.factor.checked_mul(self.factor)?;
         let limit = MAX_RAYS / (self.width * self.height);
         ((1..=limit).contains(&samples) && self.gamma > 0.).then_some(samples)

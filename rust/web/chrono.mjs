@@ -1,5 +1,6 @@
 import { loadApi } from "./loads.mjs";
-export { createImageFilters, createPhysCamera } from "./image.mjs";
+import { physControl, physFilterBits, physModel } from "./image.mjs";
+export { createImageFilters, createPhysCamera, drawSensorImage } from "./image.mjs";
 
 const stateVectors = new WeakMap();
 const stateLayouts = new WeakSet();
@@ -1429,6 +1430,8 @@ function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
 }
 
 // The clipping distance 1e-3 (float) of ChLidarSensor.h:103 and ChRadarSensor.h:76.
+// SetSpindleConstraint of ChLinkMotorRotation, in the order of the Wasm codes.
+const SPINDLES = ["free", "revolute", "cylindrical", "oldham"];
 const CLIP_NEAR = Math.fround(1e-3);
 // The velocities of a compiled back-end of ChRadarSensor: false, "optix" or "vulkan".
 function radarQuirks(compiledQuirks = false) {
@@ -3207,12 +3210,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
-        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping.
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
+        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                ...unknown } = options;
-            const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies];
+                revoluteSphericalJacobian = false, ...unknown } = options;
+            const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
+                revoluteSphericalJacobian];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -4394,7 +4399,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // spindle is the SetSpindleConstraint of ChLinkMotorRotation: "revolute" (default), "free", "cylindrical" or
         // "oldham".
         addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, spindle = "revolute", ...unknown } = {}) {
-            const code = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            const code = SPINDLES.indexOf(spindle);
             check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) && code >= 0 &&
                 frame?.rotation?.length === 4);
             check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
@@ -4403,6 +4408,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setRotationSpeed(handle, speed) {
             check(wasm.set_rotation_speed(index(handle, wasm.joint_count()), speed));
+        },
+        // SetSpindleConstraint from the next step. A row that becomes active recovers the present gap.
+        // rotationSpeedTorque throws until that step.
+        setRotationSpindle(handle, spindle) {
+            const code = SPINDLES.indexOf(spindle);
+            check(code >= 0 && wasm.set_rotation_spindle(index(handle, wasm.joint_count()), code));
         },
         // GetMotorAngleDt in rad/s.
         rotationSpeedRate(handle) {
@@ -4475,6 +4486,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         addRevoluteSpherical(a, b, pivot, axis, ball) {
             check(wasm.compound_joint(1, id(a), id(b), ...vector(pivot), ...vector(axis), ...vector(ball)));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkRevoluteSpherical::GetConstraintViolation and its Jacobian at the present pose: for the length row
+        // and the plane row, the violation (m) and 12 entries (translation of A, rotation of A in A's axes,
+        // translation of B, rotation of B in B's axes); compiled gives the plane row of the compiled class.
+        revoluteSphericalRows(handle, compiled = false) {
+            check(typeof compiled === "boolean");
+            const count = wasm.revolute_spherical_rows(index(handle, wasm.joint_count()), compiled ? 1 : 0);
+            check(count === 26);
+            const values = Array.from(geometryResult(wasm, count));
+            return [values.slice(0, 13), values.slice(13, 26)];
         },
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
@@ -4636,19 +4658,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setPositionSetpoint(handle, value) {
             check(Number.isFinite(value) && wasm.motor_position_setpoint(index(handle, wasm.joint_count()), value));
         },
+        // Command an angle motor of addAngleSetpointMotor with the angle in radians (at most the travel in size).
+        setAngleSetpoint(handle, angle) {
+            check(Number.isFinite(angle) && wasm.motor_angle_setpoint(index(handle, wasm.joint_count()), angle));
+        },
         // ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a lock revolute at the frame and an angle drive about
         // its Z axis. Returns the drive; command it with setSteering (input in [-1, 1] times travel radians, travel
-        // below 2 pi in size). As for addLinearSetpointMotor, a motor added at time T takes its first rate over T.
+        // below 2 pi in size) or with setAngleSetpoint (radians, as SetSetpoint takes them). As for
+        // addLinearSetpointMotor, a motor added at time T takes its first rate over T.
         addAngleSetpointMotor(a, b, point, rotation, travel) {
             check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite) && Number.isFinite(travel));
             const handle = wasm.motor_angle_setpoint_add(id(a), id(b), ...vector(point), ...rotation, travel);
             check(handle >= 0);
             return handle;
         },
-        // The ChFunctionSetpoint of a setpoint motor: { value, rate, since, updated }, in the units of its command (the
-        // steering input for addAngleSetpointMotor, metres for addLinearSetpointMotor). SetSetpoint takes the rate over
-        // the seconds since the last command, and the function holds value and rate through steps without a command;
-        // updated is the value of the last Update, which the residual holds, or null before the first step.
+        // The ChFunctionSetpoint of a setpoint motor: { value, rate, since, updated }, in radians for
+        // addAngleSetpointMotor (travel times the steering input) and metres for addLinearSetpointMotor. SetSetpoint
+        // takes the rate over the difference of the summed system times since the last command (since), and the
+        // function holds value and rate through steps without a command; updated is the value of the last Update, which
+        // the residual holds, or null before the first step.
         setpointState(handle) {
             check(wasm.drive_setpoint_state(index(handle, wasm.joint_count())) === 5);
             const [value, rate, since, stepped, updated] = geometryResult(wasm, 5);
@@ -10739,11 +10767,14 @@ function shaftApi(wasm, coupled) {
     function driveLaw(law) {
         if (Number.isFinite(law)) return [0, law, 0, 0, 0];
         check(["ramp", "sine", "setpoint"].includes(law?.kind));
-        // A setpoint is either the state drivenMotorState returns ({ value, rate, since, updated }) or the record of one
-        // command per step ({ value, last, step }).
-        const state = law.kind === "setpoint" && (law.rate !== undefined || law.since !== undefined || law.updated !== undefined);
-        const values = state ? [law.updated === null || law.updated === undefined ? 5 : 4, law.value ?? 0, law.rate ?? 0,
-            law.since ?? 0, law.updated ?? 0] :
+        // A setpoint is either the state drivenMotorState returns ({ value, rate, clock, lastCall, updated }: the summed
+        // time of the motor and of its last command, in seconds) or the record of one command per step
+        // ({ value, last, step }). A value of the last Update that differs from the value needs a command at the clock.
+        const state = law.kind === "setpoint" && (law.rate !== undefined || law.clock !== undefined || law.updated !== undefined);
+        const updated = law.updated ?? null, clock = law.clock ?? 0, lastCall = law.lastCall ?? clock;
+        const values = state ? (updated === null ? [8, law.value ?? 0, law.rate ?? 0, clock, lastCall] :
+            Object.is(updated, law.value ?? 0) ? [6, law.value ?? 0, law.rate ?? 0, clock, lastCall] :
+            [7, law.value ?? 0, law.rate ?? 0, clock, lastCall === clock ? updated : NaN]) :
             law.kind === "setpoint" ? [3, law.value ?? 0, law.last ?? 0, law.step ?? 0, 0] :
             law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
             [2, law.amplitude, law.frequency, law.phase === undefined ? 0 : law.phase, law.shift === undefined ? 0 : law.shift];
@@ -10829,7 +10860,8 @@ function shaftApi(wasm, coupled) {
             check(wasm.shaft_drive_function(index(id, counts.links), ...driveLaw(law)));
         },
         // Command a motor with the law { kind: "setpoint" } for the next step. As ChFunctionSetpoint does, its rate is the
-        // difference over the time since the last command, and it holds value and rate through steps without a command.
+        // difference over the difference of the summed times since the last command, and it holds value and rate through
+        // steps without a command.
         setMotorSetpoint(id, value) {
             check(Number.isFinite(value) && wasm.shaft_drive_setpoint(index(id, counts.links), value));
         },
@@ -10858,7 +10890,8 @@ function shaftApi(wasm, coupled) {
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
                 tracked, acceleration, turns, wrapped, load, reactionA, reactionB, violation] = geometryResult(wasm, size);
             const law = kind === 0 ? x : kind === 1 ? { kind: "ramp", intercept: x, slope: y } :
-                kind === 4 || kind === 5 ? { kind: "setpoint", value: x, rate: y, since: z, updated: kind === 4 ? w : null } :
+                kind >= 6 && kind <= 8 ? { kind: "setpoint", value: x, rate: y, clock: z, lastCall: kind === 7 ? z : w,
+                    updated: kind === 8 ? null : kind === 6 ? x : w } :
                 { kind: "sine", amplitude: x, frequency: y, phase: z, shift: w };
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
@@ -11477,6 +11510,40 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             relocate([x, y], yaw) {
                 check(wasm.wheeled_sync_relocate(x, y, yaw));
             },
+            // WheeledVehicle::restart_from: write a recorded state (bodies with their id, position, rotation
+            // [w, x, y, z], velocity and angularVelocity in world axes; shafts with id, angle and speed; one tire
+            // history per wheel, bristles [brx, bry] and lagged { force, moment } or null; brakes, the braking input
+            // of the last synchronize of each brake (an empty list keeps them); gear, shiftElapsed,
+            // outputTorque, the throttle of the last synchronize and the steering setpoint { value, rate, clock,
+            // lastX, updated } or null). Throws, with the systems unchanged, for a state the vehicle refuses.
+            restartFrom(state) {
+                const { bodies, shafts, tires, brakes = [], gear, shiftElapsed, outputTorque, throttle, steering } =
+                    state ?? {};
+                const MAX = 4096;
+                check([bodies, shafts, tires, brakes].every(list => Array.isArray(list) && list.length <= MAX));
+                const values = [bodies.length];
+                for (const b of bodies) {
+                    check(b?.rotation?.length === 4);
+                    values.push(b.id, ...vector(b.position), ...b.rotation, ...vector(b.velocity),
+                        ...vector(b.angularVelocity));
+                }
+                values.push(shafts.length);
+                for (const h of shafts) values.push(h.id, h.angle, h.speed);
+                values.push(tires.length);
+                for (const t of tires) {
+                    check(t?.bristles?.length === 2);
+                    const lag = t.lagged ?? null;
+                    values.push(...t.bristles, lag === null ? 0 : 1,
+                        ...(lag === null ? [0, 0, 0, 0, 0, 0] : [...vector(lag.force), ...vector(lag.moment)]));
+                }
+                values.push(brakes.length, ...brakes);
+                const s = steering ?? null;
+                const updated = s?.updated ?? null;
+                values.push(gear, shiftElapsed, outputTorque, throttle, s === null ? 0 : 1, s?.value ?? 0,
+                    s?.rate ?? 0, s?.clock ?? 0, s?.lastX ?? 0, updated === null ? 0 : 1, updated ?? 0);
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.wheeled_sync_restart(values.length));
+            },
             // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
             // index; each call adds another one, up to 256 chassis loads.
             setAerodynamicDrag(cd, area, airDensity) {
@@ -11540,6 +11607,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             enableBrakeLocking(lock, { compiledQuirks = false } = {}) {
                 check(typeof lock === "boolean" && typeof compiledQuirks === "boolean" &&
                     wasm.wheeled_sync_switch(compiledQuirks ? 4 : 0, lock ? 1 : 0));
+            },
+            // WheeledVehicle::set_brake_lag: the brakes apply the command of the previous step, as the compiled
+            // ChLinkLockBrake does in a system without contacts; off by default.
+            setBrakeLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(5, lag ? 1 : 0));
             },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
@@ -13563,6 +13635,80 @@ export async function createSensorManager(source) {
             lag: d[5], collectionWindow: d[6], parent: d[7],
             offset: { position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)) }, filters: list };
     }
+    const lenses = ["pinhole", "fov", "radial"];
+    const integrators = ["path", "volumetric", "transient", "timeGated", "miTransient", "legacy"];
+    const shapes = ["rectangular", "elliptical"];
+    const modes = ["strongest", "mean", "first", "last", "dual"];
+    const codeOf = (list, name) => {
+        const i = list.indexOf(name);
+        check(i >= 0);
+        return i;
+    };
+    const bit = on => (check(typeof on === "boolean"), on ? 1 : 0);
+    // The getters of a sensor of raySensor: of pending sensor `index` when h is -1, else of sensor `index` of manager h.
+    function settings(h, index) {
+        const n = wasm.sensor_settings(h, index);
+        if (n < 0) return null;
+        const v = Array.from(geometryResult(wasm, n));
+        const kind = classes[v[0]];
+        const result = { kind, launchSize: [v[1], v[2]], fov: v[3] };
+        if (kind === "lidar") {
+            return { ...result, maxAngle: v[4], minAngle: v[5], maxDistance: v[6], near: v[7], shape: shapes[v[8]],
+                sampleRadius: v[9], horizontal: v[10], vertical: v[11], mode: modes[v[12]], dual: modes[v[12]] === "dual",
+                compiledQuirks: v[13] === 1 };
+        }
+        if (kind === "radar") return { ...result, verticalFov: v[4], maxDistance: v[5], near: v[6] };
+        Object.assign(result, { lens: lenses[v[4]], lensParameters: v.slice(5, 14), radial: v.slice(14, 17) });
+        if (kind === "depth") result.maxDepth = v[17];
+        if (kind !== "camera" && kind !== "physCamera") return result;
+        Object.assign(result, { denoiser: v[17] === 1, indirect: v[18] === 1, integrator: integrators[v[19]], gamma: v[20],
+            factor: v[21], fog: v[22] === 1 });
+        if (kind === "camera") return result;
+        return { ...result,
+            control: { fNumber: v[23], exposureTime: v[24], iso: v[25], focalLength: v[26], focusDistance: v[27] },
+            model: { sensorWidth: v[28], pixelSize: v[29], maxSceneLight: v[30], efficiencies: v.slice(31, 34),
+                defocusGain: v[34], defocusBias: v[35], vignettingGain: v[36], aggregatorGain: v[37],
+                curve: ["gamma", "sigmoid", "linear"][v[38]], gamma: v[39], responseGains: v.slice(40, 43),
+                responseBiases: v.slice(43, 46), darkCurrents: v.slice(46, 49), noiseGains: v.slice(49, 52),
+                readNoise: v.slice(52, 55), fpnSeed: v[55] } };
+    }
+    // The setters of the ray-traced sensor classes: false, with the sensor unchanged, for a refused value or a class
+    // without the setter.
+    function rayState(h, index) {
+        const change = (what, values) => {
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            return wasm.sensor_change(h, index, what) === 1;
+        };
+        return {
+            settings: () => settings(h, index),
+            setLens: lens => change(0, [codeOf(lenses, lens)]),
+            setRadial: radial => change(1, vector(radial)),
+            setGamma: gamma => change(2, [gamma]),
+            setFov: fov => change(8, [fov]),
+            setSampleFactor: factor => change(3, [factor]),
+            setFog: on => change(4, [bit(on)]),
+            setMaxDepth: depth => change(5, [depth]),
+            setControl: control => change(6, physControl(control)),
+            setModel(model) {
+                const { values, fpnSeed } = physModel(model);
+                return change(7, [...values, fpnSeed]);
+            },
+            // GetTranslationalVelocity and GetAngularVelocity of ChRadarSensor, with the bodies of update.
+            parentVelocities(bodies) {
+                writeBodies(bodies);
+                check(wasm.sensor_parent_velocities(h, index) === 6);
+                const v = Array.from(geometryResult(wasm, 6));
+                return { translational: v.slice(0, 3), angular: v.slice(3) };
+            },
+        };
+    }
+    function writeBodies(bodies) {
+        check(Array.isArray(bodies));
+        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
+            ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
+            ...vector(b.angularAcceleration)]));
+    }
     // A sensor before AddSensor: push filters, set the name, lock, read seeds.
     function pending(id) {
         check(id >= 0);
@@ -13595,6 +13741,7 @@ export async function createSensorManager(source) {
             },
             incrementNumLaunches() { check(wasm.sensor_set(id, 4, 0, 0, 0, 0, 0, 0, 0)); },
             describe: () => describe(-1, id),
+            ...rayState(-1, id),
             seed: (usage, filter) => seed(-1, id, usage, filter),
         };
     }
@@ -13653,12 +13800,21 @@ export async function createSensorManager(source) {
                 const d = geometryResult(wasm, 4);
                 return { class: classes[d[0]], engine: d[1], launches: d[2], exposureStart: Number.isNaN(d[3]) ? null : d[3] };
             },
+            // The getters and setters of a sensor of raySensor, as before AddSensor.
+            raySensor(index) {
+                check(Number.isInteger(index) && index >= 0);
+                // SetLag of a sensor in the manager; its queue keeps the size that AddSensor gave it.
+                const setLag = lag => {
+                    check(Number.isFinite(lag));
+                    writeVectors(wasm, wasm.mesh_values, [lag]);
+                    return wasm.sensor_change(h, index, 9) === 1;
+                };
+                return { ...rayState(h, index), setLag };
+            },
             // Update: bodies as in createDynamicsManager().update. Returns the launches.
             update(time, gravity = [0, 0, 0], bodies = []) {
-                check(Number.isFinite(time) && Array.isArray(bodies));
-                writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
-                    ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
-                    ...vector(b.angularAcceleration)]));
+                check(Number.isFinite(time));
+                writeBodies(bodies);
                 const n = wasm.manager_update(h, time, ...vector(gravity));
                 check(n >= 0);
                 const d = n ? geometryResult(wasm, 6 * n) : [];
@@ -13671,6 +13827,35 @@ export async function createSensorManager(source) {
                 if (r !== 7) return null;
                 const d = geometryResult(wasm, 7);
                 return { launched: d[0], timeStamp: d[1], values: d[2] ? Array.from(d.slice(3, 7)) : null };
+            },
+            // ChFilterAccess::Apply: queue the buffer that the caller made from a launch of `update` with the filters
+            // before the access filter at place `filter` of the list. `data` is a typed array in the layout of the
+            // C++ pixel structs, row by row; `returns`, `dual`, `invalid` and `clusters` belong to lidar and radar
+            // buffers. All queues hold 48 MiB at most.
+            deliver(index, filter, launch, { width, height, data, returns = 0, dual = false, invalid = 0, clusters = [] }) {
+                check([index, filter, width, height, launch?.launched].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff));
+                check(ArrayBuffer.isView(data) && Number.isFinite(launch.timeStamp) && Array.isArray(clusters));
+                writeVectors(wasm, wasm.mesh_values, [returns, bit(dual), invalid],
+                    ...clusters.map(({ centroid, velocity, amplitude }) => [...vector(centroid), ...vector(velocity), amplitude]));
+                writeBytes(wasm, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+                return wasm.manager_deliver(h, index, filter, width, height, launch.launched, launch.timeStamp) === 1;
+            },
+            // GetMostRecentBuffer of a ray-traced sensor for a buffer name ("RGBA8", "DI", ...): null before the first
+            // delivery, an Error with the C++ text without such an access filter. `data` holds the elements as bytes.
+            mostRecentBuffer(index, buffer, time) {
+                const kind = buffers.indexOf(buffer);
+                check(Number.isInteger(index) && index >= 0 && kind >= 0 && Number.isFinite(time));
+                const n = wasm.manager_frame(h, index, kind, time);
+                if (n === 0) return null;
+                if (n < 0) throw new Error(text());
+                const d = Array.from(geometryResult(wasm, n));
+                const clusters = [];
+                for (let i = 7; i < n; i += 7) {
+                    clusters.push({ centroid: d.slice(i, i + 3), velocity: d.slice(i + 3, i + 6), amplitude: d[i + 6] });
+                }
+                const size = wasm.sensor_text();
+                return { width: d[0], height: d[1], launched: d[2], timeStamp: d[3], returns: d[4], dual: d[5] === 1,
+                    invalid: d[6], clusters, data: size ? readBytes(wasm, size) : new Uint8Array() };
             },
             // AttachFsiSphSystem: markers [[x, y, z]...], sprites [{ vertices, faces, scale, material }].
             attachFsiSphSystem({ markers, initialSpacing, spriteShapes = [], spritePositionJitter = [0.005, 0.005, 0],
@@ -13726,6 +13911,37 @@ export async function createSensorManager(source) {
             check(c >= 5 && Number.isInteger(parent) && parent >= 0);
             check([rate, time, collectionWindow, lag].every(Number.isFinite));
             return pending(wasm.sensor_new_rendered(c, parent, rate, time, collectionWindow, lag));
+        },
+        // A ray-traced sensor as the constructor of its class makes it: with its filters, a lag of one period and a zero
+        // collection window (the exposure time of a physCamera with motionBlur). The options default to the arguments
+        // of the C++ constructors, angles in radians: camera { width, height, fov, factor, lens, radial, indirect,
+        // denoiser, integrator, gamma, fog }; physCamera the same without fov, with filters and motionBlur; depth
+        // { width, height, fov, maxDepth, lens, radial }; normal and segmentation without maxDepth; lidar { width,
+        // height, fov, maxAngle, minAngle, maxDistance, shape, sampleRadius, vertical, horizontal, mode, near };
+        // radar { width, height, fov, verticalFov, maxDistance, near }.
+        raySensor({ kind, parent = 0, rate, time = 0, width, height, ...o }) {
+            const c = classes.indexOf(kind);
+            check(c >= 5 && Number.isInteger(parent) && parent >= 0 && [rate, time].every(Number.isFinite));
+            const allowed = [["fov", "factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog"],
+                ["factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog", "filters", "motionBlur"],
+                ["fov", "maxDepth", "lens", "radial"], ["fov", "lens", "radial"], ["fov", "lens", "radial"],
+                ["fov", "maxAngle", "minAngle", "maxDistance", "shape", "sampleRadius", "vertical", "horizontal", "mode",
+                    "near", "compiledQuirks"], ["fov", "verticalFov", "maxDistance", "near"]][c - 5];
+            check(Object.keys(o).every(k => allowed.includes(k)));
+            const { fov, lens = "pinhole", radial = [0, 0, 0], near = 1e-3 } = o;
+            const optics = [codeOf(lenses, lens), ...vector(radial)];
+            const rendering = gamma => [bit(o.denoiser ?? false), bit(o.indirect ?? false),
+                codeOf(integrators, o.integrator ?? "legacy"), o.gamma ?? gamma, o.factor ?? 1, bit(o.fog ?? false)];
+            const values = kind === "camera" ? [fov, ...optics, ...rendering(2.2)]
+                : kind === "physCamera" ? [...optics, physFilterBits(o.filters ?? {}), bit(o.motionBlur ?? false), ...rendering(1)]
+                : kind === "lidar" ? [fov, o.maxAngle, o.minAngle, o.maxDistance, near, codeOf(shapes, o.shape ?? "rectangular"),
+                    o.sampleRadius ?? 1, o.horizontal ?? 0.003, o.vertical ?? 0.003, codeOf(modes, o.mode ?? "mean"),
+                    bit(o.compiledQuirks ?? false)]
+                : kind === "radar" ? [fov, o.verticalFov, o.maxDistance, near]
+                : [fov, ...optics, o.maxDepth ?? 1000];
+            check([width, height, ...values].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, [width, height], values);
+            return pending(wasm.sensor_new_ray(c, parent, rate, time));
         },
         // MakeRngStreamId as a BigInt; throws for a field out of range.
         makeRngStreamId(managerId, ordinal, filter, usage) {
@@ -19767,6 +19983,263 @@ export async function createPhysicalSmcForce(source) {
             if (status < 0) throw new Error(`ChContactForcePhysicalSMC: ${physicalSmcErrors[-status] ?? "invalid"}`);
             return Array.from(geometryResult(wasm, status));
         },
+    };
+}
+
+// The classes of chrono::particlefactory with random creators. All laws and
+// samplers of one factory share a ChRandom stream (Linux libstdc++). A law is
+// a number, { uniform: [min, max] }, { normal: [mean, deviation] },
+// { weibull: [shape, scale] }, { zhang: [average, minimum] } or
+// { continuum: points } and { discrete: points } with [x, y] pairs.
+// Quaternions are wxyz. Creators, sources and processors live as long as
+// the factory: at most 128, 32 and 32.
+export async function createParticleFactory(source, seed = 5489) {
+    const wasm = await instantiate(source);
+    const number = v => { check(typeof v === "number" && Number.isFinite(v)); return v; };
+    const flag = v => { check(typeof v === "boolean"); return Number(v); };
+    const triple = v => { check(v?.length === 3); return Array.from(v, number); };
+    const made = h => { check(h >>> 0 !== 0xffffffff); return h >>> 0; };
+    const write = (...values) => writeVectors(wasm, wasm.mesh_values, ...values);
+    const pose = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) => {
+        check(rotation?.length === 4);
+        return [...triple(position), ...Array.from(rotation, number)];
+    };
+    const setSeed = value => check(wasm.factory_seed(number(value)) === 1);
+    setSeed(seed);
+    const pairs = ["uniform", "normal", "weibull", "zhang"];
+    function law(spec) {
+        if (typeof spec === "number") return check(wasm.factory_law(0, spec, 0) === 1);
+        const [[name, value], ...rest] = Object.entries(spec);
+        check(rest.length === 0 && Array.isArray(value));
+        if (pairs.includes(name)) {
+            check(value.length === 2);
+            return check(wasm.factory_law(1 + pairs.indexOf(name), number(value[0]), number(value[1])) === 1);
+        }
+        check(["continuum", "discrete"].includes(name) && value.length > 0 && value.length <= 1000 &&
+            value.every(p => p?.length === 2));
+        write(value.flat());
+        check(wasm.factory_law(name === "continuum" ? 5 : 6, 0, 0) === 1);
+    }
+
+    const kinds = ["sphere", "box", "cylinder", "convexHull", "spheres"];
+    const callbacks = [];
+    const objects = [];
+    // One particle of the record at d[i], and the index after it.
+    function read(d, i) {
+        const at = n => Array.from(d.subarray(i, i += n));
+        const p = { mass: at(1)[0], inertia: at(6), position: at(3), rotation: at(4), velocity: at(3),
+            angularVelocity: at(3), collides: at(1)[0] === 1, visible: at(1)[0] === 1 };
+        const kind = kinds[at(1)[0]];
+        const trail = at(at(1)[0]);
+        const s = at(at(1)[0]);
+        const vectors = list => Array.from({ length: list.length / 3 }, (_, k) => list.slice(3 * k, 3 * k + 3));
+        p.solid = kind === "sphere" ? { type: kind, radius: s[0] }
+            : kind === "box" ? { type: kind, lengths: s }
+            : kind === "cylinder" ? { type: kind, radius: s[0], height: s[1] }
+            : kind === "spheres" ? { type: kind, radius: s[0], centers: vectors(s.slice(1)) }
+            : { type: kind, vertices: vectors(s.slice(1, 1 + 3 * s[0])), faces: vectors(s.slice(1 + 3 * s[0])) };
+        return [p, trail, i];
+    }
+    const notify = (particle, trail) => trail.forEach(h => callbacks[h]?.(particle, objects[h]));
+
+    function creator(kind, laws, extra = () => ({})) {
+        const h = made(wasm.factory_creator(kind));
+        const set = (field, value) => check(wasm.factory_creator_set(h, field, value) === 1);
+        const self = {
+            handle: h,
+            setAddCollisionShape: on => set(0, flag(on)),
+            setAddVisualizationAsset: on => set(1, flag(on)),
+            // f(particle, creator) after each particle; null removes it.
+            // Mass that it changes does not count in a mixture by mass.
+            registerAddBodyCallback(f) {
+                check(f === null || typeof f === "function");
+                callbacks[h] = f;
+            },
+            // The particle has its center of mass at the pose.
+            generate(at) {
+                write(pose(at));
+                const [particle, trail] = read(geometryResult(wasm, wasm.factory_generate(h)), 0);
+                notify(particle, trail);
+                return particle;
+            },
+            ...extra(h, set),
+        };
+        for (const [name, field] of Object.entries(laws)) {
+            self[name] = spec => {
+                law(spec);
+                check(wasm.factory_creator_law(h, field) === 1);
+            };
+        }
+        objects[h] = self;
+        return self;
+    }
+
+    const setDensityDistribution = 0;
+    const known = c => { check(Number.isInteger(c?.handle) && objects[c.handle] === c); return c.handle; };
+
+    function emitter() {
+        const h = made(wasm.factory_source());
+        let callback = null;
+        const set = (field, value) => check(wasm.factory_source_set(h, field, number(value)) === 1);
+        const state = () => geometryResult(wasm, wasm.factory_source_state(h));
+        const sample = what => Array.from(geometryResult(wasm, wasm.factory_source_sample(h, what)));
+        function velocity(angular, spec) {
+            if (spec === null) return check(wasm.factory_source_velocity(h, angular, 0) === 1);
+            law(spec.modulus ?? 0.1);
+            if (spec.direction !== undefined) write(triple(spec.direction));
+            check(wasm.factory_source_velocity(h, angular, spec.direction === undefined ? 2 : 1) === 1);
+        }
+        return {
+            setParticleCreator: c => check(wasm.factory_source_creator(h, known(c)) === 1),
+            // null for the origin, { rectangle: [width, height] }, { box: lengths },
+            // { segment: [a, b] } or {} for a geometry without a parametrization,
+            // with a position and a rotation. compiled: true ignores that frame
+            // and covers the central half of the box, as the C++ code does.
+            setParticlePositioner(spec) {
+                if (spec === null) {
+                    write();
+                    return check(wasm.factory_source_position(h, 0) === 1);
+                }
+                const { rectangle, box, segment, compiled = false } = spec;
+                check([rectangle, box, segment].filter(v => v !== undefined).length <= 1);
+                if (rectangle) {
+                    check(rectangle.length === 2);
+                    write(Array.from(rectangle, number), pose(spec));
+                    return check(wasm.factory_source_position(h, 1) === 1);
+                }
+                const sizes = box ? triple(box) : segment ? segment.flatMap(triple) : [];
+                write(sizes, pose(spec), [flag(compiled)]);
+                check(wasm.factory_source_position(h, box ? 2 : segment ? 3 : 4) === 1);
+            },
+            // Random alignment (the default) or none.
+            setParticleAligner: on => set(9, flag(on)),
+            // null for zero, or { direction, modulus } with a law for the
+            // signed speed. Without a direction it is random.
+            setParticleVelocity: spec => velocity(0, spec),
+            setParticleAngularVelocity: spec => velocity(1, spec),
+            setFlowControlMode(mode) {
+                check(mode === "particles" || mode === "mass");
+                set(8, Number(mode === "mass"));
+            },
+            getFlowControlMode: () => state()[0] ? "mass" : "particles",
+            setParticlesPerSecond: v => set(0, v),
+            setMassPerSecond: v => set(1, v),
+            setParticleReservoirAmount: v => set(2, v),
+            setUseParticleReservoir: on => set(3, flag(on)),
+            setMassReservoirAmount: v => set(4, v),
+            setUseMassReservoir: on => set(5, flag(on)),
+            particleReservoirAmount: () => state()[3],
+            massReservoirAmount: () => state()[4],
+            setInheritSpeed: on => set(6, flag(on)),
+            setJitterDeclustering: on => set(7, flag(on)),
+            getTotCreatedParticles: () => state()[1],
+            getTotCreatedMass: () => state()[2],
+            samplePosition: () => sample(0),
+            sampleVelocity: () => sample(1),
+            sampleAngularVelocity: () => sample(2),
+            sampleAlignment: () => sample(3),
+            // f(particle, creator) after the callbacks of the creators; null
+            // removes it. The totals and reservoirs keep the generated mass.
+            registerAddBodyCallback(f) {
+                check(f === null || typeof f === "function");
+                callback = f;
+            },
+            // The particles of a step of dt seconds. complete is false when a
+            // particle could not be made or the step passed 4096 particles.
+            emitParticles(dt, { velocity: v = [0, 0, 0], angularVelocity: w = [0, 0, 0], ...frame } = {}) {
+                write(pose(frame), triple(v), triple(w));
+                const d = geometryResult(wasm, wasm.factory_source_emit(h, number(dt)));
+                const particles = [];
+                for (let i = 2, n = 0; n < d[1]; n++) {
+                    const [particle, trail, end] = read(d, i);
+                    i = end;
+                    notify(particle, trail);
+                    callback?.(particle, objects[trail.at(-1)]);
+                    particles.push(particle);
+                }
+                return { particles, complete: d[0] === 1 };
+            },
+        };
+    }
+
+    function processor() {
+        const h = made(wasm.factory_processor());
+        const trigger = (kind, ...values) => {
+            write(...values);
+            check(wasm.factory_processor_trigger(h, kind) === 1);
+        };
+        const events = ["nothing", "remove", "count", "massCount", "massDistribution"];
+        const state = () => geometryResult(wasm, wasm.factory_processor_state(h));
+        const self = {
+            // null, { box: lengths, outside } or { rectangle: [x, y], margin },
+            // with a position and a rotation.
+            setEventTrigger(spec) {
+                if (spec === null) return trigger(0);
+                const { box, rectangle, margin, outside = false } = spec;
+                check((box === undefined) !== (rectangle === undefined));
+                if (box) return trigger(1, triple(box), pose(spec), [flag(outside)]);
+                check(rectangle.length === 2 && (margin === undefined || number(margin) > 0));
+                trigger(2, Array.from(rectangle, number), pose(spec));
+                if (margin !== undefined) self.setMargin(margin);
+            },
+            setMargin: v => trigger(3, [number(v)]),
+            getBox: () => Array.from(state().subarray(0, 3)),
+            setBoxLengths: v => trigger(4, triple(v)),
+            // "nothing", "remove", "count", "massCount" or "massDistribution".
+            setParticleEventProcessor(event, rows = 10, columns = 10) {
+                check(events.includes(event) && Number.isInteger(rows) && Number.isInteger(columns) && rows > 0 && columns > 0);
+                check(wasm.factory_processor_event(h, events.indexOf(event), rows, columns) === 1);
+            },
+            // Bodies { id, position, mass } with ids that stay the same.
+            processParticles(bodies) {
+                check(Array.isArray(bodies) && bodies.length <= 100_000);
+                const values = new Float64Array(5 * bodies.length);
+                bodies.forEach((b, i) => values.set([number(b.id), ...triple(b.position), number(b.mass)], 5 * i));
+                write(values);
+                const [processed, ...ids] = geometryResult(wasm, wasm.factory_processor_run(h));
+                return { processed, ids };
+            },
+            state() {
+                const d = state();
+                const [margin, seen, u, v, count, mass, rows, columns] = d.subarray(3);
+                return { margin, lastIntersectionUV: seen ? [u, v] : null, count, mass,
+                    massDistribution: Array.from({ length: rows }, (_, r) => Array.from(d.subarray(11 + r * columns, 11 + (r + 1) * columns))) };
+            },
+        };
+        return self;
+    }
+
+    return {
+        setSeed, get: () => wasm.factory_draw(),
+        spheres: () => creator(0, { setDensityDistribution, setDiameterDistribution: 1 }),
+        boxes: () => creator(1, { setDensityDistribution, setXsizeDistribution: 1, setSizeRatioYZDistribution: 2, setSizeRatioZDistribution: 3 }),
+        // The axis of the cylinders is local Y.
+        cylinders: () => creator(2, { setDensityDistribution, setDiameterDistribution: 1, setLengthFactorDistribution: 2 }),
+        convexHulls: () => creator(3, { setDensityDistribution, setChordDistribution: 1, setSizeRatioYZDistribution: 2, setSizeRatioZDistribution: 3 },
+            (h, set) => ({ setNpoints: n => set(2, number(n)) })),
+        shavings: () => creator(4, { setDensityDistribution, setDiameterDistribution: 1, setLengthRatioDistribution: 2, setTwistDistributionU: 3, setTwistDistributionV: 4 },
+            (h, set) => ({ setSpheresSpacingFactor: v => set(3, number(v)) })),
+        families: () => creator(5, {}, (h, set) => ({
+            addFamily: (c, probability) => check(wasm.factory_creator_add(h, known(c), number(probability)) === 1),
+            reset: () => set(5, 0),
+            // compiled: true scales again at a repeated call, as the C++ code does.
+            setup: ({ compiled = false } = {}) => set(flag(compiled) ? 7 : 6, 0),
+            setProbabilityMode(mode) {
+                check(mode === "particles" || mode === "mass");
+                set(4, Number(mode === "mass"));
+            },
+            getProbabilityMode: () => geometryResult(wasm, wasm.factory_creator_shares(h))[0] ? "mass" : "particles",
+            getObtainedPercentuals: () => Array.from(geometryResult(wasm, wasm.factory_creator_shares(h)).subarray(1)),
+        })),
+        emitter, processor,
+        // ChParticleRemoverBox.
+        removerBox(lengths, frame = {}, outside = false) {
+            const p = processor();
+            p.setEventTrigger({ ...frame, box: lengths, outside });
+            p.setParticleEventProcessor("remove");
+            return p;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
 

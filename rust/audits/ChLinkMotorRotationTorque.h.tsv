@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChLinkMotorRotationTorque()	33	rust/src/chrono_archive.rs Link::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Imported archived revolute configuration; no public blank motor constructor.
+ChLinkMotorRotationTorque()	33	rust/src/chrono_archive.rs Link::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Imported archived configuration with any spindle; no public blank motor constructor.
 ChLinkMotorRotationTorque(const ChLinkMotorRotationTorque& other)	34	missing	missing	missing — No individual motor copy API.
 ~ChLinkMotorRotationTorque()	35	missing	missing	missing — Rust and Wasm own assembly lifetimes; no explicit destruction.
 Clone() const	38	missing	missing	missing — No virtual clone API.

@@ -7,8 +7,9 @@ const here = new URL(".", import.meta.url);
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? new URL("../../target/wasm32-unknown-unknown/release/chrono_rs.wasm", here)));
 // The bounds of the native replay.
-// Declared before the comparison: measured 1.1e-10 rad/s and 6.2e-8 N m (variant 3), natively and through Wasm.
-const SPEED = 1e-9, TORQUE = 1e-6, DT = 1e-3;
+// Declared before the comparison, with ChSolverBB as in the generator: measured 1.3e-12 rad/s and 2.2e-10 N m
+// (variant 3), natively and through Wasm.
+const SPEED = 1e-11, TORQUE = 2e-9, DT = 1e-3;
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, here), "utf8");
 const rows = (await readFile(new URL("driveline-locks.csv", here), "utf8")).trim().split("\n")
     .map(line => line.split(",").map(Number));

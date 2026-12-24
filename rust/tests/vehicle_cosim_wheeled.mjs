@@ -20,7 +20,7 @@ const BOUNDS = [
     { position: 0.00012, rotation: 0.00022, speed: 0.035, omega: 0.11, engine: 0.0086, torque: 6.7 },
     { position: 3.3e-05, rotation: 2.9e-05, speed: 0.0039, omega: 0.087, engine: 0.0078, torque: 2.7 },
 ];
-// Case 1 up to step 120, before the brake input turns on.
+// Case 1 is compared up to step 120, before the brake input turns on.
 const BRAKE_FREE_STEPS = 120;
 const BEFORE_BRAKING = { position: 0.00018, rotation: 0.00013, speed: 0.0034, omega: 0.21, engine: 0.051, torque: 9.2 };
 const TRAFFIC = [
@@ -118,6 +118,8 @@ for (const [index, c] of cases.entries()) {
         if (index === 1 && row[0] === BRAKE_FREE_STEPS) {
             console.log(`case 1 before braking: ${JSON.stringify(worst)}`);
             for (const [name, x] of Object.entries(worst)) assert.ok(x <= BEFORE_BRAKING[name], `case 1 before braking: ${name} error ${x} above ${BEFORE_BRAKING[name]}`);
+            // The free run of case 1 ends where braking starts (BRAKE_FREE_STEPS of vehicle_cosim_wheeled.rs).
+            break;
         }
         if (row[0] % 150 === 0) {
             const f = row[0] / 150 - 1, b = c.outputs[f];

@@ -233,6 +233,15 @@ impl PhysCamera {
         self.update(self.control, model)
     }
 
+    /// Replace the lens, for `SetRadialLensParameters`. `None`, with the
+    /// sensor unchanged, for a lens that the field of view cannot use.
+    pub fn set_lens(&mut self, lens: Lens) -> Option<()> {
+        let next = Self { lens, ..*self };
+        next.intrinsic_matrix(false)?;
+        *self = next;
+        Some(())
+    }
+
     // Recompute the field of view and keep the old state when the lens cannot
     // use it.
     fn update(&mut self, control: PhysControl, model: PhysModel) -> Option<()> {

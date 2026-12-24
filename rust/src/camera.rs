@@ -11,7 +11,7 @@ mod lens;
 mod physical;
 mod rgb;
 pub use denoise::{despeckle, Denoiser, Pass, MAX_PASSES, TAPS};
-pub(crate) use lens::Projection;
+pub(crate) use lens::{inverse_radial, Projection};
 pub use lens::{sensor_fov, Lens};
 pub use physical::{PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel, PhysNoise};
 pub use rgb::Lighting;

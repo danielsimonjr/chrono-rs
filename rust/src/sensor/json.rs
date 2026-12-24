@@ -172,14 +172,8 @@ pub fn check_filter_list_json(text: &str, kind: Kind) -> Result<usize, JsonError
     Ok(filters.len())
 }
 
-/// `CameraLensModelType` that ReadCameraSensorJSON selects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LensModel {
-    /// `PINHOLE`.
-    Pinhole,
-    /// `FOV_LENS`, the wide-angle spherical lens.
-    FovLens,
-}
+/// ReadCameraSensorJSON selects the pinhole or the FOV lens.
+pub use super::ray::LensModel;
 
 /// The arguments of the ChCameraSensor constructor that ReadCameraSensorJSON
 /// passes.

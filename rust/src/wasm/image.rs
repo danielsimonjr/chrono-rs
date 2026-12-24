@@ -6,7 +6,10 @@ use crate::{
         CameraNoise, ExposureCorrect, Layout,
     },
     lidar::MAX_RAYS,
-    sensor::Formulas,
+    sensor::{
+        convert::{self, View},
+        BufferKind, Formulas, FrameMeta, SensorFrame,
+    },
 };
 use std::cell::RefCell;
 
@@ -234,6 +237,92 @@ pub extern "C" fn image_sample(
         ),
         _ => 0,
     }
+}
+
+/// The conversions of ChFilterImageOps on the floats of the input: 0
+/// Half4ToRGBA8, 1 Half4ToRGBA16 (little-endian bytes), 2
+/// RGBDHalf4ToImageHalf4 (floats), 3 RGBDHalf4ToR8, 4 DepthToRGBA8 and 5
+/// NormalToRGBA8, with the CUDA kernels or, with `cpu`, the code of the other
+/// back-ends. `compiled_quirks` belongs to 3, see [Formulas::depth_gray].
+#[no_mangle]
+pub extern "C" fn image_convert(op: u32, cpu: bool, compiled_quirks: bool) -> usize {
+    let formulas = formulas(cpu);
+    if op == 2 {
+        return replace(&FLOATS, FLOATS.with_borrow(|v| convert::rgbd_image(v)));
+    }
+    let result = FLOATS.with_borrow(|v| match op {
+        0 => formulas.rgba8(v),
+        1 => {
+            let image = formulas.rgba16(v)?;
+            Some(image.into_iter().flat_map(u16::to_le_bytes).collect())
+        }
+        3 => formulas.depth_gray(v, compiled_quirks),
+        4 => formulas.depth_rgba(v),
+        5 => formulas.normal_rgba(v),
+        _ => None,
+    });
+    replace(&BYTES, result)
+}
+
+/// ChFilterImageResize to `to_width` by `to_height` pixels, or ChFilterImgAlias
+/// by the factor `to_width` when `to_height` is 0, of the back-ends without
+/// CUDA, on an image of 1 to 4 channels in the byte input.
+#[no_mangle]
+pub extern "C" fn image_resize(
+    width: usize,
+    height: usize,
+    channels: usize,
+    to_width: usize,
+    to_height: usize,
+) -> usize {
+    let size = [width, height];
+    let result = BYTES.with_borrow(|v| {
+        if to_height == 0 {
+            convert::decimate(v, size, channels, to_width)
+        } else {
+            convert::resize_nearest(v, size, channels, [to_width, to_height])
+        }
+    });
+    replace(&BYTES, result)
+}
+
+/// The RGBA8 image that ChFilterVisualize shows for a buffer kind (the order
+/// of [BufferKind::ALL]) in the byte output. The byte input holds the elements
+/// of a sensor buffer, twice as many with `dual`; or, with `floats`, the float
+/// input holds the values of an RGBDHalf4, Depth or Normal buffer.
+#[no_mangle]
+pub extern "C" fn image_view(
+    kind: u32,
+    width: u32,
+    height: u32,
+    dual: bool,
+    floats: bool,
+) -> usize {
+    let Some(&kind) = BufferKind::ALL.get(kind as usize) else {
+        return 0;
+    };
+    let result = if floats {
+        FLOATS.with_borrow(|v| {
+            let view = match kind {
+                BufferKind::RgbdHalf4 => View::Rgbd(v),
+                BufferKind::Depth => View::Depth(v),
+                BufferKind::Normal => View::Normal(v),
+                _ => return None,
+            };
+            let image = view.rgba8()?;
+            let size = u64::from(width) * u64::from(height) * 4;
+            (image.len() as u64 == size).then_some(image)
+        })
+    } else {
+        let meta = FrameMeta {
+            dual,
+            ..FrameMeta::default()
+        };
+        // A bad kind or size keeps nothing of the input.
+        let bytes = BYTES.take();
+        SensorFrame::new(kind, [width, height], bytes, 0, 0., meta).and_then(|f| f.view_rgba8())
+    };
+    replace(&BYTES, result)
 }
 
 /// Apply one filter of the physics-based camera to RGBA floats, with the

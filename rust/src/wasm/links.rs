@@ -443,6 +443,15 @@ pub extern "C" fn motor_position_setpoint(id: usize, value: f64) -> bool {
     })
 }
 
+/// Command an angle motor added with a setpoint law with the angle in radians (`Drive::set_angle_setpoint`).
+#[no_mangle]
+pub extern "C" fn motor_angle_setpoint(id: usize, angle: f64) -> bool {
+    WORLD.with_borrow_mut(|w| match w.joints.get_mut(id) {
+        Some(Joint::Drive(drive)) => drive.set_angle_setpoint(angle),
+        _ => false,
+    })
+}
+
 /// Write the state of the ChFunctionSetpoint of a drive (`Drive::setpoint`) to the shared buffer: value, rate, seconds
 /// since the last command, 1 when it stepped and then the value of the last Update (else 0 and 0). Returns 5, or 0 for
 /// another joint.
@@ -458,7 +467,7 @@ pub extern "C" fn drive_setpoint_state(id: usize) -> usize {
     let stepped = f64::from(u8::from(s.updated.is_some()));
     DATA.with_borrow_mut(|out| {
         out.clear();
-        out.extend([s.value, s.rate, s.since, stepped, s.updated.unwrap_or(0.)]);
+        out.extend([s.value, s.rate, s.since(), stepped, s.updated.unwrap_or(0.)]);
     });
     5
 }
