@@ -91,6 +91,18 @@ pub extern "C" fn body_name(id: usize) -> i32 {
     }
 }
 
+/// `ChSystem::SetName` from the UTF-8 input bytes, at most 4096 of them; a refused name keeps the old one.
+#[no_mangle]
+pub extern "C" fn system_set_name() -> bool {
+    input_name(|name| WORLD.with_borrow_mut(|world| world.set_name(name).then_some(()))).is_some()
+}
+
+/// `ChSystem::GetName`: the name goes to the text buffer and the call returns its length in bytes.
+#[no_mangle]
+pub extern "C" fn system_name() -> i32 {
+    super::mesh_io::text(WORLD.with_borrow(|world| world.name().to_owned()))
+}
+
 /// `ChAssembly::SearchBody` with the UTF-8 input bytes as the name: the body index, or -1.
 #[no_mangle]
 pub extern "C" fn search_body() -> i32 {

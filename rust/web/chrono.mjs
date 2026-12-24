@@ -3081,13 +3081,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setGravity(g) {
             check(wasm.system_set_gravity(...vector(g)));
         },
+        // ChSystem::GetGravitationalAcceleration in m/s².
+        gravity() { return Array.from(geometryResult(wasm, wasm.system_gravity())); },
+        // ChSystem::SetGravityX, SetGravityY and SetGravityZ: 9.8 m/s² along the negative axis.
+        setGravityX() { check(wasm.system_set_gravity_axis(0)); },
+        setGravityY() { check(wasm.system_set_gravity_axis(1)); },
+        setGravityZ() { check(wasm.system_set_gravity_axis(2)); },
+        // ChSystem::SetChTime in s: sets the clock and moves no body.
+        setChTime(time) { check(Number.isFinite(time) && wasm.system_set_time(time)); },
+        // ChSystem::SetNumThreads and the three getters; the counts are stored, the world steps on one thread.
+        setNumThreads(chrono, collision = 0, eigen = 0) {
+            const counts = [chrono, collision, eigen];
+            check(counts.every(n => Number.isInteger(n) && n >= -(2 ** 31) && n < 2 ** 31));
+            wasm.system_set_num_threads(...counts);
+        },
+        numThreads() {
+            const [chrono, collision, eigen] = geometryResult(wasm, wasm.system_num_threads());
+            return { chrono, collision, eigen };
+        },
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
-        // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does.
+        // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
+        // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
-            const { cachedWeight = false, psorMassFactor = false, ...unknown } = options;
-            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean" && typeof psorMassFactor === "boolean");
-            check(wasm.system_set_compiled_quirks((cachedWeight ? 1 : 0) | (psorMassFactor ? 2 : 0)));
+            const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, ...unknown } = options;
+            check(!Object.keys(unknown).length && [cachedWeight, psorMassFactor, rawThreadCounts].every(f => typeof f === "boolean"));
+            check(wasm.system_set_compiled_quirks((cachedWeight ? 1 : 0) | (psorMassFactor ? 2 : 0) | (rawThreadCounts ? 4 : 0)));
         },
         forceUpdate() { wasm.system_force_update(); },
         // ChSystem::SetSleepingAllowed: slow bodies fall asleep; links and contacts wake them.
@@ -3305,6 +3324,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof name === "string");
             writeBytes(wasm, new TextEncoder().encode(name));
             check(wasm.set_body_name(id(body)));
+        },
+        // ChSystem::GetName and SetName: empty until set; at most 4096 UTF-8 bytes.
+        systemName() {
+            const size = wasm.system_name();
+            check(size >= 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        setSystemName(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_set_name());
         },
         // ChAssembly::SearchBody and SearchBodyID: the index of the body, or null.
         searchBody(name) {

@@ -1078,6 +1078,11 @@ pub struct CompiledQuirks {
     /// (a fourth for the default alpha -0.2) instead of all of it, and a step that needs more iterations than the
     /// limit halves its size down to the smallest step and fails.
     pub psor_mass_factor: bool,
+    /// Give a collision or Eigen count of 0 or less in [System::set_num_threads] the Chrono count as passed, before
+    /// it is clamped to 1, as ChSystem::SetNumThreads does (ChSystem.cpp:422-423); the unsigned getters
+    /// (ChSystem.h:356-358) then return 0 for 0 and 4294967294 for -2. The header promises the Chrono count, so the
+    /// default takes the clamped one.
+    pub raw_thread_counts: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1115,6 +1120,9 @@ pub struct System {
     // The timestepper object of an implicit type, kept between steps as ChSystem keeps its timestepper.
     implicit: Option<ImplicitStepper>,
     implicit_log: String,
+    // ChSystem::GetName and the counts of ChSystem::SetNumThreads (Chrono, collision, Eigen).
+    name: String,
+    threads: [u32; 3],
     compiled_quirks: CompiledQuirks,
     weight_cache: WeightCache,
     solver_settings: crate::joints::SolverSettings,
@@ -1196,6 +1204,8 @@ impl System {
             timestepper: Default::default(),
             implicit: None,
             implicit_log: String::new(),
+            name: String::new(),
+            threads: [1; 3],
             compiled_quirks: Default::default(),
             weight_cache: Default::default(),
             solver_settings: Default::default(),
@@ -3096,6 +3106,7 @@ pub use implicit::ImplicitStepper;
 mod matrices;
 pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;
+mod settings;
 mod solve;
 mod state;
 pub use state::RigidState;

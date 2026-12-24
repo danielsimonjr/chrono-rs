@@ -44,6 +44,12 @@ pub extern "C" fn time() -> f64 {
     WORLD.with_borrow(System::time)
 }
 
+/// `ChSystem::SetChTime` in s. False, with the clock unchanged, for a time that is not finite.
+#[no_mangle]
+pub extern "C" fn system_set_time(time: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_time(time))
+}
+
 #[no_mangle]
 pub extern "C" fn add_body(mass: f64, x: f64, y: f64, z: f64, fixed: bool, radius: f64) -> i32 {
     let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
@@ -161,16 +167,65 @@ pub extern "C" fn system_set_gravity(x: f64, y: f64, z: f64) -> bool {
     true
 }
 
-/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`.
+/// `ChSystem::SetGravityX`, `SetGravityY` or `SetGravityZ` for axis 0, 1 or 2; another axis is refused.
+#[no_mangle]
+pub extern "C" fn system_set_gravity_axis(axis: u32) -> bool {
+    let set: fn(&mut System) = match axis {
+        0 => System::set_gravity_x,
+        1 => System::set_gravity_y,
+        2 => System::set_gravity_z,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(set);
+    true
+}
+
+/// Write `ChSystem::GetGravitationalAcceleration` in m/s²: 3 values.
+#[no_mangle]
+pub extern "C" fn system_gravity() -> usize {
+    let g = WORLD.with_borrow(|world| world.gravity);
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([g.x, g.y, g.z]);
+        out.len()
+    })
+}
+
+/// `ChSystem::SetNumThreads` with the Chrono, collision and Eigen counts. Every count is accepted, as in the C++.
+#[no_mangle]
+pub extern "C" fn system_set_num_threads(chrono: i32, collision: i32, eigen: i32) {
+    WORLD.with_borrow_mut(|world| world.set_num_threads(chrono, collision, eigen));
+}
+
+/// Write `ChSystem::GetNumThreadsChrono`, `GetNumThreadsCollision` and `GetNumThreadsEigen`: 3 values.
+#[no_mangle]
+pub extern "C" fn system_num_threads() -> usize {
+    let counts = WORLD.with_borrow(|world| {
+        [
+            world.num_threads_chrono(),
+            world.num_threads_collision(),
+            world.num_threads_eigen(),
+        ]
+    });
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(counts.map(f64::from));
+        out.len()
+    })
+}
+
+/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`,
+/// 4 `CompiledQuirks::raw_thread_counts`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 3 {
+    if bits > 7 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
         cached_weight: bits & 1 != 0,
         psor_mass_factor: bits & 2 != 0,
+        raw_thread_counts: bits & 4 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
