@@ -652,12 +652,14 @@ fn copy(s: &Scene) -> Scene {
 /// Tolerance of each column after step and time over the 20 steps after a
 /// restart, 1.25 times the largest error measured natively or in Wasm; None
 /// for the columns compared exactly. The median errors are 3e-7 m, 1.7e-3
-/// rad/s at the wheels and 1.7 N·m; the largest come from two windows. At 1.65 s
-/// the steering input steps from 0.6 to 0 and ChFunctionSetpoint prescribes
-/// -314 rad/s for one step, which the 150 sweeps do not converge: with 4096
-/// sweeps the port moves that one step by 300 rad/s in the arm and the
-/// spindles. Under braking a wheel speed crosses zero, where the brake torque
-/// changes sign with the speed before the step (2.5 s and 2.6 s).
+/// rad/s at the wheels and 1.7 N·m. The largest come from the windows with
+/// the most solver noise of the 150 sweeps: under braking a wheel speed
+/// crosses zero, where the brake torque changes sign with the speed before the
+/// step (2.5 s and 2.6 s), and after the steering step at 1.65 s, where the
+/// compiled state carries a drift of 9 mm in the front-left spindle joint.
+/// With 4096 sweeps on both sides those windows match as the others do
+/// ([converged_restarts_match_the_compiled_rows]); the bounds here are not
+/// raised.
 const RESTARTED: [Option<f64>; 19] = [
     None,
     None,
@@ -963,7 +965,7 @@ const CONVERGED: [Option<f64>; 19] = [
 /// where the compiled state carries a drift of 9 mm in the front-left
 /// spindle joint that the recovery clamp of 0.6 m/s takes back over 15 steps.
 fn converged_window(k: usize) -> bool {
-    k % 8 == 0 || (81..=85).contains(&k)
+    k.is_multiple_of(8) || (81..=85).contains(&k)
 }
 
 #[test]

@@ -4,10 +4,11 @@
 use crate::{
     coupled::{Coupling, Couplings},
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::{checkpoint::Train, Shaft},
 };
+use std::f64::consts::FRAC_PI_2;
 
 mod double;
 pub(crate) use double::pivot_matrix;
@@ -296,7 +297,23 @@ impl Mount<'_> {
         let point = body.position;
         let spindle = trial.add_body(body);
         let joint = trial.joints.len();
-        let hinge = Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?;
+        // The suspension templates join the spindle to its support with a ChLinkLockRevolute on the marker frame
+        // `spindleRot * QuatFromAngleX(pi / 2)` (ChDoubleWishbone.cpp:202-205; -pi / 2 for ChMacPhersonStrut.cpp:178),
+        // whose Z axis is the hinge. Its rows are the separation in the axes of the support marker and two
+        // quaternion components, each clamped on its own at the recovery speed: after a drift that the clamp
+        // saturates they take it back with other velocities than world-axis rows and angle rows. A hinge that is not
+        // the spindle Y axis keeps a revolute about that axis.
+        let along = orientation
+            .normalized()
+            .rotate(Vec3::Y)
+            .dot(hinge_axis.normalized());
+        let hinge = if (along.abs() - 1.).abs() <= 1e-12 {
+            let marker = orientation.normalized()
+                * Quat::from_axis_angle(Vec3::X, -along.signum() * FRAC_PI_2);
+            Joint::lock_revolute(spindle, support, Frame::new(point, marker), trial.bodies())?
+        } else {
+            Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?
+        };
         trial.joints.push(hinge);
         Some(Hub {
             spindle,
