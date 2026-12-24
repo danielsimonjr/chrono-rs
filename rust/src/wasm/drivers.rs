@@ -309,6 +309,15 @@ pub extern "C" fn adaptive_speed_output(acc: bool) -> usize {
     adaptive(acc, |c| log_text(&c.log)).unwrap_or(0)
 }
 
+/// `AdaptiveSpeedController::set_compiled_quirks` of the adaptive speed
+/// controller, or of that of the ACC driver with `acc`: 1 for the compiled
+/// C++ distance scaling, 0 for the documented one. False when there is no
+/// controller.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_quirks(acc: bool, compiled_quirks: bool) -> bool {
+    adaptive(acc, |c| c.set_compiled_quirks(compiled_quirks)).is_some()
+}
+
 fn adaptive<T>(acc: bool, f: impl FnOnce(&mut AdaptiveSpeedController) -> T) -> Option<T> {
     if acc {
         ACC.with_borrow_mut(|d| Some(f(d.as_mut()?.speed_controller_mut())))

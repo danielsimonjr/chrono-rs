@@ -24,6 +24,9 @@ enum Kind {
         max_torque: f64,
         modulation: f64,
         can_lock: bool,
+        /// ChBrakeSimple::m_locked: set and cleared by a braking command
+        /// while locking is enabled, kept while it is disabled.
+        locked: bool,
     },
     Linear {
         local_b: Vec3,
@@ -605,23 +608,37 @@ impl Drive {
             max_torque,
             modulation: 0.,
             can_lock,
+            locked: false,
         };
         Some(drive)
     }
 
-    /// Set the brake command from zero to one. Other drives are unchanged.
+    /// Set the brake command from zero to one. With locking enabled a
+    /// command above 0.99 locks the brake and one at most 0.99 releases it
+    /// (ChBrakeSimple::Synchronize); with locking disabled the lock state is
+    /// kept. Other drives are unchanged.
     pub fn set_braking(&mut self, command: f64) -> bool {
-        let Kind::Brake { modulation, .. } = &mut self.kind else {
+        let Kind::Brake {
+            modulation,
+            can_lock,
+            locked,
+            ..
+        } = &mut self.kind
+        else {
             return false;
         };
         if !(0.0..=1.).contains(&command) {
             return false;
         }
         *modulation = command;
+        if *can_lock {
+            *locked = command > 0.99;
+        }
         true
     }
 
-    /// `ChBrake::EnableLocking` of a brake drive. Other drives are unchanged.
+    /// `ChBrake::EnableLocking` of a brake drive: the lock state is kept
+    /// until the next braking command. Other drives are unchanged.
     pub(crate) fn set_can_lock(&mut self, state: bool) -> bool {
         let Kind::Brake { can_lock, .. } = &mut self.kind else {
             return false;
@@ -636,7 +653,8 @@ impl Drive {
         let Kind::Brake {
             max_torque,
             modulation,
-            can_lock,
+            locked,
+            ..
         } = self.kind
         else {
             return None;
@@ -644,7 +662,7 @@ impl Drive {
         Some(BrakeState {
             modulation,
             capacity: max_torque * modulation,
-            locked: can_lock && modulation > 0.99,
+            locked,
         })
     }
 

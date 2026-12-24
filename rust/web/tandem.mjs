@@ -51,7 +51,7 @@ for (let i = 0; i <= 120; i++) {
     const angle = world.steeringState(actuator).displacement * 180 / Math.PI;
     assert.ok(Math.abs(angle - law.angle * 180 / Math.PI) < 1e-7);
     const speeds = car.wheels.map(id => world.wheelState(id).omega);
-    const torques = i ? sim.spindleTorques(car.line) : [0, 0, 0, 0];
+    const torques = i ? sim.drivelineSpindleTorques(car.line) : [0, 0, 0, 0];
     assert.equal(torques.length, 4);
     if (i === 90) {
         assert.ok(speeds.slice(0, 4).every(v => v > 1));

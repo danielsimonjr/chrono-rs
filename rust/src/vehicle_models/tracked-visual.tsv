@@ -1,0 +1,47 @@
+m113	M113_SprocketSinglePinLeft	Visualization|Mesh	s	M113/meshes/SprocketSinglePin_L.obj
+m113	M113_SprocketSinglePinRight	Visualization|Mesh	s	M113/meshes/SprocketSinglePin_R.obj
+m113	M113_IdlerWheelLeft	Visualization|Mesh	s	M113/meshes/Idler_L.obj
+m113	M113_IdlerWheelLeft	Vehicle Side	s	LEFT
+m113	M113_IdlerWheelRight	Visualization|Mesh	s	M113/meshes/Idler_R.obj
+m113	M113_IdlerWheelRight	Vehicle Side	s	RIGHT
+m113	M113_RoadWheelLeft	Visualization|Mesh	s	M113/meshes/Roller_L.obj
+m113	M113_RoadWheelLeft	Vehicle Side	s	LEFT
+m113	M113_RoadWheelRight	Visualization|Mesh	s	M113/meshes/Roller_R.obj
+m113	M113_RoadWheelRight	Vehicle Side	s	RIGHT
+m113	M113_Suspension_Left	Arm Bushing Data|Stiffness Linear	n	35000000
+m113	M113_Suspension_Left	Arm Bushing Data|Damping Linear	n	100
+m113	M113_Suspension_Left	Arm Bushing Data|Stiffness Rotational	n	300
+m113	M113_Suspension_Left	Arm Bushing Data|Damping Rotational	n	100
+m113	M113_Suspension_Right	Arm Bushing Data|Stiffness Linear	n	35000000
+m113	M113_Suspension_Right	Arm Bushing Data|Damping Linear	n	100
+m113	M113_Suspension_Right	Arm Bushing Data|Stiffness Rotational	n	300
+m113	M113_Suspension_Right	Arm Bushing Data|Damping Rotational	n	100
+m113	M113_TrackShoeSinglePin	Guide Pin Type	s	CENTRAL_PIN
+m113	M113_SprocketDoublePinLeft	Visualization|Mesh	s	M113/meshes/Sprocket2_L.obj
+m113	M113_SprocketDoublePinLeft	Visualization|Gear Mesh	v	0.14999999999999999,0.029999999999999999,0.02
+m113	M113_SprocketDoublePinRight	Visualization|Mesh	s	M113/meshes/Sprocket2_R.obj
+m113	M113_SprocketDoublePinRight	Visualization|Gear Mesh	v	0.14999999999999999,0.029999999999999999,0.02
+m113	M113_TrackShoeDoublePin	Guide Pin Type	s	CENTRAL_PIN
+m113	M113_SprocketBandLeft	Visualization|Mesh	s	M113/meshes/SprocketBand_L.obj
+m113	M113_SprocketBandRight	Visualization|Mesh	s	M113/meshes/SprocketBand_R.obj
+m113	M113_TrackShoeBandBushing	Guide Pin Type	s	CENTRAL_PIN
+m113	M113_TrackShoeBandBushing	Visualization|Mesh	s	M113/meshes/TrackShoeBand.obj
+m113	M113_TrackShoeBandBushing	Tread Visualization Mesh Name	s	M113_Tread
+m113	M113_TrackShoeDoublePinTwoConnectors	Guide Pin Type	s	CENTRAL_PIN
+marder	Marder_SprocketSinglePinLeft	Visualization|Mesh	s	Marder/Sprocket_L.obj
+marder	Marder_SprocketSinglePinLeft	Visualization|Gear Mesh	v	0.14999999999999999,0.029999999999999999,0.02
+marder	Marder_SprocketSinglePinRight	Visualization|Mesh	s	Marder/Sprocket_R.obj
+marder	Marder_SprocketSinglePinRight	Visualization|Gear Mesh	v	0.14999999999999999,0.029999999999999999,0.02
+marder	Marder_IdlerWheelLeft	Visualization|Mesh	s	Marder/Idler_L.obj
+marder	Marder_IdlerWheelLeft	Vehicle Side	s	LEFT
+marder	Marder_IdlerWheelRight	Visualization|Mesh	s	Marder/Idler_R.obj
+marder	Marder_IdlerWheelRight	Vehicle Side	s	RIGHT
+marder	Marder_RoadWheelLeft	Visualization|Mesh	s	Marder/Roller_L.obj
+marder	Marder_RoadWheelLeft	Vehicle Side	s	LEFT
+marder	Marder_RoadWheelRight	Visualization|Mesh	s	Marder/Roller_R.obj
+marder	Marder_RoadWheelRight	Vehicle Side	s	RIGHT
+marder	Marder_SupportRollerLeft	Visualization|Mesh	s	Marder/SupportRoller_L.obj
+marder	Marder_SupportRollerLeft	Vehicle Side	s	LEFT
+marder	Marder_SupportRollerRight	Visualization|Mesh	s	Marder/SupportRoller_R.obj
+marder	Marder_SupportRollerRight	Vehicle Side	s	RIGHT
+marder	Marder_TrackShoeSinglePin	Guide Pin Type	s	CENTRAL_PIN

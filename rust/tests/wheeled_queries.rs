@@ -113,7 +113,7 @@ fn quat(v: &[f64]) -> Quat {
 
 #[test]
 fn compiled_queries() {
-    let (mut world, mut train, mut links, car) = scene();
+    let (mut world, mut train, mut links, mut car) = scene();
     let rows = table();
     assert_eq!(car.axle_count() as f64, rows[0][0]);
     assert!((car.wheelbase() - rows[0][1]).abs() < 1e-12);
@@ -260,7 +260,7 @@ fn locking_and_collision_switches() {
 
 #[test]
 fn fixed_chassis_and_inertia() {
-    let (mut world, mut train, mut links, car) = scene();
+    let (mut world, mut train, mut links, mut car) = scene();
     // The mass sums the vehicle bodies, the inertia is that of the same sum.
     let sum = car.inertia(&world).unwrap();
     let bodies = car.body_range().map(|id| world.body(id).unwrap().mass());

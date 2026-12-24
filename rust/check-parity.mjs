@@ -112,7 +112,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
-            assert.ok(/^(point|count|curve)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+            assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
                 "Invalid SynGPSTools row");
             continue;
         }
@@ -344,6 +344,33 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
             continue;
         }
+        if (name === "blender-names") {
+            // Scene, kind and a path in hexadecimal; or "3,show,size" and "4,equal".
+            assert.ok((fields.length === 3 && /^[01]$/.test(fields[0]) && /^[012]$/.test(fields[1]) && /^(?:[0-9a-f]{2})+$/.test(fields[2])) ||
+                (fields[0] === "3" && fields.length === 3 && fields.slice(1).every(x => Number.isFinite(Number(x)))) ||
+                (fields[0] === "4" && fields.length === 2 && /^[01]$/.test(fields[1])), "Invalid Blender name row");
+            continue;
+        }
+        if (name === "parser-adams-shapes") {
+            // Case, row kind, then numbers; report and console rows end in text, lookups name an item.
+            assert.ok(/^\d+$/.test(fields[0]) && /^(shape|lists|getbody|getjoint|report|console)$/.test(fields[1]) &&
+                (/^(report|console)$/.test(fields[1]) || (/^get/.test(fields[1]) ? fields.length === 4 && /^-?\d+$/.test(fields[3]) :
+                    fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid ADAMS shape row");
+            continue;
+        }
+        if (name === "parser-opensim-shapes") {
+            // Case, row kind, then numbers; report, console and mesh rows end in text.
+            assert.ok(/^\d$/.test(fields[0]) && /^(body|collision|material|sphere|cylinder|mesh|report|console)$/.test(fields[1]) &&
+                (/^(report|console)$/.test(fields[1]) || (fields[1] === "mesh" ? /^\d+$/.test(fields[2]) :
+                    fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
+            continue;
+        }
+        if (name === "gnuplot-run") {
+            // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
+            assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),
+                "Invalid gnuplot run row");
+            continue;
+        }
         if (name === "blender-commands") {
             // File, owner before the custom line (-1 for none), its key and its number.
             const [script, owner, key, value] = fields;
@@ -351,9 +378,9 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
             continue;
         }
-        if (name === "exchange-povray-program") {
+        if (name === "exchange-povray-program" || name === "exchange-povray-names-program") {
             // ChPovRay scene rows: a keyword; geometry, camera and contact rows are all numbers.
-            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
+            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data|get|end)$/.test(fields[0]) &&
                 (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
             continue;
@@ -375,6 +402,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             // Enum kind, ordinal and the text of the ChSensorUtils function.
             assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
                 "Invalid enum name row");
+            continue;
+        }
+        if (name === "models-tracked-visual") {
+            // Ten numbers of a body shape, then the name of a mesh shape (empty for other shapes).
+            assert.ok(fields.length === 11 && fields.slice(0, 10).every(x => x.trim() && Number.isFinite(Number(x))) &&
+                /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
             continue;
         }
         if (name === "sensor-graph") {
