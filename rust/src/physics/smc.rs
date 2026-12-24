@@ -423,7 +423,7 @@ mod tests {
     }
 
     fn log_hypot_beta(log: f64) -> f64 {
-        log / log.hypot(std::f64::consts::PI)
+        log / crate::math::hypot(log, std::f64::consts::PI)
     }
 
     fn pair() -> (Body, Body, Contact) {

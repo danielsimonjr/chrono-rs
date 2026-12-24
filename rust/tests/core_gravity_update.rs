@@ -21,6 +21,7 @@ fn scene(kind: usize, cached: bool) -> Scene {
     let mut sys = System::new(Vec3::new(0., -10., 0.));
     sys.set_compiled_quirks(CompiledQuirks {
         cached_weight: cached,
+        ..Default::default()
     });
     if kind == 1 {
         assert!(sys.set_nsc(None));

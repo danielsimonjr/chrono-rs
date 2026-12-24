@@ -217,6 +217,42 @@ fn inactive_bodies_match_chsystem() {
 }
 
 #[test]
+fn sleep_settings_have_the_chbody_defaults_and_gate_sleeping() {
+    // ChBody defaults: IsSleepingAllowed true, GetSleepTime 0.6 s, GetSleepMinLinVel 0.1 m/s, GetSleepMinAngVel 0.04.
+    let slow = body(Vec3::ZERO, Vec3::new(0.05, 0., 0.), Vec3::ZERO);
+    assert!(slow.sleep.allowed);
+    assert_eq!(
+        (
+            slow.sleep.time,
+            slow.sleep.min_speed,
+            slow.sleep.min_angular_speed
+        ),
+        (0.6, 0.1, 0.04)
+    );
+    for allowed in [true, false] {
+        let mut world = System::new(Vec3::ZERO);
+        world.set_sleeping_allowed(true);
+        world.add_body(slow.clone());
+        world.body_mut(0).unwrap().sleep.allowed = allowed;
+        world.body_mut(0).unwrap().sleep.time = 0.1;
+        // Body::try_sleeping counts the time below both thresholds; IsActive turns false when the body falls asleep.
+        for _ in 0..200 {
+            world.step(DT).unwrap();
+        }
+        assert_eq!(world.body(0).unwrap().is_active(), !allowed);
+        assert_eq!(world.body(0).unwrap().sleep.asleep, allowed);
+    }
+    // A speed above min_speed keeps the body awake.
+    let mut world = System::new(Vec3::ZERO);
+    world.set_sleeping_allowed(true);
+    world.add_body(body(Vec3::ZERO, Vec3::new(0.2, 0., 0.), Vec3::ZERO));
+    for _ in 0..400 {
+        world.step(DT).unwrap();
+    }
+    assert!(world.body(0).unwrap().is_active());
+}
+
+#[test]
 fn rejected_sleep_settings_leave_the_state_unchanged() {
     // A negative or non-finite threshold fails the step.
     let mut world = System::new(Vec3::ZERO);
@@ -243,8 +279,6 @@ fn a_sphere_asleep_on_a_fixed_floor_stays_and_reports_no_contact() {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         if nsc {
             world.joint_solver = Solver::ChronoPsor;
-            // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
-            world.mesh_contact_mode = MeshContactMode::Auto;
             // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
             world.mesh_contact_mode = MeshContactMode::Auto;
             assert!(world.set_nsc(Some(Nsc::default())));

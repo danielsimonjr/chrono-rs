@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChContactMaterialSMC	23	rust/src/physics/contact_material.rs ContactMaterialSmc	combineContactMaterials("smc")	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Five SMC materials, all 25 ordered pairs, two strategies.
 ChContactMaterialSMC()	25	rust/src/physics/contact_material.rs ContactMaterialSmc::default	defaultContactMaterial("smc")	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — E 2e5, nu 0.3, kn = kt = 2e5, gn 40, gt 20, adhesion zero.
-ChContactMaterialSMC(const ChContactMaterialSMC& other)	26	rust/src/physics/contact_material.rs ContactMaterialSmc (Copy)	missing	missing — Member-wise copy is the derived Copy.
-~ChContactMaterialSMC()	27	missing	missing	missing — Value record.
-Clone() const	30	rust/src/physics/contact_material.rs ContactMaterialSmc (Copy)	missing	missing — Covariant virtual copy.
+ChContactMaterialSMC(const ChContactMaterialSMC& other)	26	rust/src/physics/contact_material.rs ContactMaterialSmc (Copy)	missing — n/a: copy of a value type; SmcMaterial derives Clone.	missing — n/a: copy of a value type; SmcMaterial derives Clone.
+~ChContactMaterialSMC()	27	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+Clone() const	30	rust/src/physics/contact_material.rs ContactMaterialSmc (Copy)	missing — n/a: copy of a value type; SmcMaterial derives Clone.	missing — n/a: copy of a value type; SmcMaterial derives Clone.
 GetContactMethod() const	32	rust/src/physics/contact_material.rs ContactMaterialSmc::METHOD	missing	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Code 1 against the C++.
 SetYoungModulus(float val)	35	rust/src/physics/contact_material.rs ContactMaterialSmc::young_modulus	combineContactMaterials youngModulus	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — 1e3 to 7e10 Pa; zero or above FLT_MAX rejected.
 GetYoungModulus()	36	rust/src/physics/contact_material.rs ContactMaterialSmc::young_modulus	combineContactMaterials youngModulus	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — 1e3 to 7e10 Pa; zero or above FLT_MAX rejected.

@@ -1,0 +1,451 @@
+//! The implicit ChTimestepper types on the rigid world: EULER_IMPLICIT, EULER_IMPLICIT_PROJECTED, TRAPEZOIDAL,
+//! TRAPEZOIDAL_LINEARIZED, NEWMARK and HHT. [RigidWorld] is the ChIntegrableIIorder view of a [System] that the
+//! dynamic [Timestepper] advances; the settings and the step size of the stepper stay in the system between steps,
+//! as the timestepper object of a ChSystem does.
+use super::{applied::Applied, Error, System};
+use crate::{
+    linear::{LinearError, SparseLu},
+    timestepper::{
+        Correction, ImplicitControls, Integrable, StateLayout, StepError, Timestepper,
+        TimestepperKind, Type,
+    },
+};
+
+/// The timestepper object of a ChSystem for an implicit type: its kind with the parameters of the C++ class, the
+/// Newton and step size settings, and the internal step size and success count of HHT (ChTimestepperHHT::h and
+/// num_successful_steps).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImplicitStepper {
+    pub kind: TimestepperKind,
+    pub controls: ImplicitControls,
+    /// ChTimestepper::SetVerbose: the next steps write the report of each Newton iteration to
+    /// [System::implicit_log].
+    pub verbose: bool,
+    h: f64,
+    successes: usize,
+    step: [usize; 3],
+    total: [usize; 3],
+    terminated: usize,
+}
+
+impl ImplicitStepper {
+    /// The object that ChSystem::SetTimestepperType makes for `kind` (ChSystem.cpp:485-510): the C++ defaults
+    /// (HHT alpha -0.2, Newmark gamma 0.6 and beta 0.3), with at most 4 Newton iterations for EULER_IMPLICIT,
+    /// TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED and HHT. None for the other types.
+    pub fn for_type(kind: Type) -> Option<Self> {
+        let (kind, limited) = match kind {
+            Type::EulerImplicit => (TimestepperKind::EulerImplicit, true),
+            Type::EulerImplicitProjected => (TimestepperKind::EulerImplicitProjected, false),
+            Type::Trapezoidal => (TimestepperKind::Trapezoidal, true),
+            Type::TrapezoidalLinearized => (TimestepperKind::TrapezoidalLinearized, true),
+            Type::Newmark => (
+                TimestepperKind::Newmark {
+                    gamma: 0.6,
+                    beta: 0.3,
+                },
+                false,
+            ),
+            Type::Hht => (TimestepperKind::Hht { alpha: -0.2 }, true),
+            _ => return None,
+        };
+        let mut controls = ImplicitControls::default();
+        if limited {
+            controls.max_iterations = 4;
+        }
+        Some(Self {
+            kind,
+            controls,
+            verbose: false,
+            h: 1e6,
+            successes: 0,
+            step: [0; 3],
+            total: [0; 3],
+            terminated: 0,
+        })
+    }
+
+    /// GetNumStepIterations, GetNumStepSetupCalls and GetNumStepSolveCalls: the counts of the last step.
+    pub fn step_counts(&self) -> [usize; 3] {
+        self.step
+    }
+
+    /// GetNumIterations, GetNumSetupCalls and GetNumSolveCalls: the counts since the type was set.
+    pub fn total_counts(&self) -> [usize; 3] {
+        self.total
+    }
+
+    /// GetNumTerminated: the Newton solves since the type was set that ended at the iteration limit.
+    pub fn num_terminated(&self) -> usize {
+        self.terminated
+    }
+}
+
+impl ImplicitStepper {
+    /// The checkpoint record: the parameters of the kind, the settings, the verbose flag, the internal step size
+    /// and success count of HHT and the counts.
+    pub(super) fn write(&self, w: &mut crate::archive::Writer) -> Option<()> {
+        let (first, second) = match self.kind {
+            TimestepperKind::Hht { alpha } => (alpha, 0.),
+            TimestepperKind::Newmark { gamma, beta } => (gamma, beta),
+            _ => (0., 0.),
+        };
+        let c = &self.controls;
+        for v in [
+            first,
+            second,
+            c.relative_tolerance,
+            c.state_tolerance,
+            c.multiplier_tolerance,
+            c.min_step,
+        ] {
+            w.f64(v)?;
+        }
+        for v in [c.increase_factor, c.decrease_factor, self.h] {
+            w.f64(v)?;
+        }
+        let jacobian = JACOBIAN_UPDATES
+            .iter()
+            .position(|&j| j == c.jacobian_update)?;
+        w.u8(jacobian as u8)?;
+        for v in [c.accept_terminated, c.step_control, self.verbose] {
+            w.bool(v)?;
+        }
+        let counts = [
+            c.max_iterations,
+            c.max_iterations_success,
+            c.successful_steps,
+            c.max_trials,
+            self.successes,
+        ];
+        for v in counts.into_iter().chain(self.step).chain(self.total) {
+            w.usize(v)?;
+        }
+        w.usize(self.terminated)
+    }
+
+    /// Read the record of [Self::write] for the stepper of type `kind`. None for settings that
+    /// [System::set_implicit_stepper] refuses or an internal step size that is not finite and positive.
+    pub(super) fn read(r: &mut crate::archive::Reader, kind: Type) -> Option<Self> {
+        let mut stepper = Self::for_type(kind)?;
+        let mut f = [0.; 9];
+        for v in &mut f {
+            *v = r.f64()?;
+        }
+        let jacobian = *JACOBIAN_UPDATES.get(usize::from(r.u8()?))?;
+        let flags = [r.bool()?, r.bool()?, r.bool()?];
+        let mut n = [0; 11];
+        for v in &mut n {
+            *v = r.usize()?;
+        }
+        let terminated = r.usize()?;
+        let kind = match stepper.kind {
+            TimestepperKind::Hht { .. } => TimestepperKind::Hht { alpha: f[0] },
+            TimestepperKind::Newmark { .. } => TimestepperKind::Newmark {
+                gamma: f[0],
+                beta: f[1],
+            },
+            other => other,
+        };
+        let controls = ImplicitControls {
+            max_iterations: n[0],
+            relative_tolerance: f[2],
+            state_tolerance: f[3],
+            multiplier_tolerance: f[4],
+            jacobian_update: jacobian,
+            accept_terminated: flags[0],
+            step_control: flags[1],
+            min_step: f[5],
+            max_iterations_success: n[1],
+            successful_steps: n[2],
+            increase_factor: f[6],
+            decrease_factor: f[7],
+            max_trials: n[3],
+        };
+        let mut probe = System {
+            implicit: Some(stepper),
+            ..System::default()
+        };
+        probe.set_implicit_stepper(kind, controls).ok()?;
+        if !(f[8].is_finite() && f[8] > 0.) {
+            return None;
+        }
+        stepper = probe.implicit?;
+        stepper.verbose = flags[2];
+        stepper.h = f[8];
+        stepper.successes = n[4];
+        stepper.step = [n[5], n[6], n[7]];
+        stepper.total = [n[8], n[9], n[10]];
+        stepper.terminated = terminated;
+        Some(stepper)
+    }
+}
+
+/// The JacobianUpdate values of ChTimestepperImplicit in the order of their C++ declaration.
+pub(crate) const JACOBIAN_UPDATES: [crate::constrained_hht::JacobianUpdate; 4] = {
+    use crate::constrained_hht::JacobianUpdate as J;
+    [J::EveryIteration, J::EveryStep, J::Never, J::Automatic]
+};
+
+/// Largest number of correction solves in one step of an implicit type. C++ has no bound: HHT keeps its internal step
+/// size between steps and grows it only when twice the size exceeds the size plus the smallest step
+/// (ChTimestepperImplicit.cpp:149-153), so with the default settings a step of 1e-10 s followed by a step of 1 s asks
+/// for 1e10 substeps. The size grows at most once in each step, so a step takes at least `dt / h` substeps of the
+/// size `h` that the last step left; this bound fails a step that needs more than about 50 000 of them, where the C++
+/// stepper goes on.
+pub const MAX_STEP_SOLVES: usize = 100_000;
+
+/// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
+/// and the forces of [System::load_residual_f]. The correction matrix `[c_a M, Cqᵀ; Cq, 0]` is factored when the
+/// stepper asks for a set-up and reused otherwise, as a direct solver of ChSystem keeps its factors.
+pub(super) struct RigidWorld<'a> {
+    system: &'a mut System,
+    layout: StateLayout,
+    factors: Option<SparseLu>,
+    error: Option<Error>,
+    solves: usize,
+}
+
+impl RigidWorld<'_> {
+    fn new(system: &mut System) -> Result<RigidWorld<'_>, Error> {
+        Ok(RigidWorld {
+            layout: system.state_layout()?,
+            system,
+            factors: None,
+            error: None,
+            solves: 0,
+        })
+    }
+
+    fn record<T: Default>(&mut self, result: Result<T, Error>) -> T {
+        result.unwrap_or_else(|e| {
+            self.error.get_or_insert(e);
+            T::default()
+        })
+    }
+}
+
+impl Integrable for RigidWorld<'_> {
+    fn num_positions(&self) -> usize {
+        7 * self.system.active_count()
+    }
+    fn num_velocities(&self) -> usize {
+        6 * self.system.active_count()
+    }
+    fn num_constraints(&self) -> usize {
+        self.system.joints.len()
+    }
+    fn state_gather(&self, x: &mut [f64], v: &mut [f64]) -> f64 {
+        match self.system.state_gather() {
+            Ok(state) if state.x.len() == x.len() && state.v.len() == v.len() => {
+                x.copy_from_slice(&state.x);
+                v.copy_from_slice(&state.v);
+                state.time
+            }
+            // An invalid body fails the first solve: the scatter of zeros is refused.
+            _ => self.system.time,
+        }
+    }
+    fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
+        let result = self.system.state_scatter(x, v, time);
+        self.record(result);
+    }
+    fn state_gather_acceleration(&self, a: &mut [f64]) {
+        if let Ok(acc) = self.system.state_gather_acceleration() {
+            if acc.len() == a.len() {
+                a.copy_from_slice(&acc);
+            }
+        }
+    }
+    fn state_scatter_acceleration(&mut self, a: &[f64]) {
+        let result = self.system.state_scatter_acceleration(a);
+        self.record(result);
+    }
+    fn load_residual_f(&self, r: &mut [f64], c: f64) {
+        // A failure leaves R unchanged; the solve that follows reports it through the recorded check below.
+        let _ = self.system.load_residual_f(r, c);
+    }
+    fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {
+        let _ = self.system.load_residual_mv(r, w, c);
+    }
+    fn state_solve_correction(
+        &mut self,
+        system: Correction,
+        dv: &mut [f64],
+        l: &mut [f64],
+    ) -> Result<(), LinearError> {
+        if let Some(error) = self.error {
+            self.error = Some(error);
+            return Err(LinearError::NumericalBreakdown);
+        }
+        self.solves += 1;
+        if self.solves > MAX_STEP_SOLVES {
+            self.error = Some(Error::InvalidStep);
+            return Err(LinearError::InvalidInput);
+        }
+        let [mut c_a, _, _] = system.factors;
+        if self.system.compiled_quirks.psor_mass_factor
+            && self.system.joint_solver == crate::joints::Solver::ChronoPsor
+        {
+            c_a = 1.;
+        }
+        if system.setup || self.factors.is_none() {
+            let diagonal = self.system.mass_diagonal(system.residual, c_a);
+            let factors = diagonal.and_then(|d| self.system.factor_correction(d));
+            self.factors = Some(factors.map_err(|e| {
+                self.error = Some(e);
+                LinearError::RankDeficient
+            })?);
+        }
+        let lu = self.factors.as_ref().ok_or(LinearError::RankDeficient)?;
+        let (step, lambda) = System::solve_correction(lu, system.residual, system.constraints)
+            .map_err(|_| LinearError::RankDeficient)?;
+        if step.len() != dv.len() || lambda.len() != l.len() {
+            return Err(LinearError::InvalidInput);
+        }
+        dv.copy_from_slice(&step);
+        l.copy_from_slice(&lambda);
+        Ok(())
+    }
+    fn state_gather_reactions(&self, l: &mut [f64]) {
+        if let Ok(lambda) = self.system.state_gather_reactions() {
+            if lambda.len() == l.len() {
+                l.copy_from_slice(&lambda);
+            }
+        }
+    }
+    fn state_scatter_reactions(&mut self, l: &[f64]) {
+        let result = self.system.state_scatter_reactions(l);
+        self.record(result);
+    }
+    fn state_increment_x(&self, x_new: &mut [f64], x: &[f64], dx: &[f64]) {
+        if let Ok(next) = self.layout.increment(x, dx) {
+            if next.len() == x_new.len() {
+                x_new.copy_from_slice(&next);
+            }
+        }
+    }
+    fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
+        let _ = self.system.load_residual_cql(r, l, c);
+    }
+    fn load_constraint_c(&self, qc: &mut [f64], c: f64, _c_vel: f64, clamp: Option<f64>) {
+        // Rods constrain positions only: the velocity factor has no term.
+        let _ = self.system.load_constraint_c(qc, c, clamp);
+    }
+    fn load_constraint_ct(&self, _qc: &mut [f64], _c: f64, _c_vel: f64) {
+        // Rods and limits of fixed length have no partial time derivative.
+    }
+    fn load_constraint_cqv(&self, qc: &mut [f64], w: &[f64], c: f64) {
+        let _ = self.system.load_constraint_cqv(qc, w, c);
+    }
+}
+
+impl System {
+    /// `ChSystem::GetTimestepper` for an implicit type: the stepper object of [Self::set_timestepper_type]. None for
+    /// the default EULER_IMPLICIT_LINEARIZED and the explicit types.
+    pub fn implicit_stepper(&self) -> Option<&ImplicitStepper> {
+        self.implicit.as_ref()
+    }
+
+    /// The report of the Newton iterations of the last step of an implicit type, with [ImplicitStepper::verbose]:
+    /// the lines that a verbose C++ timestepper prints. Empty otherwise.
+    pub fn implicit_log(&self) -> &str {
+        &self.implicit_log
+    }
+
+    /// Change the settings of the implicit stepper (ChTimestepperImplicit::SetMaxIters, SetRelTolerance,
+    /// SetAbsTolerances, SetStepControl and the others; ChTimestepperHHT::SetAlpha and ChTimestepperNewmark::
+    /// SetGammaBeta through the parameters of `kind`). Refused with [Error::InvalidStep] and nothing changed when
+    /// the system has no implicit type, when `kind` names another type, or when a setting is out of its range.
+    pub fn set_implicit_stepper(
+        &mut self,
+        kind: TimestepperKind,
+        controls: ImplicitControls,
+    ) -> Result<(), Error> {
+        let stepper = self.implicit.as_mut().ok_or(Error::InvalidStep)?;
+        if std::mem::discriminant(&kind) != std::mem::discriminant(&stepper.kind) {
+            return Err(Error::InvalidStep);
+        }
+        // Timestepper::new and set_controls validate the parameters of the kind and the settings.
+        let mut empty = System::default();
+        let probe = RigidWorld::new(&mut empty)?;
+        Timestepper::new(kind, probe)
+            .and_then(|mut t| t.set_controls(controls))
+            .map_err(|_| Error::InvalidStep)?;
+        stepper.kind = kind;
+        stepper.controls = controls;
+        Ok(())
+    }
+
+    /// ChTimestepper::SetVerbose on the implicit stepper. Refused with [Error::InvalidStep] when the system has no
+    /// implicit type.
+    pub fn set_implicit_verbose(&mut self, verbose: bool) -> Result<(), Error> {
+        self.implicit.as_mut().ok_or(Error::InvalidStep)?.verbose = verbose;
+        Ok(())
+    }
+
+    /// One `timestepper->Advance` of an implicit type on the rigid world. The content is that of the explicit
+    /// types (free bodies, rods, springs, torsion springs and body loads; no contacts, stiff loads or sleeping),
+    /// checked by [Self::check_rigid_solve]: anything else fails with [Error::ConstraintFailure]. A step that needs
+    /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
+    /// the stepper and the queued loads unchanged.
+    pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
+        let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
+        let end = self.time + dt;
+        if self.sleeping_in_use() {
+            return Err(Error::InvalidEnvironment);
+        }
+        if !end.is_finite() || end <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        self.check_rigid_solve(false)?;
+        // ChLoadBodyBodyBushing* and the loads of links are stiff in C++ (ChLoadsBody.h:397, :544): their
+        // Jacobians enter the matrix, which this view does not assemble.
+        if !self.bushings.is_empty() || !self.link_loads.is_empty() {
+            return Err(Error::ConstraintFailure);
+        }
+        let start = self.time;
+        let previous = self.bodies.clone();
+        let reactions = self.distance_reactions.clone();
+        let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
+        let world = RigidWorld::new(self)?;
+        // The settings were checked when they were set: the stepper accepts them.
+        let mut timestepper =
+            Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;
+        let set = timestepper
+            .set_controls(stepper.controls)
+            .and_then(|_| timestepper.set_internal_state(stepper.h, stepper.successes));
+        timestepper.set_verbose(stepper.verbose);
+        let result = set.map_err(|_| Error::InvalidStep).and_then(|_| {
+            let advanced = timestepper.advance(dt);
+            (stepper.h, stepper.successes) = timestepper.internal_state();
+            stepper.step = timestepper.step_counts();
+            for (total, step) in stepper.total.iter_mut().zip(stepper.step) {
+                *total += step;
+            }
+            stepper.terminated += timestepper.num_terminated();
+            advanced.map_err(|e| match e {
+                StepError::MinimumStep(_) => Error::InvalidStep,
+                _ => Error::ConstraintFailure,
+            })
+        });
+        let log = timestepper.log().to_owned();
+        let error = timestepper.into_integrable().error;
+        self.implicit_log = log;
+        // An error that the view recorded is the cause of the failure of the stepper.
+        if let Err(e) = error.map_or(result, Err) {
+            self.time = start;
+            self.bodies = previous;
+            self.distance_reactions = reactions;
+            return Err(e);
+        }
+        self.implicit = Some(stepper);
+        self.applied = Some(applied);
+        for body in &mut self.bodies {
+            body.clear_loads();
+        }
+        for link in &mut self.torsion {
+            link.track(&self.bodies);
+        }
+        Ok(())
+    }
+}

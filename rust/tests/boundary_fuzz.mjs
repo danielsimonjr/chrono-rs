@@ -391,8 +391,12 @@ const rejected = (call, env, r) => {
 
 // Position, velocity, orientation and spin of the bodies of the system scene must stay finite.
 function bodyCount(exports) { try { return exports.body_count(); } catch { return 0; } }
+// A removed body keeps its slot and reads NaN (body_present is false): only bodies present must stay finite.
 function bodiesFinite(exports, count) {
-    for (let id = 0; id < count; id++) for (let i = 0; i < 13; i++) if (!Number.isFinite(exports.state(id, i))) return false;
+    for (let id = 0; id < count; id++) {
+        if (exports.body_present && !exports.body_present(id)) continue;
+        for (let i = 0; i < 13; i++) if (!Number.isFinite(exports.state(id, i))) return false;
+    }
     return true;
 }
 

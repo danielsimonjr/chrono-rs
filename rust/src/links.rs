@@ -36,6 +36,11 @@ fn orientation(body: &Body) -> Option<Quat> {
 }
 
 impl Link {
+    /// Leave a link without torque, as [crate::physics::System::remove_torsion] needs.
+    pub(crate) fn clear(&mut self) {
+        (self.stiffness, self.damping, self.preload) = (0., 0., 0.);
+    }
+
     /// The bodies A and B of the torsion link (ChLink::GetBody1 and GetBody2), as given to the constructor.
     pub fn bodies(&self) -> [usize; 2] {
         [self.a, self.b]
@@ -77,6 +82,12 @@ impl Link {
             || ![stiffness, damping]
                 .into_iter()
                 .all(|x| x.is_finite() && x >= 0.)
+        {
+            return None;
+        }
+        if [a, b]
+            .iter()
+            .any(|&i| bodies.get(i).is_some_and(Body::is_removed))
         {
             return None;
         }
