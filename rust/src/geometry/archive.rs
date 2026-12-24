@@ -385,9 +385,19 @@ impl Reader {
         })
     }
 
-    /// The default ChLineArc stores CSYSNULL, whose zero quaternion is not a
-    /// rotation; it is read as the identity.
+    /// A ChCoordsys. A zero quaternion (CSYSNULL) is not a rotation; it is
+    /// read as the identity. [Reader::arc_origin] keeps it.
     pub fn coordsys(&mut self, node: &Node, key: &str) -> Option<Frame> {
+        self.coordsys_with(node, key, false)
+    }
+
+    /// The origin of a ChLineArc, whose default is CSYSNULL: a zero
+    /// quaternion is kept, as [crate::line_path::Piece::Arc] evaluates it.
+    pub fn arc_origin(&mut self, node: &Node, key: &str) -> Option<Frame> {
+        self.coordsys_with(node, key, true)
+    }
+
+    fn coordsys_with(&mut self, node: &Node, key: &str, keep_null: bool) -> Option<Frame> {
         self.object(node, key, |r, n| {
             r.version(n, class::COORDSYS, 0)?;
             let position = r.vector(n, "pos")?;
@@ -404,7 +414,7 @@ impl Reader {
             if norm == 0. {
                 return Some(Frame {
                     position,
-                    rotation: Quat::IDENTITY,
+                    rotation: if keep_null { rotation } else { Quat::IDENTITY },
                 });
             }
             // Unit up to the digits that the C++ writer keeps.

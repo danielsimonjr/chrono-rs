@@ -163,7 +163,7 @@ pub const GEOMETRY_CLASSES: [&str; 24] = [
 
 impl AnyGeometry {
     /// The default constructor of a concrete class named in
-    /// `GEOMETRY_CLASSES`. The default arc has the identity origin, see
+    /// `GEOMETRY_CLASSES`. The default arc has the CSYSNULL origin, see
     /// [Piece::DEFAULT_ARC].
     pub fn empty(class: &str) -> Option<Self> {
         Some(match class {
@@ -303,14 +303,14 @@ impl AnyGeometry {
         }
     }
 
-    /// `ChLine::GetComplexity`: 2 for an empty path or Bezier line. None if
-    /// not a line.
-    pub fn complexity(&self) -> Option<usize> {
+    /// `ChLine::GetComplexity`: 2 for an empty path or Bezier line, and any
+    /// int for a cam. None if not a line.
+    pub fn complexity(&self) -> Option<i64> {
         match self {
-            Self::Cam(cam) => Some(cam.complexity()),
+            Self::Cam(cam) => Some(cam.complexity().into()),
             _ => self
                 .is_line()
-                .then(|| self.as_line().map_or(2, |line| line.complexity())),
+                .then(|| self.as_line().map_or(2, |line| line.complexity() as i64)),
         }
     }
 
@@ -655,7 +655,7 @@ impl AnyGeometry {
             }
             Self::Piece(Piece::Arc { .. }, _) => {
                 let piece = Piece::Arc {
-                    origin: r.coordsys(n, "origin")?,
+                    origin: r.arc_origin(n, "origin")?,
                     radius: n.number("radius")?,
                     angle1: n.number("angle1")?,
                     angle2: n.number("angle2")?,

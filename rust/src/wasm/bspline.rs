@@ -52,8 +52,8 @@ pub extern "C" fn bspline_basis_rational(u: f64, derivatives: usize) -> usize {
 
 /// `surface_basis`: read the U knots, the V knots and, with `rational`, one
 /// weight per control (V fastest) from mesh_values. Writes the first U and V
-/// controls and the rows, or returns 0 for invalid input or more than 2^21
-/// numbers.
+/// controls and the rows, or returns 0, with mesh_values unchanged, for
+/// invalid input or more than 2^21 numbers.
 #[no_mangle]
 pub extern "C" fn bspline_surface_basis(
     degree_u: usize,
@@ -87,6 +87,7 @@ pub extern "C" fn bspline_surface_basis(
         surface_basis([&bu, &bv], [u, v], weights, derivatives)
     };
     let Some(result) = basis() else {
+        DATA.with_borrow_mut(|input| *input = data);
         return 0;
     };
     DATA.with_borrow_mut(|out| {

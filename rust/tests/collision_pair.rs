@@ -30,7 +30,7 @@ fn collision_pair_matches_cpp() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 10);
     let mut worst = 0f64;
     for x in &rows {
         assert_eq!(x.len(), 37);
@@ -72,7 +72,8 @@ fn collision_pair_matches_cpp() {
         assert_eq!(pair.cache_store_position([40., 50., 60.]), cached);
         actual.extend(pair.reactions_cache.unwrap_or([0.; 6]).map(f64::from));
         for (k, (a, e)) in actual.iter().zip(x).enumerate() {
-            let err = (a - e).abs();
+            // Equal infinities are exact.
+            let err = if a == e { 0. } else { (a - e).abs() };
             worst = worst.max(err);
             assert!(err <= TOL, "case {} column {k}: {a} != {e}", x[0]);
         }
@@ -95,7 +96,7 @@ fn collision_pair_rejects_without_change() {
     )
     .unwrap();
     let saved = pair;
-    let bad = [f64::NAN, f64::INFINITY, 1e300];
+    let bad = [f64::NAN, f64::INFINITY];
     for x in bad {
         assert!(!pair.set(
             None,
@@ -107,8 +108,23 @@ fn collision_pair_rejects_without_change() {
         ));
         assert_eq!(pair, saved);
     }
-    // The distance overflows a float even with finite inputs.
-    assert!(!pair.set(None, None, Vec3::ZERO, Vec3::X * 1e300, [1., 0., 0.], None));
+    // Finite points whose distance overflows a float give an infinite
+    // distance, as the float that Vdot returns.
+    let mut far = pair;
+    assert!(far.set(None, None, Vec3::ZERO, Vec3::X * 1e300, [1., 0., 0.], None));
+    assert_eq!(far.norm_dist, f64::INFINITY);
+    assert!(far.set(None, None, Vec3::X * 1e300, Vec3::ZERO, [1., 0., 0.], None));
+    assert_eq!(far.norm_dist, f64::NEG_INFINITY);
+    // 0 * inf in the dot product.
+    assert!(far.set(
+        None,
+        None,
+        Vec3::X * -1e308,
+        Vec3::X * 1e308,
+        [0., 1., 0.],
+        None
+    ));
+    assert!(far.norm_dist.is_nan());
     assert!(!pair.set(
         None,
         None,

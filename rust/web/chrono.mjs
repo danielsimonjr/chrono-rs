@@ -19860,7 +19860,9 @@ export async function createLinePath(source, { pieces, closed = false, compiledQ
             check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
                 radius > 0 && typeof counterclockwise === "boolean");
             const scale = degrees ? Math.PI / 180 : 1;
-            data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
+            // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
+            const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
+            data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
                 radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
         }
         return data;
@@ -20558,7 +20560,7 @@ export async function createCam(source, options) {
             check(Object.keys(changes).every(key => keys.includes(key)));
             const { origin, phase, negative, internal, complexity } = { ...old, ...changes };
             check(origin?.length === 2 && typeof negative === "boolean" && typeof internal === "boolean" &&
-                Number.isInteger(complexity) && complexity >= 0 && complexity <= 65536);
+                Number.isInteger(complexity) && complexity === (complexity | 0));
             check(wasm.cam_set(origin[0], origin[1], phase, negative, internal, complexity));
         },
         initialize({ type, ...geometry }) { check(wasm.cam_initialize(...dimensions(type, geometry))); },
@@ -22946,57 +22948,87 @@ export async function createCollisionModels(source) {
     };
 }
 
-// ChConvexDecompositionVHACD: convex hulls that approximate a closed mesh with outward triangles. Coordinates keep the
-// units of the input. The defaults of setParameters are those of the C++ call; a new object allows 512 hulls.
-export async function createConvexDecomposition(source) {
-    const wasm = await instantiate(source);
-    const count = n => (check(Number.isInteger(n) && n >= 0 && n <= 0xffffffff), n);
+const decompositionCount = n => (check(Number.isInteger(n) && n >= 0 && n <= 0xffffffff), n);
+
+// The part of ChConvexDecomposition that both methods share, over the exports with the given prefix.
+function decompositionInterface(wasm, prefix, maxTriangles) {
+    const call = name => wasm[`${prefix}_${name}`];
     let triangleCount = 0;
     return {
-        // Drop the triangles and hulls and keep the parameters.
-        reset() { wasm.convex_decomposition_reset(); triangleCount = 0; },
-        // Off by default. On, the merge queue keeps the pairs that earlier calls left, also across reset, as the
-        // compiled C++ does, so a later compute can give other hulls. Off drops those pairs.
-        setCompiledQuirks(on) { check(typeof on === "boolean"); wasm.convex_decomposition_set_compiled_quirks(on); },
+        // Drop the triangles and hulls.
+        reset() { call("reset")(); triangleCount = 0; },
+        setCompiledQuirks(on) { check(typeof on === "boolean"); call("set_compiled_quirks")(on); },
         // Triangles as [[a, b, c], ...] with xyz corners.
         addTriangles(triangles) {
-            check(Array.isArray(triangles) && triangles.length <= 2 ** 17 && triangles.every(t => Array.isArray(t) && t.length === 3));
+            check(Array.isArray(triangles) && triangles.length <= maxTriangles && triangles.every(t => Array.isArray(t) && t.length === 3));
             writeVectors(wasm, wasm.mesh_values, triangles.flat().flatMap(vector));
-            check(wasm.convex_decomposition_add());
+            check(call("add")());
             triangleCount += triangles.length;
         },
         addMesh({ vertices, faces }) {
             check(Array.isArray(vertices) && Array.isArray(faces));
             this.addTriangles(faces.map(f => Array.from(f, i => (check(Number.isInteger(i) && i >= 0 && i < vertices.length), vertices[i]))));
         },
-        setParameters({ maxHulls = 256, maxHullVertices = 64, resolution = 1000, volumeErrorPercent = 1, maxRecursionDepth = 10,
-            shrinkWrap = true } = {}) {
-            check(Number.isFinite(volumeErrorPercent) && typeof shrinkWrap === "boolean");
-            check(wasm.convex_decomposition_set_parameters(count(maxHulls), count(maxHullVertices), count(resolution),
-                volumeErrorPercent, count(maxRecursionDepth), shrinkWrap));
-        },
-        // Replace the hulls; returns their number, 0 without triangles. Throws, with the hulls kept, where the splitting
-        // makes more than 1024 parts (allow a larger error, a lower depth or a coarser grid), or with compiled quirks
-        // where more than 2^18 pairs are kept; setCompiledQuirks(false) drops them.
+        // Replace the hulls; returns their number, 0 without triangles.
         compute() {
             if (triangleCount === 0) return 0;
-            const n = wasm.convex_decomposition_compute();
+            const n = call("compute")();
             check(n >= 0);
             return n;
         },
-        get hullCount() { return wasm.convex_decomposition_count(); },
+        get hullCount() { return call("count")(); },
         // {vertices, faces} of one hull with outward faces, or null past the end.
         hull(index) {
-            const n = wasm.convex_decomposition_hull(count(index));
+            const n = call("hull")(decompositionCount(index));
             if (n === 0) return null;
             const d = geometryResult(wasm, n), end = 1 + 3 * d[0];
             const triples = (from, to) => Array.from({ length: (to - from) / 3 }, (_, i) => Array.from(d.subarray(from + 3 * i, from + 3 * i + 3)));
             return { vertices: triples(1, end), faces: triples(end, n) };
         },
         // WriteConvexHullsAsChullsFile, which parseConvexHulls reads, and WriteConvexHullsAsWavefrontObj.
-        toChulls: () => readText(wasm, wasm.convex_decomposition_text(true)),
-        toObj: () => readText(wasm, wasm.convex_decomposition_text(false)),
+        toChulls: () => readText(wasm, call("text")(true)),
+        toObj: () => readText(wasm, call("text")(false)),
     };
+}
+
+// ChConvexDecompositionVHACD: convex hulls that approximate a closed mesh with outward triangles. Coordinates keep the
+// units of the input. The defaults of setParameters are those of the C++ call; a new object allows 512 hulls.
+//
+// reset keeps the parameters. setCompiledQuirks is off by default. On, the merge queue keeps the pairs that earlier
+// calls left, also across reset, as the compiled C++ does, so a later compute can give other hulls. Off drops those
+// pairs. compute throws, with the hulls kept, where the splitting makes more than 1024 parts (allow a larger error, a
+// lower depth or a coarser grid), or with compiled quirks where more than 2^18 pairs are kept.
+export async function createConvexDecomposition(source) {
+    const wasm = await instantiate(source);
+    const count = decompositionCount;
+    return Object.defineProperties({
+        setParameters({ maxHulls = 256, maxHullVertices = 64, resolution = 1000, volumeErrorPercent = 1, maxRecursionDepth = 10,
+            shrinkWrap = true } = {}) {
+            check(Number.isFinite(volumeErrorPercent) && typeof shrinkWrap === "boolean");
+            check(wasm.convex_decomposition_set_parameters(count(maxHulls), count(maxHullVertices), count(resolution),
+                volumeErrorPercent, count(maxRecursionDepth), shrinkWrap));
+        },
+    }, Object.getOwnPropertyDescriptors(decompositionInterface(wasm, "convex_decomposition", 2 ** 17)));
+}
+
+// ChConvexDecompositionHACDv2: the older method, which joins faces into nearly convex clusters. Hull coordinates have
+// single precision. Lengths in the library are absolute: scale a mesh with triangles below about 0.001 up first.
+//
+// reset returns the parameters to their defaults, except fuseTolerance. setCompiledQuirks is off by default; on, the
+// hulls are those of the compiled library with its defects (see ConvexDecompositionHacd::set_compiled_quirks). compute
+// throws, with the hulls kept, for more than 1024 hulls before merging and for a mesh that the library cannot connect.
+export async function createConvexDecompositionHacd(source) {
+    const wasm = await instantiate(source);
+    const count = decompositionCount;
+    return Object.defineProperties({
+        // concavity and fuseTolerance are lengths, smallClusterPercent a part of the total volume.
+        setParameters({ maxHulls = 256, maxMergedHulls = 256, maxHullVertices = 64, concavity = 0.2, smallClusterPercent = 0,
+            fuseTolerance = Math.fround(1e-9) } = {}) {
+            check([concavity, smallClusterPercent, fuseTolerance].every(Number.isFinite));
+            check(wasm.convex_decomposition_hacd_set_parameters(count(maxHulls), count(maxMergedHulls), count(maxHullVertices),
+                concavity, smallClusterPercent, fuseTolerance));
+        },
+    }, Object.getOwnPropertyDescriptors(decompositionInterface(wasm, "convex_decomposition_hacd", 2 ** 15)));
 }
 
 // ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or

@@ -69,7 +69,7 @@ for (const [name, json] of archives) {
     }
     written++;
 }
-assert.equal(written, 20);
+assert.equal(written, 21);
 assert.throws(() => boxes.intSize({min: [-2147483647, 0, 0], max: [2147483647, 1, 1]}), RangeError);
 // The options of createCollisionShape build the same geometry as the archive.
 for (const [name, options] of [
@@ -101,7 +101,7 @@ for (const [k, r] of rows.filter(r => r[0] === 1).entries()) {
     other.set({origin, phase, negative, internal, complexity});
     assert.deepEqual(other.state(), s);
     assert.throws(() => other.set({phase: NaN}), RangeError);
-    assert.throws(() => other.set({complexity: 0}), RangeError);
+    assert.throws(() => other.set({complexity: 2 ** 31}), RangeError);
     assert.throws(() => other.weight(1.5), RangeError);
     assert.deepEqual(other.state(), s);
 }
@@ -145,7 +145,7 @@ for (const [name, json] of collision) {
     if (!["segment", "connected-triangle", "model", "model-empty", "model-shared"].includes(name)) same(item.archive(), json, name);
     if (name === "model-shared") assert.equal(item.state().numShapes, 6);
 }
-assert.equal(collision.length, 25);
+assert.equal(collision.length, 26);
 const model = models.create();
 model.setFamily(3);
 model.disallowCollisionsWith(5);
@@ -190,6 +190,14 @@ for (const [name, bytes, call, refused] of [
     assert.equal(call(wasm), refused, name);
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${name}: ${wasm.memory.buffer.byteLength / 2 ** 20} MiB`);
 }
+// A refused surface basis leaves its input in mesh_values for the next call.
+{
+    const wasm = (await WebAssembly.instantiate(module, imports)).exports;
+    const offset = wasm.mesh_values(8) >>> 0;
+    new Float64Array(wasm.memory.buffer, offset, 8).set([0, 0, 1, 1, 0, 0, 1, 1]);
+    assert.equal(wasm.bspline_surface_basis(1, 3, 1, 2, 0, 0.5, 0.5, 0), 0);
+    assert.equal(wasm.bspline_surface_basis(1, 2, 1, 2, 0, 0.5, 0.5, 0), 2 + 4);
+}
 // A document near the 2 MiB limit is read within the same memory.
 {
     const wasm = (await WebAssembly.instantiate(module, imports)).exports;
@@ -204,5 +212,22 @@ for (const [name, bytes, call, refused] of [
     assert.equal(wasm.collision_shape_new_archive(), 1);
     const memory = wasm.memory.buffer.byteLength / 2 ** 20;
     assert.ok(memory < 96, `${memory} MiB`);
+}
+// What the C++ readers and setters take, through JavaScript.
+{
+    const shapes = Object.fromEntries(collision);
+    assert.equal((await createCollisionShape(module, {type: "sphere", radius: 0})).state().radius, 0);
+    const arc = shapes["arc2d-empty"].replace('"radius": 1,', '"radius": 0,');
+    assert.ok((await createCollisionShape(module, {archive: arc})).archive().includes('"radius":0,'));
+    const segment = (await createGeometry(module, {className: "ChLineSegment"})).archive()
+        .replace('"closed":false', '"closed":true');
+    assert.equal((await createGeometry(module, {archive: segment})).state().isClosed, true);
+    assert.ok((await createGeometry(module, {className: "ChLineArc"})).archive().includes('"e0":0,'));
+    const empty = await createCam(module, {type: "translatingFlat", empty: true});
+    const law = '{"function":{"_type":"ChFunctionConst","_object_ID":1000000001,"_version_ChFunctionConst":0,' +
+        '"_version_N6chrono10ChFunctionE":0,"m_constant":0}}';
+    assert.equal((await createCam(module, {archive: empty.archive(law)})).state().baseRadius, 0);
+    empty.set({complexity: -3});
+    assert.equal(empty.state().complexity, -3);
 }
 console.log(`geometry-any: ${count} geometries, ${archives.length + collision.length} archives, 5 cams, ${bases} surface bases, largest error ${worst}`);

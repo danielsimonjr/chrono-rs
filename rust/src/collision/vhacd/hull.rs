@@ -1,5 +1,6 @@
-//! The incremental convex hull of V-HACD (`ConvexHull` and `QuickHull`), with
-//! the vertex tree that finds the farthest point in a direction.
+//! The incremental convex hull of V-HACD (`ConvexHull` and `QuickHull`) and
+//! its older version in HACDv2 (`dgConvexHull3d`), with the vertex tree that
+//! finds the farthest point in a direction.
 //!
 //! `surface::ConvexHull` is the general hull of the library. This one exists
 //! because the split and merge decisions depend on V-HACD's own tolerances,
@@ -19,24 +20,39 @@ pub(super) fn convex_hull(cloud: &[Vec3], max_vertices: usize) -> Option<Hull> {
     if cloud.len() < 4 {
         return None;
     }
-    let mut builder = Builder::new(cloud)?;
+    let mut builder = Builder::<false>::new(cloud, false)?;
     builder.expand(1e-4, max_vertices);
-    let triangles = builder
-        .faces
-        .iter()
-        .filter(|f| !f.deleted)
-        .map(|f| f.index)
-        .collect();
-    Some(Hull {
-        points: builder.hull,
-        triangles,
-    })
+    Some(builder.finish())
+}
+
+/// `dgConvexHull3d`: as `convex_hull`, with the tolerance as a part of the
+/// diagonal. It takes its first directions from a coarser sphere in single
+/// precision, visits the newest face first and does not skip tiny faces.
+/// `quirks` selects the compiled exact side test, see `Googol`.
+pub(in crate::collision) fn newton_hull(
+    cloud: &[Vec3],
+    tolerance: f64,
+    max_vertices: usize,
+    quirks: bool,
+) -> Option<Hull> {
+    fn build<const QUIRK: bool>(cloud: &[Vec3], tolerance: f64, most: usize) -> Option<Hull> {
+        let mut builder = Builder::<QUIRK>::new(cloud, true)?;
+        builder.expand(tolerance, most);
+        Some(builder.finish())
+    }
+    if quirks {
+        build::<true>(cloud, tolerance, max_vertices)
+    } else {
+        build::<false>(cloud, tolerance, max_vertices)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Hull {
+pub(in crate::collision) struct Hull {
     pub points: Vec<Vec3>,
     pub triangles: Vec<[u32; 3]>,
+    /// Diagonal of the bounding box, enlarged by 0.001 on each side.
+    pub diagonal: f64,
 }
 
 struct Node {
@@ -57,7 +73,9 @@ struct Face {
     boundary: bool,
 }
 
-struct Builder {
+/// With `newton` the version of HACDv2, whose side test `QUIRK` selects.
+struct Builder<const QUIRK: bool> {
+    newton: bool,
     points: Vec<Vec3>,
     used: Vec<bool>,
     nodes: Vec<Node>,
@@ -92,6 +110,43 @@ fn squares(v: Vec3) -> Vec3 {
 
 fn splat(x: f64) -> Vec3 {
     Vec3::new(x, x, x)
+}
+
+/// `BuildNormalList` of HACDv2: 32 directions from one subdivision of an
+/// octahedron, the first of every octant, then the second.
+fn newton_directions() -> &'static [Vec3] {
+    static NORMALS: OnceLock<Vec<Vec3>> = OnceLock::new();
+    NORMALS.get_or_init(|| {
+        // The middle of an edge in single precision.
+        let h = f64::from(1f32 * (1f32 / 2f32.sqrt()));
+        let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+        let octants = [
+            [z, x, y],
+            [-z, -y, -x],
+            [-z, -x, y],
+            [z, -y, x],
+            [z, y, -x],
+            [-z, x, -y],
+            [-z, y, x],
+            [z, -x, -y],
+        ];
+        let faces = |[p0, p1, p2]: [Vec3; 3]| {
+            let (p01, p12, p20) = ((p0 + p1) * h, (p1 + p2) * h, (p2 + p0) * h);
+            [
+                [p0, p01, p20],
+                [p1, p12, p01],
+                [p2, p20, p12],
+                [p01, p12, p20],
+            ]
+        };
+        (0..4)
+            .flat_map(|i| octants.map(|o| faces(o)[i]))
+            .map(|[a, b, c]| {
+                let n = (b - a).cross(c - a);
+                n * (1. / norm(n))
+            })
+            .collect()
+    })
 }
 
 /// 128 directions from two subdivisions of an octahedron, in bit-reversed
@@ -165,30 +220,91 @@ pub(super) fn mesh_volume(points: &[Vec3], triangles: &[[u32; 3]]) -> f64 {
 }
 
 /// Twice the signed area times height of `p` over a face: negative outside.
-fn side(hull: &[Vec3], face: &Face, p: Vec3) -> f64 {
+/// `sign` is the first sign of the cofactor expansion in the exact test: one,
+/// or minus one in HACDv2, where the result is negated.
+fn side<const QUIRK: bool>(hull: &[Vec3], face: &Face, p: Vec3, sign: f64) -> f64 {
     let [p0, p1, p2] = face.index.map(|i| hull[i as usize]);
     let (det, error) = determinant([p2 - p0, p1 - p0, p - p0]);
     if det.abs() > error * (1. / f64::from(1 << 24)) {
         return det;
     }
-    let exact = |v: Vec3| [v.x, v.y, v.z].map(Googol::from);
+    let exact = |v: Vec3| [v.x, v.y, v.z].map(Googol::<QUIRK>::from);
     let origin = exact(p0);
     let from_origin = |v: Vec3| {
         let v = exact(v);
         [v[0] - origin[0], v[1] - origin[1], v[2] - origin[2]]
     };
     let [a, b, c] = [from_origin(p2), from_origin(p1), from_origin(p)];
+    let (plus, minus) = (Googol::from(sign), Googol::from(-sign));
     let mut det = Googol::from(0.);
-    det = det + (a[1] * b[2] - a[2] * b[1]) * c[0];
-    det = det - (a[0] * b[2] - a[2] * b[0]) * c[1];
-    det = det + (a[0] * b[1] - a[1] * b[0]) * c[2];
-    det.into()
+    det = det + plus * (a[1] * b[2] - a[2] * b[1]) * c[0];
+    det = det + minus * (a[0] * b[2] - a[2] * b[0]) * c[1];
+    det = det + plus * (a[0] * b[1] - a[1] * b[0]) * c[2];
+    sign * f64::from(det)
 }
 
-impl Builder {
+impl Hull {
+    /// `dgConvexHull3d::RayCast`: the part of the segment from `from` to `to`
+    /// before it enters the hull, or 1.2 if it misses.
+    pub fn ray_cast(&self, from: Vec3, to: Vec3) -> f64 {
+        const MISS: f64 = 1.2_f32 as f64;
+        let (mut enter, mut leave, mut hit) = (0., 1., false);
+        let direction = to - from;
+        for t in &self.triangles {
+            let [p0, p1, p2] = t.map(|i| self.points[i as usize]);
+            let normal = (p1 - p0).cross(p2 - p0);
+            let n = -(from - p0).dot(normal);
+            let d = direction.dot(normal);
+            if d.abs() < f64::from(1e-12_f32) {
+                if n < 0. {
+                    return MISS;
+                }
+                continue;
+            }
+            let t = n / d;
+            if d < 0. {
+                if t > enter {
+                    (enter, hit) = (t, true);
+                }
+                if enter > leave {
+                    return MISS;
+                }
+            } else {
+                if t < leave {
+                    leave = t;
+                }
+                if leave < enter {
+                    return MISS;
+                }
+            }
+        }
+        if hit {
+            enter
+        } else {
+            MISS
+        }
+    }
+}
+
+impl<const QUIRK: bool> Builder<QUIRK> {
+    fn finish(self) -> Hull {
+        let faces = self.faces.iter().filter(|f| !f.deleted);
+        Hull {
+            triangles: faces.map(|f| f.index).collect(),
+            points: self.hull,
+            diagonal: self.diagonal,
+        }
+    }
+
+    /// Whether `p` lies outside the face `id`.
+    fn sees(&self, id: usize, p: Vec3) -> bool {
+        let sign = if self.newton { -1. } else { 1. };
+        side::<QUIRK>(&self.hull, &self.faces[id], p, sign) < 0.
+    }
+
     /// Sort and weld equal points, build the vertex tree and find the first
     /// tetrahedron. None if there is none.
-    fn new(cloud: &[Vec3]) -> Option<Self> {
+    fn new(cloud: &[Vec3], newton: bool) -> Option<Self> {
         let mut points = cloud.to_vec();
         points.sort_by(|a, b| {
             let order = |a: f64, b: f64| a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal);
@@ -201,6 +317,7 @@ impl Builder {
             return None;
         }
         let mut builder = Self {
+            newton,
             used: vec![false; points.len()],
             points,
             nodes: Vec::new(),
@@ -211,6 +328,9 @@ impl Builder {
         let mut root = builder.build_tree(None, 0, builder.points.len());
         let size = builder.nodes[root].upper - builder.nodes[root].lower;
         builder.diagonal = norm(size);
+        if newton {
+            builder.diagonal = f64::from(builder.diagonal as f32);
+        }
         builder.tetrahedron(&mut root)?;
         Some(builder)
     }
@@ -354,9 +474,17 @@ impl Builder {
     }
 
     fn tetrahedron(&mut self, root: &mut usize) -> Option<()> {
-        let normals = directions();
-        let area = 1e-4 * self.diagonal * self.diagonal;
-        let volume = 1e-6 * self.diagonal * self.diagonal;
+        // HACDv2 writes the tolerances and the opposite normal in single
+        // precision.
+        let newton = self.newton;
+        let round = |x: f64| if newton { f64::from(x as f32) } else { x };
+        let normals = if newton {
+            newton_directions()
+        } else {
+            &directions()[..]
+        };
+        let area = round(1e-4) * self.diagonal * self.diagonal;
+        let volume = round(1e-6) * self.diagonal * self.diagonal;
         let first = self.support(root, normals[0])?;
         self.take(first);
         let origin = self.hull[0];
@@ -384,7 +512,8 @@ impl Builder {
         if self.hull.len() < 3 {
             return None;
         }
-        for n in [normal, -normal]
+        let opposite = Vec3::new(round(-normal.x), round(-normal.y), round(-normal.z));
+        for n in [normal, opposite]
             .into_iter()
             .chain(normals[3..].iter().copied())
         {
@@ -427,8 +556,12 @@ impl Builder {
         {
             self.faces[face].twin = twin;
         }
-        // The front receives new faces and the back is visited next.
+        // The back is visited next. New faces go to the front, in HACDv2 to
+        // the back.
         let mut boundary: VecDeque<usize> = (0..4).collect();
+        if self.newton {
+            boundary.make_contiguous().reverse();
+        }
         // C++ starts from the first node even if a leaf below it was unlinked.
         let mut root = 0;
         let mut left = self.points.len().min(max_vertices).saturating_sub(4);
@@ -444,7 +577,7 @@ impl Builder {
             let normal = (p1 - p0).cross(p2 - p0);
             let offset = -normal.dot(p0);
             let squared = normal.norm_squared();
-            if squared <= 1e-16 {
+            if squared <= if self.newton { 0. } else { 1e-16 } {
                 continue;
             }
             let scale = 1. / squared.sqrt();
@@ -453,14 +586,14 @@ impl Builder {
                 continue;
             };
             let p = self.points[index];
-            if normal.dot(p) + offset < tolerance || side(&self.hull, &self.faces[id], p) >= 0. {
+            if normal.dot(p) + offset < tolerance || !self.sees(id, p) {
                 continue;
             }
             // The faces that see the point, connected through their twins.
             let mut stack = vec![id];
             let mut visible = Vec::new();
             while let Some(f) = stack.pop() {
-                if !self.faces[f].marked && side(&self.hull, &self.faces[f], p) < 0. {
+                if !self.faces[f].marked && self.sees(f, p) {
                     visible.push(f);
                     self.faces[f].marked = true;
                     let twins = self.faces[f].twin;
@@ -479,7 +612,11 @@ impl Builder {
                     }
                     let [a, b] = [j, (j + 1) % 3].map(|j| self.faces[f].index[j]);
                     let new = self.add_face([apex, a, b]);
-                    boundary.push_front(new);
+                    if self.newton {
+                        boundary.push_back(new);
+                    } else {
+                        boundary.push_front(new);
+                    }
                     self.faces[new].twin[1] = twin;
                     for slot in &mut self.faces[twin].twin {
                         if *slot == f {
@@ -519,6 +656,55 @@ impl Builder {
 mod tests {
     use super::*;
     use crate::surface::HullPoints;
+
+    /// The side test of nearly flat sets of points on an integer grid against
+    /// integer arithmetic. With the defect of HACDv2 some signs are wrong.
+    #[test]
+    fn side_test_is_exact_without_the_quirk() {
+        let mut state = 1u64;
+        let mut random = |most: i64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % (2 * most as u64 + 1)) as i64 - most
+        };
+        let face = Face {
+            index: [0, 1, 2],
+            twin: [0; 3],
+            marked: false,
+            deleted: false,
+            boundary: false,
+        };
+        let (mut wrong, mut zero) = (0, 0);
+        for _ in 0..20_000 {
+            let mut point = |most| [random(most), random(most), random(most)];
+            let (a, b, c) = (point(1 << 36), point(1 << 36), point(1 << 36));
+            // A point of the plane, and an offset of at most one step.
+            let (offset, mix) = (point(1), point(3));
+            let p: [i64; 3] =
+                std::array::from_fn(|i| a[i] + mix[0] * b[i] + mix[1] * c[i] + offset[i]);
+            let b: [i64; 3] = std::array::from_fn(|i| a[i] + b[i]);
+            let c: [i64; 3] = std::array::from_fn(|i| a[i] + c[i]);
+            let from_a = |q: [i64; 3]| -> [i128; 3] {
+                std::array::from_fn(|i| i128::from(q[i]) - i128::from(a[i]))
+            };
+            let [u, v, w] = [from_a(c), from_a(b), from_a(p)];
+            let exact = (u[1] * v[2] - u[2] * v[1]) * w[0] - (u[0] * v[2] - u[2] * v[0]) * w[1]
+                + (u[0] * v[1] - u[1] * v[0]) * w[2];
+            let double = |q: [i64; 3]| Vec3::new(q[0] as f64, q[1] as f64, q[2] as f64);
+            let hull = [double(a), double(b), double(c)];
+            let sign = |x: f64| i128::from(x > 0.) - i128::from(x < 0.);
+            for first in [1., -1.] {
+                let side = side::<false>(&hull, &face, double(p), first);
+                assert_eq!(sign(side), exact.signum());
+            }
+            let side = side::<true>(&hull, &face, double(p), -1.);
+            wrong += usize::from(sign(side) != exact.signum());
+            zero += usize::from(exact == 0);
+        }
+        assert!(wrong > 0 && zero > 0, "{wrong} {zero}");
+        eprintln!("{wrong} of 20000 signs wrong with the quirk");
+    }
 
     /// Both builders give the same solid, but not the same output, so both
     /// stay. On a cloud where no tolerance or cap acts, the vertex order and

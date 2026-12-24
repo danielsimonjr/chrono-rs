@@ -10,7 +10,7 @@ ChCollisionModel(other)	51	rust/src/collision/model.rs CollisionModel::copied	cr
 ~ChCollisionModel()	52	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clear	55	rust/src/collision/model.rs CollisionModel::clear	createCollisionModels clear	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
 AddShape	58	rust/src/physics.rs Body.radius + Body.cuboid + Body.capsule + Body.cylinder + Body.mesh	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — One shape per body, centered on the reference frame. No shape frame.
-AddCylinder	63	rust/src/collision/model.rs CollisionModel::add_cylinder	createCollisionModels addCylinder	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — From two end points; coincident points are refused.
+AddCylinder	63	rust/src/collision/model.rs CollisionModel::add_cylinder	createCollisionModels addCylinder	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — From two end points; coincident points give a cylinder of height 0 along X, as GetFrame of a zero-length ChLineSegment.
 AddShapes	70	rust/src/collision/model.rs CollisionModel::add_shapes	createCollisionModels addShapes	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Shapes of another model placed by a frame.
 SetContactable	75	rust/src/collision/model.rs CollisionModel::set_contactable	createCollisionModels setContactable	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Owner by index.
 GetContactable	78	rust/src/collision/model.rs CollisionModel::contactable	createCollisionModels state contactable	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Owner by index.

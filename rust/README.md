@@ -1098,7 +1098,7 @@ pair.cacheStoreSpeed(1.5, 0, 0);
 console.log(pair.state().normDist, pair.cacheFetchSpeed());
 ```
 
-`intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly.
+`intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. Non-finite points, normals or cached reactions are refused; finite points far apart give the infinite (or NaN) float distance that C++ stores. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly, two overflowing distances included.
 
 ### Collision shapes
 
@@ -1127,7 +1127,7 @@ console.log(model.state().localBoundingBox, model.collidesWith(5));  // {min: [0
 
 [collision-model](tests/collision-model.csv) replays the compiled class within 1e-15. Like the shapes, the model does not take part in the collision of `physics::System`.
 
-`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 25 compiled documents; both replays rewrite 24 of them field for field. In the 25th, C++ writes the second use of a shape, a mesh and a path as a `_reference_ID`. The reader resolves such a reference to a copy of the object it read before, and the writer writes each use in full.
+`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 26 compiled documents; both replays rewrite 25 of them field for field. In the last, C++ writes the second use of a shape, a mesh and a path as a `_reference_ID`. The reader resolves such a reference to a copy of the object it read before, and the writer writes each use in full.
 
 ### Geometry values and archives
 
@@ -1139,15 +1139,15 @@ console.log(box.state().type, box.state().manifoldDimension, box.evaluate(0, 0, 
 const copy = await createGeometry(module, {archive: box.archive()});
 ```
 
-Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line and connected mesh (positions and faces only), up to 2 MiB; polylines, Bezier lines, surfaces and triangle soups keep the archive functions of their own types. `Aabb` and `IntAabb` have archives too. A cam is archived with its motion law: `Cam::to_archive` takes the text that `FunctionLibrary::to_json` writes, and `Cam::from_archive` returns it. `Cam::empty`, `initialize` and the setters follow the C++ default constructor and members.
+Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line and connected mesh (positions and faces only), up to 2 MiB; polylines, Bezier lines, surfaces and triangle soups keep the archive functions of their own types. `Aabb` and `IntAabb` have archives too. A cam is archived with its motion law: `Cam::to_archive` takes the text that `FunctionLibrary::to_json` writes, and `Cam::from_archive` returns it. `Cam::empty` gives the base defaults of the C++ default constructor: complexity 10, zero phase and base radius. C++ leaves the follower dimensions uninitialized and the type `TRANSLATING_INLINE` for every class, so compiled default cams write arbitrary values; `Cam::empty` sets the dimensions to zero and the follower to the requested class. `initialize` and the setters follow the C++ members, and `set_complexity` keeps any int, as `SetComplexity` does. As in `ChLineCam::ArchiveIn`, `Cam::from_archive` keeps every member as written: the base radius that an oscillating cam stores, and dimensions that `Cam::new` refuses, such as those of an empty cam, which then evaluates to None.
 
 `bspline::surface_basis` (`surfaceBasis` in JS) gives the active basis functions of a B-spline or NURBS surface with up to two derivatives. The compiled `BasisEvaluateDeriv` of both surface classes reads past the end of its basis vectors, so the reference applies the quotient rule to the compiled curve tables. That rule follows the C++ formulas except the mixed NURBS term: ChBasisToolsNurbs.h:310-313 pairs `N_u' N_v` with `dW/du` and `N_u N_v'` with `dW/dv`, the wrong way round. A finite-difference test (`surface_derivatives_match_finite_differences`) checks the derivatives independently of the reference. `MeshProperty::set_size` resets the data as `ChProperty` documents; the compiled quirk keeps the first items, as C++ does.
 
-[geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field.
+[geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field, the default arc with its CSYSNULL origin among them. As in C++, that zero quaternion maps a local point `p` to `-p`.
 
 ### Convex decomposition
 
-`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1021 cells along the longest side is rejected. To bound its memory, the Wasm export stops at 110 cells, 131,072 triangles and 1024 parts before merging; `compute_within` sets such a limit in Rust. `ChConvexDecompositionHACDv2`, the older library behind the same interface, is not ported.
+`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1021 cells along the longest side is rejected. To bound its memory, the Wasm export stops at 110 cells, 131,072 triangles and 1024 parts before merging; `compute_within` sets such a limit in Rust. `ConvexDecompositionHacd` below is the other method behind the same interface.
 
 ```js
 const d = await createConvexDecomposition(module);
@@ -1158,6 +1158,10 @@ const text = d.toChulls();  // parseConvexHulls reads it back
 ```
 
 [convex-decomposition](tests/convex-decomposition.csv) replays nine compiled decompositions of three meshes, five of them with merging, and both text formats exactly. A second `compute` on one object gives the same hulls. In C++ it can give others: `VHACDImpl::Clean` (VHACD.h:7018) keeps the merge queue of the first call, also across `Reset`. `set_compiled_quirks(true)` (`setCompiledQuirks` in JavaScript) keeps it too and replays the compiled second call and the call after `Reset` of three cases; two of them give other hulls. The Wasm export refuses a call while more than 2^18 kept pairs wait.
+
+`collision::ConvexDecompositionHacd` (`createConvexDecompositionHacd`) is `ChConvexDecompositionHACDv2`, a port of the older HACDv2 library that Chrono bundles. It joins neighboring faces into clusters while their distance from the common convex hull stays below `concavity`, a length, and then merges hulls down to `max_merged_hulls`. The coordinates of its hulls have single precision. `HacdParameters` holds the arguments of `SetParameters`; there is no `verbose`, because nothing is printed. As in C++, `reset` returns the parameters to their defaults, except the fuse tolerance. The lengths in the library are absolute: a cube with sides of 0.0003 has no hull and one with sides of 0.001 has, so scale a mesh of small triangles up first. The Wasm export takes 32,768 triangles and stops at 1024 hulls before merging.
+
+[convex-decomposition-hacd](tests/convex-decomposition-hacd.csv) replays 16 compiled decompositions of ten meshes and both text formats exactly. The compiled library has two defects that `set_compiled_quirks(true)` reproduces; eight of the 16 cases give other hulls with them. Its exact test for the side of a face works on damaged numbers, because `NormalizeMantissa` (dgGoogol.cpp) shifts a word by 64 bits; the reference values are those of an x86-64 processor. And a part without volume gives a hull without points. By default the test is exact and such a part gives no hull.
 
 ### Collision info records and the default curvature radius
 

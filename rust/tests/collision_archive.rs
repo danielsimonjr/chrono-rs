@@ -40,7 +40,7 @@ fn normal(text: &str) -> String {
 #[test]
 fn collision_archives_match_cpp() {
     let archives = archives();
-    assert_eq!(archives.len(), 25);
+    assert_eq!(archives.len(), 26);
     for (name, text) in archives.iter().filter(|(name, _)| *name != "model-shared") {
         let (quirks, default) = if name.starts_with("model") {
             let m = CollisionModel::from_archive(text).expect(name);
