@@ -65,4 +65,30 @@ assert.equal(wasm.ffrf_surface(max + 1, 1, 0), 0);
 assert.ok(wasm.memory.buffer.byteLength < 96 << 20);
 // A rejected call leaves the input numbers as they were.
 assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 3)[2], 0.5);
+// The largest accepted face count (2^18 quadrilaterals of AddSolidFace on four nodes) and one above it.
+const quads = count => {
+    const at = wasm.mesh_values(12 + 8 * count) >>> 0;
+    const values = new Float64Array(wasm.memory.buffer, at, 12 + 8 * count);
+    values.set([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+    for (let i = 0; i < count; i++) values.set([0, 1, 2, 3, 4, 0.5, 0.5, i % 2 ? 1 : -1], 12 + 8 * i);
+};
+quads(max);
+assert.ok(wasm.ffrf_surface(4, 0, max) >= 1);
+quads(max + 1);
+assert.equal(wasm.ffrf_surface(4, 0, max + 1), 0);
+// The largest accepted operator (2^18 rows and entries) and one above each limit.
+const operator = (size, nnz) => {
+    const at = wasm.mesh_values(3 * nnz + size) >>> 0;
+    const values = new Float64Array(wasm.memory.buffer, at, 3 * nnz + size);
+    for (let i = 0; i < nnz; i++) values.set([i % size, i % size, 1], 3 * i);
+    values.fill(2, 3 * nnz);
+};
+operator(max, max);
+assert.equal(wasm.ffrf_scale_operator(max, max), max);
+operator(max + 1, 1);
+assert.equal(wasm.ffrf_scale_operator(max + 1, 1), 0);
+operator(1, max + 1);
+assert.equal(wasm.ffrf_scale_operator(1, max + 1), 0);
+assert.ok(wasm.memory.buffer.byteLength < 96 << 20, `memory ${wasm.memory.buffer.byteLength}`);
+console.log(`fea_ffrf_surface: memory ${wasm.memory.buffer.byteLength >> 20} MiB at the limits`);
 console.log(`fea_ffrf_surface: ${counts.join(" + ")} rows passed`);
