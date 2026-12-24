@@ -8,7 +8,7 @@
 //! the class), the damping tangent Bᵀ D B and the consistent mass
 //! ρ Nᵢ Nⱼ I, all integrated with the default quadrature of the element.
 
-use super::stress::{inverse, mul, Error, StressMaterial};
+use super::stress::{determinant, inverse, mul, Error, StressMaterial, Voigt};
 use crate::hexa::Matrix3;
 use crate::math::Vec3;
 use crate::quadrature::{tetrahedron_rule, GaussLegendre};
@@ -431,21 +431,181 @@ fn point_loads(
         return Err(Error::InvalidParameter);
     }
     let mut fi = vec![0.; 3 * state.positions.len()];
+    for_each_point(state, &points, width, committed, trial, |p, _, f, s| {
+        for (value, row) in fi.iter_mut().zip(strain_matrix(&p.dndx, &f)) {
+            *value += -(row.iter().zip(&s).map(|(b, s)| b * s).sum::<f64>()) * p.s;
+        }
+    })?;
+    Ok(fi)
+}
+
+// The pass of PointComputeInternalLoads over the points: for each point the
+// total deformation gradient F, the mechanical one F_m and the second
+// Piola–Kirchhoff stress of the material at F_m.
+fn for_each_point(
+    state: &State,
+    points: &[Point],
+    width: usize,
+    committed: &[f64],
+    trial: &mut [f64],
+    mut visit: impl FnMut(&Point, Matrix3, Matrix3, Voigt),
+) -> Result<(), Error> {
     for (i, p) in points.iter().enumerate() {
         let (f, l) = state.kinematics(p)?;
-        let f = state.mechanical(p, f)?;
+        let f_m = state.mechanical(p, f)?;
         let range = i * width..(i + 1) * width;
         let s = state.material.stress_at(
-            &f,
+            &f_m,
             l.as_ref(),
             &committed[range.clone()],
             &mut trial[range],
         )?;
-        for (value, row) in fi.iter_mut().zip(strain_matrix(&p.dndx, &f)) {
-            *value += -(row.iter().zip(&s).map(|(b, s)| b * s).sum::<f64>()) * p.s;
-        }
+        visit(p, f, f_m, s);
     }
-    Ok(fi)
+    Ok(())
+}
+
+/// The auxiliary data of one material point that the internal-load pass of
+/// ChFEModelDeformation (ChFieldDataAuxiliaryDeformation) and
+/// ChFEModelThermoDeformation (ChFieldDataAuxiliaryThermoDeformation)
+/// stores: the total deformation gradient F, the mechanical one F_m
+/// (F without the thermal stretch; F itself without expansion) and the
+/// second Piola–Kirchhoff stress S in Pa, in the Voigt order xx, yy, zz,
+/// yz, xz, xy of ChStressTensor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointTensors {
+    pub f: Matrix3,
+    pub f_m: Matrix3,
+    pub s: Voigt,
+}
+
+/// The material-point data of one element at the given state, point by
+/// point in quadrature order, as get_data_per_matpoint_aux reads it after
+/// the internal loads. `committed` holds the point data of the material
+/// ([StressMaterial::point_width] values per point).
+pub fn point_tensors(
+    element: &FieldElement,
+    material: &StressMaterial,
+    positions: &[Vec3],
+    velocities: &[Vec3],
+    expansion: Option<Expansion>,
+    order: Option<usize>,
+    committed: &[f64],
+) -> Result<Vec<PointTensors>, Error> {
+    let state = State {
+        element,
+        material,
+        positions,
+        velocities,
+        expansion,
+    };
+    state.check()?;
+    let points = element.points(order.unwrap_or(element.default_order()))?;
+    let width = material.point_width();
+    if committed.len() != width * points.len() {
+        return Err(Error::InvalidParameter);
+    }
+    let mut trial = committed.to_vec();
+    let mut out = Vec::with_capacity(points.len());
+    for_each_point(
+        &state,
+        &points,
+        width,
+        committed,
+        &mut trial,
+        |_, f, f_m, s| {
+            out.push(PointTensors { f, f_m, s });
+        },
+    )?;
+    Ok(out)
+}
+
+/// The tensor extractors of ChFEModelDeformation and
+/// ChFEModelThermoDeformation (ChVisualDataExtractorMatrix33 on the
+/// auxiliary data of a material point).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointTensor {
+    /// ExtractDeformationGradientF: F.
+    DeformationGradientF,
+    /// ExtractRightCauchyGreenC: C = Fᵀ F.
+    RightCauchyGreenC,
+    /// ExtractLeftCauchyGreenB: B = F Fᵀ.
+    LeftCauchyGreenB,
+    /// ExtractGreenLagrangeStrain: E = (Fᵀ F − I) / 2.
+    GreenLagrangeStrain,
+    /// ExtractEulerAlmansiStrain: e = (I − (F Fᵀ)⁻¹) / 2.
+    EulerAlmansiStrain,
+    /// ExtractStress2ndPiolaKirchhoff: S as a symmetric matrix, in Pa.
+    Stress2ndPiolaKirchhoff,
+    /// ExtractStressCauchy: σ = F S Fᵀ / det F, in Pa.
+    StressCauchy,
+}
+
+impl PointTensor {
+    /// All extractors, in the order of the class declarations.
+    pub const ALL: [PointTensor; 7] = [
+        Self::DeformationGradientF,
+        Self::RightCauchyGreenC,
+        Self::LeftCauchyGreenB,
+        Self::GreenLagrangeStrain,
+        Self::EulerAlmansiStrain,
+        Self::Stress2ndPiolaKirchhoff,
+        Self::StressCauchy,
+    ];
+
+    /// Extract: the tensor from the data of one point, all from the total
+    /// F as in the class. On ChFEModelThermoDeformation
+    /// (`thermo_deformation`) the compiled stress extractors return nothing,
+    /// as they read the data type of ChFEModelDeformation
+    /// (ChFEModelThermoDeformation.h:505 and :515); `compiled_quirks` gives
+    /// that None, the default gives the stress. None also for a singular
+    /// F F ᵀ or det F.
+    pub fn extract(
+        self,
+        t: &PointTensors,
+        thermo_deformation: bool,
+        compiled_quirks: bool,
+    ) -> Option<Matrix3> {
+        let f = &t.f;
+        let ft: Matrix3 = std::array::from_fn(|r| std::array::from_fn(|c| f[c][r]));
+        let identity = |r: usize, c: usize| if r == c { 1. } else { 0. };
+        let stress = || -> Matrix3 {
+            let [xx, yy, zz, yz, xz, xy] = t.s;
+            [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]]
+        };
+        if thermo_deformation
+            && compiled_quirks
+            && matches!(self, Self::Stress2ndPiolaKirchhoff | Self::StressCauchy)
+        {
+            return None;
+        }
+        Some(match self {
+            Self::DeformationGradientF => *f,
+            Self::RightCauchyGreenC => mul(&ft, f),
+            Self::LeftCauchyGreenB => mul(f, &ft),
+            Self::GreenLagrangeStrain => {
+                let c = mul(&ft, f);
+                std::array::from_fn(|r| std::array::from_fn(|k| 0.5 * (c[r][k] - identity(r, k))))
+            }
+            Self::EulerAlmansiStrain => {
+                let b_inv = inverse(&mul(f, &ft))?;
+                std::array::from_fn(|r| {
+                    std::array::from_fn(|k| 0.5 * (identity(r, k) - b_inv[r][k]))
+                })
+            }
+            Self::Stress2ndPiolaKirchhoff => stress(),
+            Self::StressCauchy => {
+                let det = determinant(f);
+                if det == 0. || !det.is_finite() {
+                    return None;
+                }
+                // ((1 / det F) F) S Fᵀ, in the order of the class.
+                let scale = 1.0 / det;
+                let scaled = f.map(|row| row.map(|v| scale * v));
+                mul(&mul(&scaled, &stress()), &ft)
+            }
+        })
+    }
 }
 
 /// ElementComputeKRMmatrices: k K + r R + m M, (3n)² values row-major.

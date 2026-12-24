@@ -30,7 +30,8 @@
 //! their own node type and explicit steps; the field elements live here.
 
 use super::deformation::{
-    internal_loads, internal_loads_with_data, krm, krm_with_data, Expansion, FieldElement,
+    internal_loads, internal_loads_with_data, krm, krm_with_data, point_tensors, Expansion,
+    FieldElement, PointTensors,
 };
 use super::fe_model::FieldModel;
 use super::node_field::{free_offsets, FieldData, FieldKind};
@@ -945,6 +946,37 @@ impl FieldModel for DeformationModel {
 }
 
 impl DeformationModel {
+    /// get_data_per_matpoint_aux of one element: the
+    /// ChFieldDataAuxiliaryDeformation of each point (F, F_m and S) at the
+    /// current state with the committed point data, as the internal loads
+    /// store it. None for an unknown or removed element.
+    pub fn point_tensors(&self, element: usize) -> Option<Result<Vec<PointTensors>, Error>> {
+        let e = self.elements.get(element).filter(|e| !e.removed)?;
+        let (x, v) = self.gather(e);
+        let t = self.element_temperatures(e);
+        let expansion = self
+            .stretch
+            .as_ref()
+            .zip(t.as_deref())
+            .map(|(s, t)| Expansion {
+                temperatures: t,
+                coefficient: s.coefficient,
+                rest: s.rest,
+            });
+        Some(
+            point_tensors(
+                &e.shape,
+                &self.material,
+                &x,
+                &v,
+                expansion,
+                e.order,
+                &self.committed[e.data.clone()],
+            )
+            .map_err(Error::from),
+        )
+    }
+
     /// GetAutomaticGravity with its acceleration and number of points; None
     /// when off.
     pub fn automatic_gravity(&self) -> Option<(Vec3, usize)> {

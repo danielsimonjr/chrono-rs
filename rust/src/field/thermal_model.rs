@@ -12,8 +12,8 @@
 //! iterate. Temperatures in K, nodal heat in W (positive into the body),
 //! time in s; the mechanical units are those of [super::model].
 
-use super::conduction::{heat_krm, heat_loads};
-use super::deformation::{internal_loads, FieldElement};
+use super::conduction::{heat_flux_points, heat_krm, heat_loads};
+use super::deformation::{internal_loads, FieldElement, PointTensors};
 use super::fe_model::FieldModel;
 use super::heat::{face_load, volume_source, HeatLoad, ThermalMaterial, ThermoelasticMaterial};
 use super::model::{
@@ -798,6 +798,33 @@ impl Implicit for ThermoDeformationModel {
 #[cfg(test)]
 mod tests;
 
+impl ThermalModel {
+    /// get_data_per_matpoint_aux of one element: the heat flux q of
+    /// ChFieldDataAuxiliaryThermal at each point, in W/m², at the current
+    /// temperatures. None for an unknown or removed element.
+    pub fn heat_flux_points(&self, element: usize) -> Option<Result<Vec<Vec3>, Error>> {
+        let e = self.elements.get(element).filter(|e| !e.removed)?;
+        Some(
+            heat_flux_points(&e.shape, &self.material, &self.local(e), e.order)
+                .map_err(Error::from),
+        )
+    }
+}
+
+impl ThermoDeformationModel {
+    /// get_data_per_matpoint_aux of one element: F, F_m and S of
+    /// ChFieldDataAuxiliaryThermoDeformation at each point.
+    pub fn point_tensors(&self, element: usize) -> Option<Result<Vec<PointTensors>, Error>> {
+        self.mechanics.point_tensors(element)
+    }
+
+    /// The heat flux q of ChFieldDataAuxiliaryThermoDeformation at each
+    /// point.
+    pub fn heat_flux_points(&self, element: usize) -> Option<Result<Vec<Vec3>, Error>> {
+        self.heat.heat_flux_points(element)
+    }
+}
+
 impl FieldModel for ThermalModel {
     /// One ChFieldTemperature.
     fn field_kinds(&self) -> &'static [FieldKind] {
@@ -824,14 +851,16 @@ impl FieldModel for ThermalModel {
     fn model_nodes(&self) -> usize {
         self.reference.len()
     }
-    /// ChFieldDataTemperature: State the temperature in K, Load the nodal
-    /// heat in W.
+    /// ChFieldDataTemperature: StateDt the temperature T in K (the
+    /// velocity-level state of the first-order field), State its dummy
+    /// position-level integral, Load the nodal heat in W.
     fn node_data(&self, node: usize, field: usize) -> Option<FieldData> {
         if field != 0 || node >= self.reference.len() {
             return None;
         }
         let mut d = FieldData::new(FieldKind::Temperature)?;
-        d.set_state(&[self.temperatures[node]]).ok()?;
+        d.set_state(&[self.integral[node]]).ok()?;
+        d.set_state_dt(&[self.temperatures[node]]).ok()?;
         d.set_load(&[self.loads[node]]).ok()?;
         d.set_fixed(self.fixed[node]);
         Some(d)

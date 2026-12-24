@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChFieldData	26	missing: no ported material has per-point data	missing	missing: forward declaration only
+class ChFieldData	26	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldData ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldData ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldData ports
 class ChMaterial3DThermalStress	39	rust/src/field/heat.rs ThermoelasticMaterial	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Stress and thermal parts.
 ChMaterial3DThermalStress()	42	rust/src/field/heat.rs ThermoelasticMaterial::new	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Expansion and rest temperature zero, density 1000.
 ~ChMaterial3DThermalStress()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

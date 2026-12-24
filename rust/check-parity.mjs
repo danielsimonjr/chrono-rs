@@ -183,10 +183,10 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             continue;
         }
         if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "fsi-sph-render" || name === "terrain-crg" ||
-            name === "field-elements" || name === "field-properties") {
+            name === "field-elements" || name === "field-extractors" || name === "field-properties") {
             // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
             // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius, the NaN spacings given to EstimateFsiSphRenderCount and
-            // the NaN heights of OpenCRG roads with missing grid values; field-properties and field-elements print NaN for a getter that a class lacks.
+            // the NaN heights of OpenCRG roads with missing grid values; field-properties and field-elements print NaN for a getter that a class lacks and field-extractors for an extractor that returns nothing.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
             continue;

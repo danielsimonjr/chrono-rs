@@ -18210,6 +18210,46 @@ export async function createFieldModel(source) {
             return { isElementAdded, numFields, numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes, numNodesCompiled,
                 elements: iterated, fields, material, automaticGravity: take(1)[0] === 1 };
         },
+        // The material-point extractors after the internal loads: nodes
+        // [{reference, position, temperature}], elements as for query, the
+        // expansion and rest temperature of the thermo-deformation material.
+        // Returns per element the points [{deformationGradientF,
+        // rightCauchyGreenC, leftCauchyGreenB, greenLagrangeStrain,
+        // eulerAlmansiStrain, stress2ndPiolaKirchhoff, stressCauchy (9 values
+        // row-major, null where the extractor returns nothing), heatFlux}];
+        // compiledQuirks gives the empty stress extractors of the compiled
+        // thermo-deformation model.
+        extract(kind, { nodes = [], elements = [], expansion = 0, rest = 0, compiledQuirks = false } = {}) {
+            check(kind in kinds && Array.isArray(nodes) && Array.isArray(elements) && typeof compiledQuirks === "boolean", "model");
+            const [code] = kinds[kind];
+            const values = [nodes.length];
+            for (const n of nodes) {
+                const reference = vec(n?.reference, "reference");
+                values.push(...reference, ...vec(n.position ?? reference, "position"), n.temperature ?? 0);
+            }
+            values.push(elements.length);
+            for (const e of elements) {
+                check(Array.isArray(e) && (e.length === 4 || e.length === 8), "element");
+                values.push(e.length, ...e);
+            }
+            values.push(expansion, rest);
+            check(values.length <= 1 << 20 && values.every(Number.isFinite), "model size");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_extractor_query(code, compiledQuirks));
+            const names = ["deformationGradientF", "rightCauchyGreenC", "leftCauchyGreenB", "greenLagrangeStrain",
+                "eulerAlmansiStrain", "stress2ndPiolaKirchhoff", "stressCauchy"];
+            let at = 1;
+            const take = n => Array.from(d.slice(at, (at += n)));
+            return elements.map(() => Array.from({ length: take(1)[0] }, () => {
+                const point = {};
+                if (code !== 1) for (const name of names) {
+                    const m = take(9);
+                    point[name] = m.some(Number.isNaN) ? null : m;
+                }
+                if (code !== 2) point.heatFlux = take(3);
+                return point;
+            }));
+        },
     };
 }
 

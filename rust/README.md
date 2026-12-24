@@ -8791,6 +8791,18 @@ twice (`num_nodes(true)` gives that count), GetNumNodes and the per-node
 counts read 0 until InitialDataSetup, and ElementData inserts an element
 the model does not hold.
 
+`point_tensors` of the deformation and thermo-deformation models gives the
+auxiliary data of each material point (F, the mechanical F_m and the second
+Piola–Kirchhoff stress), and `heat_flux_points` of the thermal and
+thermo-deformation models the heat flux, as the internal loads store them.
+`deformation::PointTensor` is the set of tensor extractors (F, C, B, E, e,
+S and σ). In JavaScript, `extract` of `createFieldModel`. The
+[field-extractors](PARITY.md) replay matches 27 rows within 1e-13 of each
+tensor's scale. The two stress extractors of the compiled
+thermo-deformation model read the data type of the deformation model and
+return nothing (ChFEModelThermoDeformation.h:505 and :515); with
+`compiled_quirks` they return None, by default the stress.
+
 ### Field node joined to a body
 
 `field::frame_link::FieldFrameLink` is ChLinkFieldFrame: a node of a

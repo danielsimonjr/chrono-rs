@@ -956,3 +956,128 @@ pub extern "C" fn field_frame_link_query() -> usize {
     };
     run().map_or(0, publish)
 }
+
+/// The material-point extractors of ChFEModelThermal (kind 1),
+/// ChFEModelDeformation (2) and ChFEModelThermoDeformation (3) with the
+/// default material of each class. The input holds the node count N, then
+/// for each node its reference x, y, z, position x, y, z (m) and
+/// temperature (K); the element count and each element as its node count
+/// (4 or 8) and node indices; then the expansion coefficient (1/K) and rest
+/// temperature (K) of the thermo-deformation material. The answer: the
+/// element count, then element by element the point count, then for each point the seven tensors of
+/// [PointTensor](crate::field::deformation::PointTensor) (kinds 2 and 3, 63
+/// values, NaN where an extractor returns nothing) and the heat flux (kinds
+/// 1 and 3, 3 values). `compiled_quirks` gives the empty stress extractors
+/// of the compiled thermo-deformation model. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_extractor_query(kind: u32, compiled_quirks: bool) -> usize {
+    use crate::field::deformation::{PointTensor, PointTensors};
+    use crate::field::heat::{ThermalMaterial, ThermoelasticMaterial};
+    use crate::field::model::DeformationModel;
+    use crate::field::stress::{Elastic, StressMaterial};
+    use crate::field::thermal_model::{ThermalModel, ThermoDeformationModel};
+    let Some(values) = input(MAX_MODEL_INPUT) else {
+        return 0;
+    };
+    if !values.iter().all(|v| v.is_finite()) {
+        return 0;
+    }
+    let run = || -> Option<Vec<f64>> {
+        let mut it = values.iter();
+        let n = take_index(&mut it, crate::field::model::MAX_NODES)?;
+        let mut nodes = Vec::with_capacity(n);
+        for _ in 0..n {
+            nodes.push((take_vec3(&mut it)?, take_vec3(&mut it)?, *it.next()?));
+        }
+        let e = take_index(&mut it, crate::field::model::MAX_ELEMENTS)?;
+        let mut elements = Vec::with_capacity(e);
+        for _ in 0..e {
+            let count = take_index(&mut it, 8)?;
+            if count != 4 && count != 8 {
+                return None;
+            }
+            elements.push(
+                (0..count)
+                    .map(|_| take_index(&mut it, n.max(1) - 1))
+                    .collect::<Option<Vec<usize>>>()?,
+            );
+        }
+        let (expansion, rest) = (*it.next()?, *it.next()?);
+        if it.next().is_some() {
+            return None;
+        }
+        let stress = StressMaterial::StVenant(Elastic::new(1e7, 0.4, 1000.).ok()?);
+        let tensors = |out: &mut Vec<f64>, t: &PointTensors, thermo: bool| {
+            for x in PointTensor::ALL {
+                match x.extract(t, thermo, compiled_quirks) {
+                    Some(m) => out.extend(m.iter().flatten()),
+                    None => out.extend([f64::NAN; 9]),
+                }
+            }
+        };
+        macro_rules! elements {
+            ($m:expr) => {
+                for nodes in &elements {
+                    if let Ok(four) = <[usize; 4]>::try_from(nodes.as_slice()) {
+                        $m.add_tetrahedron(four).ok()?;
+                    } else {
+                        $m.add_hexahedron(<[usize; 8]>::try_from(nodes.as_slice()).ok()?)
+                            .ok()?;
+                    }
+                }
+            };
+        }
+        // The element count first, so that an empty model answers.
+        let mut out = vec![e as f64];
+        match kind {
+            1 => {
+                let mut m = ThermalModel::new(ThermalMaterial::default());
+                for &(reference, _, t) in &nodes {
+                    m.add_node(reference, t).ok()?;
+                }
+                elements!(m);
+                for id in 0..e {
+                    let q = m.heat_flux_points(id)?.ok()?;
+                    out.push(q.len() as f64);
+                    q.iter().for_each(|q| out.extend([q.x, q.y, q.z]));
+                }
+            }
+            2 => {
+                let mut m = DeformationModel::new(stress).ok()?;
+                for (k, &(reference, pos, _)) in nodes.iter().enumerate() {
+                    m.add_node(reference).ok()?;
+                    m.set_state(k, pos, Vec3::ZERO).ok()?;
+                }
+                elements!(m);
+                for id in 0..e {
+                    let p = m.point_tensors(id)?.ok()?;
+                    out.push(p.len() as f64);
+                    p.iter().for_each(|t| tensors(&mut out, t, false));
+                }
+            }
+            3 => {
+                let mut material = ThermoelasticMaterial::new(stress, ThermalMaterial::default());
+                material.set_expansion(expansion).ok()?;
+                material.set_rest_temperature(rest).ok()?;
+                let mut m = ThermoDeformationModel::new(&material).ok()?;
+                for (k, &(reference, pos, t)) in nodes.iter().enumerate() {
+                    m.add_node(reference, t).ok()?;
+                    m.set_state(k, pos, Vec3::ZERO).ok()?;
+                }
+                elements!(m);
+                for id in 0..e {
+                    let p = m.point_tensors(id)?.ok()?;
+                    let q = m.heat_flux_points(id)?.ok()?;
+                    out.push(p.len() as f64);
+                    for (t, q) in p.iter().zip(&q) {
+                        tensors(&mut out, t, true);
+                        out.extend([q.x, q.y, q.z]);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(out)
+    };
+    run().map_or(0, publish)
+}

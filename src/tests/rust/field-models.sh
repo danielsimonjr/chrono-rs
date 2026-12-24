@@ -8,7 +8,8 @@
 # the elements
 # A = tetrahedron (0, 1, 2, 3), B = tetrahedron (1, 2, 3, 4) sharing three
 # nodes with A, and C = hexahedron (4, 5, ..., 11) sharing node 4 with B.
-# The temperature of node k is 20 + k with heat load k/10; its position is
+# The temperature (T, the velocity-level state) of node k is 20 + k with
+# heat load k/10; its position is
 # the reference plus (k/100, 0, −k/100), its speed (k, −k, k/2) and its load
 # (k, 0, −k); node 2 is fixed in every field.
 #  0, model, stage (0 before adding, 1 after adding, 2 after SetupInitial,
@@ -80,7 +81,7 @@ void Fill(ChFieldBase& field) {
         field.AddNode(nodes[k]);
         auto d = field.GetNodeDataPointer(nodes[k]);
         if (auto t = dynamic_cast<ChFieldDataTemperature*>(d)) {
-            t->State()(0) = 20 + k;
+            t->T() = 20 + k;
             t->Load()(0) = k / 10.0;
         } else if (auto p = dynamic_cast<ChFieldDataPos3D*>(d)) {
             p->SetPos(*nodes[k] + ChVector3d(k / 100.0, 0, -k / 100.0));

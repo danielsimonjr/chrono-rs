@@ -425,6 +425,7 @@ field-thermal.csv	field-thermal		field-thermal.csv
 field-deformation.csv	field-deformation		cpp.csv
 field-heat.csv	field-heat		cpp.csv
 field-properties.csv	field-properties		cpp.csv
+field-extractors.csv	field-extractors		cpp.csv
 field-frame-link.csv	field-frame-link		cpp.csv
 field-elements.csv	field-elements		cpp.csv
 field-models.csv	field-models		cpp.csv

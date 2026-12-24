@@ -23,7 +23,7 @@ class IteratorOnElements	150	rust/src/field/fe_model.rs FieldModel::elements	cre
 get_element()	153	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The shape and nodes of each element.
 get_data_per_element()	154	missing: no element iterator	missing	missing: no port
 get_data_per_matpoint(unsigned int i_matpoint)	155	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The generator reads the point data through this iterator.
-get_data_per_matpoint_aux(unsigned int i_matpoint)	156	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint_aux(unsigned int i_matpoint)	156	rust/src/field/model.rs DeformationModel::point_tensors	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — The auxiliary data of each point of each element.
 get_data_per_node(unsigned int i_node, unsigned int i_field)	157	rust/src/field/fe_model.rs FieldModel::element_node_data	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The State of each node of each element in each field.
 next()	158	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Steps through the live elements.
 is_end()	159	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Ends after the last live element.
@@ -53,7 +53,7 @@ IteratorOnElements(InternalIterator begin, InternalIterator end)	343	rust/src/fi
 get_element()	346	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
 get_data_per_element()	349	missing: no element iterator	missing	missing: no port
 get_data_per_matpoint(unsigned int i_matpoint)	352	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The generator reads the point data through this iterator.
-get_data_per_matpoint_aux(unsigned int i_matpoint)	358	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint_aux(unsigned int i_matpoint)	358	rust/src/field/model.rs DeformationModel::point_tensors	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — As the base row.
 get_data_per_node(unsigned int i_node, unsigned int i_field)	364	rust/src/field/fe_model.rs FieldModel::element_node_data	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
 next()	367	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
 is_end()	370	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.

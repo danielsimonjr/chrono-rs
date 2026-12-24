@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChFieldData	26	missing: no ported material has per-point data	missing	missing: forward declaration only
+class ChFieldData	26	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldData ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldData ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldData ports
 class ChElementData	27	missing: no ported material has per-element data	missing	missing: forward declaration only
 class ChMaterial3DStressViscoNewton	38	rust/src/field/stress.rs StressMaterial::ViscoNewton	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Variant.
 ChMaterial3DStressViscoNewton()	41	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Any finite coefficients.
