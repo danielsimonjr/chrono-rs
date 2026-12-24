@@ -1918,10 +1918,10 @@ pub extern "C" fn body_asleep(id: usize) -> i32 {
 }
 
 /// `ChBody::IsSleepingAllowed`, GetSleepTime, GetSleepMinLinVel and GetSleepMinAngVel of body `id`: 4 values (the flag as 0
-/// or 1, then s, m/s and 1/s as stored in single precision). 0 for an unknown body.
+/// or 1, then s, m/s and 1/s as stored in single precision). 0 for an unknown or removed body.
 #[no_mangle]
 pub extern "C" fn body_sleep_limits(id: usize) -> usize {
-    let Some(sleep) = WORLD.with_borrow(|world| world.bodies().get(id).map(|b| b.sleep)) else {
+    let Some(sleep) = WORLD.with_borrow(|world| world.body(id).map(|b| b.sleep)) else {
         return 0;
     };
     super::geometry::DATA.with_borrow_mut(|data| {

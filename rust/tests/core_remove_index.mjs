@@ -33,3 +33,21 @@ assert.throws(() => sys.removeBody(0));
 sys.clear();
 assert.deepEqual(sys.bodyList(), []);
 console.log("core_remove_index: list positions match");
+// A removed body has no sleep limits: the raw export refuses its index as it refuses an unknown one.
+{
+    let exports = null;
+    const real = WebAssembly.instantiate.bind(WebAssembly);
+    WebAssembly.instantiate = async (...args) => {
+        const result = await real(...args);
+        exports = (result.instance ?? result).exports;
+        return result;
+    };
+    const world = await createSystem(module, [0, 0, 0]);
+    WebAssembly.instantiate = real;
+    world.addBody({ mass: 1 });
+    world.addBody({ mass: 2 });
+    world.removeBody(0);
+    assert.equal(exports.body_sleep_limits(0), 0);
+    assert.equal(exports.body_sleep_limits(9), 0);
+    assert.equal(exports.body_sleep_limits(1), 4);
+}
