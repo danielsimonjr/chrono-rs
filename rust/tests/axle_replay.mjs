@@ -1,6 +1,6 @@
 // Replay the chrono_vehicle suspension tables of axle-assembly.sh through WebAssembly.
-// The native test (axle_replay.rs) also checks joints, spring anchors and inertia; the browser API reports body states
-// and spring states only, so this file compares those and the spindle motion over the four load phases.
+// The native test (axle_replay.rs) also checks joints and inertia; the browser API reports body states, spring states
+// and spring end points, so this file compares those and the spindle motion over the four load phases.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
@@ -164,7 +164,26 @@ const bodyStates = world => Array.from({ length: count(i => world.state(i)) }, (
 const springs = world => Array.from({ length: count(i => world.springState(i)) }, (_, i) => {
     const s = world.springState(i);
     return [s.length, s.velocity, s.force];
-}).sort((a, b) => Math.round(a[0] * 1e5) - Math.round(b[0] * 1e5) || a[2] - b[2]);
+});
+// The spring-damper of each TSDA of the table (rows of kind 3, in system order), matched by unordered end points and
+// rest length in the assembled state, as the native replay matches them; the samples keep this match.
+function matchSprings(rows, world) {
+    const free = Array.from({ length: count(i => world.springState(i)) }, (_, i) => i);
+    const distance = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    return rows.filter(r => r[1] === 3).map(row => {
+        const ends = [row.slice(2, 5), row.slice(5, 8)];
+        let best = 0, cost = Infinity;
+        free.forEach((i, k) => {
+            const { points: [a, b], restLength } = world.springGeometry(i);
+            const straight = Math.max(distance(a, ends[0]), distance(b, ends[1]));
+            const swapped = Math.max(distance(a, ends[1]), distance(b, ends[0]));
+            const c = Math.min(straight, swapped) + Math.abs(restLength - row[8]);
+            if (c < cost) [best, cost] = [k, c];
+        });
+        check("spring anchors and rest length", cost, ASSEMBLY);
+        return free.splice(best, 1)[0];
+    });
+}
 
 function compareAssembly(rows, { world }, rotationTolerance) {
     const summary = rows.find(r => r[1] === 0);
@@ -211,14 +230,15 @@ function compareSample(row, stand, tolerance) {
         for (let k = 7; k < 13; k++) check("spindle velocity", Math.abs(a[k] - b[k]), Math.max(bounds.velocity, tolerance));
     }
     for (let k = 0; k < 5; k++) check("track, toe, camber", Math.abs(ours[26 + k] - row[31 + k]), tolerance);
-    const expected = Array.from({ length: row[36] }, (_, i) => row.slice(37 + 3 * i, 40 + 3 * i))
-        .sort((a, b) => Math.round(a[0] * 1e5) - Math.round(b[0] * 1e5) || a[2] - b[2]);
+    const expected = Array.from({ length: row[36] }, (_, i) => row.slice(37 + 3 * i, 40 + 3 * i));
     const actual = springs(stand.world);
     assert.equal(actual.length, expected.length, `${context}: spring count`);
-    actual.forEach((a, i) => {
-        check("spring length", Math.abs(a[0] - expected[i][0]), tolerance);
-        check("spring velocity", Math.abs(a[1] - expected[i][1]), Math.max(bounds.velocity, tolerance));
-        check("spring force", Math.abs(a[2] - expected[i][2]), bounds.force);
+    assert.equal(stand.pairing.length, expected.length, `${context}: spring count`);
+    expected.forEach((e, i) => {
+        const a = actual[stand.pairing[i]];
+        check("spring length", Math.abs(a[0] - e[0]), tolerance);
+        check("spring velocity", Math.abs(a[1] - e[1]), Math.max(bounds.velocity, tolerance));
+        check("spring force", Math.abs(a[2] - e[2]), bounds.force);
     });
     if (stand.rear !== undefined) {
         // The 13 values of the trailer chassis follow the springs.
@@ -245,6 +265,7 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
         const s = await stand(file);
         context = file;
         compareAssembly(rows, s, rotationTolerance);
+        s.pairing = matchSprings(rows, s.world);
         const samples = rows.filter(r => r[1] === 5)[Symbol.iterator]();
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);

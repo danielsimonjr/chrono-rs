@@ -144,14 +144,17 @@ fn mirrored_joint_frames_moving_chassis_and_steering_mount() {
         assert!(
             (train.shafts[axle.shafts[i]].speed + wheel.angular_velocity.dot(axis)).abs() < 1e-9
         );
+        // ChMacPhersonStrut.cpp:178: a ChLinkLockRevolute(spindle, upright) on spindleRot * X(-pi / 2).
         let Joint::Anchored {
-            rotation: Rotation::Hinge { axis_b, .. },
+            a,
+            rotation: Rotation::LockRevolute { marker_a, .. },
             ..
         } = world.joints[axle.hubs[i]]
         else {
             panic!()
         };
-        near(axis_b, Vec3::Y);
+        assert_eq!(a, axle.spindles[i]);
+        near(marker_a.rotate(Vec3::Z), Vec3::Y);
     }
 }
 

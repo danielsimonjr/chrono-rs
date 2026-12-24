@@ -24,7 +24,7 @@ use crate::{
     physics::{Body, System},
     powertrain::{
         ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainAssembly,
-        ShaftPowertrainSpec,
+        ShaftPowertrainSpec, ShaftTorques,
     },
     shaft::{checkpoint::Train, Error},
     steering::set_steering,
@@ -105,6 +105,12 @@ pub struct WheeledVehicle {
     chassis_collide: bool,
     /// The chassis can touch the wheels and tires.
     vehicle_collide: bool,
+    /// [Self::set_powertrain_lag]: the shaft engine and torque converter apply the torques of the last update.
+    powertrain_lag: bool,
+    /// The engine and converter torques at the state after the last [Self::advance] or [Self::restart_from], as
+    /// `ChSystem::Update` leaves them at the end of a step; None before the first step and without a shaft
+    /// powertrain.
+    pub(super) last_update: Option<ShaftTorques>,
 }
 
 /// Set the collision mask of bodies that keep their family. None, with the
@@ -338,6 +344,8 @@ impl WheeledVehicle {
                     loads: Vec::new(),
                     chassis_collide: true,
                     vehicle_collide: true,
+                    powertrain_lag: false,
+                    last_update: None,
                 })
             },
         )
@@ -604,15 +612,49 @@ impl WheeledVehicle {
         Some(())
     }
 
-    /// `ChWheeledVehicle::Advance`: one coupled step of `step` seconds.
+    /// `ChWheeledVehicle::Advance`: one coupled step of `step` seconds. With [Self::set_powertrain_lag] and a step
+    /// before, the shaft engine and the torque converter apply the torques of the state after that step
+    /// ([ShaftPowertrainAssembly::advance]); otherwise they act at the speeds and throttle after
+    /// [Self::synchronize]. Failure leaves the systems and the vehicle unchanged.
     pub fn advance(
-        &self,
+        &mut self,
         world: &mut System,
         train: &mut Train,
         couplings: &mut Couplings,
         step: f64,
     ) -> Result<(), Error> {
-        couplings.step(world, train, step)
+        match (&self.power, self.last_update) {
+            (Some(p), Some(torques)) if self.powertrain_lag => {
+                p.advance(world, train, couplings, step, torques)?
+            }
+            _ => couplings.step(world, train, step)?,
+        }
+        self.last_update = self.power.as_ref().and_then(|p| p.element_torques(train));
+        Ok(())
+    }
+
+    /// The shaft engine (ChShaftsThermalEngine of the torque and the losses map) and the torque converter apply in
+    /// each step the torques of the state at the end of the step before, as `ChSystem::Update` leaves them: the
+    /// engine speed before [Self::synchronize] sets it to the transmission motorshaft speed, and the throttle of
+    /// the synchronization before. A compiled step updates afresh first only for an NSC system with contacts
+    /// (ChSystem.cpp:1661-1671), so this is the compiled step of a system without contacts, as
+    /// [Self::set_brake_lag] is for the brakes. Off by default: the engine acts at the speed and the throttle of
+    /// the present synchronization. The first step after installation takes the present torques either way, as
+    /// the compiled first step updates before it starts.
+    pub fn set_powertrain_lag(&mut self, lag: bool) {
+        self.powertrain_lag = lag;
+    }
+
+    /// The switch of [Self::set_powertrain_lag].
+    pub fn powertrain_lag(&self) -> bool {
+        self.powertrain_lag
+    }
+
+    /// The engine and converter torques that the next [Self::advance] applies with [Self::set_powertrain_lag]:
+    /// those of the state after the last step or restart. None before the first step and without a shaft
+    /// powertrain.
+    pub fn last_update_torques(&self) -> Option<ShaftTorques> {
+        self.last_update
     }
 
     /// `DisconnectDriveline`: disable the axle differentials and their
@@ -944,7 +986,8 @@ impl WheeledVehicle {
     /// The vehicle-level state that the world, the shaft train and their
     /// couplings do not hold: the drive mode, the parking flag, the
     /// disconnect flag, the chassis loads with the IDs of the system loads
-    /// that carry them and the state of a simple powertrain. A checkpoint of the coupled scene together with these
+    /// that carry them, the state of a simple powertrain, the switch of [Self::set_powertrain_lag] and the torques
+    /// of the last update. A checkpoint of the coupled scene together with these
     /// bytes restores a vehicle that continues bit for bit
     /// ([Self::restore_state]). The C++ vehicle checkpoint
     /// (`ChVehicle::WriteCheckpoint`) holds component states only.
@@ -989,6 +1032,14 @@ impl WheeledVehicle {
             ]
             .into_iter()
             .try_for_each(|v| w.f64(v))?;
+        }
+        // The powertrain lag and the torques of the last update that the next step applies with it.
+        w.bool(self.powertrain_lag)?;
+        w.bool(self.last_update.is_some())?;
+        if let Some(t) = self.last_update {
+            [t.engine, t.converter[0], t.converter[1], t.converter[2]]
+                .into_iter()
+                .try_for_each(|v| w.f64(v))?;
         }
         Some(w.finish())
     }
@@ -1056,6 +1107,23 @@ impl WheeledVehicle {
             }
             None => None,
         };
+        let powertrain_lag = r.bool()?;
+        let last_update = if r.bool()? {
+            let t = ShaftTorques {
+                engine: r.f64()?,
+                converter: [r.f64()?, r.f64()?, r.f64()?],
+            };
+            // Torques exist only for a shaft powertrain, and only finite ones.
+            if self.power.is_none()
+                || !t.engine.is_finite()
+                || !t.converter.iter().all(|v| v.is_finite())
+            {
+                return None;
+            }
+            Some(t)
+        } else {
+            None
+        };
         if !r.done() {
             return None;
         }
@@ -1093,6 +1161,8 @@ impl WheeledVehicle {
         self.chassis_collide = chassis_collide;
         self.vehicle_collide = vehicle_collide;
         self.loads = loads;
+        self.powertrain_lag = powertrain_lag;
+        self.last_update = last_update;
         Some(())
     }
 

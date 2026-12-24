@@ -1,7 +1,7 @@
 //! Simple hub brakes and shaft brakes for the coupled system.
 use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
 use crate::brake::{
-    brake_speed, brake_state, clutch_limit, set_braking, BrakeSpec, SimpleBrakeSpec,
+    brake_speed, brake_state, clutch_limit, set_brake_tie, set_braking, BrakeSpec, SimpleBrakeSpec,
 };
 
 #[no_mangle]
@@ -50,6 +50,12 @@ pub extern "C" fn simple_brake_read(id: usize, field: usize) -> f64 {
             _ => f64::NAN,
         }
     })
+}
+
+/// [crate::brake::simple::set_brake_tie] for brake `id`: the slip in rad/s when `given`, else none.
+#[no_mangle]
+pub extern "C" fn simple_brake_tie(id: usize, given: bool, slip: f64) -> bool {
+    WORLD.with_borrow_mut(|world| set_brake_tie(world, id, given.then_some(slip)))
 }
 
 fn install(spec: BrakeSpec, body: usize, axle: usize) -> i32 {

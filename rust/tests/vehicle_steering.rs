@@ -30,9 +30,11 @@ fn rack_travel_wheels_and_suspension_loads() {
         .unwrap()
         .install(&mut world, chassis, mount)
         .unwrap();
+    // The generator joins each spindle with a ChLinkRevolute (vehicle-steering.sh:383), not the
+    // ChLinkLockRevolute of ChDoubleWishboneReduced.
     let axle = ReducedSpec::from_json(FRONT)
         .unwrap()
-        .install(
+        .install_with_hubs(
             &mut world,
             &mut train,
             &mut couplings,
@@ -40,6 +42,7 @@ fn rack_travel_wheels_and_suspension_loads() {
             Vec3::ZERO,
             [0.; 2],
             Some(rack.link),
+            false,
         )
         .unwrap();
     let rim = WheelSpec::from_json(RIM).unwrap();
