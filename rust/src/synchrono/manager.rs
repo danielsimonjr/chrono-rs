@@ -33,13 +33,13 @@ pub enum ManagerError {
 }
 
 /// SynAgent: what the manager calls on an agent of this node.
-/// The key of an agent before the manager sets it: SynAgent(AgentKey agent_key
-/// = {0, 0}) (SynAgent.h:45). Its messages carry the default key (-1, -1)
-/// until SetKey, as the C++ messages are built with AgentKey().
 /// SynAgentList: the agents of a node with their keys, in the order of the
 /// C++ map (unique id).
 pub type AgentList = Vec<(AgentKey, Box<dyn Agent>)>;
 
+/// The key of an agent before the manager sets it: SynAgent(AgentKey agent_key
+/// = {0, 0}) (SynAgent.h:45). Its messages carry the default key (-1, -1)
+/// until SetKey, as the C++ messages are built with AgentKey().
 pub const AGENT_START_KEY: AgentKey = AgentKey::new(0, 0);
 
 pub trait Agent {
