@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~M113_SprocketBand()	40	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~M113_SprocketBand()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumTeeth()	43	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackSprocket::from_json (force laws sampled at sign changes and zero rate).
 GetAssemblyRadius()	47	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackSprocket::from_json (force laws sampled at sign changes and zero rate).
 GetAddendumRadius()	51	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackSprocket::from_json (force laws sampled at sign changes and zero rate).
@@ -18,8 +18,8 @@ CreateContactMaterial(ChContactMethod contact_method)	83	rust/src/vehicle_models
 AddVisualizationAssets(VisualizationType vis)	86	missing	missing	missing — Visualization and output are not described.
 GetMeshFile()	88	missing	missing	missing — Visualization and output are not described.
 M113_SprocketBandLeft()	112	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_SprocketBandLeft and M113_SprocketBandRight hold the parameters of the constructed class; read by TrackSprocket::from_json.
-~M113_SprocketBandLeft()	113	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~M113_SprocketBandLeft()	113	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMeshFile()	115	missing	missing	missing — Visualization and output are not described.
 M113_SprocketBandRight()	124	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_SprocketBandLeft and M113_SprocketBandRight hold the parameters of the constructed class; read by TrackSprocket::from_json.
-~M113_SprocketBandRight()	125	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~M113_SprocketBandRight()	125	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMeshFile()	127	missing	missing	missing — Visualization and output are not described.

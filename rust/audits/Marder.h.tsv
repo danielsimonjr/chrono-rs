@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Marder()	41	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
 Marder(ChSystem* system)	42	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
-~Marder()	44	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+~Marder()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	46	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	47	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
 SetChassisFixed(bool val)	49	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.

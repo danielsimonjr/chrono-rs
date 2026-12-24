@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 M113()	43	missing	missing	missing — The wrapper that builds an M113_Vehicle, its powertrain and its options is not ported; the vehicle descriptions cover the configurations it builds.
 M113(ChSystem* system)	44	missing	missing	missing — The wrapper that builds an M113_Vehicle, its powertrain and its options is not ported; the vehicle descriptions cover the configurations it builds.
-~M113()	46	missing	missing	missing — The wrapper that builds an M113_Vehicle, its powertrain and its options is not ported; the vehicle descriptions cover the configurations it builds.
+~M113()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	48	missing	missing	missing — The wrapper that builds an M113_Vehicle, its powertrain and its options is not ported; the vehicle descriptions cover the configurations it builds.
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	49	missing	missing	missing — The wrapper that builds an M113_Vehicle, its powertrain and its options is not ported; the vehicle descriptions cover the configurations it builds.
 SetChassisFixed(bool val)	51	missing	missing	missing — The wrapper that builds an M113_Vehicle, its powertrain and its options is not ported; the vehicle descriptions cover the configurations it builds.

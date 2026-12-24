@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Marder_Vehicle(bool fixed, ...)	39	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions Marder_Vehicle hold the parameters of the constructed class; read by TrackedVehicleDescription::load and TrackedVehicleParts::placed.
 Marder_Vehicle(bool fixed, ...)	47	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions Marder_Vehicle hold the parameters of the constructed class; read by TrackedVehicleDescription::load and TrackedVehicleParts::placed.
-~Marder_Vehicle()	54	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~Marder_Vehicle()	54	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 CreateTrack(bool val)	57	missing	missing	missing — The descriptions always assemble the track shoes, as CreateTrack(true).
 Initialize(const ChCoordsys<>& chassisPos, double chassisFwdVel = 0)	60	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackedVehicleDescription::load and TrackedVehicleParts::placed (force laws sampled at sign changes and zero rate).
 Create(bool fixed, ...)	63	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackedVehicleDescription::load and TrackedVehicleParts::placed (force laws sampled at sign changes and zero rate).

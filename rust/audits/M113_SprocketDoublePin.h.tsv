@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~M113_SprocketDoublePin()	40	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~M113_SprocketDoublePin()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumTeeth()	43	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackSprocket::from_json (force laws sampled at sign changes and zero rate).
 GetAssemblyRadius()	47	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackSprocket::from_json (force laws sampled at sign changes and zero rate).
 GetAddendumRadius()	51	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackSprocket::from_json (force laws sampled at sign changes and zero rate).
@@ -17,8 +17,8 @@ CreateContactMaterial(ChContactMethod contact_method)	78	rust/src/vehicle_models
 AddVisualizationAssets(VisualizationType vis)	81	missing	missing	missing — Visualization and output are not described.
 GetMeshFile()	83	missing	missing	missing — Visualization and output are not described.
 M113_SprocketDoublePinLeft()	105	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_SprocketDoublePinLeft and M113_SprocketDoublePinRight hold the parameters of the constructed class; read by TrackSprocket::from_json.
-~M113_SprocketDoublePinLeft()	106	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~M113_SprocketDoublePinLeft()	106	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMeshFile()	108	missing	missing	missing — Visualization and output are not described.
 M113_SprocketDoublePinRight()	117	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_SprocketDoublePinLeft and M113_SprocketDoublePinRight hold the parameters of the constructed class; read by TrackSprocket::from_json.
-~M113_SprocketDoublePinRight()	118	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+~M113_SprocketDoublePinRight()	118	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMeshFile()	120	missing	missing	missing — Visualization and output are not described.
