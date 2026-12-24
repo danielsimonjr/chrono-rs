@@ -11046,16 +11046,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
             const fields = [name];
             for (const [key, value] of Object.entries(options)) {
-                if (key in choices) {
+                if (Object.hasOwn(choices, key)) {
                     const code = choices[key][1].indexOf(value);
                     check(code >= 0);
                     fields.push(`${choices[key][0]}=${code}`);
-                } else if (key in numbers) {
+                } else if (Object.hasOwn(numbers, key)) {
                     const list = numbers[key][1] === 1 ? [value] : value;
                     check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
                     fields.push(`${numbers[key][0]}=${list.join(",")}`);
                 } else {
-                    check(key in flags && typeof value === "boolean");
+                    check(Object.hasOwn(flags, key) && typeof value === "boolean");
                     fields.push(`${flags[key]}=${value ? 1 : 0}`);
                 }
             }

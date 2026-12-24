@@ -1,6 +1,6 @@
 // The shared wrapper of the model classes through Wasm (addVehicleModel), against the same compiled wrapper
 // table as rust/tests/models_wrapper.rs (models-wrapper.csv, variant 0: hmmwv::HMMWV_Full with TMeasy tires),
-// with the same declared tolerances: until 0.4 s position and rotation 1e-4, speed 1e-3 m/s, spindle omegas and
+// with the same declared tolerances for HMMWV_Full: until 0.4 s position and rotation 1e-4, speed 1e-3 m/s, spindle omegas and
 // engine speed 1e-2 rad/s; over 1.5 s x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed 0.04 m/s, spindle omegas
 // 1.5 rad/s, engine speed 0.5 rad/s; the gear on every row and the mass to 1e-12 relative. The shared world is
 // configured as the wrapper configures its own system (ChVehicle: Barzilai-Borwein with 150 iterations, a
@@ -11,9 +11,9 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const rows = (await readFile(new URL("models-wrapper.csv", import.meta.url), "utf8"))
-    .trim().split("\n").map(line => line.split(",").map(Number)).filter(r => r[0] === 0).map(r => r.slice(1));
-assert.equal(rows.length, 76);
+const table = (await readFile(new URL("models-wrapper.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const reference = variant => table.filter(r => r[0] === variant).map(r => r.slice(1));
 
 const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
 const { world } = system;
@@ -35,54 +35,74 @@ for (const [name, options] of refused) assert.throws(() => system.addVehicleMode
 assert.throws(() => system.addVehicleModel("HMMWV_Full", { tire: "spline" }), RangeError);
 assert.throws(() => system.addVehicleModel("HMMWV_Full", { tire: "tmeasy", speed: NaN }), RangeError);
 assert.equal(world.addBody(), 0);
-const fresh = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-const s0 = fresh;
-s0.world.setJointSolver("chrono-bb");
-s0.world.setBbContactSettings({ maxIterations: 150 });
-s0.world.setMaxPenetrationRecoverySpeed(0.6);
-s0.world.resetWheelTerrain(0, Math.fround(0.9));
-const car = s0.addVehicleModel("HMMWV_Full", { tire: "tmeasy", position: [0, 0, 0.5] });
-assert.ok(car.powertrain);
-// A second vehicle in the same world is refused.
-assert.throws(() => s0.addVehicleModel("HMMWV_Full", { tire: "tmeasy" }), RangeError);
-for (const wheel of car.wheels) s0.world.setTireForceLag(wheel, true);
-
+// HMMWV_Reduced (variant 2) with the tolerances of models_wrapper.rs: until 0.4 s position 1e-6, rotation 2e-6,
+// speed 1e-5, spindle omegas 1e-4, engine speed 2e-3; over 1.5 s x and y 2e-3, z 1e-4, rotation 5e-4, speed 5e-3,
+// spindle omegas 0.05, engine speed 0.02.
+const tolerances = {
+    HMMWV_Full: (column, start) => {
+        if (column >= 2 && column <= 8) return start ? 1e-4 : column <= 3 ? 0.03 : column === 4 ? 1e-3 : 4e-3;
+        if (column === 9) return start ? 1e-3 : 0.04;
+        if (column >= 10 && column <= 13) return start ? 1e-2 : 1.5;
+        if (column === 15) return start ? 1e-2 : 0.5;
+        return undefined;
+    },
+    HMMWV_Reduced: (column, start) => {
+        if (column >= 2 && column <= 4) return start ? 1e-6 : column <= 3 ? 2e-3 : 1e-4;
+        if (column >= 5 && column <= 8) return start ? 2e-6 : 5e-4;
+        if (column === 9) return start ? 1e-5 : 5e-3;
+        if (column >= 10 && column <= 13) return start ? 1e-4 : 0.05;
+        if (column === 15) return start ? 2e-3 : 0.02;
+        return undefined;
+    },
+};
 const inputs = t => ({
     throttle: t < 0.2 ? 0 : Math.min(1, (t - 0.2) / 0.3),
     steering: t > 0.4 ? 0.6 * Math.sin(2 * Math.PI * (t - 0.4)) : 0,
 });
-const tolerance = (column, start) => {
-    if (column >= 2 && column <= 8) return start ? 1e-4 : column <= 3 ? 0.03 : column === 4 ? 1e-3 : 4e-3;
-    if (column === 9) return start ? 1e-3 : 0.04;
-    if (column >= 10 && column <= 13) return start ? 1e-2 : 1.5;
-    if (column === 15) return start ? 1e-2 : 0.5;
-    return undefined;
-};
-const worst = Array(16).fill(0);
-let time = 0;
-for (let i = 0, row = 0; i <= 1500; i++) {
-    if (i % 20 === 0) {
-        const s = car.state();
-        const r = [i, time, ...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.gear, s.engineSpeed, s.mass];
-        const c = rows[row++];
-        assert.equal(r[0], c[0]);
-        assert.equal(r[14], c[14], `gear at step ${i}`);
-        assert.ok(Math.abs(r[16] - c[16]) <= 1e-12 * c[16], `mass ${r[16]} ${c[16]}`);
-        for (let column = 2; column < 16; column++) {
-            const limit = [tolerance(column, false), i <= 400 ? tolerance(column, true) : undefined];
-            if (limit[0] === undefined) continue;
-            const error = Math.abs(r[column] - c[column]);
-            worst[column] = Math.max(worst[column], error);
-            for (const l of limit) if (l !== undefined) assert.ok(error <= l, `column ${column} step ${i}: ${r[column]} ${c[column]}`);
+async function replay(name, variant) {
+    const rows = reference(variant);
+    assert.equal(rows.length, 76);
+    const s0 = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    s0.world.setJointSolver("chrono-bb");
+    s0.world.setBbContactSettings({ maxIterations: 150 });
+    s0.world.setMaxPenetrationRecoverySpeed(0.6);
+    s0.world.resetWheelTerrain(0, Math.fround(0.9));
+    const car = s0.addVehicleModel(name, { tire: "tmeasy", position: [0, 0, 0.5] });
+    assert.ok(car.powertrain);
+    // A second vehicle in the same world is refused.
+    assert.throws(() => s0.addVehicleModel(name, { tire: "tmeasy" }), RangeError);
+    const tolerance = tolerances[name];
+    const worst = Array(16).fill(0);
+    let time = 0;
+    for (let i = 0, row = 0; i <= 1500; i++) {
+        if (i % 20 === 0) {
+            const s = car.state();
+            const r = [i, time, ...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.gear, s.engineSpeed, s.mass];
+            const c = rows[row++];
+            assert.equal(r[0], c[0]);
+            assert.equal(r[14], c[14], `gear at step ${i}`);
+            assert.ok(Math.abs(r[16] - c[16]) <= 1e-12 * c[16], `mass ${r[16]} ${c[16]}`);
+            for (let column = 2; column < 16; column++) {
+                const limits = [tolerance(column, false), i <= 400 ? tolerance(column, true) : undefined];
+                if (limits[0] === undefined) continue;
+                const error = Math.abs(r[column] - c[column]);
+                worst[column] = Math.max(worst[column], error);
+                for (const l of limits) {
+                    if (l !== undefined) assert.ok(error <= l, `${name} column ${column} step ${i}: ${r[column]} ${c[column]}`);
+                }
+            }
         }
+        if (i === 1500) break;
+        car.synchronize(inputs(time));
+        time += 1e-3;
+        car.advance(1e-3);
     }
-    if (i === 1500) break;
-    car.synchronize(inputs(time));
-    time += 1e-3;
-    car.advance(1e-3);
+    const last = rows.at(-1);
+    assert.ok(last[2] > 2 && Math.abs(last[3]) > 0.1 && last[15] > 200);
+    console.log(`models wrapper ${name} largest errors`, worst.slice(2).map(v => v.toPrecision(2)).join(" "));
 }
-const last = rows.at(-1);
-assert.ok(last[2] > 2 && Math.abs(last[3]) > 0.1 && last[15] > 200);
+await replay("HMMWV_Full", 0);
+await replay("HMMWV_Reduced", 2);
 // Every option key reaches the wrapper; a fixed chassis keeps its place through a step.
 {
     const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
@@ -108,4 +128,3 @@ assert.ok(last[2] > 2 && Math.abs(last[3]) > 0.1 && last[15] > 200);
     assert.equal(raw.memory.buffer.byteLength, start);
     assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
-console.log("models wrapper largest errors", worst.slice(2).map(v => v.toPrecision(2)).join(" "));

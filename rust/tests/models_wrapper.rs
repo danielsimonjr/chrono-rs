@@ -17,6 +17,17 @@
 //!   1.1e-4, 1.1e-4, 3.5e-5, 1.7e-3, 0.28, 6.4e-3);
 //! - the gear on every row, the vehicle mass to 1e-12 relative and the tire
 //!   mass exactly.
+//!
+//! `hmmwv::HMMWV_Reduced` (variants 2 and 3: rack-pinion steering, reduced
+//! double wishbones, no revolute-spherical joint) follows closer, with these
+//! declared tolerances:
+//! - until 0.4 s: position 1e-6 m, rotation 2e-6, speed 1e-5 m/s, spindle omegas
+//!   1e-4 rad/s, engine speed 2e-3 rad/s (measured: 2.2e-7, 1.1e-6, 1.6e-6,
+//!   4.0e-6, 6.9e-4; variant 3 differs by up to 2.7e-9, 2.7e-10, 1.1e-6,
+//!   1.5e-6, 2.9e-9);
+//! - over the whole run: x and y 2e-3 m, z 1e-4 m, rotation 5e-4, speed
+//!   5e-3 m/s, spindle omegas 0.05 rad/s, engine speed 0.02 rad/s (measured:
+//!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
 use chrono_rs::{
     coupled::Couplings,
     json::Value,
@@ -67,14 +78,14 @@ fn inputs(t: f64) -> DriverCommands {
     d
 }
 
-fn hmmwv() -> ModelVehicle {
-    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+fn hmmwv(name: &str) -> ModelVehicle {
+    let mut model = VehicleModel::new(name).unwrap();
     model.set_tire_type(TireKind::TMeasy);
     assert!(model.set_init_position(Frame::new(Vec3::new(0., 0., 0.5), Quat::IDENTITY)));
     let mut m = model.initialize().unwrap();
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
-    for &wheel in &m.vehicle.car.wheels.clone() {
-        assert!(m.world.set_tire_force_lag(wheel, true));
+    for &wheel in &m.vehicle.car.wheels {
+        assert_eq!(m.world.tire_force_lag(wheel), Some(true));
     }
     m
 }
@@ -92,8 +103,8 @@ fn row(m: &ModelVehicle, step: usize, t: f64) -> Vec<f64> {
     r
 }
 
-fn run() -> Vec<Vec<f64>> {
-    let mut m = hmmwv();
+fn run(name: &str) -> Vec<Vec<f64>> {
+    let mut m = hmmwv(name);
     let mut rows = Vec::new();
     let mut t = 0.;
     for i in 0..=STEPS {
@@ -126,10 +137,30 @@ fn tolerance(column: usize, start: bool) -> f64 {
     }
 }
 
-#[test]
-fn hmmwv_full_matches_the_compiled_wrapper() {
-    let cpp = reference(0.);
-    let rust = run();
+/// Tolerance of the reduced HMMWV for each column after step and time, for
+/// the start or the whole run.
+fn reduced_tolerance(column: usize, start: bool) -> f64 {
+    match (column, start) {
+        (2..=4, true) => 1e-6,
+        (5..=8, true) => 2e-6,
+        (2 | 3, false) => 2e-3,
+        (4, false) => 1e-4,
+        (5..=8, false) => 5e-4,
+        (9, true) => 1e-5,
+        (9, false) => 5e-3,
+        (10..=13, true) => 1e-4,
+        (10..=13, false) => 0.05,
+        (15, true) => 2e-3,
+        (15, false) => 0.02,
+        _ => unreachable!(),
+    }
+}
+
+/// Replay the wrapper `name` against `variant` of the table with the
+/// tolerances `tolerance` and return the largest error of each column.
+fn replay(name: &str, variant: f64, tolerance: fn(usize, bool) -> f64) -> [f64; 16] {
+    let cpp = reference(variant);
+    let rust = run(name);
     assert_eq!(cpp.len(), STEPS / 20 + 1);
     assert_eq!(rust.len(), cpp.len());
     let tire = vehicle_models::json("HMMWV_TMeasyTire").unwrap();
@@ -151,17 +182,14 @@ fn hmmwv_full_matches_the_compiled_wrapper() {
         for column in (2..14).chain([15]) {
             let error = (r[column] - c[column]).abs();
             worst[column] = worst[column].max(error);
-            assert!(
-                error <= tolerance(column, false),
-                "column {column} at step {}: {} vs {}",
-                c[0],
-                r[column],
-                c[column]
-            );
+            let mut limits = vec![tolerance(column, false)];
             if c[0] <= 400. {
+                limits.push(tolerance(column, true));
+            }
+            for limit in limits {
                 assert!(
-                    error <= tolerance(column, true),
-                    "column {column} at step {}: {} vs {}",
+                    error <= limit,
+                    "{name} column {column} at step {}: {} vs {}",
                     c[0],
                     r[column],
                     c[column]
@@ -172,6 +200,18 @@ fn hmmwv_full_matches_the_compiled_wrapper() {
     // The run must move, steer and spin the engine, so that the columns can fail.
     let last = cpp.last().unwrap();
     assert!(last[2] > 2. && last[3].abs() > 0.1 && last[15] > 200.);
+    worst
+}
+
+#[test]
+fn hmmwv_full_matches_the_compiled_wrapper() {
+    let worst = replay("HMMWV_Full", 0., tolerance);
+    eprintln!("largest errors {:?}", &worst[2..]);
+}
+
+#[test]
+fn hmmwv_reduced_matches_the_compiled_wrapper() {
+    let worst = replay("HMMWV_Reduced", 2., reduced_tolerance);
     eprintln!("largest errors {:?}", &worst[2..]);
 }
 

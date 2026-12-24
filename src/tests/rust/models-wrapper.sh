@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Usage: bash models-wrapper.sh BUILD OUT
-# Builds vehicles through the compiled wrapper classes of chrono_models/vehicle (hmmwv::HMMWV_Full) and steps them
+# Builds vehicles through the compiled wrapper classes of chrono_models/vehicle (hmmwv::HMMWV_Full, hmmwv::HMMWV_Reduced) and steps them
 # with the wrapper's Synchronize and Advance on a flat RigidTerrain patch (friction 0.9f) in steps of 1 ms.
 # Variant 0: HMMWV_Full with its defaults (NSC, AWD, simple brakes, Pitman arm, EngineModelType::SHAFTS,
 # TransmissionModelType::AUTOMATIC_SHAFTS) and TireModelType::TMEASY, SetInitPosition (0, 0, 0.5), Initialize.
 # Variant 1: the same with 2000 iterations of the ChVehicle solver (Barzilai-Borwein, 150 by default), which
-# separates modelling differences from solver noise.
+# separates modelling differences from solver noise. Variants 2 and 3: the same as 0 and 1 with hmmwv::HMMWV_Reduced
+# (its defaults: rack-pinion steering, reduced double wishbones).
 # Driver inputs (time t in s, ChSystem::GetChTime): throttle 0 until 0.2 s, then (t - 0.2) / 0.3 up to 1;
 # steering 0.6 sin(2 pi (t - 0.4)) after 0.4 s; no braking; 1.5 s.
 # OUT/run.csv, headerless, 17 significant digits, one row every 20 steps and at step 0 (after Initialize, before the
@@ -34,14 +35,15 @@ cat > "$tmp/main.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 
+template <class Model>
 static void run(int variant) {
-    hmmwv::HMMWV_Full model;
+    Model model;
     model.SetTireType(TireModelType::TMEASY);
     model.SetInitPosition(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT));
     model.Initialize();
     auto& vehicle = model.GetVehicle();
     auto sys = model.GetSystem();
-    if (variant == 1)
+    if (variant % 2 == 1)
         sys->GetSolver()->AsIterative()->SetMaxIterations(2000);
     RigidTerrain terrain(sys);
     auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
@@ -79,8 +81,10 @@ static void run(int variant) {
 
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    run(0);
-    run(1);
+    run<hmmwv::HMMWV_Full>(0);
+    run<hmmwv::HMMWV_Full>(1);
+    run<hmmwv::HMMWV_Reduced>(2);
+    run<hmmwv::HMMWV_Reduced>(3);
 }
 CPP
 models="$root/src/chrono_models/vehicle"
