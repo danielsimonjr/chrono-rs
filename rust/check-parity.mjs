@@ -370,6 +370,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid enum name row");
             continue;
         }
+        if (name === "models-tracked-visual") {
+            // Ten numbers of a body shape, then the name of a mesh shape (empty for other shapes).
+            assert.ok(fields.length === 11 && fields.slice(0, 10).every(x => x.trim() && Number.isFinite(Number(x))) &&
+                /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;

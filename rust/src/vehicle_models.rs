@@ -32,7 +32,8 @@
 //! models, and the tracked
 //! parts, track assemblies and vehicles of the M113 and Marder models
 //! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
-//! the table, and their engines and transmissions, with the `EngineShafts` and
+//! the table (with the mesh files, sides, guide pins and arm bushings of
+//! [tracked], from `models-tracked-visual.sh`), and their engines and transmissions, with the `EngineShafts` and
 //! `AutomaticTransmissionShafts` of the HMMWV and mrole
 //! (`models-tracked-powertrain.sh`), and the wheeled vehicles of the CityBus,
 //! HMMWV, mrole and UAZBUS (`models-vehicles.sh`), whose `Input File` keys
@@ -85,6 +86,8 @@
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
+pub mod tracked;
+
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
@@ -93,7 +96,7 @@
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 13] = [
+const TABLES: [&str; 14] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -104,6 +107,7 @@ const TABLES: [&str; 13] = [
     include_str!("vehicle_models/leafsprings.tsv"),
     include_str!("vehicle_models/tracked.tsv"),
     include_str!("vehicle_models/tracked-powertrain.tsv"),
+    include_str!("vehicle_models/tracked-visual.tsv"),
     include_str!("vehicle_models/subsystems.tsv"),
     include_str!("vehicle_models/reduced.tsv"),
     include_str!("vehicle_models/vehicles.tsv"),

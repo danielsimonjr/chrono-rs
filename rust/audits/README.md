@@ -88,17 +88,17 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 30 | 0 | 51 | 63.0% |
 | src/chrono_models/vehicle/jeep | 15 | 133 | 83 | 5 | 45 | 35.2% |
 | src/chrono_models/vehicle/kraz | 18 | 184 | 47 | 0 | 137 | 74.5% |
-| src/chrono_models/vehicle/m113 | 9 | 128 | 59 | 13 | 56 | 48.7% |
+| src/chrono_models/vehicle/m113 | 9 | 128 | 44 | 13 | 71 | 61.7% |
 | src/chrono_models/vehicle/m113/driveline | 2 | 9 | 0 | 2 | 7 | 100.0% |
 | src/chrono_models/vehicle/m113/powertrain | 6 | 33 | 0 | 5 | 28 | 100.0% |
-| src/chrono_models/vehicle/m113/sprocket | 3 | 69 | 12 | 9 | 48 | 80.0% |
+| src/chrono_models/vehicle/m113/sprocket | 3 | 69 | 1 | 9 | 59 | 98.3% |
 | src/chrono_models/vehicle/m113/track_assembly | 4 | 17 | 5 | 0 | 12 | 70.6% |
-| src/chrono_models/vehicle/m113/track_shoe | 4 | 76 | 29 | 4 | 43 | 59.7% |
+| src/chrono_models/vehicle/m113/track_shoe | 4 | 76 | 24 | 4 | 48 | 66.7% |
 | src/chrono_models/vehicle/man | 17 | 202 | 131 | 0 | 71 | 35.1% |
 | src/chrono_models/vehicle/man/powertrain | 8 | 28 | 0 | 0 | 28 | 100.0% |
 | src/chrono_models/vehicle/man/suspension | 5 | 119 | 119 | 0 | 0 | 0.0% |
 | src/chrono_models/vehicle/man/tire | 3 | 24 | 8 | 0 | 16 | 66.7% |
-| src/chrono_models/vehicle/marder | 14 | 168 | 58 | 21 | 89 | 60.5% |
+| src/chrono_models/vehicle/marder | 14 | 168 | 33 | 21 | 114 | 77.6% |
 | src/chrono_models/vehicle/marder/powertrain | 6 | 33 | 0 | 5 | 28 | 100.0% |
 | src/chrono_models/vehicle/mrole/driveline | 6 | 50 | 1 | 2 | 47 | 97.9% |
 | src/chrono_models/vehicle/mrole | 15 | 246 | 119 | 0 | 127 | 51.6% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 10035 | 2848 | 17464 | 63.5% |
+| **All folders** | 1523 | 30347 | 9979 | 2848 | 17520 | 63.7% |
 
 ## Entries by header
 
@@ -998,9 +998,9 @@ item or a test that never names the item.
 | [M113_BrakeSimple.h](M113_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [M113_Chassis.h](M113_Chassis.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [M113_Idler.h](M113_Idler.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [M113_IdlerWheel.h](M113_IdlerWheel.h.tsv) | 19 | 7 | 3 | 9 | 7 / 3 / 9 | 7 / 3 / 9 | 7 / 3 / 9 | 56.3% | 56.3% | 56.3% |
-| [M113_RoadWheel.h](M113_RoadWheel.h.tsv) | 19 | 7 | 3 | 9 | 7 / 3 / 9 | 7 / 3 / 9 | 7 / 3 / 9 | 56.3% | 56.3% | 56.3% |
-| [M113_Suspension.h](M113_Suspension.h.tsv) | 10 | 1 | 1 | 8 | 1 / 1 / 8 | 1 / 1 / 8 | 1 / 1 / 8 | 88.9% | 88.9% | 88.9% |
+| [M113_IdlerWheel.h](M113_IdlerWheel.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [M113_RoadWheel.h](M113_RoadWheel.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [M113_Suspension.h](M113_Suspension.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [M113_Vehicle.h](M113_Vehicle.h.tsv) | 17 | 4 | 1 | 12 | 4 / 1 / 12 | 4 / 1 / 12 | 4 / 1 / 12 | 75.0% | 75.0% | 75.0% |
 | [M113_DrivelineBDS.h](M113_DrivelineBDS.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [M113_SimpleDriveline.h](M113_SimpleDriveline.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1010,17 +1010,17 @@ item or a test that never names the item.
 | [M113_EngineShafts.h](M113_EngineShafts.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [M113_EngineSimple.h](M113_EngineSimple.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
 | [M113_EngineSimpleMap.h](M113_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [M113_SprocketBand.h](M113_SprocketBand.h.tsv) | 24 | 4 | 3 | 17 | 4 / 3 / 17 | 4 / 3 / 17 | 4 / 3 / 17 | 81.0% | 81.0% | 81.0% |
-| [M113_SprocketDoublePin.h](M113_SprocketDoublePin.h.tsv) | 23 | 4 | 3 | 16 | 4 / 3 / 16 | 4 / 3 / 16 | 4 / 3 / 16 | 80.0% | 80.0% | 80.0% |
-| [M113_SprocketSinglePin.h](M113_SprocketSinglePin.h.tsv) | 22 | 4 | 3 | 15 | 4 / 3 / 15 | 4 / 3 / 15 | 4 / 3 / 15 | 78.9% | 78.9% | 78.9% |
+| [M113_SprocketBand.h](M113_SprocketBand.h.tsv) | 24 | 0 | 3 | 21 | 0 / 3 / 21 | 0 / 3 / 21 | 0 / 3 / 21 | 100.0% | 100.0% | 100.0% |
+| [M113_SprocketDoublePin.h](M113_SprocketDoublePin.h.tsv) | 23 | 1 | 3 | 19 | 1 / 3 / 19 | 1 / 3 / 19 | 1 / 3 / 19 | 95.0% | 95.0% | 95.0% |
+| [M113_SprocketSinglePin.h](M113_SprocketSinglePin.h.tsv) | 22 | 0 | 3 | 19 | 0 / 3 / 19 | 0 / 3 / 19 | 0 / 3 / 19 | 100.0% | 100.0% | 100.0% |
 | [M113_TrackAssemblyBandANCF.h](M113_TrackAssemblyBandANCF.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [M113_TrackAssemblyBandBushing.h](M113_TrackAssemblyBandBushing.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [M113_TrackAssemblyDoublePin.h](M113_TrackAssemblyDoublePin.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [M113_TrackAssemblySinglePin.h](M113_TrackAssemblySinglePin.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [M113_TrackShoeBandANCF.h](M113_TrackShoeBandANCF.h.tsv) | 25 | 24 | 1 | 0 | 24 / 1 / 0 | 24 / 1 / 0 | 24 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [M113_TrackShoeBandBushing.h](M113_TrackShoeBandBushing.h.tsv) | 24 | 3 | 1 | 20 | 3 / 1 / 20 | 3 / 1 / 20 | 3 / 1 / 20 | 87.0% | 87.0% | 87.0% |
-| [M113_TrackShoeDoublePin.h](M113_TrackShoeDoublePin.h.tsv) | 15 | 1 | 1 | 13 | 1 / 1 / 13 | 1 / 1 / 13 | 1 / 1 / 13 | 92.9% | 92.9% | 92.9% |
-| [M113_TrackShoeSinglePin.h](M113_TrackShoeSinglePin.h.tsv) | 12 | 1 | 1 | 10 | 1 / 1 / 10 | 1 / 1 / 10 | 1 / 1 / 10 | 90.9% | 90.9% | 90.9% |
+| [M113_TrackShoeBandBushing.h](M113_TrackShoeBandBushing.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
+| [M113_TrackShoeDoublePin.h](M113_TrackShoeDoublePin.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
+| [M113_TrackShoeSinglePin.h](M113_TrackShoeSinglePin.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [MAN_10t.h](MAN_10t.h.tsv) | 33 | 33 | 0 | 0 | 33 / 0 / 0 | 33 / 0 / 0 | 33 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [MAN_10t_Chassis.h](MAN_10t_Chassis.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [MAN_10t_RotaryArm2.h](MAN_10t_RotaryArm2.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
@@ -1059,14 +1059,14 @@ item or a test that never names the item.
 | [Marder_BrakeSimple.h](Marder_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [Marder_Chassis.h](Marder_Chassis.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [Marder_Idler.h](Marder_Idler.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [Marder_IdlerWheel.h](Marder_IdlerWheel.h.tsv) | 19 | 7 | 3 | 9 | 7 / 3 / 9 | 7 / 3 / 9 | 7 / 3 / 9 | 56.3% | 56.3% | 56.3% |
-| [Marder_RoadWheel.h](Marder_RoadWheel.h.tsv) | 19 | 7 | 3 | 9 | 7 / 3 / 9 | 7 / 3 / 9 | 7 / 3 / 9 | 56.3% | 56.3% | 56.3% |
+| [Marder_IdlerWheel.h](Marder_IdlerWheel.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [Marder_RoadWheel.h](Marder_RoadWheel.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
 | [Marder_SimpleDriveline.h](Marder_SimpleDriveline.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [Marder_SprocketSinglePin.h](Marder_SprocketSinglePin.h.tsv) | 22 | 4 | 3 | 15 | 4 / 3 / 15 | 4 / 3 / 15 | 4 / 3 / 15 | 78.9% | 78.9% | 78.9% |
-| [Marder_SupportRoller.h](Marder_SupportRoller.h.tsv) | 19 | 7 | 3 | 9 | 7 / 3 / 9 | 7 / 3 / 9 | 7 / 3 / 9 | 56.3% | 56.3% | 56.3% |
+| [Marder_SprocketSinglePin.h](Marder_SprocketSinglePin.h.tsv) | 22 | 1 | 3 | 18 | 1 / 3 / 18 | 1 / 3 / 18 | 1 / 3 / 18 | 94.7% | 94.7% | 94.7% |
+| [Marder_SupportRoller.h](Marder_SupportRoller.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
 | [Marder_Suspension.h](Marder_Suspension.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Marder_TrackAssemblySinglePin.h](Marder_TrackAssemblySinglePin.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
-| [Marder_TrackShoeSinglePin.h](Marder_TrackShoeSinglePin.h.tsv) | 12 | 1 | 1 | 10 | 1 / 1 / 10 | 1 / 1 / 10 | 1 / 1 / 10 | 90.9% | 90.9% | 90.9% |
+| [Marder_TrackShoeSinglePin.h](Marder_TrackShoeSinglePin.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [Marder_Vehicle.h](Marder_Vehicle.h.tsv) | 6 | 1 | 1 | 4 | 1 / 1 / 4 | 1 / 1 / 4 | 1 / 1 / 4 | 80.0% | 80.0% | 80.0% |
 | [Marder_AutomaticTransmissionShafts.h](Marder_AutomaticTransmissionShafts.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [Marder_AutomaticTransmissionSimple.h](Marder_AutomaticTransmissionSimple.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 10035 | 2848 | 17464 | 8115 / 2853 / 19379 | 9201 / 2859 / 18287 | 9343 / 2903 / 18101 | 70.5% | 66.5% | 66.0% |
+| **All reviewed declarations** | 30347 | 9979 | 2848 | 17520 | 8059 / 2853 / 19435 | 9145 / 2859 / 18343 | 9287 / 2903 / 18157 | 70.7% | 66.7% | 66.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

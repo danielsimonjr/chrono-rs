@@ -29017,6 +29017,21 @@ export async function createVehicleModels(source) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
         },
+        // The data of a tracked part class of the M113 and Marder models besides its template numbers:
+        // { side (GetVehicleSide: "LEFT", "RIGHT"), mesh (GetMeshFile, relative to data/vehicle), guidePin (GetType:
+        // "CENTRAL_PIN", "LATERAL_PIN"), treadMeshName, armBushing ([linear stiffness, linear damping, rotational
+        // stiffness, rotational damping] of getArmBushingData with use_bushings) }, null where the class has none.
+        trackedPart(name) { return JSON.parse(get(8, name)); },
+        // The shapes that AddVisualizationAssets(vis) of a sprocket, track wheel or band shoe class adds, per body
+        // (the gear, the wheel, or the tread and its web segments); vis is "none", "primitives", "mesh" or
+        // "collision". A shape is a primitive of the template ({ type: "cylinder", ends, radius }, "box",
+        // "outline", "sphere", "mesh" with vertices and faces), { type: "meshFile", file, name } or
+        // { type: "gearMesh", radius, width, delta, name } (ChSprocket::CreateVisualizationMesh).
+        trackedPartVisuals(name, vis) {
+            const kinds = ["none", "primitives", "mesh", "collision"];
+            check(kinds.includes(vis));
+            return JSON.parse(get(9 + kinds.indexOf(vis), name));
+        },
         tir(file) { return get(2, file); },
     };
 }

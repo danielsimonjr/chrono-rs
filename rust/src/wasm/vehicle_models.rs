@@ -17,7 +17,12 @@ fn output(text: Option<String>) -> i32 {
 /// named in INPUT with the track brake of
 /// [crate::vehicle_models::tracked_json]: 3 shafts, 4 simple, 5 shafts with
 /// `compiled_quirks`, 6 simple with `compiled_quirks`. 7: the description of
-/// [crate::vehicle_models::compiled_json] with `compiled_quirks`. Replaces INPUT with the
+/// [crate::vehicle_models::compiled_json] with `compiled_quirks`. 8: the part data of
+/// [crate::vehicle_models::tracked] as a JSON object (`side`, `mesh`, `guidePin`,
+/// `treadMeshName` and `armBushing`, the four numbers of `use_bushings`; null where the
+/// class has none). 9 to 12: the shapes of
+/// [crate::vehicle_models::tracked::part_visuals] for `NONE`, `PRIMITIVES`, `MESH` and
+/// `COLLISION` as a JSON array of bodies, each an array of shapes. Replaces INPUT with the
 /// UTF-8 result and returns its length in bytes, or -1 for an unknown name or
 /// kind.
 #[no_mangle]
@@ -42,6 +47,116 @@ pub extern "C" fn vehicle_model_get(kind: u32) -> i32 {
             crate::vehicle_models::tracked_json(&name, brake, kind >= 5)
         }
         (7, Some(name)) => crate::vehicle_models::compiled_json(&name, true),
+        (8, Some(name)) => part_info(&name),
+        (9..=12, Some(name)) => {
+            use crate::mbs_yaml::utils::VisualizationType as V;
+            let vis = [V::None, V::Primitives, V::Mesh, V::Collision][kind as usize - 9];
+            crate::vehicle_models::tracked::part_visuals(&name, vis).map(|bodies| visuals(&bodies))
+        }
         _ => None,
     })
+}
+
+// A JSON string of text without quotes or backslashes, or null.
+fn quoted(text: Option<&str>) -> String {
+    text.filter(|t| !t.contains(['"', '\\']))
+        .map_or("null".to_owned(), |t| format!("\"{t}\""))
+}
+
+fn part_info(class: &str) -> Option<String> {
+    use crate::vehicle_models::{json, tracked};
+    json(class)?;
+    let side = tracked::vehicle_side(class).map(|s| match s {
+        crate::wheel::Side::Left => "LEFT",
+        crate::wheel::Side::Right => "RIGHT",
+    });
+    let pin = tracked::guide_pin_type(class).map(|p| match p {
+        tracked::GuidePinType::CentralPin => "CENTRAL_PIN",
+        tracked::GuidePinType::LateralPin => "LATERAL_PIN",
+    });
+    let bushing = tracked::arm_bushing_data(class, true)
+        .flatten()
+        .map_or("null".to_owned(), |b| {
+            format!(
+                "[{:?},{:?},{:?},{:?}]",
+                b.linear[0], b.linear[1], b.rotational[0], b.rotational[1]
+            )
+        });
+    Some(format!(
+        "{{\"side\":{},\"mesh\":{},\"guidePin\":{},\"treadMeshName\":{},\"armBushing\":{bushing}}}",
+        quoted(side),
+        quoted(tracked::mesh_file(class)),
+        quoted(pin),
+        quoted(tracked::tread_mesh_name(class)),
+    ))
+}
+
+fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String {
+    use crate::driveline::track::VisualShape;
+    use crate::math::{Frame, Vec3};
+    use crate::vehicle_models::tracked::ModelShape;
+    let v3 = |v: Vec3| format!("[{:?},{:?},{:?}]", v.x, v.y, v.z);
+    let pose = |f: Frame| {
+        let q = f.rotation;
+        format!(
+            "\"position\":{},\"rotation\":[{:?},{:?},{:?},{:?}]",
+            v3(f.position),
+            q.w,
+            q.x,
+            q.y,
+            q.z
+        )
+    };
+    let shape = |s: &ModelShape| {
+        match s {
+        ModelShape::MeshFile { file, name } => format!(
+            "{{\"type\":\"meshFile\",\"file\":{},\"name\":{}}}",
+            quoted(Some(file)),
+            quoted(Some(name))
+        ),
+        ModelShape::GearMesh {
+            radius,
+            width,
+            delta,
+            name,
+        } => format!(
+            "{{\"type\":\"gearMesh\",\"radius\":{radius:?},\"width\":{width:?},\"delta\":{delta:?},\"name\":{}}}",
+            quoted(Some(name))
+        ),
+        ModelShape::Primitive { shape, name } => {
+            let body = match shape {
+                VisualShape::Sphere { center, radius } => {
+                    format!("\"type\":\"sphere\",\"center\":{},\"radius\":{radius:?}", v3(*center))
+                }
+                VisualShape::Box { frame, size } => {
+                    format!("\"type\":\"box\",{},\"size\":{}", pose(*frame), v3(*size))
+                }
+                VisualShape::Cylinder { ends, radius } => format!(
+                    "\"type\":\"cylinder\",\"ends\":[{},{}],\"radius\":{radius:?}",
+                    v3(ends[0]),
+                    v3(ends[1])
+                ),
+                VisualShape::Outline { frame, pieces } => {
+                    format!("\"type\":\"outline\",{},\"pieces\":{pieces}", pose(*frame))
+                }
+                VisualShape::Mesh { vertices, faces } => format!(
+                    "\"type\":\"mesh\",\"vertices\":[{}],\"faces\":[{}]",
+                    vertices.iter().map(|&v| v3(v)).collect::<Vec<_>>().join(","),
+                    faces
+                        .iter()
+                        .map(|f| format!("[{},{},{}]", f[0], f[1], f[2]))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+            };
+            format!("{{{body},\"name\":{}}}", quoted(Some(name)))
+        }
+    }
+    };
+    let body =
+        |b: &Vec<ModelShape>| format!("[{}]", b.iter().map(shape).collect::<Vec<_>>().join(","));
+    format!(
+        "[{}]",
+        bodies.iter().map(body).collect::<Vec<_>>().join(",")
+    )
 }
