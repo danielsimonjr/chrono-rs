@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+~ChTrackShoe()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetType()	44	missing	missing	missing — No guide-pin type on the shoe. The reader reports the template name only.
+GetIndex()	47	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — The index is the position in the ordered shoe list, compared shoe by shoe with Chrono.
+GetShoeBody()	50	rust/src/driveline/track/drive.rs ShoeState::frame	state().shoes[i]	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Shoe pose and velocity against ChSystemSMC. No body object.
+GetTension()	54	rust/src/driveline/track/drive.rs ShoeState::tension	state().shoes[i].tension	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Outgoing joint force magnitude only, not the vector in the shoe frame.
+GetHeight()	57	rust/src/driveline/track/shoe.rs TrackShoe::height	trackShoe().height	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Compared with GetHeight of the real single-pin and double-pin shoes.
+GetPitch()	61	rust/src/driveline/track/shoe.rs SinglePinShoe::pitch	trackShoe().pitch	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Compared with GetPitch of the real single-pin shoes.
+GetLateralContactPoint()	67	rust/src/driveline/track/shoe.rs SinglePinShoe::guide_pin	trackShoe().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Guide pin centre compared with GetLateralContactPoint.
+GetGroundContactGeometry()	70	rust/src/driveline/track/shoe.rs ShoeContact::ground_shapes	trackShoe().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The shapes flagged for ground contact, compared with GetGroundContactGeometry.
+EnableCollision(	73	missing	missing	missing — No collision switch on a shoe value.
+Initialize(	79	rust/src/driveline/track/single_pin.rs SinglePinSpec::assemble	singlePinTrack	rust/tests/track_single_pin.rs + rust/tests/track_single_pin.mjs — Shoe poses of the assembled single-pin chain. No bodies or object tags.
+SetIndex(	85	missing	missing	missing — No setter. The index is the position in TrackState::shoes.
+Connect(	89	rust/src/driveline/track/drive.rs M113Track::advance	createM113Track().step	rust/tests/track_drive.rs (not named) + rust/tests/track_drive.mjs — The pin solve joins adjacent shoes with two planar translation constraints each. No bushings or bending springs.
+ChTrackShoe(	97	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+Construct(	102	rust/src/driveline/track/drive.rs M113Track::new	createM113Track	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Single-pin M113 shoe poses. No full collision-family registry.
+m_index	107	missing	missing	missing — not needed: the index is the position in the shoe list; the C++ default is 0.
+friend class ChTrackAssembly	110	missing	missing	missing — not needed: C++ friend declaration.
+ChTrackShoeList	114	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states without shared body handles.

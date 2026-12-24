@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+#include "chrono/physics/ChLink.h"	20	rust/src/joints.rs Joint	addUniversal, addPrismatic	rust/tests/joint_loop.rs — Universal, prismatic and distance links in a loop against the C++; see ChLink.h.tsv.
+#include "chrono/physics/ChLinkLockBrake.h"	21	rust/src/drive.rs Drive::brake	addSimpleBrake	rust/tests/simple_brake.rs + rust/tests/track_pair.rs — See ChLinkLockBrake.h.tsv.
+#include "chrono/physics/ChLinkLockClearance.h"	22	rust/src/joints/marker.rs Joint::clearance	addClearance	rust/tests/joint_clearance.rs — See ChLinkLockClearance.h.tsv.
+#include "chrono/physics/ChLinkDistance.h"	23	rust/src/physics/distance/link.rs System::clone_distance_link	cloneDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — See ChLinkDistance.h.tsv.
+#include "chrono/physics/ChLinkLockGear.h"	24	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — See ChLinkLockGear.h.tsv.
+#include "chrono/physics/ChLinkLockLinActuator.h"	25	rust/src/joints/marker.rs Joint::lin_actuator	addLinActuator	rust/tests/joint_lin_actuator.rs — See ChLinkLockLinActuator.h.tsv.
+#include "chrono/physics/ChLinkLock.h"	26	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — See ChLinkLock.h.tsv.
+#include "chrono/physics/ChLinkLockPointSpline.h"	27	rust/src/joints/marker.rs Joint::point_spline	addPointSpline	rust/tests/joint_marker_lines.rs — See ChLinkLockPointSpline.h.tsv.
+#include "chrono/physics/ChLinkLockPulley.h"	28	rust/src/joints/marker.rs Joint::pulley	addPulley	rust/tests/joint_lock_pulley.rs — See ChLinkLockPulley.h.tsv.
+#include "chrono/physics/ChLinkRevolute.h"	29	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — See ChLinkRevolute.h.tsv.
+#include "chrono/physics/ChLinkRevoluteSpherical.h"	30	rust/src/joints/rev_sph.rs Joint::revolute_spherical	addRevoluteSpherical	rust/tests/joint_motion.rs + rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs (not named) — See ChLinkRevoluteSpherical.h.tsv.
+#include "chrono/physics/ChLinkRevoluteTranslational.h"	31	rust/src/joints/rev_trans.rs Joint::revolute_translational	addRevoluteTranslational	rust/tests/joint_revolute_translational.rs — See ChLinkRevoluteTranslational.h.tsv.
+#include "chrono/physics/ChLinkLockScrew.h"	32	rust/src/joints/screw.rs Joint::screw	addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — See ChLinkLockScrew.h.tsv.
+#include "chrono/physics/ChLinkTSDA.h"	33	rust/src/chrono_archive/tsda.rs LinearSpring::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — See ChLinkTSDA.h.tsv.
+#include "chrono/physics/ChLinkRSDA.h"	34	rust/src/beam/euler/hinge/spring.rs HingeSpring::default	frame.setHingeSpring	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — See ChLinkRSDA.h.tsv.
+#include "chrono/physics/ChLinkLockTrajectory.h"	35	rust/src/joints/marker.rs Joint::trajectory	addTrajectory	rust/tests/joint_marker_lines.rs — See ChLinkLockTrajectory.h.tsv.
+#include "chrono/physics/ChLinkUniversal.h"	36	rust/src/joints/universal.rs Joint::universal	addUniversal	rust/tests/joint_universal.rs + rust/tests/joint_universal.mjs — See ChLinkUniversal.h.tsv.

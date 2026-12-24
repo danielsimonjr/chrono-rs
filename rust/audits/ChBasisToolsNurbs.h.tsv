@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChApi ChBasisToolsNurbs	31	rust/src/bspline.rs Basis::rational	createBSplineBasis.rational	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs
+BasisEvaluate	37	rust/src/bspline.rs Basis::rational(u, w, 0)	createBSplineBasis.rational(u, w, 0)	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs — Quadratic and cubic, both extensions, a repeated interior knot.
+BasisEvaluateDeriv(R,dRdu)	67	rust/src/bspline.rs Basis::rational(u, w, 1)	createBSplineBasis.rational(u, w, 1)	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs
+BasisEvaluateDeriv(R,dRdu,ddRddu)	108	rust/src/bspline.rs Basis::rational(u, w, 2)	createBSplineBasis.rational(u, w, 2)	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs
+class ChApi ChBasisToolsNurbsSurfaces	153	rust/src/nurbs_surface.rs NurbsSurface	createNurbsSurface	rust/tests/core_surface.rs — Rational tensor products formed inside the surface evaluation.
+BasisEvaluate(surface)	160	rust/src/bspline.rs surface_basis	surfaceBasis	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — With weights.
+BasisEvaluateDeriv(surface first)	200	rust/src/bspline.rs surface_basis	surfaceBasis	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — One derivative. The compiled overload reads out of bounds; the reference uses its formulas with the compiled curve tables.
+BasisEvaluateDeriv(surface second)	252	rust/src/bspline.rs surface_basis	surfaceBasis	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Two derivatives. The compiled overload reads out of bounds; the reference uses its formulas with the compiled curve tables.

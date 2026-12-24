@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+class CH_MODELS_API IndustrialRobotSCARA	32	rust/src/scara_model.rs ScaraModel	createScaraModel	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — 3 cases (identity, tilted, rotated base) by 13 configurations: masses exact, poses and COM within 1e-13, potential within 5e-13.
+IndustrialRobotSCARA()	35	missing	missing	missing — No empty state; construction requires the full geometry.
+IndustrialRobotSCARA(ChSystem* sys, const std::array<double, 5>& lengths, const ChFramed& base_frame = ChFramed())	44	rust/src/scara_model.rs ScaraModel::new + ScaraModel::with_masses	createScaraModel({lengths, base, masses})	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Identity and two rotated, translated bases with non-default masses; Z-to-Y pre-rotation and world z=0 end-effector placement reproduced.
+GetBiceps()	52	rust/src/scara_model.rs ScaraState::bodies[1]	sample().bodies[1]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — COM pose vs C++ within 1e-13.
+GetForearm()	53	rust/src/scara_model.rs ScaraState::bodies[2]	sample().bodies[2]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — COM pose vs C++ within 1e-13.
+GetScrew()	54	rust/src/scara_model.rs ScaraState::bodies[3]	sample().bodies[3]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — COM pose vs C++ within 1e-13.
+GetMarkerGroundBase() const	57	rust/src/scara_model.rs ScaraState::markers[0]	sample().markers[0]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Marker pose vs C++ within 1e-13.
+GetMarkerBaseBiceps() const	58	rust/src/scara_model.rs ScaraState::markers[1]	sample().markers[1]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Marker pose vs C++ within 1e-13.
+GetMarkerBicepsForearm() const	59	rust/src/scara_model.rs ScaraState::markers[2]	sample().markers[2]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Marker pose vs C++ within 1e-13.
+GetMarkerForearmScrew() const	60	rust/src/scara_model.rs ScaraState::markers[3]	sample().markers[3]	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Marker pose vs C++ within 1e-13.
+GetLinkBaseBiceps()	63	missing — No motor objects	missing	missing — Not exposed.
+GetLinkBicepsForearm()	64	missing — No motor objects	missing	missing — Not exposed.
+GetLinkForearmScrewRot()	65	missing — No motor objects	missing	missing — Not exposed.
+GetLinkForearmScrewTransl()	66	missing — No motor objects	missing	missing — Not exposed.
+GetMotorsPos(bool wrap_angles = false) const override	71	missing — Joint values are inputs of ScaraModel::sample	missing	missing — No motor state.
+GetMotorsPosDt() const override	72	missing	missing	missing — No dynamics.
+GetMotorsPosDt2() const override	73	missing	missing	missing — No dynamics.
+GetMotorsForce() const override	74	rust/src/scara_model.rs ScaraState::compensation (static gravity only)	sample().compensation	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Within 5e-11 of C++ 5-point finite differences of the gravity potential (h=1/1024), not GetMotorsForce; screw effort along the kinematic +Z.
+GetLengths() const	77	missing — Lengths stored privately in ScaraModel	createScaraModel().lengths (echo of the input)	rust/tests/robot_gravity.mjs — Echo only.
+Add1dShapes(const ChColor& col = ChColor(0.0f, 0.0f, 0.0f)) override	80	missing	missing	missing — Visual shapes only; no numeric effect.
+Add3dShapes(double rad, const ChColor& col = ChColor(0.2f, 0.2f, 0.2f)) override	83	missing	missing	missing — Visual shapes only; no numeric effect.
+SetupBodies()	87	rust/src/scara_model.rs ScaraModel::sample (body frames, default 1 kg masses)	createScaraModel	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Body masses exact; COM poses and combined center of mass within 1e-13.
+SetupMarkers()	88	rust/src/scara_model.rs ScaraModel::sample markers; ScaraModel::kinematic_frames	createScaraModel().frames; sample().markers	rust/tests/robot_gravity.rs + rust/tests/robot_gravity.mjs — Marker poses within 1e-13; Scara built from kinematic_frames reproduces the C++ TCP within 1e-13.
+SetupLinks()	89	missing — No motor or mate constraints are solved	missing	missing — Not ported.

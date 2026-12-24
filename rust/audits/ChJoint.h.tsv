@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChApi ChJoint	36	rust/src/mbs_yaml/build.rs Builder::joints (kinematic link in System::joints or a Bushing)	parseMbsYaml, describeMbsYaml	rust/tests/mbs_yaml_build.rs (not named) + rust/tests/mbs_yaml_build.mjs — Kinematic joints of the YAML models stepped against ChParserMbsYAML; the REVOLUTE bushing model is refused at build, as the C++ solver throws at its first step.
+enum class Type { LOCK, SPHERICAL, REVOLUTE, PRISMATIC, CYLINDRICAL, UNIVERSAL, POINTLINE, POINTPLANE }	44	rust/src/mbs_yaml/description.rs JointType	parseMbsYaml joints[].kind, describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs (not named) + rust/tests/mbs_yaml_build.rs (not named) + rust/tests/mbs_yaml_build.mjs — Type number equal to the C++ enum in the parser dump; slider-crank, cylindrical and point_joints models stepped.
+struct BushingData	50	rust/src/mbs_yaml/description.rs BushingData	describeMbsYaml rows (joint.*.bushing.*)	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — All eight members of model_bushing.yaml equal to the ChParserMbsYAML dump.
+BushingData()	51	rust/src/mbs_yaml/description.rs BushingData (Default: all zero)	missing	missing — Zero defaults match by derive; no test reads an unset field.
+K_lin	54	rust/src/mbs_yaml/description.rs BushingData::k_lin	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — 1e5 read as in the C++ dump; not stepped.
+K_rot	55	rust/src/mbs_yaml/description.rs BushingData::k_rot	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — 1e5 read as in the C++ dump; not stepped.
+D_lin	56	rust/src/mbs_yaml/description.rs BushingData::d_lin	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — 1e3 read as in the C++ dump; not stepped.
+D_rot	57	rust/src/mbs_yaml/description.rs BushingData::d_rot	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — 1e3 read as in the C++ dump; not stepped.
+K_lin_dof	59	rust/src/mbs_yaml/description.rs BushingData::k_lin_dof	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Read as in the C++ dump but never used, as in ChJoint::CreateBushing: no numeric effect.
+K_rot_dof	60	rust/src/mbs_yaml/build.rs Builder::joints (free rotational diagonal: 5 for REVOLUTE, 3-5 for SPHERICAL, 3-4 for UNIVERSAL)	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Zero value read as in the C++ dump; no bushing is stepped.
+D_lin_dof	61	rust/src/mbs_yaml/description.rs BushingData::d_lin_dof	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Read as in the C++ dump but never used, as in ChJoint::CreateBushing: no numeric effect.
+D_rot_dof	62	rust/src/mbs_yaml/build.rs Builder::joints (free rotational diagonal)	describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Zero value read as in the C++ dump; no bushing is stepped.
+typedef std::shared_ptr<ChLink> Link	65	rust/src/joints.rs Joint	missing	missing — Kinematic joints are entries of System::joints; no handle type.
+typedef std::shared_ptr<ChLoadBodyBodyBushingGeneric> Bushing	66	rust/src/loads.rs Bushing	missing	missing — Bushings are entries of the bushing list; no handle type.
+ChJoint(Type type, const std::string& name, body1, body2, joint_frame, bushing_data = nullptr)	73	rust/src/mbs_yaml/build.rs Builder::joints	parseMbsYaml	rust/tests/mbs_yaml_build.rs (not named) + rust/tests/mbs_yaml_build.mjs — Kinematic joints stepped against the C++; the bushing branch builds the CreateBushing diagonals and is refused under BARZILAI_BORWEIN, as the C++ refuses the step.
+~ChJoint()	80	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+SetTag(int tag)	83	missing	missing	missing — Names only, no tags: no numeric effect.
+GetPos() const	87	missing	missing	missing — No position getter on the wrapper.
+GetConstraintViolation() const	91	missing	missing	missing — No residual getter on the wrapper.
+GetForce() const	97	rust/src/loads/bushing.rs Bushing::response (bushing branch, wrench in its own frame)	missing	missing — No test compares a wrapper force; the kinematic branch has no getter.
+IsKinematic() const	100	rust/src/mbs_yaml/build.rs Model::joints and Model::bushings (separate name lists)	parseMbsYaml joints[].bushing, describeMbsYaml rows	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs (not named) — kinematic and has_bushing flags equal to the C++ dump.
+GetAsLink() const	104	rust/src/mbs_yaml/build.rs Model::joints (index into System::joints)	missing	missing — No test reads the index list.
+GetAsBushing() const	108	rust/src/mbs_yaml/build.rs Model::bushings (index into the bushing list)	missing	missing — No test reads the index list.
+GetTypeString(Type type)	111	rust/src/mbs_yaml/description.rs JointType::name	parseMbsYaml joints[].kind	missing — Returns the YAML spelling (LOCK, POINT_LINE), not the C++ lowercase strings (lock, point-line); no numeric effect.
+Remove(std::shared_ptr<ChJoint> joint)	114	missing	missing	missing — No joint removal API.

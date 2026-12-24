@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+ChTrackTestRigDriver()	38	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackTestRigDriver()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetDisplacement(	43	rust/src/driveline/track/test_rig.rs RigInputs::displacement	trackRigData().displacement	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — One value for each post after each call of Synchronize.
+GetDisplacementSpeed(	46	rust/src/driveline/track/test_rig.rs RigInputs::speed	trackRigData().speed	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — One value for each post after each call of Synchronize.
+GetThrottle()	49	rust/src/driveline/track/test_rig.rs RigInputs::throttle	trackRigData().throttle	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The value after each call of Synchronize.
+Started()	53	rust/src/driveline/track/test_rig.rs RigInputs::started	trackRigData().started	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Compared in every row: the time of the last call is past the delay.
+Ended()	56	rust/src/driveline/track/test_rig.rs RigInputs::ended	trackRigData().ended	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Compared in every row, for both drivers.
+SetDisplacement(	60	rust/src/driveline/track/test_rig.rs TestRigInteractiveDriver::increase_post and decrease_post	trackRigInteractive()	rust/tests/track_rig_interactive.rs + rust/tests/track_rig_interactive.mjs — Clamp to [-1, 1] with ChClamp semantics, through both limits. The interactive driver is the only caller.
+SetThrottle(	63	rust/src/driveline/track/test_rig.rs TestRigInteractiveDriver::increase_throttle and decrease_throttle	trackRigInteractive()	rust/tests/track_rig_interactive.rs + rust/tests/track_rig_interactive.mjs — Clamp to [-1, 1], through both limits.
+Initialize(	66	rust/src/driveline/track/test_rig.rs TestRigDataDriver::from_text	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The posts and their locations are arguments of the Rust constructors.
+Synchronize(	69	rust/src/driveline/track/test_rig.rs TestRigDataDriver::synchronize	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Called once for each row of the fixture.
+LogInit(	72	rust/src/driveline/track/test_rig.rs RigInputs::log_header	trackRigLog().header	rust/tests/track_rig_log.rs + rust/tests/track_rig_log.mjs — The header of the compiled LogInit, byte for byte; the caller writes the file.
+Log(	75	rust/src/driveline/track/test_rig.rs RigInputs::log_line	trackRigLog().lines	rust/tests/track_rig_log.rs + rust/tests/track_rig_log.mjs — The lines of the compiled Log at times before the delay, on the table and after its end, byte for byte.
+SetTimeDelay(	79	rust/src/driveline/track/test_rig.rs TestRigDataDriver::delay	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The delay is an argument of the Rust constructors.
+GetInfoMessage()	82	rust/src/driveline/track/test_rig.rs TestRigInteractiveDriver::info_message	trackRigInteractive().messagePost	rust/tests/track_rig_interactive.rs + rust/tests/track_rig_interactive.mjs — Empty in the base class; the interactive driver override is compared in every row.

@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class CH_VEHICLE_API ChBrake	33	rust/src/brake.rs BrakeSpec and rust/src/brake/simple.rs SimpleBrakeSpec	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Shaft clutch brake and hub brake.
+virtual ~ChBrake()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Initialize(std::shared_ptr<ChChassis> chassis, ...)	38	rust/src/brake/simple.rs SimpleBrakeSpec::install and rust/src/brake.rs BrakeSpec::install	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Attached to the hub revolute or to the axle shaft of a side.
+Synchronize(double time, double braking) = 0	49	rust/src/brake/simple.rs set_braking	setBraking	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Driver braking input in [0, 1]; values outside are rejected and leave the brake unchanged.
+Advance(double step)	52	rust/src/physics.rs System step	setBraking	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Brakes have no own state to advance.
+EnableLocking(bool val)	56	rust/src/brake/simple.rs SimpleBrakeSpec::install can_lock	addSimpleBrake canLock	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Chosen at installation; a track brake cannot lock.
+GetBrakeTorque() = 0	59	rust/src/brake/simple.rs brake_state	brakeState	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Modulation times the maximum torque.
+ChBrake(const std::string& name)	62	rust/src/brake/simple.rs SimpleBrakeSpec	addSimpleBrake	rust/tests/simple_brake.rs — The name is not stored.
+Construct(std::shared_ptr<ChChassis> chassis, ...)	65	rust/src/brake/simple.rs SimpleBrakeSpec::install	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — See Initialize.
+InitializeInertiaProperties()	70	rust/src/brake.rs BrakeSpec::inertia	addSimpleBrake	rust/tests/brake.rs — C++ sets zero mass and inertia and identity frames for every brake; the port adds no body mass either, and the shaft brake inertia acts on the driveline only.
+UpdateInertiaProperties()	71	missing — n/a: brakes have no inertia; the C++ function is empty	missing — n/a: brakes have no inertia; the C++ function is empty	missing — n/a: brakes have no inertia; the C++ function is empty
+m_can_lock	73	rust/src/drive.rs Drive::brake can_lock	addSimpleBrake canLock	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — See EnableLocking.

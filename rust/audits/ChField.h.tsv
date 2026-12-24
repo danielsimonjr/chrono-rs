@@ -1,0 +1,60 @@
+name	line	rust	js	evidence
+class ChFieldBase	34	missing: no polymorphic field container	missing	missing: no port
+ChFieldBase()	37	missing: abstract base	missing	missing: no port
+~ChFieldBase()	38	missing: automatic cleanup	missing	missing: no state
+AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	40	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature field only: a node with position, temperature and fixed flag; the replay adds nodes to a ChFieldTemperature.
+RemoveNode(std::shared_ptr<ChNodeFEAbase> mnode)	42	missing: nodes cannot be removed from ThermalMesh	missing	missing: no port
+IsNodeAdded(std::shared_ptr<ChNodeFEAbase> node)	44	missing: node indices are range-checked instead	missing	missing: no port
+GetNodeDataPointer(std::shared_ptr<ChNodeFEAbase> node)	46	missing: no per-node data objects	missing	missing: no port
+GetNumNodes()	48	missing: ThermalMesh exposes no node count	missing	missing: no port
+GetNumFieldCoordsPosLevel()	51	missing: one temperature per node, fixed in the type	missing	missing: constant
+GetNumFieldCoordsVelLevel()	52	missing: one temperature per node, fixed in the type	missing	missing: constant
+class IteratorOnNodes	56	missing: no node iterator; nodes are indices	missing	missing: no port
+~IteratorOnNodes()	58	missing: no node iterator; nodes are indices	missing	missing: no port
+get()	59	missing: no node iterator; nodes are indices	missing	missing: no port
+next()	60	missing: no node iterator; nodes are indices	missing	missing: no port
+is_end()	61	missing: no node iterator; nodes are indices	missing	missing: no port
+CreateIteratorOnNodes()	63	missing: no node iterator; nodes are indices	missing	missing: no port
+IsFirstOrderField()	68	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
+class ChField	82	missing: no generic field template	missing	missing: no port
+ChField()	86	missing: no generic field template	missing	missing: no port
+~ChField()	87	missing: automatic cleanup	missing	missing: no state
+AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	89	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature field only: a node with position, temperature and fixed flag; the replay adds nodes to a ChFieldTemperature.
+RemoveNode(std::shared_ptr<ChNodeFEAbase> mnode)	93	missing: nodes cannot be removed from ThermalMesh	missing	missing: no port
+IsNodeAdded(std::shared_ptr<ChNodeFEAbase> node)	97	missing: node indices are range-checked instead	missing	missing: no port
+GetNodeDataPointer(std::shared_ptr<ChNodeFEAbase> node)	101	missing: no per-node data objects	missing	missing: no port
+GetNumNodes()	105	missing: ThermalMesh exposes no node count	missing	missing: no port
+GetNumFieldCoordsPosLevel()	109	missing: one temperature per node, fixed in the type	missing	missing: constant
+GetNumFieldCoordsVelLevel()	110	missing: one temperature per node, fixed in the type	missing	missing: constant
+class IteratorOnNodes	114	missing: no node iterator; nodes are indices	missing	missing: no port
+IteratorOnNodes(InternalIterator begin, InternalIterator end)	119	missing: no node iterator; nodes are indices	missing	missing: no port
+get()	122	missing: no node iterator; nodes are indices	missing	missing: no port
+next()	127	missing: no node iterator; nodes are indices	missing	missing: no port
+is_end()	130	missing: no node iterator; nodes are indices	missing	missing: no port
+CreateIteratorOnNodes()	134	missing: no node iterator; nodes are indices	missing	missing: no port
+IsFirstOrderField()	141	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
+NodeData(std::shared_ptr<ChNodeFEAbase> node)	146	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperature	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Read by node index; the replay sets T through NodeData and compares temperatures each step.
+GetNodeDataMap()	150	missing: no node map	missing	missing: no port
+Setup()	160	missing: no state offsets; step_implicit numbers the free nodes itself	missing	missing: system interface
+Update(double time, UpdateFlags update_flags)	181	missing: no per-step field update	missing	missing: no port
+ForceToRest()	187	missing: empty upstream	missing	missing: empty upstream
+GetNumCoordsPosLevel()	188	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+GetNumCoordsVelLevel()	189	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntStateGather(const unsigned int off_x	192	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntStateScatter(const unsigned int off_x	211	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntStateGatherAcceleration(const unsigned int off_a	231	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntStateScatterAcceleration(const unsigned int off_a	244	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntStateIncrement(const unsigned int off_x	259	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntStateGetIncrement(const unsigned int off_x	279	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntLoadResidual_F(const unsigned int off	298	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntLoadResidual_Mv(const unsigned int off	314	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntLoadLumpedMass_Md(const unsigned int off	332	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntToDescriptor(	348	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+IntFromDescriptor(	366	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+InjectVariables(ChSystemDescriptor& descriptor)	381	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+class ChFieldScalar	403	missing: no generic scalar field	missing	missing: no port
+class ChFieldVector	409	missing: no vector field	missing	missing: no port
+class ChFieldTemperature	415	rust/src/thermal.rs ThermalMesh	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Node temperatures, fixed flags and powers; the replay builds a ChFieldTemperature.
+class ChFieldElectricPotential	421	missing: no field of potentials; rust/src/field/electrodes.rs ports the older ChContinuumElectrostatics path	missing	missing: no port
+class ChFieldDisplacement3D	429	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Current positions x are the positions argument (the field stores x, not x - X).
+AddNode(std::shared_ptr<ChNodeFEAbase> mnode)	435	missing: positions are passed by the caller; no initialisation from X	missing	missing: no port

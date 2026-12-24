@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+ARTcar_Driveline4WD(const std::string& name)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The description holds the values of the constructed class.
+~ARTcar_Driveline4WD()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetCentralDifferentialBoxInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetFrontDifferentialBoxInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetRearDifferentialBoxInertia()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetDriveshaftInertia()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetToFrontDiffShaftInertia()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetToRearDiffShaftInertia()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetFrontConicalGearRatio()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetRearConicalGearRatio()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetAxleDifferentialLockingLimit()	52	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetCentralDifferentialLockingLimit()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.

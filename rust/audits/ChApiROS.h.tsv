@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+CH_ROS_API ChApiEXPORT	32	missing — n/a: export macro of the DLL build; the Rust crate is one library	missing — n/a: export macro of the DLL build; the Rust crate is one library	missing — n/a: export macro of the DLL build; the Rust crate is one library
+CH_ROS_API ChApiIMPORT	34	missing — n/a: import macro of the DLL build; the Rust crate is one library	missing — n/a: import macro of the DLL build; the Rust crate is one library	missing — n/a: import macro of the DLL build; the Rust crate is one library
+namespace ros	65	rust/src/lib.rs ros	createRosHandler + createRosImu + createRosVehicle	rust/tests/ros_handlers.rs — chrono::ros maps to the module ros, with the CDR codec in place of rclcpp.

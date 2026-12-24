@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+enum class ChAxis	34	missing — Each shape fixes its axis	missing — Not exposed	missing — Rust shapes use Z as the axis; the enum is not needed.
+class ChApi ChGeometry	41	rust/src/geometry/any.rs AnyGeometry	createGeometry	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — One value for every concrete class.
+enum class Type	44	rust/src/geometry/any.rs GeometryKind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Codes and archive names.
+ChGeometry()	68	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Default constructor of each of the 24 concrete classes.
+ChGeometry(other)	69	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+~ChGeometry()	70	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	73	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Independent copy.
+GetType	76	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+GetBoundingBox	80	rust/src/geometry.rs Aabb::default + per-shape bounds	createAabbTools.union	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The base returns the inverted default box.
+InflateBoundingBox	83	rust/src/geometry.rs Aabb::inflate_by	createAabbTools.inflateBy	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Defect: ChGeometry.cpp:56 takes Vmin for the max corner. Default is the union; compiled_quirks gives C++.
+GetBoundingSphereRadius	88	rust/src/geometry.rs Cuboid::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Half the bounding box diagonal, as each shape overrides or inherits.
+Barycenter	91	rust/src/geometry.rs Aabb::center	createAabbTools.centerSize	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — VNULL in the base; solids use their local origin.
+GetManifoldDimension	95	rust/src/geometry/any.rs AnyGeometry::manifold_dimension	createGeometry state manifoldDimension	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+Update	98	missing — Values keep no cached state	missing — Values keep no cached state	missing — An empty virtual function that no C++ class overrides.
+ArchiveOut	101	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	104	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.

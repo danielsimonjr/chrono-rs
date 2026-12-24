@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChApi ChTexture	30	rust/src/assets/tree.rs Texture	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — File name reference and scale. No file access.
+ChTexture()	32	missing	missing	missing — No empty texture. setTexture with null clears it.
+ChTexture(const char* filename)	33	rust/src/assets/tree.rs Texture	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — JavaScript scale defaults to [1, 1].
+ChTexture(const std::string& filename, float scale_x = 1, float scale_y = 1)	34	rust/src/assets/tree.rs Texture	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Filename and scale.
+~ChTexture()	36	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+GetFilename	39	rust/src/assets/tree.rs Texture.filename	createVisualModel.texture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — UTF-8 paths up to 4096 bytes.
+SetFilename	42	rust/src/assets/tree.rs Texture.filename	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Replace the whole texture.
+SetScale(float sx, float sy)	45	rust/src/assets/tree.rs Texture.scale	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Two entries.
+SetScale(const ChVector2f& scale)	48	rust/src/assets/tree.rs Texture.scale	createVisualModel.setTexture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Two entries.
+GetScaleX	51	rust/src/assets/tree.rs Texture.scale	createVisualModel.texture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — First entry.
+GetScaleY	52	rust/src/assets/tree.rs Texture.scale	createVisualModel.texture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Second entry.
+GetScale	55	rust/src/assets/tree.rs Texture.scale	createVisualModel.texture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Applied to UVs by instance_corners.
+ArchiveOut	58	missing	missing	missing — Visual asset serialization.
+ArchiveIn	61	missing	missing	missing — Visual asset deserialization.

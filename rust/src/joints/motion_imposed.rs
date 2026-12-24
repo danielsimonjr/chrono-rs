@@ -1,0 +1,248 @@
+//! ChLinkMotionImposed. A moving frame M rides on frame 2 of body B with the
+//! pose `(position(t), rotation(t))` given in frame 2 axes. Six rows hold
+//! frame 1 of body A on M: three position rows and three rows on the vector
+//! part of the relative quaternion. The row Jacobians and the rate terms are the
+//! ones of ChLinkMotionImposed::Update and IntLoadConstraint_Ct.
+//! C++ body 1 is A and C++ body 2 is B.
+use super::{components, pair, row, Joint};
+use crate::{
+    functions::Sample,
+    math::{Frame, Quat, Vec3},
+    position_law::PositionXYZ,
+    rotation::AngleSequence,
+    rotation_law::RotationAngles,
+    shaft::MotorFunction,
+    solver::Constraint,
+};
+
+/// Frame 1 in body A, frame 2 in body B and the six motion laws of
+/// ChFunctionPositionXYZFunctions and ChFunctionRotationABCFunctions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionImposedLink {
+    pub(super) a: usize,
+    pub(super) b: usize,
+    pub(super) p1: Vec3,
+    pub(super) q1: Quat,
+    pub(super) p2: Vec3,
+    pub(super) q2: Quat,
+    pub(super) position: [MotorFunction; 3],
+    pub(super) angles: [MotorFunction; 3],
+    pub(super) sequence: AngleSequence,
+    /// Active rows in the order x, y, z, rx, ry, rz.
+    pub(super) mask: [bool; 6],
+}
+
+impl MotionImposedLink {
+    pub(super) fn valid(&self) -> bool {
+        self.p1.is_finite()
+            && self.p2.is_finite()
+            && [self.q1, self.q2]
+                .iter()
+                .all(|q| [q.w, q.x, q.y, q.z].iter().all(|v| v.is_finite()))
+            && self
+                .position
+                .iter()
+                .chain(&self.angles)
+                .all(|law| law.sample(0.).is_some())
+    }
+}
+
+/// Code of an angle sequence in checkpoints and in the Wasm interface.
+pub(crate) fn sequence_code(sequence: AngleSequence) -> u8 {
+    match sequence {
+        AngleSequence::EulerZxz => 0,
+        AngleSequence::CardanZxy => 1,
+        AngleSequence::CardanZyx => 2,
+        AngleSequence::CardanXyz => 3,
+    }
+}
+
+pub(crate) fn sequence_from_code(code: u8) -> Option<AngleSequence> {
+    Some(match code {
+        0 => AngleSequence::EulerZxz,
+        1 => AngleSequence::CardanZxy,
+        2 => AngleSequence::CardanZyx,
+        3 => AngleSequence::CardanXyz,
+        _ => return None,
+    })
+}
+
+impl Joint {
+    /// ChLinkMotionImposed (C++ `Initialize(body1, body2, false, frame1, frame2)`).
+    /// `frame_a` and `frame_b` are world frames, taken at the current poses. The
+    /// frame M moves with `position` (metres, in frame 2 axes) and with the
+    /// rotation of `angles` (radians) in the order `sequence`. Each law is a
+    /// function of the simulation time at the start of the step. The default C++
+    /// order is Cardan X-Y'-Z''. The Rust link evaluates the laws at the step
+    /// start time, as C++ does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn motion_imposed(
+        a: usize,
+        b: usize,
+        frame_a: Frame,
+        frame_b: Frame,
+        position: [MotorFunction; 3],
+        angles: [MotorFunction; 3],
+        sequence: AngleSequence,
+        bodies: &[crate::physics::Body],
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        let local = |body: &crate::physics::Body, f: Frame| {
+            (
+                body.point_to_local(f.position),
+                body.frame().rotation.conjugate() * f.rotation,
+            )
+        };
+        let ((p1, q1), (p2, q2)) = (local(first, frame_a), local(second, frame_b));
+        let link = MotionImposedLink {
+            a,
+            b,
+            p1,
+            q1,
+            p2,
+            q2,
+            position,
+            angles,
+            sequence,
+            mask: [true; 6],
+        };
+        link.valid().then_some(Self::MotionImposed(link))
+    }
+
+    /// ChLinkMateGeneric: hold frame A on frame B in the rows of `mask`, in the
+    /// order x, y, z, rx, ry, rz and in the axes of frame B. These are the rows
+    /// of [Self::motion_imposed] at rest. Both frames are world frames at the
+    /// current poses.
+    pub fn mate(
+        a: usize,
+        b: usize,
+        frame_a: Frame,
+        frame_b: Frame,
+        mask: [bool; 6],
+        bodies: &[crate::physics::Body],
+    ) -> Option<Self> {
+        let rest = [MotorFunction::Constant(0.); 3];
+        let sequence = AngleSequence::CardanXyz;
+        let mut joint = Self::motion_imposed(a, b, frame_a, frame_b, rest, rest, sequence, bodies)?;
+        if let Self::MotionImposed(link) = &mut joint {
+            link.mask = mask;
+        }
+        Some(joint)
+    }
+}
+
+impl Joint {
+    /// A mate without a row between two bodies: the place that a removed joint keeps in the joint list.
+    pub(crate) fn detached(a: usize, b: usize) -> Self {
+        let rest = [MotorFunction::Constant(0.); 3];
+        Self::MotionImposed(MotionImposedLink {
+            a,
+            b,
+            p1: Vec3::ZERO,
+            q1: Quat::IDENTITY,
+            p2: Vec3::ZERO,
+            q2: Quat::IDENTITY,
+            position: rest,
+            angles: rest,
+            sequence: AngleSequence::CardanXyz,
+            mask: [false; 6],
+        })
+    }
+
+    pub(crate) fn is_detached(&self) -> bool {
+        matches!(self, Self::MotionImposed(link) if link.mask == [false; 6])
+    }
+}
+
+fn sample(law: MotorFunction, t: f64) -> Sample {
+    law.sample(t)
+        .map_or([f64::NAN; 4], |[value, rate]| [value, rate, 0., 0.])
+}
+
+fn angle(law: MotorFunction, t: f64) -> f64 {
+    law.sample(t).map_or(f64::NAN, |[value, _]| value)
+}
+
+/// The active rows in the order x, y, z, rx, ry, rz.
+pub(super) fn append(
+    link: MotionImposedLink,
+    previous: &[crate::physics::Body],
+    time: f64,
+    dt: f64,
+    speed: f64,
+    constraints: &mut Vec<Constraint>,
+) -> Result<(), ()> {
+    if !link.valid() {
+        return Err(());
+    }
+    let (first, second) = pair(link.a, link.b, previous).ok_or(())?;
+    let (q_a, q_b) = (first.frame().rotation, second.frame().rotation);
+    let [px, py, pz] = link.position;
+    let [aa, ab, ac] = link.angles;
+    let motion = PositionXYZ::new(|t| sample(px, t), |t| sample(py, t), |t| sample(pz, t))
+        .evaluate(time)
+        .ok_or(())?;
+    let rotation = RotationAngles::new(
+        link.sequence,
+        |t| angle(aa, t),
+        |t| angle(ab, t),
+        |t| angle(ac, t),
+    );
+    let q_m = rotation.orientation(time).ok_or(())?;
+    let omega = rotation.evaluate(time).ok_or(())?.angular_velocity;
+    // Frames in world axes: frame 1, frame 2 and the moving frame M.
+    let w1_pos = first.position + q_a.rotate(link.p1);
+    let w1_rot = q_a * link.q1;
+    let w2_pos = second.position + q_b.rotate(link.p2);
+    let w2_rot = q_b * link.q2;
+    let m_pos = w2_pos + w2_rot.rotate(motion.position);
+    let m_rot = w2_rot * q_m;
+    let rel_pos = m_rot.conjugate().rotate(w1_pos - m_pos);
+    let rel_rot = m_rot.conjugate() * w1_rot;
+    // Frame M in body B axes, and frame 1 seen from body B.
+    let m_in_b = link.p2 + link.q2.rotate(motion.position);
+    let reach = q_b.conjugate().rotate(w1_pos - m_pos);
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    let (v_rot, w_rot) = (q_m.conjugate().rotate(-motion.velocity), -omega);
+    let bias = |c: f64, rate: f64| -> Result<f64, ()> {
+        let value = (c / dt).clamp(-speed, speed) + rate;
+        value.is_finite().then_some(value).ok_or(())
+    };
+    let comp = |v: Vec3, i: usize| [v.x, v.y, v.z][i];
+    for (i, e) in axes.into_iter().enumerate() {
+        if !link.mask[i] {
+            continue;
+        }
+        let u = m_rot.rotate(e);
+        let u_a = q_a.conjugate().rotate(u);
+        let u_b = q_b.conjugate().rotate(u);
+        let mut jac = row(link.a, u);
+        jac.extend(components(6 * link.a + 3, -(u_a.cross(link.p1))));
+        jac.extend(row(link.b, -u));
+        jac.extend(components(6 * link.b + 3, u_b.cross(m_in_b + reach)));
+        constraints.push(Constraint::bilateral(
+            jac,
+            bias(comp(rel_pos, i), comp(v_rot, i))?,
+        ));
+    }
+    let imaginary = Vec3::new(rel_rot.x, rel_rot.y, rel_rot.z);
+    let c_rot = [rel_rot.x, rel_rot.y, rel_rot.z];
+    for (i, e) in axes.into_iter().enumerate() {
+        if !link.mask[3 + i] {
+            continue;
+        }
+        // Row i of 0.5 * (e0 I + [v]x) rotated into body A axes.
+        let s = (e * rel_rot.w + e.cross(imaginary)) * 0.5;
+        let in_a = link.q1.rotate(s);
+        let mut jac = components(6 * link.a + 3, in_a).to_vec();
+        jac.extend(components(
+            6 * link.b + 3,
+            -(q_b.conjugate().rotate(q_a.rotate(in_a))),
+        ));
+        constraints.push(Constraint::bilateral(
+            jac,
+            bias(c_rot[i], 0.5 * comp(w_rot, i))?,
+        ));
+    }
+    Ok(())
+}

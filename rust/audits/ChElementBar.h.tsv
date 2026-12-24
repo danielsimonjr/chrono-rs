@@ -1,0 +1,35 @@
+name	line	rust	js	evidence
+class ChApi ChElementBar	32	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Axial bar between two XYZ nodes of a mesh, six states. The mixed mesh steps the same bar (fea::step::AxialBar, rust/tests/fea_bar_step.rs).
+ChElementBar()	34	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Chrono defaults (area 1e-4 m², 1000 kg/m³, E 1e7 Pa, ratio 0.01) are replayed in case 4; Rust takes every value explicitly (damping defaults to 0 in JavaScript).
+~ChElementBar()	35	rust/src/fea.rs Mesh drop	createMesh	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Automatic cleanup.
+GetNumNodes()	37	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Two nodes.
+GetNumCoordsPosLevel()	39	rust/src/fea.rs Mesh::krm	mesh.barMatrix	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Six coordinates, 6 x 6 matrix.
+GetNodeNumCoordsPosLevel(unsigned int n)	41	rust/src/fea.rs Mesh::krm	mesh.barMatrix	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Three per node.
+GetNode(unsigned int n)	43	missing — bars store node IDs	missing	missing — No node objects; Mesh::node reads a node by ID.
+SetNodes(std::shared_ptr<ChNodeFEAxyz> nodeA, std::shared_ptr<ChNodeFEAxyz> nodeB)	45	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Node IDs; coincident reference positions are rejected (Chrono divides by the zero rest length).
+GetStateBlock(ChVectorDynamic<>& mD)	53	rust/src/fea.rs Mesh::node	mesh.node	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Positions are node state.
+ComputeNodalMass()	56	rust/src/fea.rs Mesh::add_bar	mesh.node(i).mass	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Half the bar mass on each node. Chrono never initializes ChNodeFEAbase::m_TotalMass (ChNodeFEAbase.h:78); only ChMesh zeroes it (ChMesh.cpp:449), so the generator zeroes it as the mesh does.
+ComputeKRMmatricesGlobal(ChMatrixRef H,	61	rust/src/fea.rs Mesh::krm	mesh.barMatrix	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Material and geometric stiffness, damping r E A / L and lumped mass, factors (1,0,0) and (0.4,0.3,2).
+ComputeInternalForces(ChVectorDynamic<>& Fi)	68	rust/src/fea.rs Mesh::bar_forces	mesh.barForces	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Force along the unit vector from A to B on A, opposite on B. A bar collapsed to a point is refused (set_position keeps the state).
+SetArea(double ma)	75	rust/src/fea.rs Mesh::add_bar	addBar({area})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — m², positive.
+GetArea()	76	missing — a constructor argument	missing	missing — No accessor.
+SetDensity(double md)	79	rust/src/fea.rs Mesh::add_bar	addBar({density})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — kg/m³, positive.
+GetDensity()	80	missing — a constructor argument	missing	missing — No accessor.
+SetYoungModulus(double mE)	83	rust/src/fea.rs Mesh::add_bar	addBar({young})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Pa, positive.
+GetYoungModulus()	84	missing — a constructor argument	missing	missing — No accessor.
+SetRayleighDamping(double mr)	87	rust/src/fea.rs Mesh::add_bar	addBar({damping})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Ratio in s, R = r K. Chrono accepts a negative ratio; Rust rejects it.
+GetRayleighDamping()	88	missing — a constructor argument	missing	missing — No accessor.
+GetMass()	91	rust/src/fea.rs BarState::mass	mesh.bar(i).mass	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — L0 A rho.
+GetRestLength()	94	rust/src/fea.rs BarState::rest_length	mesh.bar(i).restLength	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Length at set-up.
+GetCurrentLength()	97	rust/src/fea.rs BarState::length	mesh.bar(i).length	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Distance of the nodes.
+GetStrain()	100	rust/src/fea.rs BarState::strain	mesh.bar(i).strain	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Engineering strain, sign changes between tension and compression cases.
+GetStress()	103	rust/src/fea.rs BarState::stress	mesh.bar(i).stress	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — E times strain, without damping.
+GetCurrentForce()	107	rust/src/fea.rs BarState::force	mesh.bar(i).force	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Elastic plus viscous force, positive in tension; zero speed and transverse speed cases.
+SetupInitial(ChSystem* system)	116	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Rest length and mass from the reference positions.
+std::vector<std::shared_ptr<ChNodeFEAxyz> > nodes	118	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Node IDs a and b.
+double area;	119	rust/src/fea.rs Mesh::add_bar	addBar({area})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Folded into stiffness and mass.
+double density;	120	rust/src/fea.rs Mesh::add_bar	addBar({density})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Folded into mass.
+double E;	121	rust/src/fea.rs Mesh::add_bar	addBar({young})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Kept for the stress.
+double rdamping;	122	rust/src/fea.rs Mesh::add_bar	addBar({damping})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Folded into the viscous coefficient.
+double mass;	123	rust/src/fea.rs BarState::mass	mesh.bar(i).mass	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — kg.
+double length;	124	rust/src/fea.rs BarState::rest_length	mesh.bar(i).restLength	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — m.

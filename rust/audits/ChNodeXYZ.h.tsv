@@ -1,0 +1,35 @@
+name	line	rust	js	evidence
+class ChApi ChNodeXYZ	26	rust/src/fea.rs Node	createMesh().addNode	rust/tests/fea_bar_element.rs (not named) + rust/tests/fea_bar_element.mjs — Position, velocity, persistent load, fixed flag and mass.
+ChNodeXYZ()	28	rust/src/fea.rs Mesh::add_node	createMesh().addNode	rust/tests/fea_bar_element.rs — A position is required.
+ChNodeXYZ(const ChVector3d& initial_pos)	29	rust/src/fea.rs Mesh::add_node	createMesh().addNode(position)	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Reference and current position set from the argument.
+ChNodeXYZ(const ChNodeXYZ& other)	30	rust/src/fea.rs Node (derive Clone, Copy)	missing	missing — No test.
+~ChNodeXYZ()	31	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+operator=(const ChNodeXYZ& other)	33	rust/src/fea.rs Node (derive Clone, Copy)	missing	missing — No test.
+Variables()	36	missing — The XYZ mesh integrates its own node arrays; no per-node solver hooks.	missing	missing — The XYZ mesh integrates its own node arrays; no per-node solver hooks.
+GetPos() const	39	rust/src/fea.rs Node::position	createMesh().node(i).position	rust/tests/fea_relax.rs + rust/tests/fea_explicit.mjs — Node positions read after reference changes and steps.
+SetPos(const ChVector3d& mpos)	42	rust/src/fea.rs Mesh::set_position	createMesh().setPosition	rust/tests/fea_bar_element.rs — Positions set per state row; a bar collapsing to zero length is rejected.
+GetPosDt() const	45	rust/src/fea.rs Node::velocity	createMesh().node(i).velocity	rust/tests/fea_relax.rs + rust/tests/fea_explicit.mjs — Node velocities read after steps and velocity resets.
+SetPosDt(const ChVector3d& mposdt)	48	rust/src/fea.rs Mesh::set_velocity	createMesh().setVelocity	rust/tests/fea_bar_element.rs — A nonzero velocity on a fixed node is rejected.
+GetPosDt2() const	51	missing — Node accelerations are not stored.	missing	missing — Not stored.
+SetPosDt2(const ChVector3d& mposdtdt)	54	missing — Node accelerations are not stored.	missing	missing — Not stored.
+GetMass() const	57	rust/src/fea.rs Node::mass	createMesh().node(i).mass	rust/tests/fea_bar_element.rs — Point mass plus lumped bar and tetrahedron contributions.
+SetMass(double mm)	60	rust/src/fea.rs Mesh::set_point_mass	createMesh().setPointMass	rust/tests/fea_gravity_modes.rs — Sets the added point mass; element contributions stay in Node::mass.
+GetNumCoordsPosLevel() const	63	missing — Three coordinates, implicit.	missing	missing — No accessor.
+GetLoadableNumCoordsPosLevel()	68	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+GetLoadableNumCoordsVelLevel()	71	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	74	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	77	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+LoadableStateIncrement(const unsigned int off_x, ChState& x_new, const ChState& x, const unsigned int off_v, const ChStateDelta& Dv)	80	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+GetNumFieldCoords()	88	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+GetNumSubBlocks()	91	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+GetSubBlockOffset(unsigned int nblock)	94	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+GetSubBlockSize(unsigned int nblock)	97	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+IsSubBlockActive(unsigned int nblock) const	100	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	103	missing — No loadable interface; each element exposes its own load function.	missing	missing — No loadable interface; each element exposes its own load function.
+ComputeNF(const double U, const double V, const double W, ChVectorDynamic<>& Qi, double& detJ, const ChVectorDynamic<>& F, ChVectorDynamic<>* state_x, ChVectorDynamic<>* state_w)	109	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — A point force on a node is the nodal load itself (Qi = F, detJ = 1).
+GetDensity()	121	missing — Not used in quadrature. No numeric effect.	missing	missing — No numeric effect.
+ArchiveOut(ChArchiveOut& archive_out)	124	missing — FEA nodes are not archived.	missing	missing — Not archived.
+ArchiveIn(ChArchiveIn& archive_in)	125	missing — FEA nodes are not archived.	missing	missing — Not archived.
+ChVector3d pos	128	rust/src/fea.rs Node::position	createMesh().node(i).position	rust/tests/fea_relax.rs — Public field.
+ChVector3d pos_dt	129	rust/src/fea.rs Node::velocity	createMesh().node(i).velocity	rust/tests/fea_relax.rs — Public field.
+ChVector3d pos_dtdt	130	missing — Node accelerations are not stored.	missing	missing — Not stored.

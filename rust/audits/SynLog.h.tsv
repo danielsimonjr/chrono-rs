@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+SYN_API void SetLogNodeID	15	rust/src/synchrono/log.rs SynLog::set_log_node_id — the id is kept in a value; the C++ global leaks the previous int on every call	createSynLog.setLogNodeID	rust/tests/synchrono_log.rs + rust/tests/synchrono_log.mjs — the ids 3, -1, 0, 12345 and the largest int against the C++ prefix, byte for byte; a non-integer id is refused.
+SYN_API std::ostream& SynLog	19	rust/src/synchrono/log.rs SynLog::prefix + SynLog::line — the text written before the output instead of the std::cout stream	createSynLog.prefix	rust/tests/synchrono_log.rs + rust/tests/synchrono_log.mjs — no prefix before SetLogNodeID and "[id]:\t" after, byte for byte.

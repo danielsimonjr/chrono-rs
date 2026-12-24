@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ChMaterialFEA	27	rust/src/shell_material.rs KirchhoffMaterial	createShellBst material	rust/tests/fea_shell_bst.rs and rust/tests/fea_shell_bst.mjs replay ChElementShellBST with the densities of its Kirchhoff materials (src/tests/rust/fea-shell-bst.sh)
+SetDensity()	30	rust/src/shell_material.rs KirchhoffMaterial::set_density	createShellBst material	rust/tests/fea_shell_bst.rs and rust/tests/fea_shell_bst.mjs replay ChElementShellBST with the densities of its Kirchhoff materials (src/tests/rust/fea-shell-bst.sh)
+GetDensity()	33	rust/src/shell_material.rs KirchhoffMaterial::density	missing — createShellBst material only echoes the density given to it; no Wasm export reads KirchhoffMaterial::density back	rust/tests/fea_shell_bst.rs and rust/tests/fea_shell_bst.mjs replay ChElementShellBST with the densities of its Kirchhoff materials (src/tests/rust/fea-shell-bst.sh)

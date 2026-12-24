@@ -1,0 +1,38 @@
+name	line	rust	js	evidence
+struct ChApi ChIntAABB	32	rust/src/geometry.rs IntAabb	createAabbTools.intUnion	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChIntAABB()	34	rust/src/geometry.rs IntAabb::default	createAabbTools.intUnion	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — i32::MAX to -i32::MAX, inverted.
+ChIntAABB(aabb_min,aabb_max)	37	rust/src/geometry.rs IntAabb { min, max }	createAabbTools.intUnion	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Size	40	rust/src/geometry.rs IntAabb::size	createAabbTools.intSize	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — None where C++ overflows, as for the default box.
+IsInverted	43	rust/src/geometry.rs IntAabb::is_inverted	createAabbTools.intUnion().isInverted	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — All three axes, as ChVector3 operator>.
+operator+	46	rust/src/geometry.rs IntAabb::union	createAabbTools.intUnion	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+operator+=(aabb)	49	rust/src/geometry.rs IntAabb::union	createAabbTools.intUnion	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+operator+=(p)	52	rust/src/geometry.rs IntAabb::include	createAabbTools.intInclude	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ArchiveOut	55	rust/src/geometry/any.rs IntAabb::to_archive	createAabbTools.archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON.
+ArchiveIn	58	rust/src/geometry/any.rs IntAabb::from_archive	createAabbTools.fromArchive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON.
+min	60	rust/src/geometry.rs IntAabb::min	createAabbTools.intUnion().min	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+max	61	rust/src/geometry.rs IntAabb::max	createAabbTools.intUnion().max	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+struct ChApi ChAABB	67	rust/src/geometry.rs Aabb	createAabbTools	rust/tests/core_solids.rs + rust/tests/core_solids.mjs + rust/tests/collision_bounds.rs
+ChAABB()	69	rust/src/geometry.rs Aabb::default	createAabbTools.union	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — f64::MAX to f64::MIN.
+ChAABB(aabb_min,aabb_max)	72	rust/src/geometry.rs Aabb { min, max }	createAabbTools	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChAABB(aabb,spacing)	75	rust/src/geometry.rs IntAabb::scaled	createAabbTools.fromGrid	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Non-integer JS corners rejected.
+Center	78	rust/src/geometry.rs Aabb::center	createAabbTools.centerSize	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Size	81	rust/src/geometry.rs Aabb::size	createAabbTools.centerSize	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+IsInverted	84	rust/src/geometry.rs Aabb::is_inverted_all_axes	createAabbTools.centerSize().isInverted	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — All three axes. Aabb::is_inverted reports any inverted axis, an empty box, for internal use.
+operator+	87	rust/src/geometry.rs Aabb::union	createAabbTools.union	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+operator+=(aabb)	90	rust/src/geometry.rs Aabb::union	createAabbTools.union	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+operator+=(p)	93	rust/src/geometry.rs Aabb::include	createAabbTools.include	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Inflate	96	rust/src/geometry.rs Aabb::inflate	createAabbTools.inflate	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Transform	99	rust/src/geometry.rs Aabb::transform_as_compiled	createAabbTools.transform	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — A partly inverted box is transformed as in C++; a fully inverted box gives the default. Aabb::transform, for internal callers, also treats a partly inverted box as empty.
+ArchiveOut	102	rust/src/geometry/any.rs Aabb::to_archive	createAabbTools.archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON.
+ArchiveIn	105	rust/src/geometry/any.rs Aabb::from_archive	createAabbTools.fromArchive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON.
+min	107	rust/src/geometry.rs Aabb::min	createAabbTools min	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+max	108	rust/src/geometry.rs Aabb::max	createAabbTools max	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+class ChApi ChOverlapTest	114	rust/src/geometry.rs Aabb::contains + Aabb::overlaps	createAabbTools.overlaps	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Abstract base; ChOverlapTestAABB is its only class.
+IsInto(ChOverlapTest)	117	rust/src/geometry.rs Aabb::contains	createAabbTools.contains	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+IsOverlap(ChOverlapTest)	120	rust/src/geometry.rs Aabb::overlaps + Aabb::overlaps_as_compiled	createAabbTools.overlaps	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — An inverted box passes the six comparisons of ChAABB.cpp:155, although it contains no point; (1,1,1)..(0,0,0) overlaps (-5,-5,-5)..(5,5,5). By default an empty box overlaps nothing, as the internal callers need; compiledQuirks gives C++. Touching faces, nested, disjoint and inverted queries replayed.
+class ChApi ChOverlapTestAABB	124	rust/src/geometry.rs Aabb	createAabbTools	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChOverlapTestAABB()	126	rust/src/geometry.rs Aabb::default	createAabbTools	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChOverlapTestAABB(maabb)	127	rust/src/geometry.rs Aabb	createAabbTools	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+IsInto	130	rust/src/geometry.rs Aabb::contains	createAabbTools.contains	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Half-open on each axis; corners and an outside point replayed.
+IsOverlap	133	rust/src/geometry.rs Aabb::overlaps + Aabb::overlaps_as_compiled	createAabbTools.overlaps	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — An inverted box passes the six comparisons of ChAABB.cpp:155, although it contains no point; (1,1,1)..(0,0,0) overlaps (-5,-5,-5)..(5,5,5). By default an empty box overlaps nothing, as the internal callers need; compiledQuirks gives C++. Touching faces, nested, disjoint and inverted queries replayed.
+aabb	135	rust/src/geometry.rs Aabb	createAabbTools	rust/tests/core_solids.rs + rust/tests/core_solids.mjs

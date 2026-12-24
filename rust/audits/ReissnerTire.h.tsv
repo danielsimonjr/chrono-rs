@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+ReissnerTire()	37	rust/src/tire_fea.rs TireSpec::from_reissner_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3 with two lug copies.
+ReissnerTire()	38	rust/src/tire_fea.rs TireSpec::from_reissner_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3 with two lug copies.
+~ReissnerTire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetRadius()	42	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetRimRadius()	44	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetWidth()	46	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetDefaultPressure()	48	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetConnectedNodes()	51	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
+CreateMesh()	55	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
+ProcessJSON()	60	rust/src/tire_fea/json.rs reissner	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3, lugs included.
+CreateContactMaterial()	61	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Friction, restitution, normal stiffness and damping of the compiled material.

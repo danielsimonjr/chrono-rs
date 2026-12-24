@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChColormap	29	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests + rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Tables embedded at build time from data/colormaps.
+enum class Type	33	rust/src/color.rs Colormap::ALL	palettes	rust/src/color.rs unit tests — Twelve variants in the C++ order. All values declared on one line.
+struct Files	36	rust/src/color.rs Colormap::data_filename	createColor c.dataFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Data and image file names, relative to the data directory; the tables themselves are embedded.
+ChColormap(Type type)	42	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests — A variant selects its table.
+Load(Type type)	46	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests — Nothing to load. Use another variant to change the table.
+Get(double value)	51	rust/src/color.rs Colormap::sample	createColormap	rust/src/color.rs unit tests + rust/web/test.mjs — Saturates out of range and returns black for NaN. No gray fallback since data is always present.
+Get(double value, double vmin, double vmax)	56	rust/src/color.rs Colormap::sample_range	createColor c.colormap	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Single precision blend, replayed to the bit for the twelve maps. ChColormap::Load drops the first entry of the three tables without a header line (ChColormap.cpp:57): sample_range_compiled and { compiled: true } do the same.
+GetDataFilename	59	rust/src/color.rs Colormap::data_filename	createColor c.dataFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Same names as the C++ table.
+GetImageFilename	62	rust/src/color.rs Colormap::image_filename	createColor c.imageFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Same names as the C++ table.
+GetFilenames	65	rust/src/color.rs Colormap::ALL	createColor c.dataFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Each type of Colormap::ALL with Colormap::data_filename and Colormap::image_filename.
+GetTypeAsString	68	rust/src/color.rs Colormap::type_name	createColor c.typeAsString	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Same names as the C++ switch.
+ArchiveOut	71	missing	missing	missing — Visual asset serialization.
+ArchiveIn	74	missing	missing	missing — Visual asset deserialization.

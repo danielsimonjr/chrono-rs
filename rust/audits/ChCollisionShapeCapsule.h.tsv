@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeCapsule	28	rust/src/physics.rs Body.capsule	createSystem.addBody capsule	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Capsule centered on the reference frame along local Z. Also rust/src/collision/prims.rs ConvexShape::Capsule.
+ChCollisionShapeCapsule()	30	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapeCapsule(material, radius, height)	31	rust/src/physics.rs Body::capsule	createSystem.addBody capsule	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Radius and cylindrical height. Material is set per body.
+ChCollisionShapeCapsule(material, cap)	32	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeCapsule()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
+GetRadius	40	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
+GetHeight	43	rust/src/collision/shape.rs CollisionShape::height	createCollisionShape state height	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+GetLength	46	rust/src/collision/shape.rs CollisionShape::capsule_length	createCollisionShape state capsuleLength	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Height plus both caps.
+GetBoundingBox	49	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
+ArchiveOut	52	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	55	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+class ChApi ChSolverLS : public ChSolver	24	rust/src/chrono_archive/casting.rs CastingMap (ChIterativeSolverLS to ChSolverLS registration)	createArchiveRegistry casts	rust/tests/core_casting.rs + rust/tests/core_casting.mjs — Replays core-casting.sh: ChIterativeSolverLS casts to ChSolverLS as registered in C++. No Rust base type.
+virtual ~ChSolverLS()	26	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.

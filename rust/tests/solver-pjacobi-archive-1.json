@@ -1,0 +1,16 @@
+{
+	"solver"	:
+	{
+		"_type"	: "ChSolverPJacobi",
+		"_object_ID"	: 1000000001,
+		"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "PJACOBI",
+		"verbose"	: true,
+		"m_max_iterations"	: 24,
+		"m_warm_start"	: false,
+		"m_tolerance"	: 0.00025,
+		"m_omega"	: 0.625,
+		"m_shlambda"	: 0.5625
+	}
+}

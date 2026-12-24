@@ -1,0 +1,62 @@
+name	line	rust	js	evidence
+HashMin(const T& A, const real3& inv_bin_size_vec)	44	rust/src/collision/broadphase.rs hash_min	gridBroadphase	rust/tests/collision_grid.rs (not named) + rust/tests/collision_grid.mjs — Also the entry bin of the ray test (rust/tests/collision_system.rs (not named)).
+HashMax(const T& A, const real3& inv_bin_size_vec)	54	rust/src/collision/broadphase.rs hash_max	gridBroadphase	rust/tests/collision_grid.rs (not named) + rust/tests/collision_grid.mjs — Flat boxes on a bin boundary are a compiled quirk.
+Hash_Index(const vec3& A, const vec3& bins_per_axis)	63	rust/src/collision/broadphase.rs hash_index	gridBroadphase	rust/tests/collision_grid.rs (not named) + rust/tests/collision_grid.mjs — Bin order of the pairs.
+Hash_Decode(uint hash, const vec3& bins_per_axis)	68	missing	missing	missing — Never called by the multicore code.
+collide(const short2& fam_data_A, const short2& fam_data_B)	84	rust/src/collision/broadphase.rs grid_broadphase	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Family masks.
+overlap(const real3& Amin, const real3& Amax, const real3& Bmin, const real3& Bmax)	91	rust/src/collision/broadphase.rs grid_broadphase	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Touching boxes overlap.
+current_bin(const real3& Amin,	97	rust/src/collision/broadphase.rs grid_broadphase	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Each pair reported once.
+Compute_Grid_Resolution(uint num_aabb, const real3& d, real k)	121	rust/src/collision/broadphase.rs GridType::FixedDensity	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Density scenes.
+f_Count_AABB_BIN_Intersection(const uint index,	124	rust/src/collision/broadphase.rs grid_broadphase	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Counted before storage.
+f_Store_AABB_BIN_Intersection(const uint index,	131	rust/src/collision/broadphase.rs GridOutcome::entries	gridBroadphase	rust/tests/collision_grid.rs (not named) + rust/tests/collision_grid.mjs — Sorted entries.
+f_Count_AABB_AABB_Intersection(const uint index,	141	rust/src/collision/broadphase.rs grid_broadphase	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Pair tests bounded.
+f_Store_AABB_AABB_Intersection(const uint index,	156	rust/src/collision/broadphase.rs GridOutcome::pairs	gridBroadphase	rust/tests/collision_grid.rs + rust/tests/collision_grid.mjs — Pairs in bin order.
+f_TL_Count_Leaves(const uint index,	179	missing	missing	missing — Two-level grid; ChBroadphase::Process uses the one-level grid only.
+f_TL_Count_AABB_Leaf_Intersection(const uint index,	186	missing	missing	missing — Two-level grid, unused by the multicore broadphase.
+f_TL_Write_AABB_Leaf_Intersection(const uint& index,	198	missing	missing	missing — Two-level grid, unused by the multicore broadphase.
+GetSupportPoint_Sphere(const real radius, const real3& n)	222	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Sphere pairs.
+GetSupportPoint_Triangle(const real3* t, const real3& n)	227	rust/src/collision/mpr.rs support	collideConvex	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Triangle pairs.
+GetSupportPoint_Box(const real3& B, const real3& n)	245	rust/src/collision/mpr.rs box_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Box pairs.
+GetSupportPoint_Ellipsoid(const real3& B, const real3& n)	254	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Ellipsoid pairs.
+GetSupportPoint_Cylinder(const real3& B, const real3& n)	262	rust/src/collision/mpr.rs cylinder_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Cylinder pairs.
+GetSupportPoint_Plane(const real3& B, const real3& n)	276	missing	missing	missing — No plane shape type reaches the dispatch.
+GetSupportPoint_Cone(const real3& B, const real3& n)	290	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Cone pairs.
+GetSupportPoint_Seg(const real B, const real3& n)	309	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Capsule axis, on X as a compiled quirk.
+GetSupportPoint_Capsule(const real2& B, const real3& n)	318	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Capsule pairs.
+GetSupportPoint_Disk(const real B, const real3& n)	323	missing	missing	missing — No disk shape type reaches the dispatch.
+GetSupportPoint_Rect(const real3& B, const real3& n)	333	missing	missing	missing — No rectangle shape type reaches the dispatch.
+GetSupportPoint_RoundedBox(const real4& B, const real3& n)	341	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Rounded boxes.
+GetSupportPoint_RoundedCylinder(const real4& B, const real3& n)	347	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Rounded cylinders.
+GetSupportPoint_Convex(const int size, const real3* convex_data, const real3& n)	352	rust/src/collision/mpr.rs max_dot	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Hulls.
+GetSupportPoint_Tetrahedron(const uvec4& indices, const real3* nodes, const real3& n)	367	rust/src/collision/mpr.rs max_dot	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Tetrahedra.
+GetCenter_Sphere()	399	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Shape position.
+GetCenter_Triangle(const real3* t)	402	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Vertex mean.
+GetCenter_Box()	405	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Shape position.
+GetCenter_Ellipsoid()	408	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Shape position.
+GetCenter_Cylinder()	411	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Shape position.
+GetCenter_Plane()	414	missing	missing	missing — No plane shape type reaches the dispatch.
+GetCenter_Cone(const real3& B)	417	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Shape position.
+GetCenter_Convex(const int size, const real3* convex_data)	420	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Point mean plus position.
+GetCenter_Tetrahedron(const uvec4& indices, const real3* nodes)	428	rust/src/collision/mpr.rs center	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Node mean.
+SupportVertNoMargin(const chrono::ConvexBase* Shape, const real3& nv, const real& envelope)	433	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — Per shape type.
+LocalSupportVert(const chrono::ConvexBase* Shape, const real3& n, const real& envelope)	435	rust/src/collision/mpr.rs local_support	collideConvex	rust/tests/collision_mpr.rs (not named) + rust/tests/collision_mpr.mjs — With the envelope.
+TransformSupportVert(const chrono::ConvexBase* Shape, const real3& n, const real& envelope)	437	rust/src/collision/mpr.rs support	collideConvex	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global support point.
+snap_to_triangle_bary(const real3& A,	442	missing	missing	missing — Used only by the FEA tetrahedron contacts of Chrono::Multicore, not ported.
+FindTriIndex(const real3& P, const uvec4& T, const real3* pos_node, int& face, real3& cb)	450	missing	missing	missing — Used only by the FEA tetrahedron contacts of Chrono::Multicore, not ported.
+triangle_normal(const real3& A, const real3& B, const real3& C)	461	rust/src/collision/prims.rs triangle_normal	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Also the ray test.
+snap_to_triangle(const real3& A, const real3& B, const real3& C, const real3& P, real3& res)	474	rust/src/collision/prims.rs snap_to_triangle	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Triangle and sphere.
+point_in_triangle(const real3& A, const real3& B, const real3& C, const real3& loc)	478	rust/src/collision/prims.rs point_in_triangle	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Also the ray test.
+snap_to_cylinder(const real& rad, const real& hlen, real3& loc)	488	rust/src/collision/prims.rs snap_to_cylinder	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Cylinder and sphere.
+box_closest_feature(const real3& dir, const real3& hdims)	523	rust/src/collision/prims.rs box_closest_feature	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box pairs.
+snap_to_box(const real3& hdims, real3& loc)	540	rust/src/collision/prims.rs snap_to_box	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box and sphere.
+snap_to_box_face(const real3& hdims, const real3& pt_on_box, uint code, const real3& pt_to_snap)	562	rust/src/collision/prims.rs snap_to_box_face	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box and capsule.
+snap_to_box_edge(const real3& hdims, const real3& pt_on_box, uint code, const real3& pt_to_snap)	589	rust/src/collision/prims.rs snap_to_box_edge	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box and capsule.
+get_edge_corners(const real3& pt_on_edge, uint code, real3* corners)	614	rust/src/collision/prims.rs edge_corners	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box pairs.
+get_face_corners(const real3& pt_on_face, uint code, real3* corners)	631	rust/src/collision/prims.rs face_corners	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box faces.
+get_face_normal(const real3& pt_on_face, uint code)	661	missing	missing	missing — Not called by the PRIMS routines.
+point_vs_face(const real3& hdims,	683	rust/src/collision/prims.rs point_vs_face	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box faces.
+segment_vs_edge(const real3& hdims,	698	rust/src/collision/prims.rs segment_vs_edge	collidePrimitives	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Box edges.
+box_farthest_corner(const real3& hdims, const real3& dir)	708	rust/src/collision/prims.rs box_farthest_corner	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Box pairs.
+box_closest_corner(const real3& hdims, const real3& dir)	718	missing	missing	missing — Not called by the PRIMS routines.
+box_intersects_box(const real3& hdims1,	746	rust/src/collision/prims.rs box_intersects_box	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Separating axes.
+box_intersects_triangle(const real3& hdims,	761	rust/src/collision/prims.rs box_intersects_triangle	collidePrimitives	rust/tests/collision_prims.rs (not named) + rust/tests/collision_prims.mjs — Y axis length is a compiled quirk.

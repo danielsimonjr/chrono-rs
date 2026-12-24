@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+class CH_SENSOR_API ChGPSSensor	40	rust/src/sensor/dynamic.rs Kind::Gps	createDynamicsManager addSensor gps	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Sensors 0, 1, 2 and 13.
+ChGPSSensor(std::shared_ptr<ChBody> parent,	50	rust/src/sensor/dynamic.rs DynamicSensor::new	createDynamicsManager addSensor gps	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — The parent is an index into the bodies of each update. Sensor 13 is built at step 123 and starts with launch count trunc(t rate).
+~ChGPSSensor()	56	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+virtual void PushKeyFrame() override	58	rust/src/sensor/dynamic.rs DynamicSensor push_keyframe	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Antenna position in world coordinates with the single precision time.
+virtual void ClearKeyFrames() override	59	rust/src/sensor/dynamic.rs DynamicsManager::update	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Cleared after each launch.
+const ChVector3d GetGPSReference() const	62	rust/src/sensor/dynamic.rs DynamicSensor::kind	createDynamicsManager describe().reference	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Longitude, latitude (degrees) and altitude (m) of the constructor, read back from the kind; the replay of sensor-dynamics.csv uses it.
+friend class ChFilterGPSUpdate	70	rust/src/sensor/dynamic.rs DynamicSensor apply	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Friend access has no Rust counterpart; the filter is a private method.

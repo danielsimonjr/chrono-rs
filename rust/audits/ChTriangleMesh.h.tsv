@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+class ChApi ChTriangleMesh	26	rust/src/surface.rs TriangleMesh + rust/src/surface/soup.rs TriangleSoup	meshFaces + triangle soup API	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs + rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs (not named) — The abstract base maps to the two concrete meshes.
+ChTriangleMesh()	28	rust/src/surface/soup.rs TriangleSoup::default	createTriangleSoup	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs
+~ChTriangleMesh()	29	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+AddTriangle(vertex0,vertex1,vertex2)	32	rust/src/surface/soup.rs TriangleSoup::add_triangle	addTriangle	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs
+AddTriangle(triangle)	35	rust/src/surface/soup.rs TriangleSoup::add_triangle	addTriangle	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs
+GetNumTriangles	38	rust/src/surface/soup.rs TriangleSoup::triangles().len()	count	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs
+GetTriangle	41	rust/src/surface/edit.rs TriangleMesh::triangle	triangle	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs (not named) + rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs
+Clear	44	rust/src/surface/soup.rs TriangleSoup::clear	clear	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs
+Transform(displ,rotscale)	47	rust/src/surface/soup.rs TriangleSoup::transform	transform	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — General linear map, then displacement.
+Transform(displ,quat)	50	rust/src/surface/soup.rs TriangleSoup::transform	transform	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — A rotation is the matrix of the quaternion.
+GetType	53	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+GetBoundingBox	56	rust/src/surface/edit.rs TriangleMesh::bounds	meshFaces.bounds	rust/tests/mesh_edit.rs + rust/tests/mesh_edit.mjs
+GetManifoldDimension	63	rust/src/geometry/any.rs AnyGeometry::manifold_dimension	createGeometry state manifoldDimension	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+ArchiveOut	66	rust/src/surface/archive/write.rs TriangleSoup::to_archive	toArchive	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — The base writes no fields of its own.
+ArchiveIn	69	rust/src/surface/archive.rs TriangleSoup::from_archive	loadArchive	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs

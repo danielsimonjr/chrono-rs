@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionModelMulticore	33	rust/src/collision/system.rs CollisionSystem::add	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — A model is the shape list of one body.
+ChCollisionModelMulticore(ChCollisionModel* collision_model)	35	rust/src/collision/system.rs CollisionSystem::add	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body, family and mask per call.
+~ChCollisionModelMulticore()	36	rust/src/collision/system.rs drop	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Automatic cleanup.
+SyncPosition()	40	rust/src/collision/system.rs CollisionSystem::run	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body poses are read at each run.
+SetBody(ChBody* body)	46	rust/src/collision/system.rs CollisionSystem::add	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body index argument.
+GetBoundingBox()	49	missing	missing	missing — The model box is never updated in C++ (stays inverted); per-shape AABBs are in CollisionOutcome.
+local_convex_data	51	rust/src/collision/system.rs CollisionSystem::convex_points	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — Hull points.
+struct ctCollisionShape	57	rust/src/collision/system.rs StoredShape	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — A, B, C and R.
+Populate()	71	rust/src/collision/system.rs CollisionSystem::add	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every shape type of the multicore system, meshes split in triangles.
+OnFamilyChange(short int family_group, short int family_mask)	74	missing	missing	missing — Families are fixed when a model is added, as in C++ (empty override).
+m_ct_shapes	77	rust/src/collision/system.rs StoredShape	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — Stored shapes.
+m_shapes	78	rust/src/collision/system.rs ModelShape	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Shape parameters.

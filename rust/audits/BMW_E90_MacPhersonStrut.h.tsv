@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+BMW_E90_MacPhersonStrut	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh (GetTrack twice the spindle offset), compared with the description; StrutSpec reads it without the tierod bodies, which it does not take.
+BMW_E90_MacPhersonStrut()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh (GetTrack twice the spindle offset), compared with the description; StrutSpec reads it without the tierod bodies, which it does not take.
+~BMW_E90_MacPhersonStrut()	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTrack()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh (GetTrack twice the spindle offset), compared with the description; StrutSpec reads it without the tierod bodies, which it does not take.

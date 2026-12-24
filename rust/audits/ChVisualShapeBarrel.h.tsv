@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeBarrel	26	rust/src/render/model.rs Shape::Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers for four barrels.
+ChVisualShapeBarrel()	28	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name BARREL.
+ChVisualShapeBarrel(double Y_low, double Y_high, double axis_vert, double axis_hor, double R_offset)	29	rust/src/render/shapes.rs Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Takes semiaxes. The C++ constructor halves full axes.
+~ChVisualShapeBarrel()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+GetHlow	33	rust/src/render/shapes.rs Barrel.low	createVisualShape shape.getHlow	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Read back against C++; the vertical and horizontal values are half the constructor axes.
+SetHlow	34	rust/src/render/shapes.rs Barrel.low	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — First size.
+GetHsup	36	rust/src/render/shapes.rs Barrel.high	createVisualShape shape.getHsup	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Read back against C++; the vertical and horizontal values are half the constructor axes.
+SetHsup	37	rust/src/render/shapes.rs Barrel.high	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Second size.
+GetRvert	39	rust/src/render/shapes.rs Barrel.vertical	createVisualShape shape.getRvert	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Read back against C++; the vertical and horizontal values are half the constructor axes.
+SetRvert	40	rust/src/render/shapes.rs Barrel.vertical	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Third size.
+GetRhor	42	rust/src/render/shapes.rs Barrel.horizontal	createVisualShape shape.getRhor	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Read back against C++; the vertical and horizontal values are half the constructor axes.
+SetRhor	43	rust/src/render/shapes.rs Barrel.horizontal	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Fourth size.
+GetRoffset	45	rust/src/render/shapes.rs Barrel.offset	createVisualShape shape.getRoffset	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Read back against C++; the vertical and horizontal values are half the constructor axes.
+SetRoffset	46	rust/src/render/shapes.rs Barrel.offset	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Fifth size.
+GetBoundingBox	49	rust/src/render/shapes.rs Barrel::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Ends inside and outside the ellipse.
+ArchiveOut	52	missing	missing	missing — Visual asset serialization.
+ArchiveIn	55	missing	missing	missing — Visual asset deserialization.

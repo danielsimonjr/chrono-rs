@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+Marder_SimpleDriveline()	36	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions Marder_SimpleDriveline hold the parameters of the constructed class; read by TrackDriveline::from_json.
+~Marder_SimpleDriveline()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetDifferentialMaxBias()	41	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackDriveline::from_json (force laws sampled at sign changes and zero rate).

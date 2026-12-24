@@ -1,0 +1,16 @@
+{
+	"variables"	:
+	{
+		"_version_ChVariablesBodySharedMass"	: 0,
+		"_version_N6chrono11ChVariablesE"	: 0,
+		"ndof"	: 6,
+		"disabled"	: false,
+		"offset"	: 4,
+		"sharedmass"	:
+		{
+			"_object_ID"	: 1000000001,
+			"_version_N6chrono16ChSharedMassBodyE"	: 0,
+			"mass"	: 5
+		}
+	}
+}

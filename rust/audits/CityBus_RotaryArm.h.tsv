@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+CityBus_RotaryArm(const std::string& name)	35	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
+~CityBus_RotaryArm()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+getPitmanArmMass()	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+getPitmanArmRadius()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+getPitmanArmInertiaMoments()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+getPitmanArmInertiaProducts()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+getMaxAngle()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+getLocation(PointId which)	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+getDirection(DirectionId which)	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.

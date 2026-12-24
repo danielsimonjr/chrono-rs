@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+Sedan_DoubleWishbone(const std::string& name)	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the constructed class.
+~Sedan_DoubleWishbone()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+getLocation(PointId which)	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getCamberAngle()	52	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getToeAngle()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getSpindleMass()	55	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUCAMass()	56	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getLCAMass()	57	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUprightMass()	58	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getSpindleRadius()	60	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getSpindleWidth()	61	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUCARadius()	62	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getLCARadius()	63	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUprightRadius()	64	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getSpindleInertia()	66	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUCAInertiaMoments()	67	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUCAInertiaProducts()	68	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getLCAInertiaMoments()	69	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getLCAInertiaProducts()	70	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUprightInertiaMoments()	71	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getUprightInertiaProducts()	72	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getAxleInertia()	74	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getSpringRestLength()	76	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
+getSpringForceFunctor()	77	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The linear stops of set_stops(2k, 2k) have no key of the C++ JSON template: the description holds the bump and rebound tables in the port keys of tsda::ForceLaw::stop_curves, equal to the class at every sample.
+getShockForceFunctor()	78	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.

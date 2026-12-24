@@ -1,0 +1,27 @@
+name	line	rust	js	evidence
+class ChApi ChLinkRevoluteSpherical : public ChLink	28	rust/src/joints/rev_sph.rs Joint::revolute_spherical	addRevoluteSpherical, addPitmanArm	rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs (not named) + rust/tests/joint_motion.rs — Pitman idler link against the C++; ball-ended pendulum quarter period.
+ChLinkRevoluteSpherical()	30	rust/src/joints/rev_sph.rs Joint::revolute_spherical	addRevoluteSpherical	rust/tests/joint_motion.rs — No blank joint; built from geometry.
+ChLinkRevoluteSpherical(const ChLinkRevoluteSpherical& other)	31	rust/src/joints.rs Joint (Copy)	missing	missing — Value copy; no test.
+~ChLinkRevoluteSpherical()	32	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+Clone() const	35	rust/src/joints.rs Joint (Copy)	missing	missing — No virtual clone API.
+GetNumConstraintsBilateral()	38	rust/src/joints/rev_sph.rs Joint::revolute_spherical_rows (two rows)	revoluteSphericalRows	rust/tests/rev_sph_jacobian.rs + rust/tests/rev_sph_jacobian.mjs — The length row and the plane row, as the compiled descriptor holds them.
+GetPoint1Rel() const	41	rust/src/joints.rs Joint::RevoluteSpherical local_a (enum field)	missing	rust/src/joints/checkpoint.rs tests — Kept through a checkpoint; no getter.
+GetDir1Rel() const	44	rust/src/joints.rs Joint::RevoluteSpherical axis_a (enum field)	missing	rust/src/joints/checkpoint.rs tests — Kept through a checkpoint; a zero axis is refused on restore.
+GetPoint2Rel() const	47	rust/src/joints.rs Joint::RevoluteSpherical local_b (enum field)	missing	rust/src/joints/checkpoint.rs tests — Kept through a checkpoint; no getter.
+GetImposedDistance() const	50	rust/src/joints.rs Joint::RevoluteSpherical length (enum field)	missing	rust/src/joints/checkpoint.rs tests — Zero, negative and subnormal lengths refused on restore.
+GetCurrentDistance() const	53	missing	missing	missing — Computed inside the row assembly only.
+GetPoint1Abs() const	56	missing	missing	missing — No world-point getter.
+GetDir1Abs() const	59	missing	missing	missing — No world-direction getter.
+GetPoint2Abs() const	62	missing	missing	missing — No world-point getter.
+GetFrame1Rel() const	67	missing	missing	missing — No link frame.
+GetFrame2Rel() const	72	missing	missing	missing — No link frame.
+GetReaction1() const	75	missing	missing	missing — No reaction getter for this joint.
+GetReaction2() const	78	missing	missing	missing — No reaction getter for this joint.
+GetConstraintViolation() const	81	rust/src/joints/rev_sph.rs Joint::revolute_spherical_rows (entry 0 of each row)	revoluteSphericalRows	rust/tests/rev_sph_jacobian.rs + rust/tests/rev_sph_jacobian.mjs — The length and plane violations of five compiled poses within 1e-12 m.
+Initialize(body1, body2, csys, distance)	89	rust/src/joints/rev_sph.rs Joint::revolute_spherical (pivot = origin, axis = Z, ball = origin + distance X)	addRevoluteSpherical	rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs (not named) — ChPitmanArm uses this overload; Rust takes the three world points instead.
+Initialize(body1, body2, local, pos1, dir1, pos2, auto_distance = true, distance = 0)	102	rust/src/joints/rev_sph.rs Joint::revolute_spherical (local = false, auto_distance = true only)	addRevoluteSpherical	rust/tests/joint_motion.rs — World points only; a connector not perpendicular to the axis is refused; no explicit distance.
+Update(double time, UpdateFlags update_flags)	114	rust/src/joints/rev_sph.rs Joint::revolute_spherical_rows, append	step, revoluteSphericalRows	rust/tests/rev_sph_jacobian.rs + rust/tests/rev_sph_jacobian.mjs — The Jacobian of both rows against the compiled class; the plane row of body 1 is the derivative of the documented constraint unless CompiledQuirks::revolute_spherical_jacobian (setCompiledQuirks({ revoluteSphericalJacobian })) loads the compiled ChLinkRevoluteSpherical.cpp:225.
+ArchiveOut(ChArchiveOut& archive_out)	117	rust/src/joints/checkpoint.rs (RevoluteSpherical)	checkpoint	rust/src/joints/checkpoint.rs tests — Binary checkpoint round trip; no C++ JSON archive.
+ArchiveIn(ChArchiveIn& archive_in)	120	rust/src/joints/checkpoint.rs (RevoluteSpherical)	restore	rust/src/joints/checkpoint.rs tests — Corrupt axis or length refused.
+IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel, bool do_clamp, double recovery_clamp)	146	rust/src/joints.rs (recovery clamp of joint rows)	setMaxPenetrationRecoverySpeed	missing — Clamped only after an explicit recovery speed; unclamped by default.
+ConstraintsFetch_react(double factor = 1)	167	missing	missing	missing — No reaction for this joint.

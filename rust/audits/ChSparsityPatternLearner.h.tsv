@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChSparsityPatternLearner(int nrows, int ncols)	30	rust/src/sparsity.rs SparsityPattern::learn	createSparsity	rust/tests/core_sparsity.rs + rust/tests/core_sparsity.mjs — Positive dimensions, including a pattern with empty rows.
+~ChSparsityPatternLearner()	36	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+virtual void SetElement(int row, int col, double val, bool overwrite = true)	38	rust/src/sparsity.rs SparsityPattern::learn	createSparsity	rust/tests/core_sparse_archive.rs + rust/tests/core_sparse_archive.mjs — Batch coordinates in original write order. Learning ignores values and overwrite flags. Duplicate and zero-valued writes retained as one slot per coordinate.
+void Apply(ChSparseMatrix& mat)	44	rust/src/sparsity.rs SparsityPattern::apply	createSparsity + clear	rust/tests/core_sparse_archive.rs + rust/tests/core_sparse_archive.mjs — Rust allocates independent zero-filled matrices with a fixed shared pattern. JS initializes one on construction. C++ reserves slots before the assembly pass.

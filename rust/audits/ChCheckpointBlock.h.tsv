@@ -1,0 +1,30 @@
+name	line	rust	js	evidence
+struct ChCheckpointEntry	38	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+class ChApi ChCheckpointWriter	48	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(double value)	51	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(T value)	55	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(const ChVector3d& v)	60	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(const ChQuaterniond& q)	63	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(const std::vector<double>& v)	66	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(const Eigen::MatrixBase<Derived>& m)	70	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+WriteBytes(const std::vector<std::uint8_t>& bytes)	79	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Write(const ChCheckpointWriter& block)	82	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+WriteIndexedBlocks(size_t n, const std::function<void(size_t, ChCheckpointWriter&)>& save)	86	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Only the empty indexed joint block of the COMPONENT layout is read and written.
+IsEmpty()	89	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+GetEntries()	92	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+class ChApi ChCheckpointReader	101	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+ChCheckpointReader()	103	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+ChCheckpointReader(std::vector<ChCheckpointEntry> entries)	104	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(double& value)	107	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(T& value)	111	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(ChVector3d& v)	118	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(ChQuaterniond& q)	121	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(std::vector<double>& v)	124	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(Eigen::PlainObjectBase<Derived>& m)	129	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+ReadBytes(std::vector<std::uint8_t>& bytes)	143	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Read(ChCheckpointReader& block)	146	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+ReadIndexedBlocks(size_t n, const std::function<void(size_t, ChCheckpointReader&)>& load)	150	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Only the empty indexed joint block of the COMPONENT layout is read and written.
+IsAtEnd()	153	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+CheckAtEnd()	156	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Next(bool bytes)	159	missing — no internal-state blocks of physics items, FEA elements or nodes	missing	missing — no internal-state blocks of physics items, FEA elements or nodes
+Fail(const std::string& msg)	160	missing	missing	missing — not needed: readers return None instead of throwing

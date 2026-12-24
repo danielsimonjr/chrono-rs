@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+ChMaterialBeamANCF(double rho,	39	rust/src/beam_ancf.rs MaterialBeamAncf::isotropic	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Isotropic constructor; D0, Dv, E_eps and E_eps_Nu of five materials; a material with k = 0 is refused where Chrono divides by zero.
+ChMaterialBeamANCF(double rho,	47	rust/src/beam_ancf.rs MaterialBeamAncf::orthotropic	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Orthotropic constructor.
+Get_Dv()	57	rust/src/beam_ancf.rs MaterialBeamAncf::dv	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Block with the Poisson effect.
+Get_D(	60	rust/src/beam_ancf.rs MaterialBeamAncf::d	createAncfBeam3243.element	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Full matrix, replayed through the element stresses.
+Get_D0()	63	rust/src/beam_ancf.rs MaterialBeamAncf::d0	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Chrono pairs k1 and k2 with the shear moduli of D0 the other way round than its documentation; the port follows the documentation by default and ShearPairing::Chrono reproduces the compiled class (record 1 of the material file, case 4 of both element files, and pure-shear stress tests of both pairings).
+Get_E_eps_Nu()	67	rust/src/beam_ancf.rs MaterialBeamAncf::e_eps_nu	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Matrix for ChElementBeam compatibility.
+Get_E_eps()	71	rust/src/beam_ancf.rs MaterialBeamAncf::e_eps	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Matrix for ChElementBeam compatibility.
+Calc_D0_Dv(	75	rust/src/beam_ancf.rs MaterialBeamAncf::orthotropic	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Computed by the constructors; with_shear_pairing sets D0(4) and D0(5) as documented or as compiled.
+Calc_E_eps(	79	rust/src/beam_ancf.rs MaterialBeamAncf::orthotropic	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Computed by the constructors.
+Calc_E_eps_Nu(	83	rust/src/beam_ancf.rs MaterialBeamAncf::orthotropic	createAncfBeam3243.material	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Computed by the constructors.

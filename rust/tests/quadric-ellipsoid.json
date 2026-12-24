@@ -1,0 +1,15 @@
+{
+	"solid"	:
+	{
+		"_version_ChEllipsoid"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "ELLIPSOID",
+		"rad"	:
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 0.25,
+			"y"	: 0.5625,
+			"z"	: 1
+		}
+	}
+}

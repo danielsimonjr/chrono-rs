@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+ChSimpleDrivelineXWD(	40	rust/src/driveline/simple.rs SimpleLine::new	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the MAN 5t file on one to four axles
+~ChSimpleDrivelineXWD(	42	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName(	45	rust/src/driveline/simple.rs SimpleLine::template_name	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the class name
+GetNumDrivenAxles(	48	rust/src/driveline/simple.rs SimpleLine::num_driven_axles	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the count of every row
+Initialize(	52	rust/src/driveline/simple.rs SimpleLine::new	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the axle shafts of RigidSuspension axles; the browser test also uses free shafts
+Synchronize(	59	rust/src/driveline/simple.rs SimpleLine::synchronize	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — probes under both torque signs, then 200 steps through four torques
+GetSpindleTorque(	65	rust/src/driveline/simple.rs SimpleLine::spindle_torques	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — every wheel, 5.2e-13 relative
+Disconnect(	68	rust/src/driveline/simple.rs SimpleLine::disconnect	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the loads left on the shafts as compiled; removed by default
+GetOutputDriveshaftSpeed(	72	rust/src/driveline/simple.rs SimpleLine::output_driveshaft_speed	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — held below the torque band, 5.9e-14 relative

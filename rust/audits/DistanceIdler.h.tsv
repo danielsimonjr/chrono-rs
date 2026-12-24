@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+DistanceIdler(filename)	36	rust/src/driveline/track/idler.rs Idler::from_json	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Reads the file text. File input is the caller's job.
+DistanceIdler(document)	37	rust/src/driveline/track/idler.rs Idler::from_json	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Reads the carrier and tensioner sections. The idler wheel file name is not read.
+~DistanceIdler()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetCarrierMass()	40	rust/src/driveline/track/idler.rs Idler::carrier_mass	trackIdler().carrierMass	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierInertia()	41	rust/src/driveline/track/idler.rs Idler::carrier_inertia	trackIdler().carrierInertia	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierVisRadius()	42	rust/src/driveline/track/idler.rs Idler::carrier_vis_radius	trackIdler()	rust/tests/track_idler.rs (not named) + rust/tests/track_idler.mjs — Read from the JSON description.
+GetTensionerExtensionTime()	44	rust/src/driveline/track/idler.rs Tensioner::Distance	trackIdler().tensioner.time	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetTensionerDistance()	45	rust/src/driveline/track/idler.rs Tensioner::Distance	trackIdler().tensioner.distance	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetLocation()	48	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The hardpoints from the JSON description.
+Create()	50	rust/src/driveline/track/idler.rs Idler::from_json	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Rejects wrong templates, missing sections, nonpositive mass and nonpositive ramp time or distance.

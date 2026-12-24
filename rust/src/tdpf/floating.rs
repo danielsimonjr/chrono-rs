@@ -1,0 +1,344 @@
+//! Free rigid bodies in potential flow: `ChFsiSystemTDPF` with its sequential exchange
+//! (`ChFsiInterfaceTDPF`) and the infinite-frequency added mass of `ChLoadHydrodynamics`
+//! (`AddedMassFrame::INERTIAL`) in a `ChSystemNSC` stepped by the Euler implicit
+//! linearized integrator with the mass inverse that the Barzilai-Borwein solver uses.
+//!
+//! Form of the coupled added mass: each body `i` has the generalized velocity
+//! `u_i = (v_i, w_i)`, the absolute velocity of its center of mass and the angular velocity
+//! in body axes, as `ChBody` has. With `T_i = diag(I, R_i)` (center of mass at the body
+//! reference) and the 6 × 6N added-mass rows `A_i` of the file, shifted to the hydrodynamic
+//! reference points at initialization (`ShiftBlocks`), the system mass matrix is
+//! `M = diag(m_i I, J_i) + [T_i^T A_ij T_j]`, a full 6N × 6N matrix evaluated at the
+//! rotation of the start of each step. One step of length `h` from `t`:
+//!
+//! 1. the fluid evaluates the loads `F_i, τ_i` at the states of time `t`;
+//! 2. `M u⁺ = M u + h (m_i g + F_i, R_iᵀ τ_i - w_i × J_i w_i)` is solved for `u⁺`;
+//! 3. `x_i⁺ = x_i + h v_i⁺` and `q_i⁺ = q_i ⊗ q(h w_i⁺)` (`ChBody::IntStateIncrement`).
+//!
+//! The centripetal term of `ChLoadHydrodynamics` vanishes because the bodies have their
+//! reference at the center of mass. Units: kg, kg·m², m, s, N, N·m.
+//!
+//! With links ([FloatingSystem::set_links], module `constraints`), step 2 becomes the
+//! saddle-point system of the Euler implicit linearized step with a direct solver:
+//! `M u⁺ − Cqᵀ λ = M u + h f` and `Cq u⁺ = −clamp(C / h)`, solved through the Schur
+//! complement `Cq M⁻¹ Cqᵀ`; the springs add their forces to `f`.
+//!
+//! [FloatingSystem::set_added_mass_blocks] replaces the added mass after initialization as
+//! `ChFsiSystemTDPF::SetBodyAddedMassBlocks` does: the new 6 × 6N rows enter as given, in the
+//! inertial frame about the body references, without the shift to the reference points.
+//!
+//! Not ported: other integrators than Euler implicit linearized.
+use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
+use super::constraints::{self, Compiled, FloatingLink};
+use super::hydro::{BodyForce, BodyState, HydroModel};
+use crate::dense::solve_general;
+use crate::math::{Frame, Quat, Vec3};
+
+/// One free `ChBody`, with its reference frame at the center of mass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatingBody {
+    /// Mass (kg) and inertia about the center of mass in body axes, row-major (kg·m²).
+    pub mass: f64,
+    pub inertia: [[f64; 3]; 3],
+    pub position: Vec3,
+    pub rotation: Quat,
+    /// Absolute velocity (m/s) and angular velocity in body axes (rad/s).
+    pub velocity: Vec3,
+    pub angular_velocity: Vec3,
+}
+
+impl FloatingBody {
+    fn pose(&self) -> Pose {
+        let frame = Frame::new(self.position, self.rotation);
+        Pose {
+            com: frame,
+            reference: frame,
+            angular_velocity: self.rotation.rotate(self.angular_velocity),
+        }
+    }
+
+    fn state(&self) -> BodyState {
+        BodyState {
+            position: self.position,
+            rotation: self.rotation,
+            velocity: self.velocity,
+            angular_velocity: self.rotation.rotate(self.angular_velocity),
+        }
+    }
+}
+
+/// The multibody side of a TDPF co-simulation: bodies, gravity and the shifted added mass.
+#[derive(Clone, Debug)]
+pub struct FloatingSystem {
+    model: HydroModel,
+    bodies: Vec<FloatingBody>,
+    initial: Vec<FloatingBody>,
+    gravity: Vec3,
+    /// Added mass in the inertial frame about the body references.
+    added: AddedMass,
+    time: f64,
+    links: Vec<Compiled>,
+    /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
+    recovery: f64,
+}
+
+/// `M u = r` with `Cq u = b`: `u* = M⁻¹ r`, `(Cq M⁻¹ Cqᵀ) λ = Cq u* − b`, `u = u* − M⁻¹ Cqᵀ λ`.
+/// The Schur complement is scaled by its largest diagonal entry before the solve.
+fn solve_saddle(m: &[f64], r: &[f64], cq: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+    let n = r.len();
+    let k = cq.len();
+    if k == 0 {
+        return solve_general(m, r, n);
+    }
+    let w = k + 1;
+    let mut right = vec![0.; n * w];
+    for i in 0..n {
+        right[i * w] = r[i];
+        for (j, row) in cq.iter().enumerate() {
+            right[i * w + 1 + j] = row[i];
+        }
+    }
+    let x = solve_general(m, &right, n)?;
+    let mut schur = vec![0.; k * k];
+    let mut g = vec![0.; k];
+    for (a, row) in cq.iter().enumerate() {
+        g[a] = (0..n).fold(0., |s, i| s + row[i] * x[i * w]) - b[a];
+        for c in 0..k {
+            schur[a * k + c] = (0..n).fold(0., |s, i| s + row[i] * x[i * w + 1 + c]);
+        }
+    }
+    let scale = (0..k).fold(0., |s: f64, a| s.max(schur[a * k + a].abs()));
+    if !(scale > 0. && scale.is_finite()) {
+        return None;
+    }
+    schur
+        .iter_mut()
+        .chain(g.iter_mut())
+        .for_each(|v| *v /= scale);
+    let lambda = solve_general(&schur, &g, k)?;
+    Some(
+        (0..n)
+            .map(|i| x[i * w] - (0..k).fold(0., |s, c| s + x[i * w + 1 + c] * lambda[c]))
+            .collect(),
+    )
+}
+
+impl FloatingSystem {
+    /// `ChFsiSystemTDPF::Initialize` for the bodies of `model` (in order), with gravity
+    /// `gravity` (m/s²) of the multibody system and the optional hydrodynamic reference
+    /// points (`SetHydroReferencePoints`, in body axes, m). `Err` names the reason: a count
+    /// of bodies or reference points that does not match the model, an added mass that is
+    /// not 6 × 6N for N bodies (`ChLoadHydrodynamics` throws), a nonpositive mass, an
+    /// inertia that is not symmetric positive definite, a rotation that is not a unit
+    /// quaternion or nonfinite input.
+    pub fn new(
+        model: HydroModel,
+        bodies: Vec<FloatingBody>,
+        gravity: Vec3,
+        reference_points: &[Vec3],
+    ) -> Result<Self, String> {
+        let n = model.bodies();
+        if bodies.len() != n {
+            return Err(format!("{} bodies for a model of {n} bodies", bodies.len()));
+        }
+        if !(reference_points.is_empty() || reference_points.len() == n) {
+            return Err(format!(
+                "{} hydro reference points for {n} bodies",
+                reference_points.len()
+            ));
+        }
+        if !gravity.is_finite() || !reference_points.iter().all(|p| p.is_finite()) {
+            return Err("gravity and reference points must be finite".into());
+        }
+        for (i, b) in bodies.iter().enumerate() {
+            let j = b.inertia;
+            let det = j[0][0] * (j[1][1] * j[2][2] - j[1][2] * j[2][1])
+                - j[0][1] * (j[1][0] * j[2][2] - j[1][2] * j[2][0])
+                + j[0][2] * (j[1][0] * j[2][1] - j[1][1] * j[2][0]);
+            let symmetric = (0..3).all(|r| (0..3).all(|c| j[r][c] == j[c][r]));
+            let minor = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+            if !(b.mass > 0. && b.mass.is_finite()) {
+                return Err(format!("body {i}: the mass must be positive and finite"));
+            }
+            if !(symmetric && j[0][0] > 0. && minor > 0. && det > 0. && det.is_finite()) {
+                return Err(format!(
+                    "body {i}: the inertia must be symmetric positive definite"
+                ));
+            }
+            if !(b.position.is_finite() && b.velocity.is_finite() && b.angular_velocity.is_finite())
+            {
+                return Err(format!("body {i}: position and velocities must be finite"));
+            }
+            if !b.rotation.is_finite() || (b.rotation.norm() - 1.).abs() > 1e-9 {
+                return Err(format!("body {i}: the rotation must be a unit quaternion"));
+            }
+        }
+        let n6 = 6 * n;
+        let rows = (0..n)
+            .map(|i| {
+                let row = model
+                    .added_mass_row(i)
+                    .ok_or_else(|| format!("body {i}: no added mass"))?;
+                // ChLoadHydrodynamics throws for a block that is not 6 × 6N.
+                if row.len() != 6 * n6 {
+                    return Err(format!(
+                        "body {i}: the added mass is 6 × {}, ChLoadHydrodynamics needs 6 × {n6}",
+                        row.len() / 6
+                    ));
+                }
+                Ok(row.to_vec())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut added = AddedMass::new(&rows, AddedMassFrame::Inertial)?;
+        if !reference_points.is_empty() {
+            let shifts: Vec<_> = bodies
+                .iter()
+                .zip(reference_points)
+                .map(|(b, &p)| shift_transformation(b.rotation, p, AddedMassFrame::Inertial))
+                .collect();
+            added.shift(&shifts)?;
+        }
+        Ok(Self {
+            model,
+            initial: bodies.clone(),
+            bodies,
+            gravity,
+            added,
+            time: 0.,
+            links: Vec::new(),
+            recovery: 0.6,
+        })
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub fn bodies(&self) -> &[FloatingBody] {
+        &self.bodies
+    }
+
+    pub fn model(&self) -> &HydroModel {
+        &self.model
+    }
+
+    /// Joints and springs between the bodies ([FloatingLink], at most
+    /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
+    /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
+    /// step or for an invalid link.
+    pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
+        if self.time != 0. {
+            return Err("links are set before the first step".into());
+        }
+        if !(recovery > 0. && recovery.is_finite()) {
+            return Err("the recovery speed must be positive and finite".into());
+        }
+        self.links = constraints::compile(links, &self.bodies)?;
+        self.recovery = recovery;
+        Ok(())
+    }
+
+    /// `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (`ChLoadHydrodynamics::SetBodyAddedMassBlocks`):
+    /// one 6 × 6N block per body (row-major, kg, kg·m and kg·m²) replaces the added mass from the
+    /// next step on, unshifted. `Err` (added mass kept) for a count or size that differs (the C++
+    /// asserts) or a nonfinite value. The blocks stay through [Self::reset].
+    pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), String> {
+        self.added.set_blocks(blocks)
+    }
+
+    /// Back to the initial bodies, time 0 and an empty radiation history.
+    pub fn reset(&mut self) {
+        self.bodies = self.initial.clone();
+        self.model.reset();
+        self.time = 0.;
+    }
+
+    /// The system mass matrix `M` of the module documentation (6N × 6N, row-major).
+    pub fn mass_matrix(&self) -> Vec<f64> {
+        let n6 = 6 * self.bodies.len();
+        let poses: Vec<Pose> = self.bodies.iter().map(FloatingBody::pose).collect();
+        // One pose per body: the count always matches.
+        let mut m = self
+            .added
+            .matrix(&poses)
+            .unwrap_or_else(|| vec![0.; n6 * n6]);
+        for (i, b) in self.bodies.iter().enumerate() {
+            for k in 0..3 {
+                m[(6 * i + k) * n6 + 6 * i + k] += b.mass;
+                for c in 0..3 {
+                    m[(6 * i + 3 + k) * n6 + 6 * i + 3 + c] += b.inertia[k][c];
+                }
+            }
+        }
+        m
+    }
+
+    /// One co-simulation step of length `h` (s): the loads of the fluid at the current
+    /// states, then one multibody step. Returns those loads. `None` (state unchanged) for
+    /// a nonpositive or nonfinite step, a rejected fluid evaluation, a singular mass
+    /// matrix or a nonfinite result.
+    pub fn step(&mut self, h: f64) -> Option<Vec<BodyForce>> {
+        if !(h > 0. && h.is_finite()) || !(self.time + h).is_finite() {
+            return None;
+        }
+        let states: Vec<BodyState> = self.bodies.iter().map(FloatingBody::state).collect();
+        let (loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
+        let n6 = 6 * self.bodies.len();
+        let m = self.mass_matrix();
+        let u: Vec<f64> = self
+            .bodies
+            .iter()
+            .flat_map(|b| {
+                [
+                    b.velocity.x,
+                    b.velocity.y,
+                    b.velocity.z,
+                    b.angular_velocity.x,
+                    b.angular_velocity.y,
+                    b.angular_velocity.z,
+                ]
+            })
+            .collect();
+        let mut rhs = vec![0.; n6];
+        let mut spring = vec![0.; n6];
+        for (i, (b, f)) in self.bodies.iter().zip(&loads).enumerate() {
+            let force = self.gravity * b.mass + f.force;
+            let torque = b.rotation.conjugate().rotate(f.torque);
+            let w = b.angular_velocity;
+            let jw = Vec3::new(
+                b.inertia[0][0] * w.x + b.inertia[0][1] * w.y + b.inertia[0][2] * w.z,
+                b.inertia[1][0] * w.x + b.inertia[1][1] * w.y + b.inertia[1][2] * w.z,
+                b.inertia[2][0] * w.x + b.inertia[2][1] * w.y + b.inertia[2][2] * w.z,
+            );
+            let moment = torque - w.cross(jw);
+            rhs[6 * i..6 * i + 6].copy_from_slice(
+                &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
+            );
+        }
+        constraints::spring_forces(&self.links, &self.bodies, &mut spring);
+        for (r, rhs) in rhs.iter_mut().enumerate() {
+            *rhs += h * spring[r];
+            *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
+        }
+        let (cq, qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
+        let next = solve_saddle(&m, &rhs, &cq, &qc)?;
+        if !next.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut bodies = self.bodies.clone();
+        for (i, b) in bodies.iter_mut().enumerate() {
+            let u = &next[6 * i..6 * i + 6];
+            b.velocity = Vec3::new(u[0], u[1], u[2]);
+            b.angular_velocity = Vec3::new(u[3], u[4], u[5]);
+            b.position += h * b.velocity;
+            b.rotation = b.rotation * Quat::from_rotation_vector(h * b.angular_velocity)?;
+            if !b.position.is_finite() || !b.rotation.is_finite() {
+                return None;
+            }
+        }
+        self.bodies = bodies;
+        self.model.commit(pending);
+        self.time += h;
+        Some(loads)
+    }
+}

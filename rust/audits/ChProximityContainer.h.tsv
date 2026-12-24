@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChProximityContainer	25	rust/src/physics/proximity.rs Proximities	createSystem	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Owned by the rigid world. Pair reports are explicit.
+ChProximityContainer()	27	rust/src/physics/proximity.rs Proximities::default	createSystem	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Empty until the first explicit update.
+ChProximityContainer(other)	28	missing	missing	missing — No corresponding object or callback.
+~ChProximityContainer()	29	rust/src/physics/proximity.rs Proximities	createSystem	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Released with the system.
+GetNproximities()	32	rust/src/physics/proximity.rs System::proximities	proximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Use the length of the returned pairs.
+RemoveAllProximities()	35	rust/src/physics/proximity.rs System::clear_proximities	clearProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Clears the report and its independent reporting tree.
+BeginAddProximities()	41	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Each successful update replaces the previous report.
+AddProximity(modA, modB)	50	rust/src/physics/proximity.rs Proximities::next	updateProximities	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Collects overlapping body IDs internally. No manual insertion API.
+EndAddProximities()	57	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Reports are complete on return.
+class ChApi AddProximityCallback	61	rust/src/physics/proximity.rs AddProximityCallback	registerAddProximityCallback	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+~AddProximityCallback()	63	rust/src/physics/proximity.rs AddProximityCallback	registerAddProximityCallback	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+OnAddProximity(modA, modB)	67	rust/src/physics/proximity.rs AddProximityCallback	registerAddProximityCallback	rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+RegisterAddProximityCallback(mcallback)	76	rust/src/physics/proximity.rs System::register_add_proximity_callback	registerAddProximityCallback	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered notifications after a successful update. Clear registrations with None or null.
+class ChApi ReportProximityCallback	81	rust/src/physics/proximity.rs System::report_proximities	reportProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — A visitor closure replaces the virtual callback.
+~ReportProximityCallback()	83	missing	missing	missing — No corresponding object or callback.
+OnReportProximity(modA, modB)	87	rust/src/physics/proximity.rs System::report_proximities	reportProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Two body IDs. Return false to stop.
+ReportAllProximities(mcallback)	96	rust/src/physics/proximity.rs System::report_proximities	reportProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered callback traversal with early exit.
+ArchiveOut(archive_out)	99	missing	missing	missing — Proximity reports have no archive or checkpoint representation.
+ArchiveIn(archive_in)	102	missing	missing	missing — Restoring a checkpoint starts a new reporting tree.

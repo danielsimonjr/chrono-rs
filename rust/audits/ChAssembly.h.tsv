@@ -1,0 +1,111 @@
+name	line	rust	js	evidence
+ChAssembly()	42	missing	missing	missing
+ChAssembly()	43	missing	missing	missing
+~ChAssembly()	44	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+Clone()	47	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.
+operator=()	50	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.
+Clear()	55	rust/src/physics/remove.rs System::clear	clear	rust/tests/core_remove.rs + rust/tests/core_remove_all.mjs — Every body and link goes; the settings stay.
+AddBody()	62	missing	missing	missing
+AddShaft()	65	missing	missing	missing
+AddLink()	68	missing	missing	missing
+AddMesh()	72	missing	missing	missing
+AddOtherPhysicsItem()	76	missing	missing	missing
+Add()	83	missing	missing	missing
+AddBatch()	88	missing	missing	missing
+FlushBatch()	92	missing	missing	missing
+RemoveBody()	100	rust/src/physics/remove.rs System::remove_body	removeBody	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The index stays reserved; a body that an item of the system uses is refused.
+RemoveShaft()	102	missing	missing	missing
+RemoveLink()	104	rust/src/physics/remove.rs System::remove_joint, remove_spring, remove_torsion	removeJoint, removeSpring, removeTorsion	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — One function per kind of link.
+RemoveMesh()	107	missing	missing	missing
+RemoveOtherPhysicsItem()	110	missing	missing	missing
+Remove()	112	missing	missing	missing
+RemoveAllBodies()	115	rust/src/physics/remove.rs System::remove_all_bodies	removeAllBodies	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a link uses a body.
+RemoveAllShafts()	117	missing	missing	missing
+RemoveAllLinks()	119	rust/src/physics/remove.rs System::remove_all_links	removeAllLinks	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a load reads a joint.
+RemoveAllMeshes()	122	missing	missing	missing
+RemoveAllOtherPhysicsItems()	125	missing	missing	missing
+GetBodies()	128	rust/src/chrono_archive/simulation.rs Simulation::bodies	step().bodies	rust/tests/archive_free.rs + rust/tests/archive_free.mjs (not named) — Read-only snapshots of supported rigid bodies in archive order.
+GetShafts()	130	missing	missing	missing
+GetLinks()	132	missing	missing	missing
+GetMeshes()	135	missing	missing	missing
+GetOtherPhysicsItems()	138	missing	missing	missing
+SearchBody()	141	missing	missing	missing
+SearchBodyID()	143	missing	missing	missing
+SearchShaft()	145	missing	missing	missing
+SearchLink()	147	missing	missing	missing
+SearchMesh()	150	missing	missing	missing
+SearchOtherPhysicsItem()	153	missing	missing	missing
+SearchMarker()	155	missing	missing	missing
+SearchMarker()	157	missing	missing	missing
+Search()	159	missing	missing	missing
+GetNumBodies()	164	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumBodiesActive()	167	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumBodiesSleeping()	170	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The table holds no sleeping body after a step.
+GetNumBodiesFixed()	173	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumShafts()	176	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::shafts	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts.
+GetNumShaftsSleeping()	179	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::sleeping	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 without shafts: ChAssembly counts its shafts; the default of System::shaft_counts follows it.
+GetNumShaftsFixed()	182	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::fixed	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts.
+GetNumShaftsTotal()	185	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::total	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts, also under the quirk.
+GetNumLinks()	188	rust/src/physics/remove.rs System::link_count	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — Joints, springs and torsion links.
+GetNumLinksActive()	191	missing	missing	missing
+GetNumMeshes()	194	missing	missing	missing
+GetNumOtherPhysicsItems()	197	missing	missing	missing
+GetNumOtherPhysicsItemsActive()	200	missing	missing	missing
+GetNumCoordsPosLevel()	205	missing	missing	missing
+GetNumCoordsVelLevel()	208	missing	missing	missing
+GetNumConstraints()	211	missing	missing	missing
+GetNumConstraintsBilateral()	214	missing	missing	missing
+GetNumConstraintsUnilateral()	217	missing	missing	missing
+SetSystem()	223	missing	missing	missing
+AddCollisionModelsToSystem()	226	missing	missing	missing
+RemoveCollisionModelsFromSystem()	229	missing	missing	missing
+SyncCollisionModels()	232	missing	missing	missing
+Setup()	238	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Validate identities and the constrained forest in a preassembled archive. No incremental assembly.
+Update()	241	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs (not named) — Refresh supported body poses, loads and reactions during an accepted step.
+ForceToRest()	244	missing	missing	missing
+IntStateGather()	247	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Free body velocity and pose blocks in body order, internal to the PSOR step.
+IntStateScatter()	248	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Free body velocity and pose blocks in body order, internal to the PSOR step.
+IntStateGatherAcceleration()	249	missing	missing	missing
+IntStateScatterAcceleration()	250	missing	missing	missing
+IntStateGatherReactions()	251	missing	missing	missing
+IntStateScatterReactions()	252	rust/src/chrono_archive/anchor.rs Anchor::scatter	sphericalReaction	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs — Convert row impulses to body 2 marker reactions. No external scatter.
+IntStateOnEndStep()	253	missing	missing	missing
+IntStateIncrement()	254	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — World linear velocity and local angular increment on the quaternion.
+IntStateGetIncrement()	255	missing	missing	missing
+IntLoadResidual_F()	256	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Gravity, point forces, local gyroscopic torques and spring loads in free-body update.
+IntLoadResidual_Mv()	257	missing	missing	missing
+IntLoadLumpedMass_Md()	258	missing	missing	missing
+IntLoadResidual_CqL()	259	missing	missing	missing
+IntLoadConstraint_C()	260	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Spherical, slider and rotor systems only. Internal row assembly.
+IntLoadConstraint_Ct()	261	missing	missing	missing
+IntToDescriptor()	262	missing	missing	missing
+IntFromDescriptor()	268	missing	missing	missing
+InjectVariables()	270	missing	missing	missing
+InjectConstraints()	272	missing	missing	missing
+LoadConstraintJacobians()	273	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Spherical, slider and rotor systems only. Internal row assembly.
+InjectKRMMatrices()	275	missing	missing	missing
+LoadKRMMatrices()	276	missing	missing	missing
+VariablesFbReset()	279	missing	missing	missing
+VariablesFbLoadForces()	280	missing	missing	missing
+VariablesQbLoadSpeed()	281	missing	missing	missing
+VariablesFbIncrementMq()	282	missing	missing	missing
+VariablesQbSetSpeed()	283	missing	missing	missing
+VariablesQbIncrementPosition()	284	missing	missing	missing
+ConstraintsBiReset()	285	missing	missing	missing
+ConstraintsBiLoad_C()	286	missing	missing	missing
+ConstraintsBiLoad_Ct()	287	missing	missing	missing
+ConstraintsBiLoad_Qc()	288	missing	missing	missing
+ConstraintsFbLoadForces()	289	missing	missing	missing
+ConstraintsFetch_react()	290	missing	missing	missing
+ShowHierarchy()	296	missing	missing	missing
+ArchiveOut()	299	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	checkpointJson	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Re-export after stepping, checked with C++ continuation. No binary archive.
+ArchiveIn()	302	rust/src/chrono_archive.rs SystemArchive::parse, SystemArchive::from_checkpoint	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Read supported rigid bodies and links inside a ChSystem JSON record, including free-floating components.
+swap()	309	missing	missing	missing
+ResetInitialization()	348	missing	missing	missing
+SupportsCheckpoint()	351	missing	missing	missing
+SaveInternalState()	354	missing	missing	missing
+LoadInternalState()	357	missing	missing	missing
+InitializeChildren()	361	missing	missing	missing
+CollectItems()	364	missing	missing	missing
+RemoveCollisionModels()	368	missing	missing	missing
+RemoveContacts()	372	missing	missing	missing

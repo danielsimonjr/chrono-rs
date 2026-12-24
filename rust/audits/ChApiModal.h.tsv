@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+ChApiModal ChApiEXPORT	27	missing — n/a: export macro	missing — n/a: export macro	missing — n/a: header export macro; Rust items are public by visibility and Wasm exports are declared one by one in rust/src/wasm

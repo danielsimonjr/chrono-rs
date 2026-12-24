@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionCycloidal	30	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law. Height and width are arguments.
+ChFunctionCycloidal()	32	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: height 1, width 1.
+ChFunctionCycloidal(double height, double width)	34	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture id 7.
+ChFunctionCycloidal(const ChFunctionCycloidal& other)	36	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionCycloidal()	38	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	41	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	43	rust/src/function_law.rs CycloidalFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
+GetVal(double x)	45	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 0, before, inside and after the step.
+GetDer(double x)	47	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
+GetDer2(double x)	49	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2.
+GetDer3(double x)	51	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 3.
+SetWidth(double width)	53	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument. A width that is not positive gives NaN, where C++ throws.
+GetWidth()	55	rust/src/function_law.rs CycloidalFunction::width	createFunctionLaw law.getWidth	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1; zero and negative widths refused with the state unchanged.
+SetHeight(double height)	57	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument.
+GetHeight()	59	rust/src/function_law.rs CycloidalFunction::height	createFunctionLaw law.getHeight	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1, then -3.
+ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Writes m_height and m_width.
+ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Reads m_height and m_width; rejects a width that is not positive.

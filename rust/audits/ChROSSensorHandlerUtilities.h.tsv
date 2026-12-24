@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+class ChROSSensorHandlerUtilities	36	rust/src/ros/handlers.rs SensorHandler	createRosImu	rust/tests/ros_handlers.rs — Helpers of the sensor handlers.
+static bool CheckSensorHasFilter	41	rust/src/ros/handlers.rs check_sensor_has_filter	createRosHandler.initialize — filters of a sensor handler	rust/tests/ros_handlers.rs initialize_opens_the_cpp_endpoints + rust/tests/ros_handlers.mjs — true when the list holds a filter of the type, arguments ignored, false for an empty list; a sensor handler fails Initialize with the name of the missing filter.
+static std::array<T, N * N> CalculateCovariance	56	rust/src/ros.rs calculate_covariance	createRosImu	rust/tests/ros_imu.rs calculate_covariance_is_the_outer_product_over_the_count + rust/tests/ros_imu.mjs — exact outer product over the count; a count of zero is None (the C++ divides by zero); Reading::update of the IMU and sensor handlers uses it, so the ros-imu.csv covariances replay through it.

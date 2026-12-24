@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChBenchmarkTest	37	missing — not needed: test harness base class	missing	missing — not needed: Google benchmark harness for the C++ suite
+ChBenchmarkTest()	39	missing — not needed: harness constructor	missing	missing — not needed: Google benchmark harness for the C++ suite
+~ChBenchmarkTest()	40	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+ExecuteStep()	42	missing — not needed: harness hook; Rust benches call the step directly	missing	missing — not needed: Google benchmark harness for the C++ suite
+GetSystem()	43	missing — not needed: harness hook	missing	missing — not needed: Google benchmark harness for the C++ suite
+Simulate(int num_steps)	45	missing — not needed: loop of ExecuteStep	missing	missing — not needed: Google benchmark harness for the C++ suite
+ResetTimers()	46	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+UpdateTimers()	47	missing — no per-phase system timers in the Rust step (GetTimerStep, GetTimerAdvance, GetTimerLSsolve and others)	missing	missing — no per-phase system timers in the Rust step
+m_timer_step	49	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_advance	50	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_jacobian	51	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_ls_setup	52	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_ls_solve	53	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_collision	54	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_collision_broad	55	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_collision_narrow	56	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_setup	57	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+m_timer_update	58	missing — no per-phase system timers in the Rust step	missing	missing — no per-phase system timers in the Rust step
+BENCHMARK_DEFINE_F(TEST_NAME, SimulateLoop)	119	missing — not needed: Google benchmark macro	missing	missing — not needed: Google benchmark harness for the C++ suite
+BENCHMARK_DEFINE_F(TEST_NAME, SimulateOnce)	137	missing — not needed: Google benchmark macro	missing	missing — not needed: Google benchmark harness for the C++ suite
+class ChBenchmarkFixture	155	missing — not needed: Google benchmark fixture	missing	missing — not needed: Google benchmark harness for the C++ suite
+ChBenchmarkFixture()	157	missing — not needed: Google benchmark fixture	missing	missing — not needed: Google benchmark harness for the C++ suite
+~ChBenchmarkFixture()	164	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Report(benchmark::State& st)	166	missing — not needed: Google benchmark counters	missing	missing — not needed: Google benchmark harness for the C++ suite
+Reset(int num_init_steps)	179	missing — not needed: Google benchmark fixture	missing	missing — not needed: Google benchmark harness for the C++ suite

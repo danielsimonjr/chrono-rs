@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+UAZBUS_Pac02Tire(const std::string& name, unsigned int pressure_level = 2)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
+~UAZBUS_Pac02Tire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
+GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
+GetVisualizationWidth()	44	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+SetMFParams()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
+AddVisualizationAssets(VisualizationType vis)	48	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+RemoveVisualizationAssets()	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.

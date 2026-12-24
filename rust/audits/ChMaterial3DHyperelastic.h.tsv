@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChMaterial3DHyperelastic	36	rust/src/field/stress.rs StressMaterial::elastic_stress	createFieldStressMaterial	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — St Venant, Neo-Hookean and Ogden variants.
+ChMaterial3DHyperelastic()	38	rust/src/field/stress.rs StressMaterial	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Variant constructors.
+~ChMaterial3DHyperelastic()	40	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
+ComputeStress(ChStressTensor<>& S_stress	43	rust/src/field/stress.rs StressMaterial::stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — S from C = FᵀF.
+ComputeTangentModulus(ChMatrixNM<double, 6, 6>& C	58	rust/src/field/stress.rs StressMaterial::tangent	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — D is zero.
+IsSpatialVelocityGradientNeeded()	59	rust/src/field/stress.rs StressMaterial::needs_velocity_gradient	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — False.
+ComputeElasticStress(ChStressTensor<>& S_stress, const ChMatrix33d& C_def)	92	rust/src/field/stress.rs StressMaterial::elastic_stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — Pure virtual.
+ComputeElasticTangentModulus(ChMatrixNM<double, 6, 6>& C_tangent, const ChMatrix33d& C_def)	101	rust/src/field/stress.rs StressMaterial::difference_tangent	createFieldStressMaterial evaluate differenceTangent	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — The forward difference, called on the base class for St Venant, Neo-Hookean and Ogden; 1e-7 scaled because it divides by the step.

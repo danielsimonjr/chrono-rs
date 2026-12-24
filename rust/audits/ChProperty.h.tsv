@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChApi ChProperty	36	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property	vertexProperties	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs — Named per-vertex and per-face channels of a connected mesh.
+ChProperty()	38	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property	vertexProperties	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+~ChProperty()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+clone	41	rust/src/surface/channels.rs MeshProperty::clone	mergeConnectedMeshes	rust/tests/geometry_any.rs + rust/tests/mesh_channels.mjs — Deep copy.
+GetSize	44	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property + vertex_properties	vertexProperties length	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs — The data length equals the vertex or face count.
+SetSize	47	rust/src/surface/channels.rs MeshProperty::set_size	resizeMeshProperty	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Resets the data as documented; the compiled quirk keeps the first items.
+ArchiveOut	50	rust/src/surface/archive/write.rs ConnectedAsset::to_archive	writeMeshArchive	rust/tests/mesh_archive.rs + rust/tests/mesh_archive.mjs — Properties travel inside the mesh archive.
+ArchiveIn	53	rust/src/surface/archive.rs ConnectedAsset::from_archive	readMeshArchive	rust/tests/mesh_archive.rs + rust/tests/mesh_archive.mjs
+name	55	rust/src/surface/channels.rs MeshProperty::name	vertexProperties name	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+class ChApi ChPropertyT	60	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property	vertexProperties	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs — One enum variant per value type.
+ChPropertyT()	62	rust/src/surface/channels.rs MeshProperty	vertexProperties	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs — min and max are given explicitly; the C++ defaults are 0 and 1.
+ChPropertyT(other)	64	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property	vertexProperties	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs — Value copy.
+~ChPropertyT()	71	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+clone(ChPropertyT)	73	rust/src/surface/channels.rs MeshProperty::clone	mergeConnectedMeshes	rust/tests/geometry_any.rs + rust/tests/mesh_channels.mjs — Deep copy.
+GetSize(ChPropertyT)	75	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property	vertexProperties length	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+SetSize(ChPropertyT)	77	rust/src/surface/channels.rs MeshProperty::set_size	resizeMeshProperty	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Resets the data as documented; the compiled quirk keeps the first items.
+ArchiveOut(ChPropertyT)	79	rust/src/surface/archive/write.rs ConnectedAsset::to_archive	writeMeshArchive	rust/tests/mesh_archive.rs
+ArchiveIn(ChPropertyT)	86	rust/src/surface/archive.rs ConnectedAsset::from_archive	readMeshArchive	rust/tests/mesh_archive.rs
+min	94	rust/src/surface/channels.rs MeshProperty::min	vertexProperties min	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+max	95	rust/src/surface/channels.rs MeshProperty::max	vertexProperties max	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+data	97	rust/src/surface/channels.rs ConnectedAsset::add_vertex_property	vertexProperties values	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+class ChApi ChPropertyScalar	101	rust/src/surface/channels.rs PropertyKind::Scalar	vertexProperties scalar	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+class ChApi ChPropertyVector	104	rust/src/surface/channels.rs PropertyKind::Vector	vertexProperties vector	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+class ChApi ChPropertyQuaternion	107	rust/src/surface/channels.rs PropertyKind::Quaternion	vertexProperties quaternion	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs
+class ChApi ChPropertyColor	110	rust/src/surface/channels.rs PropertyKind::Color	vertexProperties color	rust/tests/mesh_channels.rs + rust/tests/mesh_channels.mjs

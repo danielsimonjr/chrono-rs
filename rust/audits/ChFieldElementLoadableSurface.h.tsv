@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChFieldElementLoadableSurface	34	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — field-heat.sh wraps ChFieldTetrahedron4Face in this class; heat loads on a temperature field only.
+ChFieldElementLoadableSurface(std::shared_ptr<ChFieldElementSurface> element, std::shared_ptr<ChFieldBase> field)	39	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Face index and nodal temperatures are arguments.
+~ChFieldElementLoadableSurface()	41	missing: automatic cleanup	missing	missing: no state
+SetElement(std::shared_ptr<ChFieldElementSurface> element)	44	missing: no stored element; the face index is an argument	missing	missing: no stored element
+GetElement()	48	missing: no stored element	missing	missing: no stored element
+GetLoadableNumCoordsPosLevel()	55	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+GetLoadableNumCoordsVelLevel()	58	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	61	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	70	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+LoadableStateIncrement(const unsigned int off_x	79	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+GetNumFieldCoords()	90	missing: one temperature per node, fixed in the function	missing	missing: constant
+GetNumSubBlocks()	93	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — One sub-block per face node.
+GetSubBlockOffset(unsigned int nblock)	96	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Each face node adds its heat at its own node of the model.
+GetSubBlockSize(unsigned int nblock)	101	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — One temperature per node.
+IsSubBlockActive(unsigned int nblock)	104	rust/src/field/thermal_model.rs ThermalModel::residual	createFieldHeat model	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Fixed nodes take no heat; compiled_quirks repeats the shifted rows of ChLoad::LoadIntLoadResidual_F.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	107	missing: ChLoadable state bookkeeping is not ported	missing	missing: system interface
+ComputeNF(const double U	115	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — N F detJ at each triangle point, weighted and summed; F from flux, convection or radiation.
+IsTriangleIntegrationNeeded()	126	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Triangle rules of order 1-5.
+ComputeNormal(const double U, const double V)	130	rust/src/field/heat.rs tetra_face_normal	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Returned with the face heat.

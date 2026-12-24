@@ -1,0 +1,16 @@
+{
+	"solver"	:
+	{
+		"_type"	: "ChSolverLumpedPSOR",
+		"_object_ID"	: 1000000001,
+		"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "CUSTOM",
+		"verbose"	: false,
+		"m_max_iterations"	: 8,
+		"m_warm_start"	: true,
+		"m_tolerance"	: 0.01,
+		"m_omega"	: 0.875,
+		"m_shlambda"	: 0.6875
+	}
+}

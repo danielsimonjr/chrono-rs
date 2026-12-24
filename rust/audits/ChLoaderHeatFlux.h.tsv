@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChApi ChLoaderHeatFlux	34	rust/src/field/heat.rs HeatLoad	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Enum variant.
+ChLoaderHeatFlux(std::shared_ptr<ChLoadableUV> mloadable)	36	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The loadable surface is a tetrahedron face given by its nodes and temperatures.
+ComputeF(double U	39	rust/src/field/heat.rs HeatLoad::flux	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) + rust/tests/field_heat.mjs — Through the integrated nodal heat.
+SetSurfaceHeatFlux(double heat_flux)	47	rust/src/field/heat.rs HeatLoad::Flux	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — 1500 and −250 W/m².
+GetSurfaceHeatFlux()	50	rust/src/field/heat.rs HeatLoad::Flux	missing: given by the caller	rust/src/field/heat/tests.rs — Enum field.
+SetIntegrationPoints(int val)	52	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Triangle orders 1, 2 and 3 replayed; 1–5 accepted.
+GetIntegrationPointsU()	53	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The order argument.
+GetIntegrationPointsV()	54	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Triangle rules use the U order only.

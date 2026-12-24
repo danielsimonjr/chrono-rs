@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+class ChMaterial3DStressNeoHookean	34	rust/src/field/stress.rs StressMaterial	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Enum variant over the shared Elastic parameters.
+ChMaterial3DStressNeoHookean(double young, double poisson, double density)	44	rust/src/field/stress.rs Elastic::with_quirks	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — The compiled constructor drops the density argument; compiled_quirks keeps 1000 kg/m^3, the default stores it. ν must lie in (−1, 0.5).
+~ChMaterial3DStressNeoHookean()	51	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
+SetYoungModulus(double E)	55	rust/src/field/stress.rs Elastic::set_young_modulus	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Lamé parameter after doubling E. Rejected values leave the state unchanged (rust/src/field/stress/tests.rs).
+GetYoungModulus()	61	rust/src/field/stress.rs Elastic::young_modulus	missing: given by the caller	rust/src/field/stress/tests.rs — Accessor.
+SetPoissonRatio(double v)	67	rust/src/field/stress.rs Elastic::set_poisson_ratio	createFieldStressMaterial moduli	rust/src/field/stress/tests.rs — ν = 0.5 and ν = −1 are rejected; the class divides by zero.
+GetPoissonRatio()	73	rust/src/field/stress.rs Elastic::poisson_ratio	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — After SetShearModulus.
+SetShearModulus(double G)	77	rust/src/field/stress.rs Elastic::set_shear_modulus	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — ν = E/(2G) − 1.
+GetShearModulus()	83	rust/src/field/stress.rs Elastic::shear_modulus	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — G.
+GetLameFirstParam()	86	rust/src/field/stress.rs Elastic::lame_first	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — λ.
+GetBulkModulus()	89	rust/src/field/stress.rs Elastic::bulk_modulus	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — K.
+GetPWaveModulus()	92	rust/src/field/stress.rs Elastic::p_wave_modulus	createFieldStressMaterial moduli	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — The compiled parentheses multiply by (1 − 2ν); the default is E(1 − ν)/((1 + ν)(1 − 2ν)) = λ + 2G, compiled_quirks gives the compiled value.
+ComputeElasticStress(ChStressTensor<>& stress, const ChMatrix33d& C_deformation)	100	rust/src/field/stress.rs StressMaterial::elastic_stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — 12 F, two l, 1.2e-15 scaled.
+ComputeElasticTangentModulus(ChMatrixNM<double, 6, 6>& C, const ChMatrix33d& C_def)	140	rust/src/field/stress.rs StressMaterial::elastic_tangent	createFieldStressMaterial evaluate	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — Also checked against the difference tangent in rust/src/field/stress/tests.rs.
+SetRayleighDampingAlpha(double alpha)	231	rust/src/field/stress.rs Elastic::set_rayleigh	missing: stored only, no consumer yet	rust/src/field/stress/tests.rs — Stored; nonfinite values rejected.
+GetRayleighDampingAlpha()	234	rust/src/field/stress.rs Elastic::rayleigh	missing: stored only, no consumer yet	rust/src/field/stress/tests.rs — Accessor.
+SetRayleighDampingBeta(double beta)	238	rust/src/field/stress.rs Elastic::set_rayleigh	missing: stored only, no consumer yet	rust/src/field/stress/tests.rs — Stored; nonfinite values rejected.
+GetRayleighDampingBeta()	241	rust/src/field/stress.rs Elastic::rayleigh	missing: stored only, no consumer yet	rust/src/field/stress/tests.rs — Accessor.

@@ -1,0 +1,41 @@
+name	line	rust	js	evidence
+ChLinkLimit()	30	rust/src/links/limit.rs LinkLimit::new	createLinkLimit	rust/tests/link_force.rs + rust/tests/link_force.mjs — Inactive limit on [-1, 1] with K = 1000 and R = 100.
+ChLinkLimit(copy)	31	rust/src/links/limit.rs LinkLimit::clone	missing	missing — Rust copies by value. No JavaScript copy API.
+~ChLinkLimit()	32	missing	missing	missing — ChLinkLimit
+Clone()	34	missing	missing	missing — ChLinkLimit
+IsActive()	36	rust/src/joints/prismatic.rs prismatic_limits	world.prismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Any enabled hard stop on the slide.
+SetActive()	37	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Install or remove hard stops. Re-enabling requires the original bounds.
+IsPenalty()	39	rust/src/links/limit.rs LinkLimit::is_penalty	createLinkLimit state	rust/tests/link_force.rs + rust/tests/link_force.mjs — Penalty flag read back after each setter sequence.
+SetPenalty()	40	rust/src/links/limit.rs LinkLimit::set_penalty	createLinkLimit setFlag	rust/tests/link_force.rs + rust/tests/link_force.mjs — Cushions act without a hard stop.
+GetMax()	42	rust/src/joints/prismatic.rs prismatic_limits	world.prismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Read the enabled upper travel limit in metres.
+GetMin()	43	rust/src/joints/prismatic.rs prismatic_limits	world.prismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Read the enabled lower travel limit in metres.
+GetMaxCushion()	44	rust/src/links/limit.rs LinkLimit::max_cushion	createLinkLimit state	rust/tests/link_force.rs + rust/tests/link_force.mjs — Compared after the C++ clamping rules.
+GetMinCushion()	45	rust/src/links/limit.rs LinkLimit::min_cushion	createLinkLimit state	rust/tests/link_force.rs + rust/tests/link_force.mjs — Compared after the C++ clamping rules.
+GetSpringCoefficientMax()	46	rust/src/links/limit.rs LinkLimit::spring_coefficient_max	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetSpringCoefficientMin()	47	rust/src/links/limit.rs LinkLimit::spring_coefficient_min	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetDampingCoefficientMax()	48	rust/src/links/limit.rs LinkLimit::damping_coefficient_max	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetDampingCoefficientMin()	49	rust/src/links/limit.rs LinkLimit::damping_coefficient_min	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetPolarAngleMax()	50	rust/src/links/limit.rs LinkLimit::polar_angle_max	createLinkLimit evaluate	rust/tests/link_force.rs + rust/tests/link_force.mjs — Sampled at two polar angles in eight setups.
+SetMax()	52	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Install an upper hard stop optionally paired with a lower stop. Inverted ranges rejected atomically.
+SetMin()	53	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Install a lower hard stop optionally paired with an upper stop. Inverted ranges rejected atomically.
+SetMaxCushion()	54	rust/src/links/limit.rs LinkLimit::set_max_cushion	createLinkLimit set	rust/tests/link_force.rs + rust/tests/link_force.mjs — Setter order is replayed, including the trimming of the other cushion.
+SetMinCushion()	55	rust/src/links/limit.rs LinkLimit::set_min_cushion	createLinkLimit set	rust/tests/link_force.rs + rust/tests/link_force.mjs — Setter order is replayed.
+SetSpringCoefficientMax()	56	rust/src/links/limit.rs LinkLimit::set_spring_coefficient_max	createLinkLimit set	rust/tests/link_force.rs + rust/tests/link_force.mjs — Stiffness in N/m or N m/rad.
+SetSpringCoefficientMin()	57	rust/src/links/limit.rs LinkLimit::set_spring_coefficient_min	createLinkLimit set	rust/tests/link_force.rs + rust/tests/link_force.mjs — Stiffness in N/m or N m/rad.
+SetDampingCoefficientMax()	58	rust/src/links/limit.rs LinkLimit::set_damping_coefficient_max	createLinkLimit set	rust/tests/link_force.rs + rust/tests/link_force.mjs — Damping in N s/m or N m s/rad.
+SetDampingCoefficientMin()	59	rust/src/links/limit.rs LinkLimit::set_damping_coefficient_min	createLinkLimit set	rust/tests/link_force.rs + rust/tests/link_force.mjs — Damping in N s/m or N m s/rad.
+SetSpringModulationMax()	61	rust/src/links/limit.rs LinkLimit::set_spring_modulation_max	createLinkLimit setModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Function of the normalised cushion depth.
+SetSpringModulationMin()	62	rust/src/links/limit.rs LinkLimit::set_spring_modulation_min	createLinkLimit setModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Function of the normalised cushion depth.
+SetDamperModulationMax()	63	rust/src/links/limit.rs LinkLimit::set_damper_modulation_max	createLinkLimit setModulation	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Function of the normalised cushion depth.
+SetDamperModulationMin()	64	rust/src/links/limit.rs LinkLimit::set_damper_modulation_min	createLinkLimit setModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Function of the normalised cushion depth.
+SetPolarAngleModulationMax()	65	rust/src/links/limit.rs LinkLimit::set_polar_angle_modulation_max	createLinkLimit setModulation	rust/tests/link_force.rs + rust/tests/link_force.mjs — Function of the polar angle.
+GetSpringModulationMax()	67	rust/src/links/limit.rs LinkLimit::spring_modulation_max	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetSpringModulationMin()	68	rust/src/links/limit.rs LinkLimit::spring_modulation_min	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetDamperModulationMax()	69	rust/src/links/limit.rs LinkLimit::damper_modulation_max	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetDamperModulationMin()	70	rust/src/links/limit.rs LinkLimit::damper_modulation_min	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetPolarAngleModulationMax()	71	rust/src/links/limit.rs LinkLimit::polar_angle_modulation_max	missing	rust/tests/link_force.rs (not named) + rust/tests/link_force.mjs — Rust reads back; no JavaScript getter.
+GetViolation()	74	rust/src/joints/prismatic.rs prismatic_violation	world.prismaticViolation	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Signed violation at current slider travel only. Zero when disabled.
+GetForceTorque()	76	rust/src/links/limit.rs LinkLimit::force_torque; rust/src/loads/link.rs LinkLoad::Slide	createLinkLimit evaluate; world.addSlideLoad	rust/tests/link_force.rs + rust/tests/link_force.mjs + rust/tests/link_force_prismatic.rs — 1,656 samples and cushion transients.
+GetPolarForce()	77	rust/src/links/limit.rs LinkLimit::polar_force	createLinkLimit evaluate	rust/tests/link_force.rs + rust/tests/link_force.mjs — Includes a cushion thicker than the polar angle.
+ArchiveOut()	80	rust/src/links/limit.rs LinkLimit::write	world.checkpoint	rust/tests/link_force_prismatic.rs (not named) — Restart at steps 2 and 6.
+ArchiveIn()	83	rust/src/links/limit.rs LinkLimit::read	world.restore	rust/tests/link_force_prismatic.rs (not named) — Restore through the system checkpoint.

@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ChVehicleCosimTireNodeBypass(int index, double mass, double radius, double width)	40	rust/src/vehicle_cosim/nodes.rs BypassTire::new and BypassTire::geometry	missing: no JavaScript counterpart	missing: no test
+virtual InterfaceType GetInterfaceType() const override	52	rust/src/vehicle_cosim/nodes.rs BypassTire interface BODY	missing: no JavaScript counterpart	missing: no test
+virtual double GetTireMass() const override	55	rust/src/vehicle_cosim/nodes.rs BypassTire::mass	missing: no JavaScript counterpart	missing: no test

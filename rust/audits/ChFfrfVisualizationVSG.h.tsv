@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class CH_VSG_API ChFfrfVisualizationVSG	57	rust/src/render/plugins.rs FlexibleBody	createRenderScene.flexibleBody	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Equal vertices and values for nine quantities.
+enum class DataType	60	rust/src/render/plugins.rs Quantity	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The same nine quantities.
+ChFfrfVisualizationVSG()	72	rust/src/render/plugins.rs FlexibleBody::new	createRenderScene.flexibleBody	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — One value for each body.
+void AddBody	79	rust/src/render/plugins.rs FlexibleBody::new	createRenderScene.flexibleBody	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Plain arrays of the reduction result.
+void SetDataType(DataType type)	83	rust/src/render/plugins.rs FlexibleBody::show	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option quantity.
+void SetDeformationScale(double scale)	87	rust/src/render/plugins.rs FlexibleBody::show	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option scale.
+void SetColormap(ChColormap::Type type)	90	rust/src/render/plugins.rs FlexibleBody::surface	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option colormap.
+void SetColormapRange(double min, double max)	93	rust/src/render/plugins.rs FlexibleBody::surface	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option range.
+void SetAutomaticColormapRange()	96	rust/src/render/plugins.rs automatic_range	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The default without a range.
+void SetColor(const ChColor& color)	99	rust/src/render/plugins.rs FlexibleBody::surface	missing	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — JavaScript uses the default color.
+void SetBeamResolution(int num_sections)	103	rust/src/render/plugins.rs FlexibleBody::new	createRenderScene.flexibleBody	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Argument sections.
+double GetDeformationScale() const	109	rust/src/render/plugins.rs FlexibleBody::show	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the options.
+const ChVector2d& GetColormapRange() const	112	rust/src/render/plugins.rs FlexibleBody::surface	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Result range.
+virtual void OnRender() override	150	rust/src/render/plugins.rs FlexibleBody::show	createRenderScene.flexibleBody().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — One call for each image.

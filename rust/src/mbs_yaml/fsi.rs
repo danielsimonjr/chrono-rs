@@ -1,0 +1,670 @@
+//! Typed description of a Chrono FSI YAML wrapper: `ChParserFsiYAML::LoadFile`,
+//! `LoadFsiData` and `LoadSimData`, with the fluid type of `ChParserCfdYAML`.
+//!
+//! The wrapper names a multibody wrapper, read here into an [`MbsDescription`], and a
+//! fluid file, read by its own reader into a [`FluidModel`] ([`SphDescription`] or
+//! [`TdpfDescription`]), as `ChParserFsiYAML::LoadFile` constructs a `ChParserSphYAML` or
+//! a `ChParserTdpfYAML`. FSI bodies keep their collision shapes, FSI meshes their BCE
+//! settings. Times are in seconds, gravity in m/s².
+use super::build::{BuildError, Part};
+use super::description::{read_frame_acceleration, FrameAcceleration, MbsDescription};
+use super::description::{JointType, TsdaForce};
+use super::sph::{ReadOptions, SphDescription};
+use super::syntax::{tree, At, Context, YamlError};
+use super::tdpf::{ExcitationInterpolation, ExcitationMethod, RadiationMethod, TdpfDescription};
+use super::utils::{
+    read_collision_geometry, read_vec3, BodyGeometry, FileHandler, GeometryContext, OutputSettings,
+    Res, Rows, VisualSettings,
+};
+use crate::math::Vec3;
+use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
+use std::f64::consts::TAU;
+
+/// `ChParserCfdYAML::FluidSystemType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FluidType {
+    Sph,
+    Tdpf,
+}
+
+impl FluidType {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sph => "SPH",
+            Self::Tdpf => "TDPF",
+        }
+    }
+}
+
+/// The fluid file of an FSI wrapper, read by the reader of its type.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FluidModel {
+    Sph(Box<SphDescription>),
+    Tdpf(Box<TdpfDescription>),
+}
+
+/// `fsi::NodeDirectionsMode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeDirections {
+    None,
+    Average,
+    Exact,
+}
+
+impl NodeDirections {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::Average => "AVERAGE",
+            Self::Exact => "EXACT",
+        }
+    }
+}
+
+/// `ChParserFsiYAML::FsiMesh`: BCE marker settings of an FEA mesh of the multibody model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FsiMesh {
+    pub name: String,
+    /// `FULL` or `STAR`.
+    pub bce_pattern_1d: String,
+    /// `CENTERED`, `OUTWARD` or `INWARD`.
+    pub bce_pattern_2d: String,
+    pub remove_center: bool,
+    pub check_embedded: bool,
+}
+
+/// The description of one FSI wrapper file and the files that it names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FsiDescription {
+    pub name: String,
+    pub use_degrees: bool,
+    pub files: FileHandler,
+    /// Names of the multibody and fluid files, relative to the wrapper.
+    pub mbs_file: String,
+    pub fluid_file: String,
+    pub fluid: FluidType,
+    pub fluid_model: FluidModel,
+    pub mbs: MbsDescription,
+    /// FSI bodies by multibody body name, with their collision shapes (material -1).
+    pub bodies: Vec<(String, BodyGeometry)>,
+    pub node_directions: NodeDirections,
+    pub meshes: Vec<FsiMesh>,
+    /// Co-simulation step (required), end time (-1 for none) and gravity.
+    pub step: f64,
+    pub end_time: f64,
+    pub gravity: Vec3,
+    pub frame_acceleration: Option<FrameAcceleration>,
+    pub output: OutputSettings,
+    pub visual: VisualSettings,
+    /// Keys of the wrapper that the C++ parser never reads.
+    pub ignored: Vec<String>,
+    /// Values that the C++ parser replaces without a message.
+    pub notes: Vec<String>,
+}
+
+fn missing(path: &str) -> YamlError {
+    YamlError {
+        path: path.into(),
+        message: "file not found".into(),
+    }
+}
+
+// Join a name to the folder of another name, as `GetReferenceDirectory() + "/" + name`.
+fn sibling(of: &str, name: &str) -> String {
+    match of.rfind('/') {
+        Some(i) => format!("{}/{name}", &of[..i]),
+        None => name.to_owned(),
+    }
+}
+
+/// `ChParserCfdYAML::ReadFluidSystemType`: the `type` of a fluid file, without a version check.
+pub fn read_fluid_type(label: &str, text: &str) -> Res<FluidType> {
+    let root = tree(text).ok_or_else(|| YamlError {
+        path: label.into(),
+        message: "malformed or unsupported YAML".into(),
+    })?;
+    let ctx = Context::new();
+    let at = At::root(&root, label, &ctx);
+    match at.opt("type").map(|t| t.upper()).transpose()?.as_deref() {
+        Some("SPH") => Ok(FluidType::Sph),
+        Some("TDPF") => Ok(FluidType::Tdpf),
+        _ => Err(at.error("not a known fluid YAML specification")),
+    }
+}
+
+impl FsiDescription {
+    /// `ChParserFsiYAML(file)`: read the wrapper `text`, then the multibody wrapper with its
+    /// model and solver files and the type of the fluid file through `read`, by names
+    /// relative to the folder of the wrapper. `reference` is that folder and `exists`
+    /// answers for mesh files.
+    pub fn load(
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        reference: &str,
+        exists: &dyn Fn(&str) -> bool,
+    ) -> Res<Self> {
+        Self::load_with(text, read, reference, exists, ReadOptions::default())
+    }
+
+    /// [`FsiDescription::load`] with the options of the fluid readers.
+    pub fn load_with(
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        reference: &str,
+        exists: &dyn Fn(&str) -> bool,
+        options: ReadOptions,
+    ) -> Res<Self> {
+        let mut holder = MbsDescription::default();
+        let mut out = None;
+        holder.document("fsi", text, |_, a| {
+            if a.must("type")?.upper()? != "FSI" {
+                return Err(a.error("the file is not of type FSI"));
+            }
+            let mbs_file = a.must("mbs")?.string()?;
+            let fluid_file = a.must("fluid")?.string()?;
+            let mbs_text = read(&mbs_file).ok_or_else(|| missing(&mbs_file))?;
+            let mbs = MbsDescription::load(
+                &mbs_text,
+                &|name| read(&sibling(&mbs_file, name)),
+                sibling(&format!("{reference}/{mbs_file}"), "").trim_end_matches('/'),
+                &|name| exists(name),
+            )?;
+            let fluid_text = read(&fluid_file).ok_or_else(|| missing(&fluid_file))?;
+            let fluid = read_fluid_type(&fluid_file, &fluid_text)?;
+            let fluid_read = |name: &str| read(&sibling(&fluid_file, name));
+            let fluid_model = match fluid {
+                FluidType::Sph => FluidModel::Sph(Box::new(SphDescription::load(
+                    &fluid_file,
+                    &fluid_text,
+                    &fluid_read,
+                    options,
+                )?)),
+                FluidType::Tdpf => FluidModel::Tdpf(Box::new(TdpfDescription::load(
+                    &fluid_file,
+                    &fluid_text,
+                    &fluid_read,
+                    options,
+                )?)),
+            };
+            let mut d = Self {
+                name: "model".into(),
+                use_degrees: true,
+                files: FileHandler::default(),
+                mbs_file,
+                fluid_file,
+                fluid,
+                fluid_model,
+                mbs,
+                bodies: Vec::new(),
+                node_directions: NodeDirections::None,
+                meshes: Vec::new(),
+                step: 0.,
+                end_time: -1.,
+                gravity: Vec3::new(0., 0., -9.8),
+                frame_acceleration: None,
+                output: OutputSettings::default(),
+                visual: VisualSettings::default(),
+                ignored: Vec::new(),
+                notes: Vec::new(),
+            };
+            d.read_fsi(&a.must("fsi")?, reference, exists)?;
+            // ChParserYAML::LoadSimData, then the simulation block.
+            if let Some(v) = a.opt("output") {
+                d.output = OutputSettings::read(&v)?;
+            }
+            if let Some(v) = a.opt("visualization") {
+                d.visual = VisualSettings::read(&v)?;
+            }
+            let sim = a.must("simulation")?;
+            d.step = sim.must("time_step")?.f64()?;
+            if let Some(v) = sim.opt("end_time") {
+                d.end_time = v.f64()?;
+            }
+            if let Some(v) = sim.opt("gravity") {
+                d.gravity = read_vec3(&v)?;
+            }
+            d.frame_acceleration = read_frame_acceleration(&sim)?;
+            out = Some(d);
+            Ok(())
+        })?;
+        let mut d = out.ok_or_else(|| missing("fsi"))?;
+        d.ignored = holder.ignored;
+        d.notes = holder.notes;
+        Ok(d)
+    }
+
+    // `LoadFsiData`.
+    fn read_fsi(&mut self, a: &At, reference: &str, exists: &dyn Fn(&str) -> bool) -> Res<()> {
+        if let Some(v) = a.opt("name") {
+            self.name = v.string()?;
+        }
+        if let Some(v) = a.opt("angle_degrees") {
+            self.use_degrees = v.bool()?;
+        }
+        self.files = FileHandler::read(a)?;
+        if let Some(list) = a.opt("fsi_bodies") {
+            if !list.is_seq() {
+                return Err(list.error("fsi_bodies must be a sequence"));
+            }
+            let ctx = GeometryContext {
+                degrees: self.use_degrees,
+                files: &self.files,
+                reference,
+                exists,
+            };
+            for b in list.items()? {
+                let name = b.must("name")?.string()?;
+                let geometry = read_collision_geometry(&b.must("shapes")?, &ctx)?;
+                self.bodies.push((name, geometry));
+            }
+        }
+        if let Some(v) = a.opt("node_directions") {
+            self.node_directions = match v.upper()?.as_str() {
+                "NONE" => NodeDirections::None,
+                "AVERAGE" => NodeDirections::Average,
+                "EXACT" => NodeDirections::Exact,
+                _ => return Err(v.error("unknown FEA node directions mode")),
+            };
+        }
+        if let Some(list) = a.opt("fsi_meshes") {
+            if !list.is_seq() {
+                return Err(list.error("fsi_meshes must be a sequence"));
+            }
+            for m in list.items()? {
+                let mut mesh = FsiMesh {
+                    name: m.must("name")?.string()?,
+                    bce_pattern_1d: "FULL".into(),
+                    bce_pattern_2d: "CENTERED".into(),
+                    remove_center: false,
+                    check_embedded: true,
+                };
+                if let Some(v) = m.opt("bce_pattern_1D") {
+                    mesh.bce_pattern_1d = v.upper()?;
+                }
+                if let Some(v) = m.opt("bce_pattern_2D") {
+                    mesh.bce_pattern_2d = v.upper()?;
+                }
+                if let Some(v) = m.opt("remove_center") {
+                    mesh.remove_center = v.bool()?;
+                }
+                if let Some(v) = m.opt("check_embedded") {
+                    mesh.check_embedded = v.bool()?;
+                }
+                if !matches!(mesh.bce_pattern_1d.as_str(), "FULL" | "STAR") {
+                    return Err(m.error("unknown 1-D BCE pattern"));
+                }
+                if !matches!(
+                    mesh.bce_pattern_2d.as_str(),
+                    "CENTERED" | "OUTWARD" | "INWARD"
+                ) {
+                    return Err(m.error("unknown 2-D BCE pattern"));
+                }
+                self.meshes.push(mesh);
+            }
+        }
+        Ok(())
+    }
+
+    /// The values as `path,value` rows, in the layout of the C++ reference table.
+    pub fn rows(&self) -> Rows {
+        let mut out = Rows::default();
+        out.text("fsi.name", &self.name);
+        out.flag("fsi.use_degrees", self.use_degrees);
+        self.files.rows("fsi.files", &mut out);
+        out.text("fsi.mbs.name", &self.mbs.name);
+        out.text("fsi.fluid_type", self.fluid.name());
+        out.text("fsi.node_directions", self.node_directions.name());
+        for (i, (name, g)) in self.bodies.iter().enumerate() {
+            out.text(&format!("fsi.bodies[{i}].name"), name);
+            g.rows(&format!("fsi.bodies[{i}].geometry"), &mut out);
+        }
+        for (i, m) in self.meshes.iter().enumerate() {
+            let p = format!("fsi.meshes[{i}]");
+            out.text(&format!("{p}.name"), &m.name);
+            out.text(&format!("{p}.bce_pattern_1D"), &m.bce_pattern_1d);
+            out.text(&format!("{p}.bce_pattern_2D"), &m.bce_pattern_2d);
+            out.flag(&format!("{p}.remove_center"), m.remove_center);
+            out.flag(&format!("{p}.check_embedded"), m.check_embedded);
+        }
+        out.num("fsi.sim.step", self.step);
+        out.num("fsi.sim.end_time", self.end_time);
+        out.vec3("fsi.sim.gravity", self.gravity);
+        out.flag(
+            "fsi.sim.has_frame_acceleration",
+            self.frame_acceleration.is_some(),
+        );
+        if let Some(f) = &self.frame_acceleration {
+            out.vec3("fsi.sim.frame_acceleration.direction", f.direction);
+            f.function
+                .rows("fsi.sim.frame_acceleration.function", &mut out);
+        }
+        self.visual.rows("fsi.visual", &mut out);
+        self.output.rows("fsi.output", &mut out);
+        out
+    }
+}
+
+/// The `h5_file` of the hydrodynamic data that [`HeaveModel::sphere_5m`] embeds.
+pub const SPHERE_5M_H5: &str = "fsi-tdpf/sphere_5.0/sphere.h5";
+
+/// The gravity (m/s²) of `simulation_parameters/g` in [`SPHERE_5M_H5`], with which
+/// [`HeaveModel::sphere_5m`] scales its hydrostatic and excitation coefficients.
+pub const SPHERE_5M_GRAVITY: f64 = 9.81;
+
+/// The coupled SPH system of an FSI wrapper ([`FsiDescription::sph_system`]).
+#[derive(Clone, Debug)]
+pub struct SphFsi {
+    pub fsi: crate::fsi::FsiSystem,
+    pub system: crate::physics::System,
+    /// The fixed body of the boundary markers (`m_ground`).
+    pub ground: usize,
+    /// Name and multibody index of each FSI body, in the order of the fluid bodies.
+    pub bodies: Vec<(String, usize)>,
+    /// The particles removed for each FSI body.
+    pub removed: Vec<usize>,
+    /// The co-simulation step (s).
+    pub step: f64,
+}
+
+impl FsiDescription {
+    /// `ChParserFsiYAML::CreateFsiSystem` for an SPH fluid with rigid bodies: the multibody
+    /// model of [`super::build::Model`] under the gravity of the wrapper, the problem of
+    /// [`crate::sph::problem::Problem::from_description`] with the configuration of
+    /// [`crate::sph::run::Config::from_description`] (fluid gravity from the wrapper, as
+    /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
+    /// is an FSI body (`FindBodiesByName`) with its collision spheres, boxes and cylinders and
+    /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
+    /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes, a frame acceleration,
+    /// mesh or hull collision shapes of an FSI body, and motors or load controllers of the
+    /// multibody model, which the coupled step does not drive.
+    pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
+        use crate::sph::problem::{Problem, RigidBody, Shape};
+        use crate::sph::run::Config;
+        let f = &self.fluid_file;
+        let FluidModel::Sph(d) = &self.fluid_model else {
+            return fluid_refusal(f, "not an SPH fluid");
+        };
+        if !self.meshes.is_empty() {
+            return fluid_refusal(f, "FSI meshes are not supported");
+        }
+        if self.frame_acceleration.is_some() {
+            return fluid_refusal(f, "a frame acceleration is not supported");
+        }
+        if !(self.step.is_finite() && self.step > 0.) {
+            return fluid_refusal(f, "the co-simulation step must be positive");
+        }
+        let model = super::build::Model::build(self.mbs.clone(), crate::math::Frame::IDENTITY, "")?;
+        if !model.motors.is_empty() || !model.controllers.is_empty() {
+            return fluid_refusal(
+                f,
+                "motors and load controllers are not driven by the FSI step",
+            );
+        }
+        let mut system = model.system().clone();
+        system.gravity = self.gravity;
+        let problem_error = |e: crate::sph::problem::Error| BuildError {
+            part: Part::Fluid,
+            name: f.clone(),
+            reason: format!("{e:?}"),
+        };
+        let (mut problem, props) = Problem::from_description(d).map_err(problem_error)?;
+        let mut config = Config::from_description(d, &props).map_err(problem_error)?;
+        config.gravity = self.gravity;
+        let mut rigid = Vec::new();
+        let mut names = Vec::new();
+        for (name, g) in &self.bodies {
+            if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
+                return fluid_refusal(name, "mesh and hull shapes are not supported");
+            }
+            let mut shapes: Vec<Shape> = g
+                .coll_spheres
+                .iter()
+                .map(|s| Shape::Sphere {
+                    center: s.pos,
+                    radius: s.radius,
+                })
+                .collect();
+            shapes.extend(g.coll_boxes.iter().map(|b| Shape::Box {
+                center: b.pos,
+                rot: b.rot,
+                dims: b.dims,
+            }));
+            shapes.extend(g.coll_cylinders.iter().map(|c| Shape::Cylinder {
+                center: c.pos,
+                rot: c.rot,
+                radius: c.radius,
+                length: c.length,
+            }));
+            for (id, _) in model
+                .body_names
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| *n == name)
+            {
+                rigid.push(RigidBody {
+                    id,
+                    shapes: shapes.clone(),
+                    check_embedded: true,
+                });
+                names.push((name.clone(), id));
+            }
+        }
+        let s = problem
+            .build_fsi(&mut system, &rigid, &props, config, d.time_step)
+            .map_err(problem_error)?;
+        Ok(SphFsi {
+            fsi: s.fsi,
+            system,
+            ground: s.ground,
+            bodies: names,
+            removed: s.removed,
+            step: self.step,
+        })
+    }
+}
+
+fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
+    Err(BuildError {
+        part: Part::Fluid,
+        name: name.into(),
+        reason: reason.into(),
+    })
+}
+
+impl FsiDescription {
+    /// The settings of the one-axis heave model ([`Heave`]) that a TDPF wrapper describes:
+    /// one FSI body of the multibody model, guided along Z by a prismatic joint to a fixed
+    /// body, optionally with a linear TSDA damper along Z, in still water or a regular wave
+    /// of heading 0 from the hydrodynamic file of [`SPHERE_5M_H5`]. Position (m) and
+    /// velocity (m/s) are those of the center of mass, gravity (m/s²) that of the wrapper,
+    /// which also scales the hydrostatic loads (see [`FsiDescription::heave_model`]). The
+    /// body is stepped with the co-simulation step `step` of the wrapper, as
+    /// `ChFsiSystem::DoStepDynamics` advances the multibody system by one step of that
+    /// size; the integrator of the multibody solver file is not represented. These are
+    /// refused: another hydrodynamic file, reference points, a water depth, irregular
+    /// waves, radiation or excitation settings other than the unprocessed RIRF convolution
+    /// and the Cartesian frequency-domain excitation, FSI meshes, a frame acceleration, a
+    /// gravity that is not vertical and downward, a co-simulation step that is not positive,
+    /// a rotated FSI body, an initial velocity across Z or an initial angular velocity, and
+    /// every other multibody part.
+    pub fn heave_config(&self) -> Result<HeaveConfig, BuildError> {
+        let FluidModel::Tdpf(t) = &self.fluid_model else {
+            return fluid_refusal(&self.fluid_file, "not a TDPF fluid");
+        };
+        let f = &self.fluid_file;
+        if t.h5_file != SPHERE_5M_H5 {
+            return fluid_refusal(f, format!("only {SPHERE_5M_H5} is embedded"));
+        }
+        if !t.h5_reference_points.is_empty() {
+            return fluid_refusal(f, "reference points are not supported");
+        }
+        let s = &t.sea_state;
+        if !matches!(s.kind.as_str(), "none" | "regular") || s.direction_deg != 0. || s.depth != 0.
+        {
+            return fluid_refusal(
+                f,
+                "only still water or a regular wave of heading 0 at the file depth",
+            );
+        }
+        let r = &t.radiation;
+        if r.method != RadiationMethod::RirfConvolution
+            || r.truncation_time != 0.
+            || r.smoothing_type != "none"
+            || r.taper_enabled
+        {
+            return fluid_refusal(f, "only the unprocessed RIRF convolution is supported");
+        }
+        if t.excitation_method == ExcitationMethod::IrfConvolution
+            || t.excitation_interpolation != ExcitationInterpolation::Cartesian
+        {
+            return fluid_refusal(
+                f,
+                "only the Cartesian frequency-domain excitation is supported",
+            );
+        }
+        if !self.meshes.is_empty() || self.frame_acceleration.is_some() {
+            return fluid_refusal(
+                f,
+                "FSI meshes and a frame acceleration are not supported with TDPF",
+            );
+        }
+        let g = self.gravity;
+        if g.x != 0. || g.y != 0. || g.z > 0. || !g.z.is_finite() {
+            return fluid_refusal("gravity", "gravity must be vertical and downward");
+        }
+        if !(self.step > 0. && self.step.is_finite()) {
+            return fluid_refusal("time_step", "the co-simulation step must be positive");
+        }
+        let m = &self.mbs;
+        let [(name, _)] = self.bodies.as_slice() else {
+            return fluid_refusal("fsi_bodies", "exactly one FSI body is needed");
+        };
+        let refuse = |part: Part, what: &str, reason: &str| -> Result<HeaveConfig, BuildError> {
+            Err(BuildError {
+                part,
+                name: what.into(),
+                reason: reason.into(),
+            })
+        };
+        let Some((_, body)) = m.bodies.iter().find(|(n, _)| n == name) else {
+            return refuse(Part::Body, name, "no multibody body of that name");
+        };
+        if body.rot.rotate(Vec3::X) != Vec3::X
+            || body.rot.rotate(Vec3::Y) != Vec3::Y
+            || body.lin_vel.x != 0.
+            || body.lin_vel.y != 0.
+            || body.ang_vel != Vec3::ZERO
+        {
+            return refuse(
+                Part::Body,
+                name,
+                "the FSI body must start unrotated and move along Z only",
+            );
+        }
+        let fixed = |n: &str| m.bodies.iter().any(|(b, d)| b == n && d.fixed);
+        if body.fixed || m.bodies.iter().any(|(n, d)| n != name && !d.fixed) {
+            return refuse(
+                Part::Body,
+                name,
+                "the FSI body must be the only moving body",
+            );
+        }
+        let other = |a: &str, b: &str| (a == name && fixed(b)) || (b == name && fixed(a));
+        let guided = m.joints.iter().all(|(_, j)| {
+            let z = j.frame.rotation.rotate(Vec3::Z);
+            j.kind == JointType::Prismatic
+                && j.bushing.is_none()
+                && other(&j.body1, &j.body2)
+                && z.x == 0.
+                && z.y == 0.
+        });
+        if m.joints.len() != 1 || !guided {
+            return refuse(
+                Part::Joint,
+                name,
+                "one prismatic joint along Z to a fixed body is needed",
+            );
+        }
+        if !(m.constraints.is_empty()
+            && m.rsdas.is_empty()
+            && m.body_loads.is_empty()
+            && m.load_controllers.is_empty()
+            && m.motors.is_empty()
+            && m.fea_beams.is_empty())
+            || m.tsdas.len() > 1
+        {
+            return refuse(
+                Part::Body,
+                name,
+                "the heave model has no other multibody parts",
+            );
+        }
+        let mut damping = 0.;
+        if let Some((tname, tsda)) = m.tsdas.first() {
+            let (k, c, preload) = match tsda.force {
+                Some(TsdaForce::LinearSpringDamper { k, c, preload }) => (k, c, preload),
+                Some(TsdaForce::LinearDamper { c }) => (0., c, 0.),
+                _ => return refuse(Part::Tsda, tname, "only a linear damper is supported"),
+            };
+            let d = tsda.point2 - tsda.point1;
+            if k != 0.
+                || preload != 0.
+                || tsda.stops.is_some()
+                || !other(&tsda.body1, &tsda.body2)
+                || d.x != 0.
+                || d.y != 0.
+                || d.z == 0.
+            {
+                return refuse(
+                    Part::Tsda,
+                    tname,
+                    "only a vertical damper to a fixed body is supported",
+                );
+            }
+            damping = c;
+        }
+        let com = body.pos + body.rot.rotate(body.com.position);
+        let config = HeaveConfig {
+            mass: body.mass,
+            gravity: self.gravity.z,
+            position: com.z,
+            velocity: body.lin_vel.z,
+            damping,
+            amplitude: if s.kind == "regular" { s.amplitude } else { 0. },
+            period: if s.kind == "regular" {
+                TAU / s.omega
+            } else {
+                1.
+            },
+            phase: s.phase_rad,
+            ramp_duration: t.ramp_duration,
+        };
+        Ok(config)
+    }
+
+    /// The hydrodynamic data of [`SPHERE_5M_H5`] under the gravity of the wrapper. The FSI
+    /// parser passes its gravity to `ChFsiFluidSystemTDPF`, whose model builder gives it to
+    /// the SEA-Stack `HydrostaticsComponent`: the buoyancy is `rho (-g) V` and the
+    /// stiffness `rho |g| A`. The excitation keeps the `rho g` of the HDF5 file
+    /// ([`SPHERE_5M_GRAVITY`]), which the HDF5 reader applies, and the wave keeps the
+    /// gravity of the file. Both loads therefore scale by `-g_z / 9.81` here.
+    pub fn heave_model(&self) -> Result<HeaveModel, BuildError> {
+        let config = self.heave_config()?;
+        let scale = -config.gravity / SPHERE_5M_GRAVITY;
+        let mut model = HeaveModel::sphere_5m();
+        model.buoyancy *= scale;
+        model.stiffness *= scale;
+        Ok(model)
+    }
+
+    /// The running heave model of [`FsiDescription::heave_config`] and
+    /// [`FsiDescription::heave_model`]; step it with [`FsiDescription::step`] (s).
+    pub fn heave(&self) -> Result<Heave, BuildError> {
+        let config = self.heave_config()?;
+        Heave::new(self.heave_model()?, config).ok_or_else(|| BuildError {
+            part: Part::Fluid,
+            name: self.fluid_file.clone(),
+            reason: "invalid heave settings".into(),
+        })
+    }
+}

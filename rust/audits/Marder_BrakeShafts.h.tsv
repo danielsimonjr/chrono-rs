@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+Marder_BrakeShafts(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions Marder_BrakeShafts hold the parameters of the constructed class; read by TrackBrake::from_json.
+~Marder_BrakeShafts()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMaxBrakingTorque()	39	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackBrake::from_json (force laws sampled at sign changes and zero rate).
+GetShaftInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackBrake::from_json (force laws sampled at sign changes and zero rate).

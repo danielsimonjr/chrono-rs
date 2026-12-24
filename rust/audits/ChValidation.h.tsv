@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+class ChApi ChValidation	42	rust/src/utils_validation.rs Validation	validateData	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Stateless result of a successful process; invalid input gives None.
+enum class NormType	45	rust/src/utils_validation.rs NormType	validateData passes(kind)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — L2, RMS and INF tests at, below and above the largest norm.
+typedef std::vector<std::string> Headers	48	rust/src/utils_validation.rs Data::headers	missing	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Headers of the parsed file text.
+typedef ChVectorDynamic<> DataVector	51	rust/src/utils_validation.rs Validation::norms	validateData l2/rms/inf	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Slices of f64.
+typedef std::vector<DataVector> Data	54	rust/src/utils_validation.rs Data	validateData columns	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Equal-length finite columns, time first.
+ChValidation()	56	missing — not needed: a Validation exists only after a successful process	missing	missing — not needed: no empty state.
+~ChValidation()	57	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+bool Process(const std::string& sim_filename, const std::string& ref_filename)	62	rust/src/utils_validation.rs Data::parse + Validation::compare	validateData(text, text)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — The caller reads the files; eleven cases.
+bool Process(const Data& sim_data, const Data& ref_data)	69	rust/src/utils_validation.rs Validation::compare	validateData(columns, columns)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Shorter table bounds the rows; time and column mismatches rejected.
+bool Process(const std::string& sim_filename)	75	rust/src/utils_validation.rs Data::parse + Validation::of	validateData(text)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Single tables from text with comments.
+bool Process(const Data& sim_data)	79	rust/src/utils_validation.rs Validation::of	validateData(columns)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Empty tables are rejected; C++ reads data[0] before its check.
+GetNumColumns()	83	rust/src/utils_validation.rs Validation::num_columns	validateData l2.length + 1	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Time included.
+GetNumRows()	86	rust/src/utils_validation.rs Validation::num_rows	missing	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Rows of the simulation table.
+GetHeadersSimData()	89	rust/src/utils_validation.rs Data::headers	missing	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Headers read from the file text.
+GetSimData()	92	rust/src/utils_validation.rs Validation::sim	missing	rust/src/utils_validation.rs unit tests — Columns as given.
+GetHeadersRefData()	95	rust/src/utils_validation.rs Validation::reference	missing	rust/src/utils_validation.rs unit tests — Empty headers for column input.
+GetRefData()	98	rust/src/utils_validation.rs Validation::reference	missing	rust/src/utils_validation.rs unit tests — None after Validation::of.
+GetL2norm(size_t col)	101	rust/src/utils_validation.rs Validation::norms(NormType::L2).get	validateData l2[k]	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Bit for bit.
+GetRMSnorm(size_t col)	104	rust/src/utils_validation.rs Validation::norms(NormType::Rms).get	validateData rms[k]	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Bit for bit.
+GetINFnorm(size_t col)	107	rust/src/utils_validation.rs Validation::norms(NormType::Inf).get	validateData inf[k]	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Bit for bit.
+GetL2norms()	110	rust/src/utils_validation.rs Validation::norms	validateData l2	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Eigen reduction order.
+GetRMSnorms()	113	rust/src/utils_validation.rs Validation::norms	validateData rms	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — sqrt(sum / n).
+GetINFnorms()	116	rust/src/utils_validation.rs Validation::norms	validateData inf	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Largest magnitude.
+static Data CreateData(const std::vector<std::vector<double>>& columns)	121	rust/src/utils_validation.rs Data::from_columns	validateData columns	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Ragged columns are rejected; C++ reads past a short column.
+static Data ReadDataFile(const std::string& filename, Headers& headers)	125	rust/src/utils_validation.rs Data::parse	validateData(text)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Comments, headers, extra fields ignored; short or blank lines rejected.
+static bool Test(const std::string& sim_filename, const std::string& ref_filename, NormType norm_type, double tolerance, DataVector& norms)	133	rust/src/utils_validation.rs Validation::passes	validateData passes	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — File pairs with RMS tolerance 1e3.
+static bool Test(const Data& sim_data, const Data& ref_data, NormType norm_type, double tolerance, DataVector& norms)	142	rust/src/utils_validation.rs Validation::passes	validateData passes	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Norm equal to the tolerance passes.
+static bool Test(const std::string& sim_filename, NormType norm_type, double tolerance, DataVector& norms)	152	rust/src/utils_validation.rs Validation::passes	validateData passes	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Single file tables.
+static bool Test(const Data& sim_data, NormType norm_type, double tolerance, DataVector& norms)	157	rust/src/utils_validation.rs Validation::passes	validateData passes	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Single column tables.
+static std::string GetNormTypeAsString(NormType type)	160	rust/src/utils_validation.rs NormType::name	missing	rust/src/utils_validation.rs unit tests — L2, RMS, L-infinity.
+ChApi void SetValidationDataPath(const std::string& path)	183	rust/src/utils_validation.rs validation_data_file	missing	rust/src/utils_validation.rs unit tests — The prefix is an argument, not a global.
+ChApi const std::string& GetValidationDataPath()	187	rust/src/utils_validation.rs DEFAULT_VALIDATION_DATA_PATH	missing	rust/src/utils_validation.rs unit tests — ../data/.
+ChApi std::string GetValidationDataFile(const std::string& filename)	192	rust/src/utils_validation.rs validation_data_file	missing	rust/src/utils_validation.rs unit tests — Prefix followed by the name.

@@ -1,0 +1,13 @@
+{
+	"timestepper"	:
+	{
+		"_type"	: "ChTimestepperLeapfrog",
+		"_object_ID"	: 1000000001,
+		"_version_ChTimestepperLeapfrog"	: 0,
+		"_version"	: 1,
+		"c_penalty"	:
+		{
+			"_reference_ID"	: 0
+		}
+	}
+}

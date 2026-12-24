@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+CH_PI	18	rust/src/math/utils.rs PI	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). Same double as std::f64::consts::PI.
+CH_PI_2	19	rust/src/math/utils.rs PI_2	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_PI_3	20	rust/src/math/utils.rs PI_3	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). The C++ literal, one unit in the last place below π/3.
+CH_PI_4	21	rust/src/math/utils.rs PI_4	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_2PI	22	rust/src/math/utils.rs TWO_PI	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_RAD_TO_DEG	23	rust/src/math/utils.rs RAD_TO_DEG	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_DEG_TO_RAD	24	rust/src/math/utils.rs DEG_TO_RAD	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_RPM_TO_RAD_S	25	rust/src/math/utils.rs RPM_TO_RAD_S	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_RAD_S_TO_RPM	26	rust/src/math/utils.rs RAD_S_TO_RPM	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_SQRT_2	28	rust/src/math/utils.rs SQRT_2	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_1_3	30	rust/src/math/utils.rs ONE_THIRD	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_1_6	31	rust/src/math/utils.rs ONE_SIXTH	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_2_3	32	rust/src/math/utils.rs TWO_THIRDS	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 
+CH_4_3	33	rust/src/math/utils.rs FOUR_THIRDS	createMathUtils u.constants	rust/tests/core_utils.rs + rust/tests/core_utils.mjs — Compared to the bit with the compiled constant (CONSTANTS lists them in header order). 

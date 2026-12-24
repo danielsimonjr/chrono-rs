@@ -1,0 +1,79 @@
+#=============================================================================
+# CMake configuration file for the Chrono modal module
+# 
+# Cannot be used stand-alone (it's loaded by CMake config. file in parent dir.)
+#=============================================================================
+
+option(CH_ENABLE_MODULE_MODAL "Enable the Chrono Modal module" OFF)
+
+# Return now if this module is not enabled
+if(NOT CH_ENABLE_MODULE_MODAL)
+  return()
+endif()
+
+message(STATUS "\n==== Chrono Modal module ====\n")
+
+#-----------------------------------------------------------------------------
+
+set(Chrono_MODAL_SOURCES 
+    ChCmsAssembly.cpp
+    ChCmsDamping.cpp
+)
+
+set(Chrono_MODAL_HEADERS
+    ChApiModal.h
+    ChCmsAssembly.h
+    ChCmsDamping.h
+)
+
+source_group("" FILES ${Chrono_MODAL_SOURCES} ${Chrono_MODAL_HEADERS})
+
+# ------------------------------------------------------------------------------
+# Set dependencies on other Chrono modules
+# ------------------------------------------------------------------------------
+
+set(DEPENDENCIES_MODAL "")
+
+set(DEPENDENCIES_MODAL ${DEPENDENCIES_MODAL} PARENT_SCOPE)
+
+#-----------------------------------------------------------------------------
+# Add the Chrono_modal library
+#-----------------------------------------------------------------------------
+
+add_library(Chrono_modal ${Chrono_MODAL_SOURCES} ${Chrono_MODAL_HEADERS})
+add_library(Chrono::modal ALIAS Chrono_modal)
+
+set_target_properties(Chrono_modal PROPERTIES DEBUG_POSTFIX ${CH_DEBUG_POSTFIX})
+
+if(CH_WHOLE_PROG_OPT)
+  set_target_properties(Chrono_modal PROPERTIES COMPILE_FLAGS "/GL")
+  set_target_properties(Chrono_modal PROPERTIES LINK_FLAGS "/LTCG")
+endif()
+
+if (CH_STATIC)
+  set_target_properties(Chrono_modal PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+if(MSVC)
+  set_target_properties(Chrono_modal PROPERTIES MSVC_RUNTIME_LIBRARY ${CH_MSVC_RUNTIME_LIBRARY})
+endif()
+
+target_compile_definitions(Chrono_modal PRIVATE $<$<COMPILE_LANGUAGE:CXX>:CH_API_COMPILE_MODAL>)
+
+target_link_libraries(Chrono_modal PRIVATE Chrono_core)
+
+install(TARGETS Chrono_modal
+        EXPORT ChronoTargets
+        RUNTIME DESTINATION bin
+        LIBRARY DESTINATION lib
+        ARCHIVE DESTINATION lib
+        INCLUDES DESTINATION include/chrono_modal
+        )
+
+#-------------------------------------------------------------------------------
+# Install files
+#-------------------------------------------------------------------------------
+
+# Old way
+install(FILES ${Chrono_MODAL_HEADERS}
+        DESTINATION include/chrono_modal)

@@ -1,0 +1,101 @@
+name	line	rust	js	evidence
+class ChFieldData	40	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The per-point tree flattens to point_width values per point, leaves A before B; the replay reads the committed plastic strain of every point.
+~ChFieldData()	42	missing: automatic cleanup	missing	missing: no state
+GetNthSubData(int n)	52	rust/src/field/stress.rs StressMaterial::stress_at	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — A parallel material splits the slice of a point at the width of part A, as GetNthSubData(0) and (1).
+VisitTree(VisitorFunc&& visitor)	57	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — The flat layout visits the leaves in the order of the tree; the early stop has no use without state offsets.
+ForEach(VisitorFunc&& visitor)	67	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — The flat layout visits the leaves in the order of the tree.
+visit_tree_recursive(VisitorFunc&& visitor)	74	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — Private helper of VisitTree.
+visit_each_recursive(VisitorFunc&& visitor)	84	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — Private helper of ForEach.
+class ChApi ChFieldDataStateless	103	rust/src/field/stress/plastic.rs VonMisesPlastic	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The plastic strain of a point is stateless data; the generator derives its point data from this class.
+class ChApi ChFieldDataNONE	112	missing: no polymorphic per-point data tree	missing	missing: no port
+class ChFieldDataState	125	missing: no polymorphic per-point data tree	missing	missing: no port
+IsFirstOrder()	131	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
+State()	134	missing: dummy position-level state of first-order fields; positions of Pos3D are a call argument	missing	missing: no port
+StateDt()	137	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperature	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature fields keep T at velocity level, as the replay does.
+Load()	140	rust/src/thermal.rs ThermalMesh::set_power	createThermalMesh setPower	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Nodal heat input; the replay writes Load()[0].
+GetVariable()	143	missing: no ChVariables	missing	missing: system interface
+SetFixed(bool fixed)	147	rust/src/thermal.rs ThermalMesh::set_fixed	createThermalMesh setFixed	rust/tests/thermal_prescribed.rs + rust/tests/thermal_prescribed.mjs — Flags toggled between steps; that replay fixes ChNodeFEAxyzP nodes, the same flag for a temperature.
+IsFixed()	148	rust/src/thermal.rs ThermalMesh::is_fixed	createThermalMesh isFixed	rust/tests/thermal_prescribed.rs + rust/tests/thermal_prescribed.mjs — Fixed flags of the prescribed-temperature replay.
+GetNumCoordsPosLevel()	151	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+GetNumCoordsVelLevel()	152	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+StaticGetNumCoordsPosLevel()	153	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+StaticGetNumCoordsVelLevel()	154	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+DataGetOffsetPosLevel()	156	missing: no state offsets	missing	missing: system interface
+DataGetOffsetVelLevel()	157	missing: no state offsets	missing	missing: system interface
+DataSetOffsetPosLevel(const unsigned int moff)	158	missing: no state offsets	missing	missing: system interface
+DataSetOffsetVelLevel(const unsigned int moff)	159	missing: no state offsets	missing	missing: system interface
+DataIntStateGather(const unsigned int off_x	161	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateScatter(const unsigned int off_x	166	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a)	171	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a)	172	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateIncrement(const unsigned int off_x	173	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateGetIncrement(const unsigned int off_x	182	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	191	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadResidual_Mv(const unsigned int off	192	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadLumpedMass_Md(const unsigned int off	196	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntToDescriptor(const unsigned int off_v, const ChStateDelta& v, const ChVectorDynamic<>& R)	200	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntFromDescriptor(const unsigned int off_v, ChStateDelta& v)	201	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+InjectVariables(ChSystemDescriptor& descriptor)	202	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+class ChFieldDataGeneric	220	missing: no generic n-state data; the temperature instance maps to ThermalMesh	missing	missing: no port
+ChFieldDataGeneric()	222	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature given, rate and power start at zero.
+State()	230	missing: dummy position-level state of first-order fields	missing	missing: no port
+StateDt()	232	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperature	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — N = 1 temperature instance only.
+Load()	234	rust/src/thermal.rs ThermalMesh::set_power	createThermalMesh setPower	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — N = 1 temperature instance only.
+GetVariable()	236	missing: no ChVariables	missing	missing: system interface
+SetFixed(bool fixed)	238	rust/src/thermal.rs ThermalMesh::set_fixed	createThermalMesh setFixed	rust/tests/thermal_prescribed.rs + rust/tests/thermal_prescribed.mjs — N = 1 temperature instance; flags toggled between steps.
+IsFixed()	241	rust/src/thermal.rs ThermalMesh::is_fixed	createThermalMesh isFixed	rust/tests/thermal_prescribed.rs + rust/tests/thermal_prescribed.mjs — N = 1 temperature instance.
+GetNumCoordsPosLevel()	246	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+GetNumCoordsVelLevel()	247	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+StaticGetNumCoordsPosLevel()	248	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+StaticGetNumCoordsVelLevel()	249	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+DataIntStateGather(const unsigned int off_x	251	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateScatter(const unsigned int off_x	260	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a)	269	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a)	270	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	272	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadResidual_Mv(const unsigned int off	276	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadLumpedMass_Md(const unsigned int off	283	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntToDescriptor(const unsigned int off_v, const ChStateDelta& v, const ChVectorDynamic<>& R)	293	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntFromDescriptor(const unsigned int off_v, ChStateDelta& v)	298	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+InjectVariables(ChSystemDescriptor& descriptor)	302	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+class ChFieldDataPos3D	322	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Positions and velocities per node are call arguments.
+ChFieldDataPos3D()	324	missing: no stored node state	missing	missing: no port
+GetPos()	334	missing: given by the caller	missing	missing: no port
+SetPos(const ChVector3d mpos)	335	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — positions argument; the replay calls SetPos before evaluating.
+GetPosDt()	337	missing: given by the caller	missing	missing: no port
+SetPosDt(const ChVector3d mposdt)	338	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — velocities argument; the replay calls SetPosDt.
+GetPosDt2()	340	missing: accelerations are not used by the element functions	missing	missing: no port
+SetPosDt2(const ChVector3d mposdtdt)	341	missing: accelerations are not used by the element functions	missing	missing: no port
+GetLoad()	343	missing: nodal loads of field models are not ported	missing	missing: no port
+SetLoad(const ChVector3d mF)	344	rust/src/field/model.rs DeformationModel::set_load	missing	rust/tests/field_model.rs — A constant nodal force in N on a deformation field model.
+Vpos()	347	missing: collision auxiliary, not ported	missing	missing: no port
+State()	351	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — x is the positions argument.
+StateDt()	353	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — dx/dt is the velocities argument.
+Load()	355	missing: nodal loads of field models are not ported	missing	missing: no port
+GetVariable()	357	missing: no ChVariables	missing	missing: system interface
+SetFixed(bool fixed)	359	rust/src/thermoelastic.rs Loads	parseMesh stepThermoelastic	rust/tests/field_thermoelastic.rs + rust/tests/field_thermoelastic.mjs — Clamped displacement nodes (Loads.fixed) of the thermoelastic step.
+IsFixed()	362	missing: Loads.fixed is input only	missing	missing: no port
+GetNumCoordsPosLevel()	367	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+GetNumCoordsVelLevel()	368	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+StaticGetNumCoordsPosLevel()	369	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+StaticGetNumCoordsVelLevel()	370	missing: coordinate counts are fixed by each Rust type	missing	missing: constant
+DataIntStateGather(const unsigned int off_x	372	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateScatter(const unsigned int off_x	381	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a)	391	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a)	394	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	398	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadResidual_Mv(const unsigned int off	402	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntLoadLumpedMass_Md(const unsigned int off	409	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntToDescriptor(const unsigned int off_v, const ChStateDelta& v, const ChVectorDynamic<>& R)	418	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+DataIntFromDescriptor(const unsigned int off_v, ChStateDelta& v)	423	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+InjectVariables(ChSystemDescriptor& descriptor)	427	missing: ChSystem state exchange is not ported; ThermalMesh and the element functions keep plain arrays	missing	missing: system interface
+class ChFieldDataScalar	446	missing: no generic scalar or vector data	missing	missing: no port
+class ChFieldDataVector	448	missing: no generic scalar or vector data	missing	missing: no port
+class ChFieldDataTemperature	450	rust/src/thermal.rs ThermalMesh	createThermalMesh addNode	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Temperature, rate, fixed flag and power per node.
+IsFirstOrder()	452	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
+_dummy_()	454	missing: no dummy position-level state	missing	missing: no port
+T()	455	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperature	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — The replay writes T() initially and reads it each step.
+class ChFieldDataElectricPotential	458	missing: no potential data; rust/src/field/electrodes.rs ports the older ChContinuumElectrostatics path	missing	missing: no port
+IsFirstOrder()	460	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port
+_dummy_()	462	missing: no potential data	missing	missing: no port
+V()	463	missing: no potential data	missing	missing: no port

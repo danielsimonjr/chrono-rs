@@ -1,0 +1,100 @@
+name	line	rust	js	evidence
+ChVector3()	41	rust/src/math.rs Vec3::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+ChVector3(Real x, Real y, Real z)	42	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
+ChVector3(Real a)	43	rust/src/math/vector.rs Vec3::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+ChVector3(const ChVector3<Real>& other)	44	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+ChVector3(const ChVector3<RealB>& other)	48	rust/src/math/single.rs Vec3f::from	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Component conversion to and from Vec3.
+x()	51	rust/src/math.rs Vec3::x	[0]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
+y()	52	rust/src/math.rs Vec3::y	[1]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
+z()	53	rust/src/math.rs Vec3::z	[2]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
+x() const	54	rust/src/math.rs Vec3::x	[0]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
+y() const	55	rust/src/math.rs Vec3::y	[1]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
+z() const	56	rust/src/math.rs Vec3::z	[2]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Public field and component of a JS array.
+data()	59	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+data() const	60	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+ChVector3(const Eigen::MatrixBase<Derived>& vec, …)	66	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+eigen()	75	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+eigen() const	76	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+operator=(const Eigen::MatrixBase<Derived>& vec)	82	rust/src/math/mapped.rs Vec3::map, Mapped::get, Mapped::set	createMappedMath.vector	rust/tests/core_mapped.rs + rust/tests/core_mapped.mjs — Live contiguous double components and evaluated expressions. No Eigen ABI.
+Set(Real x, Real y, Real z)	92	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
+Set(const ChVector3<Real>& v)	95	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+Set(Real s)	98	rust/src/math/vector.rs Vec3::splat	Array.fill	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+SetNull()	101	rust/src/math.rs Vec3::ZERO	array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+IsNull() const	104	rust/src/math.rs Vec3::ZERO and PartialEq	createVector3Math.compare.equal against zero	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Equals(const ChVector3<Real>& other) const	107	rust/src/math.rs Vec3::PartialEq	createVector3Math.compare.equal	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Equals(const ChVector3<Real>& other, Real tol) const	110	rust/src/math/vector.rs Vec3::equals_within	createVector3Math.compare.within	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Length() const	115	rust/src/math.rs Vec3::norm	createVector3Math.lengths.norm	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Length2() const	118	rust/src/math.rs Vec3::norm_squared	createVector3Math.lengths.squared	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+LengthInf() const	121	rust/src/math/vector.rs Vec3::norm_inf	createVector3Math.lengths.infinity	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator[](unsigned index)	131	rust/src/math/vector.rs Vec3::Index / IndexMut	[index]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator[](unsigned index) const	132	rust/src/math/vector.rs Vec3::Index / IndexMut	[index]	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator=(const ChVector3<Real>& other)	135	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+operator=(const ChVector3<RealB>& other)	139	rust/src/math/single.rs Vec3f::from	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Replace a value with its converted copy.
+operator+() const	142	rust/src/math.rs Vec3: Copy	slice	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+operator-() const	143	rust/src/math.rs Vec3::Neg	createVector3Math.negate	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator+(const ChVector3<Real>& other) const	146	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator+=(const ChVector3<Real>& other)	147	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator-(const ChVector3<Real>& other) const	150	rust/src/math.rs Vec3::Sub	createVector3Math.subtract	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator-=(const ChVector3<Real>& other)	151	rust/src/math.rs Vec3::Sub	createVector3Math.subtract	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator*(const ChVector3<Real>& other) const	155	rust/src/math/vector.rs Vec3::component_mul	createVector3Math.multiply	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator*=(const ChVector3<Real>& other)	156	rust/src/math/vector.rs Vec3::component_mul	createVector3Math.multiply	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator/(const ChVector3<Real>& other) const	161	rust/src/math/vector.rs Vec3::component_div	createVector3Math.divide	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator/=(const ChVector3<Real>& other)	162	rust/src/math/vector.rs Vec3::component_div	createVector3Math.divide	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator*(Real s) const	165	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator*=(Real s)	166	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator/(Real v) const	169	rust/src/math.rs Vec3::Div<f64>	createVector3Math.divideScalar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator/=(Real v)	170	rust/src/math.rs Vec3::Div<f64>	createVector3Math.divideScalar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator^(const ChVector3<Real>& other) const	174	rust/src/math.rs Vec3::dot	createVector3Math.dot	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator%(const ChVector3<Real>& other) const	178	rust/src/math.rs Vec3::cross	createVector3Math.cross	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator%=(const ChVector3<Real>& other)	179	rust/src/math.rs Vec3::cross	createVector3Math.cross	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Test covers the value, with assignment by the caller.
+operator<=(const ChVector3<Real>& other) const	182	rust/src/math/vector.rs Vec3::all_le	createVector3Math.compare.le	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator>=(const ChVector3<Real>& other) const	183	rust/src/math/vector.rs Vec3::all_le (reverse)	createVector3Math.compare.ge	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator<(const ChVector3<Real>& other) const	184	rust/src/math/vector.rs Vec3::all_lt	createVector3Math.compare.lt	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator>(const ChVector3<Real>& other) const	185	rust/src/math/vector.rs Vec3::all_lt (reverse)	createVector3Math.compare.gt	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator==(const ChVector3<Real>& other) const	186	rust/src/math.rs Vec3::PartialEq	createVector3Math.compare.equal	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator!=(const ChVector3<Real>& other) const	187	rust/src/math.rs Vec3::PartialEq	createVector3Math.compare.equal (negate)	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Add(const ChVector3<Real>& A, const ChVector3<Real>& B)	192	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Sub(const ChVector3<Real>& A, const ChVector3<Real>& B)	195	rust/src/math.rs Vec3::Sub	createVector3Math.subtract	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Mul(const ChVector3<Real>& A, Real s)	198	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Scale(Real s)	201	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Abs()	204	rust/src/math/vector.rs Vec3::abs	createVector3Math.abs	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Cross(const ChVector3<Real>& A, const ChVector3<Real>& B)	207	rust/src/math.rs Vec3::cross	createVector3Math.cross	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Cross(const ChVector3<Real> other) const	210	rust/src/math.rs Vec3::cross	createVector3Math.cross	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Dot(const ChVector3<Real>& B) const	213	rust/src/math.rs Vec3::dot	createVector3Math.dot	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Normalize()	218	rust/src/math/vector.rs Vec3::normalize	createVector3Math.normalize	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+GetNormalized() const	222	rust/src/math/vector.rs Vec3::normalized	createVector3Math.normalize	rust/tests/core_vector3.rs (not named) + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+SetLength(Real s)	225	rust/src/math/vector.rs Vec3::with_length	createVector3Math.withLength	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+GetDirectionAxesAsX(ChVector3<Real>& Vx, …)	232	rust/src/basis.rs Vec3::direction_axes_as_x	createBasis	rust/tests/core_basis3.rs + rust/tests/core_basis3.mjs — Equivalent value operation for f64.
+GetDirectionAxesAsY(ChVector3<Real>& Vx, …)	241	rust/src/basis.rs Vec3::direction_axes_as_y	createBasis	rust/tests/core_basis3.rs + rust/tests/core_basis3.mjs — Equivalent value operation for f64.
+GetDirectionAxesAsZ(ChVector3<Real>& Vx, …)	250	rust/src/basis.rs Vec3::direction_axes_as_z	createBasis	rust/tests/core_basis3.rs + rust/tests/core_basis3.mjs — Equivalent value operation for f64.
+GetMaxComponent() const	256	rust/src/math/vector.rs Vec3::chrono_max_component	createVector3Math.lengths.chronoMaxComponent	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Matches C++ signed Y selection.
+GetOrthogonalVector() const	259	rust/src/math/vector.rs Vec3::chrono_orthogonal	createVector3Math.chronoOrthogonal	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+ArchiveOut(ChArchiveOut& archive_out)	262	rust/src/chrono_archive/math_archive.rs MathArchive::to_json	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
+ArchiveIn(ChArchiveIn& archive_in)	265	rust/src/chrono_archive/math_archive.rs MathArchive::parse	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named by-value root in a versioned JSON stream.
+ChVector3d	288	rust/src/math.rs Vec3	[x, y, z] number array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs (not named) — Equivalent value operation for f64.
+ChVector3f	297	rust/src/math/single.rs Vec3f	createSingleMath.vector	rust/tests/core_single.rs + rust/tests/core_single.mjs — Cartesian f32 arithmetic, dot, cross and normalization.
+ChVector3i	306	rust/src/math/single.rs Vec3i	createSingleMath.scaleInteger	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Signed i32 components, boolean masks and f64 scaling of XYZ integers.
+ChVector3b	315	rust/src/math/single.rs Vec3b	createSingleMath.integerMask	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Signed i32 components, boolean masks and f64 scaling of XYZ integers.
+VNULL	336	rust/src/math.rs Vec3::ZERO	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+VECT_X	337	rust/src/math.rs Vec3::X	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+VECT_Y	338	rust/src/math.rs Vec3::Y	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+VECT_Z	339	rust/src/math.rs Vec3::Z	literal array	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
+Vdot(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	347	rust/src/math.rs Vec3::dot	createVector3Math.dot	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vset(ChVector3<RealA>& v, RealA mx, RealA my, RealA mz)	352	rust/src/math.rs Vec3::new	array	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Use a value or assignment. No separate setter required.
+Vadd(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	359	rust/src/math.rs Vec3::Add	createVector3Math.add	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vsub(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	368	rust/src/math.rs Vec3::Sub	createVector3Math.subtract	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vcross(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	377	rust/src/math.rs Vec3::cross	createVector3Math.cross	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vmul(const ChVector3<RealA>& va, RealB fact)	386	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vlength(const ChVector3<RealA>& va)	395	rust/src/math.rs Vec3::norm	createVector3Math.lengths.norm	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vnorm(const ChVector3<RealA>& va)	400	rust/src/math.rs Vec3::normalized	createVector3Math.normalize	rust/tests/core_vector3.rs (not named) + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vequal(const ChVector3<RealA>& va, const ChVector3<RealB>& vb)	407	rust/src/math.rs Vec3::PartialEq	createVector3Math.compare.equal	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vnotnull(const ChVector3<RealA>& va)	412	rust/src/math.rs Vec3::ZERO and PartialEq	createVector3Math.compare.equal against zero (negate)	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vmin(const ChVector3<RealA>& va, const ChVector3<RealA>& vb)	417	rust/src/math/vector.rs Vec3::min	createVector3Math.min	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+Vmax(const ChVector3<RealA>& va, const ChVector3<RealA>& vb)	426	rust/src/math/vector.rs Vec3::max	createVector3Math.max	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+VangleYZplane(const ChVector3<RealA>& va)	436	rust/src/math/vector.rs Vec3::angle_yz	createVector3Math.unitAngles.yz	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+VangleYZplaneNorm(const ChVector3<RealA>& va)	442	rust/src/math/vector.rs Vec3::polar_angle	createVector3Math.unitAngles.polar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+VangleRX(const ChVector3<RealA>& va)	449	rust/src/math/vector.rs Vec3::angle_rx	createVector3Math.unitAngles.rx	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — JS requires a unit direction. The returned angle is unsigned.
+VfromPolar(double norm_angle, double pol_angle)	464	rust/src/math/vector.rs Vec3::from_polar	createVector3Math.fromPolar	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator<<(std::ostream& out, const ChVector3<Real>& v)	478	rust/src/math/stream.rs Display	formatMathValue	rust/tests/core_stream.rs + rust/tests/core_stream.mjs — Classic locale, defaultfloat, variable precision.
+operator*(typename std::common_type<Real>::type s, const ChVector3<Real>& V)	1063	rust/src/math.rs Vec3::Mul<f64>	createVector3Math.scale	rust/tests/core_vector3.rs + rust/tests/core_vector3.mjs — Equivalent value operation for f64.
+operator*(double s, const ChVector3<Real>& V)	1070	rust/src/math/single.rs f64 * Vec3i	createSingleMath.scaleInteger	rust/tests/core_single_frames.rs + rust/tests/core_single_frames.mjs — Signed i32 components, boolean masks and f64 scaling of XYZ integers.

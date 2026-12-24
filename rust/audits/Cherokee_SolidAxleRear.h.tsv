@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+Cherokee_SolidAxleRear	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader LeafSpec; the spring with stops and the degressive shock match the class functors.
+Cherokee_SolidAxleRear()	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader LeafSpec; the spring with stops and the degressive shock match the class functors.
+~Cherokee_SolidAxleRear()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

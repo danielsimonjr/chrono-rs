@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+AIDriver(	37	rust/src/driver/ai.rs AiDriver::from_json	createAiDriver	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — Gains, threshold and steering map of the file against the compiled class.
+~AIDriver(	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+CalculateSteering(	49	rust/src/driver/ai.rs AiDriver::steering_for	createAiDriver driver.synchronize	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — The steering_for value of each row of the file driver.

@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+Gator_EngineSimple(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
+~Gator_EngineSimple()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

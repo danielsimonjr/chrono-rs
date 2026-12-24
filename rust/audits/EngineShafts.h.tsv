@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+EngineShafts(	35	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::from_json	createShaftCoupledSystem system.addShaftPowertrainAssembly	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — two engine files read; parameters compared with the compiled class.
+EngineShafts(	36	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::from_json	createShaftCoupledSystem system.addShaftPowertrainAssembly	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — two engine files read; parameters compared with the compiled class.
+~EngineShafts(	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMotorBlockInertia(	39	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::engine_inertias	createShaftCoupledSystem assembly.parameters	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — entry 0 against the compiled class.
+GetMotorshaftInertia(	40	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::engine_inertias	createShaftCoupledSystem assembly.parameters	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — entry 1 against the compiled class.
+SetEngineTorqueMap(	42	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::engine_maps	createShaftCoupledSystem assembly.parameters	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — the torque knots in rad/s.
+SetEngineLossesMap(	43	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::engine_maps	createShaftCoupledSystem assembly.parameters	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — the losses knots in rad/s.

@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChCamera	29	rust/src/assets/shape.rs Camera	createAssetShapes camera	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Every member replayed to the bit (rows 7). rust/src/exchange_povray.rs Camera writes a camera to POV-Ray.
+ChCamera()	31	rust/src/assets/shape.rs Camera::default	createAssetShapes camera.getPosition	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Defaults replayed to the bit: at (0, 1, 1) aiming at the origin, Y up, 50 degrees, FOV 3, ratio 4/3.
+~ChCamera()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+SetPosition	36	rust/src/assets/shape.rs Camera::set_position	createAssetShapes camera.setPosition	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetPosition	40	rust/src/assets/shape.rs Camera::position	createAssetShapes camera.getPosition	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read after the default and the setters.
+SetAimPoint	44	rust/src/assets/shape.rs Camera::set_aim_point	createAssetShapes camera.setAimPoint	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetAimPoint	48	rust/src/assets/shape.rs Camera::aim_point	createAssetShapes camera.getAimPoint	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read after the default and the setters.
+SetUpVector	52	rust/src/assets/shape.rs Camera::set_up_vector	createAssetShapes camera.setUpVector	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Normalized as GetNormalized does; a zero vector gives the X axis.
+GetUpVector	56	rust/src/assets/shape.rs Camera::up_vector	createAssetShapes camera.getUpVector	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Normalized as GetNormalized does; a zero vector gives the X axis.
+SetAngle	60	rust/src/assets/shape.rs Camera::set_angle	createAssetShapes camera.setAngle	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Degrees, finite only.
+GetAngle	63	rust/src/assets/shape.rs Camera::angle	createAssetShapes camera.getAngle	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Degrees.
+SetFOV	66	rust/src/assets/shape.rs Camera::set_fov	createAssetShapes camera.setFOV	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetFOV	69	rust/src/assets/shape.rs Camera::fov	createAssetShapes camera.getFOV	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 3.
+SetHVratio	73	rust/src/assets/shape.rs Camera::set_hv_ratio	createAssetShapes camera.setHVratio	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetHVratio	77	rust/src/assets/shape.rs Camera::hv_ratio	createAssetShapes camera.getHVratio	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 4/3.
+SetOrthographic	81	rust/src/assets/shape.rs Camera::set_orthographic	createAssetShapes camera.setOrthographic	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read back with IsOrthographic.
+IsOrthographic	85	rust/src/assets/shape.rs Camera::is_orthographic	createAssetShapes camera.isOrthographic	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default false.
+Update	89	rust/src/assets/shape.rs Camera::update	createAssetShapes camera.update	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The base class does nothing, as in C++.
+ArchiveOut	92	missing	missing	missing — Visual asset serialization.
+ArchiveIn	95	missing	missing	missing — Visual asset deserialization.

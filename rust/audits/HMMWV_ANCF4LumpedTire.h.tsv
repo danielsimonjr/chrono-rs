@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+HMMWV_ANCF4LumpedTire()	31	rust/src/tire_fea.rs TireSpec::hmmwv_ancf4_lumped	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 7 and 9.
+~HMMWV_ANCF4LumpedTire()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetMeshResolution()	43	rust/src/tire_fea.rs TireSpec::hmmwv_ancf4_lumped	createFeaTire setDivisions	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 9.
+SetContactMaterial()	50	missing — no contact surface	missing	missing
+GetRadius()	53	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetRimRadius()	56	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetWidth()	59	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetDefaultPressure()	62	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetConnectedNodes()	65	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
+CreateMesh()	69	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
+CreateContactMaterial()	72	rust/src/tire_fea.rs TireSpec::hmmwv_ancf4_lumped	missing — createFeaTire loads the preset but returns no contact material	missing — TireSpec::hmmwv_ancf4_lumped leaves the contact material unset, as the empty C++ override does; no test compares it.

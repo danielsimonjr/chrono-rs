@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRotationAxis	30	rust/src/rotation_law.rs RotationAxis	createRotationAxis	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Rotation about a fixed axis by a scalar angle law.
+ChFunctionRotationAxis()	32	rust/src/rotation_law.rs RotationAxis::default	createRotationAxis	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Z axis and zero angle, as in C++.
+ChFunctionRotationAxis(const ChFunctionRotationAxis& other)	33	missing — n/a: copy of a value type; Clone of RotationAxis (rust/src/rotation_law.rs).	missing — n/a: copy of a value type; Clone of RotationAxis (rust/src/rotation_law.rs).	missing — n/a: copy of a value type; Clone of RotationAxis (rust/src/rotation_law.rs).
+~ChFunctionRotationAxis()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	37	missing — n/a: copy of a value type; Clone of RotationAxis (rust/src/rotation_law.rs).	missing — n/a: copy of a value type; Clone of RotationAxis (rust/src/rotation_law.rs).	missing — n/a: copy of a value type; Clone of RotationAxis (rust/src/rotation_law.rs).
+SetFunctionAngle(std::shared_ptr<ChFunction> mx)	40	rust/src/rotation_law.rs RotationAxis::new	createRotationAxis options.angle	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Sample [angle, rate, acceleration] in radians.
+GetFunctionAngle()	43	missing	missing	missing — not needed: the caller keeps the angle closure.
+SetAxis(const ChVector3d& mv)	46	rust/src/rotation_law.rs RotationAxis::new	createRotationAxis options.axis	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Unit length within 1e-10 required. C++ stores any vector.
+GetAxis()	49	rust/src/chrono_archive/sequence.rs SequenceArchive::axes	loadSequenceArchive.axes	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Archived axes. The closure form has no getter.
+GetQuat(double s)	52	rust/src/rotation_law.rs RotationAxis::orientation	createRotationAxis.orientation	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Half-angle quaternion about the axis.
+GetAngVel(double s)	55	rust/src/rotation_law.rs RotationAxis::evaluate	createRotationAxis.evaluate(t).angularVelocity	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Angle rate times the axis.
+GetAngAcc(double s)	58	rust/src/rotation_law.rs RotationAxis::evaluate	createRotationAxis.evaluate(t).angularAcceleration	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Angle acceleration times the axis.
+ArchiveOut(ChArchiveOut& archive_out)	61	rust/src/chrono_archive/sequence.rs SequenceArchive::to_json	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Axis commands driven by sequences.
+ArchiveIn(ChArchiveIn& archive_in)	64	rust/src/chrono_archive/sequence.rs SequenceArchive::from_json	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Axis commands driven by sequences.

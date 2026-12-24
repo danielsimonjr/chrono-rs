@@ -1,0 +1,399 @@
+//! Reusable typed transfer buffers for standalone image filters.
+use crate::{
+    image::{
+        self,
+        physical::{vignette, Curve, Defocus, Electrons, Exposure, Response},
+        CameraNoise, ExposureCorrect, Layout,
+    },
+    lidar::MAX_RAYS,
+    sensor::{
+        convert::{self, View},
+        BufferKind, Formulas, FrameMeta, SensorFrame,
+    },
+};
+use std::cell::RefCell;
+
+thread_local! {
+    pub(super) static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    pub(super) static FLOATS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
+
+fn reserve<T: Copy + Default>(data: &mut Vec<T>, length: usize) -> *mut T {
+    data.clear();
+    if !(1..=4 * MAX_RAYS).contains(&length) || data.try_reserve_exact(length).is_err() {
+        return std::ptr::null_mut();
+    }
+    data.resize(length, T::default());
+    data.as_mut_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn image_input(floats: bool, length: usize) -> *mut u8 {
+    if floats {
+        FLOATS.with_borrow_mut(|data| reserve(data, length).cast())
+    } else {
+        BYTES.with_borrow_mut(|data| reserve(data, length))
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn image_output(floats: bool) -> *const u8 {
+    if floats {
+        FLOATS.with_borrow(|data| data.as_ptr().cast())
+    } else {
+        BYTES.with_borrow(|data| data.as_ptr())
+    }
+}
+
+// Commands return a count of output samples, or zero on invalid input.
+// Store the new image only after the input borrow has ended.
+pub(super) fn replace<T>(
+    cell: &'static std::thread::LocalKey<RefCell<Vec<T>>>,
+    result: Option<Vec<T>>,
+) -> usize {
+    let Some(values) = result else { return 0 };
+    let len = values.len();
+    cell.set(values);
+    len
+}
+
+fn formulas(cpu: bool) -> Formulas {
+    if cpu {
+        Formulas::Cpu
+    } else {
+        Formulas::Cuda
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn image_grayscale(cpu: bool) -> usize {
+    replace(&BYTES, BYTES.with_borrow(|v| formulas(cpu).grayscale(v)))
+}
+
+#[no_mangle]
+pub extern "C" fn image_float(format: u32) -> usize {
+    let result = BYTES.with_borrow(|v| match format {
+        0 => image::rgb_f32(v),
+        1 => image::rgba_tensor(v, Layout::Hwc),
+        2 => image::rgba_tensor(v, Layout::Chw),
+        _ => None,
+    });
+    replace(&FLOATS, result)
+}
+
+#[no_mangle]
+pub extern "C" fn image_bytes(format: u32, min: f32, max: f32) -> usize {
+    let result = FLOATS.with_borrow(|v| match format {
+        0 => image::rgba8(v),
+        1 => image::tensor_rgba(v, Layout::Hwc),
+        2 => image::tensor_rgba(v, Layout::Chw),
+        3 => image::normal_rgba(v),
+        4 => image::depth_rgba(v, None),
+        5 => image::depth_rgba(v, Some([min, max])),
+        _ => None,
+    });
+    replace(&BYTES, result)
+}
+
+#[no_mangle]
+pub extern "C" fn image_normalize(add: f32, mult: f32) -> usize {
+    FLOATS.with_borrow_mut(|v| image::normalize(v, add, mult).map_or(0, |_| v.len()))
+}
+
+#[no_mangle]
+pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32, cpu: bool) -> usize {
+    let noise = match model {
+        0 => CameraNoise::Gaussian { mean: a, stdev: b },
+        1 => CameraNoise::PixelDependent {
+            slope: a,
+            intercept: b,
+        },
+        _ => return 0,
+    };
+    BYTES.with_borrow_mut(|v| {
+        formulas(cpu)
+            .camera_noise(noise, v, seed)
+            .map_or(0, |_| v.len())
+    })
+}
+
+/// ChFilterCameraExposureCorrect on the RGBA8 input, or on an R8 input with
+/// `gray`, in place. A rejected call leaves the bytes.
+#[no_mangle]
+pub extern "C" fn image_exposure_correct(
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    time: f32,
+    compiled_quirks: bool,
+    gray: bool,
+) -> usize {
+    let filter = ExposureCorrect {
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        time,
+        compiled_quirks,
+    };
+    BYTES.with_borrow_mut(|v| {
+        let done = if gray {
+            filter.apply_gray(v)
+        } else {
+            filter.apply(v)
+        };
+        done.map_or(0, |_| v.len())
+    })
+}
+
+/// The two RGBA8 images of a comparison, candidate then reference, at the
+/// start of the byte input, and the rest of it.
+fn image_pair(data: &[u8], width: usize, height: usize) -> Option<(&[u8], &[u8], &[u8])> {
+    let size = width.checked_mul(height)?.checked_mul(4)?;
+    let (candidate, rest) = data.split_at_checked(size)?;
+    let (reference, rest) = rest.split_at_checked(size)?;
+    Some((candidate, reference, rest))
+}
+
+/// CompareRGBA8 and PrintImageCompareResult. The byte input holds the
+/// candidate, the reference and a UTF-8 label of `label_length` bytes, at
+/// most 4096. The output holds the 22 statistics of [image::ImageCompare] as
+/// little-endian f64 (rmse, mae, max_abs and bias per channel, the five RGB
+/// measures and the fraction over the threshold), then the report text.
+#[no_mangle]
+pub extern "C" fn image_compare(
+    width: usize,
+    height: usize,
+    threshold: u32,
+    label_length: usize,
+) -> usize {
+    let result = BYTES.with_borrow(|data| {
+        let (candidate, reference, label) = image_pair(data, width, height)?;
+        if label.len() != label_length || label_length > 4096 {
+            return None;
+        }
+        let label = std::str::from_utf8(label).ok()?;
+        let r = image::compare_rgba8(candidate, reference, width, height, threshold)?;
+        let report = r.report(label);
+        let mut out = Vec::new();
+        out.try_reserve_exact(22 * 8 + report.len()).ok()?;
+        for v in [r.rmse, r.mae, r.max_abs, r.bias].iter().flatten() {
+            out.extend(v.to_le_bytes());
+        }
+        for v in [
+            r.rmse_rgb,
+            r.mae_rgb,
+            r.max_abs_rgb,
+            r.bias_rgb,
+            r.psnr_rgb,
+            r.frac_over_threshold,
+        ] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(report.bytes());
+        Some(out)
+    });
+    replace(&BYTES, result)
+}
+
+/// MakeAbsDiffRGBA8 on the candidate and the reference of the byte input.
+#[no_mangle]
+pub extern "C" fn image_abs_diff(width: usize, height: usize, gain: f32) -> usize {
+    let result = BYTES.with_borrow(|data| {
+        let (candidate, reference, rest) = image_pair(data, width, height)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        image::abs_diff_rgba8(candidate, reference, width, height, gain)
+    });
+    replace(&BYTES, result.filter(|v| !v.is_empty()))
+}
+
+#[no_mangle]
+pub extern "C" fn image_sample(
+    mode: u32,
+    w: usize,
+    h: usize,
+    channels: usize,
+    factor: usize,
+) -> usize {
+    match mode {
+        0 if channels == 4 => replace(
+            &BYTES,
+            BYTES.with_borrow(|v| image::downsample_rgba(v, w, h, factor)),
+        ),
+        1 if channels == 4 => replace(
+            &BYTES,
+            BYTES.with_borrow(|v| image::gaussian_rgba(v, w, h, factor)),
+        ),
+        2 => replace(
+            &FLOATS,
+            FLOATS.with_borrow(|v| image::downsample_f32(v, w, h, channels, factor)),
+        ),
+        _ => 0,
+    }
+}
+
+/// The conversions of ChFilterImageOps on the floats of the input: 0
+/// Half4ToRGBA8, 1 Half4ToRGBA16 (little-endian bytes), 2
+/// RGBDHalf4ToImageHalf4 (floats), 3 RGBDHalf4ToR8, 4 DepthToRGBA8 and 5
+/// NormalToRGBA8, with the CUDA kernels or, with `cpu`, the code of the other
+/// back-ends. `compiled_quirks` belongs to 3, see [Formulas::depth_gray].
+#[no_mangle]
+pub extern "C" fn image_convert(op: u32, cpu: bool, compiled_quirks: bool) -> usize {
+    let formulas = formulas(cpu);
+    if op == 2 {
+        return replace(&FLOATS, FLOATS.with_borrow(|v| convert::rgbd_image(v)));
+    }
+    let result = FLOATS.with_borrow(|v| match op {
+        0 => formulas.rgba8(v),
+        1 => {
+            let image = formulas.rgba16(v)?;
+            Some(image.into_iter().flat_map(u16::to_le_bytes).collect())
+        }
+        3 => formulas.depth_gray(v, compiled_quirks),
+        4 => formulas.depth_rgba(v),
+        5 => formulas.normal_rgba(v),
+        _ => None,
+    });
+    replace(&BYTES, result)
+}
+
+/// ChFilterImageResize to `to_width` by `to_height` pixels, or ChFilterImgAlias
+/// by the factor `to_width` when `to_height` is 0, of the back-ends without
+/// CUDA, on an image of 1 to 4 channels in the byte input.
+#[no_mangle]
+pub extern "C" fn image_resize(
+    width: usize,
+    height: usize,
+    channels: usize,
+    to_width: usize,
+    to_height: usize,
+) -> usize {
+    let size = [width, height];
+    let result = BYTES.with_borrow(|v| {
+        if to_height == 0 {
+            convert::decimate(v, size, channels, to_width)
+        } else {
+            convert::resize_nearest(v, size, channels, [to_width, to_height])
+        }
+    });
+    replace(&BYTES, result)
+}
+
+/// The RGBA8 image that ChFilterVisualize shows for a buffer kind (the order
+/// of [BufferKind::ALL]) in the byte output. The byte input holds the elements
+/// of a sensor buffer, twice as many with `dual`; or, with `floats`, the float
+/// input holds the values of an RGBDHalf4, Depth or Normal buffer.
+#[no_mangle]
+pub extern "C" fn image_view(
+    kind: u32,
+    width: u32,
+    height: u32,
+    dual: bool,
+    floats: bool,
+) -> usize {
+    let Some(&kind) = BufferKind::ALL.get(kind as usize) else {
+        return 0;
+    };
+    let result = if floats {
+        FLOATS.with_borrow(|v| {
+            let view = match kind {
+                BufferKind::RgbdHalf4 => View::Rgbd(v),
+                BufferKind::Depth => View::Depth(v),
+                BufferKind::Normal => View::Normal(v),
+                _ => return None,
+            };
+            let image = view.rgba8()?;
+            let size = u64::from(width) * u64::from(height) * 4;
+            (image.len() as u64 == size).then_some(image)
+        })
+    } else {
+        let meta = FrameMeta {
+            dual,
+            ..FrameMeta::default()
+        };
+        // A bad kind or size keeps nothing of the input.
+        let bytes = BYTES.take();
+        SensorFrame::new(kind, [width, height], bytes, 0, 0., meta).and_then(|f| f.view_rgba8())
+    };
+    replace(&BYTES, result)
+}
+
+/// Apply one filter of the physics-based camera to RGBA floats, with the
+/// distance in the fourth channel: 0 defocus, 1 vignette, 2 exposure, 3 noise,
+/// 4 gamma, 5 sigmoid and 6 linear response, 7 noise with
+/// [Electrons::compiled_quirks]. The ten parameters have the order
+/// of the kernels in `phys_cam_ops.cu`; a nonzero seventh one of the defocus
+/// selects [Defocus::compiled_quirks].
+#[no_mangle]
+pub extern "C" fn image_physical(
+    kind: u32,
+    width: usize,
+    height: usize,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    e: f32,
+    f: f32,
+    g: f32,
+    h: f32,
+    i: f32,
+    j: f32,
+    seed: u32,
+) -> usize {
+    if kind == 0 {
+        let blur = Defocus {
+            focal_length: a,
+            focus_distance: b,
+            f_number: c,
+            pixel_size: d,
+            gain: e,
+            bias: f,
+            compiled_quirks: g != 0.,
+        };
+        return replace(
+            &FLOATS,
+            FLOATS.with_borrow(|v| blur.apply(v, width, height)),
+        );
+    }
+    let response = |curve| Response {
+        curve,
+        iso: a,
+        gains: [b, c, d],
+        biases: [e, f, g],
+    };
+    FLOATS.with_borrow_mut(|v| {
+        match kind {
+            1 => vignette(v, width, height, a, b, c),
+            2 => Exposure {
+                f_number: a,
+                time: b,
+                pixel_size: c,
+                light: d,
+                efficiencies: [e, f, g],
+                gain: h,
+            }
+            .apply(v),
+            3 | 7 => Electrons {
+                time: a,
+                dark_currents: [b, c, d],
+                gains: [e, f, g],
+                read_noise: [h, i, j],
+                compiled_quirks: kind == 7,
+            }
+            .apply(v, seed),
+            4 => response(Curve::Gamma(h)).apply(v),
+            5 => response(Curve::Sigmoid).apply(v),
+            6 => response(Curve::Linear).apply(v),
+            _ => None,
+        }
+        .map_or(0, |_| v.len())
+    })
+}

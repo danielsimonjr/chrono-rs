@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+IsSteerable()	62	rust/src/wheeled.rs SuspensionSpec::steerable; SuspensionSpec::install steering link argument	sim.addRigidAxle steering argument	rust/tests/wheeled_parking.rs + rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The template value of each family selects the axles of the parking brake; a suspension installed without a steering link has its tie rods on the chassis.
+IsIndependent()	65	rust/src/wheeled.rs SuspensionSpec::install steering link argument	sim.addRigidAxle steering argument	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Installed without a steering link, so the tie rods attach to the chassis.
+GetSpindleRot(VehicleSide side)	89	rust/src/wheeled.rs Axle::spindles with System::body orientation	axle.spindles	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Spindle orientation compared at assembly and after each load phase. ChWorldFrame is the identity in both.
+Synchronize(double time)	105	missing — the suspension owns no tire accumulator; Body::empty_accumulator in rust/src/physics/accumulator.rs is the C++ EmptyTireAccumulator	missing	missing — The replay applies its loads directly to the spindles.
+Advance(double step)	108	missing — empty in C++; nothing to port	missing	missing — No state.
+getSpindleRadius()	132	rust/src/axle.rs Spindle::radius	sim.addRigidAxle json	missing — Visualization only in C++; Spindle::valid requires a positive value, which no test reports.
+getSpindleWidth()	135	rust/src/axle.rs Spindle::width	sim.addRigidAxle json	missing — Visualization only in C++; Spindle::valid requires a positive value, which no test reports.
+AddVisualizationAssets(VisualizationType vis)	139	missing (visualization is out of scope)	missing	missing — No Rust counterpart; rendering needs a visual system.
+RemoveVisualizationAssets()	142	missing (visualization is out of scope)	missing	missing — No Rust counterpart; rendering needs a visual system.
+GetTrack()	153	rust/src/axle.rs RigidAxleSpec::install, spindle separation	spindle states	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Track compared at assembly and over the load phases.
+LogConstraintViolations(VehicleSide side)	162	missing (diagnostic output)	missing	missing — Not replayed.
+ApplyParkingBrake(bool brake)	165	rust/src/wheeled/sync.rs WheeledVehicle::apply_parking_brake	addSyncedWheeledVehicle applyParkingBrake	rust/tests/wheeled_parking.rs + rust/tests/wheeled_parking.mjs — ChSuspension.cpp:84 locks both spindle revolutes; the vehicle applies it to the axles that are not steerable, as ChWheeledVehicle::ApplyParkingBrake does.
+ChSuspension(const std::string& name)	169	rust/src/axle.rs RigidAxleSpec::from_json	sim.addRigidAxle	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Every data file of all suspension families loads and assembles.
+AddVisualizationSpindle(VehicleSide side, double radius, double width)	195	missing (visualization is out of scope)	missing	missing — No Rust counterpart; rendering needs a visual system.

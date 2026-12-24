@@ -1,0 +1,35 @@
+name	line	rust	js	evidence
+ChLinkLockPulley()	49	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Three scenes, 153 rows, native and Wasm.
+ChLinkLockPulley(const ChLinkLockPulley& other)	50	missing	missing	missing — No individual copy API.
+~ChLinkLockPulley()	51	missing	missing	missing — Rust and Wasm own assembly lifetimes.
+Clone() const	54	missing	missing	missing — No virtual clone API.
+Update(double time, UpdateFlags update_flags)	57	rust/src/joints/marker.rs append	world.step	rust/tests/joint_lock_pulley.rs (not named) — Belt tangent points on the upper side, markers re-placed from the body poses every step; the belt length is held (C++ resets it, see the doc comment of MarkerRule::Pulley).
+SetRadius1(double mr)	60	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Radii 0.3, 0.25 and 0.3.
+SetRadius2(double mr)	63	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Radii 0.2, 0.4 and 0.3.
+GetRadius1() const	66	missing	missing	missing — No radius getter.
+GetRadius2() const	68	missing	missing	missing — No radius getter.
+GetTransmissionRatio() const	71	missing	missing	missing — No ratio getter.
+GetPhase() const	74	missing	missing	missing — Phase is not supported.
+SetPhase(double mset)	77	missing	missing	missing — Phase needs the enforce-phase option.
+SetEnforcePhase(bool mset)	89	missing	missing	missing — The enforce-phase option accumulates the wheel angles a1 and a2 and needs per-link state.
+GetEnforcePhase() const	91	missing	missing	missing — Phase is not supported.
+GetRotation1() const	94	missing	missing	missing — Rotations accumulate only for the enforce-phase option.
+GetRotation2() const	97	missing	missing	missing — Rotations accumulate only for the enforce-phase option.
+ResetRotations()	100	missing	missing	missing — Rotations accumulate only for the enforce-phase option.
+GetFrameShaft1() const	104	missing	missing	missing — No shaft getter.
+SetFrameShaft1(ChFrame<double> mf)	110	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Shaft point and axis (frame Z) of body A, given in world axes.
+GetFrameShaft2() const	114	missing	missing	missing — No shaft getter.
+SetFrameShaft2(ChFrame<double> mf)	118	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Shaft point and axis of body B. The C++ belt uses only the axis of shaft A.
+GetDirShaft1()	121	missing	missing	missing — No shaft getter.
+GetDirShaft2()	124	missing	missing	missing — No shaft getter.
+GetPosShaft1()	127	missing	missing	missing — No shaft getter.
+GetPosShaft2()	130	missing	missing	missing — No shaft getter.
+GetBeltUpPos1() const	134	missing	missing	missing — The tangent points are internal to the row.
+GetBeltUpPos2() const	138	missing	missing	missing — The tangent points are internal to the row.
+GetBeltBottomPos1() const	142	missing	missing	missing — Only the upper belt side carries the constraint.
+GetBeltBottomPos2() const	146	missing	missing	missing — Only the upper belt side carries the constraint.
+GetShaftsDistance() const	149	missing	missing	missing — The distance is internal to the row.
+SaveInternalState(ChCheckpointWriter& writer) const	153	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lock_pulley.rs (not named) — Restart at step 150 of each scene. The Rust link keeps no belt state: the markers follow from the body poses.
+LoadInternalState(ChCheckpointReader& reader)	156	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_lock_pulley.rs — Restore through the system checkpoint.
+ArchiveOut(ChArchiveOut& archive_out)	159	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lock_pulley.rs (not named) — Same checkpoint record.
+ArchiveIn(ChArchiveIn& archive_in)	162	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_lock_pulley.rs — Same checkpoint record.

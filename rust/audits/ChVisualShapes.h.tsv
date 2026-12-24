@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+ChVisualShapeModelFile.h	18	rust/src/assets/shape.rs ModelFileShape	createAssetShapes modelFile.getFilename	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeTriangleMesh.h	19	rust/src/surface/display.rs IrrlichtMesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeSphere.h	20	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeEllipsoid.h	21	rust/src/render/model.rs Shape::Ellipsoid	createRenderScene.shape ellipsoid	rust/tests/render_scene.rs — Include only. Reviewed in its own audit.
+ChVisualShapeBarrel.h	22	rust/src/render/model.rs Shape::Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeBox.h	23	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeCone.h	24	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeCylinder.h	25	rust/src/render/model.rs Shape::Cylinder	createRenderScene.shape cylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeCapsule.h	26	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeRoundedCylinder.h	27	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeRoundedBox.h	28	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
+ChVisualShapePath.h	29	rust/src/line_spline.rs DisplayLine	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeLine.h	30	rust/src/line_spline.rs DisplayLine	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Include only. Reviewed in its own audit.
+ChVisualShapePointPoint.h	31	rust/src/render/symbols.rs between	createRenderScene.segments	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeSurface.h	32	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Include only. Reviewed in its own audit.
+ChVisualShapeFEA.h	34	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Include only. Reviewed in its own audit.

@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRotationBSpline	34	rust/src/rotation_spline.rs RotationSpline	createRotationSpline	rust/tests/core_orientation.rs + rust/tests/core_orientation.mjs — Cumulative quaternion B-spline.
+ChFunctionRotationBSpline()	37	rust/src/rotation_spline.rs RotationSpline::default	createRotationSpline	rust/tests/core_function_law.rs — Degree 1 through two identity rotations.
+ChFunctionRotationBSpline(int morder,	42	rust/src/rotation_spline.rs RotationSpline::new	createRotationSpline({degree, rotations, knots})	rust/tests/core_orientation.rs + rust/tests/core_orientation.mjs — Degree 1–128, unit controls, optional knots.
+ChFunctionRotationBSpline(const ChFunctionRotationBSpline& other)	47	missing — n/a: copy of a value type; Clone of RotationSpline (rust/src/rotation_spline.rs).	missing — n/a: copy of a value type; Clone of RotationSpline (rust/src/rotation_spline.rs).	missing — n/a: copy of a value type; Clone of RotationSpline (rust/src/rotation_spline.rs).
+~ChFunctionRotationBSpline()	49	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	52	missing — n/a: copy of a value type; Clone of RotationSpline (rust/src/rotation_spline.rs).	missing — n/a: copy of a value type; Clone of RotationSpline (rust/src/rotation_spline.rs).	missing — n/a: copy of a value type; Clone of RotationSpline (rust/src/rotation_spline.rs).
+ComputeUfromKnotU(double u)	57	rust/src/rotation_spline.rs RotationSpline::u_from_knot_u	createRotationSpline curve.uFromKnotU	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Knots -2 to 3 with degree 2, inside and outside the domain.
+ComputeKnotUfromU(double U)	62	rust/src/rotation_spline.rs RotationSpline::knot_u_from_u	createRotationSpline curve.knotUFromU	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Knots -2 to 3 with degree 2, inside and outside 0..1.
+Rotations()	65	rust/src/rotation_spline.rs RotationSpline::rotations	createRotationSpline curve.rotations	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The five controls.
+Knots()	68	rust/src/rotation_spline.rs RotationSpline::knots	createRotationSpline curve.knots	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The eight knots.
+GetOrder()	71	rust/src/rotation_spline.rs RotationSpline::order	createRotationSpline curve.getOrder	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Degree 2.
+Setup(int morder,	75	rust/src/rotation_spline.rs RotationSpline::new	createRotationSpline	rust/tests/core_orientation.rs + rust/tests/core_orientation.mjs — Construction replaces Setup. Invalid input gives None.
+GetSpaceFunction()	82	missing	missing	missing — not needed: the space law is passed per evaluation.
+SetSpaceFunction(std::shared_ptr<ChFunction> m_funct)	87	rust/src/rotation_spline.rs RotationSpline::evaluate_with	createRotationSpline.evaluate(t, space)	rust/tests/core_orientation.rs + rust/tests/core_orientation.mjs — Default identity map equals the C++ unit ramp.
+SetClosed(bool mc)	94	rust/src/rotation_spline.rs RotationSpline::new	createRotationSpline({closed})	rust/tests/core_orientation.rs + rust/tests/core_orientation.mjs — Closing replaces knots with uniform knots and wraps the first degree controls.
+GetClosed()	97	rust/src/rotation_spline.rs RotationSpline::closed	createRotationSpline curve.getClosed	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — An open curve.
+GetQuat(double s)	102	rust/src/rotation_spline.rs RotationSpline::orientation	createRotationSpline.orientation	rust/tests/core_orientation.rs + rust/tests/core_orientation.mjs — Signed rotations; closed curves use the signed remainder of s.
+ArchiveOut(ChArchiveOut& archive_out)	111	missing	missing	missing — No archive of rotation B-splines.
+ArchiveIn(ChArchiveIn& archive_in)	114	missing	missing	missing — No archive of rotation B-splines.

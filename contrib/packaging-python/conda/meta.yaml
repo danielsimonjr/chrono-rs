@@ -1,0 +1,85 @@
+# The version and commit hash come from version_info.py (see the deploy jobs in contrib/.gitlab-ci.yml).
+{% set version = environ['PYCHRONO_VERSION'] %}
+{% set git_hash = environ.get('PYCHRONO_GIT_HASH', '') %}
+
+package:
+  name: pychrono
+  version: {{ version }}
+
+source:
+  path: ../../..
+
+build:
+  rpaths:
+    - lib/
+
+  number: 0
+  {% if git_hash %}
+  string: py{{ CONDA_PY }}h{{ PKG_HASH }}_g{{ git_hash }}
+  {% endif %}
+  binary_relocation: true
+  
+requirements:
+  build:
+    - {{ compiler('c') }}
+    - {{ compiler('cxx') }}
+    - {{ compiler('cuda') }} # [not osx]
+    - {{ stdlib('c') }}
+    - cmake >=4
+    - ninja   # [linux or osx]
+    - jinja2  # [linux]
+    - swig ==4.2.1
+    - git
+    - openmpi
+    - intel-openmp ==2025.2.0 # [win]
+  host:
+    - python
+    - libglvnd-glx-cos7-x86_64 # [linux]
+    - freeglut # [linux]
+    - libxxf86vm-devel-cos7-x86_64 # [linux]
+    - mkl-devel ==2025.2.0 # [linux64 or win64]
+    - irrlicht
+    - numpy
+    - glew
+    - glfw
+    - eigen ==3.4.0
+    - cuda-version=={{ cuda_compiler_version }} # [not osx]
+    - urdfdom
+    - urdfdom_headers
+    - libgl-devel # [linux]
+    - yaml
+    - openmpi
+    - intel-openmp ==2025.2.0 # [win]
+    - cuda-runtime  # [not osx]
+    - libnpp-dev # [not osx]
+    - cuda-nvrtc-dev # [not osx]
+    - libcurand-dev # [not osx]
+    - libcublas-dev # [not osx]
+    - libcusparse-dev # [not osx]
+    - vulkanscenegraph ==1.1.15
+    - vsgimgui
+    - vsgxchange
+  run:
+    - python
+    - mkl ==2025.2.0 # [linux64 or win64]
+    - numpy
+    - irrlicht
+    - glew
+    - glfw
+    - eigen ==3.4.0
+    - cuda-version=={{ cuda_compiler_version }} # [not osx]
+    - cuda-runtime  # [not osx]
+    - urdfdom
+    - libgl # [linux]
+    - openmpi
+    - yaml
+    - tinyxml2
+    - vulkanscenegraph ==1.1.15
+    - vsgimgui
+    - vsgxchange
+
+about:
+  home: https://github.com/projectchrono/chrono
+  license: BSD 3-Clause
+  license_family: BSD
+  summary: High performance library for multiphysics and multibody dynamics simulations

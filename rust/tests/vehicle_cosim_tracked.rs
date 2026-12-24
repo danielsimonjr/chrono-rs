@@ -1,0 +1,189 @@
+//! ChVehicleCosimTrackedVehicleNode against the compiled run of
+//! src/tests/rust/vehicle-cosim-tracked.sh (vehicle-cosim-tracked.csv): the
+//! M113 single-pin vehicle of data/vehicle/M113 at (-5, 0, 0.5) beside the
+//! rigid terrain node. The port has no stepped tracked vehicle, so the run
+//! covers the node's initialization (census, 127 shoe locations, interface,
+//! the ground contact geometry and mass of a shoe) and the exchange of step 0
+//! (the states of all shoes, the forces received for them and the chassis
+//! position); the step after it is refused. The terrain rank
+//! replays the recorded rigid node.
+use chrono_rs::math::Vec3;
+use chrono_rs::vehicle_cosim::replay::{Trace, TraceTerrain, Traffic};
+use chrono_rs::vehicle_cosim::tracked_vehicle::{
+    tracked_frame_file, tracked_results_line, InitialTrackedVehicle, TrackedReplay,
+    TrackedVehicleModel, TrackedVehicleNode,
+};
+use chrono_rs::vehicle_cosim::{
+    serial, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainNode, TrackedMbs, TrackedMbsNode,
+};
+
+const TABLE: &str = include_str!("vehicle-cosim-tracked.csv");
+
+/// Tolerance, declared before the comparison: the shoes are placed by
+/// composing the chassis frame with the frame of each shoe, in another order
+/// of operations than the C++ (models_tracked.rs bounds that layout by
+/// 1e-12); integers, characters and the single-precision materials are equal.
+const POSE: f64 = 1e-12; // m and quaternion units
+
+fn data(path: &str) -> Option<String> {
+    std::fs::read_to_string(format!(
+        "{}/../data/vehicle/{path}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .ok()
+}
+
+/// The message rows of the table.
+fn messages() -> String {
+    let rows = TABLE.lines().filter(|l| l.starts_with("M,"));
+    rows.map(|l| format!("{l}\n")).collect()
+}
+
+/// The fields of the single row of `kind`.
+fn fields(kind: &str) -> Vec<&'static str> {
+    let mut rows = TABLE.lines().filter_map(|l| l.strip_prefix(kind));
+    let row = rows.next().unwrap();
+    assert!(rows.next().is_none());
+    row.split(',').collect()
+}
+
+fn vehicle() -> InitialTrackedVehicle {
+    let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    InitialTrackedVehicle::from_files(&json, data).unwrap()
+}
+
+#[test]
+fn initialization_and_step_zero_match_the_compiled_node() {
+    let trace = Trace::parse(&messages()).unwrap();
+    let loc = Vec3::new(-5., 0., 0.5);
+    // Three steps asked; step 0 exchanges, then the vehicle refuses to step.
+    let run = TrackedReplay::run(&trace, vehicle(), loc, 0., 1e-3, 3).unwrap();
+    assert!(run.stopped.is_some());
+    // Everything of step 0 on the vehicle rank, up to the chassis position
+    // sent for the moving patch: 18 calls on each rank.
+    assert_eq!(run.traffic[0].len(), 18);
+    assert_eq!(run.traffic[1].len(), 18);
+    let e = run.error(&trace).unwrap();
+    println!("measured: {e:?}");
+    assert!(e.iter().all(|&x| x <= POSE), "{e:?}");
+    let shoes = |t: &[Traffic]| match &t[4] {
+        Traffic::Sent(m) => m.as_ints().map(|v| v[0]),
+        _ => None,
+    };
+    assert_eq!(shoes(&run.traffic[0]), Some(127));
+    let v = &run.vehicle;
+    assert_eq!((v.num_shoes(0), v.num_shoes(1)), (63, 64));
+    // No driver: throttle 0.5 reaches the vehicle before the refused step.
+    assert_eq!(v.inputs().throttle, 0.5);
+    // GetNumTracks and GetNumTrackShoes: initialize_mbs returns the shoes of
+    // two tracks, 127 in all, as the census of the trace.
+    let mut node = TrackedVehicleNode::new(vehicle());
+    node.init_loc = loc;
+    let counts = node.initialize_mbs([10., 4.], 0., &[]).unwrap();
+    assert_eq!(counts, vec![63, 64]);
+    assert_eq!(counts.iter().sum::<usize>(), 127);
+}
+
+#[test]
+fn a_moved_vehicle_or_a_bad_trace_fails() {
+    let trace = Trace::parse(&messages()).unwrap();
+    // The replay can fail: a vehicle 1 mm off sends other shoe locations.
+    let loc = Vec3::new(-5.001, 0., 0.5);
+    let run = TrackedReplay::run(&trace, vehicle(), loc, 0., 1e-3, 3).unwrap();
+    let e = run.error(&trace).unwrap();
+    assert!(e[3] > 9e-4, "{e:?}");
+    // A yaw changes the shoe states.
+    let run =
+        TrackedReplay::run(&trace, vehicle(), Vec3::new(-5., 0., 0.5), 1e-3, 1e-3, 3).unwrap();
+    assert!(run.error(&trace).unwrap()[3] > 1e-6);
+    // Rejected: a trace of one rank, a nonfinite location, a bad step.
+    let one = Trace {
+        ranks: vec![trace.ranks[0].clone()],
+        ..trace.clone()
+    };
+    assert!(TrackedReplay::run(&one, vehicle(), Vec3::ZERO, 0., 1e-3, 3).is_err());
+    let nan = Vec3::new(f64::NAN, 0., 0.);
+    assert!(TrackedReplay::run(&trace, vehicle(), nan, 0., 1e-3, 3).is_err());
+    assert!(TrackedReplay::run(&trace, vehicle(), Vec3::ZERO, 0., 0., 3).is_err());
+    // A band-bushing vehicle and a missing part are refused.
+    let band = data("M113/vehicle/M113_Vehicle_BandBushing.json").unwrap();
+    assert!(InitialTrackedVehicle::from_files(&band, data).is_err());
+    let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    assert!(InitialTrackedVehicle::from_files(&json, |_| None).is_err());
+}
+
+#[test]
+fn the_error_covers_both_ranks_and_extra_calls() {
+    let trace = Trace::parse(&messages()).unwrap();
+    let run = TrackedReplay::run(&trace, vehicle(), Vec3::new(-5., 0., 0.5), 0., 1e-3, 3).unwrap();
+    // A recorded shoe location of rank 0 alone moved by 1 mm.
+    let mut moved = trace.clone();
+    let Traffic::Sent(m) = &mut moved.ranks[0][5] else {
+        panic!("shoe locations");
+    };
+    let x = f64::from_le_bytes(m.bytes[..8].try_into().unwrap()) + 1e-3;
+    m.bytes[..8].copy_from_slice(&x.to_le_bytes());
+    let e = run.error(&moved).unwrap();
+    assert!((e[3] - 1e-3).abs() < 1e-12, "{e:?}");
+    // A trace shorter than the run, by one call or more.
+    for n in [17, 10] {
+        let mut short = trace.clone();
+        short.ranks[1].truncate(n);
+        assert_eq!(run.error(&short), Err(n));
+    }
+}
+
+#[test]
+fn the_vehicle_records_the_drive_and_a_rig_disconnects_it() {
+    let mut v = vehicle();
+    assert_eq!(v.sprocket_drive(), (true, None));
+    v.set_chassis_fixed(true);
+    assert!(v.chassis_fixed());
+    v.disconnect_driveline();
+    v.set_sprocket_speed(2.);
+    assert_eq!(v.sprocket_drive(), (false, Some(2.)));
+    // A DBP rig on the MBS node: OnInitializeDBPRig disconnects the
+    // driveline and step 0 drives the sprockets at the motor speed.
+    let mut node = TrackedVehicleNode::new(vehicle());
+    node.init_loc = Vec3::new(-5., 0., 0.5);
+    let mut mbs = TrackedMbsNode::new(node, 1e-3).unwrap();
+    let rig = DbpRig::new(DbpRigKind::ImposedSlip {
+        actuation: ImposedSlipActuation::SetAngVel,
+        base_vel: 2.,
+        slip: 0.,
+    });
+    mbs.dbp = Some(rig.unwrap());
+    let mut terrain = TerrainNode::new(TraceTerrain::new(0., Vec::new()), 20., 5.).unwrap();
+    assert!(serial(&mut [&mut mbs, &mut terrain], 1, 1e-3).is_err());
+    let (connected, speed) = mbs.physics.vehicle.sprocket_drive();
+    assert!(!connected && speed.is_some());
+}
+
+/// The node after `OnOutputData(0)`: the line of `results.dat` up to its
+/// timers and the frame file, character for character.
+#[test]
+fn output_files_print_as_the_compiled_node() {
+    let mut node = TrackedVehicleNode::new(vehicle());
+    // Before the initialization the vehicle has no position to print.
+    assert_eq!(node.output([0.; 4]), None);
+    node.init_loc = Vec3::new(-5., 0., 0.5);
+    let state: Vec<f64> = fields("B,").iter().map(|x| x.parse().unwrap()).collect();
+    node.initialize_mbs([10., 4.], 0.05, &[]).unwrap();
+    // The reference frame, not the center of mass of the chassis body.
+    let p = node.vehicle.position().unwrap();
+    assert_eq!([p.x, p.y, p.z], state[1..4]);
+    assert_ne!(node.vehicle.chassis_position(), p);
+    let compiled = fields("R,").join("  ") + "  ";
+    let (results, frame) = node.output([1., 0.5, 0.25, 0.125]).unwrap();
+    let timers = "1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n";
+    assert_eq!(results, compiled + timers);
+    // The writer ends each number with its delimiter.
+    assert_eq!(frame, fields("F,").join(" ") + " \n");
+    // Every value is checked.
+    assert_eq!(node.output([0., f64::NAN, 0., 0.]), None);
+    assert_eq!(tracked_results_line(f64::INFINITY, p, [0.; 4]), None);
+    let nan = Vec3::new(0., 0., f64::NAN);
+    assert_eq!(tracked_results_line(0., nan, [0.; 4]), None);
+    assert_eq!(tracked_frame_file(f64::NAN), None);
+    assert_eq!(tracked_frame_file(0.125).unwrap(), "0.125 \n");
+}

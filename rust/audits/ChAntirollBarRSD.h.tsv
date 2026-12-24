@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+ChAntirollBarRSD(const std::string& name)	48	rust/src/antiroll.rs AntirollBarSpec	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The name is not stored.
+virtual ~ChAntirollBarRSD()	50	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName()	53	rust/src/antiroll.rs AntirollBarSpec::from_json Template AntirollBarRSD	addAntirollBar	rust/src/antiroll/tests.rs — Another template is rejected.
+Construct(std::shared_ptr<ChChassis> chassis, ...)	60	rust/src/antiroll.rs AntirollBarSpec::install	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs + rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Two arms at plus and minus half the length, a revolute to the chassis and one between the arms about chassis -Y, two droplink distance rods and a rotational spring-damper; arm positions to 6.7e-15 on three poses. The arms start with the chassis velocity at their place (C++ at rest).
+LogConstraintViolations()	66	rust/src/steering/report.rs Subsystem::constraint_violations	createShaftCoupledSystem system.subsystemReport	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — every logged joint at displaced poses, as marker-independent norms
+InitializeInertiaProperties()	69	rust/src/antiroll.rs AntirollBar::inertia_properties mass	antirollInertia	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Twice the arm mass.
+UpdateInertiaProperties()	70	rust/src/antiroll.rs AntirollBar::inertia_properties	antirollInertia	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Composite COM and inertia of both arms in the bar frame through rust/src/wheeled.rs part_inertia, shared with the balancer, to 6.7e-15.
+getArmMass() const = 0	73	rust/src/antiroll.rs AntirollBarSpec::mass	addAntirollBar	rust/src/antiroll/tests.rs — kg.
+getArmInertia() = 0	75	rust/src/antiroll.rs AntirollBarSpec::inertia	addAntirollBar	rust/src/antiroll/tests.rs — kg m^2.
+getArmLength() const = 0	78	rust/src/antiroll.rs AntirollBarSpec::length	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Distance between the arm centers in m.
+getArmWidth() const = 0	80	rust/src/antiroll.rs AntirollBarSpec::width	addAntirollBar	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Longitudinal lever to the droplink in m.
+getDroplinkHeight() const = 0	82	rust/src/antiroll.rs AntirollBarSpec::height	addAntirollBar	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Droplink length in m.
+getArmRadius() const = 0	84	rust/src/antiroll.rs AntirollBarSpec::radius	addAntirollBar	rust/src/antiroll/tests.rs — Visualization radius; validated, not used by the dynamics.
+getSpringCoefficient() const = 0	87	rust/src/antiroll.rs AntirollBarSpec::stiffness	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Torsional stiffness in N m/rad.
+getDampingCoefficient() const = 0	89	rust/src/antiroll.rs AntirollBarSpec::damping	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — N m s/rad.
+m_arm_left	91	rust/src/antiroll.rs AntirollBar::arms	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Left arm handle.
+m_arm_right	92	rust/src/antiroll.rs AntirollBar::arms	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Right arm handle.
+m_revolute_ch	93	rust/src/antiroll.rs AntirollBarSpec::install	createShaftCoupledSystem system.world.addAntirollBar	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the violation of the joint at displaced poses
+m_revolute	94	rust/src/antiroll.rs AntirollBarSpec::install	createShaftCoupledSystem system.world.addAntirollBar	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the violation of the joint at displaced poses
+m_link_left	95	rust/src/antiroll.rs AntirollBarSpec::install	createShaftCoupledSystem system.world.addAntirollBar	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the violation of the joint at displaced poses
+m_link_right	96	rust/src/antiroll.rs AntirollBarSpec::install	createShaftCoupledSystem system.world.addAntirollBar	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the violation of the joint at displaced poses
+AddVisualizationArm(std::shared_ptr<ChBody> arm, ...)	99	rust/src/steering/report.rs Subsystem::visual_shapes	createShaftCoupledSystem system.subsystemReport	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the three cylinders of each arm
+PopulateComponentList()	106	rust/src/steering/report.rs Subsystem::components	createShaftCoupledSystem system.subsystemReport	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the numbers of bodies, shafts, joints, couples and bushings

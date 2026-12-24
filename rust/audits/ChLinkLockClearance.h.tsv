@@ -1,0 +1,27 @@
+name	line	rust	js	evidence
+ChLinkLockClearance()	38	rust/src/joints/marker.rs Joint::clearance	world.addClearance	rust/tests/joint_clearance.rs — Three scenes, 303 rows, native and Wasm.
+ChLinkLockClearance(const ChLinkLockClearance& other)	39	missing	missing	missing — No individual copy API.
+~ChLinkLockClearance()	40	missing	missing	missing — Rust and Wasm own assembly lifetimes.
+Clone() const	43	missing	missing	missing — No virtual clone API.
+UpdateTime(double time)	46	rust/src/joints/marker.rs append	world.step	rust/tests/joint_clearance.rs (not named) — Marker 2 turns to the pin at every step. A centered start works in every direction.
+UpdateForces(double time)	49	missing	missing	missing — C++ adds friction only on an active X row, and the constructor turns that row off. The function has no effect on the motion.
+GetClearance() const	52	missing	missing	missing — No getter. The clearance is fixed when the joint is created.
+SetClearance(double mset)	53	rust/src/joints/marker.rs Joint::clearance	world.addClearance	rust/tests/joint_clearance.rs — Clearances of 0.05 and 0.1 m. C++ defaults to 0.1 m.
+GetFriction() const	54	missing	missing	missing — No C++ code path applies the coefficient.
+SetFriction(double mset)	55	missing	missing	missing — No C++ code path applies the coefficient. The generator measures a change of zero.
+GetRestitution() const	56	missing	missing	missing — No C++ code path applies the coefficient.
+SetRestitution(double mset)	57	missing	missing	missing — No C++ code path applies the coefficient. The generator measures a change of zero.
+GetDiameter() const	58	missing	missing	missing — Used by the C++ contact point only.
+SetDiameter(double mset)	59	missing	missing	missing — Used by the C++ contact point only.
+GetEccentricity() const	61	missing	missing	missing — Derive the distance from the body poses.
+GetAxisAngularLocation() const	62	missing	missing	missing — Derive the angle from the body poses.
+GetRotationAngle() const	63	missing	missing	missing — Derive the angle from the body poses.
+GetContactPosAbs() const	64	missing	missing	missing — Derive the point from the body poses.
+GetContactNormalAbs() const	65	missing	missing	missing — Derive the normal from the body poses.
+GetContactForceAbs() const	66	rust/src/physics.rs System::link_reaction	world.linkReactions	rust/tests/joint_clearance.rs — World force on both bodies, checked against the momentum balance.
+GetContactForceNormal() const	67	rust/src/physics.rs System::link_reaction	world.linkMultipliers	rust/tests/joint_clearance.rs — Third multiplier: the normal force of the wall.
+GetContactForceTangential() const	68	missing	missing	missing — Always zero in C++, because friction never acts.
+GetContactSpeedTangential() const	69	missing	missing	missing — Always zero in C++, because friction never acts.
+SupportsCheckpoint() const	72	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_clearance.rs (not named) — C++ returns false. Rust restarts bit for bit, because marker 2 follows from the poses.
+ArchiveOut(ChArchiveOut& archive_out)	75	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_clearance.rs (not named) — Restart at step 400 of each scene.
+ArchiveIn(ChArchiveIn& archive_in)	78	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_clearance.rs (not named) — Restart at step 400 of each scene.

@@ -1,0 +1,14 @@
+{
+	"solver"	:
+	{
+		"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "APGD",
+		"verbose"	: false,
+		"m_max_iterations"	: 50,
+		"m_warm_start"	: false,
+		"m_tolerance"	: 0,
+		"m_omega"	: 1,
+		"m_shlambda"	: 1
+	}
+}

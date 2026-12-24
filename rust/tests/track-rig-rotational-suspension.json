@@ -1,0 +1,29 @@
+{
+  "Name":                           "M113 Rotational Damper Suspension Left",
+  "Type":                           "TrackSuspension",
+  "Template":                       "RotationalDamperSuspension",
+
+  "Suspension Arm":
+  {
+      "Mass":                       75.26,
+      "COM":                        [0.144, -0.12, 0.067],
+      "Inertia":                    [0.37, 0.77, 0.77],
+      "Location Chassis":           [0.288, -0.12, 0.134],
+      "Location Wheel":             [0, -0.12, 0],
+      "Radius":                     0.03
+  },
+
+  "Torsional Spring":
+  {
+      "Free Angle":                 0,
+      "Spring Constant":            2.5e4,
+      "Preload":                    -1e4
+  },
+
+  "Damper":
+  {
+      "Damping Coefficient":        5e3
+  },
+
+  "Road Wheel Input File":          "M113/road_wheel/M113_DoubleRoadWheel_Left.json"
+}

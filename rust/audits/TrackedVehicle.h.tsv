@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+TrackedVehicle(	33	rust/src/driveline/track/description.rs TrackedVehicleDescription::from_json and load	trackedVehicle()	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — Four M113 files read with every part; the contact method belongs to the system, not to the file.
+TrackedVehicle(ChSystem	35	rust/src/driveline/track/description.rs TrackedVehicleDescription::from_json and load	trackedVehicle()	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — The same reader; the caller owns the system.
+~TrackedVehicle()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Initialize(	39	rust/src/driveline/track/description.rs TrackedVehicleParts::placed	trackedVehicle() chassis	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — Sprocket gear and idler wheel world positions at the offsets for a rotated chassis pose. The forward velocity and the body creation are not ported.
+Create(	42	rust/src/driveline/track/description.rs TrackedVehicleDescription::from_json	trackedVehicle()	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — Name, chassis, two assemblies with offsets and driveline; a wrong type or template, a non-numeric offset, one assembly and an empty file name are rejected where Chrono asserts.
+m_track_offset	45	rust/src/driveline/track/description.rs TrackedVehicleDescription::offsets	trackedVehicle().offsets	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — Both offsets compared, read from the C++ object.

@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+Cherokee_EngineShafts	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader ShaftPowertrainSpec (cherokee_shaft_powertrain_reads).
+Cherokee_EngineShafts()	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader ShaftPowertrainSpec (cherokee_shaft_powertrain_reads).
+~Cherokee_EngineShafts()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMotorBlockInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader ShaftPowertrainSpec (cherokee_shaft_powertrain_reads).
+GetMotorshaftInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader ShaftPowertrainSpec (cherokee_shaft_powertrain_reads).
+SetEngineTorqueMap()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader ShaftPowertrainSpec (cherokee_shaft_powertrain_reads).
+SetEngineLossesMap()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader ShaftPowertrainSpec (cherokee_shaft_powertrain_reads).

@@ -1,0 +1,9 @@
+[package]
+name = "chrono_rs"
+version = "0.1.0"
+edition = "2021"
+license-file = "LICENSES.md"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]

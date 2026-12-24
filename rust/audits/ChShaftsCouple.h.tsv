@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+ChShaftsCouple() : shaft1(nullptr), shaft2(nullptr)	25	missing	missing	missing — No standalone base object. Concrete links bind at creation.
+ChShaftsCouple(const ChShaftsCouple& other) : ChPhysicsItem(other)	26	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Rust value copy with IDs. JS copies a full train through a snapshot. No C++ polymorphic cloning.
+~ChShaftsCouple()	27	missing	missing	missing — Lifetime follows the train. No public per-link destructor.
+Clone() const	30	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Rust value copy with IDs. JS copies a full train through a snapshot. No C++ polymorphic cloning.
+GetNumAffectedCoords()	33	rust/src/shaft/torsion.rs TorqueState::shafts.len()	train.torqueState(id).shafts.length	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Two scalar shaft ports.
+Initialize(...)	37	rust/src/shaft/torsion.rs Link::torsion_load	train.addTorsionLoad(a,b)	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Attach distinct shaft IDs. Applied torque via torque-mode motor.
+GetShaft1() const	52	rust/src/shaft/torsion.rs Train::torque_state → shafts[0]	train.torqueState(id).shafts[0]	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Train-local numeric ID.
+GetShaft2() const	55	rust/src/shaft/torsion.rs Train::torque_state → shafts[1]	train.torqueState(id).shafts[1]	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Train-local numeric ID.
+GetReaction1() const	58	rust/src/shaft/torsion.rs Train::torque_state → reactions[0]	train.torqueState(id).reactions[0]	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Current signed torque on the specified shaft. Not the old force used for the last step.
+GetReaction2() const	61	rust/src/shaft/torsion.rs Train::torque_state → reactions[1]	train.torqueState(id).reactions[1]	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Current signed torque on the specified shaft. Not the old force used for the last step.
+GetRelativePos() const	64	rust/src/shaft/torsion.rs Train::torque_state → angle	train.torqueState(id).angle	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — A minus B. Acceleration requires tracking both shafts.
+GetRelativePosDt() const	67	rust/src/shaft/torsion.rs Train::torque_state → speed	train.torqueState(id).speed	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — A minus B. Acceleration requires tracking both shafts.
+GetRelativePosDt2() const	70	rust/src/shaft/torsion.rs Train::torque_state → acceleration	train.torqueState(id).acceleration	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — A minus B. Acceleration requires tracking both shafts.
+SupportsCheckpoint() const	73	rust/src/shaft/checkpoint.rs save_train / load	train.checkpoint() / restore(bytes)	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Per-step portable snapshots. No C++ checkpoint compatibility.
+ArchiveOut(ChArchiveOut& archive_out)	76	missing	missing	missing — No Chrono object archive mapping. Separate train snapshot available.
+ArchiveIn(ChArchiveIn& archive_in)	89	missing	missing	missing — No Chrono object archive mapping. Separate train snapshot available.

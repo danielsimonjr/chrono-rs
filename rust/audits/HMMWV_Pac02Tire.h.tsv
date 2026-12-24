@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+HMMWV_Pac02Tire(const std::string& name, unsigned int pressure_level = 2)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the parameters of the constructed class.
+~HMMWV_Pac02Tire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
+GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
+GetVisualizationWidth()	44	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+SetMFParams()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; the sweep compares forces, moments, bristles and slips.
+AddVisualizationAssets(VisualizationType vis)	48	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+RemoveVisualizationAssets()	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.

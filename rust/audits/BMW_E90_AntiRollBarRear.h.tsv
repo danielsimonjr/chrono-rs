@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+BMW_E90_AntiRollBarRear	35	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+BMW_E90_AntiRollBarRear()	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+~BMW_E90_AntiRollBarRear()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+getArmMass()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getArmInertia()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getArmLength()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getArmWidth()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getDroplinkHeight()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getArmRadius()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getSpringCoefficient()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.
+getDampingCoefficient()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after AntirollBarSpec and addAntirollBar.

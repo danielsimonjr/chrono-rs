@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+ChFunctionIntegral()	32	rust/src/integral.rs Integral::default	createIntegral	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Default settings, Rust zero table. JS requires a supplied callback and computes Setup on creation.
+ChFunctionIntegral(const ChFunctionIntegral& other)	33	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).
+~ChFunctionIntegral()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	37	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).
+GetType()	39	rust/src/integral.rs Integral::function_type	createFunctionLaw types	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
+GetVal(double x)	41	rust/src/integral.rs Integral::value	createIntegral.value	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Linear interpolation and zero outside the closed interval, following the implementation.
+Setup()	45	rust/src/integral.rs LinkedIntegral::setup	createIntegral.setup	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — One trapezoid pass from current settings and operand.
+SetOrder(int int_order)	48	rust/src/integral.rs Integral::set_order	createIntegral.setOrder	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Integer metadata only.
+GetOrder()	51	rust/src/integral.rs Integral::order	createIntegral.settings().order	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Order zero retained across setup.
+SetNumSamples(int m_samples)	54	rust/src/integral.rs Integral::set_sample_count	createIntegral.setSamples	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Changing or repeating the count immediately clears the table. Range 2 to 1,000,000.
+GetNumSamples()	57	rust/src/integral.rs Integral::sample_count	createIntegral.settings().samples	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Count verified before and after table resize.
+SetOffsetVal(double offset)	60	rust/src/integral.rs Integral::set_offset	createIntegral.setOffset	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Initial value applies on next Setup.
+GetOffsetVal()	63	rust/src/integral.rs Integral::offset	createIntegral.settings().offset	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Stored offset and current first sample can differ.
+SetInterval(double xstart, double xend)	66	rust/src/integral.rs Integral::set_interval	createIntegral.setInterval	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Remap previously computed values without integration. Positive resolvable spacing required.
+SetStartArg(double x_start)	69	rust/src/integral.rs Integral::set_start	createIntegral.setStart	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Lower bound changes interpolation immediately.
+SetEndArg(double x_end)	72	rust/src/integral.rs Integral::set_end	createIntegral.setEnd	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Upper bound changes interpolation immediately.
+GetStart()	75	rust/src/integral.rs Integral::start	createIntegral.settings().start	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Current lower bound including pending Setup.
+GetEnd()	78	rust/src/integral.rs Integral::end	createIntegral.settings().end	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Current upper bound including pending Setup.
+SetIntegrandFunction(std::shared_ptr<ChFunction> integrand_fun)	81	rust/src/integral.rs LinkedIntegral::set_integrand	createIntegral.setIntegrand	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Replace linked derivative while preserving the old table.
+GetIntegrandFunction()	84	rust/src/integral.rs LinkedIntegral::integrand	createIntegral.integrand	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Current operand identity and order checked throughout.
+ArchiveOut(ChArchiveOut& archive_out)	87	missing	missing	missing — No Chrono serialization of linked integral graphs.
+ArchiveIn(ChArchiveIn& archive_in)	90	missing	missing	missing — No Chrono import of linked integral graphs.

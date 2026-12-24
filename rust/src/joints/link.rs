@@ -1,0 +1,167 @@
+//! Row multipliers and body loads of the joints that append their own rows.
+//! Each joint reports the multiplier of every row it owns, divided by the
+//! step (force per row), and the wrench that the rows apply to both bodies.
+use super::{pair, AnchorReaction, Joint};
+use crate::{math::Vec3, physics::Body, solver::Constraint};
+
+/// Last step's row multipliers and loads of a joint with its own rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkReaction {
+    /// Lagrange multiplier of each row, divided by the step, in the order
+    /// of the C++ constraints. Newtons for a force row, newton-metres for a
+    /// torque row. The wrench on body i of row r is J_i(r)^T * multiplier.
+    pub multipliers: Vec<f64>,
+    /// World loads on body A and body B. Each force acts at the joint
+    /// anchor of its own body and each moment is reported about the anchor
+    /// and about the mass center. The anchor and center are at the accepted pose.
+    pub loads: [AnchorReaction; 2],
+}
+
+/// Where the rows of one joint start in the constraint list.
+#[derive(Clone, Copy)]
+pub(super) struct LinkRows {
+    pub index: usize,
+    pub start: usize,
+    pub count: usize,
+}
+
+impl Joint {
+    /// Bodies and body-local anchors of a joint whose rows report a [LinkReaction].
+    pub(super) fn link_mounts(self) -> Option<([usize; 2], [Vec3; 2])> {
+        match self {
+            Self::RevoluteTranslational { a, b, p1, p2, .. } => Some(([a, b], [p1, p2])),
+            Self::Marker(link) => Some(([link.a, link.b], [link.p1, link.p2])),
+            Self::MotionImposed(link) => Some(([link.a, link.b], [link.p1, link.p2])),
+            Self::RotationSpeed(link) => {
+                Some(([link.mate.a, link.mate.b], [link.mate.p1, link.mate.p2]))
+            }
+            Self::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation: super::Rotation::LockFixed { .. } | super::Rotation::LockSpherical { .. },
+            } => Some(([a, b], [local_a, local_b])),
+            _ => None,
+        }
+    }
+}
+
+/// `constraints` holds the rows of all joints. Apply the transpose of the row Jacobians to both bodies. Translations
+/// are in world axes and rotations in the principal axes at the start of
+/// the step, so the torque rotates with that incoming orientation.
+pub(super) fn reaction(
+    rows: LinkRows,
+    joint: Joint,
+    previous: &[Body],
+    bodies: &[Body],
+    constraints: &[Constraint],
+    dt: f64,
+) -> Result<LinkReaction, ()> {
+    let ([a, b], local) = joint.link_mounts().ok_or(())?;
+    pair(a, b, previous).ok_or(())?;
+    let mut force = [Vec3::ZERO; 2];
+    let mut torque = [Vec3::ZERO; 2];
+    let mut multipliers = Vec::with_capacity(rows.count);
+    for row in &constraints[rows.start..rows.start + rows.count] {
+        let multiplier = row.lambda / dt;
+        multipliers.push(multiplier);
+        for &(slot, value) in row.jacobian() {
+            let Some(side) = [a, b].iter().position(|&id| id == slot / 6) else {
+                continue;
+            };
+            let part = value * multiplier;
+            match slot % 6 {
+                0 => force[side].x += part,
+                1 => force[side].y += part,
+                2 => force[side].z += part,
+                3 => torque[side].x += part,
+                4 => torque[side].y += part,
+                _ => torque[side].z += part,
+            }
+        }
+    }
+    let load = |side: usize, id: usize| {
+        let center = bodies[id].position;
+        let anchor = bodies[id].point_to_world(local[side]);
+        let about_center = previous[id].frame().rotation.rotate(torque[side]);
+        let about_anchor = about_center - (anchor - center).cross(force[side]);
+        AnchorReaction::new(anchor, center, force[side], about_anchor)
+    };
+    Ok(LinkReaction {
+        multipliers,
+        loads: [load(0, a)?, load(1, b)?],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        math::{Frame, Quat},
+        physics::System,
+    };
+
+    const DT: f64 = 1e-3;
+
+    fn link(kind: usize, bodies: &[Body]) -> Joint {
+        let turn = Quat::from_axis_angle(Vec3::new(1., 2., 0.).normalized(), 0.3);
+        let frame = Frame::new(Vec3::X * 1.5, turn);
+        match kind {
+            0 => Joint::mate(1, 2, frame, frame, [true; 6], bodies),
+            1 => Joint::mate(
+                1,
+                2,
+                frame,
+                frame,
+                [true, true, true, true, true, false],
+                bodies,
+            ),
+            2 => Joint::revolute_translational(1, 2, frame, 0.2, bodies),
+            4 => Joint::weld_at(1, 2, frame.position, bodies),
+            5 => Joint::lock_spherical(1, 2, frame.position, bodies),
+            _ => {
+                let pin = Frame::new(frame.position + turn.rotate(Vec3::X * 0.101), turn);
+                Joint::clearance(1, 2, pin, frame, 0.1, bodies)
+            }
+        }
+        .unwrap()
+    }
+
+    /// A link behind other joints reads its own rows: its load moves the bodies that hang on it, in every joint order.
+    #[test]
+    fn the_load_of_a_link_does_not_depend_on_the_joint_order() {
+        for kind in 0..6 {
+            for place in 0..3 {
+                let mut world = System::new(Vec3::new(1., 2., -9.81));
+                for i in 0..4 {
+                    let mut body = Body::new(1. + i as f64, Vec3::X * i as f64).unwrap();
+                    body.fixed = i == 0;
+                    world.add_body(body);
+                }
+                let hinge = Joint::revolute(0, 1, Vec3::X * 0.5, Vec3::Y, world.bodies()).unwrap();
+                let weld = Joint::weld(2, 3, world.bodies()).unwrap();
+                let link = link(kind, world.bodies());
+                world.joints = vec![hinge, weld];
+                world.joints.insert(place, link);
+                world.step(DT).unwrap();
+                let need = [2, 3].map(|i| {
+                    let body = world.body(i).unwrap();
+                    (body.velocity / DT - Vec3::new(1., 2., -9.81)) * (1. + i as f64)
+                });
+                let reaction = world.link_reaction(place).unwrap();
+                let gap = reaction.loads[1].force - need[0] - need[1];
+                // The lock joints map their multipliers through the Jacobians of the end pose, as GetReaction2 of
+                // ChLinkLockLock and ChLinkLockSpherical does; the momentum of the step went through those of the
+                // start pose, so the two differ by the turn of the step (2.4e-6 of the load here).
+                let bound = if kind >= 4 {
+                    1e-5 * reaction.loads[1].force.norm()
+                } else {
+                    1e-6
+                };
+                assert!(gap.norm() < bound, "{kind} {place}: {gap:?}");
+                assert!(reaction.loads[1].force.norm() > 1., "{kind} {place}");
+            }
+        }
+    }
+}

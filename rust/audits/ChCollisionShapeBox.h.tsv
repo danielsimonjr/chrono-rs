@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeBox	27	rust/src/physics.rs Body.cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Box centered and aligned with the reference frame. Also rust/src/collision/prims.rs ConvexShape::Box.
+ChCollisionShapeBox()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapeBox(material, length_x, length_y, length_z)	30	rust/src/physics.rs Body::cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Full side lengths as a vector. Material is set per body.
+ChCollisionShapeBox(material, lengths)	31	rust/src/physics.rs Body::cuboid	createSystem.addBody box	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Full side lengths.
+ChCollisionShapeBox(material, box)	32	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeBox()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
+GetHalflengths	40	rust/src/collision/shape.rs CollisionShape::half_lengths	createCollisionShape state halfLengths	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+GetLengths	43	rust/src/collision/shape.rs CollisionShape::lengths	createCollisionShape state lengths	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Full lengths.
+GetBoundingBox	46	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
+ArchiveOut	49	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	52	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

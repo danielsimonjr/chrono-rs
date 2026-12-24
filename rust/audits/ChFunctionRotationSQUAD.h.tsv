@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRotationSQUAD	35	rust/src/squad.rs Squad	createSquad	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Spherical quadrangle interpolation.
+ChFunctionRotationSQUAD()	38	rust/src/squad.rs Squad::default	createSquad	rust/tests/core_function_law.rs — Two identity rotations.
+ChFunctionRotationSQUAD(	42	rust/src/squad.rs Squad::new	createSquad({rotations, knots})	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — At least two unit rotations, one knot per control or uniform.
+ChFunctionRotationSQUAD(const ChFunctionRotationSQUAD& other)	47	missing — n/a: copy of a value type; Clone of Squad (rust/src/squad.rs).	missing — n/a: copy of a value type; Clone of Squad (rust/src/squad.rs).	missing — n/a: copy of a value type; Clone of Squad (rust/src/squad.rs).
+~ChFunctionRotationSQUAD()	49	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	52	missing — n/a: copy of a value type; Clone of Squad (rust/src/squad.rs).	missing — n/a: copy of a value type; Clone of Squad (rust/src/squad.rs).	missing — n/a: copy of a value type; Clone of Squad (rust/src/squad.rs).
+ComputeUfromKnotU(double u)	56	rust/src/squad.rs Squad::u_from_knot_u	createSquad curve.uFromKnotU	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Knots -2 to 4, inside and outside the domain.
+ComputeKnotUfromU(double U)	60	rust/src/squad.rs Squad::knot_u_from_u	createSquad curve.knotUFromU	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Knots -2 to 4; orientation uses the same map.
+Rotations()	63	rust/src/squad.rs Squad::rotations	createSquad curve.rotations	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The five controls.
+Knots()	66	rust/src/squad.rs Squad::knots	createSquad curve.knots	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — One knot per control.
+GetOrder()	69	rust/src/squad.rs Squad::order	createSquad curve.getOrder	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — 3. The C++ class never sets p, so GetOrder reads an indeterminate value (ChFunctionRotationSQUAD.h:117).
+Setup(	73	rust/src/squad.rs Squad::new	createSquad	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Construction replaces Setup. Uniform knots also for two and three controls, where C++ needs explicit knots.
+GetSpaceFunction()	80	missing	missing	missing — not needed: the space law is passed per evaluation.
+SetSpaceFunction(std::shared_ptr<ChFunction> m_funct)	85	rust/src/squad.rs Squad::evaluate_with	createSquad.evaluate(t, space)	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Default identity map equals the C++ unit ramp.
+SetClosed(bool mc)	92	rust/src/squad.rs Squad::new	createSquad({closed})	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Closing appends the first control and uses uniform knots on [0, 1].
+GetClosed()	95	rust/src/squad.rs Squad::closed	createSquad curve.getClosed	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — An open path.
+GetQuat(double s)	100	rust/src/squad.rs Squad::orientation	createSquad.orientation	rust/tests/core_squad.rs + rust/tests/core_squad.mjs — Signed rotations, no shortest-arc flip.
+ArchiveOut(ChArchiveOut& archive_out)	109	missing	missing	missing — No archive of SQUAD rotations.
+ArchiveIn(ChArchiveIn& archive_in)	112	missing	missing	missing — No archive of SQUAD rotations.

@@ -1,0 +1,38 @@
+name	line	rust	js	evidence
+ChMarker()	43	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — ChMarker v0 factory registration and loading in supported rotor assemblies.
+ChMarker(const std::string& name	44	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Imported names and body-relative frame records only. No standalone constructor.
+ChMarker(const ChMarker& other)	49	rust/src/chrono_archive/simulation.rs Simulation::clone	missing — n/a: copy of a value type; the marker record derives Clone.	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Copies markers with the simulation.
+~ChMarker()	50	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+virtual ChMarker* Clone() const	53	rust/src/chrono_archive/simulation.rs Simulation::clone	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — No polymorphic Clone.
+ChBody* GetBody() const	56	rust/src/chrono_archive.rs SystemArchive::marker_ids	markers[i].body	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Owning body archive ID, checked on import.
+void SetBody(ChBody* body)	59	missing	missing	missing — No direct public implementation.
+void ImposeRelativeTransform(const ChFramed& frame)	63	rust/src/chrono_archive/marker.rs marker::Marker::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Implicit rest reconstruction at load, no live transform setter.
+void ImposeAbsoluteTransform(const ChFramed& frame)	67	rust/src/chrono_archive/marker.rs marker::Marker::read	loadSystemCheckpoint	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Reconstruct from the locally stored frame on ArchiveIn, no live transform setter.
+const ChCoordsysd& GetRestCoordsys() const	71	rust/src/chrono_archive/marker.rs marker::Marker::rest	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal rest frame only.
+const ChFrameMoving<double>& GetAbsFrame() const	86	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame(i).world	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Cached outgoing absolute frame motion.
+const ChCoordsysd& GetAbsCoordsys() const	89	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame(i).world	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Position and signed quaternion.
+const ChCoordsysd& GetAbsCoordsysDt() const	92	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame(i).world	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Linear velocity and angular velocity, raw quaternion rate not directly exposed.
+const ChCoordsysd& GetAbsCoordsysDt2() const	96	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame(i).world	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Linear and angular acceleration, no raw quaternion second derivative.
+void SetAbsCoordsys(const ChCoordsysd& csys)	100	missing	missing	missing — No direct public implementation.
+void SetAbsCoordsysDt(const ChCoordsysd& csys_dt)	104	missing	missing	missing — No direct public implementation.
+void SetAbsCoordsysDt2(const ChCoordsysd& csys_dtdt)	108	missing	missing	missing — No direct public implementation.
+ChVector3d GetAbsAngVel() const	111	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame(i).world.angularVelocity	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — World angular velocity.
+ChVector3d GetAbsAngAcc() const	114	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame(i).world.angularAcceleration	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — World angular acceleration.
+void SetMotionType(MotionType motion_type)	119	missing	missing	missing — No direct public implementation.
+void SetMotionX(std::shared_ptr<ChFunction> funct)	122	missing	missing	missing — No direct public implementation.
+void SetMotionY(std::shared_ptr<ChFunction> funct)	125	missing	missing	missing — No direct public implementation.
+void SetMotionZ(std::shared_ptr<ChFunction> funct)	128	missing	missing	missing — No direct public implementation.
+void SetMotionAngle(std::shared_ptr<ChFunction> funct)	131	missing	missing	missing — No direct public implementation.
+void SetMotionAxis(ChVector3d axis)	134	missing	missing	missing — No direct public implementation.
+MotionType GetMotionType() const	137	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — FUNCTIONS required on read. No motion type getter.
+std::shared_ptr<ChFunction> GetMotionX() const	140	rust/src/chrono_archive.rs SystemArchive::sample	sample	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Evaluate by function archive ID. No dedicated marker function getter.
+std::shared_ptr<ChFunction> GetMotionY() const	143	rust/src/chrono_archive.rs SystemArchive::sample	sample	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Evaluate by function archive ID. No dedicated marker function getter.
+std::shared_ptr<ChFunction> GetMotionZ() const	146	rust/src/chrono_archive.rs SystemArchive::sample	sample	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Evaluate by function archive ID. No dedicated marker function getter.
+std::shared_ptr<ChFunction> GetMotionAngle() const	149	rust/src/chrono_archive.rs SystemArchive::sample	sample	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Evaluate by function archive ID. No dedicated marker function getter.
+ChVector3d GetMotionAxis() const	152	rust/src/chrono_archive/marker.rs marker::Marker::axis	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal unit vector used at update.
+void UpdateTime(double time)	157	rust/src/chrono_archive/marker.rs marker::Marker::advance	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Update relative COM motion from analytic time functions.
+void UpdateState()	160	rust/src/chrono_archive/auxref.rs auxref::CachedAcceleration::scatter	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Composition with COM motion including transport and Coriolis terms.
+virtual void Update(double time, UpdateFlags update_flags)	164	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs (not named) — No public UpdateFlags.
+void UpdatedExternalTime(double prevtime, double mtime)	167	missing	missing	missing — No direct public implementation.
+virtual void ArchiveOut(ChArchiveOut& archive_out)	172	rust/src/chrono_archive.rs SystemArchive::to_json, Simulation::checkpoint_json	toJson, checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Persist marker local frames and shared function references to JSON.
+virtual void ArchiveIn(ChArchiveIn& archive_in)	175	rust/src/chrono_archive.rs SystemArchive::{parse,from_checkpoint}	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — JSON, ChMarker FUNCTIONS mode only.

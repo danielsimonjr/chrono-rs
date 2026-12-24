@@ -1,0 +1,112 @@
+{
+	"commands"	:
+	[
+		{
+			"_type"	: "ChFunctionRotationAxis",
+			"_object_ID"	: 1000000001,
+			"_version_ChFunctionRotationAxis"	: 0,
+			"_version_N6chrono18ChFunctionRotationE"	: 0,
+			"fangle"	:
+			{
+				"_type"	: "ChFunctionSequence",
+				"_object_ID"	: 1000000002,
+				"_version_ChFunctionSequence"	: 0,
+				"_version_N6chrono10ChFunctionE"	: 0,
+				"m_start"	: -0.5,
+				"m_functions"	:
+				[
+					{
+						"_version_N6chrono10ChFseqNodeE"	: 0,
+						"fx"	:
+						{
+							"_type"	: "ChFunctionOperator",
+							"_object_ID"	: 1000000003,
+							"_version_ChFunctionOperator"	: 0,
+							"m_first_fun"	:
+							{
+								"_type"	: "ChFunctionRamp",
+								"_object_ID"	: 1000000004,
+								"_version_ChFunctionRamp"	: 0,
+								"m_y0"	: 1.25,
+								"m_ang_coeff"	: -2
+							},
+							"m_second_fun"	:
+							{
+								"_type"	: "ChFunctionRamp",
+								"_reference_ID"	: 1000000004
+							},
+							"operation_type"	: "MUL"
+						},
+						"duration"	: 1,
+						"weight"	: 0.5,
+						"t_start"	: -0.5,
+						"t_end"	: 0.5,
+						"Iy"	: 0,
+						"Iydt"	: 0,
+						"Iydtdt"	: 0,
+						"y_cont"	: false,
+						"ydt_cont"	: false,
+						"ydtdt_cont"	: false
+					},
+					{
+						"fx"	:
+						{
+							"_type"	: "ChFunctionRamp",
+							"_reference_ID"	: 1000000004
+						},
+						"duration"	: 0.5,
+						"weight"	: 2,
+						"t_start"	: 0.5,
+						"t_end"	: 1,
+						"Iy"	: -0.6875,
+						"Iydt"	: 5.000000000013878,
+						"Iydtdt"	: 7.999986090681858,
+						"y_cont"	: true,
+						"ydt_cont"	: true,
+						"ydtdt_cont"	: true
+					},
+					{
+						"fx"	:
+						{
+							"_type"	: "ChFunctionOperator",
+							"_reference_ID"	: 1000000003
+						},
+						"duration"	: 1,
+						"weight"	: -1,
+						"t_start"	: 1,
+						"t_end"	: 2,
+						"Iy"	: 2.499996522677403,
+						"Iydt"	: 11.999993045359808,
+						"Iydtdt"	: -3.816336936068865e-05,
+						"y_cont"	: true,
+						"ydt_cont"	: true,
+						"ydtdt_cont"	: true
+					}
+				],
+				"m_clamped"	: true
+			},
+			"axis"	:
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 1
+			}
+		},
+		{
+			"_type"	: "ChFunctionRotationAxis",
+			"_object_ID"	: 1000000005,
+			"fangle"	:
+			{
+				"_type"	: "ChFunctionSequence",
+				"_reference_ID"	: 1000000002
+			},
+			"axis"	:
+			{
+				"x"	: 0.6,
+				"y"	: -0.8,
+				"z"	: 0
+			}
+		}
+	]
+}

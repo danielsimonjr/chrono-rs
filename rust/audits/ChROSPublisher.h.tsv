@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class CH_ROS_API ChROSPublisher	40	rust/src/ros/handlers.rs Publication	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — A value per message instead of a long-lived publisher.
+ChROSMessage NewMessage	43	rust/src/ros/message.rs MessageBuilder::root	rosMessageBuild	rust/tests/ros_message.rs built_messages_and_errors_equal_cpp + rust/tests/ros_message.mjs — names MessageBuilder::root: an empty message of the type of the topic.
+bool Publish	49	rust/src/ros/handlers.rs publish(node, publication)	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Returns the peer count or a NetError.
+size_t GetSubscriptionCount	54	rust/src/net/node.rs Node::subscriber_count	createNetNode.subscribers	rust/tests/ros_manager.rs + rust/tests/ros_manager.mjs — The matched subscriptions of a topic before any publication: 0, then 1 once the subscribing manager has initialized.
+const std::string& GetTopic	57	rust/src/ros/handlers.rs Publication::topic	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Field.
+const std::string& GetTypeName	59	rust/src/ros/handlers.rs Publication::type_name	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Field.
+std::string DescribeType	62	rust/src/ros/message.rs Schema::to_text	rosSchema text	rust/tests/ros_message.rs schemas_blobs_and_texts_equal_cpp + rust/tests/ros_message.mjs — names to_text: the text of Schema::ToString for the schema of the topic.
+ChROSPublisher(std::shared_ptr<ChROSBridge> bridge	71	rust/src/ros/handlers.rs Publication	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — a handler builds a Publication with the topic, type name and QoS of its publisher for each message; publish sends it.
+~ChROSPublisher()	65	missing — n/a: destructor; a publication is a plain value	missing — n/a: destructor; a publication is a plain value	missing — n/a: destructor; a publication is a plain value
+ChROSPublisher(const ChROSPublisher&) = delete	66	missing — n/a: deleted copy; nothing to port	missing — n/a: deleted copy; nothing to port	missing — n/a: deleted copy; nothing to port
+operator=(const ChROSPublisher&) = delete	67	missing — n/a: deleted assignment; nothing to port	missing — n/a: deleted assignment; nothing to port	missing — n/a: deleted assignment; nothing to port

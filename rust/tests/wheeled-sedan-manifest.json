@@ -1,0 +1,68 @@
+{
+  "Name": "Sedan with powertrain and tires",
+  "Type": "Vehicle",
+  "Template": "WheeledVehicle",
+  "Chassis": {
+    "Input File": "sedan/chassis/Sedan_Chassis.json"
+  },
+  "Axles": [
+    {
+      "Suspension Input File": "sedan/suspension/Sedan_DoubleWishbone.json",
+      "Suspension Location": [
+        1.388,
+        0,
+        0.25
+      ],
+      "Steering Index": 0,
+      "Left Wheel Input File": "sedan/wheel/Sedan_Wheel.json",
+      "Right Wheel Input File": "sedan/wheel/Sedan_Wheel.json",
+      "Left Brake Input File": "sedan/brake/Sedan_BrakeSimple.json",
+      "Right Brake Input File": "sedan/brake/Sedan_BrakeSimple.json",
+      "Tire Input File": "sedan/tire/Sedan_TMeasyTire.json",
+      "Output": false
+    },
+    {
+      "Suspension Input File": "sedan/suspension/Sedan_DoubleWishbone.json",
+      "Suspension Location": [
+        -1.388,
+        0,
+        0.125
+      ],
+      "Left Wheel Input File": "sedan/wheel/Sedan_Wheel.json",
+      "Right Wheel Input File": "sedan/wheel/Sedan_Wheel.json",
+      "Left Brake Input File": "sedan/brake/Sedan_BrakeSimple.json",
+      "Right Brake Input File": "sedan/brake/Sedan_BrakeSimple.json",
+      "Tire Input File": "sedan/tire/Sedan_TMeasyTire.json",
+      "Output": false
+    }
+  ],
+  "Steering Subsystems": [
+    {
+      "Input File": "sedan/steering/Sedan_RackPinion.json",
+      "Location": [
+        1.2,
+        0,
+        0.14
+      ],
+      "Orientation": [
+        1,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "Wheelbase": 2.776,
+  "Minimum Turning Radius": 7.6,
+  "Maximum Steering Angle (deg)": 25.0,
+  "Driveline": {
+    "Input File": "sedan/driveline/Sedan_Driveline2WD.json",
+    "Suspension Indexes": [
+      1
+    ]
+  },
+  "Powertrain": {
+    "Engine Input File": "sedan/powertrain/Sedan_EngineSimpleMap.json",
+    "Transmission Input File": "sedan/powertrain/Sedan_AutomaticTransmissionSimpleMap.json"
+  }
+}

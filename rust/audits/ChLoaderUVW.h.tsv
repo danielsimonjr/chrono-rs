@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+ChLoaderUVW	23	rust/src/element_load.rs Gravity; rust/src/hexa.rs Element::gravity_forces	tetraGravity + createHexahedra().gravity	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs; rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs (not named) — Volume loads on tetrahedra and hexahedra.
+ChLoaderUVW(mloadable)	27	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+ComputeF(U,V,W,F,state_x,state_w)	33	rust/src/element_load.rs Gravity::tetra_forces	tetraGravity	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Gravity is the only volume load function.
+SetLoadable(mloadable)	41	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+GetLoadable()	42	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+GetLoadableUVW()	43	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+ChLoaderUVWdistributed	50	rust/src/element_load.rs Gravity::tetra_forces; rust/src/hexa.rs Element::gravity_forces	tetraGravity + createHexahedra().gravity	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs; rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs (not named) — Tetrahedron branch (tables of orders 1 to 5, factor 1/6) and box branch. The triangle-prism branch of ChElementShellBST is not ported; it passes Vlroots[iw] instead of Wlroots[iw] as the thickness coordinate (ChLoaderUVW.cpp:69,71).
+GetIntegrationPointsU()	55	rust/src/element_load.rs Gravity::points	tetraGravity({points})	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — The tetrahedron branch uses only the U order.
+GetIntegrationPointsV()	56	rust/src/element_load.rs Gravity::points	tetraGravity({points})	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Same order as U in ChLoaderGravity.
+GetIntegrationPointsW()	57	rust/src/element_load.rs Gravity::points	tetraGravity({points})	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Same order as U in ChLoaderGravity.
+ComputeQ(state_x,state_w)	60	rust/src/element_load.rs Gravity::tetra_forces	tetraGravity	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Q += N^T F detJ w / 6 per tetrahedron point, in the C++ order of products.
+ChLoaderUVWatomic	68	rust/src/hexa.rs Element::nodal_load; rust/src/tetra10/corot.rs Corotational::load	createHexahedra().load	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Point loads N^T F with detJ of the hexahedron and the ten-node tetrahedron.
+ComputeQ(state_x,state_w)	75	rust/src/hexa.rs Element::nodal_load	createHexahedra().load	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Q = N^T F at the application point.
+SetApplication(u,v,w)	80	rust/src/hexa.rs Element::nodal_load	createHexahedra().load	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Point passed per call.

@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+CHFUNCT_H	13	missing — n/a: header guard.	missing — n/a: header guard.	missing — n/a: header guard.
+ChFunctionBSpline.h	16	rust/src/spline_function.rs BSpline	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Scalar B-spline law.
+ChFunctionConst.h	17	rust/src/functions.rs constant	createScalarFunctions.constant	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Constant law.
+ChFunctionConstAcc.h	18	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Constant acceleration law.
+ChFunctionConstJerk.h	19	rust/src/constant_jerk.rs ConstantJerk	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Constant jerk law.
+ChFunctionCycloidal.h	20	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Cycloidal law.
+ChFunctionDerivative.h	21	rust/src/function_operator.rs Derivative	createDerivative	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — See ChFunctionDerivative.h.tsv.
+ChFunctionFillet3.h	22	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Cubic fillet law.
+ChFunctionIntegral.h	23	rust/src/integral.rs	createIntegral	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — See ChFunctionIntegral.h.tsv.
+ChFunctionInterp.h	24	rust/src/functions.rs Interpolator	createScalarFunctions.interpolate	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Linear table law.
+ChFunctionLambda.h	25	rust/src/functions.rs sample	createFunctionLambda	rust/tests/core_lambda.rs + rust/tests/core_lambda.mjs — Closure law.
+ChFunctionMirror.h	26	rust/src/function_operator.rs	createFunctionOperator	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Mirror operator.
+ChFunctionOperator.h	27	rust/src/function_operator.rs	createFunctionOperator	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Binary operators.
+ChFunctionPoly.h	28	rust/src/functions.rs polynomial	createScalarFunctions.polynomial	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Polynomial law.
+ChFunctionPoly23.h	29	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Cubic step law.
+ChFunctionPoly345.h	30	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Quintic step law.
+ChFunctionRamp.h	31	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Linear law.
+ChFunctionRepeat.h	32	rust/src/function_operator.rs	createFunctionOperator	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Repeat operator.
+ChFunctionSequence.h	33	rust/src/sequence.rs Sequence	createSequence	rust/tests/core_sequence.rs + rust/tests/core_sequence.mjs — See ChFunctionSequence.h.tsv.
+ChFunctionSetpoint.h	34	rust/src/setpoint.rs	createSetpoint	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Setpoint law.
+ChFunctionSine.h	35	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sine law.
+ChFunctionSineStep.h	36	rust/src/functions.rs sine_step	createScalarFunctions.sineStep	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sine step law.

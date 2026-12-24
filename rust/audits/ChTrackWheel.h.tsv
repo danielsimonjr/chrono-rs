@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+~ChTrackWheel()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetType()	47	rust/src/driveline/track/wheel.rs TrackWheel::double	trackWheel().template	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Central pin for a double wheel, lateral pin for a single wheel.
+GetBody()	50	rust/src/driveline/track/wheel.rs WheelPose::wheel	trackWheel().wheel	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The wheel frame placed on the chassis. No body object.
+GetRevolute()	53	rust/src/driveline/track/wheel.rs WheelPose::joint	trackWheel().joint	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The joint frame, a quarter turn about X from the wheel frame. The joint is not solved.
+GetMass()	56	rust/src/driveline/track/wheel.rs TrackWheel::mass	trackWheel().mass	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+GetInertia()	59	rust/src/driveline/track/wheel.rs TrackWheel::inertia	trackWheel().inertia	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+GetRadius()	62	rust/src/driveline/track/wheel.rs TrackWheel::radius	trackWheel().radius	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+GetWidth()	65	rust/src/driveline/track/wheel.rs TrackWheel::width	trackWheel().width	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
+EnableCollision()	68	missing	missing	missing — No collision switch on a value-type wheel.
+LogConstraintViolations()	84	missing	missing	missing — No constraint report without a solved joint.
+ChTrackWheel()	88	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+InitializeInertiaProperties()	103	rust/src/driveline/track/inertia.rs TrackAssembly::road_wheel_inertia	trackRigInertia() roadWheel, idlerWheel, roller	rust/tests/track_rig_inertia.rs + rust/tests/track_rig_inertia.mjs — GetMass, GetTransform, GetCOMFrame and GetInertia of every road wheel, idler wheel and roller of four assemblies after Initialize (the wheel body; nothing calls these in C++, the generator calls them).
+UpdateInertiaProperties()	104	rust/src/driveline/track/inertia.rs TrackAssembly::road_wheel_inertia	trackRigInertia() roadWheel, idlerWheel, roller	rust/tests/track_rig_inertia.rs + rust/tests/track_rig_inertia.mjs — GetMass, GetTransform, GetCOMFrame and GetInertia of every road wheel, idler wheel and roller of four assemblies after Initialize (the wheel body; nothing calls these in C++, the generator calls them).
+CreateContactMaterial()	107	rust/src/driveline/track/wheel.rs TrackWheel::material	trackWheel().friction	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Friction and restitution from the JSON description. The solver-specific material is not built.
+PopulateComponentList()	109	missing	missing	missing — No component registry for wheel parts.

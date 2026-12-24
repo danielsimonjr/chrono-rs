@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+ChVulkanCameraSensor	31	rust/src/sensor/ray.rs CameraSensor	createSensorManager.raySensor kind camera	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — The compiled class with its default and other arguments, class 12 of sensor-settings.csv. Its sensor has no filter; the port keeps the RGBA8 conversion of ChCameraSensor.
+GetHFOV()	44	rust/src/sensor/ray.rs CameraSensor::h_fov	raySensor settings().fov	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — Equal to the compiled value after the constructor and SetHFOV.
+SetHFOV()	45	rust/src/sensor/ray.rs Setting::HFov	raySensor setFov	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — Equal to the compiled value; a field of view that the lens cannot use is refused.
+GetGamma()	47	rust/src/sensor/ray.rs Rendering::gamma	raySensor settings().gamma	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — 2.2 by default and given values.
+SetGamma()	48	rust/src/sensor/ray.rs Setting::Gamma	raySensor setGamma	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — Equal to the compiled value; a gamma that is not positive and finite is refused.
+GetSampleFactor()	50	rust/src/sensor/ray.rs Rendering::sample_factor	raySensor settings().factor	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — 1 by default and given values.
+SetSampleFactor()	51	rust/src/sensor/ray.rs Setting::SampleFactor	raySensor setSampleFactor	rust/tests/sensor_settings.rs + rust/tests/sensor_settings.mjs — Equal to the compiled value; 0 and a factor above the ray limit are refused.

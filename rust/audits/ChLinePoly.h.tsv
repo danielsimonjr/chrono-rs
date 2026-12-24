@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+class ChApi ChLinePoly	28	rust/src/line_poly.rs LinePoly	createLinePoly	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Equal-duration polygon edges.
+ChLinePoly(num_points)	30	rust/src/line_poly.rs LinePoly::new	createLinePoly	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Pass the coordinates directly.
+ChLinePoly(source)	31	rust/src/line_poly.rs LinePoly::clone	createLinePoly.archive	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Independent editable copy via archive replay in JS.
+~ChLinePoly()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	35	rust/src/line_poly.rs LinePoly::clone	createLinePoly.archive	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Clone or portable copy via archive.
+GetType	38	rust/src/line_poly.rs LinePoly::to_archive	createLinePoly.type	rust/tests/line_poly.rs + rust/tests/line_poly.mjs (not named) — LINE_POLY tag.
+GetComplexity	40	rust/src/line_poly.rs LinePoly::complexity	createLinePoly.count	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Number of controls.
+SetComplexity	41	rust/src/line_poly.rs LinePoly::complexity	createGeometry state complexity	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ ignores the argument: unchanged after SetComplexity(45). No setter.
+Evaluate	44	rust/src/line_poly.rs LinePoly::evaluate	createLinePoly.evaluate	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Unit domain, clamped even for closed paths.
+Length	47	rust/src/line_poly.rs LinePoly::sampled_length	createLinePoly.sampledLength	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Sampling ignored.
+GetNumPoints	50	rust/src/line_poly.rs LinePoly::points	createLinePoly.count	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Control count.
+GetDegree	53	rust/src/line_poly.rs LinePoly::degree	createLinePoly.degree	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Linear.
+GetPoint	56	rust/src/line_poly.rs LinePoly::points	createLinePoly.point	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Bounds-checked access.
+SetPoint	59	rust/src/line_poly.rs LinePoly::set_point	createLinePoly.setPoint	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Finite coordinates only.
+ArchiveOut	62	rust/src/line_poly.rs LinePoly::to_archive	createLinePoly.archive	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Standalone GCC v0.
+ArchiveIn	65	rust/src/line_poly.rs LinePoly::from_archive	readLinePolyArchive	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Standalone GCC v0.

@@ -1,0 +1,24 @@
+# Two free bodies with offset mass centers.
+chrono-version: 11.0
+model:
+  name: free_pair
+  angle_degrees: true
+  bodies:
+    - name: first
+      location: [0.5, 1, -0.25]
+      orientation: [15, 0, 5]
+      initial_linear_velocity: [0.2, -0.1, 0.05]
+      mass: 400
+      com:
+        location: [0.1, -0.2, 0.3]
+      inertia:
+        moments: [200, 250, 300]
+    - name: second
+      location: [1.5, 0.5, -0.3]
+      orientation: [0, 30, -10]
+      initial_linear_velocity: [-0.3, 0, 0.1]
+      mass: 250
+      com:
+        location: [-0.2, 0.1, 0]
+      inertia:
+        moments: [150, 180, 120]

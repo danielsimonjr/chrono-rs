@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+class ChApi ChElementSpring	30	rust/src/spring.rs Spring	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Spring-damper between two nodes.
+ChElementSpring()	32	rust/src/spring.rs Spring::new	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Defaults are Spring::DEFAULT_STIFFNESS and DEFAULT_DAMPING.
+~ChElementSpring	33	rust/src/spring.rs Spring drop	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Automatic Rust and Wasm cleanup.
+GetNumNodes()	35	rust/src/spring.rs Spring	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Two nodes.
+GetNumCoordsPosLevel()	36	rust/src/spring.rs Spring::state_block	createSpring spring	rust/tests/fea_spring.rs (not named) + rust/tests/fea_spring.mjs — Six coordinates.
+GetNodeNumCoordsPosLevel(	37	rust/src/spring.rs Spring::state_block	createSpring spring	rust/tests/fea_spring.rs (not named) + rust/tests/fea_spring.mjs — Three coordinates per node.
+GetNode(unsigned int n)	39	missing — Nodes are positions passed to each call	missing	missing — No node objects in Rust.
+SetNodes(	41	rust/src/spring.rs Spring::new	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — The reference positions are the initial positions of the nodes.
+GetStateBlock(	49	rust/src/spring.rs Spring::state_block	createSpring spring	rust/tests/fea_spring.rs (not named) + rust/tests/fea_spring.mjs — Absolute node positions.
+ComputeKRMmatricesGlobal(	54	rust/src/spring.rs Spring::krm	createSpring spring.evaluate	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — The geometric term divides by the rest length, as Chrono. Coincident reference nodes are rejected.
+ComputeInternalForces(	61	rust/src/spring.rs Spring::internal_forces	createSpring spring.evaluate	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Axial force with damping on the relative speed.
+SetSpringCoefficient(	68	rust/src/spring.rs Spring::new	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Fixed when the spring is created.
+GetSpringCoefficient()	69	missing — a constructor argument	missing	missing — No accessor.
+SetDampingCoefficient(	72	rust/src/spring.rs Spring::new	createSpring spring	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Fixed when the spring is created.
+GetDampingCoefficient()	73	missing — a constructor argument	missing	missing — No accessor.
+GetCurrentForce()	77	rust/src/spring.rs Spring::current_force	createSpring spring.evaluate	rust/tests/fea_spring.rs + rust/tests/fea_spring.mjs — Tension plus damping force.

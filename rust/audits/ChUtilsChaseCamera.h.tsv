@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+class ChApi ChChaseCamera	39	rust/src/render/camera.rs Chase	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Equal positions and targets for 110 steps with all modes.
+enum State	42	rust/src/render/camera.rs Mode	createRenderScene.chaseCamera().mode	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The same six modes.
+ChChaseCamera(std::shared_ptr<ChBody> chassis)	52	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The caller passes the frame of the body.
+void Initialize(	57	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The world forward direction has no effect in the C++ and is not an input.
+void Update(double step)	66	rust/src/render/camera.rs Chase::update	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — One explicit Euler step.
+void Zoom(int val)	69	rust/src/render/camera.rs Chase::zoom	createRenderScene.chaseCamera().zoom	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Factor 1.01 for each call.
+void Turn(int val)	72	rust/src/render/camera.rs Chase::turn	createRenderScene.chaseCamera().turn	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — 1.8 degrees for each call.
+void Raise(int val)	75	rust/src/render/camera.rs Chase::raise	createRenderScene.chaseCamera().raise	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Free camera only.
+void SetState(State s)	78	rust/src/render/camera.rs Chase::set_mode	createRenderScene.chaseCamera().mode	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Resets the angle and the zoom as in the C++.
+void SetCameraPos(const ChVector3d& pos)	81	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Sets the track mode.
+void SetCameraPos(const ChVector3d& camera_pos, const ChVector3d& camera_target)	84	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Sets the fixed mode.
+void SetCameraAngle(double angle)	87	rust/src/render/camera.rs Chase::set_angle	createRenderScene.chaseCamera().angle	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — In rad.
+State GetState() const	90	rust/src/render/camera.rs Chase::mode	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The update returns the mode.
+const std::string& GetStateName()	93	rust/src/render/camera.rs Mode	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The names in lower case.
+ChVector3d GetCameraPos() const	96	rust/src/render/camera.rs Chase::position	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Compared for each mode.
+ChVector3d GetTargetPos() const	99	rust/src/render/camera.rs Chase::target	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Compared for each mode.
+void SetHorizGain	102	rust/src/render/camera.rs Chase::gains	createRenderScene.chaseCamera().gains	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — In 1/s.
+void SetVertGain	105	rust/src/render/camera.rs Chase::gains	createRenderScene.chaseCamera().gains	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — In 1/s.
+void SetMultLimits	108	rust/src/render/camera.rs Chase::limits	missing	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — JavaScript uses the default limits.
+void SetChassis(	111	rust/src/render/camera.rs Chase::body	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Each update has the frame of the body.
+void SetTargetPoint(	114	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Start a new camera.
+void SetChaseDistance(	117	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Start a new camera.
+void SetChaseHeight(	120	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Start a new camera.

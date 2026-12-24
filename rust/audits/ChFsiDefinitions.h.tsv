@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+FsiBodyState	41	missing — rust/src/fsi.rs Coupling reads the body state from the rigid system directly	missing	missing
+FsiBodyForce	52	rust/src/fsi.rs Load (force and torque, absolute frame); rust/src/fsi.rs Coupling::load	createCoupledSystem().fluidLoad	rust/tests/fluid_periodic.rs + rust/tests/fluid_density.mjs — Coupling::load force and torque about the body center against an unperiodic control and torque equal to lever cross force; fluidLoad stays unchanged by density reinitialization.
+FsiBody	58	rust/src/fsi.rs Coupling::attach (body index and markers)	createCoupledSystem().attachMarker	rust/tests/fluid_periodic.rs + rust/tests/fluid_density.rs + rust/tests/fluid_density.mjs — markers attached to a body move with it and load it (Coupling::attach, createCoupledSystem().attachMarker). partial: no FsiBody object; the body index and its markers live in Coupling.
+NodeDirectionsMode	70	rust/src/mbs_yaml/fsi.rs NodeDirections; rust/src/bce.rs cable and shell take the averaged directions	bceCable averageDirections	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs
+FsiMeshState	78	missing — flexible meshes exchange states in rust/src/flex.rs	missing	missing
+FsiMeshForce	88	missing	missing	missing
+FsiMesh1D	93	rust/src/bce.rs CableSegment (contact segments and node ownership)	bceCable	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — The marker generation only.
+FsiMesh2D	105	rust/src/bce.rs ShellTriangle (contact triangles and ownership)	bceShell	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — The marker generation only.

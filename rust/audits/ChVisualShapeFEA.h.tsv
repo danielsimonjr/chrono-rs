@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeFEA	47	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Equal vertices, colors and indices in 23 cases.
+enum class DataType	50	rust/src/render/fea.rs DataType	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — All 29 types. Beam values come from the caller.
+enum class GlyphType	83	rust/src/glyphs.rs Glyphs	missing	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Glyph geometry exists. The caller selects the values.
+void SetFEMdataType(	99	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option data.
+void SetFEMglyphType(	102	missing	missing	missing — The caller builds the glyphs.
+void SetDefaultMeshColor(	105	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option color.
+void SetDefaultSymbolsColor(	108	missing	missing	missing — The caller builds the glyphs.
+void SetColormapRange(double min, double max)	111	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option range.
+void SetColormapRange(const ChVector2d& range)	114	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option range.
+void SetColormap(ChColormap::Type type)	118	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option colormap.
+void SetSymbolsScale(	121	missing	missing	missing — The caller builds the glyphs.
+void SetSymbolsThickness(	124	missing	missing	missing — The caller builds the glyphs.
+void SetBeamResolution(int resolution)	127	rust/src/render/fea.rs Element::Beam	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The number of section frames.
+void SetBeamResolutionSection(	131	rust/src/render/fea.rs circular_section	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The C++ stores this value without an effect.
+void SetShellResolution(	136	rust/src/render/fea.rs Element::Shell	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Resolution of the element.
+void SetShrinkElements(	139	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option shrink.
+void SetBackfaceCull(	143	rust/src/render/scene.rs Object	createRenderScene.object	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option doubleSided of the object.
+void SetZbufferHide(	147	rust/src/render/scene.rs Object	createRenderScene.object	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option overlay of the object.
+void SetSmoothFaces(	151	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Solids keep their normals next to beams.
+void SetDrawInUndeformedReference(	154	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option undeformed.
+void SetWireframe(	157	rust/src/render/model.rs Scene::add_wireframe	createRenderScene.wireframe	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs (not named) — A line mesh of the edges.
+void Update(ChObj* updater	187	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Pass the mesh ID to update a mesh.
+virtual void ArchiveOut(	190	missing	missing	missing — Settings are plain values.
+virtual void ArchiveIn(	191	missing	missing	missing — Settings are plain values.
+struct ChApi Settings	196	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Without the glyph fields.

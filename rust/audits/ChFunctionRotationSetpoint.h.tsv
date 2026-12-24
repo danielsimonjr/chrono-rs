@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRotationSetpoint	37	rust/src/setpoint.rs RotationSetpoint	createSetpoint("rotation")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Rotation setpoint with hold modes.
+ChFunctionRotationSetpoint()	39	rust/src/setpoint.rs MotionSetpoint::default	createSetpoint("rotation")	rust/tests/core_setpoint.rs (not named) + rust/tests/core_setpoint.mjs — First-order hold, identity rotation and zero rates at s = 0, as in C++.
+ChFunctionRotationSetpoint(const ChFunctionRotationSetpoint& other)	40	missing — n/a: copy of a value type; Clone of RotationSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of RotationSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of RotationSetpoint (rust/src/setpoint.rs).
+~ChFunctionRotationSetpoint()	41	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	44	missing — n/a: copy of a value type; Clone of RotationSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of RotationSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of RotationSetpoint (rust/src/setpoint.rs).
+enum eChSetpointMode	47	rust/src/setpoint.rs SetpointMode	createSetpoint.mode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Second-order hold is rejected for rotations, as the C++ enum has none.
+ZERO_ORDER_HOLD	48	rust/src/setpoint.rs SetpointMode::ZeroOrderHold	createSetpoint.setMode("zero")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Constant rotation, zero rates.
+FIRST_ORDER_HOLD	49	rust/src/setpoint.rs SetpointMode::FirstOrderHold	createSetpoint.setMode("first")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Local rotation vector of the step over the interval.
+OVERRIDE	51	rust/src/setpoint.rs SetpointMode::Override	createSetpoint.setMode("override")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Rotation and rates held for every s.
+SetMode(eChSetpointMode mmode)	56	rust/src/setpoint.rs RotationSetpoint::set_mode	createSetpoint.setMode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Existing rates retained.
+GetMode()	59	rust/src/setpoint.rs MotionSetpoint::mode	createSetpoint.mode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Read back after each change.
+Reset(double ms = 0)	62	rust/src/setpoint.rs MotionSetpoint::reset	createSetpoint.reset	rust/tests/core_setpoint.rs (not named) + rust/tests/core_setpoint.mjs — Identity rotation, zero rates and history at s, mode kept.
+SetSetpoint(ChQuaternion<> q_setpoint, double s)	73	rust/src/setpoint.rs RotationSetpoint::set	createSetpoint.set	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Unit quaternions only (1e-9). Signs are significant.
+SetSetpointAndDerivatives(ChQuaternion<> q_setpoint,	78	rust/src/setpoint.rs RotationSetpoint::set_with_derivatives	createSetpoint.setWithDerivatives	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Switches to OVERRIDE as in C++.
+GetQuat(double s)	88	rust/src/setpoint.rs RotationSetpoint::sample	createSetpoint.sample(s).value	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Held rotation times the rotation vector W·ds. Acceleration is not integrated, as compiled.
+GetAngVel(double s)	91	rust/src/setpoint.rs RotationSetpoint::sample	createSetpoint.sample(s).velocity	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Held local angular velocity.
+GetAngAcc(double s)	94	rust/src/setpoint.rs RotationSetpoint::sample	createSetpoint.sample(s).acceleration	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Held local angular acceleration.
+ArchiveOut(ChArchiveOut& archive_out)	97	missing	missing	missing — No archive of rotation setpoints.
+ArchiveIn(ChArchiveIn& archive_in)	100	missing	missing	missing — No archive of rotation setpoints.

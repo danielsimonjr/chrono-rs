@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChVolume	28	rust/src/geometry/any.rs AnyGeometry	createGeometry	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — The solid variants of AnyGeometry.
+ChVolume()	30	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+ChVolume(other)	31	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+~ChVolume()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetVolume	38	rust/src/geometry.rs Cuboid::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs + rust/tests/quadric_solids.rs
+GetGyration	41	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs + rust/tests/quadric_solids.rs
+Evaluate	46	rust/src/geometry.rs Cuboid::evaluate	solidProperties.point	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Only ChBox and ChRoundedBox implement it; the others are C++ TODOs.
+IsClosedU	49	rust/src/geometry/any.rs AnyGeometry::is_periodic	createGeometry state isClosedU	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — No class is periodic.
+IsClosedV	52	rust/src/geometry/any.rs AnyGeometry::is_periodic	createGeometry state isClosedV	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — No class is periodic.
+IsClosedW	55	rust/src/geometry/any.rs AnyGeometry::is_periodic	createGeometry state isClosedW	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — No class is periodic.
+GetManifoldDimension	59	rust/src/geometry/any.rs AnyGeometry::manifold_dimension	createGeometry state manifoldDimension	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+ArchiveOut	62	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	65	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.

@@ -1,0 +1,31 @@
+generic	Generic_EngineShafts	Name	s	Generic_EngineShafts
+generic	Generic_EngineShafts	Type	s	Engine
+generic	Generic_EngineShafts	Template	s	EngineShafts
+generic	Generic_EngineShafts	Motor Block Inertia	n	10.5
+generic	Generic_EngineShafts	Motorshaft Inertia	n	1.1000000000000001
+generic	Generic_EngineShafts	Torque Map	t	-100,300,800,382,900,490,1000,579,1100,650,1200,706,1300,746,1400,774,1500.0000000000002,789,1600,793,1700,788,1800,774,1900,754,2000,728,2100,697,2200,664,2300,628,2400,593,2500,558,2700,-400
+generic	Generic_EngineShafts	Losses Map	t	-50,30,0,0,50,-30,1000,-50,2000,-70,3000.0000000000005,-90
+generic	Generic_AutomaticTransmissionShafts	Name	s	Generic_AutomaticTransmissionShafts
+generic	Generic_AutomaticTransmissionShafts	Type	s	Transmission
+generic	Generic_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+generic	Generic_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+generic	Generic_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+generic	Generic_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+generic	Generic_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+generic	Generic_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,15,0.25,15,0.5,15,0.75,16,0.90000000000000002,18,1,35
+generic	Generic_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2,0.25,1.8,0.5,1.5,0.75,1.1499999999999999,1,1
+generic	Generic_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.10000000000000001
+generic	Generic_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.20000000000000001,0.40000000000000002,0.80000000000000004
+generic	Generic_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2500
+generic	Generic_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
+generic	Generic_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1
+generic	Generic_ManualTransmissionShafts	Name	s	Generic_ManualTransmissionShafts
+generic	Generic_ManualTransmissionShafts	Type	s	Transmission
+generic	Generic_ManualTransmissionShafts	Template	s	ManualTransmissionShafts
+generic	Generic_ManualTransmissionShafts	Transmission Block Inertia	n	10.5
+generic	Generic_ManualTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+generic	Generic_ManualTransmissionShafts	Motorshaft Inertia	n	0.5
+generic	Generic_ManualTransmissionShafts	Driveshaft Inertia	n	0.5
+generic	Generic_ManualTransmissionShafts	Clutch Torque Limit	n	1000
+generic	Generic_ManualTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.10000000000000001
+generic	Generic_ManualTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.20000000000000001,0.40000000000000002,0.80000000000000004

@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+InitializeFramework(int num_tires)	88	rust/src/vehicle_cosim.rs Census::new checks the rank layout; no communicator split is needed without MPI	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — the traces start with the census all-gather of three ranks.
+IsFrameworkInitialized()	91	missing: no terrain intracommunicator without MPI	missing: no JavaScript counterpart	missing: not applicable
+GetTerrainIntracommunicator()	96	missing: multi-rank terrain models are not ported	missing: no JavaScript counterpart	missing: not applicable
+virtual NodeType GetNodeType() const	130	rust/src/vehicle_cosim.rs Participant::node_type, NodeType::code	createCosimReplay rank	rust/tests/vehicle_cosim.rs (not named) + rust/tests/vehicle_cosim.mjs — node types gathered by every rank equal the C++ all-gather byte for byte. Reached through rig_replay.
+GetNodeTypeString() const	133	rust/src/vehicle_cosim.rs NodeType::as_str	missing: no JavaScript counterpart	missing: no test
+IsCosimNode() const	136	rust/src/vehicle_cosim.rs Census::is_cosim_node	missing: no JavaScript counterpart	missing: no test
+SetStepSize(double step)	139	rust/src/vehicle_cosim/nodes.rs WheeledMbsNode::new and TrackedMbsNode::new take the step	createCosimReplay option stepSize	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — 1 ms steps.
+SetOutDir(const std::string& dir_name, const std::string& suffix = "")	148	missing: nodes write no files	missing: no JavaScript counterpart	missing: output files are not ported
+EnableRuntimeVisualization(double render_fps = 100, bool save_img = false)	156	missing: rendering belongs to the WebGPU renderer	missing: no JavaScript counterpart	missing: not ported
+OutputFilename(	215	rust/src/vehicle_cosim.rs output_filename	missing: no JavaScript counterpart	missing: no test
+virtual void Initialize()	181	rust/src/vehicle_cosim.rs Participant::initialize	createCosimReplay initialize	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — initialization traffic of all three ranks equals the trace.
+virtual void Synchronize(int step_number, double time) = 0	186	rust/src/vehicle_cosim.rs Participant::synchronize	createCosimReplay synchronize	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — 300 synchronizations per rank.
+virtual void Advance(double step_size) = 0	196	rust/src/vehicle_cosim.rs Participant::advance; rust/src/vehicle_cosim/nodes.rs substeps	createCosimReplay advance	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — the rig filters advance once per step.
+Render(double step_size)	200	missing: rendering is not ported; its frame clock is a static shared by all nodes of a process	missing: no JavaScript counterpart	missing: not ported
+SendGeometry(const utils::ChBodyGeometry& geom, int dest) const	242	rust/src/vehicle_cosim/geometry.rs CosimGeometry::encode	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — the rigid tire mesh (materials, mesh sizes, vertices, normals, faces) is re-encoded byte for byte.
+RecvGeometry(utils::ChBodyGeometry& geom, int source) const	245	rust/src/vehicle_cosim/geometry.rs GeometryReader	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs (not named) + rust/tests/vehicle_cosim.mjs — the terrain node decodes the tire geometry from the C++ messages (one mesh for the rigid tire, one cylinder for the bypass tire). Reached through rig_replay.
+ProgressBar(unsigned int x, unsigned int n, unsigned int w = 50)	250	missing: console output	missing: no JavaScript counterpart	missing: not ported

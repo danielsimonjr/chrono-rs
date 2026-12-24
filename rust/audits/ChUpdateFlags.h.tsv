@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+UpdateFlags	33	rust/src/physics/update_flags.rs UpdateFlags	updateFlags	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — The 8-bit set and its constants against the compiled header.
+NONE	34	rust/src/physics/update_flags.rs UpdateFlags::NONE	updateFlags NONE	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 0 against the compiled header.
+DYNAMICS	35	rust/src/physics/update_flags.rs UpdateFlags::DYNAMICS	updateFlags DYNAMICS	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 1 against the compiled header.
+JACOBIANS	36	rust/src/physics/update_flags.rs UpdateFlags::JACOBIANS	updateFlags JACOBIANS	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 2 against the compiled header.
+VISUAL_ASSETS	37	rust/src/physics/update_flags.rs UpdateFlags::VISUAL_ASSETS	updateFlags VISUAL_ASSETS	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 4 against the compiled header.
+UPDATE_ALL	38	rust/src/physics/update_flags.rs UpdateFlags::UPDATE_ALL	updateFlags UPDATE_ALL	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 7 against the compiled header.
+UPDATE_ALL_NO_VISUAL	39	rust/src/physics/update_flags.rs UpdateFlags::UPDATE_ALL_NO_VISUAL	updateFlags UPDATE_ALL_NO_VISUAL	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 3 against the compiled header.
+operator|(UpdateFlags lhs, UpdateFlags rhs)	42	rust/src/physics/update_flags.rs UpdateFlags::bitor	updateFlags or	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled operator.
+operator&(UpdateFlags lhs, UpdateFlags rhs)	46	rust/src/physics/update_flags.rs UpdateFlags::bitand	updateFlags and	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled operator.
+operator^(UpdateFlags lhs, UpdateFlags rhs)	50	rust/src/physics/update_flags.rs UpdateFlags::bitxor	updateFlags xor	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled operator.
+operator~(UpdateFlags flag)	54	rust/src/physics/update_flags.rs UpdateFlags::not	updateFlags not	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 11 sets against the compiled operator, all eight bits.
+operator|=(UpdateFlags& lhs, UpdateFlags rhs)	58	rust/src/physics/update_flags.rs UpdateFlags::bitor_assign	updateFlags assignOr	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled operator.
+operator&=(UpdateFlags& lhs, UpdateFlags rhs)	61	rust/src/physics/update_flags.rs UpdateFlags::bitand_assign	updateFlags assignAnd	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled operator.
+operator^=(UpdateFlags& lhs, UpdateFlags rhs)	64	rust/src/physics/update_flags.rs UpdateFlags::bitxor_assign	updateFlags assignXor	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled operator.
+has_flag(Enum flags, Enum flag)	68	rust/src/physics/update_flags.rs UpdateFlags::has_flag	updateFlags hasFlag	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 121 pairs against the compiled template.

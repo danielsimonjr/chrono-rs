@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChSurfaceNurbs	30	rust/src/nurbs_surface.rs NurbsSurface	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Weighted tensor product.
+ChSurfaceNurbs()	33	rust/src/nurbs_surface.rs NurbsSurface::default	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Default 2 by 2 square.
+ChSurfaceNurbs(order_u,order_v,...)	38	rust/src/nurbs_surface.rs NurbsSurface::new	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Positive weights, checked degrees and knots.
+ChSurfaceNurbs(source)	46	rust/src/nurbs_surface.rs NurbsSurface::clone	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Deep copy of editable controls.
+~ChSurfaceNurbs()	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	50	rust/src/nurbs_surface.rs NurbsSurface::clone	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Detached control net including inherited flags.
+Evaluate	56	rust/src/nurbs_surface.rs NurbsSurface::evaluate	createNurbsSurface.evaluate	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Normalized unit square.
+ComputeUfromKnotU	62	rust/src/nurbs_surface.rs NurbsSurface::from_knot	createNurbsSurface.fromKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — U axis.
+ComputeKnotUfromU	66	rust/src/nurbs_surface.rs NurbsSurface::to_knot	createNurbsSurface.toKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — U axis.
+ComputeVfromKnotV	70	rust/src/nurbs_surface.rs NurbsSurface::from_knot	createNurbsSurface.fromKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — V axis.
+ComputeKnotVfromV	74	rust/src/nurbs_surface.rs NurbsSurface::to_knot	createNurbsSurface.toKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — V axis.
+Points	77	rust/src/nurbs_surface.rs NurbsSurface::points	createNurbsSurface.definition	rust/tests/nurbs_archive.rs (not named) + rust/tests/nurbs_archive.mjs — Read or update through set_control / setControl.
+Weights	80	rust/src/nurbs_surface.rs NurbsSurface::weights	createNurbsSurface.definition	rust/tests/nurbs_archive.rs (not named) + rust/tests/nurbs_archive.mjs — Read or update through set_control / setControl.
+Knots_u	83	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Read U knots, rebuild for arbitrary replacements.
+Knots_v	86	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Read V knots, rebuild for arbitrary replacements.
+GetOrder_u	89	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.degreeU	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — U degree.
+GetOrder_v	92	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.degreeV	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — V degree.
+Setup	97	rust/src/nurbs_surface.rs NurbsSurface::new	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Checked creation and replacement.
+ArchiveOut	106	rust/src/nurbs_surface/archive.rs NurbsSurface::to_archive	createNurbsSurface.archive	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Standalone GCC tags, dense matrix format v1.
+ArchiveIn	109	rust/src/nurbs_surface/archive.rs NurbsSurface::from_archive	readNurbsSurfaceArchive	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Standalone GCC tags, dense matrix format v1.

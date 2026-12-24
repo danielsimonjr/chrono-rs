@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChDefaultContactForceTorqueSMC : public ChSystemSMC::ChContactForceTorqueSMC	40	rust/src/physics/smc.rs surface_force	setSmc	rust/tests/smc.rs (not named) + rust/tests/smc.mjs + rust/src/physics/smc.rs (unit tests) — All four models and three adhesion laws.
+CalculateForceTorque(	45	rust/src/physics/smc.rs surface_force	setSmc, step	rust/tests/smc.rs (not named) + rust/tests/smc.mjs + rust/src/physics/smc.rs (unit tests) + rust/tests/body_applied.rs (not named) + rust/tests/body_applied.mjs — Closed-form loads per model; Flores evaluates as Hooke and Perko as constant, as in C++. Torque always zero.
+class ChApi ChContactSMC : public ChContact	65	rust/src/physics.rs System::apply_contacts + rust/src/physics/smc.rs force	setSmc	rust/tests/smc.rs + rust/tests/smc.mjs — One penalty force per contact at both witnesses.
+ChContactSMC()	67	missing	missing	missing — Contacts are rebuilt each step.
+ChContactSMC(ChContactContainer* contact_container,	69	rust/src/physics.rs System::apply_contacts	missing	rust/tests/smc.rs (not named) + rust/tests/smc.mjs — Force computed from the step-start velocities.
+~ChContactSMC()	76	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+GetContactForce() const override	79	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World axes rather than contact-plane components.
+GetContactTorque() const override	82	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Zero for the default law.
+GetContactPenetration() const	85	rust/src/geometry.rs Contact.depth (negated)	contactReports depth	rust/tests/smc.rs (not named) + rust/tests/smc.mjs (not named) — Overlap is -depth.
+GetContactForceAbs() const	88	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Force on B in world axes.
+GetContactTorqueAbs() const	91	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Zero for the default law.
+GetJacobianKRM() const	94	missing	missing	missing — No stiff-contact Jacobians.
+GetJacobianK() const	95	missing	missing	missing — No stiff-contact Jacobians.
+GetJacobianR() const	96	missing	missing	missing — No stiff-contact Jacobians.
+Reset(ChContactable* obj_A,	99	rust/src/physics.rs System::apply_contacts	missing	rust/tests/smc.rs (not named) + rust/tests/smc.mjs — Force recomputed each step.
+CalculateForceTorque(	106	rust/src/physics/smc.rs force	missing	rust/src/physics/smc.rs (unit tests) — no_tension_or_contact_at_zero_overlap. Relative velocity B minus A at the witnesses.
+CalculateQ(const ChState& stateA_x,	116	missing	missing	missing — No stiff-contact Jacobians.
+CreateJacobians()	126	missing	missing	missing — No stiff-contact Jacobians.
+CalculateJacobians(const ChContactMaterialCompositeSMC& mat)	129	missing	missing	missing — No stiff-contact Jacobians.
+ContIntLoadResidual_F(ChVectorDynamic<>& R, const double c) override	133	rust/src/physics.rs System::apply_contacts	world.loadResidualF	missing — rust/tests/system_residuals.rs has no contacts.
+ContInjectKRMmatrices(ChSystemDescriptor& mdescriptor) override	138	missing	missing	missing — No stiff-contact Jacobians.
+ContKRMmatricesLoad(double Kfactor, double Rfactor) override	141	missing	missing	missing — No stiff-contact Jacobians.

@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+TrackBrakeSimple(filename)	36	rust/src/driveline/track/description.rs TrackBrake::from_json	trackBrake()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the file text. File input is the caller's job. Compared with the real file constructor on the M113, M113_RS and Marder files.
+TrackBrakeSimple(document)	37	rust/src/driveline/track/description.rs TrackBrake::from_json	trackBrake()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the maximum torque.
+~TrackBrakeSimple()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMaxBrakingTorque()	40	rust/src/driveline/track/description.rs TrackBrake::to_numbers	trackBrake().maxTorque	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
+Create()	43	rust/src/driveline/track/description.rs TrackBrake::from_json	trackBrake()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Rejects the wheel brake template, a missing field and a nonpositive torque.

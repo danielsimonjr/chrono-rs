@@ -1,0 +1,352 @@
+bmw	BMW_E90_Driveline	Name	s	BMW_E90_Driveline
+bmw	BMW_E90_Driveline	Type	s	Driveline
+bmw	BMW_E90_Driveline	Template	s	ShaftsDriveline2WD
+bmw	BMW_E90_Driveline	Shaft Direction|Motor Block	v	1,0,0
+bmw	BMW_E90_Driveline	Shaft Direction|Axle	v	0,1,0
+bmw	BMW_E90_Driveline	Shaft Inertia|Driveshaft	n	0.5
+bmw	BMW_E90_Driveline	Shaft Inertia|Differential Box	n	0.59999999999999998
+bmw	BMW_E90_Driveline	Gear Ratio|Conical Gear	n	0.27472527472527469
+bmw	BMW_E90_Driveline	Axle Differential Locking Limit	n	100
+citybus	CityBus_Driveline2WD	Name	s	CityBus_Driveline2WD
+citybus	CityBus_Driveline2WD	Type	s	Driveline
+citybus	CityBus_Driveline2WD	Template	s	ShaftsDriveline2WD
+citybus	CityBus_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+citybus	CityBus_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+citybus	CityBus_Driveline2WD	Shaft Inertia|Driveshaft	n	1.5
+citybus	CityBus_Driveline2WD	Shaft Inertia|Differential Box	n	1.6000000000000001
+citybus	CityBus_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+citybus	CityBus_Driveline2WD	Axle Differential Locking Limit	n	100
+gator	Gator_Driveline2WD	Name	s	Gator_Driveline2WD
+gator	Gator_Driveline2WD	Type	s	Driveline
+gator	Gator_Driveline2WD	Template	s	ShaftsDriveline2WD
+gator	Gator_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+gator	Gator_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+gator	Gator_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+gator	Gator_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+gator	Gator_Driveline2WD	Gear Ratio|Conical Gear	n	1
+gator	Gator_Driveline2WD	Axle Differential Locking Limit	n	100
+generic	Generic_Driveline2WD	Name	s	Generic_Driveline2WD
+generic	Generic_Driveline2WD	Type	s	Driveline
+generic	Generic_Driveline2WD	Template	s	ShaftsDriveline2WD
+generic	Generic_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+generic	Generic_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+generic	Generic_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+generic	Generic_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+generic	Generic_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+generic	Generic_Driveline2WD	Axle Differential Locking Limit	n	100
+hmmwv	HMMWV_Driveline2WD	Name	s	HMMWV_Driveline2WD
+hmmwv	HMMWV_Driveline2WD	Type	s	Driveline
+hmmwv	HMMWV_Driveline2WD	Template	s	ShaftsDriveline2WD
+hmmwv	HMMWV_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+hmmwv	HMMWV_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+hmmwv	HMMWV_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+hmmwv	HMMWV_Driveline2WD	Axle Differential Locking Limit	n	100
+sedan	Sedan_Driveline2WD	Name	s	Sedan_Driveline2WD
+sedan	Sedan_Driveline2WD	Type	s	Driveline
+sedan	Sedan_Driveline2WD	Template	s	ShaftsDriveline2WD
+sedan	Sedan_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+sedan	Sedan_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+sedan	Sedan_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+sedan	Sedan_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+sedan	Sedan_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+sedan	Sedan_Driveline2WD	Axle Differential Locking Limit	n	100
+artcar	ARTcar_Driveline4WD	Name	s	ARTcar_Driveline4WD
+artcar	ARTcar_Driveline4WD	Type	s	Driveline
+artcar	ARTcar_Driveline4WD	Template	s	ShaftsDriveline4WD
+artcar	ARTcar_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+artcar	ARTcar_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+artcar	ARTcar_Driveline4WD	Shaft Inertia|Driveshaft	n	9.9999999999999995e-07
+artcar	ARTcar_Driveline4WD	Shaft Inertia|Front Driveshaft	n	9.9999999999999995e-07
+artcar	ARTcar_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	9.9999999999999995e-07
+artcar	ARTcar_Driveline4WD	Shaft Inertia|Central Differential Box	n	7.9699999999999999e-06
+artcar	ARTcar_Driveline4WD	Shaft Inertia|Front Differential Box	n	7.9699999999999999e-06
+artcar	ARTcar_Driveline4WD	Shaft Inertia|Rear Differential Box	n	7.9699999999999999e-06
+artcar	ARTcar_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.5
+artcar	ARTcar_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.5
+artcar	ARTcar_Driveline4WD	Axle Differential Locking Limit	n	1000
+artcar	ARTcar_Driveline4WD	Central Differential Locking Limit	n	1
+feda	FEDA_Driveline4WD	Name	s	FEDA_Driveline4WD
+feda	FEDA_Driveline4WD	Type	s	Driveline
+feda	FEDA_Driveline4WD	Template	s	ShaftsDriveline4WD
+feda	FEDA_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+feda	FEDA_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+feda	FEDA_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+feda	FEDA_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+feda	FEDA_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+feda	FEDA_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+feda	FEDA_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+feda	FEDA_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+feda	FEDA_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20491803278688525
+feda	FEDA_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20491803278688525
+feda	FEDA_Driveline4WD	Axle Differential Locking Limit	n	100
+feda	FEDA_Driveline4WD	Central Differential Locking Limit	n	100
+gclass	G500_Driveline4WD	Name	s	G500_Driveline4WD
+gclass	G500_Driveline4WD	Type	s	Driveline
+gclass	G500_Driveline4WD	Template	s	ShaftsDriveline4WD
+gclass	G500_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+gclass	G500_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+gclass	G500_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+gclass	G500_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+gclass	G500_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+gclass	G500_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+gclass	G500_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+gclass	G500_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+gclass	G500_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.21621621621621623
+gclass	G500_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.21621621621621623
+gclass	G500_Driveline4WD	Axle Differential Locking Limit	n	100
+gclass	G500_Driveline4WD	Central Differential Locking Limit	n	100
+generic	Generic_Driveline4WD	Name	s	Generic_Driveline4WD
+generic	Generic_Driveline4WD	Type	s	Driveline
+generic	Generic_Driveline4WD	Template	s	ShaftsDriveline4WD
+generic	Generic_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+generic	Generic_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+generic	Generic_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+generic	Generic_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+generic	Generic_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+generic	Generic_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+generic	Generic_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+generic	Generic_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+generic	Generic_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+generic	Generic_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+generic	Generic_Driveline4WD	Axle Differential Locking Limit	n	100
+generic	Generic_Driveline4WD	Central Differential Locking Limit	n	100
+hmmwv	HMMWV_Driveline4WD	Name	s	HMMWV_Driveline4WD
+hmmwv	HMMWV_Driveline4WD	Type	s	Driveline
+hmmwv	HMMWV_Driveline4WD	Template	s	ShaftsDriveline4WD
+hmmwv	HMMWV_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+hmmwv	HMMWV_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+hmmwv	HMMWV_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+hmmwv	HMMWV_Driveline4WD	Axle Differential Locking Limit	n	100
+hmmwv	HMMWV_Driveline4WD	Central Differential Locking Limit	n	100
+jeep	Cherokee_Driveline4WD	Name	s	Cherokee_Driveline4WD
+jeep	Cherokee_Driveline4WD	Type	s	Driveline
+jeep	Cherokee_Driveline4WD	Template	s	ShaftsDriveline4WD
+jeep	Cherokee_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+jeep	Cherokee_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+jeep	Cherokee_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+jeep	Cherokee_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+jeep	Cherokee_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+jeep	Cherokee_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+jeep	Cherokee_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+jeep	Cherokee_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+jeep	Cherokee_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+jeep	Cherokee_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+jeep	Cherokee_Driveline4WD	Axle Differential Locking Limit	n	100
+jeep	Cherokee_Driveline4WD	Central Differential Locking Limit	n	100
+generic	Generic_SimpleDriveline	Name	s	Generic_SimpleDriveline
+generic	Generic_SimpleDriveline	Type	s	Driveline
+generic	Generic_SimpleDriveline	Template	s	SimpleDriveline
+generic	Generic_SimpleDriveline	Front Torque Fraction	n	0.5
+generic	Generic_SimpleDriveline	Front Differential Max Bias	n	2
+generic	Generic_SimpleDriveline	Rear Differential Max Bias	n	2
+generic	Generic_SimpleDriveline	Front Conical Gear Ratio	n	0.25
+generic	Generic_SimpleDriveline	Rear Conical Gear Ratio	n	0.25
+hmmwv	HMMWV_SimpleDriveline	Name	s	HMMWV_SimpleDriveline
+hmmwv	HMMWV_SimpleDriveline	Type	s	Driveline
+hmmwv	HMMWV_SimpleDriveline	Template	s	SimpleDriveline
+hmmwv	HMMWV_SimpleDriveline	Front Torque Fraction	n	0.5
+hmmwv	HMMWV_SimpleDriveline	Front Differential Max Bias	n	2
+hmmwv	HMMWV_SimpleDriveline	Rear Differential Max Bias	n	2
+hmmwv	HMMWV_SimpleDriveline	Front Conical Gear Ratio	n	0.25
+hmmwv	HMMWV_SimpleDriveline	Rear Conical Gear Ratio	n	0.25
+unimog	U401_Driveline2WD	Name	s	U401_Driveline2WD
+unimog	U401_Driveline2WD	Type	s	Driveline
+unimog	U401_Driveline2WD	Template	s	ShaftsDriveline2WD
+unimog	U401_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+unimog	U401_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+unimog	U401_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+unimog	U401_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+unimog	U401_Driveline2WD	Gear Ratio|Conical Gear	n	0.1095890410958904
+unimog	U401_Driveline2WD	Axle Differential Locking Limit	n	100
+duro	Duro_Driveline4WD	Name	s	Duro_Driveline4WD
+duro	Duro_Driveline4WD	Type	s	Driveline
+duro	Duro_Driveline4WD	Template	s	ShaftsDriveline4WD
+duro	Duro_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+duro	Duro_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+duro	Duro_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+duro	Duro_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+duro	Duro_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+duro	Duro_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+duro	Duro_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+duro	Duro_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+duro	Duro_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+duro	Duro_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+duro	Duro_Driveline4WD	Axle Differential Locking Limit	n	100
+duro	Duro_Driveline4WD	Central Differential Locking Limit	n	100
+kraz	Kraz_tractor_Driveline	Name	s	Kraz_tractor_Driveline
+kraz	Kraz_tractor_Driveline	Type	s	Driveline
+kraz	Kraz_tractor_Driveline	Template	s	ShaftsDriveline4WD
+kraz	Kraz_tractor_Driveline	Shaft Direction|Motor Block	v	1,0,0
+kraz	Kraz_tractor_Driveline	Shaft Direction|Axle	v	0,1,0
+kraz	Kraz_tractor_Driveline	Shaft Inertia|Driveshaft	n	0.5
+kraz	Kraz_tractor_Driveline	Shaft Inertia|Front Driveshaft	n	0.5
+kraz	Kraz_tractor_Driveline	Shaft Inertia|Rear Driveshaft	n	0.5
+kraz	Kraz_tractor_Driveline	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+kraz	Kraz_tractor_Driveline	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+kraz	Kraz_tractor_Driveline	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+kraz	Kraz_tractor_Driveline	Gear Ratio|Front Conical Gear	n	0.16249593760155998
+kraz	Kraz_tractor_Driveline	Gear Ratio|Rear Conical Gear	n	0.16249593760155998
+kraz	Kraz_tractor_Driveline	Axle Differential Locking Limit	n	100
+kraz	Kraz_tractor_Driveline	Central Differential Locking Limit	n	10000
+mtv	FMTV_Driveline4WD	Name	s	FMTV_Driveline4WD
+mtv	FMTV_Driveline4WD	Type	s	Driveline
+mtv	FMTV_Driveline4WD	Template	s	ShaftsDriveline4WD
+mtv	FMTV_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+mtv	FMTV_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+mtv	FMTV_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+mtv	FMTV_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+mtv	FMTV_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+mtv	FMTV_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+mtv	FMTV_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+mtv	FMTV_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+mtv	FMTV_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.12820512820512822
+mtv	FMTV_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.12820512820512822
+mtv	FMTV_Driveline4WD	Axle Differential Locking Limit	n	100
+mtv	FMTV_Driveline4WD	Central Differential Locking Limit	n	100
+unimog	U401_Driveline4WD	Name	s	U401_Driveline4WD
+unimog	U401_Driveline4WD	Type	s	Driveline
+unimog	U401_Driveline4WD	Template	s	ShaftsDriveline4WD
+unimog	U401_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+unimog	U401_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+unimog	U401_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+unimog	U401_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+unimog	U401_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+unimog	U401_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+unimog	U401_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+unimog	U401_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+unimog	U401_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.1095890410958904
+unimog	U401_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.1095890410958904
+unimog	U401_Driveline4WD	Axle Differential Locking Limit	n	100
+unimog	U401_Driveline4WD	Central Differential Locking Limit	n	100
+mtv	FMTV_SimpleDriveline	Name	s	FMTV_SimpleDriveline
+mtv	FMTV_SimpleDriveline	Type	s	Driveline
+mtv	FMTV_SimpleDriveline	Template	s	SimpleDriveline
+mtv	FMTV_SimpleDriveline	Front Torque Fraction	n	0.5
+mtv	FMTV_SimpleDriveline	Front Differential Max Bias	n	2
+mtv	FMTV_SimpleDriveline	Rear Differential Max Bias	n	2
+mtv	FMTV_SimpleDriveline	Front Conical Gear Ratio	n	0.25
+mtv	FMTV_SimpleDriveline	Rear Conical Gear Ratio	n	0.25
+mrole	mrole_Driveline2WD	Name	s	mrole_Driveline2WD
+mrole	mrole_Driveline2WD	Type	s	Driveline
+mrole	mrole_Driveline2WD	Template	s	ShaftsDriveline2WD
+mrole	mrole_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+mrole	mrole_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+mrole	mrole_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+mrole	mrole_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline2WD	Axle Differential Locking Limit	n	1000
+uaz	UAZBUS_Driveline2WD	Name	s	UAZBUS_Driveline2WD
+uaz	UAZBUS_Driveline2WD	Type	s	Driveline
+uaz	UAZBUS_Driveline2WD	Template	s	ShaftsDriveline2WD
+uaz	UAZBUS_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+uaz	UAZBUS_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+uaz	UAZBUS_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+uaz	UAZBUS_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+uaz	UAZBUS_Driveline2WD	Gear Ratio|Conical Gear	n	0.21621621621621623
+uaz	UAZBUS_Driveline2WD	Axle Differential Locking Limit	n	100
+man	MAN_5t_Driveline4WD	Name	s	MAN_5t_Driveline4WD
+man	MAN_5t_Driveline4WD	Type	s	Driveline
+man	MAN_5t_Driveline4WD	Template	s	ShaftsDriveline4WD
+man	MAN_5t_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+man	MAN_5t_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+man	MAN_5t_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+man	MAN_5t_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+man	MAN_5t_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+man	MAN_5t_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+man	MAN_5t_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+man	MAN_5t_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+man	MAN_5t_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.14559741856009847
+man	MAN_5t_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.14559741856009847
+man	MAN_5t_Driveline4WD	Axle Differential Locking Limit	n	100
+man	MAN_5t_Driveline4WD	Central Differential Locking Limit	n	100
+mrole	mrole_Driveline4WD	Name	s	mrole_Driveline4WD
+mrole	mrole_Driveline4WD	Type	s	Driveline
+mrole	mrole_Driveline4WD	Template	s	ShaftsDriveline4WD
+mrole	mrole_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+mrole	mrole_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+mrole	mrole_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+mrole	mrole_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+mrole	mrole_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+mrole	mrole_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline4WD	Axle Differential Locking Limit	n	100
+mrole	mrole_Driveline4WD	Central Differential Locking Limit	n	100
+uaz	UAZBUS_Driveline4WD	Name	s	UAZBUS_Driveline4WD
+uaz	UAZBUS_Driveline4WD	Type	s	Driveline
+uaz	UAZBUS_Driveline4WD	Template	s	ShaftsDriveline4WD
+uaz	UAZBUS_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+uaz	UAZBUS_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+uaz	UAZBUS_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+uaz	UAZBUS_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+uaz	UAZBUS_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+uaz	UAZBUS_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+uaz	UAZBUS_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+uaz	UAZBUS_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+uaz	UAZBUS_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.21621621621621623
+uaz	UAZBUS_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.21621621621621623
+uaz	UAZBUS_Driveline4WD	Axle Differential Locking Limit	n	100
+uaz	UAZBUS_Driveline4WD	Central Differential Locking Limit	n	100
+man	MAN_5t_SimpleDriveline	Name	s	MAN_5t_SimpleDriveline
+man	MAN_5t_SimpleDriveline	Type	s	Driveline
+man	MAN_5t_SimpleDriveline	Template	s	SimpleDriveline
+man	MAN_5t_SimpleDriveline	Front Torque Fraction	n	0.5
+man	MAN_5t_SimpleDriveline	Front Differential Max Bias	n	2
+man	MAN_5t_SimpleDriveline	Rear Differential Max Bias	n	2
+man	MAN_5t_SimpleDriveline	Front Conical Gear Ratio	n	0.25
+man	MAN_5t_SimpleDriveline	Rear Conical Gear Ratio	n	0.25
+mrole	mrole_SimpleDriveline	Name	s	mrole_SimpleDriveline
+mrole	mrole_SimpleDriveline	Type	s	Driveline
+mrole	mrole_SimpleDriveline	Template	s	SimpleDriveline
+mrole	mrole_SimpleDriveline	Front Torque Fraction	n	0.5
+mrole	mrole_SimpleDriveline	Front Differential Max Bias	n	2
+mrole	mrole_SimpleDriveline	Rear Differential Max Bias	n	2
+mrole	mrole_SimpleDriveline	Front Conical Gear Ratio	n	0.25
+mrole	mrole_SimpleDriveline	Rear Conical Gear Ratio	n	0.25
+man	MAN_5t_SimpleDrivelineXWD	Name	s	MAN_5t_SimpleDrivelineXWD
+man	MAN_5t_SimpleDrivelineXWD	Type	s	Driveline
+man	MAN_5t_SimpleDrivelineXWD	Template	s	SimpleDrivelineXWD
+man	MAN_5t_SimpleDrivelineXWD	Differential Max Bias	n	2
+mrole	mrole_SimpleDrivelineXWD	Name	s	mrole_SimpleDrivelineXWD
+mrole	mrole_SimpleDrivelineXWD	Type	s	Driveline
+mrole	mrole_SimpleDrivelineXWD	Template	s	SimpleDrivelineXWD
+mrole	mrole_SimpleDrivelineXWD	Differential Max Bias	n	2
+mrole	mrole_Driveline6WD	Name	s	mrole_Driveline6WD
+mrole	mrole_Driveline6WD	Type	s	Driveline
+mrole	mrole_Driveline6WD	Template	s	ShaftsDriveline6WD
+mrole	mrole_Driveline6WD	Shaft Direction|Motor Block	v	1,0,0
+mrole	mrole_Driveline6WD	Shaft Direction|Axle	v	0,1,0
+mrole	mrole_Driveline6WD	Shaft Inertia|Driveshaft	n	0.5
+mrole	mrole_Driveline6WD	Shaft Inertia|Front Driveshaft	n	0.5
+mrole	mrole_Driveline6WD	Shaft Inertia|Rear Driveshaft	n	0.5
+mrole	mrole_Driveline6WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline6WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline6WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline6WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline6WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline6WD	Axle Differential Locking Limit	n	100
+mrole	mrole_Driveline6WD	Central Differential Locking Limit	n	100
+mrole	mrole_Driveline8WD	Name	s	mrole_Driveline8WD
+mrole	mrole_Driveline8WD	Type	s	Driveline
+mrole	mrole_Driveline8WD	Template	s	ShaftsDriveline8WD
+mrole	mrole_Driveline8WD	Shaft Direction|Motor Block	v	1,0,0
+mrole	mrole_Driveline8WD	Shaft Direction|Axle	v	0,1,0
+mrole	mrole_Driveline8WD	Shaft Inertia|Driveshaft	n	0.5
+mrole	mrole_Driveline8WD	Shaft Inertia|Group Differential Input Shaft	n	0.5
+mrole	mrole_Driveline8WD	Shaft Inertia|Axle Differential Input Shaft	n	0.5
+mrole	mrole_Driveline8WD	Shaft Inertia|Axle Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline8WD	Gear Ratio|Axle Conical Gear	n	0.10000000000000001
+mrole	mrole_Driveline8WD	Axle Differential Locking Limit	n	3000
+mrole	mrole_Driveline8WD	Group Differential Locking Limit	n	5000
+mrole	mrole_Driveline8WD	Central Differential Locking Limit	n	5000

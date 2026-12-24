@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+static void SetNumThreads(int nthreads)	24	rust/src/parallel.rs ThreadTeam::set_num_threads	threadInfo	rust/tests/thread_team.rs + rust/tests/thread_team.mjs — Caller-owned teams of up to eight native workers. Wasm uses the serial configuration.
+static int GetNumThreads()	27	rust/src/parallel.rs Worker::num_threads	threadInfo	rust/tests/thread_team.rs + rust/tests/thread_team.mjs — Caller-owned teams of up to eight native workers. Wasm uses the serial configuration.
+static int GetThreadNum()	30	rust/src/parallel.rs Worker::thread_num	threadInfo	rust/tests/thread_team.rs + rust/tests/thread_team.mjs — Caller-owned teams of up to eight native workers. Wasm uses the serial configuration.
+static int GetNumProcs()	33	rust/src/parallel.rs ThreadTeam::num_procs	threadInfo	rust/tests/thread_team.rs + rust/tests/thread_team.mjs — Caller-owned teams of up to eight native workers. Wasm uses the serial configuration.
+static int GetMaxThreads()	37	rust/src/parallel.rs ThreadTeam::max_threads	threadInfo	rust/tests/thread_team.rs + rust/tests/thread_team.mjs — Caller-owned teams of up to eight native workers. Wasm uses the serial configuration.

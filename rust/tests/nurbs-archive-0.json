@@ -1,0 +1,78 @@
+{
+	"patch"	:
+	{
+		"_version_ChSurfaceNurbs"	: 0,
+		"_version_N6chrono9ChSurfaceE"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "NONE",
+		"wireframe"	: false,
+		"m_points"	:
+		{
+			"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+			"rows"	: 2,
+			"columns"	: 2,
+			"data"	:
+			[
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: -1,
+					"y"	: -1,
+					"z"	: 0
+				},
+				{
+					"x"	: -1,
+					"y"	: 1,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: -1,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 1,
+					"z"	: 0
+				}
+			]
+		},
+		"m_weights"	:
+		{
+			"rows"	: 2,
+			"columns"	: 2,
+			"data"	:
+			[
+				1,
+				1,
+				1,
+				1
+			]
+		},
+		"m_knots_u"	:
+		{
+			"rows"	: 4,
+			"columns"	: 1,
+			"data"	:
+			[
+				0,
+				0,
+				1,
+				1
+			]
+		},
+		"m_knots_v"	:
+		{
+			"rows"	: 4,
+			"columns"	: 1,
+			"data"	:
+			[
+				0,
+				0,
+				1,
+				1
+			]
+		},
+		"m_p_u"	: 1,
+		"m_p_v"	: 1
+	}
+}

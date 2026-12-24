@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+SYN_API ChApiEXPORT	26	missing — n/a: export macro of the DLL build; the Rust crate is one library	missing — n/a: export macro of the DLL build; the Rust crate is one library	missing — n/a: export macro of the DLL build; the Rust crate is one library
+SYN_API ChApiIMPORT	28	missing — n/a: import macro of the DLL build; the Rust crate is one library	missing — n/a: import macro of the DLL build; the Rust crate is one library	missing — n/a: import macro of the DLL build; the Rust crate is one library
+namespace synchrono	59	rust/src/lib.rs synchrono + rust/src/lib.rs net	createSynMessages + createSynEnvironment + createSynZombies + createWheeledReceiver	rust/tests/synchrono_run.rs — chrono::synchrono maps to the modules synchrono and net.

@@ -1,0 +1,30 @@
+name	line	rust	js	evidence
+class ChApi ChContactable	29	rust/src/physics.rs Body	addBody	rust/tests/nsc.rs + rust/tests/smc.rs + rust/tests/smc.mjs — Rigid bodies are the contactables; FEA and shell proxies have their own types.
+enum class Type	32	missing	missing	missing — No contactable type tag; rigid pairs always use six-DOF rows.
+virtual ~ChContactable()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetContactableType() const = 0	50	missing	missing	missing — No type tag.
+AddCollisionModel(std::shared_ptr<ChCollisionModel> model)	53	rust/src/physics.rs Body.radius, cuboid, capsule, cylinder, mesh	setCollisionRadius, addBody	rust/tests/envelope.rs + rust/tests/envelope.mjs (not named) — One shape per body set by fields.
+AddCollisionShape(std::shared_ptr<ChCollisionShape> shape, const ChFrame<>& frame = ChFrame<>())	57	rust/src/physics.rs Body.radius, cuboid, capsule, cylinder, mesh	setCollisionRadius	rust/tests/envelope.rs + rust/tests/envelope.mjs (not named) — Single shape; no compound frames.
+GetCollisionModel() const	60	missing	missing	missing — No collision model object.
+IsContactActive() = 0	63	missing	missing	missing — No per-contactable activity flag.
+CreateConstraintTuple() = 0	67	missing — n/a: solver hook; rust/src/joints/contact.rs append builds the contact rows of each step directly in the solver, without a descriptor round trip.	missing — n/a: solver hook; rust/src/joints/contact.rs append builds the contact rows of each step directly in the solver, without a descriptor round trip.	missing — n/a: solver hook; rust/src/joints/contact.rs append builds the contact rows of each step directly in the solver, without a descriptor round trip.
+GetContactableNumCoordsPosLevel() = 0	70	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.
+GetContactableNumCoordsVelLevel() = 0	73	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.
+ContactableGetStateBlockPosLevel(ChState& x) = 0	76	missing	missing	missing — Used only by stiff SMC Jacobians.
+ContactableGetStateBlockVelLevel(ChStateDelta& w) = 0	79	missing	missing	missing — Used only by stiff SMC Jacobians.
+ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) = 0	83	missing	missing	missing — Used only by stiff SMC Jacobians.
+GetContactPoint(const ChVector3d& loc_point, const ChState& state_x) = 0	86	missing	missing	missing — Used only by stiff SMC Jacobians.
+GetContactPointSpeed(const ChVector3d& loc_point,	91	missing	missing	missing — Used only by stiff SMC Jacobians.
+GetContactPointSpeed(const ChVector3d& abs_point) = 0	96	rust/src/joints/contact.rs point_velocity + rust/src/physics.rs System::apply_contacts (v + w x r)	missing	rust/src/joints/contact.rs (unit tests) — rotating_contact_drives_restitution_and_respects_principal_inertia. Fixed bodies give zero; C++ uses the stored frame velocity of a fixed body as well (ChBody.cpp:732-735), as a conveyor does.
+GetCollisionModelFrame() = 0	100	missing	missing	missing — Body::primitive is the shape of the body, with an identity rotation for a centred sphere. C++ returns GetFrameRefToAbs for every body (ChBody.cpp:737-739).
+ContactForceLoadResidual_F(const ChVector3d& F,	106	rust/src/physics.rs System::apply_contacts	world.loadResidualF	rust/tests/smc.rs (not named) + rust/tests/smc.mjs (not named) — Force on both bodies (contact_load) at the witnesses; residual path itself not tested.
+ContactComputeQ(const ChVector3d& F,	118	missing	missing	missing — Used only by stiff SMC Jacobians.
+GetContactableMass() = 0	128	rust/src/physics/smc.rs Surface.mass	missing	rust/tests/smc.rs + rust/tests/smc.mjs — Effective mass 1.5 kg from 2 kg fixed and 6 kg bodies: physical mass even when fixed, as ChBody.
+GetPhysicsItem() = 0	132	missing	missing	missing — Body index identifies the owner.
+SetUserData(const std::shared_ptr<void>& data)	135	missing	missing	missing — No user data; no numeric effect.
+HasData() const	138	missing	missing	missing — No user data; no numeric effect.
+GetUserData() const	142	missing	missing	missing — No user data; no numeric effect.
+ComputeJacobianForContactPart(const ChVector3d& abs_point,	149	rust/src/joints/contact.rs angular_row + append	missing	rust/tests/nsc.rs (not named) + rust/src/joints/contact.rs (unit tests) — coupled_solver_matches_chrono_angular_projection; local-axis rows.
+ComputeJacobianForRollingContactPart(const ChVector3d& abs_point,	158	rust/src/joints/contact.rs torque_row	missing	rust/src/joints/contact.rs (unit tests) + rust/tests/pjacobi_resistance.rs (not named) — coupled_torque_rows_use_body_local_axes_and_the_global_y_fallback.
+ArchiveOut(ChArchiveOut& archive_out)	166	missing	missing	missing — Collision model not archived.
+ArchiveIn(ChArchiveIn& archive_in)	169	missing	missing	missing — Collision model not archived.

@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+G500_BrakeSimpleFront(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
+~G500_BrakeSimpleFront()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMaxBrakingTorque()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
+G500_BrakeSimpleRear(const std::string& name)	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
+~G500_BrakeSimpleRear()	49	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMaxBrakingTorque()	51	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.

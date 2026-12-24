@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeTriangleMesh	29	rust/src/physics.rs Body.mesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Two-sided surface in the reference frame. Exclusive with other body shapes.
+ChCollisionShapeTriangleMesh()	31	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapeTriangleMesh(material, mesh, is_static, is_convex, radius)	32	rust/src/geometry/mesh.rs CollisionMesh::new	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Vertices, triangles and sweepRadius. No static or convex flags. Material is set per body.
+~ChCollisionShapeTriangleMesh()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetMesh	43	rust/src/collision/shape.rs ShapeGeometry::TriangleMesh	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Vertices and faces follow the flags.
+IsStatic	46	rust/src/collision/shape.rs ShapeGeometry::TriangleMesh	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — First parameter.
+IsConvex	49	rust/src/collision/shape.rs ShapeGeometry::TriangleMesh	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Second parameter.
+GetRadius	52	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
+GetBoundingBox	55	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds include every authored vertex, as ChTriangleMeshConnected does.
+ArchiveOut	58	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	61	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

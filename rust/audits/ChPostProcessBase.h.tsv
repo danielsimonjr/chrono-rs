@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+class ChApiPostProcess ChPostProcessBase	32	rust/src/chrono_postprocess.rs PostProcess	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Implemented by PovRay; post_process_base_exports_the_system_it_holds.
+ChPostProcessBase(ChSystem* system)	34	rust/src/chrono_postprocess.rs PostProcess::set_system	writePovRay items row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — A default exporter, then set_system with the scene (the C++ constructor takes the system).
+~ChPostProcessBase()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetSystem(ChSystem* system)	37	rust/src/chrono_postprocess.rs PostProcess::set_system	writePovRay items row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — The scene that the exports read.
+GetSystem()	38	rust/src/chrono_postprocess.rs PostProcess::system	writePovRay items row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — The scene given to set_system.
+ExportScript(const std::string& filename)	44	rust/src/chrono_postprocess.rs PostProcess::export_script	writePovRay script row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Sets the script name and exports; rejected names and scenes keep the exporter unchanged.
+ExportData(const std::string& filename)	51	rust/src/chrono_postprocess.rs PostProcess::export_data	writePovRay data row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Files named after the argument; rejected names and scenes keep the exporter unchanged.

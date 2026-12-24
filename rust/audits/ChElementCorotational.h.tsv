@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+ChElementCorotational	28	missing — no shared corotational interface; rust/src/tetra10/corot.rs and rust/src/hexa.rs each compute their rotation	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChElementCorotational()	30	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+~ChElementCorotational()	32	missing — a destructor	missing — a destructor	missing — a destructor
+Rotation()	36	rust/src/tetra10/corot.rs rotation and rust/src/hexa.rs rotation return the corotated frame A of the current positions	createHexahedra and createCorotationalTetra10: the rotation of the element state	rust/tests/fea_tetra10_corot.rs and rust/tests/fea_hexa.rs replay the compiled rotation
+UpdateRotation()	39	rust/src/tetra10/corot.rs rotation and rust/src/hexa.rs rotation compute it on demand from the positions; no cached state	missing — computed on demand	rust/tests/fea_tetra10_corot.rs and rust/tests/fea_hexa.rs

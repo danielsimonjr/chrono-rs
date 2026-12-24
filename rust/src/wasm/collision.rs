@@ -1,0 +1,465 @@
+//! Multicore broadphase and narrowphase. A shape record has 21 values: the
+//! ChCollisionShape::Type number, position, rotation (w x y z), dimensions,
+//! sweep radius and three triangle vertices, as in ConvexShapeCustom. PRIMS
+//! records hold the edge radius, the separation and two shapes (44 values).
+//! MPR records hold the envelope and two shapes, each followed by a point
+//! count and the points of a hull (local) or tetrahedron (global, four).
+//! The grid broadphase takes AABB records; see `collision_grid`. The
+//! whole multicore collision system with its ray test is `collision_system`.
+use super::geometry::DATA;
+use crate::collision::prims::{
+    prims_collision, ConvexBody, ConvexShape, PrimsOptions, MAX_CONTACTS,
+};
+use crate::math::{Quat, Vec3};
+
+pub(super) const RECORD: usize = 44;
+/// Pairs per call: at most 4096 × 266 output values (8.7 MB).
+pub(super) const MAX_PAIRS: usize = 4096;
+
+fn v(r: &[f64]) -> Vec3 {
+    Vec3::new(r[0], r[1], r[2])
+}
+
+fn body(r: &[f64], extra: Option<Vec<Vec3>>) -> Option<ConvexBody> {
+    let d = v(&r[8..11]);
+    let t = r[0];
+    if t.fract() != 0. || !(0. ..=19.).contains(&t) {
+        return None;
+    }
+    let shape = match t as u8 {
+        0 => ConvexShape::Sphere { radius: d.x },
+        1 => ConvexShape::Ellipsoid { semi_axes: d },
+        7 => ConvexShape::ConvexHull(extra?),
+        14 => ConvexShape::Cone {
+            radius: d.x,
+            half_height: d.z,
+        },
+        15 => ConvexShape::Tetrahedron(extra?.try_into().ok()?),
+        2 => ConvexShape::Box { half: d },
+        3 => ConvexShape::RoundedBox {
+            half: d,
+            sweep: r[11],
+        },
+        4 => ConvexShape::Cylinder {
+            radius: d.x,
+            half_length: d.z,
+        },
+        5 => ConvexShape::RoundedCylinder {
+            radius: d.x,
+            half_length: d.z,
+            sweep: r[11],
+        },
+        6 => ConvexShape::Capsule {
+            radius: d.x,
+            half_length: d.y,
+        },
+        12 => ConvexShape::Triangle([v(&r[12..15]), v(&r[15..18]), v(&r[18..21])]),
+        _ => ConvexShape::Other,
+    };
+    Some(ConvexBody {
+        shape,
+        position: v(&r[1..4]),
+        rotation: Quat::new(r[4], r[5], r[6], r[7]),
+    })
+}
+
+/// Output per pair: return flag, contact count, then per contact the normal,
+/// point on A, point on B, depth and effective radius. Returns the output
+/// length, or -1 with DATA unchanged for a partial record, too many pairs
+/// or any rejected pair.
+#[no_mangle]
+pub extern "C" fn collision_prims(quirks: bool) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if data.len() % RECORD != 0 || data.len() > MAX_PAIRS * RECORD {
+            return -1;
+        }
+        let mut out = Vec::with_capacity(data.len() / RECORD * 2);
+        for r in data.as_chunks::<RECORD>().0 {
+            let (Some(a), Some(b)) = (body(&r[2..23], None), body(&r[23..44], None)) else {
+                return -1;
+            };
+            let options = PrimsOptions {
+                edge_radius: r[0],
+                separation: r[1],
+                compiled_quirks: quirks,
+            };
+            let Some(result) = prims_collision(&a, &b, &options) else {
+                return -1;
+            };
+            debug_assert!(result.contacts.len() <= MAX_CONTACTS);
+            out.extend([
+                f64::from(u8::from(result.handled)),
+                result.contacts.len() as f64,
+            ]);
+            for c in &result.contacts {
+                out.extend(
+                    [c.normal, c.point_a, c.point_b]
+                        .iter()
+                        .flat_map(|p| [p.x, p.y, p.z]),
+                );
+                out.extend([c.depth, c.effective_radius]);
+            }
+        }
+        *data = out;
+        data.len() as i32
+    })
+}
+
+/// MPR input values per call (8 MiB).
+pub(super) const MAX_MPR_VALUES: usize = 1 << 20;
+
+// One MPR shape record at `at`, advanced past it.
+fn mpr_body(data: &[f64], at: &mut usize) -> Option<ConvexBody> {
+    let head = data.get(*at..*at + 22)?;
+    let count = head[21];
+    if count.fract() != 0.
+        || !(0. ..=crate::collision::prims::MAX_HULL_POINTS as f64).contains(&count)
+    {
+        return None;
+    }
+    let count = count as usize;
+    let points = data.get(*at + 22..*at + 22 + 3 * count)?;
+    *at += 22 + 3 * count;
+    let extra = points
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| v(c))
+        .collect::<Vec<_>>();
+    body(head, (count > 0).then_some(extra))
+}
+
+/// Output per pair: flag, then for a contact the normal, point on A, point
+/// on B and depth. Returns the output length, or -1 with DATA unchanged for
+/// more than 4096 pairs or 2^20 values, a truncated record or a rejected
+/// pair. `quirks` puts the capsule axis on local X, as Chrono does.
+#[no_mangle]
+pub extern "C" fn collision_mpr(quirks: bool) -> i32 {
+    use crate::collision::mpr::mpr_collision;
+    DATA.with_borrow_mut(|data| {
+        if data.len() > MAX_MPR_VALUES {
+            return -1;
+        }
+        let (mut at, mut pairs, mut out) = (0, 0, Vec::new());
+        while at < data.len() {
+            pairs += 1;
+            let envelope = data[at];
+            at += 1;
+            let (Some(a), Some(b)) = (mpr_body(data, &mut at), mpr_body(data, &mut at)) else {
+                return -1;
+            };
+            let Some(result) =
+                mpr_collision(&a, &b, envelope, quirks).filter(|_| pairs <= MAX_PAIRS)
+            else {
+                return -1;
+            };
+            out.push(f64::from(u8::from(result.is_some())));
+            if let Some(c) = result {
+                out.extend(
+                    [c.normal, c.point_a, c.point_b]
+                        .iter()
+                        .flat_map(|p| [p.x, p.y, p.z]),
+                );
+                out.push(c.depth);
+            }
+        }
+        *data = out;
+        data.len() as i32
+    })
+}
+
+/// Grid broadphase input: grid type (0 fixed resolution, 1 fixed bin size,
+/// 2 fixed density), three parameters, body count, then per body the active
+/// and collide flags, then per shape 9 values: body (-1 inactive), family,
+/// mask, AABB min and max. Output: bins per axis, bin size, origin, pair
+/// count and the pairs. Returns the output length, or -1 with DATA unchanged
+/// for a malformed or rejected input. `quirks` drops flat AABBs on a bin
+/// boundary, as Chrono does.
+#[no_mangle]
+pub extern "C" fn collision_grid(quirks: bool) -> i32 {
+    use crate::collision::broadphase::{
+        grid_broadphase, GridBody, GridShape, GridType, MAX_GRID_BODIES, MAX_GRID_SHAPES,
+    };
+    DATA.with_borrow_mut(|data| {
+        let Some(head) = data.get(..5) else { return -1 };
+        let count = head[4];
+        if count.fract() != 0. || !(0. ..=MAX_GRID_BODIES as f64).contains(&count) {
+            return -1;
+        }
+        let nb = count as usize;
+        let Some(flags) = data.get(5..5 + 2 * nb) else {
+            return -1;
+        };
+        let rest = &data[5 + 2 * nb..];
+        if rest.len() % 9 != 0 || rest.len() / 9 > MAX_GRID_SHAPES {
+            return -1;
+        }
+        let integer = |x: f64, lo: f64, hi: f64| x.fract() == 0. && (lo..=hi).contains(&x);
+        let grid = match head[0] {
+            0. if head[1..4].iter().all(|&x| integer(x, 1., u32::MAX as f64)) => {
+                GridType::FixedResolution([head[1] as u32, head[2] as u32, head[3] as u32])
+            }
+            1. => GridType::FixedBinSize(v(&head[1..4])),
+            2. => GridType::FixedDensity(head[1]),
+            _ => return -1,
+        };
+        let bodies: Vec<GridBody> = flags
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|f| GridBody {
+                active: f[0] != 0.,
+                collide: f[1] != 0.,
+            })
+            .collect();
+        let mut shapes = Vec::with_capacity(rest.len() / 9);
+        for r in rest.as_chunks::<9>().0 {
+            if !integer(r[0], -1., MAX_GRID_BODIES as f64)
+                || !integer(r[1], -32768., 32767.)
+                || !integer(r[2], -32768., 32767.)
+            {
+                return -1;
+            }
+            shapes.push(GridShape {
+                aabb_min: v(&r[3..6]),
+                aabb_max: v(&r[6..9]),
+                body: (r[0] >= 0.).then_some(r[0] as usize),
+                family: r[1] as i16,
+                mask: r[2] as i16,
+            });
+        }
+        let Some(g) = grid_broadphase(&shapes, &bodies, grid, quirks) else {
+            return -1;
+        };
+        let mut out = Vec::with_capacity(10 + 2 * g.pairs.len());
+        out.extend(g.bins_per_axis.map(f64::from));
+        out.extend([
+            g.bin_size.x,
+            g.bin_size.y,
+            g.bin_size.z,
+            g.origin.x,
+            g.origin.y,
+            g.origin.z,
+        ]);
+        out.push(g.pairs.len() as f64);
+        out.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+        *data = out;
+        data.len() as i32
+    })
+}
+
+/// Input values of one `collision_system` call (8 MiB).
+pub(super) const MAX_SYSTEM_VALUES: usize = 1 << 20;
+
+// One shape instance of a `collision_system` record at `at`, advanced past it.
+fn system_shape(data: &[f64], at: &mut usize) -> Option<crate::collision::system::ShapeInstance> {
+    use crate::collision::system::{ModelShape, ShapeInstance};
+    let head = data.get(*at..*at + 9)?;
+    let n = head[8];
+    if n.fract() != 0. || !(0. ..=(9 * MAX_SYSTEM_VALUES) as f64).contains(&n) {
+        return None;
+    }
+    let p = data.get(*at + 9..*at + 9 + n as usize)?;
+    *at += 9 + n as usize;
+    let need = |k: usize| (p.len() == k).then_some(());
+    let shape = match head[0] {
+        0. => need(1).map(|_| ModelShape::Sphere { radius: p[0] }),
+        1. => need(3).map(|_| ModelShape::Ellipsoid { semi_axes: v(p) }),
+        2. => need(3).map(|_| ModelShape::Box { half: v(p) }),
+        3. => need(4).map(|_| ModelShape::RoundedBox {
+            half: v(p),
+            sweep: p[3],
+        }),
+        4. => need(2).map(|_| ModelShape::Cylinder {
+            radius: p[0],
+            height: p[1],
+        }),
+        5. => need(3).map(|_| ModelShape::RoundedCylinder {
+            radius: p[0],
+            height: p[1],
+            sweep: p[2],
+        }),
+        6. => need(2).map(|_| ModelShape::Capsule {
+            radius: p[0],
+            height: p[1],
+        }),
+        7. if p.len() % 3 == 0 => Some(ModelShape::ConvexHull(
+            p.as_chunks::<3>().0.iter().map(|c| v(c)).collect(),
+        )),
+        8. if p.len() % 9 == 0 => Some(ModelShape::TriangleMesh(
+            p.as_chunks::<9>()
+                .0
+                .iter()
+                .map(|t| [v(&t[0..3]), v(&t[3..6]), v(&t[6..9])])
+                .collect(),
+        )),
+        12. => need(9).map(|_| ModelShape::Triangle([v(&p[0..3]), v(&p[3..6]), v(&p[6..9])])),
+        14. => need(2).map(|_| ModelShape::Cone {
+            radius: p[0],
+            height: p[1],
+        }),
+        _ => None,
+    }?;
+    Some(ShapeInstance {
+        shape,
+        position: v(&head[1..4]),
+        rotation: Quat::new(head[4], head[5], head[6], head[7]),
+    })
+}
+
+/// ChCollisionSystemMulticore with ChRayTest on one scene. Input: the
+/// algorithm (0 MPR, 1 PRIMS, 2 hybrid), envelope, grid type (0 bins, 1 bin
+/// size, 2 density) with three parameters, an active-box flag with its
+/// corners (13 values); the body count and per body the position,
+/// quaternion, active and collide flags (9 values); the model count and per
+/// model the body, family, mask and shape count, then per shape its type
+/// (as in `collisionSystem`), position, quaternion, parameter count and
+/// parameters; the ray count and per ray its start and end. Output: contact
+/// count and per contact the bodies, shapes, normal, points, depth and
+/// effective radius (15 values); shape count and per shape the AABB minus
+/// the grid origin (6); the bins, bin size, origin, top, pair count and the
+/// pairs; the body count and active flags; per ray the hit flag, shape,
+/// body, point, normal, fraction and distance (11). Returns the output
+/// length, or -1 with DATA unchanged for more than 2^20 input values, a
+/// malformed record or a rejected scene.
+#[no_mangle]
+pub extern "C" fn collision_system(quirks: bool) -> i32 {
+    use crate::collision::broadphase::MAX_GRID_BODIES;
+    use crate::collision::ray::{ray_hits, MAX_RAYS};
+    use crate::collision::system::{BodyState, CollisionSystem, Narrowphase};
+    DATA.with_borrow_mut(|data| {
+        let run = || -> Option<Vec<f64>> {
+            if data.len() > MAX_SYSTEM_VALUES {
+                return None;
+            }
+            let int = |x: f64, hi: usize| {
+                (x.fract() == 0. && (0. ..=hi as f64).contains(&x)).then_some(x as usize)
+            };
+            let s = data.get(..13)?;
+            let mut sys = CollisionSystem::new(quirks);
+            sys.set_narrowphase(match s[0] {
+                0. => Narrowphase::Mpr,
+                1. => Narrowphase::Prims,
+                2. => Narrowphase::Hybrid,
+                _ => return None,
+            });
+            sys.set_envelope(s[1])?;
+            match s[2] {
+                0. => {
+                    let b = [
+                        int(s[3], u32::MAX as usize)?,
+                        int(s[4], u32::MAX as usize)?,
+                        int(s[5], u32::MAX as usize)?,
+                    ];
+                    sys.set_grid_resolution(b.map(|x| x as u32))?
+                }
+                1. => sys.set_grid_size(v(&s[3..6]))?,
+                2. => sys.set_grid_density(s[3])?,
+                _ => return None,
+            }
+            if s[6] != 0. {
+                sys.enable_active_box(v(&s[7..10]), v(&s[10..13]))?;
+            }
+            let mut at = 13;
+            let nb = int(*data.get(at)?, MAX_GRID_BODIES)?;
+            at += 1;
+            let mut bodies = Vec::with_capacity(nb);
+            for r in data.get(at..at + 9 * nb)?.as_chunks::<9>().0 {
+                bodies.push(BodyState {
+                    position: v(&r[0..3]),
+                    rotation: Quat::new(r[3], r[4], r[5], r[6]),
+                    active: r[7] != 0.,
+                    collide: r[8] != 0.,
+                });
+            }
+            at += 9 * nb;
+            let nm = int(*data.get(at)?, MAX_SYSTEM_VALUES)?;
+            at += 1;
+            for _ in 0..nm {
+                let h = data.get(at..at + 4)?;
+                let family = |x: f64| {
+                    (x.fract() == 0. && (-32768. ..=32767.).contains(&x)).then_some(x as i16)
+                };
+                let (body, fam, mask) = (int(h[0], MAX_GRID_BODIES)?, family(h[1])?, family(h[2])?);
+                let count = int(h[3], MAX_SYSTEM_VALUES)?;
+                at += 4;
+                let mut shapes = Vec::new();
+                for _ in 0..count {
+                    shapes.push(system_shape(data, &mut at)?);
+                }
+                sys.add(body, fam, mask, &shapes)?;
+            }
+            let nr = int(*data.get(at)?, MAX_RAYS)?;
+            at += 1;
+            let rays: Vec<(Vec3, Vec3)> = data
+                .get(at..at + 6 * nr)?
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|r| (v(&r[0..3]), v(&r[3..6])))
+                .collect();
+            if at + 6 * nr != data.len() {
+                return None;
+            }
+            let out = sys.run(&bodies)?;
+            let hits = ray_hits(&sys, &out, &rays, quirks)?;
+            let pairs = out.grid.as_ref().map_or(0, |g| g.pairs.len());
+            let mut o = Vec::with_capacity(
+                17 + 15 * out.contacts.len()
+                    + 6 * out.aabb_min.len()
+                    + 2 * pairs
+                    + out.active.len()
+                    + 11 * hits.len(),
+            );
+            o.push(out.contacts.len() as f64);
+            for c in &out.contacts {
+                o.extend([c.bodies.0, c.bodies.1, c.shapes.0, c.shapes.1].map(|x| x as f64));
+                o.extend(
+                    [c.normal, c.point_a, c.point_b]
+                        .iter()
+                        .flat_map(|p| [p.x, p.y, p.z]),
+                );
+                o.extend([c.depth, c.effective_radius]);
+            }
+            let origin = out.grid.as_ref().map_or(Vec3::ZERO, |g| g.origin);
+            o.push(out.aabb_min.len() as f64);
+            for (lo, hi) in out.aabb_min.iter().zip(&out.aabb_max) {
+                let (lo, hi) = (*lo - origin, *hi - origin);
+                o.extend([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]);
+            }
+            match &out.grid {
+                Some(g) => {
+                    o.extend(g.bins_per_axis.map(f64::from));
+                    o.extend(
+                        [g.bin_size, g.origin, g.top]
+                            .iter()
+                            .flat_map(|p| [p.x, p.y, p.z]),
+                    );
+                    o.push(g.pairs.len() as f64);
+                    o.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+                }
+                None => o.extend([0.; 13]),
+            }
+            o.push(out.active.len() as f64);
+            o.extend(out.active.iter().map(|&a| f64::from(u8::from(a))));
+            for h in &hits {
+                match h {
+                    Some(h) => {
+                        o.extend([1., h.shape as f64, h.body as f64]);
+                        o.extend([h.point, h.normal].iter().flat_map(|p| [p.x, p.y, p.z]));
+                        o.extend([h.fraction, h.distance]);
+                    }
+                    None => o.extend([0.; 11]),
+                }
+            }
+            Some(o)
+        };
+        match run() {
+            Some(o) => {
+                *data = o;
+                data.len() as i32
+            }
+            None => -1,
+        }
+    })
+}

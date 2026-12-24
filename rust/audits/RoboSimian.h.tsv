@@ -1,0 +1,98 @@
+name	line	rust	js	evidence
+enum LimbID	56	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+FR	57	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+RR	58	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+RL	59	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+FL	60	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+namespace CollisionFamily	64	missing: collision shapes	missing	missing — Collision shapes and families are not modeled.
+namespace CollisionFlags	77	missing: collision shapes	missing	missing — Collision shapes and families are not modeled.
+enum class ActuationMode	89	rust/src/robot/robosimian.rs ActuationMode	createRoboSimian (wheelMode option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Speed and angle wheel motors.
+enum class LocomotionMode	95	missing: locomotion modes	missing	missing — The data sets are chosen by the caller; RoboSimianURDF is not ported.
+LocomotionModeAsString	102	missing: locomotion modes	missing	missing — The data sets are chosen by the caller; RoboSimianURDF is not ported.
+struct CH_MODELS_API BoxShape	120	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
+struct CH_MODELS_API SphereShape	127	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
+struct CH_MODELS_API CylinderShape	133	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
+struct CH_MODELS_API MeshShape	141	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
+class CH_MODELS_API RS_Part	152	rust/src/robot/part.rs centroidal_body	createRoboSimian().parts	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — partial: mass, reference frame, center of mass and world inertia of each body are compared with the C++ fixture; there is no part object with visualization type or collision shapes. Reached through RoboSimian::parts.
+GetName()	157	rust/src/robot/robosimian.rs RoboSimian::part_names	missing	rust/tests/robot_robosimian.rs — Body names in creation order.
+SetName()	158	missing: renaming	missing	missing — Names are fixed at construction.
+SetVisualizationType()	159	missing: visualization assets	missing	missing — Assets are not modeled.
+GetBody()	161	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body state at assembly.
+GetPos()	162	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Reference frame at assembly.
+GetRot()	163	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Reference frame at assembly.
+class CH_MODELS_API RS_Chassis	189	rust/src/robot/robosimian.rs RoboSimian::new	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis mass and frame.
+Initialize()	195	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis at the base pose.
+EnableCollision()	198	missing: collision shapes	missing	missing — Collision shapes are not modeled.
+class CH_MODELS_API RS_Sled	214	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian (sled option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled mass, frame and weld.
+Initialize()	220	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian (sled option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled pose relative to the chassis.
+EnableCollision()	226	missing: collision shapes	missing	missing — Collision shapes are not modeled.
+class CH_MODELS_API RS_WheelDD	243	missing: unused part	missing	missing — The C++ model does not create the direct-drive wheels.
+class CH_MODELS_API Link	261	rust/src/robot/robosimian.rs LinkMass	createRoboSimian().parts	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — partial: the tabulated mass, center of mass, moments and products of inertia reach the compared body mass properties; the mesh name, offset and color of the C++ Link are absent. Reached through RoboSimian::parts.
+struct CH_MODELS_API LinkData	287	rust/src/robot/robosimian.rs LINK_NAMES	createRoboSimian().parts	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — Names and order of the ten included limb bodies; link0, which the C++ table does not include, is not a body. The compared body order follows it. Reached through RoboSimian::parts.
+struct CH_MODELS_API JointData	296	rust/src/robot/robosimian.rs JointData	createRoboSimian().links	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — The C++ joint table rows (name, parent, child, weld flag, xyz, rpy, axis) give the joint frames and kinds compared with the C++ fixture. Reached through RoboSimian::joints.
+class CH_MODELS_API RS_Limb	308	rust/src/robot/robosimian.rs RoboSimian::new	parts() links()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Ten bodies and ten joints per limb.
+Initialize()	320	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chain traversal from the chassis.
+SetVisualizationType()	328	missing: visualization assets	missing	missing — Assets are not modeled.
+SetCollideLinks()	331	missing: collision shapes	missing	missing — Collision shapes are not modeled.
+SetCollideWheel()	334	missing: collision shapes	missing	missing — Collision shapes are not modeled.
+GetMass()	337	rust/src/robot/robosimian.rs RoboSimian::limb_mass	masses()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb masses.
+GetWheelBody()	340	rust/src/robot/robosimian.rs RoboSimian::wheel_body	missing	rust/tests/robot_robosimian.rs — Wheel body index.
+GetWheelPos()	343	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
+GetWheelAngVelocity()	346	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
+GetWheelAngle()	349	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor angle, index 7, against GetMotorAngles of the C++ flight.
+GetWheelOmega()	352	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Wheel motor rate, index 7, against the relative wheel spin.
+GetMotorAngle()	356	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — By motor index 0 to 7 instead of the name.
+GetMotorOmega()	360	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — By motor index 0 to 7 instead of the name.
+GetMotorTorque()	364	missing: motor reactions	missing	missing — The drive reactions are not mapped to the ChLinkMotor torques.
+GetMotorAngles()	367	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Multi-turn angles against the C++ flight.
+GetMotorOmegas()	370	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Relative rates about the parent joint frame.
+GetMotorTorques()	373	missing: motor reactions	missing	missing — The drive reactions are not mapped to the ChLinkMotor torques.
+GetMotorActuations()	376	rust/src/robot/robosimian.rs RoboSimian::motor_actuations	motors()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Setpoint values and rates over all driver phases.
+Activate()	379	rust/src/robot/robosimian.rs RoboSimian::activate	activate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Negated setpoint of one motor.
+Activate(time, vals)	383	rust/src/robot/robosimian.rs RoboSimian::activate_limb	missing	rust/tests/robot_robosimian.rs — Eight setpoints at once.
+class CH_MODELS_API RoboSimian	411	rust/src/robot/robosimian.rs RoboSimian	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Assembly and driver.
+RoboSimian(contact_method)	414	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The contact method and system are not modeled.
+RoboSimian(system)	420	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The contact method and system are not modeled.
+GetSystem()	428	rust/src/robot/robosimian.rs RoboSimian::system	state()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Bodies and joints of the stepped robot.
+SetMotorActuationMode()	431	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian (wheelMode option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor kind and angle integration of the speed and angle variants compared with the C++ fixture. Rust and JS fix the mode at construction; there is no setter after construction as in C++.
+EnableCollision()	436	missing: collision shapes	missing	missing — Collision shapes are not modeled.
+SetFrictionCoefficients()	440	rust/src/robot/robosimian.rs RoboSimian::set_friction_coefficients	setFrictionCoefficients()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled and wheel friction of the NSC override.
+SetDriver()	443	rust/src/robot/robosimian.rs RoboSimian::set_driver	setDriver()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — 32-motor driver; another size is rejected.
+SetVisualizationTypeChassis()	446	missing: visualization assets	missing	missing — Assets are not modeled.
+SetVisualizationTypeSled()	448	missing: visualization assets	missing	missing — Assets are not modeled.
+SetVisualizationTypeLimbs()	450	missing: visualization assets	missing	missing — Assets are not modeled.
+SetVisualizationTypeLimb()	452	missing: visualization assets	missing	missing — Assets are not modeled.
+SetVisualizationTypeWheels()	454	missing: visualization assets	missing	missing — Assets are not modeled.
+SetOutputDirectory()	457	missing: output files	missing	missing — Output files are not written.
+GetMass()	460	rust/src/robot/robosimian.rs RoboSimian::mass	masses()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Robot mass; without a sled the C++ crashes.
+GetChassis()	463	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 0.
+GetChassisBody()	466	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 0.
+GetChassisPos()	469	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 0 at assembly.
+GetChassisRot()	472	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 0 at assembly.
+GetSled()	475	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 1 when the robot has a sled.
+GetSledBody()	478	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 1 when the robot has a sled.
+GetLimb()	481	rust/src/robot/robosimian.rs RoboSimian::limb_first_body	missing	rust/tests/robot_robosimian.rs (not named) — First body of a limb.
+GetWheelBody()	484	rust/src/robot/robosimian.rs RoboSimian::wheel_body	missing	rust/tests/robot_robosimian.rs — Wheel body index.
+GetWheelPos()	487	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
+GetWheelAngVelocity()	490	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
+GetWheelAngle()	493	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor angle, index 7, against GetMotorAngles of the C++ flight.
+GetWheelOmega()	496	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Wheel motor rate, index 7, against the relative wheel spin.
+GetMotorAngles()	499	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Multi-turn angles against the C++ flight.
+GetMotorOmegas()	502	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Relative rates about the parent joint frame.
+GetMotorTorques()	505	missing: motor reactions	missing	missing — The drive reactions are not mapped to the ChLinkMotor torques.
+GetChassisContactMaterial()	508	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetSledContactMaterial()	511	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetWheelContactMaterial()	514	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetWheelDDContactMaterial()	517	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetLinkContactMaterial()	520	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+Initialize()	523	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis, sled and limbs at the base pose.
+Activate()	526	rust/src/robot/robosimian.rs RoboSimian::activate	activate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Negated setpoint of one motor.
+DoStepDynamics()	530	rust/src/robot/robosimian.rs RoboSimian::step	step()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Driver update, activations and one step in the air; the driven replay holds for 60 steps, contact is not modeled.
+Translate()	533	rust/src/robot/robosimian.rs RoboSimian::translate	translate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Every body moves by the shift; the motion stays the same.
+Output()	536	missing: output files	missing	missing — Output files are not written.
+ReportContacts()	539	missing: contact reporting	missing	missing — Contact is not modeled.
+class CH_MODELS_API RS_DriverCallback	580	rust/src/robot/robosimian.rs DriverCallback	missing	rust/tests/robot_robosimian.rs — Cycle start, distance, duration and average speed.
+OnPhaseChange()	583	rust/src/robot/robosimian.rs DriverCallback::on_phase_change	missing	rust/tests/robot_robosimian.rs — Records only a change into the cycle phase.
+GetDistance()	586	rust/src/robot/robosimian.rs DriverCallback::distance	missing	rust/tests/robot_robosimian.rs — Distance since the record.
+GetDuration()	589	rust/src/robot/robosimian.rs DriverCallback::duration	missing	rust/tests/robot_robosimian.rs — Time since the record.
+GetAvgSpeed()	592	rust/src/robot/robosimian.rs DriverCallback::average_speed	missing	rust/tests/robot_robosimian.rs — None instead of the C++ 0/0 at the record.

@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+Format	41	rust/src/chrono_io/output.rs OutputFormat	createOutput format	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — ASCII and HDF5; NONE writes nothing.
+Mode	52	rust/src/chrono_io/output.rs OutputMode	createOutput mode	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — FRAMES and SERIES.
+Settings()	59	rust/src/mbs_yaml/utils.rs OutputSettings	missing	missing — The YAML output settings live with the model parser.
+PrintInfo() const	66	missing	missing	missing — Console printing only.
+Channel	76	rust/src/chrono_io/output.rs Channel	write channels	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Two channels with units.
+Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels)	89	rust/src/chrono_io/output_ascii.rs OutputAscii::write + rust/src/chrono_io/output_hdf5.rs OutputHdf5::write	write	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Components hold the getter values. A channel or component count that changes in SERIES is refused (C++ aborts or indexes past its buffers). WriteMarkers is never called by the C++ Write and has no counterpart. Items, violations, SERIES numbers and file size have limits (rust/tests/output_limits.rs + .mjs).
+GetFormatAsString(Format type)	91	rust/src/chrono_io/output.rs OutputFormat::as_str	missing	rust/tests/output_hdf5.rs (not named) + rust/tests/output_hdf5.mjs — Used for file names.
+GetModeAsString(Mode mode)	93	rust/src/chrono_io/output.rs OutputMode::as_str	missing	rust/tests/output_hdf5.rs (not named) + rust/tests/output_hdf5.mjs — Used for file names and the HDF5 groups.
+MeshNodeState	100	rust/src/chrono_io/output.rs NodeState	meshNodes nodes	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — Unsupported nodes are left out by the caller.
+GetMeshNodeState(const std::shared_ptr<fea::ChNodeFEAbase>& node)	112	missing	missing	missing — Reads live FEA nodes; the caller fills NodeState.
+GetMeshOutputName(const fea::ChMesh& mesh)	115	rust/src/chrono_io/output.rs mesh_output_name	meshNodes mesh	rust/tests/output_hdf5.rs + rust/tests/output_hdf5.mjs — The mesh_<id> fallback is unreachable in C++ because ChObj names an unnamed object _obj_<id>.

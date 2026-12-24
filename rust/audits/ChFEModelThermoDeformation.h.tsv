@@ -1,0 +1,29 @@
+name	line	rust	js	evidence
+class ChApi ChFieldDataAuxiliaryThermoDeformation	38	rust/src/thermoelastic.rs Material::step	parseMesh stepThermoelastic	rust/tests/field_thermoelastic.rs + rust/tests/field_thermoelastic.mjs — Step.flux and Step.stress (mean PK2) per tetrahedron; F, F_t^-1 and F_m are not returned.
+class ChFEModelThermoDeformation	60	rust/src/field/thermal_model.rs ThermoDeformationModel	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — Hexahedra and tetrahedra with any stress law and thermal law, EULER_IMPLICIT Newton steps against a compiled ChSystemNSC; thermoelastic.rs keeps the older staggered St Venant tetrahedron path.
+ChFEModelThermoDeformation(std::shared_ptr<ChFieldTemperature> mthermalfield, std::shared_ptr<ChFieldDisplacement3D> melasticfield)	75	rust/src/field/thermal_model.rs ThermoDeformationModel::new	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — One ChMaterial3DThermalStress: stress density for mass, thermal density for capacity, wrapper density for gravity.
+PointComputeInternalLoads(std::shared_ptr<ChFieldElement> melement	96	rust/src/field/deformation.rs internal_loads_expanded and rust/src/field/conduction.rs heat_loads	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — F_m = F / αₜ with T = N T_h; heat dNdXᵀ q.
+PointComputeKRMmatrices(std::shared_ptr<ChFieldElement> melement	212	rust/src/field/deformation.rs krm_expanded and rust/src/field/conduction.rs heat_krm	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — The compiled 16 × 16 tetrahedron matrices for K, R and M: both cross blocks are exactly zero, as the comment of the class says.
+PointUpdateEndStep(std::shared_ptr<ChFieldElement> melement	383	rust/src/field/thermal_model.rs ThermoDeformationModel::step_euler_implicit	missing: thermoModel returns no point data	rust/src/field/thermal_model/tests.rs — The end of a step commits the plastic strain of the mechanical part.
+IntLoadResidual_F(const unsigned int off	404	rust/src/field/thermal_model.rs ThermoDeformationModel::residual	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — Heat and mechanical residuals at every state.
+LoadAutomaticGravity(ChVectorDynamic<>& R	420	rust/src/field/model.rs DeformationModel::residual	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — ChLoaderGravity with the density of the wrapper material.
+SetAutomaticGravity(bool mg, const ChVector3d G_acc = ChVector3d(0, -9.81, 0), int num_points = 1)	456	rust/src/field/thermal_model.rs ThermoDeformationModel::set_automatic_gravity	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — None turns it off; points 1–5.
+GetAutomaticGravity()	462	missing: automatic gravity is not ported	missing	missing: no port
+class ExtractDeformationGradientF	470	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	471	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractRightCauchyGreenC	477	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	478	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractLeftCauchyGreenB	484	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	485	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractGreenLagrangeStrain	491	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	492	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractEulerAlmansiStrain	498	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	499	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractStress2ndPiolaKirchhoff	505	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	506	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractStressCauchy	514	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	515	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractHeatFlux	523	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	524	missing: visual extractors are not ported	missing	missing: postprocessing
+GetMaterial()	532	missing: no polymorphic material accessor	missing	missing: no port
+ComputeB(ChMatrixRef B, ChMatrixConstRef dNdX, ChMatrixConstRef F, unsigned int n_nodes)	541	missing: unused in the class	missing	missing: unused upstream

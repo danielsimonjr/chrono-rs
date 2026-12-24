@@ -1,0 +1,390 @@
+name: Rust and WebAssembly
+on:
+  push:
+    branches: [main]
+    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/turtlebot/*.obj', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/testing/joints/adams_models/*.adm', 'data/yaml/mbs/*.yaml', 'data/yaml/fea/*.yaml', 'data/yaml/fsi/**/*.yaml', 'data/yaml/vehicle/**/*.yaml', 'data/opensim/*.osim', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/cascade/assembly.stp', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/sensor/json/generic/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml', 'data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir', 'data/vehicle/*/test_rig/*.dat', 'data/vehicle/*/suspensionTest/*.dat', 'rust-toolchain.toml', 'data/cascade/*.stp', 'data/robot/curiosity/col/*.obj', 'data/robot/viper/col/*.obj', 'data/vehicle/cosim/tire/tire_coarse.obj', 'data/vehicle/hmmwv/hmmwv_tire_coarse.obj', 'data/vehicle/terrain/meshes/halfround_100mm.obj', 'data/vehicle/terrain/height_maps/bump64.bmp', 'data/vehicle/terrain/crg_roads/*.crg', 'data/fsi-tdpf/sphere_5.0/sphere.h5', 'data/fsi-tdpf/sphere_0.12/sphere.h5', 'data/fsi-tdpf/oswec/oswec.h5', 'data/vehicle/sedan/tire/Sedan_Pac02Tire.tir', 'data/vehicle/citybus/tire/CityBus_Pac02Tire.tir', 'data/robot/robosimian/actuation/driving_*.txt', 'data/vehicle/generic/tire/Generic_Pac02Tire.tir', 'data/vehicle/uaz/tire/UAZBUS_Pac02Tire.tir', 'data/vehicle/feda/tires/*.tir', 'data/sensor/json/Velodyne/*.json', 'data/dem/*.json', 'data/vehicle/M113/meshes/*.obj', 'data/vehicle/Marder/*.obj']
+  pull_request:
+    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/turtlebot/*.obj', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/testing/joints/adams_models/*.adm', 'data/yaml/mbs/*.yaml', 'data/yaml/fea/*.yaml', 'data/yaml/fsi/**/*.yaml', 'data/yaml/vehicle/**/*.yaml', 'data/opensim/*.osim', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/cascade/assembly.stp', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/sensor/json/generic/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml', 'data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir', 'data/vehicle/*/test_rig/*.dat', 'data/vehicle/*/suspensionTest/*.dat', 'rust-toolchain.toml', 'data/cascade/*.stp', 'data/robot/curiosity/col/*.obj', 'data/robot/viper/col/*.obj', 'data/vehicle/cosim/tire/tire_coarse.obj', 'data/vehicle/hmmwv/hmmwv_tire_coarse.obj', 'data/vehicle/terrain/meshes/halfround_100mm.obj', 'data/vehicle/terrain/height_maps/bump64.bmp', 'data/vehicle/terrain/crg_roads/*.crg', 'data/fsi-tdpf/sphere_5.0/sphere.h5', 'data/fsi-tdpf/sphere_0.12/sphere.h5', 'data/fsi-tdpf/oswec/oswec.h5', 'data/vehicle/sedan/tire/Sedan_Pac02Tire.tir', 'data/vehicle/citybus/tire/CityBus_Pac02Tire.tir', 'data/robot/robosimian/actuation/driving_*.txt', 'data/vehicle/generic/tire/Generic_Pac02Tire.tir', 'data/vehicle/uaz/tire/UAZBUS_Pac02Tire.tir', 'data/vehicle/feda/tires/*.tir', 'data/sensor/json/Velodyne/*.json', 'data/dem/*.json', 'data/vehicle/M113/meshes/*.obj', 'data/vehicle/Marder/*.obj']
+  workflow_dispatch:
+# A new commit of a pull request ends the run of the old one. Runs of main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+# Debug information and incremental data of more than 500 test programs fill the disk of a runner.
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Build without the C++ source tree or CUDA
+        run: |
+          sh rust/package-source.sh > chrono-rust-src.tar.gz
+          tar -xzf chrono-rust-src.tar.gz
+          cd chrono-rs
+          sh rust/check-portable.sh
+          cargo test --locked --offline --no-fail-fast
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-rust-source
+          path: chrono-rust-src.tar.gz
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast
+      - name: Replay the Python rigid-body binding
+        run: |
+          cargo build --locked --lib
+          python3 -B rust/bindings/test_pendulum.py "$PWD/target/debug/libchrono_rs.so" rust/tests/binding-pendulum.csv
+          python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
+      - name: Replay the C# rigid-body binding
+        run: |
+          export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          for suite in Pendulum Mesh; do
+            project="$RUNNER_TEMP/Chrono$suite"
+            dotnet new console --no-restore --output "$project"
+            cp rust/bindings/ChronoWorld.cs "$project/"
+            cp "rust/bindings/Test$suite.cs" "$project/Program.cs"
+            table="$PWD/rust/tests"
+            if [ "$suite" = Pendulum ]; then table="$table/binding-pendulum.csv"; fi
+            dotnet run --project "$project" -- "$table"
+          done
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Build and test the application runtime
+        run: |
+          sh rust/package.sh --runtime
+          sh rust/check-wasm.sh dist-runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-wasm-runtime
+          path: dist-runtime/
+      - name: Build the relay for the browser test
+        run: cargo build --locked --example net_relay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-relay
+          path: target/debug/examples/net_relay
+      - name: Verify native and WebAssembly checkpoint exchange
+        run: |
+          cargo run --locked --example checkpoint -- save target/native.bin
+          node rust/tests/checkpoint.mjs dist-runtime/chrono_rs.wasm target/native.bin target/wasm.bin
+          cargo run --locked --example checkpoint -- verify target/wasm.bin
+          cargo run --locked --example grains -- target
+          node rust/tests/grains.mjs dist-runtime/chrono_rs.wasm target
+      - name: Replay the multibody YAML description through WebAssembly
+        run: node rust/tests/parser_mbs_yaml.mjs dist-runtime/chrono_rs.wasm
+      - name: Replay the SPH and TDPF fluid YAML descriptions through WebAssembly
+        run: node rust/tests/parser_fluid_yaml.mjs dist-runtime/chrono_rs.wasm
+      - name: Build the SPH step and its FSI coupling from YAML through WebAssembly
+        run: node rust/tests/sph_yaml.mjs dist-runtime/chrono_rs.wasm
+      - name: Prepare standalone package
+        run: |
+          sh rust/package.sh
+          cd dist
+          node test.mjs chrono_rs.wasm
+          node integrators.mjs chrono_rs.wasm ../integrators.bin > ../integrators.csv
+          (cd .. && cargo run --locked --example integrators -- integrators.bin integrators.csv)
+          node platen.mjs chrono_rs.wasm ../platen.bin > ../platen.csv
+          (cd .. && cargo run --locked --example platen -- platen.bin platen.csv)
+          node chamber.mjs chrono_rs.wasm ../chamber.bin > ../chamber.csv
+          (cd .. && cargo run --locked --example chamber -- chamber.bin chamber.csv)
+          node impactor.mjs chrono_rs.wasm ../impactor.bin > ../impactor.csv
+          (cd .. && cargo run --locked --example impactor -- impactor.bin impactor.csv)
+          node mesh-roller.mjs chrono_rs.wasm ../mesh-roller.bin > ../mesh-roller.csv
+          (cd .. && cargo run --locked --example mesh_roller -- mesh-roller.bin mesh-roller.csv)
+          node consistency.mjs chrono_rs.wasm > ../consistency.csv
+          (cd .. && cargo run --locked --example consistency -- consistency.csv)
+          node density.mjs chrono_rs.wasm > ../density.csv
+          (cd .. && cargo run --locked --example density -- density.csv)
+          node shifting.mjs chrono_rs.wasm > ../shifting.csv
+          (cd .. && cargo run --locked --example shifting -- shifting.csv)
+          node periodic.mjs chrono_rs.wasm > ../periodic.csv
+          (cd .. && cargo run --locked --example periodic -- periodic.csv)
+          node fluid.mjs chrono_rs.wasm > ../fluid.csv
+          (cd .. && cargo run --locked --example fluid -- fluid.csv)
+          node crm-wheel.mjs chrono_rs.wasm > ../crm-wheel.csv
+          (cd .. && cargo run --locked --example crm_wheel -- crm-wheel.csv)
+          node scm.mjs chrono_rs.wasm ../scm.bin > ../scm.csv
+          (cd .. && cargo run --locked --example scm -- scm.bin scm.csv)
+          node mesh-contact.mjs chrono_rs.wasm ../mesh-contact.bin > ../mesh-contact.csv
+          (cd .. && cargo run --locked --example mesh_contact -- mesh-contact.bin mesh-contact.csv)
+          node hertz.mjs chrono_rs.wasm ../hertz.bin > ../hertz.csv
+          (cd .. && cargo run --locked --example hertz -- hertz.bin hertz.csv)
+          node mesh-pair.mjs chrono_rs.wasm ../mesh-pair.bin > ../mesh-pair.csv
+          (cd .. && cargo run --locked --example mesh_pair -- mesh-pair.bin mesh-pair.csv)
+          node rolling-mesh.mjs chrono_rs.wasm ../rolling-mesh.bin > ../rolling-mesh.csv
+          (cd .. && cargo run --locked --example rolling_mesh -- rolling-mesh.bin rolling-mesh.csv)
+          node y-up.mjs chrono_rs.wasm ../y-up.bin > ../y-up.csv
+          (cd .. && cargo run --locked --example y_up -- y-up.bin y-up.csv)
+          node side-ruts.mjs chrono_rs.wasm ../side-ruts.bin > ../side-ruts.csv
+          (cd .. && cargo run --locked --example side_ruts -- side-ruts.bin side-ruts.csv)
+          node split-soil.mjs chrono_rs.wasm ../split-soil.bin > ../split-soil.csv
+          (cd .. && cargo run --locked --example split_soil -- split-soil.bin split-soil.csv)
+          node terrain-mesh.mjs chrono_rs.wasm ../terrain-mesh.bin > ../terrain-mesh.csv
+          (cd .. && cargo run --locked --example terrain_mesh -- terrain-mesh.bin terrain-mesh.csv)
+          node hillside.mjs chrono_rs.wasm ../hillside.bin > ../hillside.csv
+          (cd .. && cargo run --locked --example hillside -- hillside.bin hillside.csv)
+          node color-camera.mjs > ../color-camera.ppm
+          (cd .. && cargo run --locked --example color_camera -- color-camera.ppm)
+          node depth-camera.mjs chrono_rs.wasm ../labels.ppm ../normals.ppm > ../depth-camera.pgm
+          node lidar-beam.mjs > ../lidar-beam.csv
+          node lidar-cloud.mjs > ../lidar-cloud.csv
+          (cd .. && cargo run --locked --example lidar_cloud -- lidar-cloud.csv)
+          node radar.mjs > ../radar.csv
+          node radar-clusters.mjs > ../radar-clusters.csv
+          node emission.mjs > ../emission.csv
+          node lane-change.mjs > ../trajectory.csv
+          node ride.mjs > ../ride.csv
+          node pendulum.mjs > ../pendulum.csv
+          node resonance.mjs > ../resonance.csv
+          node calibration.mjs > ../calibration.csv
+          (cd .. && cargo run --locked --example calibration -- calibration.csv)
+          node influence.mjs > ../influence.csv
+          node transport.mjs > ../transport.csv
+          (cd .. && cargo run --locked --example transport -- transport.csv)
+          node rebound.mjs > ../rebound.csv
+          node coast.mjs > ../coast.csv
+          node shear.mjs > ../shear.csv
+          node rolling.mjs > ../rolling.csv
+          node crane.mjs > ../crane.csv
+          node hydraulic.mjs > ../hydraulic.csv
+          node self-contact.mjs > ../self-contact.csv
+          node mesh-gripper.mjs > ../mesh-gripper.csv
+          (cd .. && cargo run --locked --example mesh_gripper -- mesh-gripper.csv)
+          node gripper.mjs > ../gripper.csv
+          node sled.mjs > ../sled.csv
+          node landing.mjs > ../landing.csv
+          node freefall.mjs > ../freefall.csv
+          node servo.mjs > ../servo.csv
+          node gravity.mjs > ../gravity.csv
+          node robot.mjs > ../robot.csv
+          node materials.mjs > ../materials.csv
+          node incline.mjs > ../incline.csv
+          node capsule.mjs > ../capsule.csv
+          node cylinder.mjs chrono_rs.wasm ../cylinder.bin > ../cylinder.csv
+          (cd .. && cargo run --locked --example cylinder -- cylinder.bin cylinder.csv)
+          node contact-load.mjs > ../contact-load.csv
+          (cd .. && cargo run --locked --example contact_load -- contact-load.csv)
+          node bushing.mjs > ../bushing.csv
+          node cardan.mjs > ../cardan.csv
+          node powertrain.mjs > ../powertrain.csv
+          (cd .. && cargo run --locked --example powertrain -- powertrain.csv)
+          node shaft-powertrain.mjs chrono_rs.wasm ../shaft-powertrain.bin > ../shaft-powertrain.csv
+          (cd .. && cargo run --locked --example shaft_powertrain -- shaft-powertrain.bin shaft-powertrain.csv)
+          node configured.mjs chrono_rs.wasm ../configured.bin > ../configured.csv
+          (cd .. && cargo run --locked --example configured -- configured.bin configured.csv)
+          node track.mjs chrono_rs.wasm ../track.bin > ../track.csv
+          (cd .. && cargo run --locked --example track -- track.bin track.csv)
+          node wheel.mjs chrono_rs.wasm ../wheel.bin > ../wheel.csv
+          (cd .. && cargo run --locked --example wheel -- wheel.bin wheel.csv)
+          node articulation.mjs chrono_rs.wasm ../articulation.bin > ../articulation.csv
+          (cd .. && cargo run --locked --example articulation -- articulation.bin articulation.csv)
+          node wishbone.mjs chrono_rs.wasm ../wishbone.bin > ../wishbone.csv
+          (cd .. && cargo run --locked --example wishbone -- wishbone.bin wishbone.csv)
+          node double-wishbone.mjs chrono_rs.wasm ../double-wishbone.bin > ../double-wishbone.csv
+          (cd .. && cargo run --locked --example double_wishbone -- double-wishbone.bin double-wishbone.csv)
+          node three-link.mjs chrono_rs.wasm ../three-link.bin > ../three-link.csv
+          (cd .. && cargo run --locked --example three_link -- three-link.bin three-link.csv)
+          node independent.mjs chrono_rs.wasm ../independent.bin > ../independent.csv
+          (cd .. && cargo run --locked --example independent -- independent.bin independent.csv)
+          node polaris.mjs chrono_rs.wasm ../polaris.bin > ../polaris.csv
+          (cd .. && cargo run --locked --example polaris -- polaris.bin polaris.csv)
+          node gator.mjs chrono_rs.wasm ../gator.bin > ../gator.csv
+          (cd .. && cargo run --locked --example gator -- gator.bin gator.csv)
+          node uaz.mjs chrono_rs.wasm ../uaz.bin > ../uaz.csv
+          (cd .. && cargo run --locked --example uaz -- uaz.bin uaz.csv)
+          node guided.mjs chrono_rs.wasm ../guided.bin > ../guided.csv
+          (cd .. && cargo run --locked --example guided -- guided.bin guided.csv)
+          node tandem.mjs chrono_rs.wasm ../tandem.bin > ../tandem.csv
+          (cd .. && cargo run --locked --example tandem -- tandem.bin tandem.csv)
+          node truck.mjs chrono_rs.wasm ../truck.bin > ../truck.csv
+          (cd .. && cargo run --locked --example truck -- truck.bin truck.csv)
+          node replica.mjs chrono_rs.wasm ../replica.bin > ../replica.csv
+          (cd .. && cargo run --locked --example replica -- replica.bin replica.csv)
+          node walking-beam.mjs chrono_rs.wasm ../walking-beam.bin > ../walking-beam.csv
+          (cd .. && cargo run --locked --example walking_beam -- walking-beam.bin walking-beam.csv)
+          node pivots.mjs > ../pivots.csv
+          node steering.mjs chrono_rs.wasm ../steering.bin > ../steering.csv
+          (cd .. && cargo run --locked --example steering -- steering.bin steering.csv)
+          node articulated.mjs chrono_rs.wasm ../articulated.bin > ../articulated.csv
+          (cd .. && cargo run --locked --example articulated -- articulated.bin articulated.csv)
+          node acv.mjs chrono_rs.wasm ../acv.bin > ../acv.csv
+          (cd .. && cargo run --locked --example acv -- acv.bin acv.csv)
+          node pitman.mjs chrono_rs.wasm ../pitman.bin > ../pitman.csv
+          (cd .. && cargo run --locked --example pitman -- pitman.bin pitman.csv)
+          node hmmwv-reduced.mjs chrono_rs.wasm ../hmmwv.bin > ../hmmwv.csv
+          (cd .. && cargo run --locked --example hmmwv -- hmmwv.bin hmmwv.csv)
+          node hmmwv-full.mjs chrono_rs.wasm ../hmmwv-full.bin > ../hmmwv-full.csv
+          (cd .. && cargo run --locked --example hmmwv -- hmmwv-full.bin hmmwv-full.csv)
+          node hmmwv-json.mjs chrono_rs.wasm ../hmmwv-json.bin > ../hmmwv-json.csv
+          cmp ../hmmwv-full.bin ../hmmwv-json.bin
+          cmp ../hmmwv-full.csv ../hmmwv-json.csv
+          node rolling-road.mjs > ../rolling-road.csv
+          node simple-brake.mjs chrono_rs.wasm ../simple-brake.bin > ../simple-brake.csv
+          (cd .. && cargo run --locked --example simple_brake -- simple-brake.bin simple-brake.csv)
+          node braking.mjs chrono_rs.wasm ../braking.bin > ../braking.csv
+          (cd .. && cargo run --locked --example braking -- braking.bin braking.csv)
+          node mrole.mjs chrono_rs.wasm ../mrole.bin > ../mrole.csv
+          (cd .. && cargo run --locked --example mrole -- mrole.bin mrole.csv)
+          node driveline.mjs chrono_rs.wasm ../driveline.bin > ../driveline.csv
+          (cd .. && cargo run --locked --example driveline -- driveline.bin driveline.csv)
+          node gearbox.mjs chrono_rs.wasm ../gearbox.bin > ../gearbox.csv
+          (cd .. && cargo run --locked --example gearbox -- gearbox.bin gearbox.csv)
+          node flywheel.mjs chrono_rs.wasm ../flywheel.bin > ../flywheel.csv
+          (cd .. && cargo run --locked --example flywheel -- flywheel.bin flywheel.csv)
+          node shaft-torsion.mjs chrono_rs.wasm ../shaft-torsion.bin > ../shaft-torsion.csv
+          (cd .. && cargo run --locked --example shaft_torsion -- shaft-torsion.bin shaft-torsion.csv)
+          node shaft-motor.mjs chrono_rs.wasm ../shaft-motor.bin > ../shaft-motor.csv
+          (cd .. && cargo run --locked --example shaft_motor -- shaft-motor.bin shaft-motor.csv)
+          node automatic.mjs chrono_rs.wasm ../automatic.bin > ../automatic.csv
+          (cd .. && cargo run --locked --example converter -- automatic.bin automatic.csv)
+          node engine.mjs chrono_rs.wasm ../engine.bin > ../engine.csv
+          (cd .. && cargo run --locked --example converter -- engine.bin engine.csv)
+          node converter.mjs chrono_rs.wasm ../converter.bin > ../converter.csv
+          (cd .. && cargo run --locked --example converter -- converter.bin converter.csv)
+          node freewheel.mjs > ../freewheel.csv
+          node differential.mjs > ../differential.csv
+          (cd .. && cargo run --locked --example differential -- differential.csv)
+          node rack-loads.mjs > ../rack-loads.csv
+          node rack-pinion.mjs > ../rack-pinion.csv
+          node lead-screw.mjs > ../lead-screw.csv
+          node crank.mjs > ../crank.csv
+          node plastic-impact.mjs > ../plastic-impact.csv
+          node implicit-bond.mjs > ../implicit-bond.csv
+          node striker.mjs > ../striker.csv
+          node liquid.mjs > ../liquid.csv
+          node spring-chain.mjs > ../spring-chain.csv
+          node dilatation.mjs > ../dilatation.csv
+          node fill.mjs > ../fill.csv
+          node block-impact.mjs > ../block-impact.csv
+          node striker.mjs --compare > ../bond-energy.csv
+          node fragments.mjs > ../fragments.csv
+          node fracture.mjs > ../fracture.csv
+          node pressure-mesh.mjs > ../pressure-mesh.csv
+          node confinement.mjs > ../confinement.csv
+          node plastic-cycle.mjs > ../plastic-cycle.csv
+          node solid-decay.mjs > ../solid-decay.csv
+          node solid-motion.mjs > ../solid-motion.csv
+          node truss-orbit.mjs > ../truss-orbit.csv
+          node duffing.mjs > ../duffing.csv
+          node hht.mjs > ../hht.csv
+          (cd .. && cargo run --locked --example hht -- hht.csv)
+          node modes.mjs > ../modes.csv
+          node components.mjs > ../components.csv
+          node beam-harmonic.mjs > ../beam-harmonic.vtk
+          node compression.mjs > ../compression.vtk
+          node quadratic.mjs > ../quadratic.vtk
+          node tire-static.mjs > ../tire.vtk
+          node electrostatics.mjs > ../electrostatics.vtk
+          node electrostatics.mjs --quadratic > ../quadratic-field.vtk
+          node heating.mjs > ../heating.vtk
+          node resume.mjs ../target/replay.bin > ../replay.csv
+          cmp ../target/wasm.bin ../target/replay.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-wasm
+          path: dist/
+  gpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, backend: vulkan, adapter: software }
+          - { os: windows-latest, backend: dx12, adapter: software }
+          - { os: macos-latest, backend: metal, adapter: any }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust/gpu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Mesa lavapipe adapter
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - run: node shaders.mjs
+      - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Compare the kernels with the CPU and the recorded browser results
+        env:
+          CHRONO_GPU_REQUIRED: 1
+          CHRONO_GPU_ADAPTER: ${{ matrix.adapter }}
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: cargo test --locked -- --nocapture
+  net:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/net
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Native WebRTC links over loopback
+        run: cargo test --locked
+      - name: Build the native peer for the browser test
+        run: cargo build --locked --example net_peer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-peer
+          path: rust/net/target/debug/examples/net_peer
+  browser:
+    needs: [test, net]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rust
+      - uses: actions/download-artifact@v4
+        with:
+          name: chrono-wasm-runtime
+          path: dist-runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: chrono-wasm
+          path: dist
+      - name: Run packaged examples in Chrome
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/tests/runtime-browser.cjs dist-runtime rust/README.md
+          node rust/tests/irrlicht-window.cjs dist-runtime/chrono_rs.wasm dist-runtime
+          node rust/tests/viewer.cjs dist
+          node rust/tests/webgpu.cjs dist
+          node rust/tests/render-gpu.cjs dist-runtime
+          node rust/tests/controls.cjs dist-runtime
+          node rust/tests/webgpu-rays.cjs dist
+          node rust/tests/sph-webgpu.cjs dist
+          node rust/tests/scm-webgpu.cjs dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: net-relay
+          path: relay
+      - name: Run two browser pages over the relay and over WebRTC
+        run: |
+          chmod +x relay/net_relay
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/tests/net-browser.cjs dist-runtime relay/net_relay
+      - uses: actions/download-artifact@v4
+        with:
+          name: net-peer
+          path: peer
+      - name: Run a native WebRTC peer and a browser page
+        run: |
+          chmod +x relay/net_relay peer/net_peer
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/net/tests/native-browser.cjs dist-runtime relay/net_relay peer/net_peer

@@ -1,0 +1,37 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionSystemMulticore	42	rust/src/collision/system.rs CollisionSystem	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Seven scenes bit for bit.
+ChCollisionSystemMulticore()	44	rust/src/collision/system.rs CollisionSystem::new	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Envelope 0.03, hybrid, 10 bins per axis.
+~ChCollisionSystemMulticore()	45	rust/src/collision/system.rs drop	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Automatic cleanup.
+GetType()	48	missing	missing	missing — A single collision system type in this module.
+Clear()	52	missing	missing	missing — Build a new system; C++ only clears the model list.
+Add(std::shared_ptr<ChCollisionModel> model)	55	rust/src/collision/system.rs CollisionSystem::add	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — With Populate.
+Remove(std::shared_ptr<ChCollisionModel> model)	58	missing	missing	missing — C++ throws: not implemented.
+SetEnvelope(double envelope)	66	rust/src/collision/system.rs CollisionSystem::set_envelope	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Rejects negative values.
+SetBroadphaseGridResolution(const ChVector3i& num_bins)	71	rust/src/collision/system.rs CollisionSystem::set_grid_resolution	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Scenes 0-2, 4, 6.
+SetBroadphaseGridSize(const ChVector3d& bin_size)	75	rust/src/collision/system.rs CollisionSystem::set_grid_size	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Scene 5; C++ selects FIXED_RESOLUTION (compiled_quirks).
+SetBroadphaseGridDensity(double density)	79	rust/src/collision/system.rs CollisionSystem::set_grid_density	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Scene 3.
+SetNarrowphaseAlgorithm(ChNarrowphase::Algorithm algorithm)	85	rust/src/collision/system.rs CollisionSystem::set_narrowphase	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — MPR, PRIMS and hybrid on one cluster.
+EnableActiveBoundingBox(const ChVector3d& aabb_min, const ChVector3d& aabb_max)	90	rust/src/collision/system.rs CollisionSystem::enable_active_box	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Scene 3 active flags.
+GetActiveBoundingBox(ChVector3d& aabb_min, ChVector3d& aabb_max)	94	missing	missing	missing — The caller keeps the box it set.
+SetNumThreads(int nthreads)	97	missing	missing	missing — Results follow one thread; threads are not a goal.
+PreProcess()	101	rust/src/collision/system.rs CollisionSystem::run	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body states.
+Run()	104	rust/src/collision/system.rs CollisionSystem::run	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Active box, AABBs, broadphase, narrowphase.
+PostProcess()	108	rust/src/collision/system.rs CollisionOutcome::active	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Sleeping is the inverse of the active flag.
+GetBoundingBox()	111	rust/src/collision/broadphase.rs GridOutcome::origin	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Origin and top of the grid.
+ResetTimers()	114	missing	missing	missing — No timers.
+GetTimerCollisionBroad()	117	missing	missing	missing — No timers.
+GetTimerCollisionNarrow()	120	missing	missing	missing — No timers.
+ReportContacts(ChContactContainer* contact_container)	125	rust/src/collision/system.rs CollisionOutcome::contacts	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — The contact list in report order; no narrowphase callback.
+ReportProximities(ChProximityContainer* proximity_container)	131	missing	missing	missing — Empty in C++.
+RayHit(const ChVector3d& from, const ChVector3d& to, ChRayhitResult& result)	134	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 54 rays.
+Visualize(int flags)	147	missing	missing	missing — No visualization callback.
+GetOverlappingPairs()	150	rust/src/collision/broadphase.rs GridOutcome::pairs	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every pair.
+ArchiveOut(ChArchiveOut& archive_out)	153	missing	missing	missing — No archive of the collision system.
+ArchiveIn(ChArchiveIn& archive_in)	156	missing	missing	missing — No archive of the collision system.
+GetOverlappingAABB(std::vector<char>& active_id, real3 Amin, real3 Amax)	160	rust/src/collision/system.rs CollisionSystem::run	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Scene 3.
+GenerateAABB()	163	rust/src/collision/system.rs CollisionSystem::run	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every shape type; capsule and hull boxes differ in documented mode.
+VisualizeShapes()	166	missing	missing	missing — No visualization callback.
+cd_data	176	rust/src/collision/system.rs CollisionSystem	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Shape storage in the system, results in CollisionOutcome.
+broadphase	178	rust/src/collision/broadphase.rs grid_broadphase	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — One-level grid.
+narrowphase	179	rust/src/collision/system.rs CollisionSystem::run	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Hybrid dispatch.
+use_aabb_active	183	rust/src/collision/system.rs CollisionSystem::enable_active_box	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Scene 3.

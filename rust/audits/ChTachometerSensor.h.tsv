@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class CH_SENSOR_API ChTachometerSensor	35	rust/src/sensor/dynamic.rs Kind::Tachometer	createDynamicsManager addSensor tachometer	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Sensors 9, 10 and 11.
+enum class Axis { X, Y, Z }	38	rust/src/sensor/dynamic.rs Axis	createDynamicsManager addSensor axis 0, 1 or 2	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — One sensor per axis. JavaScript rejects axis 3.
+ChTachometerSensor(std::shared_ptr<ChBody> parent, float update, ChFrame<double> offsetPose, Axis axis)	45	rust/src/sensor/dynamic.rs DynamicSensor::new	createDynamicsManager addSensor tachometer	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Sensor 9 has a lag and sensor 10 a window.
+~ChTachometerSensor()	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+virtual void PushKeyFrame() override	49	rust/src/sensor/dynamic.rs DynamicSensor push_keyframe	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Keyframes are collected but the C++ filter never reads them.
+virtual void ClearKeyFrames() override	50	rust/src/sensor/dynamic.rs DynamicsManager::update	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Cleared after each launch.
+std::vector<ChVector3d> m_keyframes	53	rust/src/sensor/dynamic.rs DynamicSensor keyframes	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Shared keyframe storage of all dynamic sensors.
+friend class ChFilterTachometerUpdate	56	rust/src/sensor/dynamic.rs DynamicSensor apply	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Friend access has no Rust counterpart.

@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+class ChApi ChSphere	26	rust/src/geometry.rs Sphere	solidProperties({type: "sphere"})	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+ChSphere()	28	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero size.
+ChSphere(radius)	29	rust/src/geometry.rs Sphere::new	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Non-positive radii rejected.
+ChSphere(source)	30	rust/src/geometry.rs Sphere::Copy	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+~ChSphere()	31	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	34	rust/src/geometry.rs Sphere::Clone	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetType	37	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+GetRadius	40	rust/src/geometry.rs Sphere::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetVolume	43	rust/src/geometry.rs Sphere::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyration	46	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyrationXX	49	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingBox	52	rust/src/geometry.rs Sphere::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingSphereRadius	55	rust/src/geometry.rs Sphere::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Barycenter	57	rust/src/geometry.rs Sphere::bounds().center	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The local origin.
+Evaluate	60	rust/src/geometry/any.rs AnyGeometry::evaluate	createGeometry evaluate	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ marks it TODO and returns the center, the documented ChVolume default.
+ArchiveOut	66	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	69	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.
+CalcVolume	72	rust/src/geometry.rs Sphere::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyration	75	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyrationXX	78	rust/src/geometry.rs Sphere::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingBox	81	rust/src/geometry.rs Sphere::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingSphereRadius	84	rust/src/geometry.rs Sphere::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+rad	86	rust/src/geometry.rs Sphere::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs

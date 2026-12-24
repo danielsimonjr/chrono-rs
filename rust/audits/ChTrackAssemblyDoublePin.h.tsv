@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+ChTrackAssemblyDoublePin()	47	rust/src/driveline/track/double_pin/assembly.rs DoublePinSpec::m113	doublePinTrack("left")	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — M113 left and right presets and custom specifications. No subsystem objects.
+~ChTrackAssemblyDoublePin()	51	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName()	54	rust/src/driveline/track/description.rs ChainKind::template_name	trackAssembly().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — TrackAssemblyDoublePin of the M113 double-pin assembly.
+GetNumTrackShoes()	57	rust/src/driveline/track/double_pin/assembly.rs DoublePinLayout::shoes	doublePinTrack().shoes	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — The number of laid-out shoes.
+GetSprocket()	60	rust/src/driveline/track/double_pin.rs DoublePinSprocket	doublePinSprocketContacts()	rust/tests/track_double_sprocket.rs + rust/tests/track_double_sprocket.mjs — The sprocket enters the assembly as a gear specification.
+GetTrackShoe()	63	rust/src/driveline/track/double_pin/assembly.rs DoublePinLayout::shoes	doublePinTrack().shoes[i]	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — Body frames of each shoe, in assembly order.
+Assemble()	73	rust/src/driveline/track/double_pin/assembly.rs DoublePinSpec::assemble	doublePinTrack()	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — Sixteen layouts against Chrono's Assemble: both sides, both topologies, an odd and an even remainder, open chains and the clockwise wrap. A count below one plus half the teeth is rejected where Chrono writes out of bounds.
+RemoveTrackShoes()	76	missing	missing	missing — No subsystem lifetime in the value API.
+CreateTrackShoe()	80	rust/src/driveline/track/double_pin/assembly.rs DoublePinSpec::assemble	doublePinTrack()	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — Shoe and connector locations at the sprocket offset, with rotation about Y by the negated angle.

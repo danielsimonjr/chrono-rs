@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+Wheel(const std::string& filename)	39	rust/src/wheel/json.rs WheelSpec::from_json	addWheel	rust/src/wheel/json.rs tests — Reads the file text.
+Wheel(const rapidjson::Document& d)	40	rust/src/wheel/json.rs WheelSpec::from_json	addWheel	rust/src/wheel/json.rs tests — Parsed document form.
+~Wheel()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetWheelMass()	43	rust/src/wheel.rs WheelSpec::mass	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Mass in kg from the compiled HMMWV, Sedan and CityBus wheels.
+GetWheelInertia()	44	rust/src/wheel.rs WheelSpec::inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Inertia in kg m^2.
+GetRadius()	45	rust/src/wheel.rs WheelSpec::radius	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Visualization Radius, zero without it.
+GetWidth()	46	rust/src/wheel.rs WheelSpec::width	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Visualization Width, zero without it.
+SetRadius(double rad)	48	rust/src/wheel.rs WheelSpec::radius	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Public field.
+SetWidth(double width)	49	rust/src/wheel.rs WheelSpec::width	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Public field.
+Create(const rapidjson::Document& d)	52	rust/src/wheel/json.rs WheelSpec::from_json	addWheel	rust/src/wheel/json.rs tests — Type Wheel, Mass and Inertia; mesh files are accepted and ignored.
+m_radius	54	rust/src/wheel.rs WheelSpec::radius	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — See GetRadius.
+m_width	55	rust/src/wheel.rs WheelSpec::width	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — See GetWidth.
+m_inertia_XX	56	rust/src/wheel.rs WheelSpec::inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — See GetWheelInertia.

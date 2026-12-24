@@ -1,0 +1,37 @@
+name	line	rust	js	evidence
+ChLinkMask	27	rust/src/physics/link_mask.rs LinkMask	createLinkMasks	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — 15-step sequence against the C++: counts, per-row flags, modes, compliance and active-row lookup.
+ChLinkMask()	30	rust/src/physics/link_mask.rs LinkMask::default	createLinkMasks	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Empty mask; SetLockMask on it is rejected.
+ChLinkMask(unsigned int mnconstr)	33	rust/src/physics/link_mask.rs LinkMask::new	reset(rows)	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Two default rows, which start active although not valid; at most 4096 rows.
+ChLinkMask(const ChLinkMask& source)	36	rust/src/physics/link_mask.rs LinkMask::copy_from	copyFrom	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — The C++ clones rows through the ChConstraint copy constructor, which leaves active uninitialized (ChConstraint.cpp:35). The Rust copy keeps it; the generator sets each copied flag from the source before it prints.
+~ChLinkMask()	39	missing	missing	missing — Rust ownership frees the rows.
+operator=(const ChLinkMask& other)	42	rust/src/physics/link_mask.rs LinkMask::copy_from	copyFrom	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Steps 8 to 10. The C++ also leaks the rows it replaces.
+SetTwoBodiesVariables(ChVariables* var1, ChVariables* var2)	46	missing	missing	missing — Rows address bodies by index in the solvers (rust/src/descriptor.rs).
+GetConstraint(unsigned int i)	49	rust/src/physics/link_mask.rs LinkMask::row, row_mut	setValid and the other row setters	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Out-of-range rows rejected, where the C++ only asserts.
+GetActiveConstraint(unsigned int mnum)	52	rust/src/physics/link_mask.rs LinkMask::active_row	state() tail	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Index of the k-th active row for k = 0 to rows, none past the last.
+AddConstraint(ChConstraintTwoBodies* aconstr)	56	rust/src/physics/link_mask.rs LinkMask::add	add	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — A valid UNILATERAL row appended to three rows; refused at 4096.
+IsEqual(ChLinkMask& mask2)	59	rust/src/physics/link_mask.rs LinkMask::is_equal	isEqual	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — ChConstraint::operator== fields: cfm, valid, active, disabled, redundant, broken, mode.
+GetNumConstraints()	62	rust/src/physics/link_mask.rs LinkMask::len	state()[0]	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — 7, 3, 4 and 2 rows.
+SetNumConstraints(unsigned int newnconstr)	66	rust/src/physics/link_mask.rs LinkMask::set_len	setLength	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — The same count keeps the rows (step 11); a new count replaces them by default rows (step 12).
+GetNumConstraintsActive()	69	rust/src/physics/link_mask.rs LinkMask::active	state()[1]	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Every step.
+GetNumConstraintsBilateralActive()	72	rust/src/physics/link_mask.rs LinkMask::bilateral_active	state()[3]	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Active minus unilateral, so an active FRICTION row counts as bilateral (step 3).
+GetNumConstraintsUnilateralActive()	75	rust/src/physics/link_mask.rs LinkMask::unilateral_active	state()[2]	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — UNILATERAL rows only.
+SetAllDisabled(bool mdis)	79	rust/src/physics/link_mask.rs LinkMask::set_all_disabled	setAllDisabled	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Returns 7, then 0 when repeated.
+SetAllBroken(bool mdis)	83	rust/src/physics/link_mask.rs LinkMask::set_all_broken	setAllBroken	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Returns 7.
+ArchiveOut(ChArchiveOut& archive_out)	86	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — The archived mask of a lock joint is written back unchanged.
+ArchiveIn(ChArchiveIn& archive_in)	89	rust/src/chrono_archive/lock.rs standard_mask	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Mode, cfm_i and flags of each archived row checked against the lock type.
+constraints	92	rust/src/physics/link_mask.rs LinkMask (rows)	state()	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Private rows.
+nconstr	93	rust/src/physics/link_mask.rs LinkMask::len	state()[0]	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Derived from the rows.
+ChLinkMaskLF	101	rust/src/physics/link_mask.rs LinkMask::lf	lf	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Seven rows x, y, z, e0, e1, e2, e3.
+ChLinkMaskLF()	105	rust/src/physics/link_mask.rs LinkMask::lf	lf	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Seven default rows, all active before any setter (step 0).
+ChLinkMaskLF(const ChLinkMaskLF& other)	106	rust/src/physics/link_mask.rs LinkMask::copy_from	copyFrom	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Same copy as the base.
+operator=(const ChLinkMaskLF& other)	109	rust/src/physics/link_mask.rs LinkMask::copy_from	copyFrom	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — Same copy as the base.
+SetLockMask(bool x, bool y, bool z, bool e0, bool e1, bool e2, bool e3)	112	rust/src/physics/link_mask.rs LinkMask::set_lock_mask	setLockMask	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs — LOCK or FREE per row; the mode setter clears active because the rows are not yet valid (step 1). Rejected unless the mask has seven rows, where the C++ indexes past the end.
+Constr_X()	115	rust/src/physics/link_mask.rs LinkMask::row_mut(0)	row index 0	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 0.
+Constr_Y()	116	rust/src/physics/link_mask.rs LinkMask::row_mut(1)	row index 1	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 1.
+Constr_Z()	117	rust/src/physics/link_mask.rs LinkMask::row_mut(2)	row index 2	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 2.
+Constr_E0()	118	rust/src/physics/link_mask.rs LinkMask::row_mut(3)	row index 3	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 3.
+Constr_E1()	119	rust/src/physics/link_mask.rs LinkMask::row_mut(4)	row index 4	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 4.
+Constr_E2()	120	rust/src/physics/link_mask.rs LinkMask::row_mut(5)	row index 5	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 5.
+Constr_E3()	121	rust/src/physics/link_mask.rs LinkMask::row_mut(6)	row index 6	rust/tests/core_link_mask.rs + rust/tests/core_link_mask.mjs (not named) — Row 6.
+ArchiveOut(ChArchiveOut& archive_out)	124	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Lock revolute checkpoint re-parses.
+ArchiveIn(ChArchiveIn& archive_in)	127	rust/src/chrono_archive/lock.rs standard_mask	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Modes of the three supported lock types.

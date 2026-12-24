@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeEllipsoid	27	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex type ellipsoid	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Narrowphase input only. A body cannot carry an ellipsoid.
+ChCollisionShapeEllipsoid()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapeEllipsoid(material, axis_x, axis_y, axis_z)	30	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex semiAxes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Takes semi-axes, half of the C++ full axes. No material.
+ChCollisionShapeEllipsoid(material, axes)	31	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex semiAxes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Takes semi-axes, half of the C++ full axes. No material.
+ChCollisionShapeEllipsoid(material, ellipsoid)	32	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeEllipsoid()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
+GetSemiaxes	40	rust/src/collision/prims.rs ConvexShape::Ellipsoid	collideConvex semiAxes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field semi_axes.
+GetAxes	43	rust/src/geometry/quadric.rs Ellipsoid::axes	ellipsoidProperties.axes	rust/tests/quadric_solids.rs — Solid type only. The narrowphase variant holds semi-axes.
+GetBoundingBox	46	rust/src/geometry/quadric.rs Ellipsoid::properties().bounds	ellipsoidProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Solid type only. Local frame.
+ArchiveOut	49	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	52	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

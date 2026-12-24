@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+M113_TrackShoeBandANCF(const std::string& name, ...)	39	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+~M113_TrackShoeBandANCF()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetType()	49	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetHeight()	52	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetTreadMass()	55	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetWebMass()	59	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetTreadInertia()	62	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetWebInertia()	66	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetGuideBoxDimensions()	71	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetGuideBoxOffsetX()	74	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetBeltWidth()	77	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetToothTipLength()	80	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetToothBaseLength()	82	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetToothWidth()	84	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetToothHeight()	86	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetToothArcRadius()	88	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetWebLength()	91	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetWebThickness()	93	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetNumElementsLength()	96	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetNumElementsWidth()	99	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetSteelLayerThickness()	103	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetTreadLength()	106	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetTreadThickness()	108	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+GetTreadVisualizationMeshName()	111	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+AddVisualizationAssets(VisualizationType vis)	115	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.

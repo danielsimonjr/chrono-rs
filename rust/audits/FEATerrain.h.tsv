@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+FEATerrain	40	rust/src/terrain/fea.rs FeaTerrain::new	createFeaTerrain	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — The default soil row of scene 0 equals the constructor values.
+FEATerrain()	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetHeight(const ChVector3d& loc)	50	rust/src/terrain/fea.rs FeaTerrain::height	getHeight	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — 0 at the three query locations of each scene, as the C++ stub returns.
+GetNormal(const ChVector3d& loc)	53	rust/src/terrain/fea.rs FeaTerrain::normal	getNormal	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — The vertical at every query location.
+GetPoint(const ChVector3d& loc)	56	rust/src/terrain/fea.rs FeaTerrain::point	getPoint	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — The location projected on z = 0.
+GetCoefficientFriction(const ChVector3d& loc)	63	rust/src/terrain/fea.rs FeaTerrain::coefficient_friction	getCoefficientFriction	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — 0.8 without a functor; the functor 0.5 + 0.1 x - 0.2 y in scenes 1 and 2.
+SetSoilParametersFEA(...)	66	rust/src/terrain/fea.rs FeaTerrain::set_soil, FeaSoil	setSoilParametersFEA	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — The soil row of scenes 1 and 2; a modulus of 0, a Poisson ratio of 0.5, a negative density and angles of 90 degrees or NaN are refused unchanged.
+Initialize(...)	77	rust/src/terrain/fea.rs FeaTerrain::initialize, FeaTerrain::set_compiled_quirks	initialize, setOptions	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — Corner positions, fixed flags (compiled side indices of FEATerrain.cpp:147, 151 under the quirk; the documented sides by default) and element nodes of 4 x 2 x 1 and 2 x 2 x 2 boxes; the elastic steps of scene 2 within 1e-11 m.
+GetMesh()	83	rust/src/terrain/fea.rs FeaTerrain::mesh, FeaTerrain::mesh_mut, FeaTerrain::fixed	getMesh, state, setForce, step	rust/tests/terrain_fea.rs + rust/tests/terrain_fea.mjs — The mesh is loaded with SetForce and advanced with the linearized implicit Euler step of the reference.

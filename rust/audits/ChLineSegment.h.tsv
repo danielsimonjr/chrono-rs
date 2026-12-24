@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+class ChApi ChLineSegment	29	rust/src/line_path.rs Piece::Segment	createLinePath({type: "segment"})	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — rust/src/joints/marker.rs keeps a second segment type for link markers.
+pA	31	rust/src/line_path.rs Piece::Segment.start	createLinePath segment start	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
+pB	32	rust/src/line_path.rs Piece::Segment.end	createLinePath segment end	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
+ChLineSegment(A,B)	35	rust/src/line_path.rs Piece::Segment	createLinePath segment	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — No default: VNULL to VNULL is the degenerate case replayed.
+ChLineSegment(source)	36	rust/src/line_path.rs Piece::Copy	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
+~ChLineSegment()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	40	rust/src/line_path.rs Piece::Clone	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
+GetType	43	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+GetComplexity	46	rust/src/geometry/any.rs AnyGeometry::complexity	createGeometry state complexity	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+Evaluate	49	rust/src/line_path.rs Piece::evaluate	createLinePath.evaluate	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Unclamped, extrapolates beyond [0,1].
+Length	52	rust/src/line_path.rs Piece::length + Piece::sampled_length	createLinePath.length	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Sampling ignored.
+GetLength	55	rust/src/line_path.rs Piece::length	createLinePath.length	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
+GetFrame	59	rust/src/line_path.rs Piece::segment_frame	lineSegmentFrame	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Midpoint with the direction as Z; generic, Y-aligned, -X and zero-length segments.
+ArchiveOut	62	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	65	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.

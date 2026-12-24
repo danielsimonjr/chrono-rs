@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+#include "chrono/physics/ChLinkMotorRotationAngle.h"	16	rust/src/chrono_archive.rs SystemArchive::parse, rust/src/drive.rs Drive::angular_steering	loadSystemArchive, addPitmanArm	rust/tests/archive_angle.rs + rust/tests/archive_angle.mjs + rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs (not named) — See ChLinkMotorRotationAngle.h.tsv.
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"	17	rust/src/joints/motor_rotation.rs Joint::rotation_speed	addRotationSpeedMotor	rust/tests/motor_rotation_speed.rs + rust/tests/motor_rotation_speed.mjs — See ChLinkMotorRotationSpeed.h.tsv.
+#include "chrono/physics/ChLinkMotorRotationTorque.h"	18	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — See ChLinkMotorRotationTorque.h.tsv.
+#include "chrono/physics/ChLinkMotorRotationDriveline.h"	19	rust/src/coupled/driveline.rs Couplings::add_rotation_driveline	addRotationDriveline	rust/tests/motor_driveline.rs + rust/tests/motor_driveline.mjs — See ChLinkMotorRotationDriveline.h.tsv.
+#include "chrono/physics/ChLinkMotorLinearPosition.h"	20	rust/src/drive.rs Drive::linear_position	addLinearPositionMotor	rust/tests/motor_linear.rs — See ChLinkMotorLinearPosition.h.tsv.
+#include "chrono/physics/ChLinkMotorLinearSpeed.h"	21	rust/src/drive.rs Drive::linear_tracked, Drive::linear	addTrackedLinearMotor, addLinearMotor	rust/tests/joint_driven_loop.rs + rust/tests/joint_driven_loop.mjs — See ChLinkMotorLinearSpeed.h.tsv.
+#include "chrono/physics/ChLinkMotorLinearForce.h"	22	rust/src/physics.rs System::add_linear_motor_force	addLinearMotorForce	rust/tests/motor_linear.rs — See ChLinkMotorLinearForce.h.tsv.
+#include "chrono/physics/ChLinkMotorLinearDriveline.h"	23	rust/src/coupled/driveline.rs Couplings::add_linear_driveline	addLinearDriveline	rust/tests/motor_driveline.rs + rust/tests/motor_driveline.mjs — See ChLinkMotorLinearDriveline.h.tsv.

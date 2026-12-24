@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ChSuspensionTestRigDataDriver(	54	rust/src/wheeled/test_rig.rs SuspensionRigDataDriver::from_text	suspensionRigData()	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — The text of the table instead of a file name; the rows are read and sorted in from_text, which Chrono does in Initialize. Four data/vehicle tables with one and two axles, and a table with unsorted rows, steering beyond [-1, 1], extra columns and a row that ends the read. An empty table, equal times and a time before the first knot are rejected.
+~ChSuspensionTestRigDataDriver()	56	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Ended()	59	rust/src/wheeled/test_rig.rs SuspensionRigDataDriver::synchronize, SuspensionRigInputs::ended	suspensionRigData()[i].ended	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — Set after the last row, kept when the time goes back.

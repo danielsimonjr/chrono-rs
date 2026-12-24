@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+virtual void SetElement(int row, int col, double el, bool overwrite = true)	22	rust/src/sparsity/dynamic.rs SparseMatrix::set_element	createSparseMatrix.setElement	rust/tests/core_sparse_archive.rs + rust/tests/core_sparse_archive.mjs — Insert, overwrite or add at any valid coordinate. Cancellation preserves the slot.
+void setZeroValues()	26	rust/src/sparsity/dynamic.rs SparseMatrix::clear	createSparseMatrix.clear	rust/tests/core_sparse_archive.rs + rust/tests/core_sparse_archive.mjs — Clear every real and imaginary coefficient without dropping slots.
+void ArchiveIn(chrono::ChArchiveIn& archive_in)	34	rust/src/sparsity/dynamic.rs SparseMatrix::from_json	createSparseMatrix	rust/tests/core_sparse_archive.rs + rust/tests/core_sparse_archive.mjs — Read one named ChArchiveInJSON record. Explicit real row-major or complex column-major type.
+void ArchiveOut(chrono::ChArchiveOut& archive_out)	67	rust/src/sparsity/dynamic.rs SparseMatrix::to_json	createSparseMatrix.archive	rust/tests/core_sparse_archive.rs + rust/tests/core_sparse_archive.mjs — Emit the compressed named JSON record. C++ re-import checks offsets, indices and all coefficients.

@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+FlatTerrain(double height, float friction)	37	rust/src/terrain.rs Terrain::flat without patches	createRigidTerrain options height and friction	rust/tests/terrain_rigid.rs + rust/tests/terrain_rigid.mjs — Scene 0 at three locations.
+~FlatTerrain()	41	rust/src/terrain.rs Terrain is dropped	missing — n/a: destructor	missing — n/a: destructor
+virtual double GetHeight(const ChVector3d& loc) const override	45	rust/src/terrain/rigid.rs Terrain::query().height	query().height	rust/tests/terrain_rigid.rs + rust/tests/terrain_rigid.mjs — Scene 0.
+virtual ChVector3d GetPoint(const ChVector3d& loc) const override	48	rust/src/terrain/rigid.rs Terrain::query().point	query().point	rust/tests/terrain_rigid.rs + rust/tests/terrain_rigid.mjs — Scene 0.
+virtual ChVector3d GetNormal(const ChVector3d& loc) const override	52	rust/src/terrain/rigid.rs Terrain::query().normal	query().normal	rust/tests/terrain_rigid.rs + rust/tests/terrain_rigid.mjs — Scene 0.
+virtual float GetCoefficientFriction(const ChVector3d& loc) const override	61	rust/src/terrain/rigid.rs Terrain::query().friction; the friction functor is not ported	query().friction	rust/tests/terrain_rigid.rs + rust/tests/terrain_rigid.mjs — Scene 0.

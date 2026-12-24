@@ -1,0 +1,33 @@
+# Coupling solids of the scripted SPH fluid of precice-sph-mock.hpp.
+precice_adapter_config:
+  participant_name: Fluid
+  data_path:
+    type: RELATIVE
+    root: "."
+  bodies:
+    - name: hull
+      location: [0.5, 1, -0.25]
+      orientation: [10, 20, -30]
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.2
+        - type: BOX
+          location: [0.1, 0, 0]
+          orientation: [0, 0, 0]
+          dimensions: [0.2, 0.3, 0.4]
+    - name: buoy
+      location: [-1, 0, 2]
+      points: yaml-ball.txt
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Position
+          type: POSITIONS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+      write_data:
+        - name: Force
+          type: FORCES
+    - mesh_name: FluidMesh

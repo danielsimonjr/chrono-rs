@@ -1,0 +1,52 @@
+name	line	rust	js	evidence
+class ChApi ChElementCableANCF	38	rust/src/beam/ancf.rs CableElement	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Two-node ANCF cable, 12 coordinates [pA, dA, pB, dB]. The chain integrator Cable (rust/tests/ancf_cable.rs (not named)) uses the same internals.
+using ShapeVector	40	rust/src/beam/ancf.rs cable_shape	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Arrays of four values.
+bool m_use_damping;	42	rust/src/beam/ancf.rs CableElement::uses_damping	element.usesDamping	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — True when |alpha| > 1e-10 (cases 1 and 3; 1e-11 in case 2 stays off). Chrono never clears the flag once set; the Rust element is immutable.
+double m_alpha;	43	rust/src/beam/ancf.rs CableSection::alpha	element({alpha})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Negative alpha is accepted as compiled (case 3).
+ChElementCableANCF()	45	rust/src/beam/ancf.rs CableElement::new	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Section and reference coordinates are given at construction.
+~ChElementCableANCF	46	rust/src/beam/ancf.rs CableElement drop	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Automatic cleanup.
+GetNumNodes()	48	rust/src/beam/ancf.rs CableElement	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Two nodes by construction.
+GetNumCoordsPosLevel()	51	rust/src/beam/ancf.rs CableElement::internal_forces	element.forces	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Twelve coordinates.
+GetNumCoordsPosLevelActive()	54	missing — fixed coordinates belong to the chain	missing	missing — Cable in the same module eliminates fixed nodes; the element always has 12.
+GetNodeNumCoordsPosLevel(unsigned int n)	57	rust/src/beam/ancf.rs CableElement::internal_forces	element.forces	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Six per node.
+GetNodeNumCoordsPosLevelActive(unsigned int n)	60	missing — fixed coordinates belong to the chain	missing	missing — See GetNumCoordsPosLevelActive.
+GetNode(unsigned int n)	62	missing — nodes are coordinates passed to each call	missing	missing — No node objects in Rust.
+SetNodes(std::shared_ptr<ChNodeFEAxyzD> nodeA, std::shared_ptr<ChNodeFEAxyzD> nodeB)	64	rust/src/beam/ancf.rs CableElement::new	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — The reference coordinates are the node positions and slopes at SetupInitial.
+SetSection(std::shared_ptr<ChBeamSectionCableANCF> section)	70	rust/src/beam/ancf.rs CableElement::new	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — The section is copied at construction.
+GetSection()	73	missing — a constructor argument	missing	missing — No accessor.
+GetNodeA()	76	missing — nodes are coordinates passed to each call	missing	missing — No node objects in Rust.
+GetNodeB()	79	missing — nodes are coordinates passed to each call	missing	missing — No node objects in Rust.
+GetCurrLength()	82	rust/src/beam/ancf.rs CableElement::current_length	missing	rust/tests/fea_cable_element.rs (not named) — Chord between the end points.
+ShapeFunctions(ShapeVector& N, double xi)	88	rust/src/beam/ancf.rs cable_shape	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Hermite cubics at xi in 0..1 (record 4).
+ShapeFunctionsDerivatives(ShapeVector& Nd, double xi)	93	rust/src/beam/ancf.rs cable_shape_derivatives	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Per unit length.
+ShapeFunctionsDerivatives2(ShapeVector& Ndd, double xi)	98	rust/src/beam/ancf.rs cable_shape_derivatives2	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Per unit length squared.
+Update()	100	rust/src/beam/ancf.rs CableElement	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Only the generic update; the element is stateless between calls.
+GetStateBlock(ChVectorDynamic<>& mD)	105	rust/src/beam/ancf.rs CableElement::internal_forces	element.forces	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Coordinates are passed in, in the same order.
+ComputeInternalJacobians(double Kfactor, double Rfactor)	110	rust/src/beam/ancf.rs CableElement::krm	element.krm	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Forward differences with step 1e-8 of the forces, positions then rates; rates only with damping. The analytic option B of the C++ is disabled there and not ported.
+ComputeMassMatrix()	114	rust/src/beam/ancf.rs CableElement::mass_matrix	element.mass	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Consistent Hermite mass (record 0).
+ComputeMmatrixGlobal(ChMatrixRef M)	117	rust/src/beam/ancf.rs CableElement::mass_matrix	element.mass	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — kg.
+ComputeKRMmatricesGlobal(ChMatrixRef H, double Kfactor, double Rfactor = 0, double Mfactor = 0)	121	rust/src/beam/ancf.rs CableElement::krm	element.krm	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Factors (1,0,0) and (0.3,0.7,0.2) in 16 states. Largest error 7.5e-7 max|H| in the damping block of a straight stretched cable, where Chrono's curvature direction cross/|cross| is set by rounding.
+ComputeInternalForces(ChVectorDynamic<>& Fi)	125	rust/src/beam/ancf.rs CableElement::internal_forces	element.forces	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Axial (5 Gauss points) and curvature (3 points) terms with strain-rate damping, minus the reference force.
+ComputeGravityForces(ChVectorDynamic<>& Fg, const ChVector3d& G_acc)	128	rust/src/beam/ancf.rs CableElement::gravity_forces	element.gravity	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Same operation order as m_GravForceScale.
+EvaluateSectionDisplacement(const double eta, ChVector3d& displ, ChVector3d& rot)	137	missing — always zero in C++	missing	missing — Chrono returns two zero vectors (ChElementCableANCF.cpp:641); positions come from section_frame.
+EvaluateSectionVelocity(const double eta, ChVector3d& lin_vel, ChVector3d& ang_vel)	141	rust/src/beam/ancf.rs CableElement::section_velocity	element.section	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — The angular velocity is always zero in C++ and is not returned. eta outside -1..1 is rejected.
+EvaluateSectionFrame(const double eta, ChVector3d& point, ChQuaternion<>& rot)	146	rust/src/beam/ancf.rs CableElement::section_frame	element.section	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — X along the tangent, Y from world Y by SetFromAxisX. A zero tangent is rejected where Chrono normalizes to X.
+EvaluateSectionForceTorque(const double eta, ChVector3d& force, ChVector3d& torque)	152	missing — empty in C++	missing	missing — The C++ body is a placeholder that leaves both outputs unchanged (ChElementCableANCF.cpp:703).
+EvaluateSectionStrain(const double eta, ChVector3d& strain)	158	rust/src/beam/ancf.rs CableElement::section_strain	element.section	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — |r'|² - 1 and the curvature. Chrono leaves the third component of the output untouched; Rust returns two values.
+SetAlphaDamp(double a)	161	rust/src/beam/ancf.rs CableSection::alpha	element({alpha})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Damping enabled when |a| > 1e-10.
+GetLoadableNumCoordsPosLevel()	169	rust/src/beam/ancf.rs CableElement::load	element.load	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Twelve.
+GetLoadableNumCoordsVelLevel()	172	rust/src/beam/ancf.rs CableElement::load	element.load	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Twelve.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	175	missing — no global state vector	missing	missing — Coordinates are passed to each call.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	178	missing — no global state vector	missing	missing — Rates are passed to each call.
+LoadableStateIncrement(const unsigned int off_x, ChState& x_new, const ChState& x, const unsigned int off_v, const ChStateDelta& Dv)	181	missing — no global state vector	missing	missing — The chain integrator adds increments directly.
+GetNumFieldCoords()	184	rust/src/beam/ancf.rs CableElement::load	element.load	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Six.
+GetNumSubBlocks()	187	missing — no global state vector	missing	missing — Solver plumbing.
+GetSubBlockOffset(unsigned int nblock)	190	missing — no global state vector	missing	missing — Solver plumbing.
+GetSubBlockSize(unsigned int nblock)	193	missing — no global state vector	missing	missing — Solver plumbing.
+IsSubBlockActive(unsigned int nblock)	196	missing — no global state vector	missing	missing — Solver plumbing.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	199	missing — no solver variables	missing	missing — Solver plumbing.
+ComputeNF(U, Qi, detJ, F, state_x, state_w)	204	rust/src/beam/ancf.rs CableElement::load	element.load	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Line load N^T F at u in -1..1 with detJ = L/2 (record 3).
+ComputeNF(U, V, W, Qi, detJ, F, state_x, state_w)	215	rust/src/beam/ancf.rs CableElement::load	element.load(u,f,true)	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Same load, detJ = L/8.
+GetDensity()	226	rust/src/beam/ancf.rs CableElement::linear_density	missing	rust/tests/fea_cable_element.rs — Area times density, kg/m.
+SetupInitial(ChSystem* system)	230	rust/src/beam/ancf.rs CableElement::new	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Rest length, mass, gravity scale and the reference force, at zero rates (Chrono uses the node rates of that moment; nodes start at rest).
+ComputeInternalForces_Impl(const ChVector3d& pA,	235	rust/src/beam/ancf.rs CableElement::internal_forces	element.forces	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Thread-safe worker; internal.

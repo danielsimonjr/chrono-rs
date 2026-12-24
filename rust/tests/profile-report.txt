@@ -1,0 +1,37 @@
+----------------------------------
+Profiling: Root (total running time: 1.000 ms) ---
+0 -- Export (14.00 %) :: 0.070 ms / frame (1 calls)
+1 -- Step (50.00 %) :: 0.250 ms / frame (1 calls)
+Unaccounted: (36.000 %) :: 0.360 ms
+...----------------------------------
+...Profiling: Step (total running time: 0.500 ms) ---
+...0 -- Solver (50.00 %) :: 0.125 ms / frame (2 calls)
+...1 -- Contact (14.00 %) :: 0.035 ms / frame (1 calls)
+...Unaccounted: (36.000 %) :: 0.180 ms
+......----------------------------------
+......Profiling: Solver (total running time: 0.250 ms) ---
+......0 -- Jacobian (30.00 %) :: 0.038 ms / frame (1 calls)
+......Unaccounted: (70.000 %) :: 0.175 ms
+..----------------------------------
+..Profiling: Step (total running time: 0.500 ms) ---
+..0 -- Solver (50.00 %) :: 0.125 ms / frame (2 calls)
+..1 -- Contact (14.00 %) :: 0.035 ms / frame (1 calls)
+..Unaccounted: (36.000 %) :: 0.180 ms
+.....----------------------------------
+.....Profiling: Solver (total running time: 0.250 ms) ---
+.....0 -- Jacobian (30.00 %) :: 0.038 ms / frame (1 calls)
+.....Unaccounted: (70.000 %) :: 0.175 ms
+----------------------------------
+Profiling: Root (total running time: 0.100 ms) ---
+0 -- Export (60.00 %) :: inf ms / frame (1 calls)
+1 -- Step (0.00 %) :: -nan ms / frame (0 calls)
+Unaccounted: (40.000 %) :: 0.040 ms
+...----------------------------------
+...Profiling: Step (total running time: 0.000 ms) ---
+...0 -- Solver (0.00 %) :: -nan ms / frame (0 calls)
+...1 -- Contact (0.00 %) :: -nan ms / frame (0 calls)
+...Unaccounted: (0.000 %) :: 0.000 ms
+......----------------------------------
+......Profiling: Solver (total running time: 0.000 ms) ---
+......0 -- Jacobian (0.00 %) :: -nan ms / frame (0 calls)
+......Unaccounted: (0.000 %) :: 0.000 ms

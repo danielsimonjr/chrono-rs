@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChElementTetrahedron	29	missing — no shared tetrahedron interface; rust/src/tetra.rs and rust/src/tetra10/corot.rs are the concrete elements	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChElementTetrahedron()	31	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+~ChElementTetrahedron()	32	missing — a destructor	missing — a destructor	missing — a destructor
+GetTetrahedronNode()	35	rust/src/tetra.rs Tetra and rust/src/tetra10/corot.rs Corotational keep the node indices of each element; the corner nodes come first in both	missing — the meshes return node indices per element	rust/tests/fea_tetra10_corot.rs replays the corner and edge order of ChElementTetraCorot_10

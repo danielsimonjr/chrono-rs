@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChLine	29	rust/src/line_spline.rs Line	registerCurve	rust/tests/core_line.rs + rust/tests/core_line_pieces.rs — Trait shared by segments, arcs, paths, B-splines, NURBS, Bezier and polylines.
+ChLine()	31	rust/src/line_spline.rs Line::is_closed + Line::complexity	createLinePath	rust/tests/core_line_pieces.rs — Open with complexity 2 for segments, arcs and paths; each implementor states its own values.
+ChLine(source)	32	rust/src/line_path.rs Piece::Copy + LinePath::Clone	createLinePath	rust/tests/core_line_pieces.rs — Value copies; the rejection test compares a clone.
+~ChLine()	33	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetType	39	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+Evaluate	44	rust/src/line_spline.rs Line::evaluate	createLinePath.evaluate	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs + rust/tests/core_line.rs — None for non-finite results.
+GetTangent	48	rust/src/line_spline.rs Line::finite_tangent	createLinePath.tangent	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs + rust/tests/core_path.rs (not named) — One-sided 1e-8 difference, unnormalized, as ChLine.cpp:49 computes it; ChLine.h:46 documents a unit vector.
+IsClosed	51	rust/src/line_spline.rs Line::is_closed	createLinePath({closed})	rust/tests/core_path.rs (not named) + rust/tests/core_line_pieces.rs + rust/tests/core_line_spline.rs — Fixed at construction for paths; LineBSpline::set_closed and Nurbs::set_closed change it afterwards.
+SetClosed	52	rust/src/line_path.rs LinePath::new(closed) + rust/src/line_spline.rs LineBSpline::set_closed	createLinePath({closed})	rust/tests/core_line_pieces.rs + rust/tests/core_path.rs + rust/tests/core_line_spline.rs — Set when a path is built; B-splines and NURBS have SetClosed.
+GetComplexity	55	rust/src/geometry/any.rs AnyGeometry::complexity	createGeometry state complexity	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+SetComplexity	56	rust/src/cam.rs Cam::set_complexity	createCam set {complexity}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Only a cam keeps the value; every other class overrides GetComplexity, replayed after SetComplexity(45).
+GetManifoldDimension	60	rust/src/geometry/any.rs AnyGeometry::manifold_dimension	createGeometry state manifoldDimension	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+FindNearestLinePoint	63	rust/src/line_spline.rs Line::nearest	registerCurve nearest	rust/tests/core_line.rs + rust/tests/core_edits.rs + rust/tests/core_edits.mjs (not named) — approxU is unused in C++ and dropped.
+Length	66	rust/src/line_spline.rs Line::sampled_length	createLinePath.length	rust/tests/core_line.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Arcs and segments override with the analytic length.
+GetEndA	70	rust/src/line_path.rs LinePath::end_points	createLinePath.endPoints	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Evaluate(0) for primitives.
+GetEndB	74	rust/src/line_path.rs LinePath::end_points	createLinePath.endPoints	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Evaluate(1) for primitives; the last sub-line end for a closed path.
+CurveCurveDist	82	rust/src/line_spline.rs Line::curve_distance().mean	registerCurve curveDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs (not named)
+CurveSegmentDist	87	rust/src/line_spline.rs Line::segment_distance().mean	registerCurve segmentDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs (not named)
+CurveCurveDistMax	90	rust/src/line_spline.rs Line::curve_distance().maximum	registerCurve curveDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs (not named)
+CurveSegmentDistMax	91	rust/src/line_spline.rs Line::segment_distance().maximum	registerCurve segmentDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs (not named)
+ArchiveOut	94	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	97	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.

@@ -1,0 +1,18 @@
+[package]
+name = "chrono_gpu"
+version = "0.1.0"
+edition = "2021"
+license-file = "LICENSES.md"
+publish = false
+
+# A workspace of its own keeps wgpu out of the root Cargo.lock, so chrono_rs
+# still builds offline without third-party packages.
+[workspace]
+
+[dependencies]
+chrono_rs = { path = ".." }
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"] }
+
+[dev-dependencies]
+# The shader compiler that wgpu contains. A test derives the WebGL2 shaders with it.
+naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "glsl-out"] }

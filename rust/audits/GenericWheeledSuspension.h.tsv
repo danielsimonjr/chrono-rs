@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+GenericWheeledSuspension(	35	rust/src/axle/generic/json.rs GenericSpec::from_json	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — three files read as text
+GenericWheeledSuspension(	36	rust/src/axle/generic/json.rs GenericSpec::from_json	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — three files read as text
+~GenericWheeledSuspension(	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+getCamberAngle(	39	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — 2 degrees in generic-suspension.json; the spindle pose shows its sign
+getToeAngle(	40	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — 1.5 degrees in generic-suspension.json; the spindle pose shows its sign
+getSpindleMass(	42	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — exact
+getSpindlePos(	43	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the spindle centers at assembly
+getSpindleRadius(	44	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — exact
+getSpindleWidth(	45	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — exact
+getSpindleInertia(	46	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — exact
+getAxleInertia(	48	rust/src/axle/getters.rs SuspensionSpec::getter	createShaftCoupledSystem system.suspensionGetter	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — exact
+IsSteerable(	50	rust/src/axle/query.rs Axle::is_steerable	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the flag of each file
+IsIndependent(	51	rust/src/axle/query.rs Axle::is_independent	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the flag of each file
+getSpindleAttachmentBody(	53	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the violation of the spindle hinges at displaced poses
+getAntirollBody(	54	rust/src/wheeled.rs Axle::antiroll_supports	createShaftCoupledSystem system.suspensionAntirollBodies	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the centers of the two bodies

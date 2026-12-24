@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+core::Schema BuildSchema	46	rust/src/ros/message.rs Schema::rooted	rosSchema type	rust/tests/ros_message.rs a_standard_type_is_the_schema_of_one_message + rust/tests/ros_message.mjs — names rooted: the schema of one message type, from the interface text in place of the rosidl introspection.

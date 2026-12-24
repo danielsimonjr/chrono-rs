@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChEllipsoid	26	rust/src/geometry/quadric.rs Ellipsoid	ellipsoidProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local solid properties plus optional connected mesh.
+ChEllipsoid()	28	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero size.
+ChEllipsoid(dimensions)	29	rust/src/geometry/quadric.rs Ellipsoid::new	ellipsoidProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Positive dimensions with finite moments.
+ChEllipsoid(axis_x,axis_y,axis_z)	30	rust/src/geometry/quadric.rs Ellipsoid::new	ellipsoidProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Full XYZ axes as a vector.
+ChEllipsoid(source)	31	rust/src/geometry/quadric.rs Ellipsoid::Copy	ellipsoidProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Immutable shape values.
+~ChEllipsoid()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	35	rust/src/geometry/quadric.rs Ellipsoid::Clone	ellipsoidProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Value copies, no virtual heap ownership.
+GetType	38	rust/src/geometry/quadric.rs Ellipsoid::to_archive	ellipsoidProperties.type	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named) — Archive and JS type tags.
+GetSemiaxes	41	rust/src/geometry/quadric.rs Ellipsoid::semiaxes	ellipsoidProperties.bounds.max	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs
+GetAxes	44	rust/src/geometry/quadric.rs Ellipsoid::axes	ellipsoidProperties.axes	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named)
+GetVolume	47	rust/src/geometry/quadric.rs Ellipsoid::properties().volume	ellipsoidProperties.volume	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+GetGyration	50	rust/src/geometry/quadric.rs Ellipsoid::properties().chrono_gyration	ellipsoidProperties.chronoGyration	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Chrono getter convention with physical moments separate.
+GetBoundingBox	53	rust/src/geometry/quadric.rs Ellipsoid::properties().bounds	ellipsoidProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+GetBoundingSphereRadius	56	rust/src/geometry/quadric.rs Ellipsoid::properties().bounding_radius	ellipsoidProperties.boundingRadius	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+Barycenter	58	rust/src/geometry/quadric.rs Ellipsoid::properties().chrono_barycenter	ellipsoidProperties.chronoBarycenter	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+Evaluate	61	rust/src/geometry/any.rs AnyGeometry::evaluate	createGeometry evaluate	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ marks it TODO and returns the center, the documented ChVolume default.
+ArchiveOut	67	rust/src/geometry/quadric.rs Ellipsoid::to_archive	ellipsoidProperties.archive	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Standalone GCC version zero, C++ reload verified.
+ArchiveIn	70	rust/src/geometry/quadric.rs Ellipsoid::from_archive	readQuadricArchive	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Standalone GCC version zero.
+CalcVolume	73	rust/src/geometry/quadric.rs Ellipsoid::properties().volume	ellipsoidProperties.volume	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+CalcGyration	76	rust/src/geometry/quadric.rs Ellipsoid::properties().gyration	ellipsoidProperties.gyration	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+CalcBoundingBox	79	rust/src/geometry/quadric.rs Ellipsoid::properties().bounds	ellipsoidProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
+CalcBoundingSphereRadius	82	rust/src/geometry/quadric.rs Ellipsoid::properties().bounding_radius	ellipsoidProperties.boundingRadius	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.

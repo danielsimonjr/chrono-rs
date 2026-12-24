@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionPositionLine	30	rust/src/position_law.rs PositionLine	createPositionLine	rust/tests/core_position.rs + rust/tests/core_position.mjs — Line paths, B-splines and NURBS with a space law.
+ChFunctionPositionLine()	32	rust/src/position_law.rs PositionLine::unit_ramp	createPositionLine	rust/tests/core_position.rs + rust/tests/core_position.mjs — Default space law is the ramp u = t, as in C++. A line is required; C++ starts with a ChLineSegment.
+ChFunctionPositionLine(std::shared_ptr<ChLine> line)	34	rust/src/position_law.rs PositionLine::unit_ramp	createPositionLine({line})	rust/tests/core_position.rs + rust/tests/core_position.mjs — Line with the unit ramp.
+ChFunctionPositionLine(const ChFunctionPositionLine& other)	36	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).
+~ChFunctionPositionLine()	38	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	41	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).
+GetLine()	44	missing	missing	missing — not needed: the caller keeps the borrowed line.
+SetLine(std::shared_ptr<ChLine> line)	47	rust/src/position_law.rs PositionLine::new	createPositionLine options.line	rust/tests/core_position.rs + rust/tests/core_position.mjs — Any TangentLine: LinePath, LineBSpline or Nurbs.
+GetSpaceFunction()	51	missing	missing	missing — not needed: the caller keeps the space closure.
+SetSpaceFunction(std::shared_ptr<ChFunction> funct)	55	rust/src/position_law.rs PositionLine::new	createPositionLine options.space	rust/tests/core_position.rs + rust/tests/core_position.mjs — Space law sample [u, du/dt, d2u/dt2].
+GetPos(double s)	58	rust/src/position_law.rs PositionLine::position	createPositionLine.position	rust/tests/core_position.rs + rust/tests/core_position.mjs — Line evaluated at the mapped parameter.
+GetLinVel(double s)	61	rust/src/position_law.rs PositionLine::evaluate	createPositionLine.evaluate(t).velocity	rust/tests/core_position.rs + rust/tests/core_position.mjs — Tangent at u times du/dt.
+GetLinAcc(double s)	64	rust/src/position_law.rs PositionLine::evaluate	createPositionLine.evaluate(t).acceleration	rust/tests/core_position.rs + rust/tests/core_position.mjs — p''(u) u'^2 + p'(u) u'', with p'' the central difference of the line at u ± 1e-4. The compiled difference at t ± 1e-4, which ignores the space law against the documentation, with compiled_quirks.
+ArchiveOut(ChArchiveOut& archive_out)	67	missing	missing	missing — No archive of line positions. Sequence archives reject this class.
+ArchiveIn(ChArchiveIn& archive_in)	70	missing	missing	rust/tests/sequence_xyz.rs — A ChFunctionPositionLine command in a sequence archive is rejected.

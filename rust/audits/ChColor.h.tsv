@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChApi ChColor	30	rust/src/color.rs Color	createColor c.default	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Single precision RGB, replayed to the bit. JavaScript passes [r, g, b] arrays.
+R	32	rust/src/color.rs Color.r	createColor c.default	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Public field; JavaScript arrays hold it first.
+G	33	rust/src/color.rs Color.g	createColor c.default	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Public field; JavaScript arrays hold it second.
+B	34	rust/src/color.rs Color.b	createColor c.default	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Public field; JavaScript arrays hold it third.
+ChColor()	36	rust/src/color.rs Color::default	createColor c.default	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — White, as in C++.
+ChColor(red,green,blue)	37	rust/src/color.rs Color::new	createColor c.rgb2hsv	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Const constructor of every replayed colour.
+ChColor(other)	38	missing — n/a: copy and assignment of a value type: Color is Copy.	missing — n/a: copy and assignment of a value type: Color is Copy.	missing — n/a: copy and assignment of a value type: Color is Copy.
+operator=	40	missing — n/a: copy and assignment of a value type: Color is Copy.	missing — n/a: copy and assignment of a value type: Color is Copy.	missing — n/a: copy and assignment of a value type: Color is Copy.
+RGB2HSV	50	rust/src/color.rs Color::to_hsv	createColor c.rgb2hsv	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Hue -1 for black, hue 0 for grey.
+HSV2RGB	53	rust/src/color.rs Color::from_hsv	createColor c.hsv2rgb	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — C++ remainder: a negative hue gives black plus the offset.
+Interp	57	rust/src/color.rs Color::interp	createColor c.interp	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Double precision blend. The compiled C++ discards its clamp (ChColor.cpp:113): interp_compiled and { compiled: true } extrapolate as it does; the default clamps as documented.
+Mix	60	rust/src/color.rs Color::mix	createColor c.mix	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Root mean square of the channels.
+ArchiveOut	63	rust/src/surface/archive/write.rs ConnectedAsset::to_archive	writeMeshArchive	rust/tests/mesh_archive.rs + rust/tests/mesh_archive.mjs — Only as mesh color data with the _version_ChColor tag.
+ArchiveIn	66	rust/src/surface/archive.rs ConnectedAsset::from_archive	readMeshArchive	rust/tests/mesh_archive.rs + rust/tests/mesh_archive.mjs — Only as mesh color data. Components outside [0,1] are rejected.

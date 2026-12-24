@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+TMeasyTire(const std::string& filename)	36	rust/src/wheel/tmeasy/full.rs TMeasyModel::from_json	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — Reads the file text; both the full and the load forms.
+TMeasyTire(const rapidjson::Document& d)	37	rust/src/wheel/tmeasy.rs TMeasyTire::from_json	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Load index or bearing capacity form.
+~TMeasyTire()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetTMeasyParams()	40	rust/src/wheel/tmeasy/full.rs TMeasyModel::from_json	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — Parameters come from Create.
+GetTireMass()	41	rust/src/wheel/tmeasy.rs TMeasyTire::mass	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Design Mass [kg].
+GetTireInertia()	42	rust/src/wheel/tmeasy.rs TMeasyTire::inertia	addWheel	rust/tests/tire_tmeasy.rs (not named) + rust/tests/tire_tmeasy.mjs — Design Inertia [kg.m2].
+GetVisualizationWidth()	44	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The "Visualization" "Width" entry, else the class width; compared with the compiled class.
+AddVisualizationAssets(VisualizationType vis)	46	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Side mesh for MESH when both files are named, else the ChForceElementTire cylinder; compared with the compiled class.
+RemoveVisualizationAssets()	47	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Removes the tire mesh and cylinder only.
+Create(const rapidjson::Document& d)	50	rust/src/wheel/tmeasy/full.rs TMeasyModel::from_json	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs + rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Parameters form with a stiffness or a spring curve; load form with load index priority over bearing capacity and pressures used only when both are positive. C++ treats a Vehicle Type other than truck as passenger; the port rejects it. Coefficient of Friction and Rolling Resistance Coefficient override the guessed 0.8 and 0.015.
+m_mass	52	rust/src/wheel/tmeasy.rs TMeasyTire::mass	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — See GetTireMass.
+m_inertia	53	rust/src/wheel/tmeasy.rs TMeasyTire::inertia	addWheel	rust/tests/tire_tmeasy.rs (not named) + rust/tests/tire_tmeasy.mjs — See GetTireInertia.
+m_visualization_width	55	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The "Visualization" "Width" entry, else the class width.
+m_has_mesh	56	rust/src/wheel/visual.rs TireVisual::meshes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Some only when both mesh entries are present.
+m_meshFile_left	57	rust/src/wheel/visual.rs TireVisual::meshes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Index 0: the "Mesh Filename Left" entry.
+m_meshFile_right	58	rust/src/wheel/visual.rs TireVisual::meshes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Index 1: the "Mesh Filename Right" entry.
+m_trimesh_shape	59	rust/src/wheel/visual.rs SpindleVisual::shapes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The tire mesh shape (SpindlePart::Tire), compared with the compiled class.

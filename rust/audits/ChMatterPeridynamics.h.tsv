@@ -1,0 +1,45 @@
+name	line	rust	js	evidence
+hash_combine(std::size_t& seed, T const& key)	33	missing — Rust bonds are a vector in pair order; no hash map	missing — no JavaScript counterpart	missing — the hash fixes only the summation order, which peri_materials.rs absorbs within 1e-11
+struct std::hash<std::pair<T1, T2>>	39	missing — see hash_combine	missing — no JavaScript counterpart	missing — summation order only
+class ChMatterDataPerNode	60	rust/src/peridynamics.rs Node	missing — no JavaScript counterpart	missing — holds only the node pointer
+class ChMatterDataPerBond	66	rust/src/peridynamics.rs Bond; rust/src/peridynamics.rs System::bonds	createPeridynamics().state bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — bond endpoints a and b of the surviving bonds against the C++ fixture.
+Initialize(ChNodePeri* mA, ChNodePeri* mB)	71	rust/src/peridynamics.rs Bond::a; rust/src/peridynamics.rs Bond::b (a < b)	createPeridynamics().state bonds a and b	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — bond ids 75 a + b against the C++ fixture.
+class ChMatterPeriBase	80	missing — abstract interface; Rust selects the law with a private enum	missing — no JavaScript counterpart	missing — abstract class
+ComputeCollisionStateChanges()	94	missing — Bullet registration	missing — no JavaScript counterpart	missing — bookkeeping
+ComputeForcesReset()	98	rust/src/peridynamics.rs Response::forces (rebuilt at every evaluation)	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+ComputeForces()	104	rust/src/peridynamics.rs Response::forces	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+SetupInitial()	110	rust/src/peridynamics.rs System::new	missing — no JavaScript counterpart	missing — empty in the base class
+Setup()	115	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+GetNumConstraints()	120	missing — zero in the base class	missing — no JavaScript counterpart	missing — constant
+IntLoadResidual_CqL(const unsigned int off_L,	122	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+IntLoadConstraint_C(const unsigned int off,	130	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+InjectConstraints(ChSystemDescriptor& descriptor)	139	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+LoadConstraintJacobians()	142	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+IntToDescriptor(const unsigned int off_v,	144	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+IntFromDescriptor(const unsigned int off_v,	151	missing — empty in the base class	missing — no JavaScript counterpart	missing — empty
+AddNode(std::shared_ptr<ChNodePeri> node)	161	rust/src/peridynamics.rs System::new	createPeridynamics nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+RemoveNode(std::shared_ptr<ChNodePeri> node)	164	missing — nodes are fixed after construction	missing — no JavaScript counterpart	missing — not ported
+AddProximity(ChNodePeri* nodeA, ChNodePeri* nodeB)	168	rust/src/peridynamics.rs System::new	state().bonds	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+GetContainer()	171	missing — owner pointer	missing — no JavaScript counterpart	missing — pointer
+SetContainer(ChPeridynamics* mc)	173	missing — owner pointer	missing — no JavaScript counterpart	missing — pointer
+container	176	missing — owner pointer	missing — no JavaScript counterpart	missing — pointer
+class ChMatterPeri	183	rust/src/peridynamics.rs System (one law per system)	createPeridynamics	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+nodes	185	rust/src/peridynamics.rs System::nodes	state().nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+bonds	186	rust/src/peridynamics.rs System::bonds	state().bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+matsurface	188	rust/src/peridynamics.rs System::set_surfaces (one ContactMaterialNsc per Part; Contact::material without it)	createPeridynamics contact.surfaces	rust/tests/peri_surfaces.rs + rust/tests/peri_surfaces.mjs — 50 steps of three scenes against the compiled classes (two and three matters, a shared node, a node of no matter, compliant surfaces)
+ChMatterPeri()	193	rust/src/peridynamics.rs Contact (NSC material default)	createPeridynamics contact	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+ChMatterPeri(const ChMatterPeri& other)	195	rust/src/peridynamics.rs System (derived Clone)	missing — no JavaScript counterpart	missing — copy
+~ChMatterPeri()	201	missing — not needed: owned value	missing — no JavaScript counterpart	missing — not needed
+GetNnodes()	204	rust/src/peridynamics.rs System::nodes().len()	state().nodes.length	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+GetNbonds()	207	rust/src/peridynamics.rs System::bonds().len()	state().bonds.length	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — 426 initial bonds
+GetMapOfNodes()	210	rust/src/peridynamics.rs System::nodes	state().nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+GetMapOfBonds()	212	rust/src/peridynamics.rs System::bonds	state().bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+AddNode(std::shared_ptr<ChNodePeri> node)	215	rust/src/peridynamics.rs System::new	createPeridynamics nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+RemoveNode(std::shared_ptr<ChNodePeri> node)	225	missing — nodes are fixed after construction	missing — no JavaScript counterpart	missing — not ported
+AddProximity(ChNodePeri* nodeA, ChNodePeri* nodeB)	233	rust/src/peridynamics.rs System::new (pairs at or within the horizon); System::composite_bonds for the nodes of each part; System::new_composite_with_horizons (one horizon per node: a pair bonds within the horizon of its lower-index node, standing for the lower address, and within its per-axis broadphase boxes of half size horizon/2)	state().bonds; createPeridynamicsComposite nodes[].horizon	rust/tests/peri_horizons.rs + rust/tests/peri_horizons.mjs — one matter filled with horizons 0.6 and 1.2 m in both allocation orders: the bond sets (5 and 11 bonds) and 20 steps against the compiled class, with a mixed pair bonded only when its large-horizon node has the lower address and a pair beyond the mean horizon on one axis never bonded; C++ defect: with nodes of different horizons in one matter the bond set depends on the allocation order (ChMatterPeridynamics.h:246-254); rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — the C++ tests only nodeA's horizon, ordered by address; uniform horizons make the order irrelevant; boundary pairs without bond requests are skipped; rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs — pairs of two matters never bond, a pair of shared nodes bonds once per matter
+ComputeForcesReset()	273	rust/src/peridynamics.rs Response::forces	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+ComputeCollisionStateChanges()	290	rust/src/peridynamics/contact.rs (exposed nodes collide as spheres); System::set_contact_quirks for the compiled contact across intact bonds, which the default excludes; System::set_surfaces for the surface, radius and envelope max(0, h/2 - r) of the first matter that holds a node (is_colliding)	createPeridynamics contact.compiledQuirks	rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs — scene 2 replays the contact of two bonded nodes; intact_bonds_exclude_contact_unless_compiled; rust/tests/peri_surfaces.rs + rust/tests/peri_surfaces.mjs
+SetContactMaterial(const std::shared_ptr<ChContactMaterial>& mnewsurf)	329	rust/src/peridynamics.rs System::set_surfaces (one surface per part; a node takes the surface of its first part, a pair the ChContactMaterialCompositeNSC of the two)	createPeridynamics contact.surfaces	rust/tests/peri_surfaces.rs + rust/tests/peri_surfaces.mjs — 50 steps of three scenes against the compiled classes (two and three matters, a shared node, a node of no matter, compliant surfaces)
+GetContactMaterial()	332	rust/src/peridynamics.rs System::set_surfaces (the surfaces are given, not read back)	missing — no JavaScript counterpart; the surfaces are given in contact.surfaces	rust/tests/peri_surfaces.rs + rust/tests/peri_surfaces.mjs — 50 steps of three scenes against the compiled classes (two and three matters, a shared node, a node of no matter, compliant surfaces); surfaces_and_the_first_matter_rule_change_the_result
+ArchiveOut(ChArchiveOut& marchive)	335	missing — empty TODO in C++	missing — no JavaScript counterpart	missing — empty
+ArchiveIn(ChArchiveIn& marchive)	347	missing — empty TODO in C++	missing — no JavaScript counterpart	missing — empty

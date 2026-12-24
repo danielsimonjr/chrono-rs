@@ -1,0 +1,22 @@
+{
+	"myMat"	:
+	{
+		"rows"	: 3,
+		"cols"	: 3,
+		"reserve_sizes"	:
+		[
+			0,
+			0,
+			0
+		],
+		"rowIndex"	:
+		[
+		],
+		"colIndex"	:
+		[
+		],
+		"values"	:
+		[
+		]
+	}
+}

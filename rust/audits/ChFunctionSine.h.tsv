@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionSine	28	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law. Amplitude, frequency in Hz, phase in rad and shift are arguments.
+ChFunctionSine()	30	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: amplitude 1, rate 0, phase 0, shift 0.
+ChFunctionSine(double ampl, double freq, double phase = 0, double shift = 0)	33	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture id 2. JS phase and shift default to 0.
+ChFunctionSine(const ChFunctionSine& other)	36	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionSine()	38	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	41	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	43	rust/src/function_law.rs SineFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
+GetVal(double x)	45	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 0.
+GetDer(double x)	46	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
+GetDer2(double x)	47	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2.
+GetDer3(double x)	48	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 3.
+SetAmplitude(double ampl)	50	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument of the stateless law.
+SetFrequency(double freq)	52	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument in Hz, converted to 2 pi f.
+SetAngularRate(double ang_rate)	54	rust/src/function_law.rs SineFunction::set_angular_rate	createFunctionLaw law.setAngularRate	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Rate 4 rad per unit; the frequency reads 2/pi.
+SetPhase(double phase)	56	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument in rad.
+SetShift(double shift)	58	rust/src/functions.rs sine	createScalarFunctions.sine	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument added to the value.
+GetAmplitude()	60	rust/src/function_law.rs SineFunction::amplitude	createFunctionLaw law.getAmplitude	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1.
+GetFrequency()	62	rust/src/function_law.rs SineFunction::frequency	createFunctionLaw law.getFrequency	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The stored rate over 2 pi, read back from Rust.
+GetAngularRate()	64	rust/src/function_law.rs SineFunction::angular_rate	createFunctionLaw law.getAngularRate	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 0; 2 pi times a set frequency.
+GetPhase()	66	rust/src/function_law.rs SineFunction::phase	createFunctionLaw law.getPhase	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Phase in rad.
+GetShift()	68	rust/src/function_law.rs SineFunction::shift	createFunctionLaw law.getShift	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Vertical shift.
+ArchiveOut(ChArchiveOut& archive_out)	71	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_angle.rs (not named) + rust/tests/archive_angle.mjs — Writes m_ampl, m_phase, m_shift and m_angular_rate. Indirect: no test names it; the class runs only through the ChFunctionSine object in rust/tests/archive-angle-2.json.
+ArchiveIn(ChArchiveIn& archive_in)	74	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_angle.rs + rust/tests/archive_angle.mjs — Reads m_ampl, m_phase, m_shift and m_angular_rate.

@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+Gator_RigidSuspension	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+Gator_RigidSuspension()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+~Gator_RigidSuspension()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+getLocation()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+getSpindleMass()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+getSpindleRadius()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+getSpindleWidth()	51	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+getSpindleInertia()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
+getAxleInertia()	55	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_cars2.rs + rust/tests/models_cars2.mjs — Read from the getters by models-cars2.sh, compared after the port reader RigidAxleSpec.
