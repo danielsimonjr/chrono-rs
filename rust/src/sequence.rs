@@ -100,6 +100,9 @@ pub struct Sequence {
 }
 
 impl Sequence {
+    pub fn function_type(&self) -> crate::function_law::FunctionType {
+        crate::function_law::FunctionType::Sequence
+    }
     /// Prepare a nonempty list with positive durations and finite weights.
     /// Each automatic fillet targets zero if last or followed by another
     /// default-initialized fillet, as in a freshly appended Chrono sequence.

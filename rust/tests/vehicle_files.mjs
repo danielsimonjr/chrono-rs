@@ -65,7 +65,7 @@ assert.ok(chassisFiles.length >= 31);
 
 let contactCount = 0;
 for (const { file, text, template } of chassisFiles) {
-    const world = await createSystem(wasm);
+    const world = await createSystem(wasm); world.setSpringDamper(); world.setJointSolver("psor");
     const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
     if (spec.Contact) {
         contactCount++;
@@ -765,7 +765,7 @@ for (const engine of engines) {
 
 for (const { file, text, template } of brakes) {
     if (template.endsWith("Simple")) {
-        const world = await createSystem(wasm, [0, 0, 0]);
+        const world = await createSystem(wasm, [0, 0, 0]); world.setSpringDamper(); world.setJointSolver("psor");
         const mount = world.addBody({ fixed: true });
         const wheel = world.addBody({ mass: 1 });
         world.setAngularVelocity(wheel, [0, 40, 0]);
@@ -798,7 +798,7 @@ for (const { file, text, template } of suspensions) {
 }
 
 for (const { file, text } of racks) {
-    const world = await createSystem(wasm, [0, 0, 0]);
+    const world = await createSystem(wasm, [0, 0, 0]); world.setSpringDamper(); world.setJointSolver("psor");
     const chassis = world.addBody({ fixed: true });
     const rack = world.addSteering(chassis, text);
     const { Pinion: pinion } = JSON.parse(text);
@@ -815,7 +815,7 @@ for (const { file, text } of racks) {
 }
 
 for (const { file, text } of pitmanArms) {
-    const world = await createSystem(wasm);
+    const world = await createSystem(wasm); world.setSpringDamper(); world.setJointSolver("psor");
     const chassis = world.addBody({ fixed: true });
     const { arm, actuator } = world.addPitmanArm(chassis, text);
     const angle = JSON.parse(text)["Revolute Joint"]["Maximum Angle (deg)"] * Math.PI / 180;
@@ -833,7 +833,7 @@ for (const { file, text } of pitmanArms) {
 }
 
 for (const { file, text } of rotaryArms) {
-    const world = await createSystem(wasm);
+    const world = await createSystem(wasm); world.setSpringDamper(); world.setJointSolver("psor");
     const chassis = world.addBody({ fixed: true });
     const { link, hinge, actuator, draglink } = world.addRotaryArm(chassis, text);
     assert.notEqual(hinge, actuator, file);
@@ -1046,8 +1046,9 @@ function checkPrimaxx(world, axle, location, file) {
         const rise = 0.197 / Math.hypot(0.629, 0.197);
         assert.ok(Math.abs(world.directionToWorld(beam, [0, 0, 1])[2] - rise) < 1e-10, file);
     }
-    // ChHendricksonPRIMAXX initializes both elements at their installed length.
-    for (const [i, length] of [0.25, 0.347, 0.25, 0.347].entries()) {
+    // ChHendricksonPRIMAXX initializes both elements at their installed length. The springs follow the order of its
+    // ReportSuspensionForce: ShockLB (0.347 m), then ShockAH (0.25 m), per side.
+    for (const [i, length] of [0.347, 0.25, 0.347, 0.25].entries()) {
         const state = world.springState(axle.springs[i]);
         assert.ok(Math.abs(state.length - length) < 1e-10 && Math.abs(state.force) < 1e-7, file);
     }
@@ -1085,7 +1086,7 @@ for (const { file, text, template } of [...genericAxles, ...primaxxAxles]) {
         for (const [i, id] of axle.springs.entries()) {
             const { velocity, force } = world.springState(id);
             assert.ok(Math.abs(velocity + 1) < 1e-10, file);
-            assert.ok(Math.abs(force - (i % 2 ? 0 : 22459)) < 1e-7, file);
+            assert.ok(Math.abs(force - (i % 2 ? 22459 : 0)) < 1e-7, file); // ShockAH second, as above
         }
         world.setVelocity(housing, [0, 0, 0]);
         // The C++ transverse beam is a free 1 kg body.
@@ -1324,7 +1325,7 @@ for (const { file, text, template } of [...struts, ...multiLinks]) {
 }
 
 for (const { file, text } of antirollBars) {
-    const world = await createSystem(wasm);
+    const world = await createSystem(wasm); world.setSpringDamper(); world.setJointSolver("psor");
     const chassis = world.addBody({ fixed: true });
     const supports = [world.addBody(), world.addBody()];
     const { arms } = world.addAntirollBar(chassis, supports, text);
@@ -1382,7 +1383,7 @@ for (const { file, text } of doubleWishbones) {
 for (const tire of tires) {
     const radius = Number(tire.text.match(/"Unloaded Radius"\s*:\s*([.\d]+)/)?.[1]);
     for (const rim of wheels) {
-        const world = await createSystem(wasm);
+        const world = await createSystem(wasm); world.setSpringDamper(); world.setJointSolver("psor");
         const spindle = world.addBody({ mass: 10, position: [0, 0, radius - 0.01] });
         const id = world.addWheel(spindle, rim.text, tire.text);
         const { depth, force } = world.wheelState(id);

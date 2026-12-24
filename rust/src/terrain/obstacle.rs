@@ -87,8 +87,11 @@ impl Terrain {
             xs,
             peak,
         };
-        self.patches
-            .push((Surface::Obstacle(obstacle), f64::from(friction as f32)));
+        self.push(
+            Surface::Obstacle(obstacle),
+            f64::from(friction as f32),
+            None,
+        );
         Some(ObstacleDimensions {
             end_x,
             effective_length,

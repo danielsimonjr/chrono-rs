@@ -303,3 +303,64 @@ fn without_body_data_the_initial_frames_are_evaluated() {
         Err(Error::Solver)
     );
 }
+
+/// The state-space radiation integrates its first evaluation over the coupling
+/// step (`OnDoStepDynamics(time, step)`), as [HydroModel::set_step] documents,
+/// not over the 1 ms `kFallbackDt` of a model that never saw the step.
+#[test]
+fn state_space_radiation_integrates_over_the_coupling_step() {
+    use chrono_rs::mbs_yaml::tdpf::RadiationMethod;
+    let mut o = HydroOptions::default();
+    o.radiation.method = RadiationMethod::StateSpace;
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../data/fsi-tdpf/oswec/oswec.h5"
+    ))
+    .unwrap();
+    let data = BemioData::read(&bytes, 2).unwrap();
+    let ss_model = HydroModel::new(&data, 2, &o).unwrap();
+    let dt = 0.05;
+    let mut tdpf = Tdpf::new(ss_model.clone());
+    for f in frames() {
+        tdpf.add_coupling_body(f).unwrap();
+    }
+    let partner = ScriptedPartner::new(
+        Script::reference(dt, 0.2, 1, false),
+        Rc::new(RefCell::new(Vec::new())),
+    )
+    .unwrap();
+    let mut adapter = Adapter::new(&read("tdpf.xml"), "model_TDPF").unwrap();
+    adapter
+        .read_configuration_yaml(&read("tdpf-vel.yaml"))
+        .unwrap();
+    adapter.initialize(partner, &mut tdpf).unwrap();
+    // A step that is not positive and finite is refused with the time, the loads and the
+    // radiation states unchanged: the window that follows evaluates as if they never happened.
+    let (time, forces) = (tdpf.time(), tdpf.forces().to_vec());
+    let model = tdpf.model().clone();
+    for bad in [0., -0.05, f64::NAN, f64::INFINITY] {
+        let mut probe = tdpf.clone();
+        assert_eq!(
+            <Tdpf as Solver<ScriptedPartner>>::advance(&mut probe, time, bad),
+            Err(Error::Solver)
+        );
+        assert_eq!((probe.time(), probe.forces()), (time, forces.as_slice()));
+        assert_eq!(
+            format!("{:?}", probe.model().state_space()),
+            format!("{:?}", model.state_space())
+        );
+    }
+    assert!(adapter.step(&mut tdpf).unwrap());
+    let states = tdpf.states().to_vec();
+    assert!(states.iter().any(|s| s.velocity.norm() > 1e-3));
+    let mut expected = ss_model.clone();
+    assert!(expected.set_step(dt));
+    let first = expected.evaluate(&states, 0.).unwrap();
+    let mut fallback = ss_model;
+    let wrong = fallback.evaluate(&states, 0.).unwrap();
+    let gap = (0..2)
+        .map(|b| (first[b].force - wrong[b].force).norm())
+        .fold(0., f64::max);
+    assert!(gap > 1., "the two intervals differ by {gap} N");
+    assert_eq!(tdpf.forces(), first.as_slice());
+}

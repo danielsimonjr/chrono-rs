@@ -286,7 +286,8 @@ pub enum TsdaForce {
         c: f64,
     },
     DegressiveDamper {
-        c: f64,
+        /// Compression and expansion coefficients.
+        c: [f64; 2],
         compression: f64,
         expansion: f64,
     },
@@ -644,6 +645,13 @@ fn read_tsda(a: &At) -> Res<Tsda> {
             "degressive"
         }
         (None, Some(_)) => "damper",
+        // Port keys: a coefficient per stroke, as the full DegressiveDamperForce constructor. C++ reads none of them.
+        (None, None)
+            if a.opt("damping_coefficient_compression").is_some()
+                && a.opt("damping_coefficient_expansion").is_some() =>
+        {
+            "degressive-split"
+        }
         (None, None) => "",
     };
     match (
@@ -682,10 +690,21 @@ fn read_tsda(a: &At) -> Res<Tsda> {
             c: a.must("damping_coefficient")?.f64()?,
         }),
         "degressive" => Some(TsdaForce::DegressiveDamper {
-            c: a.must("damping_coefficient")?.f64()?,
+            c: [a.must("damping_coefficient")?.f64()?; 2],
             compression: a.must("degressivity_compression")?.f64()?,
             expansion: a.must("degressivity_expansion")?.f64()?,
         }),
+        "degressive-split" => {
+            let or_zero = |key: &str| Ok(a.opt(key).map(|p| p.f64()).transpose()?.unwrap_or(0.));
+            Some(TsdaForce::DegressiveDamper {
+                c: [
+                    a.must("damping_coefficient_compression")?.f64()?,
+                    a.must("damping_coefficient_expansion")?.f64()?,
+                ],
+                compression: or_zero("degressivity_compression")?,
+                expansion: or_zero("degressivity_expansion")?,
+            })
+        }
         "nonlinear-damper" => Some(TsdaForce::NonlinearDamper {
             damper: read_points(&a.must("damping_curve_data")?, "damping_curve_data")?,
         }),
@@ -1583,7 +1602,10 @@ fn force_rows(path: &str, force: &Option<TsdaForce>, stops: Option<[f64; 2]>, ou
             expansion,
         } => {
             out.text(&format!("{path}.force.type"), "DegressiveDamper");
-            out.num(&format!("{path}.force.c"), *c);
+            out.num(&format!("{path}.force.c"), c[0]);
+            if c[1] != c[0] {
+                out.num(&format!("{path}.force.c_expansion"), c[1]);
+            }
             out.num(&format!("{path}.force.compression"), *compression);
             out.num(&format!("{path}.force.expansion"), *expansion);
         }

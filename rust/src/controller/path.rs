@@ -28,6 +28,7 @@
 use super::steering::{PathSteering, SteeringSample};
 use crate::{
     curve::BezierCurve,
+    driver::DataLog,
     filters::{Pdt1Filter, Pt1Filter},
     functions::sine_step,
     kinematics::MovingFrame,
@@ -848,6 +849,17 @@ from_controller!(
 );
 
 impl SteeringController {
+    /// `GetPath`.
+    pub fn path(&self) -> &BezierCurve {
+        match self {
+            Self::Pid(c) => c.path(),
+            Self::Xt(c) => c.path(),
+            Self::Sr(c) => c.path(),
+            Self::Stanley(c) => c.path(),
+            Self::Pp(c) => c.path(),
+        }
+    }
+
     /// Zero-based interval that the controller currently tracks.
     pub fn segment(&self) -> usize {
         match self {
@@ -886,6 +898,34 @@ impl SteeringController {
             Self::Stanley(c) => c.advance(frame, time, step),
             Self::Pp(c) => c.advance(frame, time, step),
         }
+    }
+}
+
+/// A steering controller with the data collection of `ChSteeringController`:
+/// time, target and sentinel of each advance.
+#[derive(Debug, Clone)]
+pub struct RecordedSteering {
+    pub controller: SteeringController,
+    pub log: DataLog,
+}
+
+impl RecordedSteering {
+    pub fn new(controller: impl Into<SteeringController>) -> Self {
+        Self {
+            controller: controller.into(),
+            log: DataLog::default(),
+        }
+    }
+
+    /// [SteeringController::advance], with a row in the log while it is enabled.
+    pub fn advance(&mut self, frame: MovingFrame, time: f64, step: f64) -> Option<SteeringSample> {
+        if !time.is_finite() {
+            return None;
+        }
+        let s = self.controller.advance(frame, time, step)?;
+        let (t, p) = (s.target, s.sentinel);
+        self.log.record(&[time, t.x, t.y, t.z, p.x, p.y, p.z]);
+        Some(s)
     }
 }
 

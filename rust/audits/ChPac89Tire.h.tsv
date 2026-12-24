@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 ChPac89Tire(const std::string& name)	47	rust/src/wheel/pac89.rs Pac89Tire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
-~ChPac89Tire()	49	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~ChPac89Tire()	49	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	52	rust/src/wheel/handling.rs HandlingModel::template	addHandlingWheel	rust/tests/tire_handling_model.rs (not named) + rust/tests/tire_handling_model.mjs — Template dispatch of the description.
 GetRadius()	55	rust/src/wheel/handling.rs HandlingModel::radius	handlingKinematics	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Effective radius column.
 SetGammaLimit(double gamma_limit)	58	rust/src/wheel/pac89.rs Pac89Tire::set_gamma_limit	addHandlingWheel	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Camber rows beyond the limit.
 GetWidth()	61	rust/src/wheel/handling.rs HandlingModel::width	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Mounting reads the width.
 GetDeflection()	64	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Depth column.
-GetVisualizationWidth()	67	missing	missing	missing — Visualization only.
+GetVisualizationWidth()	67	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Class default (m_width) unless the JSON visualization width overrides it; compared with the compiled classes.
 GetSlipAngle_internal()	72	rust/src/wheel.rs System::handling_kinematics	handlingKinematics	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Internal slip angle column.
 GetLongitudinalSlip_internal()	76	rust/src/wheel.rs System::handling_kinematics	handlingKinematics	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Internal slip column.
 GetCamberAngle_internal()	80	rust/src/wheel.rs System::handling_kinematics	handlingKinematics	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Camber column.
@@ -15,5 +15,5 @@ Initialize(std::shared_ptr<ChWheel> wheel)	154	rust/src/wheel.rs System::add_han
 Synchronize(double time, const ChTerrain& terrain)	157	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Kinematics and depth of every row.
 Advance(double step)	160	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Forces and bristles of every row.
 GetInternalStates(ChVector2d& states)	163	rust/src/wheel.rs System::handling_bristles	handlingBristles	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Bristle columns.
-SetInternalStates(const ChVector2d& states)	169	rust/src/wheel/checkpoint.rs Wheel (the tire record of the System checkpoint)	checkpoint	rust/tests/tire_handling_model.rs (not named) + rust/tests/tire_handling_model.mjs — Checkpoint round trip.
+SetInternalStates(const ChVector2d& states)	169	rust/src/wheel/queries.rs System::set_tire_states	createSystem world.setTireStates	rust/tests/tire_queries.rs + rust/tests/tire_queries.mjs — The bristle deflections in m; a value that is not finite is rejected.
 CombinedCoulombForces(double& fx, double& fy, double fz, double muscale)	174	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Standstill and creep rows.

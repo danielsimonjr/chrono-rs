@@ -171,6 +171,10 @@ pub struct Body {
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
+    /// ChBody::EnableCollision: a disabled body keeps its shape and its filter, but it has no contacts and no ray
+    /// hits. A new body is enabled, unlike a new ChBody, and collides as soon as it has a shape.
+    /// [System::set_collision_enabled] also keeps the order of calls between two steps.
+    pub collide: bool,
     /// The ChObj identity: identifier, name and tag.
     info: object::ObjectInfo,
     accumulators: Vec<BodyAccumulator>,
@@ -217,6 +221,7 @@ impl Body {
             smc_material,
             family,
             mask,
+            collide,
             info,
             accumulators,
             force,
@@ -257,6 +262,7 @@ impl Body {
             smc_material: *smc_material,
             family: *family,
             mask: *mask,
+            collide: *collide,
             info: info.snapshot(),
             accumulators: accumulators.clone(),
             force: *force,
@@ -435,6 +441,7 @@ impl Body {
             smc_material: SmcMaterial::default(),
             family: 0,
             mask: u16::MAX,
+            collide: true,
             info: object::ObjectInfo::new(),
             accumulators: Vec::new(),
             force: Vec3::ZERO,
@@ -520,8 +527,27 @@ impl Body {
         Frame::new(self.position, self.orientation)
     }
 
+    /// The partner families that collision detection admits: [Self::mask], or none while [Self::collide] is off.
+    pub(crate) fn partners(&self) -> u16 {
+        if self.collide {
+            self.mask
+        } else {
+            0
+        }
+    }
+
     pub fn mass(&self) -> f64 {
         self.mass
+    }
+
+    /// ChBody::SetMass, in kg. The inertia is unchanged. A mass that is not positive and finite is refused with the
+    /// body unchanged.
+    pub fn set_mass(&mut self, mass: f64) -> bool {
+        if !mass.is_finite() || mass <= 0. {
+            return false;
+        }
+        self.mass = mass;
+        true
     }
 
     /// Add inertia in this body's principal axes, leaving its frame unchanged.
@@ -570,6 +596,15 @@ impl Body {
     pub fn apply_force_at(&mut self, force: Vec3, world_point: Vec3) {
         self.apply_force(force);
         self.apply_torque((world_point - self.position).cross(force));
+    }
+
+    /// ChBody::ForceToRest: no velocity and no acceleration, at the same pose. Loads are kept.
+    pub fn force_to_rest(&mut self) {
+        self.velocity = Vec3::ZERO;
+        self.angular_velocity = Vec3::ZERO;
+        self.acceleration = Vec3::ZERO;
+        self.angular_acceleration = Vec3::ZERO;
+        self.scatter_qddot = None;
     }
 
     /// Clear one-step loads. Indexed accumulators persist until emptied.
@@ -1018,6 +1053,41 @@ pub(crate) enum SolveStats {
     Apgd(ApgdSolveStats),
 }
 
+/// Behaviour of the compiled ChSystem that the documentation does not describe. Every switch is off by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompiledQuirks {
+    /// Take the weight of each body from the last ChSystem::Update, as ChBody::UpdateForces caches it (ChBody.cpp:550)
+    /// and ChBody::IntLoadResidual_F reads it (ChBody.cpp:188). The update runs at the end of each step, and at its
+    /// start only when the system is out of date (ChSystem.cpp:1662, :1670): before the first step, after a body,
+    /// link, load or other item was added, after [System::force_update], and in a step of an NSC system with contacts
+    /// in this step or the last. Otherwise a change of gravity or of a mass acts one step late; the weight of the
+    /// last update is divided by the new mass. SetGravitationalAcceleration (ChSystem.h:157) documents no delay, so
+    /// the default applies the current gravity and mass in each step. Only the EULER_IMPLICIT_LINEARIZED step reads
+    /// this switch.
+    pub cached_weight: bool,
+}
+
+/// Weights of the last update of a system with [CompiledQuirks::cached_weight].
+#[derive(Clone, Debug, Default)]
+struct WeightCache {
+    weights: Vec<Vec3>,
+    /// Item counts at the last update; None while the system is out of date.
+    items: Option<[usize; 9]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkKind {
+    Spring,
+    Torsion,
+}
+
+// A spring or torsion link and the number of joints the system held when it was added.
+#[derive(Clone, Copy, Debug)]
+struct LinkMark {
+    kind: LinkKind,
+    joints: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
@@ -1028,6 +1098,9 @@ pub struct System {
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
+    timestepper: crate::timestepper::Type,
+    compiled_quirks: CompiledQuirks,
+    weight_cache: WeightCache,
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
@@ -1046,6 +1119,9 @@ pub struct System {
     springs: Vec<SpringLink>,
     sleeping: bool,
     torsion: Vec<crate::links::Link>,
+    // The joint count when each spring and torsion link was added, in the order they were added, so that the sleeping
+    // pass visits every link in the order of ChAssembly::linklist.
+    link_order: Vec<LinkMark>,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
@@ -1087,22 +1163,22 @@ impl Default for System {
 }
 
 impl System {
-    /// Create an empty world. Gravity is in m/s² in world axes.
+    /// Create an empty world, a ChSystemNSC (ChSystemNSC.cpp:32-43). Gravity is in m/s² in world axes.
     ///
-    /// A new world uses the linear penalty contact law: normal stiffness
-    /// 10,000 N/m, normal damping 10 N s/m, no sliding friction and no
-    /// static friction. This law is neither ChSystemNSC nor ChSystemSMC.
-    /// ChSystemNSC starts with impulse contacts, and ChSystemSMC starts with
-    /// Hertz forces and the ChContactMaterialSMC coefficients (stiffness
-    /// 200,000 N/m, damping 40 N s/m). Call [Self::set_nsc] or [Self::set_smc]
-    /// to select one of the two Chrono laws, and set every coefficient
-    /// explicitly when you compare with a C++ scene. The joint solver is
-    /// [crate::joints::Solver::Psor].
+    /// A new world uses NSC contacts with [Nsc::default] and the joint and contact solver
+    /// [crate::joints::Solver::ChronoPsor] (ChSolverPSOR with its defaults: 50 sweeps, tolerance 0), and its
+    /// bodies take the suggested NSC envelope and margin. [Self::set_smc] makes it a ChSystemSMC (Hertz forces
+    /// and the ChContactMaterialSMC coefficients), and [Self::set_spring_damper] selects the linear penalty law of
+    /// [Self::contact_stiffness] (10,000 N/m) and [Self::contact_damping] (10 N s/m), which is neither. A model with
+    /// closed-form expectations that needs a converged joint solve selects [crate::joints::Solver::Psor].
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
             mesh_contact_mode: MeshContactMode::Scalar,
-            joint_solver: Default::default(),
+            joint_solver: crate::joints::Solver::ChronoPsor,
+            timestepper: Default::default(),
+            compiled_quirks: Default::default(),
+            weight_cache: Default::default(),
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
@@ -1123,6 +1199,7 @@ impl System {
             springs: Vec::new(),
             sleeping: false,
             torsion: Vec::new(),
+            link_order: Vec::new(),
             loads: Vec::new(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
@@ -1148,15 +1225,14 @@ impl System {
             contact_reports: Vec::new(),
             contact_meter: None,
             applied: None,
-            nsc: None,
+            nsc: Some(Nsc::default()),
             smc: None,
             smc_force: None,
         }
     }
 
-    /// Enable material-based Hertz forces with one-step tangential slip.
-    /// Disable hard contact with `set_nsc(None)` before enabling this law.
-    /// With both modes disabled, the original linear penalty law applies.
+    /// Enable material-based Hertz forces with one-step tangential slip ([Self::set_smc] with the default
+    /// settings), replacing NSC contacts. Disabling it leaves the linear penalty law of [Self::set_spring_damper].
     pub fn set_hertz(&mut self, enabled: bool) -> bool {
         self.set_smc(enabled.then(Smc::default))
     }
@@ -1166,12 +1242,14 @@ impl System {
         self.smc.is_some_and(|s| s.model == SmcModel::Hertz)
     }
 
-    /// Select a smooth contact law. Clear NSC before enabling SMC.
-    /// Invalid settings leave the active law unchanged.
-    /// Disabling SMC also removes the force law of [Self::set_smc_force_law].
+    /// Select a smooth contact law, which makes the system a ChSystemSMC: it replaces NSC contacts. Invalid settings
+    /// leave the active law unchanged. Disabling SMC also removes the force law of [Self::set_smc_force_law].
     pub fn set_smc(&mut self, settings: Option<Smc>) -> bool {
-        if settings.is_some_and(|s| self.nsc.is_some() || !s.valid()) {
+        if settings.is_some_and(|s| !s.valid()) {
             return false;
+        }
+        if settings.is_some() {
+            self.nsc = None;
         }
         self.smc = settings;
         if settings.is_none() {
@@ -1180,14 +1258,22 @@ impl System {
         true
     }
 
+    /// Select the linear penalty contact law of [Self::contact_stiffness] and [Self::contact_damping], with the
+    /// friction of [Self::set_friction]: no NSC and no SMC contacts. This law is neither ChSystemNSC nor ChSystemSMC.
+    pub fn set_spring_damper(&mut self) {
+        self.nsc = None;
+        self.smc = None;
+        self.smc_force = None;
+    }
+
     pub fn smc(&self) -> Option<Smc> {
         self.smc
     }
 
     /// ChSystem::SetSleepingAllowed: let slow bodies fall asleep and wake them
-    /// through springs and contacts (ChSystem::ManageSleepingBodies, before
-    /// each step). A step with sleeping allowed rejects joints and torsion
-    /// links, whose waking is not modelled, with [Error::InvalidEnvironment].
+    /// through links and contacts (ChSystem::ManageSleepingBodies, before each step). Joints, springs and torsion
+    /// links wake the bodies they join, also through a fixed body, as every ChLink requires waking; a contact with a
+    /// fixed body does not.
     pub fn set_sleeping_allowed(&mut self, allowed: bool) {
         self.sleeping = allowed;
     }
@@ -1233,11 +1319,16 @@ impl System {
         self.smc_force
     }
 
-    /// Use hard contact impulses. Passing None restores the existing penalty
-    /// settings. Invalid material values leave the current model unchanged.
+    /// Use hard contact impulses (a ChSystemNSC), replacing SMC contacts. Passing None disables NSC contacts: with
+    /// SMC disabled too, the linear penalty law of [Self::set_spring_damper] applies. Invalid material values leave
+    /// the current model unchanged.
     pub fn set_nsc(&mut self, material: Option<Nsc>) -> bool {
-        if material.is_some_and(|m| self.smc.is_some() || !m.valid()) {
+        if material.is_some_and(|m| !m.valid()) {
             return false;
+        }
+        if material.is_some() {
+            self.smc = None;
+            self.smc_force = None;
         }
         self.nsc = material;
         true
@@ -1247,12 +1338,12 @@ impl System {
         self.nsc
     }
 
-    /// Override the Euler linearized C/dt recovery clamp for ordinary
-    /// joint rows, tracked drives and rigid NSC contacts. This leaves the
-    /// prescribed velocity and restitution terms intact. Some(0.) disables
-    /// correction, while None restores legacy joint coordinates and the
-    /// configured local motor and NSC limits. The prismatic guide uses
-    /// marker coordinates for the per-row clamp, with local X as roll hint.
+    /// `ChSystem::SetMaxPenetrationRecoverySpeed`, in m/s: the clamp of C/dt in the linearized Euler step for the
+    /// joint rows, the tracked drives and the rigid NSC contacts. It leaves the prescribed velocity and restitution
+    /// terms intact. Some(0.) disables correction. None keeps the C++ default of the joint rows, 0.6 m/s
+    /// (ChSystem.cpp:75), the limits of the drives and [Nsc::max_recovery_speed] of the NSC material; it also keeps the
+    /// world-frame rows of the plain prismatic joint, which a set value moves to marker coordinates for the per-row
+    /// clamp, with local X as roll hint. A negative or non-finite speed is refused with the setting unchanged.
     pub fn set_max_penetration_recovery_speed(&mut self, speed: Option<f64>) -> bool {
         if speed.is_some_and(|s| !s.is_finite() || s < 0.) {
             return false;
@@ -1736,12 +1827,39 @@ impl System {
     /// for repeated values. Returns false without modifying the body for an
     /// invalid ID, family above 15 or more than 65,536 pending rebindings.
     pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
-        let Some(body) = self.bodies.get_mut(id) else {
+        let Some(body) = self.bodies.get(id) else {
             return false;
         };
-        if family >= 16 {
+        let partners = if body.collide { mask } else { 0 };
+        if family >= 16 || !self.rebind(id, family, partners) {
             return false;
         }
+        let body = &mut self.bodies[id];
+        body.family = family;
+        body.mask = mask;
+        true
+    }
+
+    /// ChBody::EnableCollision. Disabling removes the body from collision detection and keeps its shape and filter;
+    /// enabling adds it behind the other bodies, as ChCollisionSystemBullet::Add does. An unchanged state does
+    /// nothing. Returns false without a change for an invalid ID or more than 65,536 pending rebindings.
+    pub fn set_collision_enabled(&mut self, id: usize, enabled: bool) -> bool {
+        let Some(body) = self.bodies.get(id) else {
+            return false;
+        };
+        if body.collide == enabled {
+            return true;
+        }
+        let (family, partners) = (body.family, if enabled { body.mask } else { 0 });
+        if !self.rebind(id, family, partners) {
+            return false;
+        }
+        self.bodies[id].collide = enabled;
+        true
+    }
+
+    // Queue one filter for the bound proxies of a body in both trees, or change neither.
+    fn rebind(&mut self, id: usize, family: u8, partners: u16) -> bool {
         let mut trees = [self.sweep.mesh_tree.as_mut(), self.proximity.tree.as_mut()];
         // Reserve both edits before changing either history.
         for tree in trees
@@ -1760,10 +1878,8 @@ impl System {
             .flatten()
             .filter(|tree| tree.leaf_index(id).is_some())
         {
-            tree.filter_edits.push((id, family, mask));
+            tree.filter_edits.push((id, family, partners));
         }
-        body.family = family;
-        body.mask = mask;
         true
     }
 
@@ -1875,7 +1991,51 @@ impl System {
             geometry: link,
             law,
         });
+        self.mark_link(LinkKind::Spring);
         Ok(id)
+    }
+
+    fn mark_link(&mut self, kind: LinkKind) {
+        let joints = self.joints.len();
+        self.link_order.push(LinkMark { kind, joints });
+    }
+
+    /// The links of the sleeping pass, as (body, partner) with `None` for the world, in the order they were added
+    /// (ChAssembly::linklist): a spring or torsion link comes after the joints that the system held when it was
+    /// added. Joints are a public list without such a record: a joint removed from it moves the later links one
+    /// place, and springs and torsion links of a restored checkpoint, which holds no order, come after the joints.
+    fn sleeping_links(&self) -> Vec<(usize, Option<usize>)> {
+        let joint = |joint: &crate::joints::Joint| match (joint, joint.bodies()) {
+            (crate::joints::Joint::Guide { .. }, [body, _]) => (body, None),
+            (_, [a, b]) => (a, Some(b)),
+        };
+        let spring = |s: &SpringLink| (s.geometry.a, Some(s.geometry.b));
+        let torsion = |link: &crate::links::Link| {
+            let [a, b] = link.bodies();
+            (a, Some(b))
+        };
+        let mut links =
+            Vec::with_capacity(self.joints.len() + self.springs.len() + self.torsion.len());
+        let (mut joints, mut springs, mut torsions) = (0, 0, 0);
+        for mark in &self.link_order {
+            let next = match mark.kind {
+                LinkKind::Spring => self.springs.get(springs).map(spring),
+                LinkKind::Torsion => self.torsion.get(torsions).map(torsion),
+            };
+            let Some(next) = next else { continue };
+            let until = mark.joints.min(self.joints.len()).max(joints);
+            links.extend(self.joints[joints..until].iter().map(joint));
+            joints = until;
+            links.push(next);
+            match mark.kind {
+                LinkKind::Spring => springs += 1,
+                LinkKind::Torsion => torsions += 1,
+            }
+        }
+        links.extend(self.joints[joints..].iter().map(joint));
+        links.extend(self.springs[springs..].iter().map(spring));
+        links.extend(self.torsion[torsions..].iter().map(torsion));
+        links
     }
 
     /// Number of rotational springs installed in this system.
@@ -1903,6 +2063,7 @@ impl System {
             .and_then(|l| l.with_preload(preload))
             .ok_or(Error::InvalidSpring)?;
         self.torsion.push(link);
+        self.mark_link(LinkKind::Torsion);
         Ok(())
     }
 
@@ -1929,6 +2090,7 @@ impl System {
         .with_preload(preload)?;
         let id = self.torsion.len();
         self.torsion.push(link);
+        self.mark_link(LinkKind::Torsion);
         Some(id)
     }
 
@@ -2206,14 +2368,114 @@ impl System {
         result
     }
 
-    /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
-    /// fastest spring or contact oscillation. Errors leave the state unchanged.
-    /// Bushings enter the system matrix of the step as linearised implicit terms
-    /// (see `joints::implicit`), as in Chrono's implicit Euler step, with joints,
-    /// shafts and contacts alike. [Self::step_failure] names the cause of a
-    /// constraint failure.
+    /// `ChSystem::SetTimestepperType`, with the switch of ChSystem.cpp:474-524: [Type::Custom] changes nothing, and
+    /// [Type::EulerExplicitI] and [Type::EulerSemiImplicit], which C++ refuses with an exception, are refused here
+    /// with [Error::InvalidStep] and the state unchanged. The iteration limits that the switch sets (4 for
+    /// EULER_IMPLICIT, TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED and HHT) belong to the type.
+    ///
+    /// [Type]: crate::timestepper::Type
+    /// [Type::Custom]: crate::timestepper::Type::Custom
+    /// [Type::EulerExplicitI]: crate::timestepper::Type::EulerExplicitI
+    /// [Type::EulerSemiImplicit]: crate::timestepper::Type::EulerSemiImplicit
+    pub fn set_timestepper_type(&mut self, kind: crate::timestepper::Type) -> Result<(), Error> {
+        use crate::timestepper::Type;
+        match kind {
+            Type::Custom => {}
+            Type::EulerExplicitI | Type::EulerSemiImplicit => return Err(Error::InvalidStep),
+            _ => self.timestepper = kind,
+        }
+        Ok(())
+    }
+
+    /// Select behaviour of the compiled ChSystem (see [CompiledQuirks]). A change marks the system out of date.
+    pub fn set_compiled_quirks(&mut self, quirks: CompiledQuirks) {
+        self.compiled_quirks = quirks;
+        self.weight_cache = WeightCache::default();
+    }
+
+    pub fn compiled_quirks(&self) -> CompiledQuirks {
+        self.compiled_quirks
+    }
+
+    /// `ChSystem::ForceUpdate`: the next step updates the system at its start. Only
+    /// [CompiledQuirks::cached_weight] reads it.
+    pub fn force_update(&mut self) {
+        self.weight_cache.items = None;
+    }
+
+    // The item counts that mark a system out of date when an item is added or removed (ChAssembly.cpp:138-230).
+    fn item_counts(&self) -> [usize; 9] {
+        [
+            self.bodies.len(),
+            self.joints.len(),
+            self.springs.len(),
+            self.torsion.len(),
+            self.loads.len(),
+            self.link_loads.len(),
+            self.bushings.len(),
+            self.hydraulics.len(),
+            self.wheels.len(),
+        ]
+    }
+
+    // Gravity of each body for the step: the current one, or with cached weights the weight of the last update over
+    // the current mass.
+    fn step_gravity(&self, contacts: bool) -> Option<Vec<Vec3>> {
+        if !self.compiled_quirks.cached_weight {
+            return None;
+        }
+        let cache = &self.weight_cache;
+        let stale = cache.items != Some(self.item_counts())
+            || (self.nsc.is_some() && (contacts || !self.contact_reports.is_empty()));
+        Some(
+            self.next
+                .iter()
+                .enumerate()
+                .map(|(id, body)| match cache.weights.get(id) {
+                    Some(&weight) if !stale => weight / body.mass,
+                    _ => self.gravity,
+                })
+                .collect(),
+        )
+    }
+
+    /// `ChSystem::GetTimestepperType`. A new system uses EULER_IMPLICIT_LINEARIZED, as a ChSystem does.
+    pub fn timestepper_type(&self) -> crate::timestepper::Type {
+        self.timestepper
+    }
+
+    /// `ChSystem::DoStepDynamics` with the timestepper of [Self::set_timestepper_type]. Errors leave the state
+    /// unchanged; [Self::step_failure] names the cause of a constraint failure.
+    ///
+    /// - EULER_IMPLICIT_LINEARIZED (the default) solves one linear system for the velocities at the end of the
+    ///   step and moves the positions with them. Bushings enter its matrix as linearised implicit terms (see
+    ///   `joints::implicit`), with joints, shafts and contacts alike. Choose a step small enough to resolve the
+    ///   fastest spring or contact oscillation.
+    /// - EULER_EXPLICIT_II, RUNGE_KUTTA, HEUN and LEAPFROG take the stages of [Self::step_explicit] and serve the
+    ///   same systems: free bodies, rods and springs, without contacts. Any other content fails with
+    ///   [Error::ConstraintFailure].
+    /// - The other implicit types are not connected to the rigid world yet and fail with
+    ///   [Error::InvalidEnvironment]. So do [Self::step_filtered] and the coupled steps of other modules for any
+    ///   type but the default.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.step_with_loads(dt, |_| {})
+        use crate::timestepper::Type;
+        match self.timestepper {
+            Type::EulerImplicitLinearized => self.step_with_loads(dt, |_| {}),
+            kind => match kind.explicit() {
+                Some(method) => {
+                    self.step_failure = None;
+                    let stepper = crate::timestepper::ExplicitStepper {
+                        method,
+                        ..Default::default()
+                    };
+                    self.advance_explicit(dt, stepper, None).map(|_| ())
+                }
+                None => {
+                    self.step_failure = None;
+                    Err(Error::InvalidEnvironment)
+                }
+            },
+        }
     }
 
     // A YAML BB profile uses the requested iteration budget and accepts
@@ -2282,6 +2544,10 @@ impl System {
         select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.step_failure = None;
+        // The filtered, coupled and loaded steps are EULER_IMPLICIT_LINEARIZED steps: refuse them for another type.
+        if self.timestepper != crate::timestepper::Type::EulerImplicitLinearized {
+            return Err(Error::InvalidEnvironment);
+        }
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -2302,11 +2568,9 @@ impl System {
             body.rotation_state = None;
             body.scatter_qddot = None;
             body.orientation = body.orientation.normalized();
-            if !body.is_active() {
-                // Only springs and SMC contacts read the stored velocities.
-                body.velocity = Vec3::ZERO;
-                body.angular_velocity = Vec3::ZERO;
-            } else if body.limit_speed {
+            // An inactive body keeps its stored velocities up to the solve: springs, loads, bushings and SMC
+            // contacts read them (ChLoadable::LoadableGetStateBlockVelLevel), the solver does not.
+            if body.is_active() && body.limit_speed {
                 body.limit_velocities();
             }
         }
@@ -2395,14 +2659,8 @@ impl System {
                 .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
         }
         if self.sleeping {
-            if !self.joints.is_empty() || !self.torsion.is_empty() {
-                return Err(Error::InvalidEnvironment);
-            }
-            let links: Vec<[usize; 2]> = self
-                .springs
-                .iter()
-                .map(|s| [s.geometry.a, s.geometry.b])
-                .collect();
+            // Every ChLink requires waking, in the order the links were added.
+            let links = self.sleeping_links();
             sleep::manage(
                 &mut self.next,
                 self.time,
@@ -2455,9 +2713,14 @@ impl System {
             if !body.is_active() {
                 inactive.push((id, body.fixed));
                 body.fixed = true;
-                body.velocity = Vec3::ZERO;
-                body.angular_velocity = Vec3::ZERO;
             }
+        }
+        // The bushings evaluate their force at the stored velocities of inactive bodies; their matrix blocks keep
+        // the active bodies only.
+        let stiffness = self.implicit_stiffness(&self.next, dt)?;
+        for &(id, _) in &inactive {
+            self.next[id].velocity = Vec3::ZERO;
+            self.next[id].angular_velocity = Vec3::ZERO;
         }
         let mut material = self.nsc.filter(|_| !self.hits.is_empty());
         if let (Some(nsc), Some(limit)) = (&mut material, self.solver_settings.recovery_speed) {
@@ -2473,10 +2736,11 @@ impl System {
             }
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
-        let stiffness = self.implicit_stiffness(&self.next, dt)?;
+        let step_gravity = self.step_gravity(!self.hits.is_empty());
         for (id, body) in self.next.iter_mut().enumerate() {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
-            body.advance(self.gravity, dt, spin)?;
+            let gravity = step_gravity.as_ref().map_or(self.gravity, |g| g[id]);
+            body.advance(gravity, dt, spin)?;
         }
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
@@ -2490,7 +2754,32 @@ impl System {
             || shafts.is_some()
             || stiffness.is_some()
         {
-            let reactions = crate::joints::project_stiff(
+            // A ChLink between inactive bodies has no active constraint: an asleep body joined to asleep or fixed
+            // ones leaves the solve. `kept` maps the indices of the solve to those of the joint list.
+            let next = &self.next;
+            let kept: Vec<usize> = (0..self.joints.len())
+                .filter(|&index| {
+                    let ids = self.joints[index].bodies();
+                    !(ids.iter().all(|&i| next.get(i).is_some_and(|b| b.fixed))
+                        && ids
+                            .iter()
+                            .any(|&i| next.get(i).is_some_and(|b| b.sleep.asleep)))
+                })
+                .collect();
+            let all = kept.len() == self.joints.len();
+            let (joints, previous): (Vec<_>, Vec<_>) = if all {
+                (Vec::new(), Vec::new())
+            } else {
+                kept.iter()
+                    .map(|&i| (self.joints[i], self.reactions.get(i).copied().unwrap_or(0.)))
+                    .unzip()
+            };
+            let (joints, previous) = if all {
+                (&self.joints[..], &self.reactions[..])
+            } else {
+                (&joints[..], &previous[..])
+            };
+            let mut reactions = crate::joints::project_stiff(
                 (
                     self.joint_solver,
                     crate::joints::SolverSettings {
@@ -2498,7 +2787,7 @@ impl System {
                         ..self.solver_settings
                     },
                 ),
-                (&self.joints, &self.reactions, stiffness.as_ref()),
+                (joints, previous, stiffness.as_ref()),
                 shafts,
                 contacts,
                 &self.bodies,
@@ -2506,9 +2795,28 @@ impl System {
                 dt,
             )
             .map_err(|cause| {
-                self.step_failure = Some(cause);
+                self.step_failure = Some(match cause {
+                    StepFailure::Joint(i) if !all => {
+                        StepFailure::Joint(kept.get(i).copied().unwrap_or(i))
+                    }
+                    cause => cause,
+                });
                 Error::ConstraintFailure
             })?;
+            if !all {
+                // A left-out joint keeps the reaction it had.
+                let mut drives = self.reactions.clone();
+                drives.resize(self.joints.len(), 0.);
+                for (&i, &r) in kept.iter().zip(&reactions.drives) {
+                    drives[i] = r;
+                }
+                reactions.drives = drives;
+                let full = |i: &mut usize| *i = kept[*i];
+                reactions.sliders.iter_mut().for_each(|(i, _)| full(i));
+                reactions.universals.iter_mut().for_each(|(i, _)| full(i));
+                reactions.distances.iter_mut().for_each(|(i, _)| full(i));
+                reactions.links.iter_mut().for_each(|(i, _)| full(i));
+            }
             for body in &self.next {
                 body.validate()?;
             }
@@ -2695,6 +3003,12 @@ impl System {
         }
         self.time = time;
         self.custom_hits.clear();
+        if self.compiled_quirks.cached_weight {
+            // ChSystem::Update at the end of the step caches each weight with the gravity and mass of that time.
+            let gravity = self.gravity;
+            self.weight_cache.weights = self.bodies.iter().map(|b| gravity * b.mass).collect();
+            self.weight_cache.items = Some(self.item_counts());
+        }
         Ok(())
     }
 }
@@ -2743,6 +3057,8 @@ mod tests {
     #[test]
     fn gravity_and_off_center_force() {
         let mut system = System::new(Y * -10.0);
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut body = Body::new(2.0, X).unwrap();
         body.inertia = Vec3::new(1.0, 1.0, 2.0);
         body.apply_force_at(Y * 4.0, X * 2.0);
@@ -2765,6 +3081,8 @@ mod tests {
     #[test]
     fn gyroscopic_acceleration_in_rotated_principal_axes() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut body = Body::new(1.0, Vec3::ZERO).unwrap();
         body.inertia = Vec3::new(2.0, 3.0, 4.0);
         let q = Quat::from_axis_angle(X, std::f64::consts::FRAC_PI_2);
@@ -2781,6 +3099,8 @@ mod tests {
     #[test]
     fn damped_link_between_fixed_and_moving_anchors() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut base = Body::new(1.0, Vec3::ZERO).unwrap();
         base.fixed = true;
         let a = system.add_body(base);
@@ -2807,6 +3127,8 @@ mod tests {
     #[test]
     fn sphere_contact_conserves_momentum_and_cannot_pull() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut left = Body::new(1.0, Vec3::ZERO).unwrap();
         left.radius = 1.0;
         let mut right = Body::new(2.0, X * 1.9).unwrap();
@@ -2826,6 +3148,8 @@ mod tests {
     fn failed_step_preserves_time_state_and_loads() {
         assert!(Body::new(0.0, Vec3::ZERO).is_err());
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let a = system.add_body(Body::new(1.0, Vec3::ZERO).unwrap());
         let b = system.add_body(Body::new(1.0, Y).unwrap());
         assert_eq!(
@@ -2849,6 +3173,8 @@ mod tests {
             let mut system = System {
                 contact_stiffness: 100.,
                 contact_damping: 5.,
+                nsc: None,
+                joint_solver: crate::joints::Solver::Psor,
                 ..System::default()
             };
             let mut block = Body::cuboid(3., Vec3::ZERO, Vec3::new(4., 2., 2.)).unwrap();
@@ -2877,6 +3203,8 @@ mod tests {
     #[test]
     fn rotated_fixed_ramp_deflects_ball_along_its_normal() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut ramp = Body::cuboid(1., X, Vec3::new(8., 0.2, 1.)).unwrap();
         ramp.fixed = true;
         ramp.orientation = Quat::from_axis_angle(Z, std::f64::consts::FRAC_PI_4);
@@ -2897,6 +3225,8 @@ mod tests {
         let mut block = Body::cuboid(1., Vec3::ZERO, X + Y + Z).unwrap();
         block.radius = 0.5;
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         system.add_body(block);
         assert_eq!(system.step(0.01), Err(Error::InvalidBody));
         assert_eq!(system.time(), 0.);
@@ -2907,6 +3237,8 @@ mod tests {
         let mut system = System {
             contact_stiffness: 100.0,
             contact_damping: 0.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         let lengths = Vec3::new(2.0, 2.0, 2.0);
@@ -2927,6 +3259,8 @@ mod tests {
         let mut system = System {
             contact_stiffness: 0.0,
             contact_damping: 2.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(6., 6., 2.)).unwrap();
@@ -2945,6 +3279,8 @@ mod tests {
     fn sliding_ball_spins_up_and_rolling_ball_has_no_slip() {
         let mut system = System {
             contact_stiffness: 100.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(4.0, 4.0, 1.0)).unwrap();
@@ -2992,6 +3328,8 @@ mod tests {
     fn spinning_sphere_transfers_tangential_momentum() {
         let mut system = System {
             contact_stiffness: 100.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         assert!(system.set_friction(0.3, 0.01));
@@ -3015,6 +3353,8 @@ mod tests {
     fn sliding_friction_opposes_box_twist_at_each_witness() {
         let mut system = System {
             contact_stiffness: 100.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         assert!(system.set_friction(0.5, 0.01));

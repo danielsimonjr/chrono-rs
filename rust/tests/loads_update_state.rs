@@ -1,7 +1,7 @@
 //! `Bushing::compiled_quirks`: `ChLoadBase::Update` (ChLoad.cpp:45-51) ends with the last forward difference of
 //! `ChLoadCustomMultiple::ComputeJacobian` (ChLoad.cpp:449-457), a `ComputeQ` at the angular velocity of B about its own z
 //! axis plus 1e-8 rad/s, and the step applies that `Q`. Analytic checks: the wrench with the option equals the wrench
-//! without it at that moved state, the Jacobians are those of the state, and a damper about z between a fixed body and a
+//! without it at that moved state, the Jacobians are those of the state (R but for rounding), and a damper about z between a fixed body and a
 //! body at rest turns the body in one step by `-dt c 1e-8 / (I + dt c)` (linearized implicit Euler with `R = c`), where
 //! the documented default leaves it at rest.
 use chrono_rs::{
@@ -77,8 +77,18 @@ fn the_wrench_is_that_of_the_last_jacobian_evaluation() {
     assert_eq!(at_update, at_moved);
     let at_state = plain.response(&bodies).unwrap();
     assert_ne!(at_update.wrench, at_state.wrench);
-    // The Jacobians differentiate about the state either way.
-    assert_eq!(quirks.jacobians(&bodies), plain.jacobians(&bodies));
+    // The Jacobians differentiate about the state either way: the same Q and K. The compiled R loop adds and subtracts
+    // 1e-8 on each velocity (ChLoad.cpp:449-457), so R differs by a rounding of the force over 1e-8 at most.
+    let (a, b) = (
+        quirks.jacobians(&bodies).unwrap(),
+        plain.jacobians(&bodies).unwrap(),
+    );
+    assert_eq!((a.q, a.stiffness), (b.q, b.stiffness));
+    let force = a.q.iter().fold(0f64, |m, v| m.max(v.abs()));
+    let bound = 64. * f64::EPSILON * force / DELTA;
+    for (x, y) in a.damping.iter().flatten().zip(b.damping.iter().flatten()) {
+        assert!((x - y).abs() <= bound, "{x} vs {y}, bound {bound}");
+    }
     // The change of the wrench is the damping times the change of the rate, about 1e-8 relative here.
     for i in 0..6 {
         let change = at_update.wrench[i] - at_state.wrench[i];

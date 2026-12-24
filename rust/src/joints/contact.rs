@@ -8,14 +8,16 @@ use crate::{
     solver::Constraint,
 };
 
-// Preserve a unit quaternion supplied by the caller. Normalizing it
-// twice can change the contact rows even at an identical restart pose.
+// The quaternion that ChBody stores: the raw product of the last step, or the
+// quaternion supplied by the caller as given (ChFrame::SetRot does not
+// normalize it), so that a pose a few ulps off unit integrates as compiled.
+// A quaternion further than 1e-12 from unit is normalized.
 pub(crate) fn rotation(body: &Body) -> Quat {
-    if let Some((q, _)) = body.rotation_state() {
+    if let Some(q) = body.raw_quaternion() {
         return q;
     }
     let q = body.orientation;
-    if (q.norm() - 1.).abs() <= f64::EPSILON {
+    if (q.norm() - 1.).abs() <= 1e-12 {
         q
     } else {
         q.normalized()
@@ -125,15 +127,22 @@ impl Body {
 
     pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
         let (q, d) = self.rotation_state?;
+        (self.raw_quaternion().is_some() && self.angular_velocity == parent_rate(q, d))
+            .then_some((q, d))
+    }
+
+    /// The raw quaternion of the last step while the orientation is that of the step. An angular velocity set since
+    /// then keeps it, as ChFrameMoving::SetAngVelParent keeps the quaternion that ChBody stores.
+    pub(crate) fn raw_quaternion(&self) -> Option<Quat> {
+        let (q, d) = self.rotation_state?;
         let norm = d.norm();
         let dot = q.w * d.w + q.vector().dot(d.vector());
         (!self.fixed
             && (q.norm() - 1.).abs() <= 1e-12
             && norm.is_finite()
             && dot.abs() <= 1e-12 * norm
-            && self.orientation == q.normalized()
-            && self.angular_velocity == parent_rate(q, d))
-        .then_some((q, d))
+            && self.orientation == q.normalized())
+        .then_some(q)
     }
 
     pub(crate) fn continue_rotation(&self, next: &mut Body, dt: f64) {
@@ -436,6 +445,64 @@ pub(super) fn accumulate(
 mod tests {
     use super::*;
     use crate::{geometry::Contact, math::Quat, solver::Psor};
+
+    /// ChBody integrates and collides at the quaternion as stored: a pose 4e-16 off unit stays raw, and the first
+    /// increment is the raw product q_old * rel_q of ChBody::IntStateIncrement.
+    #[test]
+    fn a_pose_a_few_ulps_off_unit_stays_raw() {
+        let scale = 1. + 4e-16;
+        let q = Quat::new(0.6 * scale, 0.8 * scale, 0., 0.);
+        assert!((q.norm() - 1.).abs() > f64::EPSILON);
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        body.orientation = q;
+        body.angular_velocity = Vec3::new(0.3, -2., 1.5);
+        assert_eq!(rotation(&body), q);
+        let spin = Vec3::new(0.3, -2., 1.5);
+        let mut next = body.clone();
+        scatter(&mut next, rotation(&body), spin, 1e-3);
+        let (raw, _) = next.rotation_state().unwrap();
+        let v = spin * 1e-3;
+        let half = 0.5 * v.norm();
+        let rel = Quat::new(half.cos(), 0., 0., 0.);
+        let k = half.sin() / v.norm();
+        let rel = Quat::new(rel.w, v.x * k, v.y * k, v.z * k);
+        let expected = q * rel;
+        for (a, e) in [raw.w, raw.x, raw.y, raw.z]
+            .into_iter()
+            .zip([expected.w, expected.x, expected.y, expected.z])
+        {
+            assert!(
+                (a - e).abs() <= 4. * f64::EPSILON,
+                "{raw:?} vs {expected:?}"
+            );
+        }
+        assert_ne!(raw, raw.normalized());
+        // A quaternion far from unit is normalized.
+        body.orientation = Quat::new(0.6, 0.8, 0., 1e-5);
+        assert_eq!(rotation(&body), body.orientation.normalized());
+    }
+
+    /// ChFrameMoving::SetAngVelParent keeps the stored quaternion: a new angular velocity on a stepped body keeps the
+    /// raw quaternion of the step and gives the derivative of the new velocity.
+    #[test]
+    fn a_new_angular_velocity_keeps_the_raw_quaternion() {
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        body.orientation = Quat::new(0.6, 0.8, 0., 0.);
+        let q = rotation(&body);
+        scatter(&mut body, q, Vec3::new(0.3, -2., 1.5), 1e-3);
+        let (raw, _) = body.rotation_state().unwrap();
+        let spin = Vec3::new(-4., 0.5, 2.);
+        body.angular_velocity = spin;
+        assert_eq!(body.raw_quaternion(), Some(raw));
+        assert_eq!(rotation(&body), raw);
+        // The spin in body axes is taken at the raw quaternion.
+        let local = local_spin(&body, spin);
+        assert!((raw.normalized().rotate(local) - spin).norm() <= 1e-14);
+        assert_eq!(body.collision_rotation(), raw);
+        // A changed orientation drops it.
+        body.orientation = Quat::new(1., 0., 0., 0.);
+        assert!(body.raw_quaternion().is_none());
+    }
 
     fn material() -> Nsc {
         Nsc {

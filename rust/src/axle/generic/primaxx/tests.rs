@@ -170,7 +170,13 @@ fn both_shocks_follow_the_housing_and_use_installed_lengths() {
     // element is reset to the JSON free length of 0.3948 m.
     for (k, &id) in axle.springs.iter().enumerate() {
         let state = world.spring_state(id).unwrap();
-        let length = if k % 2 == 0 { 0.25 } else { 0.347 };
+        // ShockLB, then ShockAH on each side, as ReportSuspensionForce lists them.
+        let length = match axle.spring_names[k].0.as_str() {
+            "ShockAH" => 0.25,
+            "ShockLB" => 0.347,
+            name => panic!("unexpected TSDA {name}"),
+        };
+        assert_eq!(axle.spring_names[k].1, k / 2);
         assert!((state.length - length).abs() < 1e-12);
         assert!(state.force.abs() < 1e-8);
     }
@@ -179,8 +185,8 @@ fn both_shocks_follow_the_housing_and_use_installed_lengths() {
     housing.velocity.z = 0.25;
     housing.angular_velocity.x = 0.2;
     for (i, side) in [1., -1.].into_iter().enumerate() {
-        let ah = world.spring_state(axle.springs[2 * i]).unwrap();
-        let lb = world.spring_state(axle.springs[2 * i + 1]).unwrap();
+        let ah = world.spring_state(axle.springs[2 * i + 1]).unwrap();
+        let lb = world.spring_state(axle.springs[2 * i]).unwrap();
         let compression_rate = 0.25 + 0.2 * 0.65 * side;
         assert!((ah.velocity + compression_rate).abs() < 1e-12);
         assert!((lb.velocity + compression_rate).abs() < 1e-12);

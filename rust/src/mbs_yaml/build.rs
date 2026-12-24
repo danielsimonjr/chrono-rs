@@ -492,6 +492,8 @@ impl Builder<'_> {
                 name: name.into(),
                 reason: "invalid box dimensions".into(),
             })?);
+            // The default safe margin of ChCollisionModel (ChCollisionModel.cpp:26), as Body::cuboid sets it.
+            body.set_safe_margin(Body::SAFE_MARGIN);
             s.material
         };
         let Some(m) = usize::try_from(material)
@@ -682,7 +684,7 @@ impl Builder<'_> {
                 }) => (
                     zero,
                     Response::Degressive {
-                        coefficient: *c,
+                        coefficients: *c,
                         compression: *compression,
                         expansion: *expansion,
                     },

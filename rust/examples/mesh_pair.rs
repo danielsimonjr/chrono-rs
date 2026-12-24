@@ -10,6 +10,7 @@ use std::{env, fs};
 
 fn scene() -> System {
     let mut world = System::new(-10. * Vec3::Z);
+    world.set_spring_damper();
     // The closed form is the compression of the swept layers, which the analytic path reports.
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     // Floor faces up, plate faces down. The plate centroid is over the

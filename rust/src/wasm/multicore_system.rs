@@ -7,9 +7,10 @@ use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::links::{LinkLock, LockKind};
 use crate::multicore_contact::particles::{
-    FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
+    ElasticSettings, FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
 };
 use crate::multicore_contact::settings::SolverType;
+use crate::multicore_contact::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
 use crate::multicore_contact::Mode;
@@ -34,11 +35,13 @@ const MAX_SHAPES: usize = 64;
 const WASM_CONTACTS: usize = 8192;
 
 thread_local! {
-    static SYSTEM: RefCell<Option<SystemNsc>> = const { RefCell::new(None) };
-    static SMC: RefCell<Option<SystemSmc>> = const { RefCell::new(None) };
+    pub(super) static SYSTEM: RefCell<Option<SystemNsc>> = const { RefCell::new(None) };
+    pub(super) static SMC: RefCell<Option<SystemSmc>> = const { RefCell::new(None) };
 }
 
-const KINDS: [SolverType; 8] = [
+/// The solver codes of the exports: the iterations, then the values that
+/// name no solver ([`SolverType::has_solver`]), which a system refuses.
+pub(super) const KINDS: [SolverType; 15] = [
     SolverType::Apgd,
     SolverType::ApgdRef,
     SolverType::Bb,
@@ -47,9 +50,16 @@ const KINDS: [SolverType; 8] = [
     SolverType::GaussSeidel,
     SolverType::ConjugateGradient,
     SolverType::MinRes,
+    SolverType::SteepestDescent,
+    SolverType::GradientDescent,
+    SolverType::ConjugateGradientSquared,
+    SolverType::BiconjugateGradient,
+    SolverType::BiconjugateGradientStab,
+    SolverType::QuasiMinimumResidual,
+    SolverType::Pdip,
 ];
 
-fn code(v: f64, limit: usize) -> Option<usize> {
+pub(super) fn code(v: f64, limit: usize) -> Option<usize> {
     (v >= 0. && v < limit as f64 && v.fract() == 0.).then_some(v as usize)
 }
 
@@ -99,7 +109,7 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
         if !power_tolerance.is_finite() {
             return None;
         }
-        let kind = KINDS[code(kind, 8)?];
+        let kind = KINDS[code(kind, KINDS.len())?];
         if !(alpha.is_finite() && alpha >= 0. && recovery.is_finite() && tolerance.is_finite() && tolerance >= 0.) {
             return None;
         }
@@ -162,7 +172,8 @@ pub extern "C" fn multicore_nsc_measures() -> i32 {
     })
 }
 
-/// `ChangeSolverType` with the codes of [`multicore_nsc_configure`].
+/// `ChangeSolverType` with the codes of [`multicore_nsc_configure`]. False,
+/// with the system unchanged, as [`SystemNsc::change_solver_type`] refuses.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_change_solver(kind: u32) -> bool {
     let Some(&kind) = KINDS.get(kind as usize) else {
@@ -170,8 +181,7 @@ pub extern "C" fn multicore_nsc_change_solver(kind: u32) -> bool {
     };
     SYSTEM.with_borrow_mut(|slot| {
         slot.as_mut()
-            .map(|sys| sys.change_solver_type(kind))
-            .is_some()
+            .is_some_and(|sys| sys.change_solver_type(kind))
     })
 }
 
@@ -209,7 +219,7 @@ pub extern "C" fn multicore_nsc_add_body(shapes: usize) -> i32 {
 // The NSC material of a shape record: friction, cohesion, compliance,
 // tangential compliance, rolling and spinning friction, rolling and
 // spinning compliance.
-fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
+pub(super) fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
     if m.len() != NSC_MATERIAL || !m.iter().all(|&x| material_value(x)) {
         return None;
     }
@@ -226,7 +236,7 @@ fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
 }
 
 // The SMC material of a shape record (see multicore_smc_system_add_body).
-fn smc_material(m: &[f64]) -> Option<ContactMaterialSmc> {
+pub(super) fn smc_material(m: &[f64]) -> Option<ContactMaterialSmc> {
     if m.len() != SMC_SHAPE - GEOMETRY || !m.iter().all(|&x| material_value(x)) {
         return None;
     }
@@ -529,6 +539,189 @@ pub extern "C" fn multicore_smc_system_add_link(kind: u32, body1: usize, body2: 
     .map_or(-1, |i| i as i32)
 }
 
+// A shaft from DATA: inertia (kg m²), angle (rad), speed (rad/s), applied
+// load (N m) and the fixed flag (0 or 1).
+fn shaft_record() -> Option<Shaft> {
+    DATA.with_borrow(|d| {
+        let &[inertia, angle, speed, torque, fixed] = &d[..] else {
+            return None;
+        };
+        let fixed = match fixed {
+            0. => false,
+            1. => true,
+            _ => return None,
+        };
+        Some(Shaft {
+            inertia,
+            angle,
+            speed,
+            torque,
+            fixed,
+        })
+    })
+}
+
+// A shaft item from DATA by `kind` (see multicore_nsc_add_shaft_link).
+fn shaft_link_record(kind: u32) -> Option<ShaftLink> {
+    let shaft = |v: f64| code(v, crate::multicore_contact::shafts::MAX_SHAFTS);
+    let body = |v: f64| code(v, crate::multicore_contact::constraints::MAX_BODIES);
+    DATA.with_borrow(|d| match (kind, &d[..]) {
+        (0, &[a, b, ratio]) => ShaftLink::gear(shaft(a)?, shaft(b)?, ratio),
+        (1, &[a, b, c, x, y, z, ratio]) => {
+            ShaftLink::gearbox(shaft(a)?, shaft(b)?, body(c)?, Vec3::new(x, y, z), ratio)
+        }
+        (2, &[a, b, c, x1, y1, z1, x2, y2, z2, ratio]) => ShaftLink::gearbox_angled(
+            shaft(a)?,
+            shaft(b)?,
+            body(c)?,
+            [Vec3::new(x1, y1, z1), Vec3::new(x2, y2, z2)],
+            ratio,
+        ),
+        (3, &[a, b, c, r1, r2, r3]) => {
+            ShaftLink::planetary([shaft(a)?, shaft(b)?, shaft(c)?], [r1, r2, r3])
+        }
+        (4, &[a, b, c, t0]) => ShaftLink::planetary_ordinary([shaft(a)?, shaft(b)?, shaft(c)?], t0),
+        (5, &[a, c, x, y, z]) => ShaftLink::body_rotation(shaft(a)?, body(c)?, Vec3::new(x, y, z)),
+        _ => None,
+    })
+}
+
+// The state of the shafts: the shaft and motor counts, then the angle,
+// speed and acceleration of each shaft, the integrated speed of each motor
+// and the reaction of each item.
+fn shaft_records(set: &ShaftSet) -> Vec<f64> {
+    let (ns, nm) = (set.shafts().len(), set.motors().len());
+    let mut out = Vec::with_capacity(2 + 3 * ns + nm + set.links().len());
+    out.extend([ns as f64, nm as f64]);
+    for (s, a) in set.shafts().iter().zip(set.accelerations()) {
+        out.extend([s.angle, s.speed, *a]);
+    }
+    out.extend(set.motors().iter().map(|m| m.aux));
+    out.extend(set.reactions());
+    out
+}
+
+pub(super) fn put(out: Vec<f64>) -> i32 {
+    let n = out.len() as i32;
+    DATA.set(out);
+    n
+}
+
+/// `AddShaft` ([`SystemNsc::add_shaft`]): DATA holds the inertia (kg m²),
+/// angle (rad), speed (rad/s), applied load (N m) and fixed flag (0 or 1).
+/// Returns the shaft index, or -1 with nothing added (no system, more than
+/// 4096 shafts, an invalid value).
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_shaft() -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| slot.as_mut()?.add_shaft(shaft_record()?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_shaft`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_shaft() -> i32 {
+    SMC.with_borrow_mut(|slot| slot.as_mut()?.add_shaft(shaft_record()?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// Replace the state of shaft `index` with the record of
+/// [`multicore_nsc_add_shaft`] in DATA. False, with nothing changed,
+/// without a system, for an index out of range or an invalid value.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_shaft(index: usize) -> bool {
+    let Some(shaft) = shaft_record() else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_shaft(index, shaft)))
+}
+
+/// [`multicore_nsc_set_shaft`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_shaft(index: usize) -> bool {
+    let Some(shaft) = shaft_record() else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_shaft(index, shaft)))
+}
+
+/// `Add` of a shaft item ([`SystemNsc::add_shaft_link`]) of `kind`, DATA
+/// holding: 0 `ChShaftsGear` (shafts a, b, ratio); 1 `ChShaftsGearbox`
+/// (shafts a, b, body, direction (3) as given to `Initialize`, ratio); 2
+/// `ChShaftsGearboxAngled` (shafts a, b, body, two directions (3 each),
+/// ratio); 3 `ChShaftsPlanetary` (shafts a, b, c, ratios r1, r2, r3); 4
+/// `ChShaftsPlanetary` with the ordinary ratio (shafts a, b, c, t0); 5
+/// `ChShaftBodyRotation` (shaft, body, direction (3)). Returns the item
+/// index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_shaft_link(kind: u32) -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| slot.as_mut()?.add_shaft_link(shaft_link_record(kind)?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_shaft_link`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_shaft_link(kind: u32) -> i32 {
+    SMC.with_borrow_mut(|slot| slot.as_mut()?.add_shaft_link(shaft_link_record(kind)?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// `AddLink` of a motor with one variable ([`SystemNsc::add_motor`]): its
+/// speed in the next step and its integrated speed. Returns the motor
+/// index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_motor(speed: f64, aux: f64) -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| slot.as_mut()?.add_motor(MotorVariable { speed, aux }))
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_motor`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_motor(speed: f64, aux: f64) -> i32 {
+    SMC.with_borrow_mut(|slot| slot.as_mut()?.add_motor(MotorVariable { speed, aux }))
+        .map_or(-1, |i| i as i32)
+}
+
+/// The speed of motor `index` in the next step. False, with nothing
+/// changed, without a system, for an index out of range or a speed that is
+/// not finite.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_motor_speed(index: usize, speed: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|s| s.set_motor_speed(index, speed))
+    })
+}
+
+/// [`multicore_nsc_set_motor_speed`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_motor_speed(index: usize, speed: f64) -> bool {
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|s| s.set_motor_speed(index, speed))
+    })
+}
+
+/// The shaft state: DATA receives the shaft count, the motor count, the
+/// angle, speed and acceleration of each shaft, the integrated speed of each motor and the reaction torque
+/// of each item after the last step; returns the DATA length, or -1
+/// without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_shafts() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| Some(shaft_records(slot.as_ref()?.shafts())))
+        .map_or(-1, put)
+}
+
+/// [`multicore_nsc_shafts`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_shafts() -> i32 {
+    SMC.with_borrow(|slot| Some(shaft_records(slot.as_ref()?.shafts())))
+        .map_or(-1, put)
+}
+
 // 15 values per row: the bodies, Cq_a, Cq_b and the right-hand side.
 fn row_records(rows: &[BilateralRow]) -> Option<Vec<f64>> {
     let mut out = Vec::new();
@@ -698,6 +891,146 @@ pub extern "C" fn multicore_nsc_particles() -> i32 {
             Some(n)
         })
         .unwrap_or(-1)
+}
+
+/// Values of the elastoplastic fields of a container record.
+const ELASTIC: usize = 9;
+
+fn with_container<T>(f: impl FnOnce(&mut ParticleContainer) -> Option<T>) -> Option<T> {
+    SYSTEM.with_borrow_mut(|slot| f(slot.as_mut()?.particles_mut()?))
+}
+
+/// The fields of the installed container that no step reads
+/// ([`ElasticSettings`], [`ParticleContainer::set_shear_tensor`],
+/// [`ParticleContainer::set_shear_trace`]) and `start_row`, which the next
+/// step replaces. DATA holds the yield stress, Poisson ratio, Young's
+/// modulus, hardening coefficient, the Lamé parameters lambda and mu,
+/// theta_s, theta_c and alpha_flip, then `tensors` shear tensors of 9
+/// values row by row, then `traces` shear traces; both counts are 0 or, for
+/// a fluid, the particle count. False, with nothing changed, without a
+/// container, for another count or DATA length or a value that is not
+/// finite.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_container(
+    tensors: usize,
+    traces: usize,
+    start_row: u32,
+) -> bool {
+    if tensors > MAX_PARTICLES || traces > MAX_PARTICLES {
+        return false;
+    }
+    with_container(|c| {
+        DATA.with_borrow(|d| {
+            if d.len() != ELASTIC + 9 * tensors + traces {
+                return None;
+            }
+            let (e, rest) = d.split_at(ELASTIC);
+            let (shear, trace) = rest.split_at(9 * tensors);
+            let shear: Vec<[[f64; 3]; 3]> = shear
+                .as_chunks::<9>()
+                .0
+                .iter()
+                .map(|m| [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]])
+                .collect();
+            let elastic = ElasticSettings {
+                yield_stress: e[0],
+                nu: e[1],
+                youngs_modulus: e[2],
+                hardening_coefficient: e[3],
+                lame_lambda: e[4],
+                lame_mu: e[5],
+                theta_s: e[6],
+                theta_c: e[7],
+                alpha_flip: e[8],
+            };
+            let mut next = c.clone();
+            let ok = next.set_elastic(elastic)
+                && next.set_shear_tensor(&shear)
+                && next.set_shear_trace(trace);
+            ok.then(|| {
+                next.set_start_row(start_row);
+                *c = next;
+            })
+        })
+    })
+    .is_some()
+}
+
+/// The record of [`multicore_nsc_set_container`] with the counts of the
+/// last step: DATA receives the 9 elastoplastic values, `start_row`, the
+/// rigid-particle contacts, the particle pairs and the neighbour entries
+/// ([`SystemNsc::container_counts`]), the numbers of shear tensors and of
+/// shear traces, then the tensors and the traces; returns the DATA length,
+/// or -1 without a container.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_container() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let sys = slot.as_ref()?;
+            let c = sys.particles()?;
+            let counts = sys.container_counts()?;
+            let (e, tensors, traces) = (c.elastic(), c.shear_tensor(), c.shear_trace());
+            let mut out = Vec::new();
+            out.try_reserve_exact(ELASTIC + 6 + 9 * tensors.len() + traces.len())
+                .ok()?;
+            out.extend([
+                e.yield_stress,
+                e.nu,
+                e.youngs_modulus,
+                e.hardening_coefficient,
+                e.lame_lambda,
+                e.lame_mu,
+                e.theta_s,
+                e.theta_c,
+                e.alpha_flip,
+                f64::from(c.start_row()),
+                counts.rigid_contacts as f64,
+                counts.pairs as f64,
+                counts.neighbors as f64,
+                tensors.len() as f64,
+                traces.len() as f64,
+            ]);
+            out.extend(tensors.iter().flatten().flatten());
+            out.extend(traces);
+            Some(put(out))
+        })
+        .unwrap_or(-1)
+}
+
+/// `SetPos` and `SetPosDt` of particle `index` (insertion order) of the
+/// installed container: DATA holds the position (m) and the velocity (m/s).
+/// False, with nothing changed, without a container, for an index out of
+/// range or a value that is not finite.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_particle(index: usize) -> bool {
+    with_container(|c| {
+        DATA.with_borrow(|d| {
+            let &[x, y, z, u, v, w] = &d[..] else {
+                return None;
+            };
+            let velocity = Vec3::new(u, v, w);
+            let ok = velocity.is_finite() && c.set_position(index, Vec3::new(x, y, z));
+            (ok && c.set_velocity(index, velocity)).then_some(())
+        })
+    })
+    .is_some()
+}
+
+/// The empty virtual functions of `Ch3DOFContainer`, by `kind`: 0
+/// `ComputeDOF`, 1 `InnerSolve`, 2 `UpdateRhs`. They change nothing.
+/// False without a container or for another `kind`.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_container_hook(kind: u32) -> bool {
+    with_container(|c| {
+        match kind {
+            0 => c.compute_dof(),
+            1 => c.inner_solve(),
+            2 => c.update_rhs(),
+            _ => return None,
+        }
+        Some(())
+    })
+    .is_some()
 }
 
 /// `GetFluidDensity`: DATA receives the density of every particle of a

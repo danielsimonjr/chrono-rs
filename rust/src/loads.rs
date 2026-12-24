@@ -22,6 +22,35 @@ pub enum Modulation {
     },
 }
 
+impl Modulation {
+    /// The modulation of a flat record: `kind` 0 constant (`a`), 1 ramp (intercept `a`, slope `b`), 2 sine (amplitude
+    /// `a`, frequency `b` in Hz, phase `c` in rad, shift `d`) or 3 sine step (from `c` at `a` to `d` at `b`); parameters
+    /// that the kind does not use are ignored. None for any other kind, a fraction included. The values are checked
+    /// by the users of the modulation.
+    pub fn unpack(kind: f64, [a, b, c, d]: [f64; 4]) -> Option<Self> {
+        Some(match kind {
+            0. => Self::Constant(a),
+            1. => Self::Ramp {
+                intercept: a,
+                slope: b,
+            },
+            2. => Self::Sine {
+                amplitude: a,
+                frequency_hz: b,
+                phase: c,
+                shift: d,
+            },
+            3. => Self::SineStep {
+                start: a,
+                end: b,
+                from: c,
+                to: d,
+            },
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyLoad {
     pub body: usize,
@@ -58,14 +87,15 @@ pub struct Bushing {
     /// Let the damping matrix act once in a step. ChTimestepperEulerImplicitLinearized solves
     /// `(M + dt R + dt² K) v = M v0 + dt Q(x0, v0)`: the damper acts at the start velocity in `Q` and again at the end velocity
     /// through `dt R`, so it takes twice the momentum at any step size. False (the default) gives that motion of Chrono. True
-    /// adds `dt R v0` to the momentum, which is the first Newton iteration of the implicit Euler method.
+    /// adds `dt R v0` of the bodies that are not fixed to the momentum, which is the first Newton iteration of the implicit Euler method.
     pub consistent_damping: bool,
     /// Evaluate the load as the compiled class leaves it. `ChLoadBase::Update` (ChLoad.cpp:45-51) calls `ComputeQ` at the
     /// state and then `ComputeJacobian`, whose last forward difference (ChLoad.cpp:449-457) calls `ComputeQ` at the angular
     /// velocity of B about its own z axis plus 1e-8 rad/s and is not undone: the step applies that `Q`, and
     /// the stored force and torque are those of that evaluation. True applies and reports the wrench there; a plastic
     /// history moves from one evaluation there, which agrees with C++ inside the yield limit only (C++ also moves it in the
-    /// other 24 `ComputeQ` calls of the update). [Bushing::jacobians] still differentiates at the state. False (the default)
+    /// other 24 `ComputeQ` calls of the update). [Bushing::jacobians] still differentiates at the state,
+    /// with the rounding that the compiled loop leaves in the velocities. False (the default)
     /// evaluates at the state. The change is the damping column of that coordinate times 1e-8.
     pub compiled_quirks: bool,
 }

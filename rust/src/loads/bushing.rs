@@ -21,7 +21,7 @@ pub struct BushingJacobians {
 pub(crate) struct ImplicitTerms {
     /// `dt R + dt² K`.
     pub matrix: [[f64; 12]; 12],
-    /// `dt R v0` for a damper that acts once, otherwise zero.
+    /// `dt R v0` over the bodies that are not fixed, for a damper that acts once, otherwise zero.
     pub momentum: [f64; 12],
 }
 
@@ -182,6 +182,10 @@ impl Bushing {
     /// in ChBody::IntStateIncrement, with the angular velocity in the body frame held. All differences start from one
     /// plastic history. ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrices at the yield
     /// limit depend on the order of the evaluations in C++; inside the limit they agree.
+    ///
+    /// With [Bushing::compiled_quirks], `R` follows the loop of ChLoad.cpp:449-457: each column adds 1e-8 to its velocity
+    /// and subtracts it again, and `1 + 1e-8 - 1e-8` is not 1. The later columns read a velocity one rounding off, which
+    /// moves every entry of a column by up to a rounding of the force over 1e-8.
     pub fn jacobians(&self, bodies: &[Body]) -> Option<BushingJacobians> {
         const DELTA: f64 = super::JACOBIAN_DELTA;
         let pair = [
@@ -197,6 +201,8 @@ impl Bushing {
         };
         let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
         let q = generalized(&pair)?;
+        // The velocity state of the compiled loop; it lives across the columns of R.
+        let mut state = Self::velocity_state([&pair[0], &pair[1]]);
         let (k, r) = crate::fea::jacobian::backward_jacobians(&q, 12, true, DELTA, |j, rate| {
             let (k, axis) = (j / 6, j % 6);
             let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
@@ -211,6 +217,16 @@ impl Bushing {
                         * crate::math::Quat::from_axis_angle(unit, DELTA))
                     .normalized();
                     body.angular_velocity = body.orientation.rotate(local);
+                }
+                // Every column of the compiled loop reads the velocity state that the earlier columns left behind.
+                (_, true) if self.compiled_quirks => {
+                    state[j] += DELTA;
+                    for (body, v) in work.iter_mut().zip(state.as_chunks::<6>().0) {
+                        body.velocity = Vec3::new(v[0], v[1], v[2]);
+                        body.angular_velocity =
+                            body.orientation.rotate(Vec3::new(v[3], v[4], v[5]));
+                    }
+                    state[j] -= DELTA;
                 }
                 (true, true) => body.velocity += unit * DELTA,
                 (false, true) => {
@@ -230,6 +246,19 @@ impl Bushing {
         })
     }
 
+    /// `LoadGetStateBlock_w` of the pair: per body, the world velocity, then the angular velocity in the body frame.
+    fn velocity_state(pair: [&Body; 2]) -> [f64; 12] {
+        let mut state = [0.; 12];
+        for (part, body) in state.as_chunks_mut::<6>().0.iter_mut().zip(pair) {
+            let (v, w) = (
+                body.velocity,
+                body.orientation.conjugate().rotate(body.angular_velocity),
+            );
+            *part = [v.x, v.y, v.z, w.x, w.y, w.z];
+        }
+        state
+    }
+
     /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, from
     /// [Bushing::jacobians]. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at its yield
     /// limit, a further displacement does not change the force. Without damping, two free bodies then gain energy in C++
@@ -237,26 +266,15 @@ impl Bushing {
     pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
         let jacobians = self.jacobians(bodies)?;
         let pair = [bodies.get(self.a)?, bodies.get(self.b)?];
-        // The velocity state: per body, the world velocity, then the angular velocity in the body frame.
-        let mut start = [0.; 12];
-        for (k, body) in pair.iter().enumerate() {
-            let spin = body.orientation.conjugate().rotate(body.angular_velocity);
-            start[6 * k..6 * k + 6].copy_from_slice(&[
-                body.velocity.x,
-                body.velocity.y,
-                body.velocity.z,
-                spin.x,
-                spin.y,
-                spin.z,
-            ]);
-        }
+        let start = Self::velocity_state(pair);
         let mut matrix = [[0.; 12]; 12];
         let mut momentum = [0.; 12];
         for i in 0..12 {
             for j in 0..12 {
                 let damper = dt * jacobians.damping[i][j];
                 matrix[i][j] = dt * dt * jacobians.stiffness[i][j] + damper;
-                if self.consistent_damping {
+                // The velocity of a fixed body is data in the force, not an unknown of the solve.
+                if self.consistent_damping && !pair[j / 6].fixed {
                     momentum[i] += damper * start[j];
                 }
             }
@@ -411,5 +429,63 @@ mod tests {
         };
         assert!(Bushing::new(0, 1, invalid, ZERO, ZERO, &bodies).is_none());
         assert!(Bushing::new(0, 0, Frame::IDENTITY, ZERO, ZERO, &bodies).is_none());
+    }
+
+    #[test]
+    fn compiled_damping_follows_the_column_loop_with_a_stored_velocity() {
+        const DELTA: f64 = crate::loads::JACOBIAN_DELTA;
+        let mut bodies = pair();
+        let (mut k, mut d) = (ZERO, ZERO);
+        for i in 0..6 {
+            k[i][i] = 10. + i as f64;
+            d[i][i] = 2. + 0.5 * i as f64;
+        }
+        (k[0][4], k[4][0], d[1][3], d[3][1]) = (1.5, 1.5, 0.75, 0.75);
+        let frame = Frame::new(
+            Vec3::new(0.25, 0., 0.25),
+            Quat::from_axis_angle(Vec3::Y, 0.3),
+        );
+        let plain = Bushing::new(0, 1, frame, k, d, &bodies).unwrap();
+        bodies[0].position = Vec3::new(0.1, -0.2, 0.05);
+        // A power of two is the value where `v + 1e-8 - 1e-8` is not `v`: the sum is rounded to a coarser grid.
+        bodies[0].velocity = Vec3::new(1024., -512., 256.);
+        bodies[0].angular_velocity = Vec3::new(128., 64., -2048.);
+        bodies[1].velocity = Vec3::new(-1., 2., 4096.);
+        bodies[1].angular_velocity = Vec3::new(512., -1024., 32.);
+        let quirks = Bushing {
+            compiled_quirks: true,
+            ..plain.clone()
+        };
+        // The R loop of ChLoad.cpp:449-457 on one velocity state: add 1e-8 to column i, evaluate, subtract it again.
+        let pair = [bodies[0].snapshot(), bodies[1].snapshot()];
+        let q0 = plain.generalized(&pair).unwrap().0;
+        let mut state = Bushing::velocity_state([&pair[0], &pair[1]]);
+        let mut expected = [[0.; 12]; 12];
+        let mut older = [[0.; 12]; 12];
+        for i in 0..12 {
+            state[i] += DELTA;
+            let mut work = pair.each_ref().map(Body::snapshot);
+            for (body, v) in work.iter_mut().zip(state.as_chunks::<6>().0) {
+                body.velocity = Vec3::new(v[0], v[1], v[2]);
+                body.angular_velocity = body.orientation.rotate(Vec3::new(v[3], v[4], v[5]));
+            }
+            state[i] -= DELTA;
+            let q1 = plain.generalized(&work).unwrap().0;
+            for row in 0..12 {
+                expected[row][i] = (q1[row] - q0[row]) * (-1.0 / DELTA);
+                older[row][i] = -(q1[row] - q0[row]) / DELTA;
+            }
+        }
+        let (with, without) = (
+            quirks.jacobians(&bodies).unwrap(),
+            plain.jacobians(&bodies).unwrap(),
+        );
+        assert_eq!(with.damping, expected);
+        assert_ne!(with.damping, without.damping);
+        assert_eq!((&with.q, &with.stiffness), (&without.q, &without.stiffness));
+        // The division of the older form differs from the product of ChLoad.cpp by a rounding.
+        for (x, y) in with.damping.iter().flatten().zip(older.iter().flatten()) {
+            assert!((x - y).abs() <= 4. * f64::EPSILON * x.abs().max(y.abs()));
+        }
     }
 }

@@ -70,23 +70,53 @@ pub fn fillet3(x: f64, width: f64, start: f64, end: f64, start_der: f64, end_der
     {
         return INVALID;
     }
+    fillet3_eval(
+        x,
+        width,
+        start,
+        end,
+        fillet3_coefficients(width, start, end, start_der, end_der),
+    )
+}
+
+/// Evaluate ChFunctionFillet3 with the coefficients of its last Setup: the
+/// end values at and beyond the interval, the cubic inside.
+pub fn fillet3_eval(x: f64, width: f64, start: f64, end: f64, coefficients: [f64; 4]) -> Sample {
     if x <= 0. {
         return constant(start);
     }
     if x >= width {
         return constant(end);
     }
-    // Solve the four endpoint conditions analytically in normalized time.
-    let t = x / width;
+    let [c1, c2, c3, c4] = coefficients;
+    finite([
+        ((c1 * x + c2) * x + c3) * x + c4,
+        (3. * c1 * x + 2. * c2) * x + c3,
+        6. * c1 * x + 2. * c2,
+        6. * c1,
+    ])
+}
+
+/// Coefficients `[c1, c2, c3, c4]` of `c1 x^3 + c2 x^2 + c3 x + c4` that
+/// ChFunctionFillet3::Setup solves for: the four endpoint conditions in
+/// closed form instead of a 4x4 QR factorization. A zero width gives
+/// non-finite coefficients.
+pub fn fillet3_coefficients(
+    width: f64,
+    start: f64,
+    end: f64,
+    start_der: f64,
+    end_der: f64,
+) -> [f64; 4] {
     let delta = end - start;
     let c = width * start_der;
     let d = width * end_der;
     let a = c + d - 2. * delta;
     let b = 3. * delta - 2. * c - d;
-    finite([
-        ((a * t + b) * t + c) * t + start,
-        ((3. * a * t + 2. * b) * t + c) / width,
-        (6. * a * t + 2. * b) / width / width,
-        6. * a / width / width / width,
-    ])
+    [
+        a / (width * width * width),
+        b / (width * width),
+        start_der,
+        start,
+    ]
 }

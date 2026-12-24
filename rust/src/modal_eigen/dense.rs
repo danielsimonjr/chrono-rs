@@ -400,6 +400,406 @@ pub fn symmetric_eigen(a: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Moda
     ))
 }
 
+// Real row-major dense kernels: the product, the inverse, the Padé matrix exponential and the
+// leading eigenpairs of a large symmetric matrix by tridiagonal QL with inverse iteration
+// (O(n³) once, against the O(n³) per sweep of [symmetric_eigen]), with the symmetric SVD built
+// on them. The state-space radiation fits of `tdpf::state_space` use them on Hankel matrices
+// of up to about 870 rows.
+
+/// The product of the row-major `n × k` matrix `a` and the `k × m` matrix `b`.
+pub fn mat_mul(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
+    let mut out = vec![0.; n * m];
+    for i in 0..n {
+        for l in 0..k {
+            let x = a[i * k + l];
+            if x != 0. {
+                for j in 0..m {
+                    out[i * m + j] += x * b[l * m + j];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Inverse of a square matrix by Gauss-Jordan elimination with partial pivoting.
+pub fn inverse(a: &[f64], n: usize) -> Option<Vec<f64>> {
+    let mut m = a.to_vec();
+    let mut inv: Vec<f64> = (0..n * n).map(|k| f64::from(k / n == k % n)).collect();
+    for col in 0..n {
+        let p = (col..n).max_by(|&x, &y| m[x * n + col].abs().total_cmp(&m[y * n + col].abs()))?;
+        if m[p * n + col] == 0. {
+            return None;
+        }
+        for j in 0..n {
+            m.swap(col * n + j, p * n + j);
+            inv.swap(col * n + j, p * n + j);
+        }
+        let d = m[col * n + col];
+        for j in 0..n {
+            m[col * n + j] /= d;
+            inv[col * n + j] /= d;
+        }
+        for r in (0..n).filter(|&r| r != col) {
+            let f = m[r * n + col];
+            if f != 0. {
+                for j in 0..n {
+                    m[r * n + j] -= f * m[col * n + j];
+                    inv[r * n + j] -= f * inv[col * n + j];
+                }
+            }
+        }
+    }
+    inv.iter().all(|v| v.is_finite()).then_some(inv)
+}
+
+/// `exp(A)` by scaling and squaring with the Padé approximants of Eigen's
+/// `MatrixExponential` (degrees 3 to 13 by the 1-norm).
+pub fn expm(a: &[f64], n: usize) -> Option<Vec<f64>> {
+    let norm = (0..n)
+        .map(|j| (0..n).map(|i| a[i * n + j].abs()).sum::<f64>())
+        .fold(0., f64::max);
+    let ident: Vec<f64> = (0..n * n).map(|k| f64::from(k / n == k % n)).collect();
+    let pade = |a: &[f64], coeffs: &[f64]| -> (Vec<f64>, Vec<f64>) {
+        // U = A Σ c_odd A^(2k), V = Σ c_even A^(2k).
+        let a2 = mat_mul(a, a, n, n, n);
+        let mut power = ident.clone();
+        let (mut u, mut v) = (vec![0.; n * n], vec![0.; n * n]);
+        for (k, pair) in coeffs.chunks(2).enumerate() {
+            if k > 0 {
+                power = mat_mul(&power, &a2, n, n, n);
+            }
+            for idx in 0..n * n {
+                v[idx] += pair[0] * power[idx];
+                if let Some(c) = pair.get(1) {
+                    u[idx] += c * power[idx];
+                }
+            }
+        }
+        (mat_mul(a, &u, n, n, n), v)
+    };
+    const B3: [f64; 4] = [120., 60., 12., 1.];
+    const B5: [f64; 6] = [30240., 15120., 3360., 420., 30., 1.];
+    const B7: [f64; 8] = [
+        17297280., 8648640., 1995840., 277200., 25200., 1512., 56., 1.,
+    ];
+    const B9: [f64; 10] = [
+        17643225600.,
+        8821612800.,
+        2075673600.,
+        302702400.,
+        30270240.,
+        2162160.,
+        110880.,
+        3960.,
+        90.,
+        1.,
+    ];
+    const B13: [f64; 14] = [
+        64764752532480000.,
+        32382376266240000.,
+        7771770303897600.,
+        1187353796428800.,
+        129060195264000.,
+        10559470521600.,
+        670442572800.,
+        33522128640.,
+        1323241920.,
+        40840800.,
+        960960.,
+        16380.,
+        182.,
+        1.,
+    ];
+    let (coeffs, squarings): (&[f64], i32) = if norm < 1.495585217958292e-2 {
+        (&B3, 0)
+    } else if norm < 2.53939833006323e-1 {
+        (&B5, 0)
+    } else if norm < 9.504178996162932e-1 {
+        (&B7, 0)
+    } else if norm < 2.097847961257068 {
+        (&B9, 0)
+    } else {
+        let s = (norm / 5.371920351148152).log2().ceil().max(0.);
+        if s.is_nan() || s > 1024. {
+            return None;
+        }
+        (&B13, s as i32)
+    };
+    let scaled: Vec<f64> = a.iter().map(|v| v * 0.5f64.powi(squarings)).collect();
+    let (u, v) = pade(&scaled, coeffs);
+    let numer: Vec<f64> = u.iter().zip(&v).map(|(u, v)| u + v).collect();
+    let denom: Vec<f64> = u.iter().zip(&v).map(|(u, v)| v - u).collect();
+    let mut r = mat_mul(&inverse(&denom, n)?, &numer, n, n, n);
+    for _ in 0..squarings {
+        r = mat_mul(&r, &r, n, n, n);
+    }
+    r.iter().all(|x| x.is_finite()).then_some(r)
+}
+
+/// Householder reduction of a symmetric matrix to tridiagonal form (EISPACK `tred2`): the
+/// diagonal, the subdiagonal (`e[0] = 0`) and the accumulated orthogonal transformation.
+fn tridiagonalize(mut v: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut d: Vec<f64> = (0..n).map(|j| v[(n - 1) * n + j]).collect();
+    let mut e = vec![0.; n];
+    for i in (1..n).rev() {
+        let scale: f64 = d[..i].iter().map(|x| x.abs()).sum();
+        let mut h = 0.;
+        if scale == 0. {
+            e[i] = d[i - 1];
+            for j in 0..i {
+                d[j] = v[(i - 1) * n + j];
+                v[i * n + j] = 0.;
+                v[j * n + i] = 0.;
+            }
+        } else {
+            for x in &mut d[..i] {
+                *x /= scale;
+                h += *x * *x;
+            }
+            let f = d[i - 1];
+            let g = if f > 0. { -h.sqrt() } else { h.sqrt() };
+            e[i] = scale * g;
+            h -= f * g;
+            d[i - 1] = f - g;
+            e[..i].fill(0.);
+            for j in 0..i {
+                let f = d[j];
+                v[j * n + i] = f;
+                let mut g = e[j] + v[j * n + j] * f;
+                for k in j + 1..i {
+                    g += v[k * n + j] * d[k];
+                    e[k] += v[k * n + j] * f;
+                }
+                e[j] = g;
+            }
+            let mut f = 0.;
+            for j in 0..i {
+                e[j] /= h;
+                f += e[j] * d[j];
+            }
+            let hh = f / (h + h);
+            for j in 0..i {
+                e[j] -= hh * d[j];
+            }
+            for j in 0..i {
+                let (f, g) = (d[j], e[j]);
+                for k in j..i {
+                    v[k * n + j] -= f * e[k] + g * d[k];
+                }
+                d[j] = v[(i - 1) * n + j];
+                v[i * n + j] = 0.;
+            }
+        }
+        d[i] = h;
+    }
+    for i in 0..n.saturating_sub(1) {
+        v[(n - 1) * n + i] = v[i * n + i];
+        v[i * n + i] = 1.;
+        let h = d[i + 1];
+        if h != 0. {
+            for k in 0..=i {
+                d[k] = v[k * n + i + 1] / h;
+            }
+            for j in 0..=i {
+                let g: f64 = (0..=i).map(|k| v[k * n + i + 1] * v[k * n + j]).sum();
+                for k in 0..=i {
+                    v[k * n + j] -= g * d[k];
+                }
+            }
+        }
+        for k in 0..=i {
+            v[k * n + i + 1] = 0.;
+        }
+    }
+    for j in 0..n {
+        d[j] = v[(n - 1) * n + j];
+        v[(n - 1) * n + j] = 0.;
+    }
+    if n > 0 {
+        v[(n - 1) * n + n - 1] = 1.;
+        e[0] = 0.;
+    }
+    (d, e, v)
+}
+
+/// Eigenvalues of the symmetric tridiagonal matrix with diagonal `d` and subdiagonal
+/// `e[1..]`, by the implicit QL iteration of EISPACK `tql2` without the vectors.
+fn tridiagonal_eigenvalues(mut d: Vec<f64>, e: &[f64]) -> Option<Vec<f64>> {
+    let n = d.len();
+    let mut e: Vec<f64> = (0..n)
+        .map(|i| if i + 1 < n { e[i + 1] } else { 0. })
+        .collect();
+    let (mut f, mut tst1) = (0f64, 0f64);
+    for l in 0..n {
+        tst1 = tst1.max(d[l].abs() + e[l].abs());
+        let mut m = l;
+        while m < n && e[m].abs() > f64::EPSILON * tst1 {
+            m += 1;
+        }
+        if m == n {
+            return None;
+        }
+        if m > l {
+            let mut iterations = 0;
+            loop {
+                iterations += 1;
+                if iterations > 100 {
+                    return None;
+                }
+                let g = d[l];
+                let p = (d[l + 1] - g) / (2. * e[l]);
+                let r = (p * p + 1.).sqrt();
+                let r = if p < 0. { -r } else { r };
+                d[l] = e[l] / (p + r);
+                d[l + 1] = e[l] * (p + r);
+                let dl1 = d[l + 1];
+                let h = g - d[l];
+                for x in &mut d[l + 2..] {
+                    *x -= h;
+                }
+                f += h;
+                let mut p = d[m];
+                let (mut c, mut c2, mut c3) = (1f64, 1f64, 1f64);
+                let el1 = e[l + 1];
+                let (mut s, mut s2) = (0f64, 0f64);
+                for i in (l..m).rev() {
+                    c3 = c2;
+                    c2 = c;
+                    s2 = s;
+                    let g = c * e[i];
+                    let h = c * p;
+                    let r = (p * p + e[i] * e[i]).sqrt();
+                    e[i + 1] = s * r;
+                    s = e[i] / r;
+                    c = p / r;
+                    p = c * d[i] - s * g;
+                    d[i + 1] = h + s * (c * g + s * d[i]);
+                }
+                let p = -s * s2 * c3 * el1 * e[l] / dl1;
+                e[l] = s * p;
+                d[l] = c * p;
+                if e[l].abs() <= f64::EPSILON * tst1 {
+                    break;
+                }
+            }
+        }
+        d[l] += f;
+        e[l] = 0.;
+    }
+    d.iter().all(|x| x.is_finite()).then_some(d)
+}
+
+/// Eigenvector of the tridiagonal matrix (`d`, `e[1..]`) for `lambda` by inverse iteration
+/// with the LU factors of LAPACK `dgttrf`, orthogonalized against `previous` eigenvectors.
+fn tridiagonal_vector(d: &[f64], e: &[f64], lambda: f64, previous: &[Vec<f64>]) -> Vec<f64> {
+    let n = d.len();
+    let norm = (0..n).fold(f64::MIN_POSITIVE, |m: f64, i| {
+        m.max(d[i].abs() + e[i].abs() + if i + 1 < n { e[i + 1].abs() } else { 0. })
+    });
+    let tiny = f64::EPSILON * norm;
+    let mut dd: Vec<f64> = d.iter().map(|v| v - lambda).collect();
+    let mut dl: Vec<f64> = (0..n.saturating_sub(1)).map(|i| e[i + 1]).collect();
+    let mut du = dl.clone();
+    let mut du2 = vec![0.; n.saturating_sub(2)];
+    let mut swapped = vec![false; n.saturating_sub(1)];
+    for i in 0..n.saturating_sub(1) {
+        if dd[i].abs() >= dl[i].abs() {
+            if dd[i] == 0. {
+                dd[i] = tiny;
+            }
+            let f = dl[i] / dd[i];
+            dl[i] = f;
+            dd[i + 1] -= f * du[i];
+        } else {
+            let f = dd[i] / dl[i];
+            dd[i] = dl[i];
+            dl[i] = f;
+            let temp = du[i];
+            du[i] = dd[i + 1];
+            dd[i + 1] = temp - f * dd[i + 1];
+            if i + 2 < n {
+                du2[i] = du[i + 1];
+                du[i + 1] *= -f;
+            }
+            swapped[i] = true;
+        }
+    }
+    if n > 0 && dd[n - 1] == 0. {
+        dd[n - 1] = tiny;
+    }
+    let mut x: Vec<f64> = (0..n)
+        .map(|i| 1. + ((i * 7919) % 101) as f64 * 1e-3)
+        .collect();
+    for _ in 0..3 {
+        for i in 0..n.saturating_sub(1) {
+            if swapped[i] {
+                let temp = x[i];
+                x[i] = x[i + 1];
+                x[i + 1] = temp - dl[i] * x[i];
+            } else {
+                x[i + 1] -= dl[i] * x[i];
+            }
+        }
+        for i in (0..n).rev() {
+            let mut v = x[i];
+            if i + 1 < n {
+                v -= du[i] * x[i + 1];
+            }
+            if i + 2 < n {
+                v -= du2[i] * x[i + 2];
+            }
+            x[i] = v / dd[i];
+        }
+        for p in previous {
+            let dot: f64 = p.iter().zip(&x).map(|(a, b)| a * b).sum();
+            for (xi, pi) in x.iter_mut().zip(p) {
+                *xi -= dot * pi;
+            }
+        }
+        let len = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(len > 0. && len.is_finite()) {
+            return vec![0.; n];
+        }
+        x.iter_mut().for_each(|v| *v /= len);
+    }
+    x
+}
+
+/// Singular values with their left and right vectors.
+pub type Triplets = (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>);
+
+/// The `count` leading singular values and vectors of the symmetric matrix `h` (`n × n`):
+/// eigenpairs by decreasing absolute eigenvalue, `u = q`, `v = sign(λ) q`.
+pub fn symmetric_svd(h: Vec<f64>, n: usize, count: usize) -> Option<Triplets> {
+    let (d, e, q) = tridiagonalize(h, n);
+    let values = tridiagonal_eigenvalues(d.clone(), &e)?;
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| values[b].abs().total_cmp(&values[a].abs()));
+    let mut sigma = Vec::new();
+    let (mut us, mut vs) = (Vec::new(), Vec::new());
+    let mut tri: Vec<(f64, Vec<f64>)> = Vec::new();
+    let scale = values.iter().fold(0., |m: f64, v| m.max(v.abs()));
+    for &k in order.iter().take(count) {
+        let lambda = values[k];
+        let close: Vec<Vec<f64>> = tri
+            .iter()
+            .filter(|(l, _)| (l - lambda).abs() <= 1e-8 * scale)
+            .map(|(_, y)| y.clone())
+            .collect();
+        let y = tridiagonal_vector(&d, &e, lambda, &close);
+        let u: Vec<f64> = (0..n)
+            .map(|i| (0..n).map(|j| q[i * n + j] * y[j]).sum())
+            .collect();
+        let sign = if lambda < 0. { -1. } else { 1. };
+        vs.push(u.iter().map(|x| sign * x).collect());
+        us.push(u);
+        sigma.push(lambda.abs());
+        tri.push((lambda, y));
+    }
+    Some((sigma, us, vs))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,5 +884,46 @@ mod tests {
                 assert!((av - lam * vec[i]).abs() < 1e-14);
             }
         }
+    }
+
+    #[test]
+    fn real_kernels_invert_exponentiate_and_decompose() {
+        // exp of a rotation generator is the rotation; the inverse undoes the product.
+        let theta = 0.7;
+        let e = expm(&[0., -theta, theta, 0.], 2).unwrap();
+        let (c, s) = (theta.cos(), theta.sin());
+        for (a, b) in e.iter().zip([c, -s, s, c]) {
+            assert!((a - b).abs() < 1e-15, "{a} vs {b}");
+        }
+        // A large norm takes the squaring branch; exp(diag(5, -3)) is diagonal.
+        let big = expm(&[5., 0., 0., -3.], 2).unwrap();
+        assert!(
+            (big[0] / 5f64.exp() - 1.).abs() < 1e-14 && (big[3] / (-3f64).exp() - 1.).abs() < 1e-14
+        );
+        assert!(big[1] == 0. && big[2] == 0.);
+        let a = [4., 1., 2., 0., 3., 1., 1., 0., 2.];
+        let inv = inverse(&a, 3).unwrap();
+        let id = mat_mul(&a, &inv, 3, 3, 3);
+        for (k, v) in id.iter().enumerate() {
+            assert!((v - f64::from(k / 3 == k % 3)).abs() < 1e-15);
+        }
+        assert!(inverse(&[1., 2., 2., 4.], 2).is_none());
+        assert!(expm(&[f64::NAN], 1).is_none());
+        // The leading singular triplets of a symmetric indefinite matrix: |λ| descending,
+        // u = q and v = sign(λ) q.
+        let h = vec![2., 1., 0., 1., -3., 0., 0., 0., 0.5];
+        let (sigma, u, v) = symmetric_svd(h.clone(), 3, 2).unwrap();
+        assert_eq!(sigma.len(), 2);
+        assert!(sigma[0] >= sigma[1]);
+        for k in 0..2 {
+            let hu = mat_mul(&h, &u[k], 3, 3, 1);
+            for i in 0..3 {
+                assert!((hu[i] - sigma[k] * v[k][i]).abs() < 1e-13);
+            }
+        }
+        // The 2 × 2 block has λ = -0.5 ± √7.25; the larger magnitude is negative.
+        assert!((sigma[0] - (0.5 + 7.25f64.sqrt())).abs() < 1e-13);
+        assert!((sigma[1] - (7.25f64.sqrt() - 0.5)).abs() < 1e-13);
+        assert!(u[0].iter().zip(&v[0]).all(|(a, b)| (a + b).abs() < 1e-15));
     }
 }

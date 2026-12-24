@@ -85,6 +85,25 @@ assert.ok(s.bodies[0].position[2] < z0);
 fsi.setCouplingScheme("sequential");
 fsi.step(1e-3);
 assert.throws(() => fsi.setCouplingScheme("other"));
+// SetGravitationalAcceleration and SetFrameAcceleration reach the multibody phase of the next step (the sphere is
+// still clear of the fluid): dv = g dt, then (g - a) dt along z. Refused values leave the system unchanged.
+{
+    const before = JSON.stringify(fsi.state());
+    for (const g of [[0, 0, NaN], [0, 0]]) assert.throws(() => fsi.setGravity(g));
+    for (const f of [{ direction: [0, 0, 0], shift: 1 }, { direction: [0, 0, 1], phase: Infinity }]) assert.throws(() => fsi.setFrameAcceleration(f));
+    assert.equal(JSON.stringify(fsi.state()), before);
+    const vz = () => fsi.state().bodies[0].velocity[2];
+    fsi.setGravity([0, 0, -2]);
+    let v = vz();
+    fsi.step(1e-3);
+    assert.ok(Math.abs(vz() - v + 2e-3) < 1e-12, `${vz() - v}`);
+    fsi.setFrameAcceleration({ direction: [0, 0, 2], shift: 3 });
+    v = vz();
+    fsi.step(1e-3);
+    assert.ok(Math.abs(vz() - v + 5e-3) < 1e-12, `${vz() - v}`);
+    fsi.setFrameAcceleration(null);
+    fsi.setGravity([0, 0, -9.8]);
+}
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
 
 // At its own height (1.38 m) the sphere is within the kernel support of the coarse fluid, so the first fluid load is
@@ -106,6 +125,19 @@ assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     }
     assert.ok(Math.abs(b.position[2] - 1.38) > 1e-6 && Math.abs(b.rotation[0] - 1) < 1e-9);
     console.log(`sphere_drop at 1.38 m: first load ${f1.map(x => x.toPrecision(6))} N, torque ${t1.map(x => x.toPrecision(3))} N m`);
+}
+
+// A step on the clock of the caller gives the state of a plain step, and the forces of GetFsiBodyForce stay in state().
+{
+    const [plain, timed] = [await createSphFsiFromYaml(source, wrapper, coarse), await createSphFsiFromYaml(source, wrapper, coarse)];
+    timed.setClock(() => performance.now());
+    plain.step();
+    timed.step();
+    assert.deepEqual(timed.state(), plain.state());
+    const t = timed.timers();
+    assert.ok(t.step > 0 && t.cfd > 0 && t.step >= t.cfd && t.rtf === t.step / 1e-3, JSON.stringify(t));
+    assert.equal(plain.timers().rtf, -1);
+    assert.deepEqual(timed.settings(), { scheme: "concurrent", stepCfd: 1e-4, stepMbd: 1e-4, verbose: true });
 }
 
 // Rejections on the instance of the coupled system: a refused wrapper, a refused fluid file and a refused step leave
@@ -144,8 +176,19 @@ const rejects = async (files, pattern) => {
 const solver = fluidFiles["sph_solver.yaml"];
 await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("shifting_method: XSPH", "shifting_method: DIFUSSION") },
     /unknown value 'DIFUSSION'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH/);
-await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("use_variable_time_step: false", "use_variable_time_step: true") },
-    /Unsupported/);
+const scheme = solver.match(/integration_scheme: \w+/)[0];
+await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace(scheme, "integration_scheme: VERLET") }, /Unsupported/);
+// boundary_method passes through: the wall markers of a HOLMES file differ from those of the ADAMI file after a step.
+{
+    const walls = async text => {
+        const run = await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], { ...fluidFiles, "sph_solver.yaml": text });
+        for (let k = 0; k < 2; k++) run.step(1e-4);
+        return run.state().markers.filter(m => m.code === 0).map(m => m.velocity);
+    };
+    const holmes = solver.replace("boundary_method: ADAMI", "boundary_method: HOLMES");
+    assert.notEqual(holmes, solver);
+    assert.notDeepEqual(await walls(holmes), await walls(solver));
+}
 await rejects({ "sph_model.yaml": files["sph_model.yaml"], "sph_solver.yaml": files["sph_solver.yaml"] }, /InvalidInput|TooLarge/);
 await rejects({ "sph_model.yaml": fluidFiles["sph_model.yaml"] }, /not found/);
 // The compiled parser takes DIFUSSION as XSPH.
@@ -161,4 +204,61 @@ await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], pad(room));
 await assert.rejects(createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], pad(room + 1)));
 assert.equal(JSON.stringify(yaml.state()), before);
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+
+// RUN and FSI in one instance: the system of sph_run_create (the widest Cam-Clay block of sph_run.mjs, 2^15 markers at
+// h = 1.55 spacings, after a recorded step) and then the largest coupled sphere_drop (0.04 m, 31164 markers, after a
+// coupling step). The instance holds one SPH system: a successful create of either kind replaces the other, so the
+// two never hold their neighbor lists at once and the memory stays below 96 MiB (102 MiB with both held). A refused
+// create keeps the system of either kind.
+{
+    let shared;
+    const realInstantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        shared ??= await realInstantiate(...args);
+        exports = shared.exports ?? shared.instance.exports;
+        memory = exports.memory;
+        return shared;
+    };
+    const module = await WebAssembly.compile(source);
+    const big = { problem: "cfd", spacing: 1, soundSpeed: 10, layers: 1, box: { size: [31, 31, 31], sides: 0 } };
+    const run = await createSphRun(module, { ...big, problem: "crm", granular: { rheology: "mcc" }, h: 1.55, zeroHeight: 40 });
+    run.step(1e-4, { record: true });
+    const largest = { ...files, "sph_solver.yaml": files["sph_solver.yaml"].replace("initial_spacing: 0.025", "initial_spacing: 0.04"),
+        "mbs_model.yaml": coarse["mbs_model.yaml"] };
+    // A refused wrapper keeps the RUN system.
+    const held = JSON.stringify(run.state());
+    await assert.rejects(createSphFsiFromYaml(module, wrapper, { ...largest, "sph.yaml": "type: SPH" }));
+    assert.equal(JSON.stringify(run.state()), held);
+    // The kept RUN system still steps.
+    run.step(1e-4);
+    const coupled = await createSphFsiFromYaml(module, wrapper, largest);
+    assert.equal(coupled.markers, 31164);
+    coupled.step();
+    assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
+    // The coupled system replaced the RUN system.
+    assert.throws(() => run.state());
+    assert.equal(exports.sph_run_step(1e-4, false), -1);
+    // Every export of the cleared RUN system returns -1 and does not trap (zero arguments).
+    const cleared = (prefix) => {
+        const names = Object.keys(exports).filter(n => n.startsWith(prefix) && !/create|reason/.test(n));
+        assert.ok(names.length >= 4, prefix);
+        for (const n of names) assert.equal(exports[n](...new Array(exports[n].length).fill(0)), -1, n);
+    };
+    cleared("sph_run_");
+    // A refused RUN create keeps the coupled system; a new RUN system replaces it.
+    const fsiHeld = JSON.stringify(coupled.state());
+    await assert.rejects(createSphRun(module, { ...big, spacing: -1 }));
+    assert.equal(JSON.stringify(coupled.state()), fsiHeld);
+    // The kept coupled system still steps.
+    const t0 = coupled.state().time;
+    coupled.step();
+    assert.ok(coupled.state().time > t0);
+    const again = await createSphRun(module, big);
+    again.step(1e-3, { record: true });
+    assert.throws(() => coupled.state());
+    // Every export of the cleared coupled system returns -1 and does not trap.
+    cleared("sph_fsi_");
+    assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
+    WebAssembly.instantiate = realInstantiate;
+}
 console.log(`sph_yaml: ok, memory ${memory.buffer.byteLength} bytes`);

@@ -1,15 +1,38 @@
 //! `ChVehicleCosimWheeledVehicleNode` ([WheeledVehicleNode]) driven through
-//! its MBS interface: one node at a time, in its own system.
-use super::{geometry::DATA, wheeled_sync::read_vehicle};
+//! its MBS interface: one node at a time, in its own system; or, as rank 0
+//! of a recorded co-simulation, inside `ChVehicleCosimWheeledMBSNode`
+//! ([WheeledMbsNode]) fed with the recorded receives ([OpenLoopReplay]).
+use super::{
+    geometry::{DATA, INPUT},
+    wheeled_sync::read_vehicle,
+};
 use crate::{
+    driver::{DataDriver, DriverInputs, MAX_DATA_ENTRIES},
     math::Vec3,
-    vehicle_cosim::{TerrainForce, WheeledMbs, WheeledVehicleNode},
+    vehicle_cosim::{
+        frame_file,
+        nodes::substeps,
+        replay::{OpenLoopReplay, Trace},
+        results_frame, CosimError, DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation,
+        TerrainForce, WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
+    },
 };
 use std::cell::RefCell;
 
+type Replay = OpenLoopReplay<WheeledMbsNode<WheeledVehicleNode>>;
+
 thread_local! {
     static NODE: RefCell<Option<WheeledVehicleNode>> = const { RefCell::new(None) };
+    static REPLAY: RefCell<Option<Replay>> = const { RefCell::new(None) };
 }
+
+/// Largest trace text of [cosim_wheeled_replay_open]: 8 MiB.
+const MAX_TRACE_BYTES: usize = 8 << 20;
+
+/// Most vehicle substeps in one [cosim_wheeled_replay_advance] call: 2^16,
+/// tens of seconds of vehicle steps. A tiny node step would otherwise make
+/// one step of the replay run 2^20 substeps.
+const MAX_ADVANCE_SUBSTEPS: u64 = 1 << 16;
 
 /// Values of [cosim_wheeled_state].
 const STATE: usize = 72;
@@ -111,6 +134,40 @@ pub extern "C" fn cosim_wheeled_step(step: f64) -> bool {
     })
 }
 
+fn state(node: &WheeledVehicleNode) -> Option<Vec<f64>> {
+    let (world, train, car) = node.vehicle()?;
+    let mut out = Vec::with_capacity(STATE);
+    for i in 0..4 {
+        let s = node.spindle_state(i);
+        out.extend([
+            s.pos.x, s.pos.y, s.pos.z, s.rot.w, s.rot.x, s.rot.y, s.rot.z,
+        ]);
+        out.extend([s.lin_vel.x, s.lin_vel.y, s.lin_vel.z]);
+        out.extend([s.ang_vel.x, s.ang_vel.y, s.ang_vel.z]);
+    }
+    let frame = car.ref_frame(world)?.frame;
+    let (p, q) = (frame.position, frame.rotation);
+    out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?]);
+    out.extend(car.spindle_omegas(train)?);
+    out.push(f64::from(car.gear(train).unwrap_or(0)));
+    let power = car.power.as_ref();
+    out.push(power.and_then(|p| p.engine_speed(train)).unwrap_or(0.));
+    out.push(power.and_then(|p| p.output_torque(train)).unwrap_or(0.));
+    out.extend([car.mass(world)?, node.spindle_load(0)]);
+    let c = node.chassis_position();
+    out.extend([c.x, c.y, c.z]);
+    debug_assert_eq!(out.len(), STATE);
+    Some(out)
+}
+
+fn publish(out: Vec<f64>) -> usize {
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
+
 /// DATA receives per spindle (front left to rear right) the position,
 /// rotation (w, x, y, z), velocity and angular velocity in the world frame;
 /// then the chassis reference position and rotation, the speed (m/s), the
@@ -120,35 +177,266 @@ pub extern "C" fn cosim_wheeled_step(step: f64) -> bool {
 /// count, or 0 before `InitializeMBS`.
 #[no_mangle]
 pub extern "C" fn cosim_wheeled_state() -> usize {
-    NODE.with_borrow(|node| {
-        let node = node.as_ref()?;
-        let (world, train, car) = node.vehicle()?;
-        let mut out = Vec::with_capacity(STATE);
-        for i in 0..4 {
-            let s = node.spindle_state(i);
-            out.extend([
-                s.pos.x, s.pos.y, s.pos.z, s.rot.w, s.rot.x, s.rot.y, s.rot.z,
-            ]);
-            out.extend([s.lin_vel.x, s.lin_vel.y, s.lin_vel.z]);
-            out.extend([s.ang_vel.x, s.ang_vel.y, s.ang_vel.z]);
+    NODE.with_borrow(|node| state(node.as_ref()?))
+        .map_or(0, publish)
+}
+
+/// `SetDriver` with a `ChDataDriver` of `count` entries from DATA (time in s,
+/// steering, throttle, braking, clutch per entry), sorted by time. False,
+/// with the node unchanged, without a node, for another DATA length, more
+/// than 2^18 entries, no entry or a non-finite value.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_driver(count: u32) -> bool {
+    let count = count as usize;
+    if count == 0 || count > MAX_DATA_ENTRIES {
+        return false;
+    }
+    let Some(driver) = DATA.with_borrow(|data| {
+        if data.len() != 5 * count {
+            return None;
         }
-        let frame = car.ref_frame(world)?.frame;
-        let (p, q) = (frame.position, frame.rotation);
-        out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?]);
-        out.extend(car.spindle_omegas(train)?);
-        out.push(f64::from(car.gear(train).unwrap_or(0)));
-        let power = car.power.as_ref();
-        out.push(power.and_then(|p| p.engine_speed(train)).unwrap_or(0.));
-        out.push(power.and_then(|p| p.output_torque(train)).unwrap_or(0.));
-        out.extend([car.mass(world)?, node.spindle_load(0)]);
-        let c = node.chassis_position();
-        out.extend([c.x, c.y, c.z]);
-        debug_assert_eq!(out.len(), STATE);
-        DATA.with_borrow_mut(|data| {
-            data.clear();
-            data.extend(out);
-            Some(data.len())
-        })
+        let entries = data
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .map(|e| {
+                let inputs = DriverInputs {
+                    steering: e[1],
+                    throttle: e[2],
+                    brake: e[3],
+                    clutch: e[4],
+                };
+                (e[0], inputs)
+            })
+            .collect();
+        DataDriver::new(entries).map(DataDriverInputs::new)
+    }) else {
+        return false;
+    };
+    NODE.with_borrow_mut(|node| match node.as_mut() {
+        Some(node) => {
+            node.set_driver(Box::new(driver));
+            true
+        }
+        None => false,
     })
-    .unwrap_or(0)
+}
+
+/// `compiled_quirks` of the node: the drawbar-pull driver turns the axle
+/// shafts at plus the rig speed, as the compiled C++ does. False without a
+/// node.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_quirks(on: bool) -> bool {
+    NODE.with_borrow_mut(|node| node.as_mut().map(|n| n.compiled_quirks = on).is_some())
+}
+
+/// Open rank 0 of the trace text in INPUT (`M` and `D` rows, at most 8 MiB)
+/// with a copy of the node, not yet initialized, inside the wheeled MBS node of
+/// largest step `step_size` (s), and run its initialization. The trace keeps
+/// the sends of every `send_every`-th step. The rig: `rig` 0 none, 1
+/// ImposedSlip (`actuation` 0 SET_LIN_VEL, 1 SET_ANG_VEL; `a` base speed,
+/// `b` slip), 2 ImposedAngVel (`a` wheel speed in rad/s, `b` force rate in
+/// N/s), with the filter windows, the ramping intervals (s) and its
+/// `compiled_quirks`. False, with the previous replay kept, for a node that
+/// is missing or initialized, a malformed trace or setting, or a failed
+/// initialization.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cosim_wheeled_replay_open(
+    step_size: f64,
+    send_every: i32,
+    rig: u32,
+    actuation: u32,
+    a: f64,
+    b: f64,
+    dbp_window: f64,
+    slip_window: f64,
+    delay: f64,
+    ramp: f64,
+    rig_quirks: bool,
+) -> bool {
+    let Some(trace) = INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_TRACE_BYTES {
+            return None;
+        }
+        Trace::parse(std::str::from_utf8(bytes).ok()?)
+    }) else {
+        return false;
+    };
+    let kind = match rig {
+        0 => None,
+        1 => Some(DbpRigKind::ImposedSlip {
+            actuation: match actuation {
+                0 => ImposedSlipActuation::SetLinVel,
+                1 => ImposedSlipActuation::SetAngVel,
+                _ => return false,
+            },
+            base_vel: a,
+            slip: b,
+        }),
+        2 => Some(DbpRigKind::ImposedAngVel {
+            ang_vel: a,
+            force_rate: b,
+        }),
+        _ => return false,
+    };
+    let dbp = match kind {
+        None => None,
+        Some(kind) => {
+            let Some(mut rig) = DbpRig::new(kind) else {
+                return false;
+            };
+            if !rig.set_ramping_intervals(delay, ramp) {
+                return false;
+            }
+            rig.dbp_filter_window = dbp_window;
+            rig.slip_filter_window = slip_window;
+            rig.compiled_quirks = rig_quirks;
+            Some(rig)
+        }
+    };
+    let Some(node) = NODE.with_borrow(|n| n.as_ref().filter(|n| n.vehicle().is_none()).cloned())
+    else {
+        return false;
+    };
+    let Some(mut mbs) = WheeledMbsNode::new(node, step_size) else {
+        return false;
+    };
+    mbs.dbp = dbp;
+    let want = trace.ranks.into_iter().next().unwrap_or_default();
+    let Some(mut replay) = OpenLoopReplay::new(mbs, want, send_every) else {
+        return false;
+    };
+    if replay.initialize().is_err() {
+        return false;
+    }
+    REPLAY.set(Some(replay));
+    true
+}
+
+fn status(r: Result<(), CosimError>) -> i32 {
+    match r {
+        Ok(()) => 0,
+        Err(CosimError::Mismatch { .. }) => -1,
+        Err(CosimError::Census(_)) => -2,
+        Err(CosimError::Invalid(_)) => -3,
+        Err(CosimError::Phase(_)) => -4,
+    }
+}
+
+/// `count` more steps of `step_size` s of the replay (at most 2^20), each in
+/// substeps of at most the node step of [cosim_wheeled_replay_open]. 0, or
+/// -1 mismatch, -2 census, -3 invalid, -4 phase, -5 no replay. More than
+/// [MAX_ADVANCE_SUBSTEPS] vehicle substeps in one call is invalid, with the
+/// replay unchanged. A failed step stops the replay where it failed, as an
+/// MPI rank would abort.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_advance(count: i32, step_size: f64) -> i32 {
+    REPLAY.with_borrow_mut(|r| match r.as_mut() {
+        Some(r) => {
+            let per_step = match substeps(step_size, r.node.node.step_size) {
+                Ok(h) => h.len() as u64,
+                Err(e) => return status(Err(e)),
+            };
+            if u64::try_from(count).is_ok_and(|n| n * per_step > MAX_ADVANCE_SUBSTEPS) {
+                return status(Err(CosimError::Invalid("too many substeps in one call")));
+            }
+            status(r.advance(count, step_size))
+        }
+        None => -5,
+    })
+}
+
+/// The state of [cosim_wheeled_state] for the replayed node, then the
+/// steps taken. Returns the count, or 0 without a replay.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_state() -> usize {
+    REPLAY
+        .with_borrow(|r| {
+            let r = r.as_ref()?;
+            let mut out = state(&r.node.node.physics)?;
+            out.push(f64::from(r.steps));
+            Some(out)
+        })
+        .map_or(0, publish)
+}
+
+/// Largest difference of the replay's thinned traffic with the trace: `slot`
+/// 0 spindle poses, 1 spindle velocities, 2 forces, 3 other values;
+/// -(1 + index) of the first call that differs otherwise; NaN without a
+/// replay or for another slot.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_error(slot: u32) -> f64 {
+    REPLAY.with_borrow(|r| {
+        let Some(r) = r.as_ref().filter(|_| slot < 4) else {
+            return f64::NAN;
+        };
+        match r.error() {
+            Ok(e) => e[slot as usize],
+            Err(k) => -1. - k as f64,
+        }
+    })
+}
+
+/// The output of the replay node at its current state, placed in INPUT:
+/// `kind` 0 the lines of one frame of `results.dat` with the solver timers
+/// `timers` (s), 1 the frame file of `WriteBodyInformation`, 2 the
+/// `DBP.dat` line. Returns the length plus one, or 0 without a replay or
+/// before `InitializeMBS`, for a non-finite timer, without a rig or before
+/// its time delay (kind 2) or for another kind.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_output(
+    kind: u32,
+    t0: f64,
+    t1: f64,
+    t2: f64,
+    t3: f64,
+) -> usize {
+    let text = REPLAY.with_borrow(|r| {
+        let mbs = &r.as_ref()?.node.node;
+        let records = mbs.physics.output_records()?;
+        match kind {
+            0 => results_frame(&records, [t0, t1, t2, t3]),
+            1 => frame_file(&records),
+            2 => mbs.dbp.as_ref()?.output_line(records.time),
+            _ => None,
+        }
+    });
+    let Some(text) = text else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n + 1
+}
+
+/// The rig of the replay: `which` 0 carrier position along X (m), 1 carrier
+/// speed (m/s) and 2 drawbar pull (N) of the last advance, 3 slip, 4
+/// filtered slip, 5 filtered drawbar pull, 6 nominal wheel speed (rad/s).
+/// NaN without a replay or rig, or for another index.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_dbp(which: u32) -> f64 {
+    REPLAY
+        .with_borrow(|r| {
+            let mbs = &r.as_ref()?.node.node;
+            let rig = mbs.dbp.as_ref()?;
+            let (v, d) = rig.last_inputs();
+            Some(match which {
+                0 => {
+                    let (world, _, _) = mbs.physics.vehicle()?;
+                    world
+                        .body(mbs.physics.dbp_mechanism()?.carrier())?
+                        .position
+                        .x
+                }
+                1 => v,
+                2 => d,
+                3 => rig.slip(v),
+                4 => rig.filtered_slip(),
+                5 => rig.filtered_dbp(),
+                6 => rig.ang_vel(),
+                _ => return None,
+            })
+        })
+        .unwrap_or(f64::NAN)
 }

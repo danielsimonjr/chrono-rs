@@ -14,6 +14,7 @@ pub mod cfd;
 pub mod crm;
 pub mod device;
 pub mod dynamics;
+pub mod fea;
 pub mod grid;
 pub mod isph;
 pub mod problem;

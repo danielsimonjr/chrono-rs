@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PRECICE \
-    -I"$tmp" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" \
+    -I"$tmp" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" $(pkg-config --cflags hdf5) \
     "$tmp/reference.cpp" "$root/src/chrono_precice/ChPreciceAdapterMbs.cpp" "$root/src/chrono_precice/ChPreciceAdapter.cpp" \
-    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -lyaml-cpp -o "$tmp/reference"
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -lyaml-cpp $(pkg-config --libs-only-L hdf5) -lhdf5_cpp -lhdf5 -o "$tmp/reference"
 "$tmp/reference" "$out/precice-mbs.csv" "$root/rust/tests/precice"

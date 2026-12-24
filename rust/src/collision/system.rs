@@ -374,6 +374,18 @@ impl CollisionSystem {
         found
     }
 
+    /// `SetNumThreads` of ChCollisionSystemChronoMulticore, which is empty in
+    /// C++: the system runs with the threads of ChSystemMulticore. Here every
+    /// run uses one thread and the results are those of one thread in C++.
+    pub fn set_num_threads(&mut self, _threads: usize) {}
+
+    /// `ReportProximities` of ChCollisionSystemChronoMulticore, which is
+    /// empty in C++: the multicore system reports no pair of near shapes to a
+    /// proximity container. Always empty, whatever the last run found.
+    pub fn report_proximities(&self) -> Vec<(usize, usize)> {
+        Vec::new()
+    }
+
     /// Hull points of all models (`convex_rigid`).
     pub fn convex_points(&self) -> &[Vec3] {
         &self.convex

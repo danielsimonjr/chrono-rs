@@ -1,0 +1,1106 @@
+ascii,default,0,root  [4Root] 
+ascii,default,1,	b	1
+ascii,default,2,	i	-7
+ascii,default,3,	d	0.1
+ascii,default,4,	f	0.333333
+ascii,default,5,	c	A
+ascii,default,6,	u	4000000000
+ascii,default,7,	s	"hi there"
+ascii,default,8,	ul	5000000000
+ascii,default,9,	ull	12345678901234567890
+ascii,default,10,	mode	"fast!"
+ascii,default,11,	odd	"9"
+ascii,default,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,default,13,		[ 
+ascii,default,14,			0	1
+ascii,default,15,			1	-2.5
+ascii,default,16,		] 
+ascii,default,17,	arr  container of 3 items, [A3_d]
+ascii,default,18,		[ 
+ascii,default,19,			0	0.5
+ascii,default,20,			1	1e-07
+ascii,default,21,			2	1.23457e+08
+ascii,default,22,		] 
+ascii,default,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,default,24,		[ 
+ascii,default,25,			0	4
+ascii,default,26,			1	5
+ascii,default,27,		] 
+ascii,default,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,default,29,		first	3
+ascii,default,30,		second	-0.75
+ascii,default,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,default,32,		real	1
+ascii,default,33,		imag	-2
+ascii,default,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,default,35,		[ 
+ascii,default,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,default,37,				first	1
+ascii,default,38,				second	"a"
+ascii,default,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,default,40,				first	2
+ascii,default,41,				second	"b"
+ascii,default,42,		] 
+ascii,default,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,default,44,		[ 
+ascii,default,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,default,46,				first	7
+ascii,default,47,				second	0.5
+ascii,default,48,		] 
+ascii,default,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,default,50,		[ 
+ascii,default,51,			0	11
+ascii,default,52,		] 
+ascii,default,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,default,54,		[ 
+ascii,default,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,default,56,				[ 
+ascii,default,57,					0	1
+ascii,default,58,				] 
+ascii,default,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,default,60,				[ 
+ascii,default,61,					0	2
+ascii,default,62,					1	3
+ascii,default,63,				] 
+ascii,default,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,default,65,				[ 
+ascii,default,66,				] 
+ascii,default,67,		] 
+ascii,default,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,default,69,		[ 
+ascii,default,70,			0-> [Leaf] (registered type)  ID=1000000001
+ascii,default,71,				x	0.125
+ascii,default,72,				n	1
+ascii,default,73,				s	"leafA"
+ascii,default,74,			1-> [Leaf] (registered type)  ID=1000000002
+ascii,default,75,				x	-4
+ascii,default,76,				n	2
+ascii,default,77,				s	"leafB"
+ascii,default,78,			2-> [Leaf] (registered type)  ID=1000000001
+ascii,default,79,		] 
+ascii,default,80,	sp-> [Leaf] (registered type)  ID=1000000001
+ascii,default,81,	raw-> [Leaf] (registered type)  ID=1000000003
+ascii,default,82,		x	3.75
+ascii,default,83,		n	3
+ascii,default,84,		s	"free"
+ascii,default,85,	nul-> [4Leaf]
+ascii,default,86,	plainp-> [5Plain]  ID=1000000004
+ascii,default,87,		f	0.25
+ascii,default,88,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+ascii,default,89,		x	2.5
+ascii,default,90,		n	4
+ascii,default,91,		s	"tracked"
+ascii,default,92,	trackref-> [Leaf] (registered type)  ID=1000000005
+ascii,default,93,	shallow-> [Leaf] (registered type)  ID=1000000006
+ascii,default,94,		x	6
+ascii,default,95,		n	6
+ascii,default,96,		s	"shallowLeaf"
+ascii,default,97,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,default,98,		[ 
+ascii,default,99,			0	9
+ascii,default,100,			1	8
+ascii,default,101,		] 
+ascii,default,102,	nested  [5Plain] 
+ascii,default,103,		f	0.25
+ascii,versions,0,root  [4Root] version=0 
+ascii,versions,1,	_version_4Root	0
+ascii,versions,2,	b	1
+ascii,versions,3,	i	-7
+ascii,versions,4,	d	0.1
+ascii,versions,5,	f	0.333333
+ascii,versions,6,	c	A
+ascii,versions,7,	u	4000000000
+ascii,versions,8,	s	"hi there"
+ascii,versions,9,	ul	5000000000
+ascii,versions,10,	ull	12345678901234567890
+ascii,versions,11,	mode	"fast!"
+ascii,versions,12,	odd	"9"
+ascii,versions,13,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,versions,14,		[ 
+ascii,versions,15,			0	1
+ascii,versions,16,			1	-2.5
+ascii,versions,17,		] 
+ascii,versions,18,	arr  container of 3 items, [A3_d]
+ascii,versions,19,		[ 
+ascii,versions,20,			0	0.5
+ascii,versions,21,			1	1e-07
+ascii,versions,22,			2	1.23457e+08
+ascii,versions,23,		] 
+ascii,versions,24,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,versions,25,		[ 
+ascii,versions,26,			0	4
+ascii,versions,27,			1	5
+ascii,versions,28,		] 
+ascii,versions,29,	pr  [N6chrono10_wrap_pairIidEE] version=0 
+ascii,versions,30,		first	3
+ascii,versions,31,		second	-0.75
+ascii,versions,32,	cx  [N6chrono13_wrap_complexIdEE] version=0 
+ascii,versions,33,		real	1
+ascii,versions,34,		imag	-2
+ascii,versions,35,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,versions,36,		[ 
+ascii,versions,37,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] version=0 
+ascii,versions,38,				first	1
+ascii,versions,39,				second	"a"
+ascii,versions,40,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] version=0 
+ascii,versions,41,				first	2
+ascii,versions,42,				second	"b"
+ascii,versions,43,		] 
+ascii,versions,44,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,versions,45,		[ 
+ascii,versions,46,			0  [N6chrono10_wrap_pairIKidEE] version=0 
+ascii,versions,47,				first	7
+ascii,versions,48,				second	0.5
+ascii,versions,49,		] 
+ascii,versions,50,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,versions,51,		[ 
+ascii,versions,52,			0	11
+ascii,versions,53,		] 
+ascii,versions,54,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,versions,55,		[ 
+ascii,versions,56,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,versions,57,				[ 
+ascii,versions,58,					0	1
+ascii,versions,59,				] 
+ascii,versions,60,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,versions,61,				[ 
+ascii,versions,62,					0	2
+ascii,versions,63,					1	3
+ascii,versions,64,				] 
+ascii,versions,65,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,versions,66,				[ 
+ascii,versions,67,				] 
+ascii,versions,68,		] 
+ascii,versions,69,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,versions,70,		[ 
+ascii,versions,71,			0-> [Leaf] (registered type)  ID=1000000001 version=2
+ascii,versions,72,				_version_Leaf	2
+ascii,versions,73,				x	0.125
+ascii,versions,74,				n	1
+ascii,versions,75,				s	"leafA"
+ascii,versions,76,			1-> [Leaf] (registered type)  ID=1000000002 version=2
+ascii,versions,77,				x	-4
+ascii,versions,78,				n	2
+ascii,versions,79,				s	"leafB"
+ascii,versions,80,			2-> [Leaf] (registered type)  ID=1000000001 version=2
+ascii,versions,81,		] 
+ascii,versions,82,	sp-> [Leaf] (registered type)  ID=1000000001 version=2
+ascii,versions,83,	raw-> [Leaf] (registered type)  ID=1000000003 version=2
+ascii,versions,84,		x	3.75
+ascii,versions,85,		n	3
+ascii,versions,86,		s	"free"
+ascii,versions,87,	nul-> [4Leaf] version=2
+ascii,versions,88,	plainp-> [5Plain]  ID=1000000004 version=0
+ascii,versions,89,		_version_5Plain	0
+ascii,versions,90,		f	0.25
+ascii,versions,91,	tracked  [4Leaf] (tracked)   ID= 1000000005 version=2 
+ascii,versions,92,		x	2.5
+ascii,versions,93,		n	4
+ascii,versions,94,		s	"tracked"
+ascii,versions,95,	trackref-> [Leaf] (registered type)  ID=1000000005 version=2
+ascii,versions,96,	shallow-> [Leaf] (registered type)  ID=1000000006 version=2
+ascii,versions,97,		x	6
+ascii,versions,98,		n	6
+ascii,versions,99,		s	"shallowLeaf"
+ascii,versions,100,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,versions,101,		[ 
+ascii,versions,102,			0	9
+ascii,versions,103,			1	8
+ascii,versions,104,		] 
+ascii,versions,105,	nested  [5Plain] version=0 
+ascii,versions,106,		f	0.25
+ascii,versions-unclustered,0,root  [4Root] version=0 
+ascii,versions-unclustered,1,	_version_4Root	0
+ascii,versions-unclustered,2,	b	1
+ascii,versions-unclustered,3,	i	-7
+ascii,versions-unclustered,4,	d	0.1
+ascii,versions-unclustered,5,	f	0.333333
+ascii,versions-unclustered,6,	c	A
+ascii,versions-unclustered,7,	u	4000000000
+ascii,versions-unclustered,8,	s	"hi there"
+ascii,versions-unclustered,9,	ul	5000000000
+ascii,versions-unclustered,10,	ull	12345678901234567890
+ascii,versions-unclustered,11,	mode	"fast!"
+ascii,versions-unclustered,12,	odd	"9"
+ascii,versions-unclustered,13,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,versions-unclustered,14,		[ 
+ascii,versions-unclustered,15,			0	1
+ascii,versions-unclustered,16,			1	-2.5
+ascii,versions-unclustered,17,		] 
+ascii,versions-unclustered,18,	arr  container of 3 items, [A3_d]
+ascii,versions-unclustered,19,		[ 
+ascii,versions-unclustered,20,			0	0.5
+ascii,versions-unclustered,21,			1	1e-07
+ascii,versions-unclustered,22,			2	1.23457e+08
+ascii,versions-unclustered,23,		] 
+ascii,versions-unclustered,24,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,versions-unclustered,25,		[ 
+ascii,versions-unclustered,26,			0	4
+ascii,versions-unclustered,27,			1	5
+ascii,versions-unclustered,28,		] 
+ascii,versions-unclustered,29,	pr  [N6chrono10_wrap_pairIidEE] version=0 
+ascii,versions-unclustered,30,		first	3
+ascii,versions-unclustered,31,		second	-0.75
+ascii,versions-unclustered,32,	cx  [N6chrono13_wrap_complexIdEE] version=0 
+ascii,versions-unclustered,33,		real	1
+ascii,versions-unclustered,34,		imag	-2
+ascii,versions-unclustered,35,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,versions-unclustered,36,		[ 
+ascii,versions-unclustered,37,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] version=0 
+ascii,versions-unclustered,38,				first	1
+ascii,versions-unclustered,39,				second	"a"
+ascii,versions-unclustered,40,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] version=0 
+ascii,versions-unclustered,41,				first	2
+ascii,versions-unclustered,42,				second	"b"
+ascii,versions-unclustered,43,		] 
+ascii,versions-unclustered,44,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,versions-unclustered,45,		[ 
+ascii,versions-unclustered,46,			0  [N6chrono10_wrap_pairIKidEE] version=0 
+ascii,versions-unclustered,47,				first	7
+ascii,versions-unclustered,48,				second	0.5
+ascii,versions-unclustered,49,		] 
+ascii,versions-unclustered,50,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,versions-unclustered,51,		[ 
+ascii,versions-unclustered,52,			0	11
+ascii,versions-unclustered,53,		] 
+ascii,versions-unclustered,54,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,versions-unclustered,55,		[ 
+ascii,versions-unclustered,56,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,versions-unclustered,57,				[ 
+ascii,versions-unclustered,58,					0	1
+ascii,versions-unclustered,59,				] 
+ascii,versions-unclustered,60,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,versions-unclustered,61,				[ 
+ascii,versions-unclustered,62,					0	2
+ascii,versions-unclustered,63,					1	3
+ascii,versions-unclustered,64,				] 
+ascii,versions-unclustered,65,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,versions-unclustered,66,				[ 
+ascii,versions-unclustered,67,				] 
+ascii,versions-unclustered,68,		] 
+ascii,versions-unclustered,69,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,versions-unclustered,70,		[ 
+ascii,versions-unclustered,71,			0-> [Leaf] (registered type)  ID=1000000001 version=2
+ascii,versions-unclustered,72,				_version_Leaf	2
+ascii,versions-unclustered,73,				x	0.125
+ascii,versions-unclustered,74,				n	1
+ascii,versions-unclustered,75,				s	"leafA"
+ascii,versions-unclustered,76,			1-> [Leaf] (registered type)  ID=1000000002 version=2
+ascii,versions-unclustered,77,				_version_Leaf	2
+ascii,versions-unclustered,78,				x	-4
+ascii,versions-unclustered,79,				n	2
+ascii,versions-unclustered,80,				s	"leafB"
+ascii,versions-unclustered,81,			2-> [Leaf] (registered type)  ID=1000000001 version=2
+ascii,versions-unclustered,82,		] 
+ascii,versions-unclustered,83,	sp-> [Leaf] (registered type)  ID=1000000001 version=2
+ascii,versions-unclustered,84,	raw-> [Leaf] (registered type)  ID=1000000003 version=2
+ascii,versions-unclustered,85,		_version_Leaf	2
+ascii,versions-unclustered,86,		x	3.75
+ascii,versions-unclustered,87,		n	3
+ascii,versions-unclustered,88,		s	"free"
+ascii,versions-unclustered,89,	nul-> [4Leaf] version=2
+ascii,versions-unclustered,90,	plainp-> [5Plain]  ID=1000000004 version=0
+ascii,versions-unclustered,91,		_version_5Plain	0
+ascii,versions-unclustered,92,		f	0.25
+ascii,versions-unclustered,93,	tracked  [4Leaf] (tracked)   ID= 1000000005 version=2 
+ascii,versions-unclustered,94,		_version_Leaf	2
+ascii,versions-unclustered,95,		x	2.5
+ascii,versions-unclustered,96,		n	4
+ascii,versions-unclustered,97,		s	"tracked"
+ascii,versions-unclustered,98,	trackref-> [Leaf] (registered type)  ID=1000000005 version=2
+ascii,versions-unclustered,99,	shallow-> [Leaf] (registered type)  ID=1000000006 version=2
+ascii,versions-unclustered,100,		_version_Leaf	2
+ascii,versions-unclustered,101,		x	6
+ascii,versions-unclustered,102,		n	6
+ascii,versions-unclustered,103,		s	"shallowLeaf"
+ascii,versions-unclustered,104,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,versions-unclustered,105,		[ 
+ascii,versions-unclustered,106,			0	9
+ascii,versions-unclustered,107,			1	8
+ascii,versions-unclustered,108,		] 
+ascii,versions-unclustered,109,	nested  [5Plain] version=0 
+ascii,versions-unclustered,110,		_version_5Plain	0
+ascii,versions-unclustered,111,		f	0.25
+ascii,versions-unclustered,112,	_version_5Plain	0
+ascii,suppress,0,[4Root] 
+ascii,suppress,1,	1
+ascii,suppress,2,	-7
+ascii,suppress,3,	0.1
+ascii,suppress,4,	0.333333
+ascii,suppress,5,	c	A
+ascii,suppress,6,	4000000000
+ascii,suppress,7,	"hi there"
+ascii,suppress,8,	5000000000
+ascii,suppress,9,	12345678901234567890
+ascii,suppress,10,	"fast!"
+ascii,suppress,11,	"9"
+ascii,suppress,12,	container of 2 items, [St6vectorIdSaIdEE]
+ascii,suppress,13,		[ 
+ascii,suppress,14,			1
+ascii,suppress,15,			-2.5
+ascii,suppress,16,		] 
+ascii,suppress,17,	container of 3 items, [A3_d]
+ascii,suppress,18,		[ 
+ascii,suppress,19,			0.5
+ascii,suppress,20,			1e-07
+ascii,suppress,21,			1.23457e+08
+ascii,suppress,22,		] 
+ascii,suppress,23,	container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,suppress,24,		[ 
+ascii,suppress,25,			4
+ascii,suppress,26,			5
+ascii,suppress,27,		] 
+ascii,suppress,28,	[N6chrono10_wrap_pairIidEE] 
+ascii,suppress,29,		3
+ascii,suppress,30,		-0.75
+ascii,suppress,31,	[N6chrono13_wrap_complexIdEE] 
+ascii,suppress,32,		1
+ascii,suppress,33,		-2
+ascii,suppress,34,	container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,suppress,35,		[ 
+ascii,suppress,36,			[N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,suppress,37,				1
+ascii,suppress,38,				"a"
+ascii,suppress,39,			[N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,suppress,40,				2
+ascii,suppress,41,				"b"
+ascii,suppress,42,		] 
+ascii,suppress,43,	container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,suppress,44,		[ 
+ascii,suppress,45,			[N6chrono10_wrap_pairIKidEE] 
+ascii,suppress,46,				7
+ascii,suppress,47,				0.5
+ascii,suppress,48,		] 
+ascii,suppress,49,	container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,suppress,50,		[ 
+ascii,suppress,51,			11
+ascii,suppress,52,		] 
+ascii,suppress,53,	container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,suppress,54,		[ 
+ascii,suppress,55,			container of 1 items, [St6vectorIdSaIdEE]
+ascii,suppress,56,				[ 
+ascii,suppress,57,					1
+ascii,suppress,58,				] 
+ascii,suppress,59,			container of 2 items, [St6vectorIdSaIdEE]
+ascii,suppress,60,				[ 
+ascii,suppress,61,					2
+ascii,suppress,62,					3
+ascii,suppress,63,				] 
+ascii,suppress,64,			container of 0 items, [St6vectorIdSaIdEE]
+ascii,suppress,65,				[ 
+ascii,suppress,66,				] 
+ascii,suppress,67,		] 
+ascii,suppress,68,	container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,suppress,69,		[ 
+ascii,suppress,70,			-> [Leaf] (registered type)  ID=1000000001
+ascii,suppress,71,				0.125
+ascii,suppress,72,				1
+ascii,suppress,73,				"leafA"
+ascii,suppress,74,			-> [Leaf] (registered type)  ID=1000000002
+ascii,suppress,75,				-4
+ascii,suppress,76,				2
+ascii,suppress,77,				"leafB"
+ascii,suppress,78,			-> [Leaf] (registered type)  ID=1000000001
+ascii,suppress,79,		] 
+ascii,suppress,80,	-> [Leaf] (registered type)  ID=1000000001
+ascii,suppress,81,	-> [Leaf] (registered type)  ID=1000000003
+ascii,suppress,82,		3.75
+ascii,suppress,83,		3
+ascii,suppress,84,		"free"
+ascii,suppress,85,	-> [4Leaf]
+ascii,suppress,86,	-> [5Plain]  ID=1000000004
+ascii,suppress,87,		0.25
+ascii,suppress,88,	[4Leaf] (tracked)   ID= 1000000005 
+ascii,suppress,89,		2.5
+ascii,suppress,90,		4
+ascii,suppress,91,		"tracked"
+ascii,suppress,92,	-> [Leaf] (registered type)  ID=1000000005
+ascii,suppress,93,	-> [Leaf] (registered type)  ID=1000000006
+ascii,suppress,94,		6
+ascii,suppress,95,		6
+ascii,suppress,96,		"shallowLeaf"
+ascii,suppress,97,	container of 2 items, [St6vectorIdSaIdEE]
+ascii,suppress,98,		[ 
+ascii,suppress,99,			9
+ascii,suppress,100,			8
+ascii,suppress,101,		] 
+ascii,suppress,102,	[5Plain] 
+ascii,suppress,103,		0.25
+ascii,cut-all,0,root  [4Root] 
+ascii,cut-all,1,	b	1
+ascii,cut-all,2,	i	-7
+ascii,cut-all,3,	d	0.1
+ascii,cut-all,4,	f	0.333333
+ascii,cut-all,5,	c	A
+ascii,cut-all,6,	u	4000000000
+ascii,cut-all,7,	s	"hi there"
+ascii,cut-all,8,	ul	5000000000
+ascii,cut-all,9,	ull	12345678901234567890
+ascii,cut-all,10,	mode	"fast!"
+ascii,cut-all,11,	odd	"9"
+ascii,cut-all,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-all,13,		[ 
+ascii,cut-all,14,			0	1
+ascii,cut-all,15,			1	-2.5
+ascii,cut-all,16,		] 
+ascii,cut-all,17,	arr  container of 3 items, [A3_d]
+ascii,cut-all,18,		[ 
+ascii,cut-all,19,			0	0.5
+ascii,cut-all,20,			1	1e-07
+ascii,cut-all,21,			2	1.23457e+08
+ascii,cut-all,22,		] 
+ascii,cut-all,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,cut-all,24,		[ 
+ascii,cut-all,25,			0	4
+ascii,cut-all,26,			1	5
+ascii,cut-all,27,		] 
+ascii,cut-all,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,cut-all,29,		first	3
+ascii,cut-all,30,		second	-0.75
+ascii,cut-all,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,cut-all,32,		real	1
+ascii,cut-all,33,		imag	-2
+ascii,cut-all,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,cut-all,35,		[ 
+ascii,cut-all,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,cut-all,37,				first	1
+ascii,cut-all,38,				second	"a"
+ascii,cut-all,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,cut-all,40,				first	2
+ascii,cut-all,41,				second	"b"
+ascii,cut-all,42,		] 
+ascii,cut-all,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,cut-all,44,		[ 
+ascii,cut-all,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,cut-all,46,				first	7
+ascii,cut-all,47,				second	0.5
+ascii,cut-all,48,		] 
+ascii,cut-all,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,cut-all,50,		[ 
+ascii,cut-all,51,			0	11
+ascii,cut-all,52,		] 
+ascii,cut-all,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,cut-all,54,		[ 
+ascii,cut-all,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,cut-all,56,				[ 
+ascii,cut-all,57,					0	1
+ascii,cut-all,58,				] 
+ascii,cut-all,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-all,60,				[ 
+ascii,cut-all,61,					0	2
+ascii,cut-all,62,					1	3
+ascii,cut-all,63,				] 
+ascii,cut-all,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,cut-all,65,				[ 
+ascii,cut-all,66,				] 
+ascii,cut-all,67,		] 
+ascii,cut-all,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,cut-all,69,		[ 
+ascii,cut-all,70,		] 
+ascii,cut-all,71,	tracked  [4Leaf] (tracked)   ID= 1000000001 
+ascii,cut-all,72,		x	2.5
+ascii,cut-all,73,		n	4
+ascii,cut-all,74,		s	"tracked"
+ascii,cut-all,75,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-all,76,		[ 
+ascii,cut-all,77,			0	9
+ascii,cut-all,78,			1	8
+ascii,cut-all,79,		] 
+ascii,cut-all,80,	nested  [5Plain] 
+ascii,cut-all,81,		f	0.25
+ascii,cut-shallow,0,root  [4Root] 
+ascii,cut-shallow,1,	b	1
+ascii,cut-shallow,2,	i	-7
+ascii,cut-shallow,3,	d	0.1
+ascii,cut-shallow,4,	f	0.333333
+ascii,cut-shallow,5,	c	A
+ascii,cut-shallow,6,	u	4000000000
+ascii,cut-shallow,7,	s	"hi there"
+ascii,cut-shallow,8,	ul	5000000000
+ascii,cut-shallow,9,	ull	12345678901234567890
+ascii,cut-shallow,10,	mode	"fast!"
+ascii,cut-shallow,11,	odd	"9"
+ascii,cut-shallow,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-shallow,13,		[ 
+ascii,cut-shallow,14,			0	1
+ascii,cut-shallow,15,			1	-2.5
+ascii,cut-shallow,16,		] 
+ascii,cut-shallow,17,	arr  container of 3 items, [A3_d]
+ascii,cut-shallow,18,		[ 
+ascii,cut-shallow,19,			0	0.5
+ascii,cut-shallow,20,			1	1e-07
+ascii,cut-shallow,21,			2	1.23457e+08
+ascii,cut-shallow,22,		] 
+ascii,cut-shallow,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,cut-shallow,24,		[ 
+ascii,cut-shallow,25,			0	4
+ascii,cut-shallow,26,			1	5
+ascii,cut-shallow,27,		] 
+ascii,cut-shallow,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,cut-shallow,29,		first	3
+ascii,cut-shallow,30,		second	-0.75
+ascii,cut-shallow,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,cut-shallow,32,		real	1
+ascii,cut-shallow,33,		imag	-2
+ascii,cut-shallow,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,cut-shallow,35,		[ 
+ascii,cut-shallow,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,cut-shallow,37,				first	1
+ascii,cut-shallow,38,				second	"a"
+ascii,cut-shallow,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,cut-shallow,40,				first	2
+ascii,cut-shallow,41,				second	"b"
+ascii,cut-shallow,42,		] 
+ascii,cut-shallow,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,cut-shallow,44,		[ 
+ascii,cut-shallow,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,cut-shallow,46,				first	7
+ascii,cut-shallow,47,				second	0.5
+ascii,cut-shallow,48,		] 
+ascii,cut-shallow,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,cut-shallow,50,		[ 
+ascii,cut-shallow,51,			0	11
+ascii,cut-shallow,52,		] 
+ascii,cut-shallow,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,cut-shallow,54,		[ 
+ascii,cut-shallow,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,cut-shallow,56,				[ 
+ascii,cut-shallow,57,					0	1
+ascii,cut-shallow,58,				] 
+ascii,cut-shallow,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-shallow,60,				[ 
+ascii,cut-shallow,61,					0	2
+ascii,cut-shallow,62,					1	3
+ascii,cut-shallow,63,				] 
+ascii,cut-shallow,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,cut-shallow,65,				[ 
+ascii,cut-shallow,66,				] 
+ascii,cut-shallow,67,		] 
+ascii,cut-shallow,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,cut-shallow,69,		[ 
+ascii,cut-shallow,70,			0-> [Leaf] (registered type)  ID=1000000001
+ascii,cut-shallow,71,				x	0.125
+ascii,cut-shallow,72,				n	1
+ascii,cut-shallow,73,				s	"leafA"
+ascii,cut-shallow,74,			1-> [Leaf] (registered type)  ID=1000000002
+ascii,cut-shallow,75,				x	-4
+ascii,cut-shallow,76,				n	2
+ascii,cut-shallow,77,				s	"leafB"
+ascii,cut-shallow,78,			2-> [Leaf] (registered type)  ID=1000000001
+ascii,cut-shallow,79,		] 
+ascii,cut-shallow,80,	sp-> [Leaf] (registered type)  ID=1000000001
+ascii,cut-shallow,81,	raw-> [Leaf] (registered type)  ID=1000000003
+ascii,cut-shallow,82,		x	3.75
+ascii,cut-shallow,83,		n	3
+ascii,cut-shallow,84,		s	"free"
+ascii,cut-shallow,85,	nul-> [4Leaf]
+ascii,cut-shallow,86,	plainp-> [5Plain]  ID=1000000004
+ascii,cut-shallow,87,		f	0.25
+ascii,cut-shallow,88,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+ascii,cut-shallow,89,		x	2.5
+ascii,cut-shallow,90,		n	4
+ascii,cut-shallow,91,		s	"tracked"
+ascii,cut-shallow,92,	trackref-> [Leaf] (registered type)  ID=1000000005
+ascii,cut-shallow,93,	shallowvec  container of 0 items, [St6vectorIdSaIdEE]
+ascii,cut-shallow,94,		[ 
+ascii,cut-shallow,95,		] 
+ascii,cut-shallow,96,	nested  [5Plain] 
+ascii,cut-shallow,97,		f	0.25
+ascii,cut-some,0,root  [4Root] 
+ascii,cut-some,1,	b	1
+ascii,cut-some,2,	i	-7
+ascii,cut-some,3,	d	0.1
+ascii,cut-some,4,	f	0.333333
+ascii,cut-some,5,	c	A
+ascii,cut-some,6,	u	4000000000
+ascii,cut-some,7,	s	"hi there"
+ascii,cut-some,8,	ul	5000000000
+ascii,cut-some,9,	ull	12345678901234567890
+ascii,cut-some,10,	mode	"fast!"
+ascii,cut-some,11,	odd	"9"
+ascii,cut-some,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-some,13,		[ 
+ascii,cut-some,14,			0	1
+ascii,cut-some,15,			1	-2.5
+ascii,cut-some,16,		] 
+ascii,cut-some,17,	arr  container of 3 items, [A3_d]
+ascii,cut-some,18,		[ 
+ascii,cut-some,19,			0	0.5
+ascii,cut-some,20,			1	1e-07
+ascii,cut-some,21,			2	1.23457e+08
+ascii,cut-some,22,		] 
+ascii,cut-some,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,cut-some,24,		[ 
+ascii,cut-some,25,			0	4
+ascii,cut-some,26,			1	5
+ascii,cut-some,27,		] 
+ascii,cut-some,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,cut-some,29,		first	3
+ascii,cut-some,30,		second	-0.75
+ascii,cut-some,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,cut-some,32,		real	1
+ascii,cut-some,33,		imag	-2
+ascii,cut-some,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,cut-some,35,		[ 
+ascii,cut-some,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,cut-some,37,				first	1
+ascii,cut-some,38,				second	"a"
+ascii,cut-some,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,cut-some,40,				first	2
+ascii,cut-some,41,				second	"b"
+ascii,cut-some,42,		] 
+ascii,cut-some,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,cut-some,44,		[ 
+ascii,cut-some,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,cut-some,46,				first	7
+ascii,cut-some,47,				second	0.5
+ascii,cut-some,48,		] 
+ascii,cut-some,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,cut-some,50,		[ 
+ascii,cut-some,51,			0	11
+ascii,cut-some,52,		] 
+ascii,cut-some,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,cut-some,54,		[ 
+ascii,cut-some,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,cut-some,56,				[ 
+ascii,cut-some,57,					0	1
+ascii,cut-some,58,				] 
+ascii,cut-some,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-some,60,				[ 
+ascii,cut-some,61,					0	2
+ascii,cut-some,62,					1	3
+ascii,cut-some,63,				] 
+ascii,cut-some,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,cut-some,65,				[ 
+ascii,cut-some,66,				] 
+ascii,cut-some,67,		] 
+ascii,cut-some,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,cut-some,69,		[ 
+ascii,cut-some,70,			0-> [Leaf] (registered type)  ID=1000000001
+ascii,cut-some,71,				x	0.125
+ascii,cut-some,72,				n	1
+ascii,cut-some,73,				s	"leafA"
+ascii,cut-some,74,			2-> [Leaf] (registered type)  ID=1000000001
+ascii,cut-some,75,		] 
+ascii,cut-some,76,	sp-> [Leaf] (registered type)  ID=1000000001
+ascii,cut-some,77,	nul-> [4Leaf]
+ascii,cut-some,78,	plainp-> [5Plain]  ID=1000000002
+ascii,cut-some,79,		f	0.25
+ascii,cut-some,80,	tracked  [4Leaf] (tracked)   ID= 1000000003 
+ascii,cut-some,81,		x	2.5
+ascii,cut-some,82,		n	4
+ascii,cut-some,83,		s	"tracked"
+ascii,cut-some,84,	trackref-> [Leaf] (registered type)  ID=1000000003
+ascii,cut-some,85,	shallow-> [Leaf] (registered type)  ID=1000000004
+ascii,cut-some,86,		x	6
+ascii,cut-some,87,		n	6
+ascii,cut-some,88,		s	"shallowLeaf"
+ascii,cut-some,89,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,cut-some,90,		[ 
+ascii,cut-some,91,			0	9
+ascii,cut-some,92,			1	8
+ascii,cut-some,93,		] 
+ascii,cut-some,94,	nested  [5Plain] 
+ascii,cut-some,95,		f	0.25
+ascii,external,0,root  [4Root] 
+ascii,external,1,	b	1
+ascii,external,2,	i	-7
+ascii,external,3,	d	0.1
+ascii,external,4,	f	0.333333
+ascii,external,5,	c	A
+ascii,external,6,	u	4000000000
+ascii,external,7,	s	"hi there"
+ascii,external,8,	ul	5000000000
+ascii,external,9,	ull	12345678901234567890
+ascii,external,10,	mode	"fast!"
+ascii,external,11,	odd	"9"
+ascii,external,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,external,13,		[ 
+ascii,external,14,			0	1
+ascii,external,15,			1	-2.5
+ascii,external,16,		] 
+ascii,external,17,	arr  container of 3 items, [A3_d]
+ascii,external,18,		[ 
+ascii,external,19,			0	0.5
+ascii,external,20,			1	1e-07
+ascii,external,21,			2	1.23457e+08
+ascii,external,22,		] 
+ascii,external,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,external,24,		[ 
+ascii,external,25,			0	4
+ascii,external,26,			1	5
+ascii,external,27,		] 
+ascii,external,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,external,29,		first	3
+ascii,external,30,		second	-0.75
+ascii,external,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,external,32,		real	1
+ascii,external,33,		imag	-2
+ascii,external,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,external,35,		[ 
+ascii,external,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,external,37,				first	1
+ascii,external,38,				second	"a"
+ascii,external,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,external,40,				first	2
+ascii,external,41,				second	"b"
+ascii,external,42,		] 
+ascii,external,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,external,44,		[ 
+ascii,external,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,external,46,				first	7
+ascii,external,47,				second	0.5
+ascii,external,48,		] 
+ascii,external,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,external,50,		[ 
+ascii,external,51,			0	11
+ascii,external,52,		] 
+ascii,external,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,external,54,		[ 
+ascii,external,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,external,56,				[ 
+ascii,external,57,					0	1
+ascii,external,58,				] 
+ascii,external,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,external,60,				[ 
+ascii,external,61,					0	2
+ascii,external,62,					1	3
+ascii,external,63,				] 
+ascii,external,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,external,65,				[ 
+ascii,external,66,				] 
+ascii,external,67,		] 
+ascii,external,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,external,69,		[ 
+ascii,external,70,			0-> [Leaf] (registered type)  external_ID=77
+ascii,external,71,			1-> [Leaf] (registered type)  ID=1000000001
+ascii,external,72,				x	-4
+ascii,external,73,				n	2
+ascii,external,74,				s	"leafB"
+ascii,external,75,			2-> [Leaf] (registered type)  external_ID=77
+ascii,external,76,		] 
+ascii,external,77,	sp-> [Leaf] (registered type)  external_ID=77
+ascii,external,78,	raw-> [Leaf] (registered type)  ID=1000000002
+ascii,external,79,		x	3.75
+ascii,external,80,		n	3
+ascii,external,81,		s	"free"
+ascii,external,82,	nul-> [4Leaf]
+ascii,external,83,	plainp-> [5Plain]  ID=1000000003
+ascii,external,84,		f	0.25
+ascii,external,85,	tracked  [4Leaf] (tracked)   ID= 1000000004 
+ascii,external,86,		x	2.5
+ascii,external,87,		n	4
+ascii,external,88,		s	"tracked"
+ascii,external,89,	trackref-> [Leaf] (registered type)  ID=1000000004
+ascii,external,90,	shallow-> [Leaf] (registered type)  ID=1000000005
+ascii,external,91,		x	6
+ascii,external,92,		n	6
+ascii,external,93,		s	"shallowLeaf"
+ascii,external,94,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,external,95,		[ 
+ascii,external,96,			0	9
+ascii,external,97,			1	8
+ascii,external,98,		] 
+ascii,external,99,	nested  [5Plain] 
+ascii,external,100,		f	0.25
+ascii,external-tags,0,root  [4Root] 
+ascii,external-tags,1,	b	1
+ascii,external-tags,2,	i	-7
+ascii,external-tags,3,	d	0.1
+ascii,external-tags,4,	f	0.333333
+ascii,external-tags,5,	c	A
+ascii,external-tags,6,	u	4000000000
+ascii,external-tags,7,	s	"hi there"
+ascii,external-tags,8,	ul	5000000000
+ascii,external-tags,9,	ull	12345678901234567890
+ascii,external-tags,10,	mode	"fast!"
+ascii,external-tags,11,	odd	"9"
+ascii,external-tags,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,external-tags,13,		[ 
+ascii,external-tags,14,			0	1
+ascii,external-tags,15,			1	-2.5
+ascii,external-tags,16,		] 
+ascii,external-tags,17,	arr  container of 3 items, [A3_d]
+ascii,external-tags,18,		[ 
+ascii,external-tags,19,			0	0.5
+ascii,external-tags,20,			1	1e-07
+ascii,external-tags,21,			2	1.23457e+08
+ascii,external-tags,22,		] 
+ascii,external-tags,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,external-tags,24,		[ 
+ascii,external-tags,25,			0	4
+ascii,external-tags,26,			1	5
+ascii,external-tags,27,		] 
+ascii,external-tags,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,external-tags,29,		first	3
+ascii,external-tags,30,		second	-0.75
+ascii,external-tags,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,external-tags,32,		real	1
+ascii,external-tags,33,		imag	-2
+ascii,external-tags,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,external-tags,35,		[ 
+ascii,external-tags,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,external-tags,37,				first	1
+ascii,external-tags,38,				second	"a"
+ascii,external-tags,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,external-tags,40,				first	2
+ascii,external-tags,41,				second	"b"
+ascii,external-tags,42,		] 
+ascii,external-tags,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,external-tags,44,		[ 
+ascii,external-tags,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,external-tags,46,				first	7
+ascii,external-tags,47,				second	0.5
+ascii,external-tags,48,		] 
+ascii,external-tags,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,external-tags,50,		[ 
+ascii,external-tags,51,			0	11
+ascii,external-tags,52,		] 
+ascii,external-tags,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,external-tags,54,		[ 
+ascii,external-tags,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,external-tags,56,				[ 
+ascii,external-tags,57,					0	1
+ascii,external-tags,58,				] 
+ascii,external-tags,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,external-tags,60,				[ 
+ascii,external-tags,61,					0	2
+ascii,external-tags,62,					1	3
+ascii,external-tags,63,				] 
+ascii,external-tags,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,external-tags,65,				[ 
+ascii,external-tags,66,				] 
+ascii,external-tags,67,		] 
+ascii,external-tags,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,external-tags,69,		[ 
+ascii,external-tags,70,			0-> [Leaf] (registered type)  external_ID=7
+ascii,external-tags,71,			1-> [Leaf] (registered type)  ID=1000000001
+ascii,external-tags,72,				x	-4
+ascii,external-tags,73,				n	2
+ascii,external-tags,74,				s	"leafB"
+ascii,external-tags,75,			2-> [Leaf] (registered type)  external_ID=7
+ascii,external-tags,76,		] 
+ascii,external-tags,77,	sp-> [Leaf] (registered type)  external_ID=7
+ascii,external-tags,78,	raw-> [Leaf] (registered type)  ID=1000000002
+ascii,external-tags,79,		x	3.75
+ascii,external-tags,80,		n	3
+ascii,external-tags,81,		s	"free"
+ascii,external-tags,82,	plainp-> [5Plain]  ID=1000000003
+ascii,external-tags,83,		f	0.25
+ascii,external-tags,84,	tracked  [4Leaf] (tracked)   ID= 1000000004 
+ascii,external-tags,85,		x	2.5
+ascii,external-tags,86,		n	4
+ascii,external-tags,87,		s	"tracked"
+ascii,external-tags,88,	trackref-> [Leaf] (registered type)  ID=1000000004
+ascii,external-tags,89,	shallow-> [Leaf] (registered type)  external_ID=12
+ascii,external-tags,90,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,external-tags,91,		[ 
+ascii,external-tags,92,			0	9
+ascii,external-tags,93,			1	8
+ascii,external-tags,94,		] 
+ascii,external-tags,95,	nested  [5Plain] 
+ascii,external-tags,96,		f	0.25
+ascii,gettag,0,root  [4Root] 
+ascii,gettag,1,	b	1
+ascii,gettag,2,	i	-7
+ascii,gettag,3,	d	0.1
+ascii,gettag,4,	f	0.333333
+ascii,gettag,5,	c	A
+ascii,gettag,6,	u	4000000000
+ascii,gettag,7,	s	"hi there"
+ascii,gettag,8,	ul	5000000000
+ascii,gettag,9,	ull	12345678901234567890
+ascii,gettag,10,	mode	"fast!"
+ascii,gettag,11,	odd	"9"
+ascii,gettag,12,	vec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,gettag,13,		[ 
+ascii,gettag,14,			0	1
+ascii,gettag,15,			1	-2.5
+ascii,gettag,16,		] 
+ascii,gettag,17,	arr  container of 3 items, [A3_d]
+ascii,gettag,18,		[ 
+ascii,gettag,19,			0	0.5
+ascii,gettag,20,			1	1e-07
+ascii,gettag,21,			2	1.23457e+08
+ascii,gettag,22,		] 
+ascii,gettag,23,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+ascii,gettag,24,		[ 
+ascii,gettag,25,			0	4
+ascii,gettag,26,			1	5
+ascii,gettag,27,		] 
+ascii,gettag,28,	pr  [N6chrono10_wrap_pairIidEE] 
+ascii,gettag,29,		first	3
+ascii,gettag,30,		second	-0.75
+ascii,gettag,31,	cx  [N6chrono13_wrap_complexIdEE] 
+ascii,gettag,32,		real	1
+ascii,gettag,33,		imag	-2
+ascii,gettag,34,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+ascii,gettag,35,		[ 
+ascii,gettag,36,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,gettag,37,				first	1
+ascii,gettag,38,				second	"a"
+ascii,gettag,39,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+ascii,gettag,40,				first	2
+ascii,gettag,41,				second	"b"
+ascii,gettag,42,		] 
+ascii,gettag,43,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+ascii,gettag,44,		[ 
+ascii,gettag,45,			0  [N6chrono10_wrap_pairIKidEE] 
+ascii,gettag,46,				first	7
+ascii,gettag,47,				second	0.5
+ascii,gettag,48,		] 
+ascii,gettag,49,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+ascii,gettag,50,		[ 
+ascii,gettag,51,			0	11
+ascii,gettag,52,		] 
+ascii,gettag,53,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+ascii,gettag,54,		[ 
+ascii,gettag,55,			0  container of 1 items, [St6vectorIdSaIdEE]
+ascii,gettag,56,				[ 
+ascii,gettag,57,					0	1
+ascii,gettag,58,				] 
+ascii,gettag,59,			1  container of 2 items, [St6vectorIdSaIdEE]
+ascii,gettag,60,				[ 
+ascii,gettag,61,					0	2
+ascii,gettag,62,					1	3
+ascii,gettag,63,				] 
+ascii,gettag,64,			2  container of 0 items, [St6vectorIdSaIdEE]
+ascii,gettag,65,				[ 
+ascii,gettag,66,				] 
+ascii,gettag,67,		] 
+ascii,gettag,68,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+ascii,gettag,69,		[ 
+ascii,gettag,70,			0-> [Leaf] (registered type)  ID=7
+ascii,gettag,71,				x	0.125
+ascii,gettag,72,				n	1
+ascii,gettag,73,				s	"leafA"
+ascii,gettag,74,			1-> [Leaf] (registered type)  ID=1000000001
+ascii,gettag,75,				x	-4
+ascii,gettag,76,				n	2
+ascii,gettag,77,				s	"leafB"
+ascii,gettag,78,			2-> [Leaf] (registered type)  ID=7
+ascii,gettag,79,		] 
+ascii,gettag,80,	sp-> [Leaf] (registered type)  ID=7
+ascii,gettag,81,	raw-> [Leaf] (registered type)  ID=9
+ascii,gettag,82,		x	3.75
+ascii,gettag,83,		n	3
+ascii,gettag,84,		s	"free"
+ascii,gettag,85,	nul-> [4Leaf]
+ascii,gettag,86,	plainp-> [5Plain]  ID=1000000002
+ascii,gettag,87,		f	0.25
+ascii,gettag,88,	tracked  [4Leaf] (tracked)   ID= 40 
+ascii,gettag,89,		x	2.5
+ascii,gettag,90,		n	4
+ascii,gettag,91,		s	"tracked"
+ascii,gettag,92,	trackref-> [Leaf] (registered type)  ID=40
+ascii,gettag,93,	shallow-> [Leaf] (registered type)  ID=12
+ascii,gettag,94,		x	6
+ascii,gettag,95,		n	6
+ascii,gettag,96,		s	"shallowLeaf"
+ascii,gettag,97,	shallowvec  container of 2 items, [St6vectorIdSaIdEE]
+ascii,gettag,98,		[ 
+ascii,gettag,99,			0	9
+ascii,gettag,100,			1	8
+ascii,gettag,101,		] 
+ascii,gettag,102,	nested  [5Plain] 
+ascii,gettag,103,		f	0.25
+ascii-crash,external-tags-null,11
+ascii-reject,late,Cannot serialize tracked object 'obj' by value, AFTER already serialized by pointer.
+fetch,d,11,value,1,0.10000000000000001
+fetch,leafs/1/x,11,value,1,-4
+fetch,lea?s/2/x,11,value,1,0.125
+fetch,leafs/'leafB'/x,11,value,1,-4
+fetch,leafs/'leafB'/x,10,value,0,-1
+fetch,lea*/0/x,01,value,0,-1
+fetch,x,11,value,0,-1
+fetch,*,11,0,i,i,0,0,0,-7
+fetch,*,11,1,d,d,0,0,0,0.10000000000000001
+fetch,*,11,2,f,f,0,0,0,0.333333343
+fetch,*,11,3,c,c,0,0,0,65
+fetch,*,11,4,u,j,0,0,0,4000000000
+fetch,*,11,5,ul,m,0,0,0,5000000000
+fetch,*,11,6,mode,NSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE,0,1,0,fast!
+fetch,*,11,7,odd,NSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE,0,1,0,9
+fetch,*,11,8,vec,St6vectorIdSaIdEE,0,1,0,
+fetch,*,11,9,arr,A3_d,1,0,0,
+fetch,*,11,10,lst,NSt7__cxx114listIiSaIiEEE,0,1,0,
+fetch,*,11,11,pr,N6chrono10_wrap_pairIidEE,0,1,0,
+fetch,*,11,12,cx,N6chrono13_wrap_complexIdEE,0,1,0,
+fetch,*,11,13,mp,St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE,0,1,0,
+fetch,*,11,14,um,St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE,0,1,0,
+fetch,*,11,15,us,St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE,0,1,0,
+fetch,*,11,16,grid,St6vectorIS_IdSaIdEESaIS1_EE,0,1,0,
+fetch,*,11,17,1,St6vectorIdSaIdEE,0,1,0,
+fetch,*,11,18,2,St6vectorIdSaIdEE,0,1,0,
+fetch,*,11,19,leafs,St6vectorISt10shared_ptrI4LeafESaIS2_EE,0,1,0,
+fetch,*,11,20,sp,4Leaf,0,1,0,
+fetch,*,11,21,raw,4Leaf,0,1,0,
+fetch,*,11,22,nul,4Leaf,0,1,0,
+fetch,*,11,23,plainp,5Plain,0,1,0,
+fetch,*,11,24,tracked,4Leaf,0,1,0,
+fetch,*,11,25,trackref,4Leaf,0,1,0,
+fetch,*,11,26,shallow,4Leaf,0,1,0,
+fetch,*,11,27,shallowvec,St6vectorIdSaIdEE,0,1,0,
+fetch,*,11,28,nested,5Plain,0,1,0,
+fetch,*,11,count,29
+fetch,*/*,11,crash,11
+fetch,b,11,count,0
+fetch,s*,11,0,s,NSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE,0,1,0,hi there
+fetch,s*,11,1,sp,4Leaf,0,1,0,
+fetch,s*,11,2,shallow,4Leaf,0,1,0,
+fetch,s*,11,3,shallowvec,St6vectorIdSaIdEE,0,1,0,
+fetch,s*,11,count,4
+fetch,u*,11,0,u,j,0,0,0,4000000000
+fetch,u*,11,1,ul,m,0,0,0,5000000000
+fetch,u*,11,2,um,St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE,0,1,0,
+fetch,u*,11,3,us,St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE,0,1,0,
+fetch,u*,11,count,4
+fetch,grid/*,11,0,0,St6vectorIdSaIdEE,0,1,0,
+fetch,grid/*,11,1,1,St6vectorIdSaIdEE,0,1,0,
+fetch,grid/*,11,2,2,St6vectorIdSaIdEE,0,1,0,
+fetch,grid/*,11,count,3
+fetch,vec/1,11,0,1,d,0,0,0,-2.5
+fetch,vec/1,11,count,1
+fetch,mode,11,0,mode,NSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE,0,1,0,fast!
+fetch,mode,11,count,1
+fetch,sp/s,11,0,s,NSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE,0,1,0,leafA
+fetch,sp/s,11,count,1
+fetch,leafs/*/n,11,0,n,i,0,0,0,1
+fetch,leafs/*/n,11,1,n,i,0,0,0,2
+fetch,leafs/*/n,11,2,n,i,0,0,0,1
+fetch,leafs/*/n,11,count,3
+fetch,nested,11,0,nested,5Plain,0,1,0,
+fetch,nested,11,count,1
+fetch,tracked/x,11,value,1,2.5
+fetch,nothing,11,count,0
+isobject,root,1
+isobject,double,0
+reuse,reject,Cannot serialize tracked object 'tracked' by value, AFTER already serialized by pointer.
+isobject,nested,1
+subfetch,f,0.25
+pointermap,byref,7,leafA
+pointermap,byref,9,free
+pointermap,byref,12,shallowLeaf
+pointermap,byref,count,3,3
+pointermap,byval,7,leafA
+pointermap,byval,9,free
+pointermap,byval,12,shallowLeaf
+pointermap,byval,40,tracked
+tags,0,leafA,100
+tags,0,leafB,101
+tags,0,free,102
+tags,0,tracked,103
+tags,0,shallowLeaf,104
+tags,0,next,105
+tags,1,leafA,7
+tags,1,leafB,100
+tags,1,free,9
+tags,1,tracked,40
+tags,1,shallowLeaf,12
+tags,1,next,101
+tags,2,leafA,7
+tags,2,leafB,-1
+tags,2,free,9
+tags,2,tracked,40
+tags,2,shallowLeaf,12
+tags,2,next,100

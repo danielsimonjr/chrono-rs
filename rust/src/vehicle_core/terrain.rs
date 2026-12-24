@@ -2,8 +2,8 @@
 //! The default queries of the `ChTerrain` base class
 //! (`src/chrono_vehicle/ChTerrain.cpp`): a horizontal plane through the
 //! world origin with friction 0.8. The registered height, point, normal and
-//! friction functors of C++ are read only by derived terrains; the base
-//! queries ignore them.
+//! friction functors ([TerrainFunctors]) are read only by derived terrains;
+//! the base queries ignore them.
 
 use super::WorldFrame;
 use crate::{math::Vec3, terrain::Sample};
@@ -62,6 +62,47 @@ impl BaseTerrain {
             normal: self.normal(loc),
             friction: self.friction(loc),
         })
+    }
+}
+
+type LocationFn<T> = Box<dyn Fn(Vec3) -> T>;
+
+/// The functors that `ChTerrain::RegisterHeightFunctor`, `RegisterPointFunctor`,
+/// `RegisterNormalFunctor` and `RegisterFrictionFunctor` register, for the terrain
+/// classes that use them (`RigidTerrain`). A function replaces its part of the
+/// properties of the terrain at a world location, also where the terrain itself has
+/// no surface; the others keep the value of the terrain.
+#[derive(Default)]
+pub struct TerrainFunctors {
+    /// `HeightFunctor`: height in metres.
+    pub height: Option<LocationFn<f64>>,
+    /// `PointFunctor`: the point on the terrain.
+    pub point: Option<LocationFn<Vec3>>,
+    /// `NormalFunctor`: the unit normal.
+    pub normal: Option<LocationFn<Vec3>>,
+    /// `FrictionFunctor`: the friction coefficient, a `float` in C++.
+    pub friction: Option<LocationFn<f64>>,
+}
+
+impl TerrainFunctors {
+    /// `GetProperties` at `loc` for a terrain whose own properties there are
+    /// `base`. `None` for a non-finite location or function value.
+    pub fn apply(&self, loc: Vec3, base: Sample) -> Option<Sample> {
+        fn value<T>(f: &Option<LocationFn<T>>, loc: Vec3, base: T) -> T {
+            f.as_ref().map_or(base, |f| f(loc))
+        }
+        let s = Sample {
+            height: value(&self.height, loc, base.height),
+            point: value(&self.point, loc, base.point),
+            normal: value(&self.normal, loc, base.normal),
+            friction: value(&self.friction, loc, base.friction),
+        };
+        let finite = loc.is_finite()
+            && s.point.is_finite()
+            && s.normal.is_finite()
+            && s.height.is_finite()
+            && s.friction.is_finite();
+        finite.then_some(s)
     }
 }
 

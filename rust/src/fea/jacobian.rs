@@ -5,8 +5,9 @@
 /// `K = -dQ/dx` and `R = -dQ/dv` of a generalized force `Q` on `n` coordinates, row-major `n x n`: column `col` is
 /// `(Q1 - Q0) * (-1 / delta)` with `Q1 = q(col, velocity)`, the force after the caller incremented position-level
 /// (`velocity` false) or velocity-level coordinate `col` by `delta`. Without `rates`, `R` is left empty for a force
-/// that does not depend on velocities, whose differences would vanish. `None` when `q` fails, returns a force of
-/// another length, or a difference is not finite.
+/// that does not depend on velocities, whose differences would vanish. `q` runs once per column, the position-level
+/// columns in order and then the velocity-level ones, so a caller can carry state from one column to the next (the
+/// compiled bushing does). `None` when `q` fails, returns a force of another length, or a difference is not finite.
 pub(crate) fn backward_jacobians(
     q0: &[f64],
     n: usize,

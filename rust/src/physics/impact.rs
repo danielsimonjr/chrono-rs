@@ -159,7 +159,10 @@ impl System {
         if !radius.is_finite() || radius <= 0. {
             return Err(InvalidInput);
         }
-        if (a.fixed && b.fixed) || a.mask & (1 << b.family) == 0 || b.mask & (1 << a.family) == 0 {
+        if (a.fixed && b.fixed)
+            || a.partners() & (1 << b.family) == 0
+            || b.partners() & (1 << a.family) == 0
+        {
             return Ok(None);
         }
         let (a, b) = (Motion::new(a)?, Motion::new(b)?);

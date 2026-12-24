@@ -7,10 +7,12 @@ use crate::{
     coupled::{Coupling, Couplings},
     math::Vec3,
     physics::System,
-    powertrain::DriveMode,
+    powertrain::{ConverterQueries, DriveMode, PowertrainQueries},
     shaft::{
-        automatic::Automatic, checkpoint::Train, converter::Converter, engine::Engine, Link, Shaft,
+        automatic::Automatic, checkpoint::Train, converter::Converter, engine::Engine, Error, Link,
+        Shaft,
     },
+    vehicle_core::NEUTRAL_GEAR_RATIO,
 };
 
 /// Shaft, element and coupling IDs of a staggered powertrain. Retain these
@@ -39,6 +41,17 @@ pub struct ShaftPowertrainAssembly {
     pub clutch: Option<usize>,
     /// Block-to-chassis rotation couplings: engine block, transmission block.
     pub couplings: [usize; 2],
+}
+
+/// The torques of the ChShaftsThermalEngine pair (drive and losses, on the
+/// engine motorshaft; the block takes the opposite) and of the
+/// ChShaftsTorqueConverter (pump, turbine, stator) in N·m, as
+/// `ChSystem::Update` leaves them at the end of a step:
+/// [ShaftPowertrainAssembly::advance] applies them through the next step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShaftTorques {
+    pub engine: f64,
+    pub converter: [f64; 3],
 }
 
 impl ShaftPowertrainSpec {
@@ -183,6 +196,156 @@ impl ShaftPowertrainAssembly {
         Some(self.engine(train)?.evaluate(&train.shafts)?.speed)
     }
 
+    /// The queries of ChEngineShafts and of ChAutomaticTransmissionShafts or
+    /// ChManualTransmissionShafts after a step of the train and the
+    /// couplings: shaft speeds, the engine, losses and converter torques at
+    /// the present speeds, the last gearbox output torque and the last
+    /// block-to-chassis reactions. None for IDs that do not match.
+    pub fn queries(&self, train: &Train, couplings: &Couplings) -> Option<PowertrainQueries> {
+        let gearbox = self.gearbox(train)?;
+        let speed = |id: usize| train.shafts.get(id).map(|s| s.speed);
+        let reaction = |i: usize| -> Option<f64> {
+            let id = self.couplings[i];
+            couplings.links.get(id)?;
+            Some(couplings.reactions.get(id).copied().unwrap_or(0.))
+        };
+        let converter = match self.converter {
+            Some(id) => {
+                let state = train.converters.get(id)?.evaluate(&train.shafts)?;
+                ConverterQueries {
+                    slippage: state.slippage(),
+                    input_torque: -state.torques[0],
+                    output_torque: state.torques[1],
+                    output_speed: speed(self.input)?,
+                }
+            }
+            None => ConverterQueries::default(),
+        };
+        let gear_ratio = match gearbox.gear {
+            0 => NEUTRAL_GEAR_RATIO,
+            gear => gearbox.ratio(gear)?,
+        };
+        Some(PowertrainQueries {
+            motor_speed: speed(self.engine_motor)?,
+            motorshaft_torque: self.motorshaft_torque(train)?,
+            engine_reaction_torque: reaction(0)?,
+            converter,
+            driveshaft_torque: gearbox.output_torque,
+            motorshaft_speed: speed(self.motor)?,
+            // ChShaftsGearbox has the chassis as housing; here the
+            // transmission block carries it, so its share (1 - ratio) of
+            // the output torque leaves the block-to-chassis reaction.
+            transmission_reaction_torque: reaction(1)?
+                - (1. - gearbox.ratio(gearbox.gear)?) * gearbox.output_torque,
+            gear: gearbox.gear,
+            gear_ratio,
+        })
+    }
+
+    /// The torques of the engine and converter elements at the present
+    /// speeds and throttle; read them before [Self::synchronize] changes
+    /// either and hand them to [Self::advance].
+    pub fn element_torques(&self, train: &Train) -> Option<ShaftTorques> {
+        let engine = self.motorshaft_torque(train)?;
+        let converter = match self.converter {
+            Some(id) => train.converters.get(id)?.evaluate(&train.shafts)?.torques,
+            None => [0.; 3],
+        };
+        Some(ShaftTorques { engine, converter })
+    }
+
+    /// One coupled step of the bodies and shafts in which the engine and the
+    /// converter apply `torques`, as a compiled ChSystem step applies the
+    /// element torques of the last Update: the speeds that Synchronize set
+    /// and its throttle act on these torques from the next step on. The
+    /// engine and converter definitions and the applied shaft loads are
+    /// those of `train` after the step. When the stick/slip decision of a
+    /// linear-solver clutch changes in the step, ChShaftsClutch forces an
+    /// Update at its start and the torques of the present state act instead.
+    /// Failure leaves both systems unchanged.
+    pub fn advance(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        dt: f64,
+        torques: ShaftTorques,
+    ) -> Result<(), Error> {
+        self.engine(train)
+            .ok_or(Error::InvalidEngine(self.engine))?;
+        self.gearbox(train)
+            .ok_or(Error::InvalidTransmission(self.transmission))?;
+        if !torques.engine.is_finite() || !torques.converter.iter().all(|t| t.is_finite()) {
+            return Err(Error::InvalidEngine(self.engine));
+        }
+        let mut trial = train.clone();
+        {
+            let engine = &mut trial.engines[self.engine];
+            engine.throttle = 0.;
+            engine.torque = vec![[0., 0.]];
+            engine.losses = vec![[0., 0.]];
+        }
+        let mut loads = vec![
+            (self.engine_motor, torques.engine),
+            (self.engine_block, -torques.engine),
+        ];
+        if let Some(id) = self.converter {
+            let converter = trial
+                .converters
+                .get_mut(id)
+                .ok_or(Error::InvalidConverter(id))?;
+            // A capacity factor of f64::MAX turns the squared pump torque
+            // into zero, so only the given torques act.
+            converter.capacity = vec![[0., f64::MAX]];
+            for (&shaft, &t) in [self.motor, self.input, self.block]
+                .iter()
+                .zip(&torques.converter)
+            {
+                loads.push((shaft, t));
+            }
+        }
+        for &(shaft, t) in &loads {
+            trial
+                .shafts
+                .get_mut(shaft)
+                .ok_or(Error::InvalidShaft(shaft))?
+                .torque += t;
+        }
+        let slipping = |t: &Train| {
+            self.clutch
+                .and_then(|id| t.linear_clutch_state(id))
+                .is_some_and(|c| c.slipping)
+        };
+        let before = slipping(train);
+        let mut links = couplings.clone();
+        let mut bodies = world.clone();
+        links.step(&mut bodies, &mut trial, dt)?;
+        if slipping(&trial) != before {
+            // A change of the stick/slip decision of a linear-solver clutch
+            // makes ChShaftsClutch call ChSystem::ForceUpdate: the step then
+            // starts with an Update, and the element torques of the state
+            // after Synchronize act.
+            let (mut fresh, mut links_fresh, mut bodies_fresh) =
+                (train.clone(), couplings.clone(), world.clone());
+            links_fresh.step(&mut bodies_fresh, &mut fresh, dt)?;
+            *world = bodies_fresh;
+            *couplings = links_fresh;
+            *train = fresh;
+            return Ok(());
+        }
+        trial.engines[self.engine] = train.engines[self.engine].clone();
+        if let Some(id) = self.converter {
+            trial.converters[id] = train.converters[id].clone();
+        }
+        for &(shaft, _) in &loads {
+            trial.shafts[shaft].torque = train.shafts[shaft].torque;
+        }
+        *world = bodies;
+        *couplings = links;
+        *train = trial;
+        Ok(())
+    }
+
     /// Current gear: −1 reverse, 0 neutral, 1 and up forward.
     pub fn gear(&self, train: &Train) -> Option<i32> {
         Some(self.gearbox(train)?.gear)
@@ -243,16 +406,13 @@ impl ShaftPowertrainAssembly {
         let gearbox = &train.transmissions[self.transmission];
         let (current, automatic) = (gearbox.gear, gearbox.automatic);
         let mut trial = train.clone();
-        let pedal = if self.clutch.is_some() { clutch } else { 0. };
-        if !(0.0..=1.).contains(&clutch)
-            || !shaft_controls(
-                &mut trial,
-                (self.engine, self.transmission, self.converter, self.clutch),
-                throttle,
-                Some(gear.unwrap_or(current)),
-                pedal,
-            )
-        {
+        if !shaft_controls(
+            &mut trial,
+            (self.engine, self.transmission, self.converter, self.clutch),
+            throttle,
+            Some(gear.unwrap_or(current)),
+            clutch,
+        ) {
             return None;
         }
         if gear.is_none() {

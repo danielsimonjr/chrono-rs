@@ -50,26 +50,7 @@ fn decode_load(data: &Buffer) -> Option<(BodyLoad, bool)> {
     if !data[..17].iter().all(|v| v.is_finite()) {
         return None;
     }
-    let modulation = match index(data[11])? {
-        0 => Modulation::Constant(data[12]),
-        1 => Modulation::Ramp {
-            intercept: data[12],
-            slope: data[13],
-        },
-        2 => Modulation::Sine {
-            amplitude: data[12],
-            frequency_hz: data[13],
-            phase: data[14],
-            shift: data[15],
-        },
-        3 => Modulation::SineStep {
-            start: data[12],
-            end: data[13],
-            from: data[14],
-            to: data[15],
-        },
-        _ => return None,
-    };
+    let modulation = Modulation::unpack(data[11], [data[12], data[13], data[14], data[15]])?;
     let load = BodyLoad {
         body: index(data[0])?,
         vector: vector(data, 1),

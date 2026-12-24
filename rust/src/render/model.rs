@@ -8,6 +8,7 @@ use super::{
 use crate::{
     assets::{self, vsg},
     color::Color,
+    geometry::Aabb,
     glyphs::GlyphBuffer,
     line_path::LinePath,
     line_spline::Line,
@@ -51,6 +52,197 @@ pub enum Shape {
         rim: f64,
     },
     Barrel(Barrel),
+}
+
+/// ChVisualShape::Type names in the C++ order, as GetTypeAsString gives them.
+pub const SHAPE_TYPES: [&str; 17] = [
+    "BARREL",
+    "BOX",
+    "CAPSULE",
+    "CONE",
+    "CYLINDER",
+    "DIE",
+    "ELLIPSOID",
+    "GLYPH",
+    "LINE",
+    "MODELFILE",
+    "PATH",
+    "ROUNDEDBOX",
+    "ROUNDEDCYL",
+    "SPHERE",
+    "SURFACE",
+    "TRIANGLEMESH",
+    "UNKNOWN_SHAPE",
+];
+
+/// ChVisualShape::ReportUnsupported: true the first time that a back-end
+/// meets a shape type it cannot draw, when C++ prints its warning, and
+/// false for each later report of the same pair.
+pub fn report_unsupported(
+    reported: &mut std::collections::HashSet<String>,
+    type_name: &str,
+    backend: &str,
+) -> bool {
+    reported.insert(format!("{backend}/{type_name}"))
+}
+
+impl Shape {
+    /// The default construction of the C++ class of a type name: zero sizes.
+    /// None for a type that is not a primitive.
+    pub fn zero(type_name: &str) -> Option<Self> {
+        let z = Vec3::new(0., 0., 0.);
+        Some(match type_name {
+            "BOX" => Self::Box(z),
+            "DIE" => Self::Die(z),
+            "SPHERE" => Self::Sphere(0.),
+            "ELLIPSOID" => Self::Ellipsoid(z),
+            "CYLINDER" => Self::Cylinder {
+                radius: 0.,
+                height: 0.,
+            },
+            "CAPSULE" => Self::Capsule {
+                radius: 0.,
+                height: 0.,
+            },
+            "CONE" => Self::Cone {
+                radius: 0.,
+                height: 0.,
+            },
+            "ROUNDEDBOX" => Self::RoundedBox {
+                lengths: z,
+                radius: 0.,
+            },
+            "ROUNDEDCYL" => Self::RoundedCylinder {
+                radius: 0.,
+                height: 0.,
+                rim: 0.,
+            },
+            "BARREL" => Self::Barrel(Barrel {
+                low: 0.,
+                high: 0.,
+                vertical: 0.,
+                horizontal: 0.,
+                offset: 0.,
+            }),
+            _ => return None,
+        })
+    }
+
+    /// GetTypeAsString of the C++ class of the shape.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Box(_) => "BOX",
+            Self::Die(_) => "DIE",
+            Self::Sphere(_) => "SPHERE",
+            Self::Ellipsoid(_) => "ELLIPSOID",
+            Self::Cylinder { .. } => "CYLINDER",
+            Self::Capsule { .. } => "CAPSULE",
+            Self::Cone { .. } => "CONE",
+            Self::RoundedBox { .. } => "ROUNDEDBOX",
+            Self::RoundedCylinder { .. } => "ROUNDEDCYL",
+            Self::Barrel(_) => "BARREL",
+        }
+    }
+
+    /// GetLengths of a box, a die or a rounded box.
+    pub fn lengths(&self) -> Option<Vec3> {
+        match *self {
+            Self::Box(l) | Self::Die(l) | Self::RoundedBox { lengths: l, .. } => Some(l),
+            _ => None,
+        }
+    }
+
+    /// GetHalflengths of a box, a die or a rounded box.
+    pub fn half_lengths(&self) -> Option<Vec3> {
+        self.lengths().map(|l| l * 0.5)
+    }
+
+    /// GetRadius of a sphere, cylinder, capsule, cone or rounded cylinder.
+    pub fn radius(&self) -> Option<f64> {
+        match *self {
+            Self::Sphere(radius)
+            | Self::Cylinder { radius, .. }
+            | Self::Capsule { radius, .. }
+            | Self::Cone { radius, .. }
+            | Self::RoundedCylinder { radius, .. } => Some(radius),
+            _ => None,
+        }
+    }
+
+    /// GetHeight of a cylinder, capsule (its cylinder part), cone or rounded cylinder.
+    pub fn height(&self) -> Option<f64> {
+        match *self {
+            Self::Cylinder { height, .. }
+            | Self::Capsule { height, .. }
+            | Self::Cone { height, .. }
+            | Self::RoundedCylinder { height, .. } => Some(height),
+            _ => None,
+        }
+    }
+
+    /// GetLength of a capsule: the height plus both caps.
+    pub fn length(&self) -> Option<f64> {
+        match *self {
+            Self::Capsule { radius, height } => Some(height + 2. * radius),
+            _ => None,
+        }
+    }
+
+    /// GetSemiaxes of an ellipsoid.
+    pub fn semiaxes(&self) -> Option<Vec3> {
+        match *self {
+            Self::Ellipsoid(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// GetAxes of an ellipsoid: twice the semiaxes.
+    pub fn axes(&self) -> Option<Vec3> {
+        self.semiaxes().map(|a| a * 2.)
+    }
+
+    /// GetSphereRadius of a rounded box or a rounded cylinder.
+    pub fn sphere_radius(&self) -> Option<f64> {
+        match *self {
+            Self::RoundedBox { radius, .. } => Some(radius),
+            Self::RoundedCylinder { rim, .. } => Some(rim),
+            _ => None,
+        }
+    }
+
+    /// GetBoundingBox in the frame of the shape, from the geometry of
+    /// `chrono/geometry`. None for a zero or invalid size, which the
+    /// geometry refuses (C++ gives the degenerate box there).
+    pub fn bounding_box(&self) -> Option<Aabb> {
+        use crate::geometry::{
+            Capsule, Cone, Cuboid, Cylinder, Ellipsoid, RoundedBox, RoundedCylinder, Sphere,
+        };
+        Some(match *self {
+            Self::Box(l) | Self::Die(l) => Cuboid::new(l)?.bounds(),
+            Self::Sphere(r) => Sphere::new(r)?.bounds(),
+            Self::Ellipsoid(a) => Ellipsoid::new(a * 2.)?.properties().bounds,
+            Self::Cylinder { radius, height } => {
+                Cylinder::new(radius, height)?.bounds(Frame::IDENTITY)
+            }
+            Self::Capsule { radius, height } => {
+                Capsule::new(radius, height)?.bounds(Frame::IDENTITY)
+            }
+            Self::Cone { radius, height } => Cone::new(radius, height)?.properties().bounds,
+            Self::RoundedBox { lengths, radius } => {
+                RoundedBox::new(lengths, radius)?.properties().bounds
+            }
+            Self::RoundedCylinder {
+                radius,
+                height,
+                rim,
+            } => {
+                RoundedCylinder::new(radius, height, rim)?
+                    .properties()
+                    .bounds
+            }
+            Self::Barrel(b) => b.bounding_box(),
+        })
+    }
 }
 
 impl Shape {

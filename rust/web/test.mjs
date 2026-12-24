@@ -6,7 +6,11 @@ const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/r
 const module = await WebAssembly.compile(bytes);
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const sys = await createSystem(module, [0, -10, 0]);
+sys.setSpringDamper();
+sys.setJointSolver("psor");
 const other = await createSystem(bytes);
+other.setSpringDamper();
+other.setJointSolver("psor");
 const near = (x, expected) => assert.ok(Math.abs(x - expected) < 1e-10, x + " != " + expected);
 const i = sys.addBody({mass: 2});
 sys.setVelocity(i, [1, 0, 0]);
@@ -26,6 +30,8 @@ assert.throws(() => sys.addBody({mass: -1}), RangeError);
 assert.throws(() => sys.setVelocity(i, [1, NaN, 1]), RangeError);
 assert.throws(() => sys.addGuide(i, [0, 0, 0]), RangeError);
 sys.reset();
+sys.setSpringDamper();
+sys.setJointSolver("psor");
 const a = sys.addBody({fixed: true});
 const b = sys.addBody({position: [2, 0, 0]});
 sys.addGuide(b, [1, 0, 0]);
@@ -41,6 +47,10 @@ near(sys.state(b).position[0], 1.9);
 near(sys.sine(0.25, 2, 1)[0], 2);
 near(sys.sine(0, 2, 1)[1], 4 * Math.PI);
 sys.reset();
+sys.setSpringDamper();
+sys.setJointSolver("psor");
+// The closed form of the linear penalty law: 10,000 N/m on an overlap of 0.01 m.
+sys.setSpringDamper();
 sys.addBody({fixed: true, radius: 1});
 sys.addBody({position: [1.99, 0, 0], radius: 1});
 sys.step(0.001);
@@ -71,6 +81,8 @@ mesh.step(0.01);
 near(mesh.node(1).velocity[0], 0.11);
 
 sys.reset([0, 0, -9.81]);
+sys.setSpringDamper();
+sys.setJointSolver("psor");
 const sensor = sys.addBody();
 sys.setAngularVelocity(sensor, [0, 0, 2]);
 const imu = sys.imu(sensor, [0, 0, 0], [0, 0, 0], [1, 0, 0]);
@@ -346,6 +358,7 @@ near(flex.fluidLoad(1)[2], 0.3 * reaction[2]);
 near(flex.particle(0).velocity[2], -reaction[2] * 1e-4);
 
 const boxes = await createSystem(module);
+boxes.setSpringDamper();
 boxes.addBody({ box: [2, 2, 1], fixed: true });
 boxes.addBody({ radius: 0.1, position: [0, 0, 0.59] });
 boxes.step(0.001);
@@ -357,6 +370,8 @@ for (const name of palettes) assert.notEqual(lookup(name, 0), lookup(name, 1));
 {
     const sim = await createShaftCoupledSystem(module);
     const { world, train } = sim;
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     for (const part of [world, train]) {
         for (const key of ["step", "reset", "checkpoint", "restore"]) assert.equal(key in part, false);
     }
@@ -755,6 +770,8 @@ async function vehiclePartFile(vehicle, folder, file) {
     const rearJSON = (await acv("RearChassis")).replace("ACV Rear", "ACV Arrière");
     const connectorJSON = await acv("Connector");
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const front = world.addChassis(frontJSON, { fixed: true, position: [1, 2, 3],
         rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
     const before = world.checkpoint();
@@ -778,6 +795,8 @@ async function vehiclePartFile(vehicle, folder, file) {
     const target = -0.01 * Math.PI / 6;
     near(world.steeringState(actuator).target, target);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     for (const scene of [world, copy]) {
         scene.step(0.01);
@@ -800,6 +819,8 @@ async function vehiclePartFile(vehicle, folder, file) {
 {
     const json = await vehiclePartFile("hmmwv", "chassis", "HMMWV_Chassis.json");
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const before = world.checkpoint();
     for (const options of [null, { speed: Infinity }, { fixed: true, speed: 1 }, { fixed: 1 },
         { omitContact: "yes" }, { position: [0, NaN, 0] }, { rotation: [1, 0] }, { rotation: [0, 0, 0, 0] }]) {
@@ -828,6 +849,8 @@ async function vehiclePartFile(vehicle, folder, file) {
     assert.equal(fixed.body, 1);
     world.applyForce(fixed.body, [100, 0, 0]);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     for (const scene of [world, copy]) scene.step(0.125);
     checkPoint(reference.position, [1, 2.5, 3]);
@@ -837,6 +860,8 @@ async function vehiclePartFile(vehicle, folder, file) {
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const a = world.addBody({ fixed: true });
     const b = world.addBody({ position: [1.5, 0, 0] });
     const anchor = [0, 0, 0];
@@ -856,6 +881,8 @@ async function vehiclePartFile(vehicle, folder, file) {
         near(world.springState(ids[1]).force, -120 * speed / (1 + Math.abs(speed) * (speed < 0 ? 2 : 3)));
     }
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     for (const scene of [world, copy]) scene.step(0.0001);
     assert.deepEqual(world.checkpoint(), copy.checkpoint());
@@ -900,6 +927,8 @@ for (const variant of ["bushings", "mapShock"]) {
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const a = world.addBody({ fixed: true }), b = world.addBody({ position: [1, 0, 0] });
     const origin = [0, 0, 0];
     const law = JSON.stringify({
@@ -925,6 +954,8 @@ for (const variant of ["bushings", "mapShock"]) {
         near(state.force, 5 - 2 - sign * (11 + 1000));
     }
     const replay = await createSystem(module);
+    replay.setSpringDamper();
+    replay.setJointSolver("psor");
     replay.restore(world.checkpoint());
     for (const system of [world, replay]) system.step(0.001);
     assert.deepEqual(replay.checkpoint(), world.checkpoint());
@@ -1072,6 +1103,8 @@ for (const full of [false, true]) {
     const sim = await createShaftCoupledSystem(module);
     const install = full ? sim.addHmmwvFull : sim.addHmmwvReduced;
     const { world, train } = sim;
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     // Existing components shift body, shaft, link, and coupling handles.
     const spare = world.addBody({ fixed: true });
     const a = train.addShaft({ inertia: 1 });
@@ -1176,6 +1209,8 @@ for (const full of [false, true]) {
 {
     const spec = await vehiclePartFile("hmmwv", "steering", "HMMWV_PitmanArm.json");
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     world.setJointSolver("bb");
     const chassis = world.addBody({ fixed: true });
     const origin = [1.24498, 0, 0.101322], rotation = [0.98699637, 0, 0.16074256, 0];
@@ -1202,6 +1237,8 @@ for (const full of [false, true]) {
     near(pending.target, target);
     near(pending.displacement, 0);
     const replay = await createSystem(module);
+    replay.setSpringDamper();
+    replay.setJointSolver("psor");
     replay.restore(world.checkpoint());
     for (const scene of [world, replay]) {
         scene.step(0.01);
@@ -1217,6 +1254,8 @@ for (const full of [false, true]) {
     const spec = await vehiclePartFile("hmmwv", "steering", "HMMWV_RackPinion.json");
     const travel = -0.1 * 50 * Math.PI / 180;
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({ fixed: true });
     const before = world.checkpoint();
     for (const args of [[base, "{}"], [base + 1, spec], [base, spec, [0, NaN, 0]],
@@ -1239,6 +1278,8 @@ for (const full of [false, true]) {
     assert.throws(() => world.steeringState(rotated.guide), RangeError);
     assert.deepEqual(world.checkpoint(), saved);
     const replay = await createSystem(module);
+    replay.setSpringDamper();
+    replay.setJointSolver("psor");
     replay.restore(saved);
     for (const scene of [world, replay]) {
         scene.step(0.125);
@@ -1268,6 +1309,8 @@ for (const full of [false, true]) {
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({ fixed: true });
     const body = world.addBody({ position: [2, 0, 0] });
     const start = [0, 1, 0], end = [2, 1, 0];
@@ -1280,11 +1323,15 @@ for (const full of [false, true]) {
     near(world.state(body).velocity[0], 1);
     near(world.state(body).angularVelocity[2], 1);
     const replay = await createSystem(module);
+    replay.setSpringDamper();
+    replay.setJointSolver("psor");
     replay.restore(world.checkpoint());
     for (const system of [world, replay]) system.step(0.001);
     assert.deepEqual(replay.checkpoint(), world.checkpoint());
 
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     world.addBody({ fixed: true });
     world.addBody({ position: [2, 0, 0] });
     world.setAngularVelocity(body, [0, 0, 1]);
@@ -1413,6 +1460,8 @@ for (const end of ["Front", "Rear"]) {
     const wheel = await vehiclePartFile("hmmwv", "wheel", "HMMWV_Wheel.json");
     const tire = await vehiclePartFile("hmmwv", "tire", "HMMWV_FialaTire.json");
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const spindle = world.addBody({ mass: 4, position: [0, 0, 0.45] });
     world.setInertia(spindle, [1, 2, 1]);
     const before = world.checkpoint();
@@ -1451,6 +1500,8 @@ for (const end of ["Front", "Rear"]) {
     assert.ok(sliding.force[0] < 0 && sliding.force[2] > 0);
     assert.ok(sliding.moment[1] > 0);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     assert.deepEqual(copy.wheelState(id), sliding);
     for (const scene of [world, copy]) scene.step(0.001);
@@ -1459,6 +1510,8 @@ for (const end of ["Front", "Rear"]) {
 
     // A negative offset along local Y becomes positive world X after the yaw.
     const bare = await createSystem(module);
+    bare.setSpringDamper();
+    bare.setJointSolver("psor");
     const hub = bare.addBody({ position: [1, 2, 3] });
     bare.setOrientation(hub, [Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
     const rim = bare.addWheel(hub, wheel, undefined, -0.25);
@@ -1478,6 +1531,8 @@ for (const end of ["Front", "Rear"]) {
 
     // A yawed patch covers both spindles. Only one wheel overrides its road.
     const terrain = await createSystem(module);
+    terrain.setSpringDamper();
+    terrain.setJointSolver("psor");
     const [left, right] = [1, -1].map(y =>
         terrain.addWheel(terrain.addBody({ position: [0, y, 0.45] }), wheel, tire));
     terrain.resetWheelTerrain(-0.2, 0.3);
@@ -1507,6 +1562,8 @@ for (const end of ["Front", "Rear"]) {
     }
     assert.deepEqual(terrain.checkpoint(), saved);
     const replay = await createSystem(module);
+    replay.setSpringDamper();
+    replay.setJointSolver("psor");
     replay.restore(saved);
     assert.deepEqual(replay.wheelTerrain(8, 1), uphill);
     for (const scene of [terrain, replay]) {
@@ -1527,6 +1584,8 @@ for (const tracked of [false, true]) {
         : await vehiclePartFile("hmmwv", "brake", "HMMWV_BrakeSimple_Front.json");
     const maxTorque = tracked ? 10000 : 4000;
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const a = world.addBody({}), b = world.addBody({});
     const hub = world.addRevolute(a, b, [0, 0, 0], [0, 0, 1]);
     assert.equal(hub, 0);
@@ -1560,6 +1619,8 @@ for (const tracked of [false, true]) {
     const applied = { modulation: 1, capacity: maxTorque, locked: !tracked };
     assert.deepEqual(world.brakeState(brake), applied);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     assert.deepEqual(copy.brakeState(brake), applied);
     for (const scene of [world, copy]) {
@@ -1604,13 +1665,16 @@ for (const manual of [false, true]) {
     assert.equal(selected().gear, 2);
     assert.equal(selected().automatic, false);
     const checkpoint = sim.checkpoint();
-    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1],
-                        manual ? [0.7, "auto"] : [0.7, 1, 0.5]]) {
+    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1]]) {
         assert.throws(() => control(...args), RangeError);
         assert.deepEqual(sim.checkpoint(), checkpoint);
     }
     if (manual) {
         assert.equal(power.converter, null);
+        // A manual gearbox keeps its gear without a shift command.
+        control(0.2, "auto");
+        assert.equal(selected().gear, 2);
+        assert.equal(selected().automatic, false);
         control(0.2, 0);
         sim.step(0.001);
         near(sim.train.reaction(power.clutch), 0);
@@ -1619,6 +1683,9 @@ for (const manual of [false, true]) {
     } else {
         assert.equal(power.clutch, null);
         assert.equal(sim.train.converterState(power.converter).torques.length, 3);
+        // A torque converter ignores the clutch pedal.
+        control(0.2, 2, 0.5);
+        assert.deepEqual(sim.checkpoint(), checkpoint);
         control(0.2, "auto");
         assert.equal(selected().gear, 2);
         assert.equal(selected().automatic, true);
@@ -2107,6 +2174,8 @@ assert.throws(() => road.step(0.01, { throttle: 2 }), RangeError);
 assert.deepEqual(road.state(), previous);
 
 const scene = await createSystem(module);
+scene.setSpringDamper();
+scene.setJointSolver("psor");
 const mount = scene.addBody({ radius: 0.5 });
 const target = scene.addBody({ position: [5, 0, 0], box: [2, 2, 2] });
 scene.setAngularVelocity(mount, [0, 0, Math.PI * 2]);
@@ -2123,6 +2192,8 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     // A narrow foreground slab intercepts the centre ray. The eight outer
     // samples hit the larger box behind it, producing the strongest echo.
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const foreground = world.addBody({ position: [2.5, 0, 0], box: [1, 0.02, 0.02] });
     const background = world.addBody({ position: [5, 0, 0], box: [2, 2, 2] });
     assert.deepEqual(world.scan({ beam: {} }).hit(0), world.scan().hit(0));
@@ -2210,6 +2281,8 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     }
     assert.throws(() => world.scan({ width: 2 ** 21, beam: { mode: "dual" } }), RangeError);
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     assert.equal(world.scan().pointCloud().count, 0);
     assert.deepEqual(dual.pointCloud().data, cloud.data);
 }
@@ -2324,6 +2397,8 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
 }
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const support = world.addBody({ radius: 0.5 });
     const wall = world.addBody({ position: [5, 0, 0], box: [2, 16, 16], fixed: true });
     world.setVelocity(support, [1, 0, 0]);
@@ -2523,6 +2598,8 @@ assert.ok(pressure.pressure > 0 && pressure.plasticSinkage > 0 && pressure.shear
 {
     // A single target exceeds the C++ filter's 10,000-hit sampling threshold.
     const scene = await createSystem(module);
+    scene.setSpringDamper();
+    scene.setJointSolver("psor");
     scene.addBody({ fixed: true, position: [10, 0, 0], box: [2, 100, 100] });
     const dense = scene.radar({ width: 512, height: 128, fov: 1, verticalFov: 0.25 });
     const cloud = dense.process({ epsilon: 0.1, minNeighbors: 8 });
@@ -2577,6 +2654,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     const scene = await createSystem(module, [0, 0, 0]);
+    scene.setSpringDamper();
+    scene.setJointSolver("psor");
     scene.setJointSolver("bb");
     const id = scene.addBody({ box: [1, 1, 1], position: [0, 0, 0.99] });
     scene.addBody({ box: [3, 3, 1], fixed: true });
@@ -2687,8 +2766,10 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     // Isolate a rolling wall contact from a pair of touching spheres.
-    // Neither needs tangential sliding friction.
+    // Rolling resistance needs a friction mode; a coefficient without
+    // tangential stiffness or damping adds no sliding force.
     const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],
+        friction: { coefficient: 1, stiffness: 0, damping: 0 },
         min: [-5, -5, 0], max: [5, 5, 5],
         particles: [
             { position: [-3, 0, 0.75], angularVelocity: [0, 2, 0] },
@@ -2776,6 +2857,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const a = world.addBody({ position: [-1, 0, 0], fixed: true });
     const b = world.addBody({ position: [1, 0, 0] });
     const properties = world.massProperties();
@@ -2796,6 +2879,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const pivot = world.addBody({ fixed: true });
     const rotor = world.addBody({});
     const z = [0, 0, 1], origin = [0, 0, 0];
@@ -2808,6 +2893,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(world.directionToWorld(rotor, [1, 0, 0])[1], Math.sin(0.0003));
     near(world.directionToLocal(rotor, [1, 0, 0])[1], -Math.sin(0.0003));
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     world.addBody({ fixed: true });
     world.addBody({});
     world.addSpherical(0, 1, origin);
@@ -2819,6 +2906,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     world.addBody({ box: [4, 4, 1], fixed: true });
     const ball = world.addBody({ position: [0, 0, 0.99], radius: 0.5 });
     world.setVelocity(ball, [1, 0, 0]);
@@ -2864,6 +2953,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({fixed: true}), slide = world.addBody({mass: 2});
     const x = [1, 0, 0], origin = [0, 0, 0];
     world.addPrismatic(base, slide, origin, x);
@@ -2877,11 +2968,15 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(world.state(slide).velocity[0], 0);
     near(world.driveReaction(motor), -4);
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     assert.throws(() => world.setMotorSpeed(motor, 1));
 }
 
 for (const lead of [0.02, -0.02]) {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({ fixed: true }), screw = world.addBody();
     const origin = [0, 0, 0], axis = [0, 0, 1];
     assert.throws(() => world.addScrew(base, screw, origin, origin, lead), RangeError);
@@ -2894,6 +2989,8 @@ for (const lead of [0.02, -0.02]) {
     for (let step = 0; step < 80; step++) world.step(1 / 64);
     near(world.state(screw).position[2], 1.25 * lead);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     for (let step = 80; step < 128; step++) {
         world.step(1 / 64);
@@ -2906,6 +3003,8 @@ for (const lead of [0.02, -0.02]) {
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({fixed: true}), a = world.addBody({}), b = world.addBody({});
     const z = [0, 0, 1];
     const motor = world.addRotationMotor(base, a, z, 2);
@@ -2919,6 +3018,8 @@ for (const lead of [0.02, -0.02]) {
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const origin = [0, 0, 0], shaft = [0, 0, 1], direction = [1, 0, 0];
     const radius = 0.25, position = [0, -radius, 0];
     const base = world.addBody({ fixed: true });
@@ -2941,6 +3042,8 @@ for (const lead of [0.02, -0.02]) {
     near(world.state(rack).position[0], 0.1);
     assert.ok(Math.abs(world.driveReaction(drive) - 10) < 1e-7);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     for (const system of [world, copy]) {
         assert.throws(() => system.setMotorSpeed(drive, 2), RangeError);
@@ -2957,6 +3060,8 @@ for (const lead of [0.02, -0.02]) {
 for (const helix of [-0.3, 0, 0.3]) {
     // A free rack reveals both transverse components of the contact impulse.
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const pinion = world.addBody({ fixed: true });
     const radius = 0.25, pressure = 0.4;
     const rack = world.addBody({ position: [0, -radius, 0] });
@@ -2977,6 +3082,8 @@ for (const helix of [-0.3, 0, 0.3]) {
     push(world, 1);
     // The negative reaction changes the pressure-angle sign on the next step.
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     push(world, -1);
     push(copy, -1);
@@ -2985,6 +3092,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 
 {
     const world = await createSystem(module, [0, -9.81, 0]);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({ fixed: true });
     const id = world.addBody({ box: [1, 2, 3], position: [1, 0, 0] });
     world.addRevolute(base, id, [0, 0, 0], [0, 0, 1]);
@@ -2992,6 +3101,8 @@ for (const helix of [-0.3, 0, 0.3]) {
     world.applyTorque(id, [0, 0, 10]);
     const saved = world.checkpoint();
     const replay = await createSystem(module);
+    replay.setSpringDamper();
+    replay.setJointSolver("psor");
     replay.restore(saved);
     const bad = saved.slice();
     bad[48] ^= 1;
@@ -4060,6 +4171,8 @@ for (const helix of [-0.3, 0, 0.3]) {
         ["addRevoluteSpherical", [origin, z, x], x, [0, 2, 0], initial],
     ]) {
         const world = await createSystem(module);
+        world.setSpringDamper();
+        world.setJointSolver("psor");
         const a = world.addBody({ fixed: true });
         const b = world.addBody({ position });
         assert.throws(() => world[method](a, b, origin, origin, x));
@@ -4071,6 +4184,8 @@ for (const helix of [-0.3, 0, 0.3]) {
         world.state(b).velocity.forEach((v, j) => near(v, linear[j]));
         world.state(b).angularVelocity.forEach((v, j) => near(v, spin[j]));
         const copy = await createSystem(module);
+        copy.setSpringDamper();
+        copy.setJointSolver("psor");
         copy.restore(world.checkpoint());
         for (let j = 0; j < 20; ++j) {
             world.step(0.001);
@@ -4081,6 +4196,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const a = world.addBody(), b = world.addBody();
     const torque = [0, 0, 2];
     assert.throws(() => world.addLoad(a, { torque, reaction: a }));
@@ -4096,6 +4213,8 @@ for (const helix of [-0.3, 0, 0.3]) {
     near(world.state(a).angularVelocity[2], 0.1);
     near(world.state(b).angularVelocity[2], -0.1);
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const mass = world.addBody(), base = world.addBody({ fixed: true });
     const mount = world.addBushing(mass, base, {
         neutralPosition: [0.2, 0, 0], stiffness: [100, 100, 100, 0, 0, 0],
@@ -4110,6 +4229,8 @@ for (const helix of [-0.3, 0, 0.3]) {
     near(world.bushingState(mount).plastic[0], 0.15);
     near(start.plastic[0], 0);
     const copy = await createSystem(module);
+    copy.setSpringDamper();
+    copy.setJointSolver("psor");
     copy.restore(world.checkpoint());
     for (let i = 0; i < 20; ++i) {
         world.step(0.01);
@@ -4124,6 +4245,7 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     const cylinder = [0.1, 0.8];
     const empty = world.checkpoint();
     for (const args of [
@@ -4149,6 +4271,7 @@ for (const helix of [-0.3, 0, 0.3]) {
     world.setOrientation(id, [Math.SQRT1_2, 0, Math.SQRT1_2, 0]);
     const saved = world.checkpoint();
     world.reset();
+    world.setSpringDamper();
     world.restore(saved);
     const cap = world.surfaceCamera({ position: [0, 0.06, 0], labels: [[7, 9]] });
     near(cap.depth(0), 1.6);
@@ -4161,6 +4284,10 @@ for (const helix of [-0.3, 0, 0.3]) {
     for (const [shape, z] of [[{ cylinder }, 0.79], [{ capsule: [0.1, 0.8] }, 0.89],
         [{ box: [0.4, 0.4, 0.2] }, 0.49]]) {
         world.reset();
+        world.setSpringDamper();
+        world.setJointSolver("psor");
+        // The analytic depths of the penalty law, not the Bullet margins of NSC.
+        world.setSpringDamper();
         world.addBody({ cylinder, fixed: true });
         world.addBody({ ...shape, position: [0, 0, z] });
         const hits = world.contacts();
@@ -4175,6 +4302,7 @@ for (const helix of [-0.3, 0, 0.3]) {
     // The finite side wall produces an off-center impulse in either insertion order.
     for (const reverse of [false, true]) {
         world.reset();
+        world.setSpringDamper();
         const pair = [{ cylinder }, { radius: 0.1, position: [0.19, 0, 0.3] }];
         if (reverse) pair.reverse();
         for (const body of pair) world.addBody(body);
@@ -4191,6 +4319,10 @@ for (const helix of [-0.3, 0, 0.3]) {
     // Reconstruct the flat cap and contact settings from a coupled checkpoint.
     const sim = await createShaftCoupledSystem(module);
     const { world } = sim;
+    world.setSpringDamper();
+    world.setJointSolver("psor");
+    // The analytic cap point of the projected solver, not the Bullet margins of ChSolverPSOR contacts.
+    world.setJointSolver("psor");
     const base = world.addBody({ cylinder: [0.3, 1], fixed: true });
     const ball = world.addBody({ radius: 0.1, position: [0.18, 0, 0.59] });
     world.setNsc({ friction: 0, recovery: 0, restitution: 0.5 });
@@ -4211,6 +4343,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const capsule = [0.1, 0.8];
     for (const args of [{ capsule: [-1, 1] }, { capsule: [1, -1] }, { capsule: [1] },
         { capsule, radius: 1 }, { capsule, box: [1, 1, 1] }]) {
@@ -4227,6 +4361,8 @@ for (const helix of [-0.3, 0, 0.3]) {
     near(world.scan().hit(0).range, 1.5);
     // Two parallel witnesses produce a centered separating impulse.
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     world.addBody({ capsule });
     world.addBody({ capsule, position: [0.19, 0, 0] });
     world.step(0.001);
@@ -4236,6 +4372,8 @@ for (const helix of [-0.3, 0, 0.3]) {
     // A side impact above the center must also turn the capsule.
     for (const reverse of [false, true]) {
         world.reset();
+        world.setSpringDamper();
+        world.setJointSolver("psor");
         const pair = [{ capsule }, { radius: 0.1, position: [0.19, 0, 0.3] }];
         if (reverse) pair.reverse();
         for (const body of pair) world.addBody(body);
@@ -4254,6 +4392,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const wall = world.addBody({ radius: 0.5, fixed: true });
     const ball = world.addBody({ radius: 0.5, position: [0.999, 0, 0] });
     world.setVelocity(ball, [-2, 0, 0]);
@@ -4292,6 +4432,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module, [0, 0, -9.81]);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     // Default materials and recovery. With the whole gap corrected, a resting face overlaps by about
     // 1e-12 m and a zero envelope drops the corners whose depth rounds to zero: the box then stands on
     // one edge. An envelope of 1e-6 m keeps all four corners, as the 0.03 m default of ChSystemNSC does.
@@ -4309,6 +4451,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 for (const nsc of [false, true]) {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const floor = world.addBody({ fixed: true, box: [2, 2, 1], position: [2, 0, -0.5] });
     const ball = world.addBody({ radius: 0.1, position: [2.25, 0, 0.09] });
     const zero = { force: [0, 0, 0], torque: [0, 0, 0] };
@@ -4340,6 +4484,8 @@ for (const nsc of [false, true]) {
 }
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     world.setNsc({ friction: 1, recovery: 0, restitution: 1 });
     const floor = world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
     const ball = world.addBody({ radius: 0.5, position: [0, 0, 0.499] });
@@ -4625,6 +4771,8 @@ for (const nsc of [false, true]) {
     const reference = await createHydraulic(module, config);
     const mass = 150, command = 0.35;
     const world = await createSystem(module);
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     const base = world.addBody({ fixed: true });
     const piston = world.addBody({ mass, position: [1, 0, 0] });
     assert.throws(() => world.addHydraulic(base, base), RangeError);
@@ -4653,6 +4801,8 @@ for (const nsc of [false, true]) {
     const coarse = error(200), fine = error(400);
     assert.ok(fine < 0.6 * coarse && fine < 1e-5);
     world.reset();
+    world.setSpringDamper();
+    world.setJointSolver("psor");
     assert.throws(() => world.hydraulicState(mount), RangeError);
 }
 console.log("WebAssembly simulation checks passed");

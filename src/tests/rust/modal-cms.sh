@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage: modal-cms.sh BUILD OUT. Component mode synthesis by ChCmsAssembly (Chrono::Modal) on
-# seven models: one 5-element part of the slewing beam with the Craig-Bampton and the Herting
+# ten models: one 5-element part of the slewing beam with the Craig-Bampton and the Herting
 # reduction and each damping model, a free floating beam with an internal body fixed to it (internal
 # constraints, gravity, a body load and the static correction mode) and a Reissner shell clamped on
-# one edge. The steps of DoModalReduction(M, K, Cq, ...) are run one by one, as the template in
+# one edge, then the static correction mode with the Herting basis (floating beam, shell) and with
+# the two boundary nodes of the beam part. The steps of DoModalReduction(M, K, Cq, ...) are run one by one, as the template in
 # ChCmsAssembly.h does, to print the eigenvectors before the reduction transforms them.
 # Row "model": id, settings, inputs (F0, x0, M, K, R, Cq, the modes) and the reduced model.
 # Row "state": id, state, reduced state, then the floating frame, the local deformations, the forces,
@@ -386,6 +387,10 @@ int main(int argc, char** argv) {
     Run(4, 0, true, 8, 6, 0, 0, {}, false);
     Run(5, 1, false, 6, 1, 0.1, 1e-4, {}, true);
     Run(6, 2, false, 6, 5, 0, 0, {}, false);
+    // The static correction mode with the Herting basis and with several boundary items.
+    Run(7, 1, true, 8, 1, 0.1, 1e-4, {}, true);
+    Run(8, 0, false, 4, 1, 0, 0.005, {}, true);
+    Run(9, 2, true, 8, 0, 0, 0, {}, true);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

@@ -5,7 +5,7 @@
 //! A description lists the contact materials and the collision shapes of the
 //! shoe body. Each shape refers to a material by index, and a shape that sets
 //! `Ground Contact` also belongs to the ground contact geometry. The
-//! visualisation section is not read. Chrono ignores a shape of unknown type;
+//! visualisation section is read for its primitives only. Chrono ignores a shape of unknown type;
 //! this reader rejects it. Chrono does not check the range of a material index
 //! in a release build; this reader does.
 use super::band::BandShoe;
@@ -81,6 +81,16 @@ impl ShoeShape {
         } else {
             false
         };
+        Some(Self {
+            kind: ShapeKind::from_object(shape)?,
+            material,
+            ground,
+        })
+    }
+}
+
+impl ShapeKind {
+    fn from_object(shape: &Object) -> Option<Self> {
         let kind = match shape.string("Type")? {
             "SPHERE" => ShapeKind::Sphere {
                 center: shape.vector("Location")?,
@@ -130,11 +140,27 @@ impl ShoeShape {
             | ShapeKind::Mesh { center, .. } => center.is_finite(),
             ShapeKind::Hull { .. } => true,
         };
-        finite.then_some(Self {
-            kind,
-            material,
-            ground,
-        })
+        finite.then_some(kind)
+    }
+
+    /// The shapes that draw a pin shoe: the `Primitives` of the `Visualization` block of its
+    /// file, or without that block the collision boxes and cylinders of `contact`. As in
+    /// Chrono, only spheres, boxes and cylinders are primitives and other types are ignored.
+    pub(super) fn visual_primitives(text: &str, contact: &ShoeContact) -> Option<Vec<Self>> {
+        let fields = Object::parse_vehicle(text)?;
+        if !fields.contains("Visualization") {
+            let kinds = contact.shapes.iter().map(|s| &s.kind);
+            let solid = |k: &&Self| matches!(k, Self::Box { .. } | Self::Cylinder { .. });
+            return Some(kinds.filter(solid).cloned().collect());
+        }
+        let block = fields.object("Visualization")?;
+        if !block.contains("Primitives") {
+            return Some(Vec::new());
+        }
+        let drawn =
+            |s: &&Object| matches!(s.string("Type"), Some("SPHERE" | "BOX" | "CYLINDER") | None);
+        let shapes = block.objects("Primitives")?.iter();
+        shapes.filter(drawn).map(Self::from_object).collect()
     }
 }
 
@@ -245,6 +271,29 @@ pub struct DoublePinShoeSpec {
 }
 
 impl DoublePinShoeSpec {
+    /// Mass in kg and principal inertia in kg·m² of one connector body
+    /// (`ChTrackShoeDoublePin::Construct`). The one body of a one-connector shoe stands for two
+    /// connectors half a shoe width from its centre along Y: twice the mass and inertia, plus
+    /// the parallel-axis term `2 m (w/2)²` about X and Z. With `compiled_quirks` the term is
+    /// about Y instead, as the compiled code adds it (ChTrackShoeDoublePin.cpp:127), although
+    /// an offset along Y does not change the moment about Y.
+    pub fn connector_body(&self, compiled_quirks: bool) -> (f64, Vec3) {
+        let (m, j) = (self.connector_mass, self.connector_inertia);
+        if self.shoe.topology == DoublePinTopology::TwoConnectors {
+            return (m, j);
+        }
+        let half = 0.5 * self.shoe.width;
+        let offset = 2. * m * half * half;
+        let mut inertia = 2. * j;
+        if compiled_quirks {
+            inertia.y += offset;
+        } else {
+            inertia.x += offset;
+            inertia.z += offset;
+        }
+        (2. * m, inertia)
+    }
+
     pub fn valid(&self) -> bool {
         self.shoe.valid()
             && self.shoe.width > 0.
@@ -386,6 +435,15 @@ pub enum TrackShoe {
 }
 
 impl TrackShoe {
+    /// `GetTemplateName` of ChTrackShoeSinglePin, ChTrackShoeDoublePin and ChTrackShoeBandBushing.
+    pub fn template_name(&self) -> &'static str {
+        match self {
+            Self::SinglePin(_) => "TrackShoeSinglePin",
+            Self::DoublePin(_) => "TrackShoeDoublePin",
+            Self::Band(_) => "TrackShoeBandBushing",
+        }
+    }
+
     /// Read a TrackShoeSinglePin or TrackShoeDoublePin description.
     pub fn from_json(text: &str) -> Option<Self> {
         match Object::parse_vehicle(text)?.part()? {

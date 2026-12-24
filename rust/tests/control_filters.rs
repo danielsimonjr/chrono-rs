@@ -9,9 +9,10 @@
 //! both values in the four rows after a reset.
 use chrono_rs::{
     filters::{
-        moving_average, AbsorbedPowerVertical, AvTransition, Butterworth, DerivativeFilter,
-        IntegralFilter, MotionFilterSecondOrder, MotionFilterThirdOrder, Pd1Filter, Pdt1Filter,
-        Pt1Filter, Response, RunningAverage, UpwardStep,
+        moving_average, AbsorbedPowerVertical, AnalogueFilter, AvTransition, Butterworth,
+        DerivativeFilter, IntegralFilter, MotionFilter, MotionFilterSecondOrder,
+        MotionFilterThirdOrder, Pd1Filter, Pdt1Filter, Pt1Filter, Response, RunningAverage,
+        UpwardStep,
     },
     math::Vec3,
     shock::{weight_vertical, HorizontalWeighting, ShockLogger},
@@ -24,11 +25,9 @@ const STEP: f64 = 0.002;
 // One value lives at a time, so the size of the largest variant does not matter.
 #[allow(clippy::large_enum_variant)]
 enum Scalar {
-    Integral(IntegralFilter),
-    Derivative(DerivativeFilter),
-    Pt1(Pt1Filter),
-    Pd1(Pd1Filter),
-    Pdt1(Pdt1Filter),
+    /// ChFilterI, ChFilterD, ChFilterPT1, ChFilterPD1 and ChFilterPDT1
+    /// through the ChAnalogueFilter interface.
+    Analogue(Box<dyn AnalogueFilter>),
     Butterworth(Butterworth),
     Transition(AvTransition),
     Upward(UpwardStep),
@@ -40,11 +39,11 @@ enum Scalar {
 impl Scalar {
     fn make(kind: u32) -> Option<Self> {
         Some(match kind {
-            1 => Self::Integral(IntegralFilter::new(STEP, 1.7)?),
-            2 => Self::Derivative(DerivativeFilter::new(STEP, 0.3)?),
-            3 => Self::Pt1(Pt1Filter::new(STEP, 0.05, 2.)?),
-            4 => Self::Pd1(Pd1Filter::new(STEP, 0.2, 1.5)?),
-            5 => Self::Pdt1(Pdt1Filter::new(STEP, 0.3, 0.15, 0.4)?),
+            1 => Self::Analogue(Box::new(IntegralFilter::new(STEP, 1.7)?)),
+            2 => Self::Analogue(Box::new(DerivativeFilter::new(STEP, 0.3)?)),
+            3 => Self::Analogue(Box::new(Pt1Filter::new(STEP, 0.05, 2.)?)),
+            4 => Self::Analogue(Box::new(Pd1Filter::new(STEP, 0.2, 1.5)?)),
+            5 => Self::Analogue(Box::new(Pdt1Filter::new(STEP, 0.3, 0.15, 0.4)?)),
             11..=16 => {
                 Self::Butterworth(Butterworth::new(Response::Lowpass, kind - 10, STEP, 12.)?)
             }
@@ -65,11 +64,7 @@ impl Scalar {
 
     fn filter(&mut self, u: f64) -> f64 {
         match self {
-            Self::Integral(f) => f.filter(u),
-            Self::Derivative(f) => f.filter(u),
-            Self::Pt1(f) => f.filter(u),
-            Self::Pd1(f) => f.filter(u),
-            Self::Pdt1(f) => f.filter(u),
+            Self::Analogue(f) => f.filter(u),
             Self::Butterworth(f) => f.filter(u),
             Self::Transition(f) => f.filter(u),
             Self::Upward(f) => f.filter(u),
@@ -81,11 +76,7 @@ impl Scalar {
 
     fn reset(&mut self) {
         match self {
-            Self::Integral(f) => f.reset(),
-            Self::Derivative(f) => f.reset(),
-            Self::Pt1(f) => f.reset(),
-            Self::Pd1(f) => f.reset(),
-            Self::Pdt1(f) => f.reset(),
+            Self::Analogue(f) => f.reset(),
             Self::Butterworth(f) => f.reset(),
             Self::Transition(f) => f.reset(),
             Self::Upward(f) => f.reset(),
@@ -164,8 +155,9 @@ fn filters_match_cpp() {
             }
             50 => {
                 second.filter(u[0], u[1]).unwrap();
-                let s = second.state();
-                for (k, (a, b)) in [s.position, s.velocity, s.acceleration]
+                // Read back through the ChMotionFilter interface.
+                let m: &dyn MotionFilter = &second;
+                for (k, (a, b)) in [m.filtered_pos(), m.filtered_vel(), m.filtered_acc()]
                     .into_iter()
                     .zip(y)
                     .enumerate()
@@ -267,4 +259,20 @@ fn invalid_filters_are_rejected() {
         g.filter(1.)
     });
     assert!(y > 0.);
+}
+
+#[test]
+fn motion_filter_reset_clears_the_state() {
+    let mut second = MotionFilterSecondOrder::new(2., 4., STEP).unwrap();
+    let mut third = MotionFilterThirdOrder::new(2., 4., 20., STEP).unwrap();
+    second.filter(1., 0.).unwrap();
+    third.filter(1., 0., 0.).unwrap();
+    for f in [&mut second as &mut dyn MotionFilter, &mut third] {
+        assert!(f.filtered_vel() != 0. || f.filtered_acc() != 0.);
+        f.reset();
+        assert_eq!(
+            [f.filtered_pos(), f.filtered_vel(), f.filtered_acc()],
+            [0.; 3]
+        );
+    }
 }

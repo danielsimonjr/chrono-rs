@@ -2,7 +2,10 @@
 use super::{
     ContactGeometry, Dem, Error, Particle, Vec3, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
 };
-use crate::{math::Frame, surface::TriangleMesh};
+use crate::{
+    math::Frame,
+    surface::{ConnectedAsset, TriangleMesh},
+};
 use std::sync::Arc;
 
 /// A prescribed boundary with indexed triangles in local coordinates.
@@ -18,6 +21,28 @@ pub struct Mesh {
     pub velocity: Vec3,
     /// Angular velocity about the frame origin (rad/s).
     pub angular_velocity: Vec3,
+}
+
+/// `UseMeshNormals(true)`: the surface of an asset with the winding of each
+/// face corrected by its vertex normals, as `SetMeshes` does it: when the
+/// normal of the first corner points against the right-hand normal of the
+/// face, the last two corners swap. Without this call a mesh keeps its
+/// winding, the default of the C++. None when a face has no normal for its
+/// first corner, where the C++ throws.
+pub fn orient_by_normals(asset: &ConnectedAsset) -> Option<TriangleMesh> {
+    let vertices = asset.mesh.vertices();
+    let mut faces = asset.mesh.faces().to_vec();
+    if asset.normal_indices.len() != faces.len() {
+        return None;
+    }
+    for (face, ids) in faces.iter_mut().zip(&asset.normal_indices) {
+        let normal = *asset.normals.get(ids[0]?)?;
+        let [a, b, c] = face.map(|i| vertices[i]);
+        if (b - a).cross(c - a).dot(normal) < 0. {
+            face.swap(1, 2);
+        }
+    }
+    TriangleMesh::new(vertices.to_vec(), faces).ok()
 }
 
 fn motion(mut frame: Frame, velocity: Vec3, spin: Vec3) -> Option<Frame> {

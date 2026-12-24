@@ -18,6 +18,8 @@ pub const MAX_PARTICLES: usize = 16_000;
 pub const MAX_SETTLING_STEPS: usize = 1 << 20;
 /// Largest checkpoint text accepted, in bytes.
 pub const MAX_CHECKPOINT_BYTES: usize = 1 << 24;
+/// Most bytes of the settling files of one bed together.
+pub const MAX_SETTLING_OUTPUT_BYTES: usize = 1 << 23;
 
 /// `utils::SamplingType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +49,41 @@ pub struct SettleStats {
     pub average_contacts: f64,
 }
 
+/// The settings that `settling_stats.info` lists after the statistics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettleReport {
+    /// Number of particles of the bed.
+    pub particles: usize,
+    /// `EnableSettlingOutput`: files written, and their frequency (1/s).
+    pub output: bool,
+    pub output_fps: f64,
+    /// Wall-clock time of the settling steps, s.
+    pub simulation_time: f64,
+}
+
+impl SettleStats {
+    /// The text of `settling_stats.info` as `Settle` writes it (stream
+    /// numbers with six digits). None for a non-finite value.
+    pub fn info(&self, r: &SettleReport) -> Option<String> {
+        let real = |x: f64| x.is_finite().then(|| crate::cxx_text::stream(x));
+        let lines = [
+            ("Number particles:", r.particles.to_string()),
+            ("Initial material depth:", real(self.depth[0])?),
+            ("Initial packing density:", real(self.packing_density[0])?),
+            ("Final material depth:", real(self.depth[1])?),
+            ("Final packing density:", real(self.packing_density[1])?),
+            ("Final kinetic energy:", real(self.kinetic_energy)?),
+            ("Average number of contacts:", real(self.average_contacts)?),
+            ("Maximum number contacts:", self.max_contacts.to_string()),
+            ("Output?", if r.output { "YES" } else { "NO" }.to_owned()),
+            ("Output frequency (FPS):", real(r.output_fps)?),
+            ("Settling duration:", real(self.duration)?),
+            ("Settling simulation time:", real(r.simulation_time)?),
+        ];
+        Some(lines.map(|(k, v)| format!("{k:<28}{v}\n")).concat())
+    }
+}
+
 pub(crate) fn spec_error() -> CosimError {
     CosimError::Invalid("invalid granular terrain specification")
 }
@@ -71,8 +108,12 @@ pub(crate) enum Layout {
 /// at most extent / delta + 2 points along each axis; a close packing (and a
 /// Poisson disk, which is sparser) rows at delta, delta sqrt(3)/2 and
 /// delta sqrt(2/3) along X, Y and Z. A bed without particles is refused.
+/// With `single` the grid and close-packing samplers run in `float`
+/// (`ChSampler<float>` of the DEM node), otherwise in `double`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sample_bed(
     sampling: Sampling,
+    single: bool,
     seed: u64,
     delta: f64,
     center: [f64; 2],
@@ -102,7 +143,11 @@ pub(crate) fn sample_bed(
         let volume = Volume::Box(h);
         match sampling {
             Sampling::PoissonDisk => sampling::poisson(c, volume, delta, seed),
+            Sampling::HcpPack if single => sampling::hcp_single(c, volume, delta),
             Sampling::HcpPack => sampling::hcp(c, volume, delta),
+            Sampling::RegularGrid if single => {
+                sampling::grid_single(c, volume, Vec3::new(delta, delta, delta))
+            }
             Sampling::RegularGrid => sampling::grid(c, volume, Vec3::new(delta, delta, delta)),
         }
         .ok_or_else(spec_error)
@@ -149,16 +194,22 @@ pub(crate) fn sample_bed(
 /// the system by `h` and returns its number of contacts; `kinetic` returns
 /// its kinetic energy. Returns the steps, the duration, the final energy,
 /// the largest and the summed contact counts. Rejects more than
-/// [MAX_SETTLING_STEPS] steps before stepping when the duration is fixed.
+/// [MAX_SETTLING_STEPS] steps before stepping when the duration is fixed, and
+/// a step, duration or energy that is not finite (or a step that is not
+/// positive) before stepping.
 pub(crate) fn settle_loop<S>(
     sys: &mut S,
     h: f64,
     time: f64,
     energy: Option<f64>,
-    step: impl Fn(&mut S, f64) -> Result<usize, CosimError>,
+    mut step: impl FnMut(&mut S, f64) -> Result<usize, CosimError>,
     kinetic: impl Fn(&S) -> f64,
 ) -> Result<(usize, f64, f64, usize, usize), CosimError> {
     let limit = CosimError::Invalid("more than MAX_SETTLING_STEPS settling steps");
+    let finite = h.is_finite() && h > 0. && time.is_finite() && time >= 0.;
+    if !finite || energy.is_some_and(|e| !e.is_finite() || e < 0.) {
+        return Err(spec_error());
+    }
     if energy.is_none() && time / h > MAX_SETTLING_STEPS as f64 {
         return Err(limit);
     }
@@ -243,12 +294,14 @@ pub(crate) fn common_spec(d: &Object) -> Result<CommonSpec, CosimError> {
     })
 }
 
-/// The SMC material of entry `k` of the geometry of object `i`.
-pub(crate) fn object_material(
+/// The material of entry `k` of the geometry of object `i` for a contact
+/// method.
+pub(crate) fn object_contact_material(
     setup: &TerrainSetup,
     i: usize,
     k: i32,
-) -> Result<ContactMaterialSmc, CosimError> {
+    method: ContactMethod,
+) -> Result<ContactMaterial, CosimError> {
     let bad = || CosimError::Invalid("unsupported proxy geometry");
     let shape = *setup.object_map.get(i).ok_or_else(bad)?;
     let g = setup.geometry.get(shape).ok_or_else(bad)?;
@@ -256,9 +309,18 @@ pub(crate) fn object_material(
         .ok()
         .and_then(|k| g.materials.get(k))
         .ok_or_else(bad)?;
-    match m.create_material(ContactMethod::Smc) {
-        Some(ContactMaterial::Smc(m)) => Ok(m),
-        _ => Err(bad()),
+    m.create_material(method).ok_or_else(bad)
+}
+
+/// [object_contact_material] for SMC.
+pub(crate) fn object_material(
+    setup: &TerrainSetup,
+    i: usize,
+    k: i32,
+) -> Result<ContactMaterialSmc, CosimError> {
+    match object_contact_material(setup, i, k, ContactMethod::Smc)? {
+        ContactMaterial::Smc(m) => Ok(m),
+        ContactMaterial::Nsc(_) => Err(CosimError::Invalid("unsupported proxy geometry")),
     }
 }
 
@@ -312,6 +374,7 @@ mod tests {
         };
         let r = sample_bed(
             Sampling::RegularGrid,
+            false,
             0,
             0.01,
             [0., 0.],
@@ -335,6 +398,7 @@ mod tests {
         let half = [5e5, 5e5];
         let r = sample_bed(
             Sampling::HcpPack,
+            false,
             0,
             0.04,
             [0., 0.],

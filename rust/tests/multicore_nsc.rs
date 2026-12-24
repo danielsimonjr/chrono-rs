@@ -115,7 +115,7 @@ fn ground(sys: &mut SystemNsc, mat: ContactMaterialNsc, rotation: Quat) {
 fn scene(index: usize) -> SystemNsc {
     let mut sys = build(index, SystemNsc::new());
     if index == 1 {
-        sys.change_solver_type(SolverType::Bb);
+        assert!(sys.change_solver_type(SolverType::Bb));
     }
     sys
 }
@@ -319,7 +319,7 @@ fn the_settings_field_selects_the_solver_unless_compiled() {
     assert_ne!(state(&compiled), state(&documented));
     // ChangeSolverType makes both agree.
     let mut changed = with(true, SolverType::Apgd);
-    changed.change_solver_type(SolverType::Bb);
+    assert!(changed.change_solver_type(SolverType::Bb));
     assert_eq!(changed.solver_settings().solver_type, SolverType::Bb);
     changed.step(STEP).unwrap();
     assert_eq!(state(&changed), reference[52][5..]);

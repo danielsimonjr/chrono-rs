@@ -93,7 +93,7 @@ if (!isMainThread) {
     await settle(data.progress, data.ranks.indexOf(data.rank));
     runner.shutdown();
     net.close();
-    parentPort.postMessage({ rank: data.rank, check: cosim.check(), sent, slip: cosim.filteredSlip(), dbp: cosim.filteredDbp() });
+    parentPort.postMessage({ rank: data.rank, check: cosim.check(), sent, slip: cosim.filteredSlip(), dbp: cosim.filteredDbp(), files: data.rank === 2 && !data.bypass ? cosim.tireOutput() : null });
 } else {
     const wasm = readFileSync(process.argv[2]);
     const tireJSON = readFileSync(new URL("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json", here), "utf8");
@@ -197,9 +197,14 @@ if (!isMainThread) {
     // An MBS node with a 1e-12 s integration step refuses a 1 s advance (10^12 substeps).
     const tiny = await createCosimReplay(wasm, readFileSync(new URL("vehicle-cosim-bypass.csv", here), "utf8"), 0, { bypassTire: [37.6, 0.4699, 0.254], stepSize: 1e-12 });
     assert.throws(() => tiny.advance(1), e => e.code === -3);
+    // OutputData belongs to a rigid tire: not to a bypass tire or another rank.
+    assert.throws(() => tiny.tireOutput());
+    const bypassed = await createCosimReplay(wasm, readFileSync(new URL("vehicle-cosim-bypass.csv", here), "utf8"), 2, { bypassTire: [37.6, 0.4699, 0.254] });
+    assert.throws(() => bypassed.tireOutput());
     // A trace naming rank 4e9 is refused before the list of ranks is sized.
     await assert.rejects(createCosimReplay(wasm, "M,4000000000,0,2,-1,-1,0,1,2,2", 0, { bypassTire: [37.6, 0.4699, 0.254] }), RangeError);
 
+    const tireFiles = readFileSync(new URL("vehicle-cosim-tire-output.csv", here), "utf8").trimEnd().split("\n");
     const transports = sabAvailable() ? ["port", "sab"] : ["port"];
     let largest = 0;
     for (const name of ["rigid", "scm", "bypass", "other"]) {
@@ -207,6 +212,11 @@ if (!isMainThread) {
         const last = trace.split("\n").filter(l => l.startsWith("D,")).at(-1).split(",").map(Number);
         for (const transport of transports) {
             const results = await run(trace, transport, name === "bypass", name === "other" ? [0, 1, 2, 3] : [0, 1, 2]);
+            if (name === "rigid") {
+                // The files that the compiled tire node wrote after the last step, character for character.
+                const lines = (kind, separator, end) => tireFiles.filter(l => l.startsWith(kind)).map(l => l.slice(2).split(",").join(separator) + end).join("");
+                assert.deepEqual(results[2].files, { results: lines("E,", "  ", "\n"), meshInfo: lines("I,", " ", " \n"), meshState: lines("V,", " ", " \n"), terrainForce: lines("L,", " ", " \n") });
+            }
             for (const r of results) {
                 const calls = trace.split("\n").filter(l => l.startsWith(`M,${r.rank},`)).length;
                 assert.equal(r.check, calls, `${name} ${transport} rank ${r.rank}: first differing call ${-r.check - 1}`);

@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChTrackedVehicle()	44	missing	missing	missing — No separate destruction API for a C++ owned component.
+~ChTrackedVehicle()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	47	rust/src/driveline/track/description.rs TrackedVehicleDescription::from_json — accepts only Type Vehicle with Template TrackedVehicle; no string getter	missing	rust/tests/models_tracked.rs (not named) — reads the M113 and Marder vehicle files through from_json; no test compares a template name.
 GetTrackAssembly()	50	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left and state().right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Read-only state of both M113 single-pin chains.
 GetDriveline()	53	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::bds	state().bds	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Optional M113 shaft driveline state. No general polymorphic driveline object.
