@@ -1,4 +1,4 @@
-//! The double wishbone classes of the BMW E90, Generic, HMMWV and Sedan models against their
+//! The double wishbone classes of the BMW E90, Generic, HMMWV, Sedan and ARTcar models against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! DoubleSpec reader. Generator: src/tests/rust/models-wishbones.sh.
 //! models-wishbones.csv: variant, then 88 geometry and inertia values (see the
@@ -14,12 +14,28 @@
 //! window). The template force, column 6, is reported
 //! where it differs from the class; it is not compared.
 //!
+//! models-wishbones-bodies.csv: each class initialized on a fixed chassis at
+//! the world origin; per added body its mass, COM and inertia tensor in world
+//! axes, which carries the products of inertia of the ARTcar arms and
+//! uprights through the rotation of the body.
+//!
 //! Tolerance, declared before the comparison: geometry exact (the numbers are
 //! copied); forces 1e-12 relative to max(1, |force|), for the interpolation
-//! of the spring and stop curves.
-use chrono_rs::{axle::DoubleSpec, math::Vec3, vehicle_models};
+//! of the spring and stop curves; body masses and COM 1e-12 (relative to
+//! max(1, |value|)), the inertia tensors 1e-12 relative to the largest
+//! moment of the body, for the rotation of the arm frames and the principal
+//! axes that the port body stores.
+use chrono_rs::{
+    axle::DoubleSpec,
+    coupled::Couplings,
+    math::Vec3,
+    physics::{Body, System},
+    shaft::checkpoint::Train,
+    vehicle_models,
+    wheeled::SuspensionSpec,
+};
 
-const CLASSES: [&str; 7] = [
+const CLASSES: [&str; 9] = [
     "BMW_E90_DoubleWishbone",
     "Generic_DoubleWishbone",
     "Generic_DoubleWishboneFront",
@@ -27,6 +43,8 @@ const CLASSES: [&str; 7] = [
     "HMMWV_DoubleWishboneFront",
     "HMMWV_DoubleWishboneRear",
     "Sedan_DoubleWishbone",
+    "ARTcar_DoubleWishboneFront",
+    "ARTcar_DoubleWishboneRear",
 ];
 const TOLERANCE: f64 = 1e-12;
 
@@ -122,6 +140,96 @@ fn model_wishbone_forces_match_cpp() {
         count += 1;
         gaps += usize::from((class - template).abs() > TOLERANCE * class.abs().max(1.));
     }
-    assert_eq!(count, 590);
+    assert_eq!(count, 698);
     eprintln!("{count} forces, largest relative error {worst:e}; the C++ template differs at {gaps} samples");
+}
+
+// Mass, COM and the world-axes inertia tensor (xx, yy, zz, xy, xz, yz) of a body.
+fn body_values(b: &Body) -> [f64; 10] {
+    let mut t = [[0.; 3]; 3];
+    for (k, moment) in [b.inertia.x, b.inertia.y, b.inertia.z]
+        .into_iter()
+        .enumerate()
+    {
+        let mut e = [0.; 3];
+        e[k] = 1.;
+        let a = b.orientation.rotate(Vec3::new(e[0], e[1], e[2]));
+        let a = [a.x, a.y, a.z];
+        for i in 0..3 {
+            for j in 0..3 {
+                t[i][j] += moment * a[i] * a[j];
+            }
+        }
+    }
+    let p = b.position;
+    [
+        b.mass(),
+        p.x,
+        p.y,
+        p.z,
+        t[0][0],
+        t[1][1],
+        t[2][2],
+        t[0][1],
+        t[0][2],
+        t[1][2],
+    ]
+}
+
+fn installed_bodies(variant: usize) -> Vec<[f64; 10]> {
+    let mut world = System::new(Vec3::ZERO);
+    let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
+    chassis.fixed = true;
+    let id = world.add_body(chassis);
+    let suspension = SuspensionSpec::Double(Box::new(spec(variant)));
+    suspension
+        .install(
+            &mut world,
+            &mut Train::default(),
+            &mut Couplings::default(),
+            id,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    world.bodies()[id + 1..].iter().map(body_values).collect()
+}
+
+#[test]
+fn model_wishbone_bodies_match_cpp() {
+    let rows: Vec<Vec<f64>> = include_str!("models-wishbones-bodies.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let mut worst = 0_f64;
+    for (variant, class) in CLASSES.iter().enumerate() {
+        let cpp: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == variant as f64).collect();
+        let mut rust = installed_bodies(variant);
+        assert_eq!(rust.len(), cpp.len(), "{class}");
+        for c in cpp {
+            assert_eq!(c.len(), 11);
+            // The port may add the bodies in another order: find the one of the same mass and COM.
+            let at = rust
+                .iter()
+                .position(|r| {
+                    (0..4).all(|k| (r[k] - c[1 + k]).abs() <= TOLERANCE * c[1 + k].abs().max(1.))
+                })
+                .unwrap_or_else(|| panic!("{class}: no body like {c:?}"));
+            let r = rust.swap_remove(at);
+            let scale = c[5..8].iter().fold(0_f64, |m, x| m.max(x.abs()));
+            for k in 4..10 {
+                let err = (r[k] - c[1 + k]).abs() / scale;
+                worst = worst.max(err);
+                assert!(
+                    err < TOLERANCE,
+                    "{class} inertia {k}: {} against {}",
+                    r[k],
+                    c[1 + k]
+                );
+            }
+        }
+    }
+    assert_eq!(rows.len(), 74);
+    eprintln!("74 bodies, largest relative inertia error {worst:e}");
 }

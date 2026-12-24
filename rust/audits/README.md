@@ -65,7 +65,7 @@ item or a test that never names the item.
 | src/chrono_models/robot/robosimian | 1 | 97 | 42 | 0 | 55 | 56.7% |
 | src/chrono_models/robot/turtlebot | 1 | 77 | 35 | 0 | 42 | 54.5% |
 | src/chrono_models/robot/viper | 1 | 109 | 31 | 0 | 78 | 71.6% |
-| src/chrono_models/vehicle/artcar | 13 | 175 | 109 | 14 | 52 | 32.3% |
+| src/chrono_models/vehicle/artcar | 13 | 175 | 61 | 14 | 100 | 62.1% |
 | src/chrono_models/vehicle/bmw | 18 | 181 | 99 | 4 | 78 | 44.1% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 120 | 0 | 99 | 45.2% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 11051 | 2706 | 16590 | 60.0% |
+| **All folders** | 1523 | 30347 | 11003 | 2706 | 16638 | 60.2% |
 
 ## Entries by header
 
@@ -793,7 +793,7 @@ item or a test that never names the item.
 | [ARTcar_BrakeShafts.h](ARTcar_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeSimple.h](ARTcar_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_Chassis.h](ARTcar_Chassis.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [ARTcar_DoubleWishbone.h](ARTcar_DoubleWishbone.h.tsv) | 50 | 48 | 2 | 0 | 48 / 2 / 0 | 48 / 2 / 0 | 48 / 2 / 0 | 0.0% | 0.0% | 0.0% |
+| [ARTcar_DoubleWishbone.h](ARTcar_DoubleWishbone.h.tsv) | 50 | 0 | 2 | 48 | 0 / 2 / 48 | 0 / 2 / 48 | 0 / 2 / 48 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_Driveline4WD.h](ARTcar_Driveline4WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_EngineSimpleMap.h](ARTcar_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_PitmanArm.h](ARTcar_PitmanArm.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 11051 | 2706 | 16590 | 8771 / 2710 / 18866 | 10110 / 2716 / 17521 | 10240 / 2761 / 17346 | 68.3% | 63.4% | 62.9% |
+| **All reviewed declarations** | 30347 | 11003 | 2706 | 16638 | 8723 / 2710 / 18914 | 10062 / 2716 / 17569 | 10192 / 2761 / 17394 | 68.4% | 63.6% | 63.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
