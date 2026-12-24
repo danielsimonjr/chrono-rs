@@ -13,6 +13,7 @@ const rows = (await readFile(new URL("core-utils.csv", import.meta.url), "utf8")
 const inputs = ["Chrono Engine 9.0_x", "MiXeD-case [a-z] {A-Z} été", "12345 !@#$% `~"];
 let cases = 0;
 let lines = 0;
+let pairs = 0;
 for (const v of rows) {
     if (v[0] === 0) assert.deepEqual(mathConstantNames.map(n => u.constants[n]), v.slice(1));
     if (v[0] === 1) {
@@ -26,6 +27,12 @@ for (const v of rows) {
         assert(Object.is(r.dist, v[10]) && Object.is(r.u, v[11]) && r.inSegment === (v[12] === 1), `${v}`);
         lines++;
     }
+    if (v[0] === 6) {
+        const r = u.closestLinesPoints(v.slice(1, 4), v.slice(4, 7), v.slice(7, 10), v.slice(10, 13));
+        if (v[13] === 0) assert.equal(r, null, `${v}`);
+        else assert.deepEqual([...r.pa, ...r.pb, r.ua, r.ub], v.slice(14, 22), `${v}`);
+        pairs++;
+    }
     if (v[0] === 4) {
         const text = inputs[cases++ >> 1];
         const out = v[1] === 0 ? u.toUpper(text) : u.toLower(text);
@@ -34,6 +41,8 @@ for (const v of rows) {
 }
 assert.equal(cases, 6);
 assert.equal(lines, 8);
+assert.equal(pairs, 9);
+assert.throws(() => u.closestLinesPoints([0, 0, 0], [1, 0, 0], [0, 1, 0]), RangeError);
 assert.equal(u.pointLineDistance([0.3, 0.7, 0.1], [1, 1, 1], [1, 1, 1]).u, -Infinity);
 assert.throws(() => u.pointLineDistance([0, 0], [0, 0, 0], [1, 0, 0]), RangeError);
 assert(Number.isNaN(u.clamp(NaN, 0, 1)));

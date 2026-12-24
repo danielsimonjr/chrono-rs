@@ -33,7 +33,12 @@ for (const [n, ...row] of await rows("./planar-hull.csv")) {
     const input = Array.from({length:n}, (_,i) => row.slice(2*i, 2*i+2));
     const { perimeter, area, points } = plane.jarvis(input);
     compare([perimeter,area,points.length,...points.flat()], row.slice(2*n));
+    assert.deepEqual(plane.graham(input), { perimeter, area, points });
+    const compiled = plane.graham(input, { compiledQuirks: true });
+    assert.deepEqual(compiled, n > 3 ? { perimeter: 0, area: 0, points: [] } : { perimeter, area, points });
 }
+assert.throws(() => plane.graham([]), RangeError);
+assert.throws(() => plane.graham([[0, 0]], { compiledQuirks: 1 }), RangeError);
 assert.throws(() => plane.jarvis([]), RangeError);
 assert.throws(() => plane.jarvis([[NaN,0]]), RangeError);
 assert.throws(() => plane.divide([1,1],[1,0]), RangeError);

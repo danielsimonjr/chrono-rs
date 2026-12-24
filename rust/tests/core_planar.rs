@@ -78,6 +78,15 @@ fn jarvis_replays_the_boundary_order_and_measures() {
             .map(|a| Vec2::new(a[0], a[1]))
             .collect();
         let hull = PlanarHull::jarvis(&points).unwrap();
+        // GRAHAM: the documented hull is the boundary of the wrapping method; the compiled
+        // class leaves more than three points without a hull.
+        assert_eq!(PlanarHull::graham(&points, false).unwrap(), hull);
+        let compiled = PlanarHull::graham(&points, true).unwrap();
+        if n > 3 {
+            assert!(compiled.points.is_empty() && compiled.perimeter == 0. && compiled.area == 0.);
+        } else {
+            assert_eq!(compiled, hull);
+        }
         let mut out = vec![hull.perimeter, hull.area, hull.points.len() as f64];
         for p in hull.points {
             out.extend([p.x, p.y]);
@@ -85,6 +94,8 @@ fn jarvis_replays_the_boundary_order_and_measures() {
         compare(&out, &row[2 * n + 1..]);
     }
     assert!(PlanarHull::jarvis(&[]).is_none());
+    assert!(PlanarHull::graham(&[], true).is_none());
+    assert!(PlanarHull::graham(&[Vec2::splat(f64::NAN)], false).is_none());
     assert!(PlanarHull::jarvis(&[Vec2::splat(f64::NAN)]).is_none());
     assert!(PlanarHull::jarvis(&[Vec2::ZERO, Vec2::splat(f64::MAX)]).is_none());
 }

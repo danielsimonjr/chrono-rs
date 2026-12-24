@@ -72,6 +72,16 @@ pub extern "C" fn planar_vector(op: u32, x: f64, y: f64, u: f64, v: f64, s: f64)
 
 #[no_mangle]
 pub extern "C" fn planar_hull() -> usize {
+    hull_of(PlanarHull::jarvis)
+}
+
+/// ChConvexHull2D with the GRAHAM method; `compiled_quirks` as in [PlanarHull::graham].
+#[no_mangle]
+pub extern "C" fn planar_hull_graham(compiled_quirks: bool) -> usize {
+    hull_of(|points| PlanarHull::graham(points, compiled_quirks))
+}
+
+fn hull_of(method: impl FnOnce(&[Vec2]) -> Option<PlanarHull>) -> usize {
     DATA.with_borrow_mut(|data| {
         if !data.len().is_multiple_of(2) || data.len() > 2 * 65536 {
             return 0;
@@ -82,7 +92,7 @@ pub extern "C" fn planar_hull() -> usize {
             .iter()
             .map(|a| Vec2::new(a[0], a[1]))
             .collect();
-        let Some(hull) = PlanarHull::jarvis(&points) else {
+        let Some(hull) = method(&points) else {
             return 0;
         };
         data.clear();

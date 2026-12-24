@@ -192,6 +192,25 @@ fn signed_area(a: Vec2, b: Vec2, c: Vec2) -> Option<f64> {
 }
 
 impl PlanarHull {
+    /// ChConvexHull2D with `Method::GRAHAM`. The C++ documents a convex hull by Graham scan, and
+    /// this gives the hull of [PlanarHull::jarvis]: the same boundary, with the order and the
+    /// collinear points of the C++ wrapping method. With `compiled_quirks` the compiled C++
+    /// result: ChConvexHull.cpp:87-89 leaves the call of ComputeGraham commented out, so more than
+    /// three points give an empty hull with zero perimeter and area; up to three points are kept
+    /// as the constructor keeps them for both methods. None as for [PlanarHull::jarvis].
+    pub fn graham(points: &[Vec2], compiled_quirks: bool) -> Option<Self> {
+        let hull = Self::jarvis(points)?;
+        Some(if compiled_quirks && points.len() > 3 {
+            Self {
+                points: Vec::new(),
+                perimeter: 0.,
+                area: 0.,
+            }
+        } else {
+            hull
+        })
+    }
+
     /// Return the C++ Jarvis traversal, including collinear edge points in
     /// input order. Up to three inputs retain their order. Larger hulls
     /// repeat the leftmost, lowest point at the end. This preserves the

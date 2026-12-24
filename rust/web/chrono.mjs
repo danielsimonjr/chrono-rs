@@ -10644,6 +10644,12 @@ export async function createPid(source, kp = 1, ki = 0, kd = 0) {
         reset: () => wasm.pid_reset(),
         checkpoint: () => saveCheckpoint(wasm, 1),
         restore(bytes) { loadCheckpoint(wasm, 1, bytes); },
+        // ChControllerPID::Clone: an independent controller with the same gains and history.
+        async clone() {
+            const copy = await createPid(source, kp, ki, kd);
+            copy.restore(this.checkpoint());
+            return copy;
+        },
         update(error, time) {
             check([error, time].every(Number.isFinite));
             const value = wasm.pid_update(error, time);
@@ -22465,6 +22471,13 @@ export async function createMathUtils(source) {
             const [dist, u, inSegment] = geometryResult(wasm, wasm.math_point_line_distance(...v));
             return { dist, u, inSegment: inSegment === 1 };
         },
+        // ClosestLinesPoints: { pa, pb, ua, ub } of two infinite lines, or null where the C++
+        // returns false (a zero segment or parallel lines).
+        closestLinesPoints(p1, p2, p3, p4) {
+            const v = [p1, p2, p3, p4].flatMap(p => (check(Array.isArray(p) && p.length === 3), p.map(number)));
+            const r = geometryResult(wasm, wasm.math_closest_lines_points(...v));
+            return r[0] === 1 ? { pa: r.slice(1, 4), pb: r.slice(4, 7), ua: r[7], ub: r[8] } : null;
+        },
     };
 }
 
@@ -23975,17 +23988,24 @@ export async function createPlanarMath(source) {
         return [p[0], p[1]];
     };
     const { common, unary, scalar } = vectorMath(wasm, wasm.planar_vector, point, [0,0], "maxComponent");
+    const hull = (points, run) => {
+        check(Array.isArray(points) && points.length > 0 && points.length <= 65536);
+        const data = new Float64Array(2 * points.length);
+        for (let i = 0; i < points.length; ++i) data.set(point(points[i]), 2*i);
+        writeVectors(wasm, wasm.mesh_values, data);
+        const result = geometryResult(wasm, run());
+        const boundary = [];
+        for (let i = 2; i < result.length; i += 2) boundary.push([result[i], result[i+1]]);
+        return { perimeter: result[0], area: result[1], points: boundary };
+    };
     return {
         ...common, rotate: scalar(9), orthogonal: unary(10),
-        jarvis(points) {
-            check(Array.isArray(points) && points.length > 0 && points.length <= 65536);
-            const data = new Float64Array(2 * points.length);
-            for (let i = 0; i < points.length; ++i) data.set(point(points[i]), 2*i);
-            writeVectors(wasm, wasm.mesh_values, data);
-            const result = geometryResult(wasm, wasm.planar_hull());
-            const hull = [];
-            for (let i = 2; i < result.length; i += 2) hull.push([result[i], result[i+1]]);
-            return { perimeter: result[0], area: result[1], points: hull };
+        jarvis(points) { return hull(points, () => wasm.planar_hull()); },
+        // ChConvexHull2D with Method GRAHAM; compiledQuirks gives the empty hull of the C++ for
+        // more than three points.
+        graham(points, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return hull(points, () => wasm.planar_hull_graham(compiledQuirks));
         },
     };
 }
@@ -24866,6 +24886,8 @@ export async function writeCsv(source, { delimiter = ",", precision = 6, format 
         if (typeof c === "number") { check(Number.isFinite(c)); return `r${c}`; }
         if (typeof c === "boolean") return c ? "b1" : "b0";
         if (typeof c === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c)); return `s${c}`; }
+        // SetDelimiter: { delimiter } changes the delimiter of the values that follow.
+        if (c && typeof c.delimiter === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c.delimiter)); return `d${c.delimiter}`; }
         check(c && Number.isSafeInteger(c.int));
         return `i${c.int}`;
     };

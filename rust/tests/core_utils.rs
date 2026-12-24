@@ -2,9 +2,9 @@
 //! src/tests/rust/core-utils.sh, to the bit.
 use chrono_rs::math::{
     utils::{
-        clamp, clamp_value, point_line_distance, signum, to_lower, to_upper, wrap_angle, CONSTANTS,
-        DEG_TO_RAD, FOUR_THIRDS, ONE_SIXTH, ONE_THIRD, PI, PI_2, PI_3, PI_4, RAD_S_TO_RPM,
-        RAD_TO_DEG, RPM_TO_RAD_S, SQRT_2, TWO_PI, TWO_THIRDS,
+        clamp, clamp_value, closest_lines_points, point_line_distance, signum, to_lower, to_upper,
+        wrap_angle, CONSTANTS, DEG_TO_RAD, FOUR_THIRDS, ONE_SIXTH, ONE_THIRD, PI, PI_2, PI_3, PI_4,
+        RAD_S_TO_RPM, RAD_TO_DEG, RPM_TO_RAD_S, SQRT_2, TWO_PI, TWO_THIRDS,
     },
     Vec3,
 };
@@ -17,7 +17,7 @@ fn same(a: f64, e: f64) -> bool {
 
 #[test]
 fn utils_match_chrono() {
-    let mut counts = [0; 6];
+    let mut counts = [0; 7];
     for line in TABLE.lines() {
         let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         let step = v[0] as usize;
@@ -64,6 +64,19 @@ fn utils_match_chrono() {
                 assert!(same(d, v[10]) && same(u, v[11]), "{line}: {d} {u}");
                 assert_eq!(inside as u8 as f64, v[12], "{line}");
             }
+            6 => {
+                let p = |i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
+                match closest_lines_points(p(1), p(4), p(7), p(10)) {
+                    Some((a, b, ua, ub)) => {
+                        assert_eq!(v[13], 1., "{line}");
+                        let got = [a.x, a.y, a.z, b.x, b.y, b.z, ua, ub];
+                        for (x, e) in got.iter().zip(&v[14..22]) {
+                            assert!(same(*x, *e), "{line}: {got:?}");
+                        }
+                    }
+                    None => assert_eq!(v[13], 0., "{line}"),
+                }
+            }
             _ => {
                 let inputs = [
                     "Chrono Engine 9.0_x",
@@ -82,7 +95,7 @@ fn utils_match_chrono() {
             }
         }
     }
-    assert_eq!(counts, [1, 22, 11, 7, 6, 8]);
+    assert_eq!(counts, [1, 22, 11, 7, 6, 8, 9]);
 }
 
 #[test]

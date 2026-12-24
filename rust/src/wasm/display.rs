@@ -54,7 +54,8 @@ pub extern "C" fn camera_chase() -> bool {
     })
 }
 
-/// Operations: 0 zoom, 1 turn, 2 raise, 3 mode, 4 angle, 5 horizontal gain, 6 vertical gain.
+/// Operations: 0 zoom, 1 turn, 2 raise, 3 mode, 4 angle, 5 horizontal gain, 6 vertical gain,
+/// 7 lower and 8 upper zoom factor limit (`SetMultLimits`).
 #[no_mangle]
 pub extern "C" fn camera_chase_control(operation: usize, value: f64) -> bool {
     with(|state, _| {
@@ -72,6 +73,8 @@ pub extern "C" fn camera_chase_control(operation: usize, value: f64) -> bool {
             4 => c.set_angle(value),
             5 => c.gains[0] = value,
             6 => c.gains[1] = value,
+            7 => c.limits[0] = value,
+            8 => c.limits[1] = value,
             _ => return false,
         }
         true

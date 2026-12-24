@@ -31,12 +31,15 @@ impl CsvWriter {
     /// Largest text the writer holds, in bytes.
     pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 
+    fn valid_delimiter(delimiter: &str) -> bool {
+        !delimiter.is_empty()
+            && delimiter.len() <= 16
+            && delimiter.chars().all(|c| c == '\t' || !c.is_control())
+    }
+
     /// Start a writer. The delimiter must have 1 to 16 printable characters or spaces.
     pub fn new(delimiter: &str) -> Option<Self> {
-        let ok = !delimiter.is_empty()
-            && delimiter.len() <= 16
-            && delimiter.chars().all(|c| c == '\t' || !c.is_control());
-        ok.then(|| Self {
+        Self::valid_delimiter(delimiter).then(|| Self {
             delimiter: delimiter.to_owned(),
             precision: 6,
             format: FloatFormat::General,
@@ -46,6 +49,13 @@ impl CsvWriter {
 
     pub fn delimiter(&self) -> &str {
         &self.delimiter
+    }
+
+    /// `SetDelimiter`: the values written after this call end with the new delimiter; the
+    /// text already written keeps the old one. None, with the delimiter unchanged, for a
+    /// delimiter that [CsvWriter::new] refuses.
+    pub fn set_delimiter(&mut self, delimiter: &str) -> Option<()> {
+        Self::valid_delimiter(delimiter).then(|| self.delimiter = delimiter.to_owned())
     }
 
     /// `ostream << std::setprecision(digits)` on the stream. At most 100 digits.
@@ -148,7 +158,8 @@ pub const MAX_PROGRAM_ROWS: usize = 1_000_000;
 /// Build a file text from a line program, for hosts that cannot hold a [CsvWriter], such as
 /// the Wasm module. The first line is `delimiter`, `precision`, `format` (`g`, `f` or `e`) and the
 /// header, separated by tabs. Every other line is a row of tab-separated cells, each with a type
-/// prefix: `r` real, `i` integer, `b` boolean (`b0` or `b1`) and `s` text. A program of more than
+/// prefix: `r` real, `i` integer, `b` boolean (`b0` or `b1`), `s` text and `d` a new delimiter
+/// ([CsvWriter::set_delimiter]), which writes nothing. A program of more than
 /// [MAX_PROGRAM_ROWS] rows is refused.
 pub fn file_from_program(program: &str) -> Option<String> {
     let mut lines = program.lines();
@@ -180,6 +191,10 @@ pub fn file_from_program(program: &str) -> Option<String> {
                         _ => return None,
                     })?,
                     "s" => csv.text(value)?,
+                    "d" => {
+                        csv.set_delimiter(value)?;
+                        &mut csv
+                    }
                     _ => return None,
                 };
             }
