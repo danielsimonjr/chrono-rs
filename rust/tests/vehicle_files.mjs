@@ -635,11 +635,11 @@ const walkingBeam = "mtv/vehicle/MTV_Vehicle_WalkingBeam.json";
         system.train.setModulation(brakes[5].clutch, 0.01);
         system.world.setSteering(steering[0].actuator, 0.0001);
         system.step(0.0001);
+        assert.equal(system.brakeLimit(brakes[5]), 75);
         if (system !== sim) continue;
         const torques = system.drivelineSpindleTorques(line);
         assert.equal(torques.length, 4);
         assert.ok(torques.every(Number.isFinite) && torques.some(t => Math.abs(t) > 1e-6));
-        assert.equal(system.brakeLimit(brakes[5]), 75);
     }
     const { target, displacement } = world.steeringState(steering[0].actuator);
     assert.ok(Math.abs(target + 0.0001 * 22.7 * Math.PI / 180) < 1e-12);

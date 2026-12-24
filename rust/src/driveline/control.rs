@@ -111,12 +111,17 @@ impl ShaftDriveline {
     /// Disconnect: disable the axle differentials and their locking clutches, so that the wheels turn freely of the
     /// driveshaft. The center and group differentials stay connected, as compiled. [Self::spindle_torques] is zero
     /// from then on. The compiled GetSpindleTorque keeps reporting the reactions of the last solve, which this
-    /// returns: [Self::compiled_spindle_torques] at the call, left then right per axle, zero before the first solve.
+    /// returns: [Self::compiled_spindle_torques] at the call, left then right per axle, zero before the first solve of the driveline links.
     pub fn disconnect(&self, train: &mut Train) -> Option<Vec<f64>> {
-        // Before the first solve the compiled reactions are still zero.
-        let frozen = match train.reactions.is_empty() {
-            true => vec![0.; 2 * self.carriers.len()],
-            false => self.compiled_spindle_torques(train)?,
+        // Before the first solve of its links the compiled reactions are still zero.
+        let solved = self
+            .differentials
+            .iter()
+            .chain(&self.locks)
+            .all(|&id| id < train.reactions.len());
+        let frozen = match solved {
+            true => self.compiled_spindle_torques(train)?,
+            false => vec![0.; 2 * self.carriers.len()],
         };
         let (planetaries, clutches) = self.axle_differentials()?;
         let mut trial = train.clone();

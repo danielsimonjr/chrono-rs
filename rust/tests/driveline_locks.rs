@@ -4,6 +4,7 @@
 use chrono_rs::{
     coupled::Couplings,
     driveline::{ShaftDriveline, ShaftSpec},
+    joints::Solver,
     math::Vec3,
     physics::{Body, System},
     shaft::{checkpoint::Train, Link},
@@ -44,6 +45,8 @@ struct Bench {
 /// The generator's axles: left 3 + 2 i and right 5 + i rad/s on axle i, 1.2 m apart from x = 1.5.
 fn bench(variant: usize, quirks: bool) -> Bench {
     let mut world = System::new(Vec3::ZERO);
+    // The converged solve that the bounds were measured with; a new System takes ChSolverPSOR with 50 sweeps.
+    world.joint_solver = Solver::Psor;
     let mut chassis = Body::new(2000., Vec3::new(0., 0., 0.5)).unwrap();
     chassis.fixed = true;
     let chassis = world.add_body(chassis);
