@@ -427,13 +427,19 @@ thread_local! {
 
 /// Open agents at once.
 const MAX_AGENTS: usize = 256;
-/// Nodes that an SCM agent keeps waiting or in its terrain: about 20 MiB.
-const MAX_SCM_NODES: usize = 1 << 19;
+/// Nodes that an SCM agent keeps waiting or in its terrain.
+const MAX_SCM_NODES: usize = 1 << 15;
+/// JSON text that an agent or manager call parses: its value tree stays
+/// below about 40 MiB.
+const MAX_CALL_JSON: usize = 1 << 20;
 /// Zombies that an SCM agent registers.
 const MAX_SCM_ZOMBIES: usize = 4096;
 
 fn input_json() -> Option<Value> {
-    INPUT.with_borrow(|bytes| Value::parse(std::str::from_utf8(bytes).ok()?))
+    INPUT.with_borrow(|bytes| {
+        (bytes.len() <= MAX_CALL_JSON).then_some(())?;
+        Value::parse(std::str::from_utf8(bytes).ok()?)
+    })
 }
 
 fn json_key(v: &Value) -> Option<AgentKey> {
@@ -1360,7 +1366,7 @@ thread_local! {
 }
 
 /// Buffer bytes whose messages the GetMessages list of the manager may hold.
-const FB_RECEIVED_LIMIT: usize = 16 << 20;
+const FB_RECEIVED_LIMIT: usize = crate::synchrono::messages::MAX_BYTES;
 
 /// SynFlatBuffersManager call OP with its argument in the input buffer, which
 /// takes the reply: 0 a new manager (the constructor); 1 AddMessage (one
@@ -1368,8 +1374,8 @@ const FB_RECEIVED_LIMIT: usize = 16 << 20;
 /// 3 Reset; 4 ToMessageBuffer (the bytes); 5 GetSize (the returned value,
 /// no reply); 6 GetFlatBufferMessageList (JSON); 7 ProcessBuffer (the bytes
 /// of a size-prefixed buffer; JSON of its messages, also appended to the
-/// GetMessages list, which holds the messages of at most 16 MiB of
-/// buffers); 8 GetMessages (JSON). Returns the reply length, or -1
+/// GetMessages list, which holds the messages of at most 2 MiB of
+/// buffers); 8 GetMessages (JSON). JSON arguments are at most 1 MiB. Returns the reply length, or -1
 /// for a refused call, which changes nothing.
 #[no_mangle]
 pub extern "C" fn syn_fb_call(op: u32) -> isize {

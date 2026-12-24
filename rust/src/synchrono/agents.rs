@@ -238,7 +238,9 @@ impl Agent for ScmTerrainAgent {
 
     /// RegisterZombie: the C++ agent hands its terrain to the zombie, only
     /// when it has one. Here the agent remembers the zombie key and applies
-    /// its messages itself ([process_message](Agent::process_message)).
+    /// its messages itself ([process_message](Agent::process_message)). The
+    /// C++ cast keeps only SCM zombies; the key alone does not tell the kind,
+    /// so any key is kept, and only SCM messages change the terrain.
     fn register_zombie(&mut self, zombie: AgentKey) {
         if self.terrain.is_some() {
             self.zombies.insert(zombie);

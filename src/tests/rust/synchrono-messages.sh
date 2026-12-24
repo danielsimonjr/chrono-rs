@@ -10,7 +10,7 @@
 # decoded from that buffer ("error" when it throws). Tokens are listed in dump().
 # synchrono-manager.hex: "case size hex" per line ("-" for no bytes), GetSize and
 # ToMessageBuffer of one SynFlatBuffersManager: constructed, after Reset, two
-# messages finished with and without the size prefix, the same without Reset
+# messages added (not finished), then finished with and without the size prefix, the same without Reset
 # after the constructor, and a second Finish without Reset; then the buffers of a
 # wheeled and a tracked description filled by SetZombieVisualizationFilesFromJSON
 # from the vehicle files below.
@@ -291,6 +291,7 @@ int main() {
         state("reset", m);
         m.AddMessage(first);
         m.AddMessage(scm);
+        state("added", m);
         m.Finish(true);
         state("two_prefixed", m);
         m.Reset();

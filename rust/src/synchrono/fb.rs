@@ -61,6 +61,12 @@ impl Builder {
         self.rev.len()
     }
 
+    /// The bytes written so far, in buffer order (GetBufferPointer and
+    /// GetSize; finished or not).
+    pub fn bytes(&self) -> Vec<u8> {
+        self.rev.iter().rev().copied().collect()
+    }
+
     fn fill(&mut self, n: usize) {
         if self.rev.len() + n > MAX_BUFFER {
             self.failed = true;

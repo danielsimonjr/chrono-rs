@@ -90,7 +90,7 @@ const first = codec.decode(named.deadbytes_first_buffer)[0];
 const scm = codec.decode(named.batch)[1];
 assert.equal(scm.type, "scm");
 const states = (await readFile(new URL("synchrono-manager.hex", import.meta.url), "utf8")).trim().split("\n").map(l => l.split(" "));
-assert.equal(states.length, 9);
+assert.equal(states.length, 10);
 let state = 0;
 const expectState = m => {
     const [name, size, h] = states[state++];
@@ -104,6 +104,7 @@ expectState(fbm);
 fbm.addMessage(first);
 fbm.addMessage(scm);
 assert.deepEqual(fbm.flatBufferMessages, [first, scm]);
+expectState(fbm);
 fbm.finish(true);
 expectState(fbm);
 fbm.reset();
@@ -173,7 +174,7 @@ const blankTracked = { source: [1, 2], destination: [-1, -1], type: "tracked_des
     right_road_wheel_vis_file: "", num_track_shoes: 0, num_sprockets: 0, num_idlers: 0, num_road_wheels: 0 };
 for (const [k, [blank, text]] of [[blankWheeled, wheeledJson], [blankTracked, trackedJson]].entries()) {
     const filled = codec.zombieFilesFromJson(blank, text);
-    const [name, size, h] = states[7 + k];
+    const [name, size, h] = states[8 + k];
     const ours = codec.encode([filled]);
     assert.equal(ours.length, Number(size), name);
     assert.deepEqual(ours, bytesOf(h), name);

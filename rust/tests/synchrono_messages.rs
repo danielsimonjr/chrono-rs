@@ -351,7 +351,7 @@ fn flatbuffers_manager_keeps_the_cpp_builder_bytes() {
     let scm = decode_buffer(&find("batch")).unwrap().remove(1);
     assert!(matches!(scm.payload, Payload::Scm(_)));
     let states = manager_states();
-    assert_eq!(states.len(), 9);
+    assert_eq!(states.len(), 10);
     let mut next = states.iter();
     let mut check = |m: &FlatBuffersManager| {
         let (name, size, bytes) = next.next().unwrap();
@@ -360,7 +360,6 @@ fn flatbuffers_manager_keeps_the_cpp_builder_bytes() {
             (*size, bytes.clone()),
             "{name}"
         );
-        assert_eq!(m.buffer(), &bytes[..], "{name}");
     };
     let mut m = FlatBuffersManager::new();
     check(&m);
@@ -368,6 +367,8 @@ fn flatbuffers_manager_keeps_the_cpp_builder_bytes() {
     check(&m);
     assert!(m.add_message(&first) && m.add_message(&scm));
     assert_eq!(m.flatbuffer_messages(), [first.clone(), scm.clone()]);
+    // GetSize and the bytes of the builder before Finish.
+    check(&m);
     assert!(m.finish(true));
     check(&m);
     m.reset();
@@ -387,7 +388,7 @@ fn flatbuffers_manager_keeps_the_cpp_builder_bytes() {
     check(&m);
     // ProcessBuffer appends; GetMessages is the caller's list.
     let mut out = vec![first.clone()];
-    m.process_buffer(m.buffer(), &mut out).unwrap();
+    m.process_buffer(&m.to_message_buffer(), &mut out).unwrap();
     assert_eq!(out, [first.clone(), first.clone(), scm.clone()]);
     assert_eq!(
         m.process_buffer(&[1, 2, 3], &mut out),
@@ -525,7 +526,7 @@ fn zombie_visualization_files_from_json_equal_the_cpp_buffers() {
     .into_iter()
     .enumerate()
     {
-        let (name, size, bytes) = &states[7 + k];
+        let (name, size, bytes) = &states[8 + k];
         let ours = encode_buffer(&[envelope(payload)]).unwrap();
         assert_eq!((ours.len(), &ours), (*size, bytes), "{name}");
     }

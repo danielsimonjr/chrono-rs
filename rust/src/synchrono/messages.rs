@@ -867,7 +867,6 @@ pub struct FlatBuffersManager {
     builder: Builder,
     offsets: Vec<Offset>,
     outgoing: Vec<Envelope>,
-    buffer: Vec<u8>,
     messages: Vec<Envelope>,
 }
 
@@ -884,7 +883,6 @@ impl FlatBuffersManager {
             builder: Builder::new(),
             offsets: Vec::new(),
             outgoing: Vec::new(),
-            buffer: Vec::new(),
             messages: Vec::new(),
         };
         manager.finish(true);
@@ -923,35 +921,31 @@ impl FlatBuffersManager {
         let root = b.end_table(start);
         match b.finish(root, size_prefixed) {
             Some(bytes) if bytes.len() <= MAX_BYTES => {
-                (self.builder, self.buffer) = (b, bytes);
+                self.builder = b;
                 true
             }
             _ => false,
         }
     }
 
-    /// Reset: an empty builder and no outgoing message. The buffer is empty
-    /// (GetSize 0) until the next `finish`.
+    /// Reset: an empty builder (GetSize 0) and no outgoing message.
     pub fn reset(&mut self) {
         self.builder = Builder::new();
         self.offsets.clear();
         self.outgoing.clear();
-        self.buffer.clear();
     }
 
-    /// ToMessageBuffer: a copy of the builder bytes after the last `finish`.
+    /// ToMessageBuffer and GetBufferPointer: a copy of the builder bytes,
+    /// the finished buffer after `finish`. Between AddMessage and Finish the
+    /// release C++ build gives the unfinished bytes too (its assertion that
+    /// the builder is finished is compiled out).
     pub fn to_message_buffer(&self) -> Vec<u8> {
-        self.buffer.clone()
+        self.builder.bytes()
     }
 
-    /// GetBufferPointer: the same bytes, borrowed.
-    pub fn buffer(&self) -> &[u8] {
-        &self.buffer
-    }
-
-    /// GetSize: the byte count of the buffer.
+    /// GetSize: the byte count of the builder.
     pub fn size(&self) -> usize {
-        self.buffer.len()
+        self.builder.written()
     }
 
     /// GetFlatBufferMessageList: the messages added since the last `reset`;
