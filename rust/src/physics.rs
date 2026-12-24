@@ -20,6 +20,8 @@ pub use external_dynamics::{
     MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
 };
 mod hydraulic_implicit;
+mod particle_cloud;
+pub use particle_cloud::{ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES};
 mod manifolds;
 pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
 pub use manifolds::ContactManifold;
