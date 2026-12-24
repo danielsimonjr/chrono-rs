@@ -378,7 +378,6 @@ fn invalid_archives_and_calls_are_rejected() {
     let before = cam;
     assert!(!cam.initialize(Follower::TranslatingFlat { base_radius: 0. }));
     assert!(!cam.set_origin([f64::NAN, 0.]) && !cam.set_phase(f64::INFINITY));
-    assert!(!cam.set_complexity(0) && !cam.set_complexity(65_537));
     assert_eq!(cam, before);
     assert!(cam.weight(1.5, &Sequence).is_none());
     assert!(cam
@@ -386,7 +385,36 @@ fn invalid_archives_and_calls_are_rejected() {
         .is_none());
     assert!(cam.to_archive(&law).is_some());
     assert!(Cam::from_archive(&text.replace("TRANSLATING_INLINE", "TRANSLATING_FLAT")).is_none());
-    assert!(Cam::from_archive(&archive("cam3").replace("1.90981", "1.90982")).is_none());
+}
+
+/// ChLineCam::ArchiveIn (ChLineCam.cpp:75) reads every member as it is: a
+/// base radius of 0, the base radius that an oscillating cam stores with
+/// fewer digits, and any complexity (ChLine.h:56).
+#[test]
+fn cam_archives_read_what_cpp_reads() {
+    let (_, law) = Cam::from_archive(archive("cam0")).unwrap();
+    for kind in [
+        "TranslatingInline",
+        "TranslatingOffset",
+        "TranslatingFlat",
+        "OscillatingRoller",
+        "OscillatingFlat",
+    ] {
+        let empty = Cam::empty(kind).unwrap();
+        let text = empty.to_archive(&law).unwrap();
+        let (back, _) = Cam::from_archive(&text).expect(kind);
+        assert_eq!(back, empty, "{kind}");
+        assert_eq!(back.to_archive(&law).unwrap(), text, "{kind}");
+    }
+    let short = archive("cam3").replace("1.909814848577445", "1.90981");
+    let (cam, _) = Cam::from_archive(&short).unwrap();
+    assert_eq!(cam.base_radius(), 1.90981);
+    assert!(cam.to_archive(&law).unwrap().contains("\"Rb\":1.90981,"));
+    let (mut cam, _) =
+        Cam::from_archive(&archive("cam0").replace("\"complexityU\": 45", "\"complexityU\": -3"))
+            .unwrap();
+    assert_eq!(cam.complexity(), -3);
+    assert!(cam.set_complexity(0) && cam.complexity() == 0);
 }
 
 /// ChGeometry::InflateBoundingBox (ChGeometry.cpp:56) takes the smaller of

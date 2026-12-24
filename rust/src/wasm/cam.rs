@@ -104,12 +104,12 @@ pub extern "C" fn cam_set(
     phase: f64,
     negative: bool,
     internal: bool,
-    complexity: u32,
+    complexity: i32,
 ) -> bool {
     edit(|cam| {
         cam.set_negative(negative);
         cam.set_internal(internal);
-        cam.set_origin([x, y]) && cam.set_phase(phase) && cam.set_complexity(complexity as usize)
+        cam.set_origin([x, y]) && cam.set_phase(phase) && cam.set_complexity(complexity)
     })
 }
 
@@ -152,7 +152,7 @@ pub extern "C" fn cam_state() -> usize {
         out.extend(dims);
         out.extend([x, y, cam.phase(), bit(cam.is_negative())]);
         out.extend([bit(cam.is_internal()), cam.base_radius()]);
-        out.extend([cam.complexity() as f64, bit(cam.is_closed())]);
+        out.extend([f64::from(cam.complexity()), bit(cam.is_closed())]);
         out.len()
     })
 }

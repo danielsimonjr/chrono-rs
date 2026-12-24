@@ -101,7 +101,7 @@ for (const [k, r] of rows.filter(r => r[0] === 1).entries()) {
     other.set({origin, phase, negative, internal, complexity});
     assert.deepEqual(other.state(), s);
     assert.throws(() => other.set({phase: NaN}), RangeError);
-    assert.throws(() => other.set({complexity: 0}), RangeError);
+    assert.throws(() => other.set({complexity: 2 ** 31}), RangeError);
     assert.throws(() => other.weight(1.5), RangeError);
     assert.deepEqual(other.state(), s);
 }

@@ -303,14 +303,14 @@ impl AnyGeometry {
         }
     }
 
-    /// `ChLine::GetComplexity`: 2 for an empty path or Bezier line. None if
-    /// not a line.
-    pub fn complexity(&self) -> Option<usize> {
+    /// `ChLine::GetComplexity`: 2 for an empty path or Bezier line, and any
+    /// int for a cam. None if not a line.
+    pub fn complexity(&self) -> Option<i64> {
         match self {
-            Self::Cam(cam) => Some(cam.complexity()),
+            Self::Cam(cam) => Some(cam.complexity().into()),
             _ => self
                 .is_line()
-                .then(|| self.as_line().map_or(2, |line| line.complexity())),
+                .then(|| self.as_line().map_or(2, |line| line.complexity() as i64)),
         }
     }
 
