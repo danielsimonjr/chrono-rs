@@ -160,12 +160,34 @@ pub fn set_braking(world: &mut System, id: usize, braking: f64) -> bool {
 }
 
 /// `ChBrake::EnableLocking` of an installed wheel brake. The present braking
-/// input acts under the new setting at once. Returns false and keeps the
-/// world for an ID that is not a brake.
+/// input acts under the new setting at once: disabling locking releases a
+/// locked hub. Returns false and keeps the world for an ID that is not a
+/// brake.
 pub fn set_brake_locking(world: &mut System, id: usize, can_lock: bool) -> bool {
+    set_brake_locking_with(world, id, can_lock, false)
+}
+
+/// [set_brake_locking] with `compiled_quirks`: disabling locking keeps a
+/// locked hub locked, whatever the braking input, until locking is enabled
+/// again and a braking input of at most 0.99 releases it. ChBrakeSimple::
+/// Synchronize returns before it reads the lock state when locking is
+/// disabled (ChBrakeSimple.cpp line 67), so a brake locked at that time
+/// stays locked.
+pub fn set_brake_locking_with(
+    world: &mut System,
+    id: usize,
+    can_lock: bool,
+    compiled_quirks: bool,
+) -> bool {
     let Some(braking) = brake_state(world, id).map(|s| s.modulation) else {
         return false;
     };
+    if compiled_quirks && !can_lock {
+        let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+            return false;
+        };
+        return drive.set_can_lock(false);
+    }
     if !set_braking(world, id, 0.) {
         return false;
     }

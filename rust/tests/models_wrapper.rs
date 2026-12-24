@@ -380,13 +380,11 @@ fn differential_locks_reach_the_clutches() {
             .map(|&c| m.train.clutch_state(c).unwrap().modulation)
             .collect()
     };
-    let central = m.vehicle.car.line.central_locks(None).unwrap();
-    let rear = m
-        .vehicle
-        .car
-        .line
-        .axle_locks(&m.vehicle.car.driven, Some(1))
-        .unwrap();
+    // The center locks precede the axle locks, one per carrier, front first.
+    let line = &m.vehicle.car.line;
+    let first = line.differentials.len() - line.carriers.len();
+    let central = line.locks[..first].to_vec();
+    let rear = vec![line.locks[first + 1]];
     assert!(!central.is_empty() && !rear.is_empty());
     m.lock_central_differential(true).unwrap();
     assert!(modulation(&m, &central).iter().all(|&x| x == 1.));

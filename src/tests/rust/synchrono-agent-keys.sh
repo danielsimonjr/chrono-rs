@@ -7,6 +7,12 @@
 # phase (0 constructed, 1 after SetKey(2, 5)), GetKey node and agent, GetID,
 # and the source node and agent of the gathered state message, then of the
 # description message (-2 when the agent has none).
+# Case 2, AgentKey operators: node and agent of two keys, operator==,
+# operator<, GetUniqueID and operator() (as a signed 64-bit value) of the first.
+# Case 3, GetFlatbuffersKey: node, agent, the node_id and agent_id of the
+# struct, its size and its eight bytes as two little-endian 32-bit words, 0.
+# Case 4, SynPose(ChVector3d, ChQuaternion): index, then GetFrame position and
+# quaternion (e0..e3).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -28,6 +34,8 @@ cat > "$tmp/keys.cpp" <<'CPP'
 #include "chrono_synchrono/flatbuffer/message/SynSPATMessage.cpp"
 #include "chrono/physics/ChSystemNSC.h"
 #include <cstdio>
+#include <cstdint>
+#include <cstring>
 using namespace chrono;
 using namespace chrono::synchrono;
 
@@ -62,6 +70,35 @@ int main() {
         row(c, 1, *agent);
         c++;
     }
+    const int pairs[][4] = {{-1, -1, 0, -1}, {2, 0, 1, 3}, {1, 3, 2, 0}, {1, 1, 1, 1}, {0, 0, -1, -1},
+                            {3, 2, 2, 3}, {2, 3, 3, 2}, {5, 0, 0, 5}, {40000, 39999, 40000, 40000}, {-3, 2, 1, 1}};
+    for (auto& p : pairs) {
+        AgentKey a(p[0], p[1]), b(p[2], p[3]);
+        std::printf("2,%d,%d,%d,%d,%d,%d,%d,%lld\n", p[0], p[1], p[2], p[3], int(a == b), int(a < b), a.GetUniqueID(),
+                    (long long)a(a));
+    }
+    const int keys[][2] = {{2, 5}, {-1, -1}, {0, 0}, {123456, -7}};
+    for (auto& k : keys) {
+        AgentKey key(k[0], k[1]);
+        const SynFlatBuffers::AgentKey* fb = key.GetFlatbuffersKey();
+        std::uint32_t words[2];
+        std::memcpy(words, fb, sizeof words);
+        std::printf("3,%d,%d,%d,%d,%d,%u,%u,0\n", k[0], k[1], fb->node_id(), fb->agent_id(), int(sizeof(*fb)), words[0],
+                    words[1]);
+        delete fb;
+    }
+    const double poses[][7] = {{0, 0, 0, 1, 0, 0, 0}, {1.5, -2.25, 3, 0.5, 0.5, -0.5, 0.5}, {0.1, 0.2, 0.3, 2, 0, 0, 0}};
+    int i = 0;
+    for (auto& p : poses) {
+        SynPose pose(ChVector3d(p[0], p[1], p[2]), ChQuaternion<>(p[3], p[4], p[5], p[6]));
+        auto& f = pose.GetFrame();
+        std::printf("4,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", i++, f.GetPos().x(), f.GetPos().y(), f.GetPos().z(),
+                    f.GetRot().e0(), f.GetRot().e1(), f.GetRot().e2(), f.GetRot().e3());
+    }
+    SynPose origin;
+    std::printf("4,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", i, origin.GetFrame().GetPos().x(), origin.GetFrame().GetPos().y(),
+                origin.GetFrame().GetPos().z(), origin.GetFrame().GetRot().e0(), origin.GetFrame().GetRot().e1(),
+                origin.GetFrame().GetRot().e2(), origin.GetFrame().GetRot().e3());
 }
 CPP
 "${CXX:-$compiler}" -std=c++20 -DFLATBUFFERS_USE_STD_SPAN=1 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DSYN_API_COMPILE \

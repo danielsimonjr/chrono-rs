@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 M113_EngineSimple()	36	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::with_powertrain	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach the 445 N·m M113 engine and four-speed map transmission to brake differential steering at assembly.
-~M113_EngineSimple()	38	missing	missing	missing — No separate destruction API for a C++ owned component.
+~M113_EngineSimple()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMaxTorque()	40	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 engine limit 445 N·m. No getter.
 GetMaxPower()	41	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 engine power 156000 W. Upper branch checked by native m113_engine_power_limit_and_transmission_end_gears.
 GetMaxSpeed()	42	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 cutoff 10000 rad/s. Checked by native m113_engine_power_limit_and_transmission_end_gears.

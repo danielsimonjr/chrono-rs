@@ -1,17 +1,96 @@
 //! The keys of the SynChrono agents against synchrono-agent-keys.sh: the agent
 //! key starts at (0, 0) as SynAgent.h:45 and the messages at (-1, -1) until
 //! SetKey. The base agent and the environment agent run in C++; the state and
-//! SCM agents follow the same SetKey of their C++ classes.
+//! SCM agents follow the same SetKey of their C++ classes. Cases 2 to 4 hold
+//! the AgentKey operators, GetFlatbuffersKey and the SynPose constructor.
 use chrono_rs::synchrono::agents::{ScmTerrainAgent, StateAgent};
 use chrono_rs::synchrono::environment::EnvironmentAgent;
 use chrono_rs::synchrono::manager::{Agent, AGENT_START_KEY};
-use chrono_rs::synchrono::messages::{AgentKey, Envelope, Payload, WheeledDescription};
+use chrono_rs::synchrono::messages::{AgentKey, Envelope, Payload, Pose, WheeledDescription};
+use std::cmp::Ordering;
 
-fn rows() -> Vec<Vec<i32>> {
+fn table(case: i32) -> Vec<Vec<f64>> {
     include_str!("synchrono-agent-keys.csv")
         .lines()
-        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .map(|l| {
+            l.split(',')
+                .map(|v| v.parse().unwrap())
+                .collect::<Vec<f64>>()
+        })
+        .filter(|r| r[0] == f64::from(case))
         .collect()
+}
+
+/// Cases 0 and 1: integers.
+fn rows() -> Vec<Vec<i32>> {
+    [table(0), table(1)]
+        .concat()
+        .iter()
+        .map(|r| r.iter().map(|&v| v as i32).collect())
+        .collect()
+}
+
+fn key(node: f64, agent: f64) -> AgentKey {
+    AgentKey::new(node as i32, agent as i32)
+}
+
+#[test]
+fn agent_key_operators_compare_unique_ids() {
+    // operator==, operator<, GetUniqueID and operator() of the C++ AgentKey.
+    let rows = table(2);
+    assert_eq!(rows.len(), 10);
+    for r in &rows {
+        let (a, b) = (key(r[1], r[2]), key(r[3], r[4]));
+        assert_eq!(a.same_unique_id(&b), r[5] == 1., "{a:?} == {b:?}");
+        assert_eq!(
+            a.cmp_unique_id(&b) == Ordering::Less,
+            r[6] == 1.,
+            "{a:?} < {b:?}"
+        );
+        assert_eq!(a.unique_id(), Some(r[7] as i32));
+        assert_eq!(a.unique_hash().map(|h| h as i64), Some(r[8] as i64));
+    }
+    // The derived operators compare both ids instead.
+    assert_ne!(AgentKey::new(-1, -1), AgentKey::new(0, -1));
+    assert!(AgentKey::new(2, 0) > AgentKey::new(1, 3));
+    assert_eq!(AgentKey::default().key_string(), "-1.-1");
+    assert_eq!(AgentKey::new(46341, 0).unique_hash(), None);
+}
+
+#[test]
+fn flatbuffers_key_is_the_struct_bytes() {
+    let rows = table(3);
+    assert_eq!(rows.len(), 4);
+    for r in &rows {
+        let k = key(r[1], r[2]);
+        let bytes = k.flatbuffers_key();
+        assert_eq!((r[3], r[4], r[5]), (r[1], r[2], 8.));
+        let word = |i: usize| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap());
+        assert_eq!(
+            [f64::from(word(0)), f64::from(word(1))],
+            [r[6], r[7]],
+            "{k:?}"
+        );
+    }
+}
+
+#[test]
+fn syn_pose_keeps_the_position_and_quaternion() {
+    // SynPose(ChVector3d, ChQuaternion): no normalization, zero derivatives.
+    let rows = table(4);
+    assert_eq!(rows.len(), 4);
+    for r in &rows[..3] {
+        let pose = Pose::new([r[2], r[3], r[4]], [r[5], r[6], r[7], r[8]]);
+        assert_eq!(pose.pos, [r[2], r[3], r[4]]);
+        assert_eq!(pose.rot, [r[5], r[6], r[7], r[8]]);
+        assert_eq!(
+            (pose.pos_dt, pose.rot_dt, pose.pos_dt2, pose.rot_dt2),
+            ([0.; 3], [0.; 4], [0.; 3], [0.; 4])
+        );
+    }
+    // The default arguments.
+    let d = Pose::default();
+    assert_eq!([d.pos.to_vec(), d.rot.to_vec()].concat(), rows[3][2..]);
 }
 
 /// GetKey, GetID and the sources of the gathered state and description messages.

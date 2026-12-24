@@ -111,7 +111,7 @@ fn row(world: &System, train: &Train, car: &WheeledVehicle, i: i32) -> Vec<f64> 
 }
 
 fn run() -> Vec<Vec<f64>> {
-    let (mut world, mut train, mut links, car) = scene();
+    let (mut world, mut train, mut links, mut car) = scene();
     let mut rows = Vec::new();
     let (mut t, mut moved) = (0., false);
     for i in 0..=1500 {

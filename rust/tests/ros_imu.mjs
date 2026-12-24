@@ -49,3 +49,15 @@ const named = await createRosImu(source, { frameId, rate: 0 });
 const packet = named.advance(0, 0, [0, 0, 0], [0, 0, 0]);
 const bytes = new TextEncoder().encode(frameId);
 assert.deepEqual(packet.slice(16, 16 + bytes.length), bytes);
+
+// ChROSIMUHandler::SetMagnetometerHandler: without it the tick counts and
+// nothing is published; a slower magnetometer is refused with no change.
+const bare = await createRosImu(source, { rate: 10, magnetometerRate: null });
+assert.equal(bare.advance(0.1, 0.1, [1, 0, 0], [0, 1, 0]), null);
+assert.equal(bare.tickCount, 1);
+assert.equal(bare.setMagnetometerHandler(9.99), false);
+assert.equal(bare.advance(0.2, 0.1, [1, 0, 0], [0, 1, 0]), null);
+assert.equal(bare.setMagnetometerHandler(10), true);
+assert.ok(bare.advance(0.3, 0.1, [1, 0, 0], [0, 1, 0]) instanceof Uint8Array);
+assert.equal(bare.tickCount, 3);
+await assert.rejects(createRosImu(source, { rate: 10, magnetometerRate: 5 }), RangeError);

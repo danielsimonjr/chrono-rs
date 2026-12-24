@@ -159,7 +159,7 @@ fn rejects_invalid_actuators_and_excitations() {
         ),
         (
             "<axis>1 1 0</axis>",
-            "<axis>1 1 0</axis><isDisabled>false</isDisabled>",
+            "<axis>1 1 0</axis><isDisabled>maybe</isDisabled>",
         ),
     ] {
         assert!(DECK.contains(a), "{a}");
