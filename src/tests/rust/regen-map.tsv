@@ -396,6 +396,7 @@ fea-shell-bst.csv	fea-shell-bst		cpp.csv
 fea-continuum.csv	fea-continuum		cpp.csv
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv
 fea-ffrf-rotation.txt	fea-ffrf-rotation		fea-ffrf-rotation.txt
+fea-ffrf-surface.csv	fea-ffrf-surface		fea-ffrf-surface.csv
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv
 fea-hexa-pressure.csv	fea-hexa-pressure		fea-hexa-pressure.csv
 fea-hexa20-mesh.csv	fea-hexa-corot		hexa20-mesh.csv

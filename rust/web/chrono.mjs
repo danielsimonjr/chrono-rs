@@ -30124,6 +30124,55 @@ export async function ffrfRotationMaps(source, theta) {
     return { a: d[0], b: d[1], skew: d.slice(2, 11), inverseLeft: d.slice(11, 20) };
 }
 
+// ffrf_surface::SurfaceBuilder of ChFfrfSurface.h: the outer triangles of solid faces. positions: [x, y, z] arrays;
+// faces: { nodes: [4 indices], numNodes: 3 | 4, center: [x, y, z] } (AddSolidFace) or tetrahedra: [4 indices]
+// arrays (AddTetrahedron), not both. Returns the triangles as [i, j, k] arrays, counterclockwise seen from outside.
+export async function ffrfSurface(source, { positions, faces, tetrahedra }) {
+    check(Array.isArray(positions) && positions.length <= 1 << 18 && (faces === undefined) !== (tetrahedra === undefined));
+    const items = faces ?? tetrahedra;
+    check(Array.isArray(items) && items.length <= 1 << 18);
+    const values = [];
+    for (const p of positions) {
+        check(p?.length === 3);
+        values.push(...p);
+    }
+    for (const item of items) {
+        if (faces) {
+            check(item?.nodes?.length === 4 && item.center?.length === 3);
+            values.push(...item.nodes, item.numNodes, ...item.center);
+        } else {
+            check(item?.length === 4);
+            values.push(...item);
+        }
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.ffrf_surface(positions.length, faces ? 0 : 1, items.length);
+    check(size > 0);
+    const d = geometryResult(wasm, size);
+    return Array.from({ length: d[0] }, (_, t) => [d[1 + 3 * t], d[2 + 3 * t], d[3 + 3 * t]]);
+}
+
+// ffrf_tolerances::ScaleOperator of ChFfrfTolerances.h: each entry [row, column, value] of a sparse operator times
+// inverseScale[row] * inverseScale[column]. Returns the scaled values in entry order.
+export async function ffrfScaleOperator(source, entries, inverseScale) {
+    check(Array.isArray(entries) && entries.length > 0 && entries.length <= 1 << 18 && entries.every(e => e?.length === 3) &&
+        Array.isArray(inverseScale) && inverseScale.length > 0 && inverseScale.length <= 1 << 18);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, entries.flat(), inverseScale);
+    const size = wasm.ffrf_scale_operator(inverseScale.length, entries.length);
+    check(size === entries.length);
+    return Array.from(geometryResult(wasm, size));
+}
+
+// ffrf_tolerances::MeasuredLimit of ChFfrfTolerances.h: the diagnostic text " (measured, limit limit)" of a failed
+// tolerance check, both values in std::scientific notation with six digits.
+export async function ffrfMeasuredLimit(source, measured, limit) {
+    check(Number.isFinite(measured) && Number.isFinite(limit));
+    const wasm = await instantiate(source);
+    return readText(wasm, wasm.ffrf_measured_limit(measured, limit));
+}
+
 // Evaluate a reduced floating-frame component. All matrices are flat and
 // row-major. The model uses ChFfrfReducedModel's Kbar, Rbar, Gamma, M0, C, H.
 // Boundary positions are arrays of xyz, rotations are optional wxyz arrays.

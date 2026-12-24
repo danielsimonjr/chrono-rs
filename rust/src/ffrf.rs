@@ -2,6 +2,8 @@
 //! ChFfrfBody::Evaluate and ChFfrfRotation.h (Project Chrono, BSD-3-Clause).
 //! All matrices are row-major. The offline reduction and time integrator
 //! are separate from this instantaneous mass, force and constraint map.
+pub mod surface;
+
 use crate::dense::dot;
 use crate::{
     dense,
@@ -105,6 +107,23 @@ pub fn measured_limit(measured: f64, limit: f64) -> String {
         crate::cxx_text::scientific_point(measured, 6),
         crate::cxx_text::scientific_point(limit, 6)
     )
+}
+
+/// `ffrf_tolerances::ScaleOperator`: each entry `(row, column, value)` of a sparse operator times
+/// `inverse_scale[row] * inverse_scale[column]` (that product first, as compiled), in place. The reduction uses it
+/// to compare rotational and translational rows in one unit (rotations divided by a reference length). `false` and no
+/// change when an index lies outside `inverse_scale`.
+pub fn scale_operator(entries: &mut [(usize, usize, f64)], inverse_scale: &[f64]) -> bool {
+    if entries
+        .iter()
+        .any(|&(r, c, _)| r >= inverse_scale.len() || c >= inverse_scale.len())
+    {
+        return false;
+    }
+    for (r, c, v) in entries.iter_mut() {
+        *v *= inverse_scale[*r] * inverse_scale[*c];
+    }
+    true
 }
 
 impl Model<'_> {
