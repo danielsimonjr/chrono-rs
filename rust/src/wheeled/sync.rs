@@ -394,7 +394,7 @@ impl WheeledVehicle {
         if self.disconnected {
             return Some(());
         }
-        self.car.line.disconnect(train)?;
+        self.car.line.disconnect_axles(train)?;
         self.disconnected = true;
         Some(())
     }

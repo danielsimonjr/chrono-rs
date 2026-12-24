@@ -70,7 +70,7 @@ impl ShaftDriveline {
     /// (`SetDisabled`, which keeps the modulation). The longitudinal clutches stay
     /// enabled, as in C++. None, with the train unchanged, for IDs that do not
     /// match it or a second call.
-    pub fn disconnect(&self, train: &mut Train) -> Option<()> {
+    pub fn disconnect_axles(&self, train: &mut Train) -> Option<()> {
         let first = self.first_axle()?;
         let mut trial = train.clone();
         for (&planetary, &clutch) in self.differentials[first..].iter().zip(&self.locks[first..]) {

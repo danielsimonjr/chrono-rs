@@ -2,7 +2,7 @@
 //! src/tests/rust/peri-composite.sh.
 use chrono_rs::{
     math::{Frame, Vec3},
-    peridynamics::{Contact, Error, Fill, Material, Node, Normalization, Part, System},
+    peridynamics::{Contact, Error, Fill, Material, Matter, Node, Normalization, Part, System},
     physics::Nsc,
 };
 
@@ -54,12 +54,12 @@ fn fragments_at(second: [f64; 2]) -> System {
     }
     let parts = vec![
         Part {
-            material: material(128., 0., 0.02),
+            matter: Matter::Brittle(material(128., 0., 0.02)),
             nodes: vec![0, 1],
             horizon: None,
         },
         Part {
-            material: material(512., 0.01, 0.5),
+            matter: Matter::Brittle(material(512., 0.01, 0.5)),
             nodes: vec![2, 3],
             horizon: None,
         },
@@ -89,12 +89,12 @@ fn layered() -> System {
     }
     let mut parts = vec![
         Part {
-            material: material(2e4, 0., 0.01),
+            matter: Matter::Brittle(material(2e4, 0., 0.01)),
             nodes: Vec::new(),
             horizon: None,
         },
         Part {
-            material: material(5e4, 0.002, 0.05),
+            matter: Matter::Brittle(material(5e4, 0.002, 0.05)),
             nodes: Vec::new(),
             horizon: None,
         },
@@ -151,12 +151,12 @@ fn horizons() -> System {
     }
     let parts = vec![
         Part {
-            material: material(128., 0., 0.5),
+            matter: Matter::Brittle(material(128., 0., 0.5)),
             nodes: vec![0, 1, 2, 3],
             horizon: Some(1.5 * 0.25),
         },
         Part {
-            material: material(512., 0.01, 0.5),
+            matter: Matter::Brittle(material(512., 0.01, 0.5)),
             nodes: vec![4, 5, 6, 7],
             horizon: Some(3.1 * 0.25),
         },
@@ -319,7 +319,7 @@ fn one_part_is_the_single_law_system() {
     let mut single = System::new(cloud.nodes.clone(), m, cloud.horizon, g).unwrap();
     let masses = cloud.nodes.iter().map(|n| 700. * n.volume).collect();
     let part = Part {
-        material: m,
+        matter: Matter::Brittle(m),
         nodes: (0..cloud.nodes.len()).collect(),
         horizon: None,
     };
@@ -356,10 +356,10 @@ fn invalid_composites_are_rejected() {
     p[0].nodes.push(0);
     bad_parts.push(p);
     let mut p = parts.clone();
-    p[0].material.young = 0.;
+    p[0].matter = Matter::Brittle(material(0., 0., 0.02));
     bad_parts.push(p);
     let mut p = parts.clone();
-    p[1].material.max_stretch = f64::NAN;
+    p[1].matter = Matter::Brittle(material(512., 0.01, f64::NAN));
     bad_parts.push(p);
     bad_parts.push(vec![parts[0].clone(); 65]);
     for p in bad_parts {
@@ -394,7 +394,7 @@ fn invalid_composites_are_rejected() {
     );
     assert_eq!(
         model.step(DT, &[Vec3::X * 1e300; 4]),
-        Err(Error::NonConvergence)
+        Err(Error::NumericalFailure)
     );
     assert_eq!(model, before);
     assert_eq!(model.mass(3), Some(2.));
@@ -450,12 +450,12 @@ fn a_bond_of_the_second_part_breaks() {
     };
     let parts = vec![
         Part {
-            material: material(1., 0., 1.),
+            matter: Matter::Brittle(material(1., 0., 1.)),
             nodes: vec![0, 1],
             horizon: None,
         },
         Part {
-            material: material(1., 0., 0.01),
+            matter: Matter::Brittle(material(1., 0., 0.01)),
             nodes: vec![1, 2],
             horizon: None,
         },

@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeCapsule	27	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers for h = 2 r. Other sizes keep hemispheres.
-ChVisualShapeCapsule()	29	missing	missing	missing — No empty capsule.
+ChVisualShapeCapsule()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name CAPSULE.
 ChVisualShapeCapsule(double radius, double height)	30	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and length of the cylinder part.
 ChVisualShapeCapsule(const ChCapsule& cap)	31	missing	missing	missing — No geometry object argument.
-~ChVisualShapeCapsule()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeCapsule()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	36	missing	missing	missing — No geometry object.
-GetRadius	39	rust/src/render/model.rs Shape::Capsule	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
-GetHeight	42	rust/src/render/model.rs Shape::Capsule	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.
-GetLength	45	missing	missing	missing — Total length is not stored.
-GetBoundingBox	48	missing	missing	missing — No shape bounds getter.
+GetRadius	39	rust/src/render/model.rs Shape::radius	createVisualShape shape.getRadius	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Radius against C++.
+GetHeight	42	rust/src/render/model.rs Shape::height	createVisualShape shape.getHeight	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Height against C++.
+GetLength	45	rust/src/render/model.rs Shape::length	createVisualShape shape.getLength	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — The height plus both caps.
+GetBoundingBox	48	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
 ArchiveOut	51	missing	missing	missing — Visual asset serialization.
 ArchiveIn	54	missing	missing	missing — Visual asset deserialization.

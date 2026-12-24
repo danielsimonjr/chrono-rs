@@ -1,0 +1,36 @@
+# One coupled body with the added mass of data/fsi-tdpf/sphere_5.0/sphere.h5.
+chrono-version: 11.0
+type: MBS
+model: "yaml-free.yaml"
+solver: "yaml-solver.yaml"
+simulation:
+  end_time: -1
+  gravity: [0, -9.81, 0.5]
+
+precice_adapter_config:
+  participant_name: Solid3
+  data_path:
+    type: RELATIVE
+    root: "../../../data/fsi-tdpf/sphere_5.0"
+  bodies:
+    - name: second
+  added_mass:
+    h5_filename: sphere.h5
+    reference_points:
+      - name: second
+        location: [0.3, -0.1, 0.2]
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+      write_data:
+        - name: Position
+          type: POSITIONS
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS
+        - name: AngularAcceleration
+          type: ANGULAR_ACCELERATIONS

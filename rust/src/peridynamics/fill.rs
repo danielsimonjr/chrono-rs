@@ -144,6 +144,23 @@ impl Fill {
     }
 }
 
+impl Cloud {
+    /// The mass of each node in kg for a total mass of `total` kg, as
+    /// ChPeridynamics::Fill gives each node mass / sample count. The node
+    /// mass of ChPeridynamics::FillBox, layered or not, is the same with the
+    /// total lengths.x * lengths.y * lengths.z * density, so a shared node
+    /// of the layered box keeps the full mass on half the volume. For
+    /// [super::System::new_composite]; rejects a total that is not finite and
+    /// positive.
+    pub fn masses(&self, total: f64) -> Result<Vec<f64>, Error> {
+        let mass = total / self.nodes.len() as f64;
+        if !(total.is_finite() && mass.is_finite() && mass > 0.) {
+            return Err(Error::InvalidInput);
+        }
+        Ok(vec![mass; self.nodes.len()])
+    }
+}
+
 /// Layers of a cloud from [Fill::layered_box]: for each node the index of
 /// its layer and, for a node whose cell is shared with the next layer, that
 /// layer too.

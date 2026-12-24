@@ -31,7 +31,8 @@ const classes = ["BMW_E90_Driveline", "CityBus_Driveline2WD", "Gator_Driveline2W
     "U401_Driveline4WD", "FMTV_SimpleDriveline",
     // Block of the MAN, mrole and UAZBUS drivelines.
     "mrole_Driveline2WD", "UAZBUS_Driveline2WD", "MAN_5t_Driveline4WD", "mrole_Driveline4WD", "UAZBUS_Driveline4WD",
-    "MAN_5t_SimpleDriveline", "mrole_SimpleDriveline", "MAN_5t_SimpleDrivelineXWD", "mrole_SimpleDrivelineXWD"];
+    "MAN_5t_SimpleDriveline", "mrole_SimpleDriveline", "MAN_5t_SimpleDrivelineXWD", "mrole_SimpleDrivelineXWD",
+    "mrole_Driveline6WD", "mrole_Driveline8WD"];
 const rows = (await readFile(new URL("models-drivelines.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);
@@ -66,6 +67,7 @@ for (const [n, row] of rows.entries()) {
     if (kind === 2) {
         const [fraction, frontBias, rearBias, frontRatio, rearRatio] = v;
         const system = await createShaftCoupledSystem(module);
+        system.world.setJointSolver("psor");
         const run = speeds => system.simpleDriveline(
             speeds.map(speed => system.train.addShaft({ speed })), torque, json);
         const equal = run([4, 4, 4, 4]);
@@ -81,8 +83,9 @@ for (const [n, row] of rows.entries()) {
         assert.equal(system.simpleDriveline([0, 1, 2, 3], 19, json).torques, null);
         continue;
     }
-    const wheels = kind === 0 ? 2 : 4;
+    const wheels = { 0: 2, 1: 4, 4: 6, 5: 8 }[kind];
     const system = await createShaftCoupledSystem(module);
+    system.world.setJointSolver("psor");
     const chassis = system.world.addBody({ fixed: true });
     const axles = Array.from({ length: wheels }, () => system.train.addShaft({ inertia: 1 }));
     const line = system.addDrivelineJSON(chassis, axles, json);
@@ -92,17 +95,27 @@ for (const [n, row] of rows.entries()) {
         const [, , , , , , drive, box, r] = v;
         inertia = drive + r * r * (box + 2);
         ratio = r;
+    } else if (kind === 5) {
+        const [, , , , , , drive, group, input, box, r, axleLimit, groupLimit, centralLimit] = v;
+        assert.equal(line.groups.length, 2);
+        // Locks: central, two groups, four axles.
+        line.locks.forEach((id, i) => assert.equal(system.train.clutchState(id).limits[1],
+            i === 0 ? centralLimit : i < 3 ? groupLimit : axleLimit));
+        inertia = drive + 2 * group + 4 * (input + r * r * (box + 2));
+        ratio = r;
     } else {
         const [, , , , , , drive, frontShaft, rearShaft, , frontBox, rearBox, rf, rr] = v;
         assert.equal(rf, rr, "the replay assumes equal front and rear ratios");
-        inertia = drive + frontShaft + rearShaft + rf * rf * (frontBox + 2) + rr * rr * (rearBox + 2);
+        // The hang-on clutch of the 6WD front axle is open: the driveshaft turns the two rear axles only.
+        inertia = kind === 4 ? drive + 2 * (rearShaft + rr * rr * (rearBox + 2))
+            : drive + frontShaft + rearShaft + rf * rf * (frontBox + 2) + rr * rr * (rearBox + 2);
         ratio = rf;
     }
     system.train.setTorque(line.drive, torque);
     system.step(dt);
     const speed = system.train.state(line.drive).speed;
     close(speed, torque * dt / inertia, `${classes[variant]} driveshaft`, 5e-10);
-    for (const id of axles) {
+    for (const id of kind === 4 ? axles.slice(2) : axles) {
         close(Math.abs(system.train.state(id).speed), ratio * speed, `${classes[variant]} axle`, 5e-10);
     }
 }

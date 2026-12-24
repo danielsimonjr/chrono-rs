@@ -9,8 +9,16 @@
 #   0,scene,i,j,order,r2,K(0),K(0.3),K(1),K(2.5),K(6)   (fit of kernel i <- j, K(t) = C exp(A t) B
 #                                                       of the fit; independent of the state basis)
 #   1,scene,step,time,body,x,y,z,qw,qx,qy,qz,vx,vy,vz,wx,wy,wz,fx,fy,fz,tx,ty,tz
+#   2,case,order,r2,K(0),K(0.3),K(1),K(2.5),K(6)        (RadiationStateSpaceFitter::FitKernel on a
+#                                                       synthetic kernel, see below)
 # Scenes: 0 sphere in still water, default options; 1 sphere in regular waves with max_order 6,
-# max_hankel_size 120, r2_num_samples 30; 2 OSWEC flap and base in still water, default options.
+# max_hankel_size 120, r2_num_samples 30; 2 OSWEC flap and base in still water, default options;
+# 3 sphere in still water with max_hankel_size 500 and r2_num_samples 800 (above the sample count).
+# Synthetic cases (301 samples at dt = 0.05 s, max_order 10): kernel 0 = 3 exp(-0.8 t) (rank 1,
+# so the singular-value cutoff skips every higher order), 1 = exp(-0.3 t) cos(1.7 t) (rank 2),
+# 2 = exp(-0.5 t)(cos 2.3 t + 0.4 sin 2.3 t) + 0.7 exp(-0.2 t) cos(0.6 t) - 0.2 exp(-2 t);
+# case = 3 kernel + option, options 0: hankel 120, r2 samples 50; 1: hankel 500 (capped at
+# 300), r2 samples 1000 (above the 301 samples); 2: hankel 40, r2 samples 7.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -144,9 +152,46 @@ int main(int argc, char** argv) {
         s.steps = 200;
         scenes.push_back(s);
     }
+    {
+        Scene s{"fsi-tdpf/sphere_5.0/sphere.h5", 1};
+        s.ss.max_hankel_size = 500;
+        s.ss.r2_num_samples = 800;
+        scenes.push_back(s);
+    }
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
     for (size_t i = 0; i < scenes.size(); ++i) run(data, (int)i, scenes[i], csv);
+    const double dt = 0.05;
+    const int n = 301;
+    const int hankel[3] = {120, 500, 40};
+    const int samples[3] = {50, 1000, 7};
+    for (int kernel = 0; kernel < 3; ++kernel)
+        for (int option = 0; option < 3; ++option) {
+            Eigen::VectorXd K(n);
+            for (int k = 0; k < n; ++k) {
+                const double t = k * dt;
+                K(k) = kernel == 0   ? 3.0 * std::exp(-0.8 * t)
+                       : kernel == 1 ? std::exp(-0.3 * t) * std::cos(1.7 * t)
+                                     : std::exp(-0.5 * t) * (std::cos(2.3 * t) + 0.4 * std::sin(2.3 * t)) +
+                                           0.7 * std::exp(-0.2 * t) * std::cos(0.6 * t) - 0.2 * std::exp(-2.0 * t);
+            }
+            seastack::hydro::StateSpaceOptions o;
+            o.max_order = 10;
+            o.max_hankel_size = hankel[option];
+            o.r2_num_samples = samples[option];
+            seastack::hydro::RadiationStateSpaceFitter fitter(o);
+            auto fit = fitter.FitKernel(K, dt);
+            csv << 2 << ',' << 3 * kernel + option << ',' << fit.order << ',' << fit.r2;
+            for (double t : {0.0, 0.3, 1.0, 2.5, 6.0}) {
+                double v = 0;
+                if (fit.IsValid()) {
+                    Eigen::MatrixXd e = (fit.A * t).exp();
+                    v = (fit.C * e * fit.B)(0, 0);
+                }
+                csv << ',' << v;
+            }
+            csv << '\n';
+        }
     csv.close();
     return csv ? 0 : 1;
 }

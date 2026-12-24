@@ -50,7 +50,12 @@ fn scene(index: usize, quirks: bool) -> (&'static str, usize, HydroOptions) {
             o.radiation.r2_num_samples = 30;
             ("sphere_5.0/sphere.h5", 1, o)
         }
-        _ => ("oswec/oswec.h5", 2, o),
+        2 => ("oswec/oswec.h5", 2, o),
+        _ => {
+            o.radiation.max_hankel_size = 500;
+            o.radiation.r2_num_samples = 800;
+            ("sphere_5.0/sphere.h5", 1, o)
+        }
     }
 }
 
@@ -199,7 +204,7 @@ fn motion(model: &HydroModel, n: usize, t: f64) -> Vec<BodyState> {
 fn state_space_fits_match_chrono() {
     let rows = rows();
     let mut total = 0;
-    for index in 0..3 {
+    for index in 0..4 {
         let (r2, k, n) = fits(&rows, index);
         println!("scene {index}: {n} fits, r2 {r2:.1e}, kernel {k:.1e}");
         total += n;
@@ -210,10 +215,64 @@ fn state_space_fits_match_chrono() {
 #[test]
 fn state_space_loads_match_chrono() {
     let rows = rows();
-    for index in 0..3 {
+    for index in 0..4 {
         let (worst, n) = loads(&rows, index, true).unwrap();
         println!("scene {index}: {n} load samples, {worst:.1e}");
     }
+}
+
+/// The synthetic kernels of the generator (event 2): case = 3 kernel + option.
+fn synthetic(case: usize) -> (Vec<f64>, usize, usize) {
+    let k: Vec<f64> = (0..301)
+        .map(|i| {
+            let t = i as f64 * 0.05;
+            match case / 3 {
+                0 => 3. * (-0.8 * t).exp(),
+                1 => (-0.3 * t).exp() * (1.7 * t).cos(),
+                _ => {
+                    (-0.5 * t).exp() * ((2.3 * t).cos() + 0.4 * (2.3 * t).sin())
+                        + 0.7 * (-0.2 * t).exp() * (0.6 * t).cos()
+                        - 0.2 * (-2. * t).exp()
+                }
+            }
+        })
+        .collect();
+    let (hankel, samples) = [(120, 50), (500, 1000), (40, 7)][case % 3];
+    (k, hankel, samples)
+}
+
+/// RadiationStateSpaceFitter::FitKernel on synthetic kernels: the singular-value cutoff, a
+/// Hankel size above the sample count and R² subsamples above it (clamped to the 301 samples)
+/// and below it (every 43rd sample).
+#[test]
+fn synthetic_fits_match_chrono() {
+    let rows = rows();
+    let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == 2.).collect();
+    assert_eq!(mine.len(), 9);
+    let mut worst = (0f64, 0f64);
+    for row in mine {
+        let case = row[1] as usize;
+        let (k, hankel, samples) = synthetic(case);
+        let fit = fit_kernel(&k, 0.05, 10, hankel, samples).unwrap();
+        assert_eq!(fit.order, row[2] as usize, "case {case}: order");
+        worst.0 = worst.0.max((fit.r2 - row[3]).abs());
+        assert!(
+            (fit.r2 - row[3]).abs() <= R2,
+            "case {case}: r2 {} vs {}",
+            fit.r2,
+            row[3]
+        );
+        let scale = k.iter().fold(0f64, |m, v| m.max(v.abs()));
+        for (time, expected) in [0., 0.3, 1., 2.5, 6.].iter().zip(&row[4..9]) {
+            let got = fit.kernel(*time).unwrap();
+            worst.1 = worst.1.max((got - expected).abs() / scale);
+            assert!(
+                (got - expected).abs() <= KERNEL * scale,
+                "case {case} t {time}: {got} vs {expected}"
+            );
+        }
+    }
+    println!("synthetic fits: r2 {:.1e}, kernel {:.1e}", worst.0, worst.1);
 }
 
 #[test]
@@ -409,9 +468,41 @@ fn invalid_state_space_options_are_refused() {
     o.radiation.max_order = 32;
     o.radiation.max_hankel_size = 80;
     assert!(HydroModel::new(&d, 1, &o).is_ok());
+    // Each kernel is bounded on its own: max_hankel_size 500 (the SEA-Stack guide) passes for
+    // the hundred OSWEC kernels as for the ten of the sphere (scene 3, and the Wasm replay
+    // fits the OSWEC), while order 32 on a Hankel matrix of 500 with 200 R² samples is refused before any fit.
+    // The OSWEC kernels have 1001 samples, the sphere's 501.
+    use chrono_rs::tdpf::state_space::{fit_work, MAX_KERNEL_FIT_WORK};
+    let oswec = data("oswec/oswec.h5", 2);
+    let steps = oswec.bodies[0].rirf_time.len();
+    assert_eq!(steps, 1001);
+    assert!(fit_work(steps, 10, 500, 50) <= MAX_KERNEL_FIT_WORK);
+    assert!(fit_work(steps, 10, 500, 800) <= MAX_KERNEL_FIT_WORK);
+    assert!(fit_work(steps, 32, 500, 200) > MAX_KERNEL_FIT_WORK);
+    // The whole 1000 × 1000 Hankel matrix is above the bound.
+    assert!(fit_work(steps, 10, 2000, 50) > MAX_KERNEL_FIT_WORK);
+    assert_eq!(
+        fit_work(steps, 10, 120, 50),
+        3. * 120f64.powi(3) + 10. * 50. * 30. * 1000.
+    );
+    // All fits together are bounded too: a Hankel matrix of 700 is within the bound of one
+    // kernel but not for the 144 OSWEC kernels; the 10 sphere kernels pass.
+    use chrono_rs::tdpf::state_space::MAX_FIT_WORK;
+    assert!(fit_work(steps, 10, 700, 50) <= MAX_KERNEL_FIT_WORK);
+    assert!(144. * fit_work(steps, 10, 700, 50) > MAX_FIT_WORK);
+    assert!(144. * fit_work(steps, 10, 500, 50) <= MAX_FIT_WORK);
     let mut o = base.clone();
-    o.radiation.max_hankel_size = 2000;
-    assert!(HydroModel::new(&data("oswec/oswec.h5", 2), 2, &o).is_err());
+    o.radiation.max_hankel_size = 700;
+    let err = HydroModel::new(&oswec, 2, &o).unwrap_err();
+    assert!(err.contains("144 kernels"), "{err}");
+    for file in [("sphere_5.0/sphere.h5", 1), ("oswec/oswec.h5", 2)] {
+        let mut o = base.clone();
+        o.radiation.max_order = 32;
+        o.radiation.max_hankel_size = 500;
+        o.radiation.r2_num_samples = 200;
+        let err = HydroModel::new(&data(file.0, file.1), file.1, &o).unwrap_err();
+        assert!(err.contains("one kernel"), "{err}");
+    }
     // A reset clears the mode states: the replay repeats.
     let (file, n, o) = scene(1, true);
     let mut model = HydroModel::new(&data(file, n), n, &o).unwrap();

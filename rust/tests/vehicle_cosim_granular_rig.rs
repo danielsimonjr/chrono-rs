@@ -8,12 +8,15 @@
 //! reports history overflows. Open loop the terrain computes against the
 //! recorded spindle states; closed loop the rig, tire and terrain all compute.
 use chrono_rs::math::Vec3;
+use chrono_rs::physics::contact_material::ContactMethod;
 use chrono_rs::vehicle_cosim::replay::{
     rig_replay, traffic_error, Recorder, ReplayTire, RigReplayNode, Trace, TraceTolerance, Traffic,
 };
 use chrono_rs::vehicle_cosim::*;
 
 const TABLE: &str = include_str!("vehicle-cosim-granular-rig.csv");
+/// 70 steps with NSC contact in the terrain node and its step of 1 ms.
+const NSC: &str = include_str!("vehicle-cosim-granular-nsc-rig.csv");
 
 /// The terrain follows the compiled arithmetic: every message of the open
 /// loop is exact, forces included.
@@ -43,8 +46,8 @@ fn spec() -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-fn trace() -> Trace {
-    let body: String = TABLE.lines().skip(1).map(|l| format!("{l}\n")).collect();
+fn trace(table: &str) -> Trace {
+    let body: String = table.lines().skip(1).map(|l| format!("{l}\n")).collect();
     Trace::parse(&body).unwrap()
 }
 
@@ -69,13 +72,14 @@ fn rigid_tire() -> ReplayTire {
     ReplayTire::Rigid(Box::new(tire))
 }
 
-fn terrain() -> TerrainNode<GranularOmpTerrain> {
-    let mut t = GranularOmpTerrain::from_json(&spec(), true).unwrap();
-    t.step_size = 1e-4;
+fn terrain(method: ContactMethod) -> TerrainNode<GranularOmpTerrain> {
+    let mut t = GranularOmpTerrain::from_json_with(&spec(), method, true).unwrap();
+    let nsc = method == ContactMethod::Nsc;
+    t.step_size = if nsc { 1e-3 } else { 1e-4 };
     t.settling_time = 0.02;
     let stats = t.settle().unwrap();
     // 200 additions of 1e-4 stay below 0.02, as in the C++ loop: 201 steps.
-    assert_eq!(stats.steps, 201);
+    assert_eq!(stats.steps, if nsc { 20 } else { 201 });
     let (l, w) = (t.length, t.width);
     let mut node = TerrainNode::new(t, l, w).unwrap();
     node.path = straight_path(l);
@@ -94,7 +98,7 @@ fn forces(traffic: &[Traffic]) -> Vec<Vec<f64>> {
 
 #[test]
 fn granular_terrain_against_recorded_spindle_states() {
-    let trace = trace();
+    let trace = trace(TABLE);
     let r = rig_replay(
         &trace,
         Some(rig()),
@@ -105,7 +109,7 @@ fn granular_terrain_against_recorded_spindle_states() {
         1e-3,
     )
     .unwrap();
-    let mut terrain = Recorder::new(terrain());
+    let mut terrain = Recorder::new(terrain(ContactMethod::Smc));
     let (mut mbs, mut tire) = (r.mbs, r.tire);
     serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
     assert_eq!(r.steps, 150);
@@ -116,12 +120,12 @@ fn granular_terrain_against_recorded_spindle_states() {
     assert_eq!(f.iter().position(|v| v[2] != 0.), Some(42));
     assert!(f.iter().map(|v| v[2]).fold(0., f64::max) > 800.);
     let sys = terrain.node.physics.system().unwrap();
-    assert!(sys.total_overflows() > 0);
+    assert!(sys.as_smc().unwrap().total_overflows() > 0);
 }
 
 #[test]
 fn rig_tire_and_granular_terrain_without_a_recording() {
-    let trace = trace();
+    let trace = trace(TABLE);
     let r = rig_replay(
         &trace,
         Some(rig()),
@@ -134,7 +138,8 @@ fn rig_tire_and_granular_terrain_without_a_recording() {
     .unwrap();
     let rig = TestRig::new(Vec3::new(1., 0., 0.425), 100.).unwrap();
     let mut nodes = r.into_nodes_with_rig(rig).unwrap();
-    nodes[1] = RigReplayNode::GranularOmpTerrain(Box::new(Recorder::new(terrain())));
+    nodes[1] =
+        RigReplayNode::GranularOmpTerrain(Box::new(Recorder::new(terrain(ContactMethod::Smc))));
     {
         let [a, b, c] = &mut nodes[..] else {
             unreachable!()
@@ -145,4 +150,39 @@ fn rig_tire_and_granular_terrain_without_a_recording() {
         let e = traffic_error(node.traffic(), &trace.ranks[k]).unwrap();
         assert!(CLOSED.admits(&e), "rank {k}: {e:?}");
     }
+}
+
+/// The NSC terrain against the recorded spindle states: the messages within
+/// the bounds of its solver (see NSC_FORCE of vehicle_cosim_granular_omp.rs),
+/// forces in N.
+const NSC_OPEN: TraceTolerance = TraceTolerance {
+    pose: 0.,
+    velocity: 0.,
+    force: 1e-6,
+    other: 1e-12,
+};
+
+#[test]
+fn nsc_granular_terrain_against_recorded_spindle_states() {
+    let trace = trace(NSC);
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [2., 0.6],
+        straight_path(2.),
+        1e-3,
+    )
+    .unwrap();
+    let mut terrain = Recorder::new(terrain(ContactMethod::Nsc));
+    let (mut mbs, mut tire) = (r.mbs, r.tire);
+    serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
+    let f = forces(&terrain.traffic);
+    let peak = f.iter().map(|v| v[2]).fold(0., f64::max);
+    let first = f.iter().position(|v| v[2] != 0.);
+    let e = traffic_error(&terrain.traffic, &trace.ranks[1]).unwrap();
+    println!("measured NSC: {e:?}, first contact {first:?}, peak {peak} N");
+    assert!(NSC_OPEN.admits(&e), "{e:?}");
+    assert!(first.is_some() && peak > 100.);
 }

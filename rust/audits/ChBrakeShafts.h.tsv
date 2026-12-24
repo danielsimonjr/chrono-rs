@@ -7,8 +7,8 @@ Synchronize(double time, double braking)	54	rust/src/brake.rs ShaftBrake::set	ad
 GetBrakeTorque()	57	rust/src/brake.rs ShaftBrake::limit	addBrake	rust/tests/brake.rs — Modulation times the maximum torque.
 GetShaftInertia() = 0	61	rust/src/brake.rs BrakeSpec::inertia	addBrake	rust/tests/models_parts.rs + rust/tests/brake_files.rs — models_parts compares the shaft inertia of the C++ shaft brake classes listed in the test with models-parts.csv; brake_files checks bundled files against values written in the test. kg m^2.
 GetMaxBrakingTorque() = 0	64	rust/src/brake.rs BrakeSpec::max_torque	addBrake	rust/tests/models_parts.rs + rust/tests/brake_files.rs — models_parts compares the maximum torque of the C++ shaft brake classes with models-parts.csv; brake_files checks bundled files against values written in the test. Clutch capacity in N m.
-PopulateComponentList()	66	rust/src/vehicle_core/record.rs PartRecord::components	createPartRecord part.components	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The component lists of the record; the brake joint of the HMMWV and the brake shaft and clutch of the MTV.
+PopulateComponentList()	66	rust/src/steering/report.rs Subsystem::components	createShaftCoupledSystem system.subsystemReport	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — the numbers of bodies, shafts, joints, couples and bushings
 m_modulation	68	rust/src/brake.rs ShaftBrake::set (stores the modulation on the clutch link; clutch_limit reads it back)	createShaftCoupledSystem().addBrake	rust/tests/brake.rs — Current braking input, set before each step of the analytic cases.
-m_locked	69	missing: never set by ChBrakeShafts	missing	missing: The C++ flag is declared and never written.
+m_locked	69	missing — a getter ShaftBrake::locked (always false: no member of ChBrakeShafts sets the flag)	missing — a JavaScript getter of the locked flag	missing — a test that reads the flag
 m_shaft	70	rust/src/brake.rs ShaftBrake::shaft	addBrake	rust/tests/brake.rs — Brake shaft index.
 m_clutch	71	rust/src/brake.rs ShaftBrake::clutch	addBrake	rust/tests/brake.rs — Clutch link index.

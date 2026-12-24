@@ -5,6 +5,7 @@ use super::{
     sph::publish,
     sph_problem::shape,
 };
+use crate::fsi::{CouplingScheme, FluidPhase, FsiSystem, StagedStep};
 use crate::geometry::Aabb;
 use crate::mbs_yaml::fsi::{FsiDescription, SphFsi};
 use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
@@ -43,6 +44,10 @@ type Run = (System, Option<StepRecord>, Option<CrmTerrain>);
 pub const MAX_YAML_INPUT: usize = 4 << 20;
 const MAX_YAML_FILES: usize = 256;
 
+// The instance holds one SPH system: the system of [sph_run_create] and [sph_run_create_yaml]
+// kind 0 (RUN) or the coupled system of kind 1 (FSI). A successful create of either kind drops
+// the other, so that two systems never hold their marker arrays and neighbor lists at once (the
+// largest of each, stepped, need 102 MiB together); a refused create keeps both slots.
 thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
     static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
@@ -140,6 +145,8 @@ fn config(v: &[f64]) -> Option<Config> {
             .ok()
             .filter(|&n| n <= i32::MAX as u32)?,
         proximity_search_steps: u32::try_from(index(v[45])?).ok().filter(|&n| n >= 1)?,
+        variable_time_step: false,
+        boundary_method: crate::sph::boundary::Method::Adami,
     })
 }
 
@@ -277,14 +284,16 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,
-/// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and
-/// returns its marker count, or -1 (previous system kept) for rejected input.
+/// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the SPH system of the instance
+/// (a coupled system of [sph_run_create_yaml] too) and returns its marker count, or -1 (previous
+/// system kept) for rejected input.
 #[no_mangle]
 pub extern "C" fn sph_run_create() -> i32 {
     let input = DATA.with_borrow_mut(std::mem::take);
     match create(&input) {
         Some((s, terrain)) => {
             let n = s.state().position.len() as i32;
+            fsi_mut(|slot| *slot = None);
             RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
             n
         }
@@ -341,7 +350,8 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
 /// file of `ChParserSphYAML` (`SphDescription`, `Problem::from_description`,
 /// `Config::from_description`) into the system of [sph_run_create], without bodies; kind 1 reads
 /// an FSI wrapper of `ChParserFsiYAML` into the coupled system of `FsiDescription::sph_system`
-/// ([sph_fsi_step], [sph_fsi_state]). `quirks` reads the fluid files with `compiled_quirks`.
+/// ([sph_fsi_step], [sph_fsi_state]). Either kind replaces the SPH system of the instance, the
+/// other kind included. `quirks` reads the fluid files with `compiled_quirks`.
 /// Returns the marker count, or -1 (the previous system kept) with the reason for
 /// [sph_run_reason].
 #[no_mangle]
@@ -349,12 +359,14 @@ pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
     match create_yaml(kind, quirks) {
         Ok(Built::Fluid(s)) => {
             let n = s.state().position.len() as i32;
+            fsi_mut(|slot| *slot = None);
             RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
             n
         }
         Ok(Built::Coupled(f)) => {
             let n = f.fsi.fluid().state().position.len() as i32;
-            FSI.with_borrow_mut(|slot| *slot = Some(*f));
+            RUN.with_borrow_mut(|slot| *slot = None);
+            fsi_mut(|slot| *slot = Some(*f));
             n
         }
         Err(reason) => {
@@ -371,17 +383,116 @@ pub extern "C" fn sph_run_reason() -> i32 {
     super::mesh_io::text(REASON.with_borrow(Clone::clone))
 }
 
+thread_local! {
+    /// The clock reading of the caller (ns) and the unfinished step of [sph_fsi_stage]; any other
+    /// change of the coupled system drops the step.
+    static CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FSI_STEP: RefCell<Option<StagedStep<System>>> = const { RefCell::new(None) };
+}
+
+fn fsi_mut<R>(f: impl FnOnce(&mut Option<SphFsi>) -> R) -> R {
+    FSI_STEP.with_borrow_mut(|p| *p = None);
+    FSI.with_borrow_mut(f)
+}
+
+// One stage of a coupling step (see [sph_fsi_stage]).
+fn stage<F: FluidPhase>(
+    fsi: &mut FsiSystem<F>,
+    system: &mut physics::System,
+    pending: &mut Option<StagedStep<F>>,
+    dt: Option<f64>,
+    now: f64,
+) -> i32 {
+    // The step in progress; an error drops it.
+    let last = pending.take();
+    if !(now.is_finite() && now >= 0.) {
+        return -1;
+    }
+    CLOCK.set((now * 1e6) as u64);
+    let staged = match dt {
+        Some(dt) => {
+            fsi.set_clock(Some(|| CLOCK.get()));
+            fsi.begin_step(system, dt).ok()
+        }
+        None => last,
+    };
+    let Some(mut staged) = staged else {
+        return -1;
+    };
+    match staged.advance() {
+        Ok(true) => {
+            *pending = Some(staged);
+            1
+        }
+        Ok(false) if staged.finish(fsi, system) => 0,
+        _ => -1,
+    }
+}
+
+/// [sph_fsi_step] with the clock of the caller, which the module cannot read: `begin` starts a
+/// coupling step of `dt` (s, 0 for the step of the wrapper) and runs its first fluid sub-step,
+/// multibody sub-step or exchange, a call without it the next one. `now` is the clock (ms) at the
+/// call, which ends the timer of the stage before. Returns 1 while stages are left, 0 once the
+/// step is complete (then [sph_fsi_timers] holds its timers), or -1 for an error or without a
+/// system or a step in progress (step dropped, both phases unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_stage(begin: bool, dt: f64, now: f64) -> i32 {
+    FSI.with_borrow_mut(|slot| {
+        let Some(f) = slot.as_mut() else {
+            return -1;
+        };
+        let dt = begin.then_some(if dt == 0. { f.step } else { dt });
+        FSI_STEP.with_borrow_mut(|p| stage(&mut f.fsi, &mut f.system, p, dt, now))
+    })
+}
+
+// GetTimerStep, GetTimerCFD, GetTimerMBD and GetTimerFSI (s), GetRtf, GetRtfCFD, GetRtfMBD,
+// GetRatioMBD, the coupling scheme, the fluid and multibody steps (s) and the verbose flag.
+fn timer_values<F: FluidPhase>(fsi: &FsiSystem<F>) -> Vec<f64> {
+    let (t, (rtf_cfd, rtf_mbd)) = (fsi.timers(), fsi.rtf_phases());
+    let (cfd, mbd) = fsi.step_sizes();
+    let scheme = f64::from(fsi.coupling_scheme() == CouplingScheme::Sequential);
+    let verbose = f64::from(fsi.verbose());
+    vec![
+        t.step,
+        t.cfd,
+        t.mbd,
+        t.fsi,
+        fsi.rtf(),
+        rtf_cfd,
+        rtf_mbd,
+        fsi.ratio_mbd(),
+        scheme,
+        cfd,
+        mbd,
+        verbose,
+    ]
+}
+
+/// Publish the timers of the last step of [sph_fsi_stage] (s): coupling step, last fluid
+/// sub-step, last multibody sub-step, exchanges; then `GetRtf`, `GetRtfCFD`, `GetRtfMBD`,
+/// `GetRatioMBD` (-1 before a timed step), the coupling scheme, the fluid and multibody steps (s)
+/// and the verbose flag. Returns 12, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn sph_fsi_timers() -> i32 {
+    match FSI.with_borrow(|slot| slot.as_ref().map(|f| timer_values(&f.fsi))) {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
 /// Advance the coupled system by `dt` (s), or by the step of its wrapper for `dt` = 0
 /// (`ChFsiSystem::DoStepDynamics`). Returns 1, or -1 without a system, for a step of more than
 /// `fsi::MAX_SUBSTEPS` steps of either phase or for a failed step
 /// (both phases unchanged).
 #[no_mangle]
 pub extern "C" fn sph_fsi_step(dt: f64) -> i32 {
-    FSI.with_borrow_mut(|slot| {
+    fsi_mut(|slot| {
         let Some(f) = slot.as_mut() else {
             return -1;
         };
         let h = if dt == 0. { f.step } else { dt };
+        f.fsi.set_clock(None);
         match f.fsi.step(&mut f.system, h) {
             Ok(()) => 1,
             Err(_) => -1,
@@ -389,17 +500,76 @@ pub extern "C" fn sph_fsi_step(dt: f64) -> i32 {
     })
 }
 
+/// The frame acceleration of `SetFrameAcceleration` with a `ChFunctionSine`: direction `d`
+/// (any length) and the value `amplitude sin(2 pi frequency t + phase) + shift` (m/s²). A zero
+/// direction clears it. None for a non-finite value.
+fn sine_frame(d: Vec3, sine: [f64; 4]) -> Option<Option<crate::fsi::FrameAcceleration>> {
+    use std::rc::Rc;
+    if !(d.is_finite() && sine.iter().all(|x| x.is_finite())) {
+        return None;
+    }
+    if d == Vec3::new(0., 0., 0.) {
+        return Some(None);
+    }
+    let [a, f, p, c] = sine;
+    let value = move |t: f64| crate::functions::sine(t, a, f, p, c)[0];
+    crate::fsi::FrameAcceleration::new(d, Rc::new(value)).map(Some)
+}
+
+/// `SetGravitationalAcceleration` of the coupled system: the gravity (m/s²) of the fluid and the
+/// multibody system and the base of the frame acceleration. Returns 1, or -1 without a system or
+/// for a non-finite or refused gravity (both phases unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_gravity(x: f64, y: f64, z: f64) -> i32 {
+    fsi_mut(|slot| match slot.as_mut() {
+        Some(f) => {
+            if f.fsi.set_gravity(&mut f.system, Vec3::new(x, y, z)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `SetFrameAcceleration` of the coupled system with a `ChFunctionSine` (see [sine_frame]): each
+/// coupling step at time t hands both phases the gravity g - a(t) d / |d|, where g is the set
+/// gravity or else the multibody gravity at the first step. A zero direction clears it. Returns 1,
+/// or -1 without a system or for a non-finite value (system unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_frame(
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    amplitude: f64,
+    frequency: f64,
+    phase: f64,
+    shift: f64,
+) -> i32 {
+    let Some(frame) = sine_frame(Vec3::new(dx, dy, dz), [amplitude, frequency, phase, shift])
+    else {
+        return -1;
+    };
+    fsi_mut(|slot| match slot.as_mut() {
+        Some(f) => {
+            f.fsi.set_frame_acceleration(frame);
+            1
+        }
+        None => -1,
+    })
+}
+
 /// `SetCouplingScheme` of the coupled system: 0 CONCURRENT, 1 SEQUENTIAL. Returns 1, or -1
 /// without a system or for another value.
 #[no_mangle]
 pub extern "C" fn sph_fsi_scheme(scheme: u32) -> i32 {
-    use crate::fsi::CouplingScheme;
     let s = match scheme {
         0 => CouplingScheme::Concurrent,
         1 => CouplingScheme::Sequential,
         _ => return -1,
     };
-    FSI.with_borrow_mut(|slot| match slot.as_mut() {
+    fsi_mut(|slot| match slot.as_mut() {
         Some(f) => {
             f.fsi.set_coupling_scheme(s);
             1
@@ -460,17 +630,36 @@ const SPRING_BODY: usize = 20;
 const SPRING_BODIES: usize = 64;
 
 thread_local! {
-    static SPRING: RefCell<Option<(crate::fsi::FsiSystem<crate::fsi::SpringFluid>, physics::System)>> =
+    static SPRING: RefCell<Option<(FsiSystem<crate::fsi::SpringFluid>, physics::System)>> =
         const { RefCell::new(None) };
 }
 
-fn spring_create(
-    v: &[f64],
-) -> Option<(
-    crate::fsi::FsiSystem<crate::fsi::SpringFluid>,
-    physics::System,
-)> {
-    use crate::fsi::{CouplingScheme, FsiSystem, SpringFluid};
+thread_local! {
+    /// The unfinished step of [fsi_spring_stage]; any other change of the system drops it.
+    static SPRING_STEP: RefCell<Option<StagedStep<crate::fsi::SpringFluid>>> =
+        const { RefCell::new(None) };
+}
+
+fn spring_mut<R>(
+    f: impl FnOnce(&mut Option<(FsiSystem<crate::fsi::SpringFluid>, physics::System)>) -> R,
+) -> R {
+    SPRING_STEP.with_borrow_mut(|p| *p = None);
+    SPRING.with_borrow_mut(f)
+}
+
+// Mass, inertia (3), position (3), quaternion (4), velocity (3) and angular velocity (3, absolute
+// axes) of a free body.
+fn spring_body(r: &[f64]) -> Option<physics::Body> {
+    let mut b = physics::Body::new(r[0], v3(&r[4..7])).ok()?;
+    b.inertia = v3(&r[1..4]);
+    b.orientation = Quat::new(r[7], r[8], r[9], r[10]);
+    b.velocity = v3(&r[11..14]);
+    b.angular_velocity = v3(&r[14..17]);
+    Some(b)
+}
+
+fn spring_create(v: &[f64]) -> Option<(FsiSystem<crate::fsi::SpringFluid>, physics::System)> {
+    use crate::fsi::SpringFluid;
     let head = v.get(..SPRING_HEAD)?;
     let n = index(head[14])?;
     if n > SPRING_BODIES
@@ -487,14 +676,7 @@ fn spring_create(
     let mut system = physics::System::new(v3(&head[3..6]));
     let mut anchors = Vec::with_capacity(n);
     for r in v[SPRING_HEAD..].as_chunks::<SPRING_BODY>().0 {
-        // Mass, inertia (3), position (3), quaternion (4), velocity (3), angular velocity (3,
-        // absolute axes), anchor (3).
-        let mut b = physics::Body::new(r[0], v3(&r[4..7])).ok()?;
-        b.inertia = v3(&r[1..4]);
-        b.orientation = Quat::new(r[7], r[8], r[9], r[10]);
-        b.velocity = v3(&r[11..14]);
-        b.angular_velocity = v3(&r[14..17]);
-        system.add_body(b);
+        system.add_body(spring_body(r)?);
         anchors.push(v3(&r[17..20]));
     }
     let fluid = SpringFluid::new(
@@ -524,31 +706,270 @@ pub extern "C" fn fsi_spring_create() -> i32 {
     match spring_create(&input) {
         Some(s) => {
             let n = s.0.bodies().count() as i32;
-            SPRING.with_borrow_mut(|slot| *slot = Some(s));
+            spring_mut(|slot| *slot = Some(s));
             n
         }
         None => -1,
     }
 }
 
+/// [sph_fsi_gravity] for the system of [fsi_spring_create].
+#[no_mangle]
+pub extern "C" fn fsi_spring_gravity(x: f64, y: f64, z: f64) -> i32 {
+    spring_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => {
+            if fsi.set_gravity(system, Vec3::new(x, y, z)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// [sph_fsi_frame] for the system of [fsi_spring_create].
+#[no_mangle]
+pub extern "C" fn fsi_spring_frame(
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    amplitude: f64,
+    frequency: f64,
+    phase: f64,
+    shift: f64,
+) -> i32 {
+    let Some(frame) = sine_frame(Vec3::new(dx, dy, dz), [amplitude, frequency, phase, shift])
+    else {
+        return -1;
+    };
+    spring_mut(|slot| match slot.as_mut() {
+        Some((fsi, _)) => {
+            fsi.set_frame_acceleration(frame);
+            1
+        }
+        None => -1,
+    })
+}
+
 /// `ChFsiSystem::DoStepDynamics` of [fsi_spring_create] by `dt` (s). Returns 1, or -1 without a
 /// system or for a refused or failed step (both phases unchanged).
 #[no_mangle]
 pub extern "C" fn fsi_spring_step(dt: f64) -> i32 {
-    SPRING.with_borrow_mut(|slot| match slot.as_mut() {
-        Some((fsi, system)) => match fsi.step(system, dt) {
-            Ok(()) => 1,
-            Err(_) => -1,
-        },
+    spring_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => {
+            fsi.set_clock(None);
+            match fsi.step(system, dt) {
+                Ok(()) => 1,
+                Err(_) => -1,
+            }
+        }
         None => -1,
+    })
+}
+
+/// [sph_fsi_stage] for the system of [fsi_spring_create] (`dt` in s).
+#[no_mangle]
+pub extern "C" fn fsi_spring_stage(begin: bool, dt: f64, now: f64) -> i32 {
+    SPRING.with_borrow_mut(|slot| {
+        let Some((fsi, system)) = slot.as_mut() else {
+            return -1;
+        };
+        let dt = begin.then_some(dt);
+        SPRING_STEP.with_borrow_mut(|p| stage(fsi, system, p, dt, now))
+    })
+}
+
+/// [sph_fsi_timers] for the system of [fsi_spring_create].
+#[no_mangle]
+pub extern "C" fn fsi_spring_timers() -> i32 {
+    match SPRING.with_borrow(|slot| slot.as_ref().map(|(fsi, _)| timer_values(fsi))) {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
+/// One setting of the system of [fsi_spring_create]: `SetRtf` (0, any number), `SetVerbose` (1,
+/// 0 or 1; the module prints nothing) or `SetCouplingScheme` (2, 0 CONCURRENT or 1 SEQUENTIAL).
+/// Returns 1, or -1 without a system or for another setting or value (unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_setting(what: u32, value: f64) -> i32 {
+    let flag = index(value).filter(|&v| v <= 1);
+    spring_mut(|slot| match (slot.as_mut(), what, flag) {
+        (Some((fsi, _)), 0, _) if value.is_finite() => {
+            fsi.set_rtf(value);
+            1
+        }
+        (Some((fsi, _)), 1, Some(on)) => {
+            fsi.set_verbose(on == 1);
+            1
+        }
+        (Some((fsi, _)), 2, Some(scheme)) => {
+            fsi.set_coupling_scheme(if scheme == 0 {
+                CouplingScheme::Concurrent
+            } else {
+                CouplingScheme::Sequential
+            });
+            1
+        }
+        _ => -1,
+    })
+}
+
+/// `AttachMultibodySystem` for the system of [fsi_spring_create]: replace its multibody system.
+/// `mesh_values` holds the gravity (3) and per body the first 17 values of the body rows of
+/// [fsi_spring_create]. Returns the body count, or -1 (system unchanged) without a system, for
+/// another body count or for a rejected body.
+#[no_mangle]
+pub extern "C" fn fsi_spring_attach_bodies() -> i32 {
+    let v = DATA.with_borrow_mut(std::mem::take);
+    let read = || {
+        let (rows, rest) = v.get(3..)?.as_chunks::<17>();
+        if !rest.is_empty() || !v.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        let mut system = physics::System::new(v3(&v[..3]));
+        for r in rows {
+            system.add_body(spring_body(r)?);
+        }
+        Some((system, rows.len()))
+    };
+    let Some((mut new, n)) = read() else {
+        return -1;
+    };
+    spring_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => {
+            let ids: Vec<usize> = (0..n).collect();
+            if !fsi.attach_multibody_system(&mut new, &ids) {
+                return -1;
+            }
+            *system = new;
+            n as i32
+        }
+        None => -1,
+    })
+}
+
+/// `AttachFluidSystem` for the system of [fsi_spring_create]: replace the stub fluid.
+/// `mesh_values` holds its gains k, c, m_a, k_r, m_r, the torque axis (3) and an anchor (3) per
+/// body. Returns the body count, or -1 (system unchanged) without a system, for another body
+/// count or for a rejected value.
+#[no_mangle]
+pub extern "C" fn fsi_spring_attach_fluid() -> i32 {
+    let v = DATA.with_borrow_mut(std::mem::take);
+    let read = || {
+        let (rows, rest) = v.get(8..)?.as_chunks::<3>();
+        if !rest.is_empty() || !v.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        let anchors = rows.iter().map(|r| v3(r)).collect();
+        crate::fsi::SpringFluid::new(anchors, [v[0], v[1], v[2], v[3], v[4]], v3(&v[5..8]))
+    };
+    let Some(fluid) = read() else {
+        return -1;
+    };
+    spring_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => {
+            if fsi.attach_fluid_system(fluid, system) {
+                fsi.bodies().count() as i32
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `GetMultibodySystem` for the system of [fsi_spring_create]: publish its gravity (m/s²) and time
+/// (s), then per body the mass (kg) and inertia (3, kg m²). Returns the number of values, or -1
+/// without a system.
+#[no_mangle]
+pub extern "C" fn fsi_spring_multibody() -> i32 {
+    let out = SPRING.with_borrow(|slot| {
+        let (fsi, system) = slot.as_ref()?;
+        let g = system.gravity;
+        let mut out = vec![g.x, g.y, g.z, system.time()];
+        for id in fsi.bodies() {
+            let b = system.body(id)?;
+            out.extend([b.mass(), b.inertia.x, b.inertia.y, b.inertia.z]);
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
+/// `compiled_quirks` of the system of [fsi_spring_create] (0 off, 1 on): the first multibody
+/// sub-step of each coupling step takes the gravity of the previous one, as the compiled
+/// ChFsiSystem does ([crate::fsi::FsiSystem::set_compiled_quirks]). Returns 1, or -1 without a
+/// system or for another value.
+#[no_mangle]
+pub extern "C" fn fsi_spring_compiled_quirks(on: u32) -> i32 {
+    spring_mut(|slot| match (slot.as_mut(), on) {
+        (Some((fsi, _)), 0 | 1) => {
+            fsi.set_compiled_quirks(on == 1);
+            1
+        }
+        _ => -1,
+    })
+}
+
+/// `SetStepSizeCFD` and `SetStepsizeMBD` of the system of [fsi_spring_create] after
+/// construction (s). Returns 1, or -1 without a system or for a step that is not positive and
+/// finite (both unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_step_sizes(cfd: f64, mbd: f64) -> i32 {
+    spring_mut(|slot| match slot.as_mut() {
+        Some((fsi, _)) if [cfd, mbd].iter().all(|h| h.is_finite() && *h > 0.) => {
+            fsi.set_step_size_cfd(cfd);
+            fsi.set_step_size_mbd(mbd);
+            1
+        }
+        _ => -1,
+    })
+}
+
+/// Largest number of multibody sub-steps that [fsi_spring_mbd_plan] accepts.
+const MAX_MBD_PLAN: usize = 1 << 16;
+
+/// `RegisterMBDCallback` of the system of [fsi_spring_create]: `on` 1 registers an
+/// `MBDCallback::Advance` that takes the multibody sub-steps (s) in DATA, in order, in place of
+/// `AdvanceMBS`; the wrapper writes the sub-steps that a JavaScript callback returns before each
+/// coupling step. `on` 0 removes the callback. Returns 1, or -1 without a system, for more than
+/// 65536 sub-steps or a sub-step that is not positive and finite (callback unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_mbd_plan(on: u32) -> i32 {
+    use std::rc::Rc;
+    let plan = DATA.with_borrow_mut(std::mem::take);
+    let valid = plan.len() <= MAX_MBD_PLAN && plan.iter().all(|h| h.is_finite() && *h > 0.);
+    spring_mut(|slot| match (slot.as_mut(), on) {
+        (Some((fsi, _)), 0) => {
+            fsi.set_mbd_callback(None);
+            1
+        }
+        (Some((fsi, _)), 1) if valid => {
+            let advance: Rc<crate::fsi::MbdAdvance> = Rc::new(
+                move |s: &mut crate::physics::System, _step: f64, _threshold: f64| {
+                    for &h in &plan {
+                        s.step(h).map_err(crate::fsi::Error::Rigid)?;
+                    }
+                    Ok(())
+                },
+            );
+            fsi.set_mbd_callback(Some(advance));
+            1
+        }
+        _ => -1,
     })
 }
 
 /// Publish the system of [fsi_spring_create]: the coupling time, the fluid clock and step count,
 /// then per body its position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute
 /// axes), acceleration, angular acceleration (absolute axes) and the force (N, absolute axes)
-/// and torque (N m, body axes) of its FSI force accumulator (25 values). Returns the number of
-/// values, or -1 without a system.
+/// and torque (N m, body axes) of its FSI force accumulator (25 values), then the gravity (m/s²)
+/// that the fluid last received. Returns the number of values, or -1 without a system.
 #[no_mangle]
 pub extern "C" fn fsi_spring_state() -> i32 {
     let out = SPRING.with_borrow(|slot| {
@@ -571,6 +992,8 @@ pub extern "C" fn fsi_spring_state() -> i32 {
                 out.extend([v.x, v.y, v.z]);
             }
         }
+        let g = fsi.fluid().gravity();
+        out.extend([g.x, g.y, g.z]);
         Some(out)
     });
     match out {
@@ -580,13 +1003,16 @@ pub extern "C" fn fsi_spring_state() -> i32 {
 }
 
 /// Advance by `dt` (s); with `record` the intermediate results are kept for
-/// [sph_run_record]. Returns 1, or -1 without a system or for a failed step (state unchanged).
+/// [sph_run_record]. A step ends the record of the step before it, also when it fails: two
+/// records of the largest system would not stay below 96 MiB. Returns 1, or -1 without a system
+/// or for a failed step (state unchanged).
 #[no_mangle]
 pub extern "C" fn sph_run_step(dt: f64, record: bool) -> i32 {
     RUN.with_borrow_mut(|slot| {
         let Some((s, last, _)) = slot.as_mut() else {
             return -1;
         };
+        *last = None;
         match s.step_recorded(dt) {
             Ok(r) => {
                 *last = record.then_some(r);
@@ -649,6 +1075,136 @@ pub extern "C" fn sph_run_synchronize(body_x: f64) -> i32 {
         Some((s, _, Some(t))) => i32::from(t.synchronize_system(s, body_x)),
         _ => -1,
     })
+}
+
+/// `SetActiveDomain` of the system: the active box `(x, y, z)` (m) around every body without a box
+/// of its own. Returns 1, or -1 without a system or for a negative or non-finite size (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_active_domain(x: f64, y: f64, z: f64) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) => {
+            if s.set_active_domain(Vec3::new(x, y, z)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `SetActiveDomainBody` of the system: the active box of body `id` from `(x0, y0, z0)` to
+/// `(x1, y1, z1)` in its frame (m). Returns 1, or -1 without a system, for an unknown body or for an
+/// inverted or non-finite box (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_active_domain_body(
+    id: u32,
+    x0: f64,
+    y0: f64,
+    z0: f64,
+    x1: f64,
+    y1: f64,
+    z1: f64,
+) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) => {
+            if s.set_active_domain_body(id as usize, Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `SetFreeFlowDuration` of the system (s). Returns 1, or -1 without a system or for a negative or
+/// non-finite duration (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_free_flow_duration(duration: f64) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) => {
+            if s.set_free_flow_duration(duration) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// The ChTerrain queries of the moving patch at `(x, y, z)` (m): `GetHeight`, `GetPoint` (3),
+/// `GetNormal` (3) and `GetCoefficientFriction` ([CrmTerrain::height] and the others), published
+/// as 8 values. Returns 8, or -1 without a system built as a moving patch.
+#[no_mangle]
+pub extern "C" fn sph_run_terrain_query(x: f64, y: f64, z: f64) -> i32 {
+    let out = RUN.with_borrow(|slot| match slot.as_ref() {
+        Some((_, _, Some(t))) => {
+            let loc = Vec3::new(x, y, z);
+            let (p, n) = (t.point(loc), t.normal(loc));
+            Some(vec![
+                t.height(loc),
+                p.x,
+                p.y,
+                p.z,
+                n.x,
+                n.y,
+                n.z,
+                f64::from(t.coefficient_friction(loc)),
+            ])
+        }
+        _ => None,
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
+/// `ChFsiFluidSystemSPH::SetBoundaryType` of the system: 0 Adami, 1 Holmes. Returns 1, or -1 without
+/// a system, for another method or after the first step (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_boundary_method(method: u32) -> i32 {
+    use crate::sph::boundary::Method::{Adami, Holmes};
+    RUN.with_borrow_mut(|slot| {
+        let method = match method {
+            0 => Adami,
+            1 => Holmes,
+            _ => return -1,
+        };
+        match slot.as_mut() {
+            Some((s, _, _)) => {
+                if s.set_boundary_method(method) {
+                    1
+                } else {
+                    -1
+                }
+            }
+            None => -1,
+        }
+    })
+}
+
+/// `use_variable_time_step` of the system (0 off, 1 on, 2 as it is), then publish the least Courant-viscous
+/// and acceleration time steps of the last step and `GetCurrentStepSize` (s, -1 for the fixed
+/// step). Returns 3, or -1 without a system or for another flag (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
+    let out = RUN.with_borrow_mut(|slot| match (slot.as_mut(), variable) {
+        (Some((s, _, _)), 0..=2) => {
+            if variable < 2 {
+                s.set_variable_time_step(variable == 1);
+            }
+            let (c, a) = s.time_step_limits();
+            Some(vec![c, a, s.current_step_size().unwrap_or(-1.)])
+        }
+        _ => None,
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
 }
 
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {

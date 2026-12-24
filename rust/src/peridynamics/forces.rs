@@ -15,7 +15,7 @@ pub(super) fn intact_volumes(model: &System) -> Result<Vec<f64>, Error> {
 }
 
 /// Family volumes over the intact bonds of one part (all bonds for one law).
-fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f64>, Error> {
+pub(super) fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f64>, Error> {
     // A node's family includes itself. Every bond in this evaluation sees
     // the same intact neighborhood, including bonds about to break.
     let mut family: Vec<_> = model.nodes.iter().map(|node| node.volume).collect();
@@ -46,43 +46,136 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
         Law::Linear(law) => linear::evaluate(model, law),
         Law::Springs(law) => springs::evaluate(model, law),
         Law::Liquid(law, horizon) => liquid::evaluate(model, law, *horizon),
-        Law::Brittle(law) => brittle(model, std::slice::from_ref(law)),
-        Law::Composite(parts, _) => {
-            let materials: Vec<Material> = parts.iter().map(|p| p.material).collect();
-            brittle(model, &materials)
-        }
+        Law::Brittle(law) => brittle(model, law),
+        Law::Composite(parts, _) => composite(model, parts),
     }
 }
 
-/// ChMatterPeriBB::ComputeForces of each matter in turn, on its contiguous
-/// bonds with its own family volumes. One matter uses [family], which also
-/// honors [Normalization::Reference].
-fn brittle(model: &System, materials: &[Material]) -> Result<Response, Error> {
+/// The matters of a composite system in part order, as
+/// ChPeridynamics::IntLoadResidual_F calls their ComputeForces: each on its
+/// own contiguous bonds (a liquid on its current neighbors), all adding to
+/// the same node forces.
+fn composite(model: &System, parts: &[Part]) -> Result<Response, Error> {
+    let n = model.nodes.len();
+    let mut forces = vec![Vec3::ZERO; n];
+    let mut fractures = Vec::new();
+    let mut breaks = Vec::new();
+    let mut elastic_energy = 0.;
+    let mut liquid = Vec::new();
+    for (k, part) in parts.iter().enumerate() {
+        let start = model.bonds.partition_point(|b| b.material < k);
+        let end = model.bonds.partition_point(|b| b.material <= k);
+        let group = &model.bonds[start..end];
+        let horizon = part.horizon.unwrap_or(model.horizon);
+        match &part.matter {
+            Matter::Brittle(material) => {
+                let family = intact_volumes_of(model, group)?;
+                brittle_group(
+                    model,
+                    material,
+                    None,
+                    &family,
+                    group,
+                    start,
+                    &mut forces,
+                    &mut fractures,
+                    &mut breaks,
+                    &mut elastic_energy,
+                )?;
+            }
+            Matter::Implicit {
+                material,
+                break_stretch,
+            } => {
+                // ChMatterPeriBBimplicit::ComputeForces only updates the
+                // bond states: its bonds act as constraints of the step.
+                let family = intact_volumes_of(model, group)?;
+                let mut unused = vec![Vec3::ZERO; n];
+                brittle_group(
+                    model,
+                    material,
+                    Some(*break_stretch),
+                    &family,
+                    group,
+                    start,
+                    &mut unused,
+                    &mut fractures,
+                    &mut breaks,
+                    &mut elastic_energy,
+                )?;
+            }
+            Matter::Linear(law) => {
+                let moduli = LinearElastic {
+                    density: 1.,
+                    ..*law
+                }
+                .moduli()?;
+                let mut fields = vec![LinearState::default(); n];
+                elastic_energy += linear::group(
+                    model,
+                    [moduli.0, moduli.1],
+                    horizon,
+                    group,
+                    &mut forces,
+                    &mut fields,
+                )?;
+            }
+            Matter::Springs(law) => {
+                let first = breaks.len();
+                springs::group(
+                    model,
+                    law,
+                    group,
+                    start,
+                    &mut forces,
+                    &mut breaks,
+                    &mut elastic_energy,
+                )?;
+                fractures.extend_from_slice(&breaks[first..]);
+            }
+            Matter::Liquid(law) => {
+                if liquid.is_empty() {
+                    liquid = vec![LiquidState::default(); n];
+                }
+                let mut members = part.nodes.clone();
+                members.sort_unstable();
+                liquid::group(model, law, horizon, &members, &mut forces, &mut liquid)?;
+            }
+        }
+    }
+    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    Ok(Response {
+        liquid,
+        fields: Vec::new(),
+        forces,
+        fractures,
+        breaks,
+        elastic_energy,
+    })
+}
+
+/// ChMatterPeriBB::ComputeForces of a system of one law with [family],
+/// which also honors [Normalization::Reference].
+fn brittle(model: &System, material: &Material) -> Result<Response, Error> {
     let mut breaks = Vec::new();
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut fractures = Vec::new();
     let mut elastic_energy = 0.;
-    let mut start = 0;
-    for group in model.bonds.chunk_by(|a, b| a.material == b.material) {
-        let material = &materials[group[0].material];
-        let family = if materials.len() == 1 {
-            family(model)?
-        } else {
-            Cow::Owned(intact_volumes_of(model, group)?)
-        };
-        brittle_group(
-            model,
-            material,
-            &family,
-            group,
-            start,
-            &mut forces,
-            &mut fractures,
-            &mut breaks,
-            &mut elastic_energy,
-        )?;
-        start += group.len();
-    }
+    let family = family(model)?;
+    brittle_group(
+        model,
+        material,
+        model.implicit.map(|o| o.break_stretch),
+        &family,
+        &model.bonds,
+        0,
+        &mut forces,
+        &mut fractures,
+        &mut breaks,
+        &mut elastic_energy,
+    )?;
     if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
         return Err(Error::NumericalFailure);
     }
@@ -96,10 +189,13 @@ fn brittle(model: &System, materials: &[Material]) -> Result<Response, Error> {
     })
 }
 
+/// The bonds of one bond-based matter, explicit or, with the break stretch
+/// `implicit`, implicit (fractured bonds only push).
 #[allow(clippy::too_many_arguments)]
 fn brittle_group(
     model: &System,
     material: &Material,
+    implicit: Option<f64>,
     family: &[f64],
     group: &[Bond],
     start: usize,
@@ -132,8 +228,8 @@ fn brittle_group(
         if new_fracture {
             fractures.push(index);
         }
-        if let Some(options) = model.implicit {
-            if stretch > options.break_stretch {
+        if let Some(break_stretch) = implicit {
+            if stretch > break_stretch {
                 breaks.push(index);
                 continue;
             }
@@ -147,7 +243,7 @@ fn brittle_group(
             return Err(Error::NumericalFailure);
         }
         let mut elastic_extension = extension;
-        if model.implicit.is_some() && (bond.fractured || new_fracture) {
+        if implicit.is_some() && (bond.fractured || new_fracture) {
             // Unilateral bonds cannot sustain tension or store tensile energy.
             tension = tension.min(0.);
             elastic_extension = extension.min(0.);

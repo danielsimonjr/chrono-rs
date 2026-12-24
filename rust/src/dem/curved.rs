@@ -162,6 +162,7 @@ impl Dem {
         let id = self.cylinders.len();
         self.cylinders.push(cylinder);
         self.cylinder_forces.push(Vec3::ZERO);
+        self.register_boundary(super::BoundaryKind::Cylinder(id));
         Some(id)
     }
 
@@ -184,6 +185,7 @@ impl Dem {
         let id = self.cones.len();
         self.cones.push(cone);
         self.cone_forces.push(Vec3::ZERO);
+        self.register_boundary(super::BoundaryKind::Cone(id));
         Some(id)
     }
 

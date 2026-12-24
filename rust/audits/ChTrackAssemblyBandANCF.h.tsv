@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChTrackAssemblyBandANCF(	47	missing	missing	missing — ChTrackAssemblyBandANCF builds the ANCF web mesh of every shoe and needs the element 3423 or 3833 with node constraints; only the 3423 element exists in the crate (rust/src/shell_ancf.rs) and the mesh assembly is not ported.
-~ChTrackAssemblyBandANCF()	51	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackAssemblyBandANCF()	51	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	54	missing	missing	missing — ChTrackAssemblyBandANCF builds the ANCF web mesh of every shoe and needs the element 3423 or 3833 with node constraints; only the 3423 element exists in the crate (rust/src/shell_ancf.rs) and the mesh assembly is not ported.
 SetContactSurfaceType(	57	missing	missing	missing — ChTrackAssemblyBandANCF builds the ANCF web mesh of every shoe and needs the element 3423 or 3833 with node constraints; only the 3423 element exists in the crate (rust/src/shell_ancf.rs) and the mesh assembly is not ported.
 GetNumTrackShoes()	60	missing	missing	missing — ChTrackAssemblyBandANCF builds the ANCF web mesh of every shoe and needs the element 3423 or 3833 with node constraints; only the 3423 element exists in the crate (rust/src/shell_ancf.rs) and the mesh assembly is not ported.

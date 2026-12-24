@@ -13,6 +13,8 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeDionSpec {
     pub connector: Vec3,
+    /// Left end of the stabilizer connectors, drawn only (see SuspensionSpec::visual_shapes).
+    pub stabilizer: Option<Vec3>,
     pub steered: bool,
     pub center_mass: f64,
     pub side_mass: f64,
@@ -61,11 +63,13 @@ impl DeDionSpec {
             return None;
         }
         // Both Chrono JSON adapters leave the stabilizer disconnected.
+        let mut stabilizer = None;
         if tube.contains("Location Stabilizer") {
-            tube.vector("Location Stabilizer")?;
+            stabilizer = Some(tube.vector("Location Stabilizer")?);
         }
         let spec = Self {
             connector: tube.vector("Location Connector Chassis")?,
+            stabilizer,
             steered,
             center_mass: watt.number("Center Link Mass")?,
             side_mass: watt.number("Side Link Mass")?,

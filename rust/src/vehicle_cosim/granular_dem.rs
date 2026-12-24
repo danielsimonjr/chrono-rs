@@ -11,8 +11,8 @@
 //! torque about its origin, both in the absolute frame
 //! (`CollectMeshContactForces`).
 //!
-//! As in the C++, the sampling runs on the `float` radius and separation and
-//! the particle positions are `float`. Grains and walls share the Hertz
+//! As in the C++, the grid and close-packing samplers run in `float` on the
+//! `float` radius and separation, and the particle positions are `float`. Grains and walls share the Hertz
 //! coefficients Kn, Gn, Kt, Gt and the static friction of the terrain material
 //! (`SetMatPropertiesInternal`); cohesion and adhesion are zero. The mesh
 //! contacts of the C++ use the composite of the terrain material and the first
@@ -36,6 +36,7 @@ use super::granular::{
 };
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
+use crate::chrono_io::csv::CsvWriter;
 use crate::dem::{Dem, Friction, Integrator, Mesh};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::{CompositeSmc, ContactMaterialSmc, DefaultComposition};
@@ -252,8 +253,10 @@ impl GranularDemTerrain {
         [r, delta, dim_z].map(f64::from)
     }
 
-    /// The particle centers of `Construct` (rounded to `float`), after an
-    /// upper estimate of their number against [MAX_PARTICLES].
+    /// The particle centers of `Construct`, after an upper estimate of their
+    /// number against [MAX_PARTICLES]: the grid and close-packing samplers
+    /// run in `float` as `ChSampler<float>`; the Poisson disk (whose C++
+    /// random sequence is not reproduced) runs in `double`, rounded to `float`.
     pub fn sample(&self) -> Result<Vec<Vec3>, CosimError> {
         self.validate()?;
         let [r, delta, dim_z] = self.construct_lengths();
@@ -273,6 +276,7 @@ impl GranularDemTerrain {
         };
         let mut points = sample_bed(
             self.sampling,
+            true,
             self.seed,
             delta,
             [0., 0.],
@@ -370,9 +374,13 @@ impl GranularDemTerrain {
 
     /// `Settle`: construct, then step until the settling time or energy is
     /// reached (at least one step), and take the new height of the bed.
-    /// Rejects more than [super::granular::MAX_SETTLING_STEPS] steps, the
-    /// bed unchanged.
+    /// Rejects the settings that construction rejects (checked again on a
+    /// built bed) and more than [super::granular::MAX_SETTLING_STEPS] steps,
+    /// the bed unchanged.
     pub fn settle(&mut self) -> Result<SettleStats, CosimError> {
+        // A built bed skips the checks of construction: the settings may
+        // have changed since.
+        self.validate()?;
         self.construct()?;
         let Some(mut dem) = self.dem.clone() else {
             return Err(CosimError::Phase("granular terrain not constructed"));
@@ -406,22 +414,22 @@ impl GranularDemTerrain {
 
     /// `WriteCheckpoint`: the number of particles, then the index, `float`
     /// position, velocity and angular velocity of each particle, one per
-    /// line, separated by spaces (`ChWriterCSV(" ")`, 6 significant digits).
+    /// line (`ChWriterCSV(" ")`: 6 significant digits, a space after each
+    /// value). None before construction.
     pub fn write_checkpoint(&self) -> Option<String> {
         let dem = self.dem.as_ref()?;
-        let mut out = format!("{}\n", self.num_particles);
+        let mut csv = CsvWriter::new(" ")?;
+        csv.int(i64::try_from(self.num_particles).ok()?)?.endl()?;
         for (i, p) in dem.particles().iter().enumerate() {
-            let w = dem.angular_velocity(i)?;
-            out.push_str(&i.to_string());
-            for v in [p.position, p.velocity, w] {
-                for x in [v.x, v.y, v.z] {
-                    out.push(' ');
-                    out.push_str(&crate::cxx_text::stream(f64::from(x as f32)));
-                }
+            csv.int(i64::try_from(i).ok()?)?;
+            for v in [p.position, p.velocity, dem.angular_velocity(i)?] {
+                csv.real32(v.x as f32)?
+                    .real32(v.y as f32)?
+                    .real32(v.z as f32)?;
             }
-            out.push('\n');
+            csv.endl()?;
         }
-        Some(out)
+        Some(csv.file_text(""))
     }
 }
 
@@ -706,6 +714,9 @@ mod tests {
         let spin = Vec3::new(1.5, -2., 3.);
         t.dem.as_mut().unwrap().set_angular_velocity(0, spin);
         let text = t.write_checkpoint().unwrap();
+        // ChWriterCSV(" ") ends each value with its delimiter.
+        assert!(text.starts_with(&format!("{} \n0 ", t.num_particles())));
+        assert!(text.lines().all(|l| l.ends_with(' ')));
         let mut u = small();
         assert!(u.set_checkpoint(&text));
         u.construct().unwrap();

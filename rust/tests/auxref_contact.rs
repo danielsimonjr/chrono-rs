@@ -41,6 +41,7 @@ fn translated_and_rotated_primitives_update_the_sweep() {
         Body::cylinder(1., Vec3::ZERO, 0.25, 2.).unwrap(),
     ] {
         let mut world = System::default();
+        world.set_spring_damper();
         // This test checks the analytic contact path, not the Bullet default.
         world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         let mut probe = Body::new(1., Vec3::X * 1.125).unwrap();
@@ -71,6 +72,7 @@ fn swept_mesh_pair_uses_both_reference_frames() {
     probe.mesh = Some(CollisionMesh::new(tip).unwrap());
     probe.mesh_sweep_radius = 3. / 32.;
     let mut world = System::default();
+    world.set_spring_damper();
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.add_body(floor);
     world.add_body(place(probe, Vec3::X * (3. / 32.), -6.));
@@ -97,6 +99,7 @@ fn spinning_offset_sphere_drives_normal_force_and_com_moment() {
         Some(Solver::BarzilaiBorweinContact),
     ] {
         let mut world = System::default();
+        world.set_spring_damper();
         world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         world.contact_stiffness = 64.;
         world.contact_damping = 3.;

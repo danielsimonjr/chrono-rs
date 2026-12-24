@@ -1,236 +1,151 @@
-// src/tests/rust/multicore-inertia.sh, actual ChSystemMulticoreNSC.
-use chrono_rs::{
-    math::{Quat, Vec3},
-    mbd_matrix::Matrix33,
-    multicore_contact::{
-        sliding::{Ball, DynamicBox, Resistance, Sliding},
-        spheres::{FixedBox, Partner, Settings, Sphere},
-    },
+//! Replays src/tests/rust/multicore-inertia.sh with `SystemNsc`: a free box
+//! with a full inertia tensor in gyroscopic motion, a glancing ball impact
+//! on it and a coupled impact of three balls with rolling and spinning
+//! resistance, each a compiled ChSystemMulticoreNSC run.
+#[path = "common/multicore_replay.rs"]
+mod replay;
+
+use chrono_rs::math::Vec3;
+use chrono_rs::multicore_contact::system::SystemNsc;
+use chrono_rs::multicore_contact::Mode;
+use replay::{
+    body, compare, contact_columns, cuboid, material, normalized, omega_parent, push, rotate,
+    sphere, system,
 };
+
+/// Largest absolute difference of any column (N, N·m, m, m/s, rad/s,
+/// N·s), declared before the comparison; it leaves room for the rounding
+/// of `GetAngVelParent`, formed here as R ω of the body-frame value.
+const TOL: f64 = 1e-12;
 const DT: f64 = 1. / 256.;
-fn solver() -> Sliding {
-    Sliding {
-        normal_iterations: 4,
-        friction: 0.45,
-        settings: Settings {
-            gravity: -10. * Vec3::Z,
-            iterations: 8,
-            ..Settings::default()
-        },
-        ..Sliding::default()
-    }
-}
-fn scene(id: usize) -> (Vec<Ball>, DynamicBox, Option<Resistance>) {
-    let q = Quat::new(9., 1., 2., -3.).normalized();
-    let body = DynamicBox {
-        shape: FixedBox {
-            center: Vec3::new(0.125, -0.125, 0.25),
-            half: Vec3::new(1.25, 1., 0.125),
-        },
-        orientation: q,
-        velocity: Vec3::new(0.125, -0.125, 0.25),
-        angular_velocity: Vec3::new(0.75, -0.375, 0.625),
-        mass: 3.,
-        inertia: Vec3::new(1.25, 1.5, 1.875),
-        inertia_xy: Vec3::new(0.09375, -0.125, 0.0625),
+
+fn scene(id: usize) -> SystemNsc {
+    let spinning = id == 2;
+    let mode = if spinning {
+        Mode::Spinning
+    } else {
+        Mode::Sliding
     };
-    let positions = [
+    let mut sys = system(mode, if spinning { 12 } else { 0 });
+    let mat = material(1. / 64.);
+    let q = normalized(9., 1., 2., -3.);
+    let (p, v) = (
+        Vec3::new(0.125, -0.125, 0.25),
+        Vec3::new(0.125, -0.125, 0.25),
+    );
+    let cube = body(
+        3.,
+        Vec3::new(1.25, 1.5, 1.875),
+        Vec3::new(0.09375, -0.125, 0.0625),
+        p,
+        q,
+        v,
+        Vec3::new(0.75, -0.375, 0.625),
+    );
+    sys.add_body(cube, &[(cuboid(Vec3::new(1.25, 1., 0.125)), mat)])
+        .unwrap();
+    let local = [
         Vec3::new(-0.5, 0.25, if id == 0 { 3. } else { 0.625 }),
         Vec3::new(0.5, 0.25, 0.625),
         Vec3::new(0.25, -0.25, -0.625),
     ];
-    let velocities = [
+    let speed = [
         Vec3::new(0.25, 0.125, -1.),
         Vec3::new(-0.25, 0., -0.75),
         Vec3::new(0., 0.125, 1.),
     ];
-    let balls = (0..if id == 2 { 3 } else { 1 })
-        .map(|j| Ball {
-            sphere: Sphere {
-                position: body.shape.center + q.rotate(positions[j]),
-                velocity: body.velocity + q.rotate(velocities[j]),
-                radius: 0.5,
-                mass: 1. + 0.5 * j as f64,
-            },
-            angular_velocity: Vec3::new(0.5, 1., if j == 0 { 0.75 } else { -1. }),
-        })
-        .collect();
-    let resistance = (id == 2).then_some(Resistance {
-        rolling: 1. / 32.,
-        spinning: 1. / 64.,
-        iterations: 12,
-    });
-    (balls, body, resistance)
+    for i in 0..if spinning { 3 } else { 1 } {
+        let mass = 1. + 0.5 * i as f64;
+        let w = Vec3::new(0.5, 1., if i == 0 { 0.75 } else { -1. });
+        let ball = body(
+            mass,
+            Vec3::new(1., 1., 1.) * (0.1 * mass),
+            Vec3::ZERO,
+            p + rotate(q, local[i]),
+            chrono_rs::math::Quat::IDENTITY,
+            v + rotate(q, speed[i]),
+            w,
+        );
+        sys.add_body(ball, &[(sphere(0.5), mat)]).unwrap();
+    }
+    sys
 }
 
 #[test]
-fn full_tensor_gyro_and_coupled_glancing_impacts_match_chrono() {
-    let solver = solver();
+fn full_tensor_box_and_glancing_impacts_follow_the_compiled_system() {
     let mut csv = include_str!("multicore-inertia.csv").lines();
+    let (mut worst, mut rows, mut contacts) = (0_f64, 0, 0);
     for id in 0..3 {
-        let (mut balls, mut body, resistance) = scene(id);
-        let (mut split, mut parallel) = (balls.clone(), body);
-        let mut count = 0;
-        let mut peaks = [0_f64; 3];
+        let mut sys = scene(id);
         for step in 1..=48 {
-            let pre = balls.clone();
-            let old = body;
-            let result = solver
-                .step_dynamic(&mut balls, &mut body, resistance, DT, 1)
-                .unwrap();
-            let more = solver
-                .step_dynamic(&mut split, &mut parallel, resistance, DT, 8)
-                .unwrap();
-            assert_eq!(result, more);
-            assert_eq!(balls, split);
-            assert_eq!(body, parallel);
-            let row = csv
+            let incoming = sys.bodies()[0].rotation();
+            let report = sys.step(DT).unwrap();
+            let expected: Vec<f64> = csv
                 .next()
                 .unwrap()
                 .split(',')
-                .map(|x| x.parse::<f64>().unwrap())
-                .collect::<Vec<_>>();
-            assert!(row.iter().all(|v| v.is_finite()));
-            assert_eq!(row[..3], [id as f64, step as f64, result.hits.len() as f64]);
-            let first = 22 + 9 * balls.len();
-            assert_eq!(row.len(), first + 12 * result.hits.len());
-            let vector = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
-            let mut dp = Vec3::ZERO;
-            let mut dh = Vec3::ZERO;
-            // Chrono bins contacts spatially; the native sweep uses
-            // sphere index order. Each pair contributes at most one row.
-            let mut expected = row[first..].as_chunks::<12>().0.to_vec();
-            for h in result.hits {
-                count += 1;
-                let c = h.contact;
-                let other = match c.partner {
-                    Partner::Sphere(k) => k as f64,
-                    Partner::Box(k) => -1. - k as f64,
-                };
-                let index = expected
-                    .iter()
-                    .position(|r| r[0] == c.sphere as f64 && r[1] == other)
-                    .unwrap();
-                let target = expected.swap_remove(index);
-                peaks[0] = peaks[0].max((c.gap - target[2]).abs());
-                for (i, v) in [c.normal, h.impulse, h.angular_impulse]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let k = 3 + i * 3;
-                    let diff = v - Vec3::new(target[k], target[k + 1], target[k + 2]);
-                    peaks[0] = peaks[0].max(diff.norm_inf());
-                }
-                if let Partner::Box(_) = c.partner {
-                    let point = pre[c.sphere].sphere.position - (0.5 + c.gap) * c.normal;
-                    dp -= h.impulse;
-                    dh -= (point - old.shape.center).cross(h.impulse) + h.angular_impulse;
+                .map(|x| x.parse().unwrap())
+                .collect();
+            let what = format!("scene {id} step {step}");
+            assert_eq!(
+                expected[..3],
+                [id as f64, step as f64, report.contacts as f64],
+                "{what}"
+            );
+            let forces = sys.contact_forces().unwrap();
+            let mut got = forces[..3].to_vec();
+            push(
+                &mut got,
+                rotate(incoming, Vec3::new(forces[3], forces[4], forces[5])),
+            );
+            let b = &sys.bodies()[0];
+            push(&mut got, b.position());
+            let r = b.rotation();
+            got.extend([r.w, r.x, r.y, r.z]);
+            push(&mut got, b.velocity());
+            push(&mut got, omega_parent(b));
+            for b in &sys.bodies()[1..] {
+                for v in [b.position(), b.velocity(), omega_parent(b)] {
+                    push(&mut got, v);
                 }
             }
-            assert!(expected.is_empty());
-            let inertia = Matrix33::symmetric(old.inertia, old.inertia_xy);
-            let local = old.orientation.conjugate();
-            let w = local.rotate(old.angular_velocity);
-            let dw = local.rotate(body.angular_velocity) - w;
-            let gyro = w.cross(inertia * w);
-            assert!((inertia * dw + DT * gyro - local.rotate(dh)).norm() < 1e-13);
-            let dv = body.velocity - old.velocity - DT * solver.settings.gravity;
-            assert!((dv * old.mass - dp).norm() < 1e-13);
-            let mut total = old.mass * dv;
-            for (ball, previous) in balls.iter().zip(&pre) {
-                total += ball.sphere.mass
-                    * (ball.sphere.velocity
-                        - previous.sphere.velocity
-                        - DT * solver.settings.gravity);
-            }
-            assert!(total.norm() < 1e-13);
-            peaks[1] = peaks[1]
-                .max((dp / DT - vector(3)).norm_inf())
-                .max((dh / DT - vector(6)).norm_inf());
-            let q = body.orientation;
-            peaks[2] = peaks[2].max((q.w - row[12]).abs());
-            let mut check =
-                |v: Vec3, offset: usize| peaks[2] = peaks[2].max((v - vector(offset)).norm_inf());
-            check(body.shape.center, 9);
-            check(q.vector(), 13);
-            check(body.velocity, 16);
-            check(body.angular_velocity, 19);
-            for (i, b) in balls.iter().enumerate() {
-                check(b.sphere.position, 22 + i * 9);
-                check(b.sphere.velocity, 25 + i * 9);
-                check(b.angular_velocity, 28 + i * 9);
-            }
+            got.extend(contact_columns(&sys, 1., id == 2));
+            compare(&got, &expected[3..], TOL, &what, &mut worst);
+            rows += 1;
+            contacts += report.contacts;
         }
-        println!("scene={id} peaks {peaks:?}");
-        assert_eq!(count, [0, 48, 186][id]);
-        assert!(
-            peaks[0] < 1e-10 && peaks[1] < 1e-8 && peaks[2] < 1e-10,
-            "scene {id}, {peaks:?}"
-        );
     }
     assert_eq!(csv.next(), None);
+    assert_eq!(rows, 144);
+    assert!(contacts > 0);
+    eprintln!("multicore inertia: {rows} rows, {contacts} contacts, largest error {worst:e}");
 }
 
 #[test]
-fn scaled_gyro_has_the_same_free_motion_without_determinant_overflow() {
-    let (balls, body, _) = scene(0);
-    let trial = |scale: f64| {
-        let mut b = body;
-        b.inertia *= scale;
-        b.inertia_xy *= scale;
-        let contacts = solver()
-            .step_dynamic(&mut balls.clone(), &mut b, None, DT, 1)
-            .unwrap();
-        assert!(contacts.hits.is_empty());
-        b.angular_velocity
+fn free_box_conserves_its_angular_momentum_between_contacts() {
+    // Scene 0 before the ball arrives: no contact, so the world angular
+    // momentum R J ω of the box changes only by the integration error.
+    let mut sys = scene(0);
+    let momentum = |sys: &SystemNsc| {
+        let b = &sys.bodies()[0];
+        let w = b.angular_velocity_local();
+        let j = [
+            [1.25, 0.09375, -0.125],
+            [0.09375, 1.5, 0.0625],
+            [-0.125, 0.0625, 1.875],
+        ];
+        let l = Vec3::new(
+            j[0][0] * w.x + j[0][1] * w.y + j[0][2] * w.z,
+            j[1][0] * w.x + j[1][1] * w.y + j[1][2] * w.z,
+            j[2][0] * w.x + j[2][1] * w.y + j[2][2] * w.z,
+        );
+        rotate(b.rotation(), l)
     };
-    let expected = trial(1.);
-    assert!((expected - body.angular_velocity).norm() > 1e-4);
-    for scale in [1e150, 1e-150] {
-        assert!((expected - trial(scale)).norm() < 1e-14);
+    let start = momentum(&sys);
+    for _ in 0..8 {
+        assert_eq!(sys.step(DT).unwrap().contacts, 0);
     }
-}
-
-#[test]
-fn invalid_inertia_and_failed_step_leave_the_coupled_scene_intact() {
-    let (mut balls, body, resistance) = scene(2);
-    let initial = balls.clone();
-    for mut b in [
-        DynamicBox { mass: 0., ..body },
-        DynamicBox {
-            inertia: Vec3::new(1., 1., 0.),
-            ..body
-        },
-        DynamicBox {
-            inertia: Vec3::splat(1.),
-            inertia_xy: Vec3::new(0., 0., 1.),
-            ..body
-        },
-        DynamicBox {
-            inertia: Vec3::splat(1.),
-            inertia_xy: Vec3::new(0.75, 0.75, -0.75),
-            ..body
-        },
-        DynamicBox {
-            inertia_xy: Vec3::new(f64::INFINITY, 0., 0.),
-            ..body
-        },
-        DynamicBox {
-            angular_velocity: Vec3::splat(f64::MAX),
-            ..body
-        },
-    ] {
-        let old = b;
-        assert!(solver()
-            .step_dynamic(&mut balls, &mut b, resistance, DT, 1)
-            .is_none());
-        assert_eq!(b, old);
-        assert_eq!(balls, initial);
-    }
-    let mut b = body;
-    assert!(solver()
-        .step_dynamic(&mut balls, &mut b, resistance, f64::MAX, 1)
-        .is_none());
-    assert_eq!(b, body);
-    assert_eq!(balls, initial);
+    let drift = momentum(&sys) - start;
+    assert!(drift.norm() < 1e-3 * start.norm(), "drift {drift:?}");
+    assert!(drift.norm() > 0.);
 }

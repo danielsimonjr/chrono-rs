@@ -1,0 +1,17 @@
+precice_adapter_config:
+  participant_name: Solid3
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+      write_data:
+        - name: Position
+          type: POSITIONS
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS
+        - name: AngularAcceleration
+          type: ANGULAR_ACCELERATIONS

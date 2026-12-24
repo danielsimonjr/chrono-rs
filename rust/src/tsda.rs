@@ -17,9 +17,10 @@ pub enum Response {
         deformation: Vec<f64>,
         rows: Vec<Vec<f64>>,
     },
-    /// Velocity-dependent damping with separate degressivity for each stroke.
+    /// DegressiveDamperForce: velocity-dependent damping with a coefficient at zero speed (N·s/m, `[compression,
+    /// expansion]`) and a degressivity (s/m) for each stroke.
     Degressive {
-        coefficient: f64,
+        coefficients: [f64; 2],
         compression: f64,
         expansion: f64,
     },
@@ -74,11 +75,12 @@ impl Response {
                     && rows.windows(2).all(|p| p[0][0] < p[1][0])
             }
             Self::Degressive {
-                coefficient,
+                coefficients,
                 compression,
                 expansion,
-            } => [coefficient, compression, expansion]
-                .into_iter()
+            } => coefficients
+                .iter()
+                .chain([compression, expansion])
                 .all(|v| v.is_finite() && *v >= 0.),
             Self::Banded {
                 window: [min, max],
@@ -126,11 +128,15 @@ impl Response {
                 map_force(deformation, rows, extension, x).unwrap_or(f64::NAN)
             }
             Self::Degressive {
-                coefficient,
+                coefficients,
                 compression,
                 expansion,
             } => {
-                let factor = if x < 0. { *compression } else { *expansion };
+                let (coefficient, factor) = if x < 0. {
+                    (coefficients[0], *compression)
+                } else {
+                    (coefficients[1], *expansion)
+                };
                 if x.abs() > 1. {
                     // Divide through by speed to avoid overflow at high rates.
                     coefficient.copysign(x) / (1. / x.abs() + factor)
@@ -271,6 +277,12 @@ impl ForceLaw {
         const C: &str = "Damping Coefficient";
         const SPRING: &str = "Spring Curve Data";
         const DAMPER: &str = "Damping Curve Data";
+        // Port keys of the DegressiveDamperForce constructors with a
+        // coefficient per stroke; the degressivities default to zero.
+        const SPLIT: [&str; 2] = [
+            "Damping Coefficient Compression",
+            "Damping Coefficient Expansion",
+        ];
         const MIN: &str = "Minimum Length";
         const MAX: &str = "Maximum Length";
 
@@ -296,6 +308,8 @@ impl ForceLaw {
                 DAMPER,
                 "Degressivity Compression",
                 "Degressivity Expansion",
+                SPLIT[0],
+                SPLIT[1],
                 "Map Data",
                 "Deformation",
                 "Preload",
@@ -326,11 +340,15 @@ impl ForceLaw {
             };
             return law.valid().then_some(law);
         }
-        let linear = part.contains(K) || part.contains(C);
+        let split = SPLIT.iter().any(|k| part.contains(k));
+        if split && part.contains(C) {
+            return None;
+        }
+        let linear = part.contains(K) || part.contains(C) || split;
         let tabulated = part.contains(SPRING) || part.contains(DAMPER);
         const COMPRESSION: &str = "Degressivity Compression";
         const EXPANSION: &str = "Degressivity Expansion";
-        let degressive = part.contains(COMPRESSION) || part.contains(EXPANSION);
+        let degressive = split || part.contains(COMPRESSION) || part.contains(EXPANSION);
         if part.contains("Map Data") || part.contains("Deformation") {
             // ReadTSDAFunctorJSON leaves free_length at zero for maps.
             // MapSpringDamperForce does not apply travel stops.
@@ -399,10 +417,18 @@ impl ForceLaw {
             rest_length,
             spring: Response::read(part, K, SPRING)?,
             damper: if degressive {
-                Response::Degressive {
-                    coefficient: part.number(C)?,
-                    compression: part.number(COMPRESSION)?,
-                    expansion: part.number(EXPANSION)?,
+                if split {
+                    Response::Degressive {
+                        coefficients: [part.number(SPLIT[0])?, part.number(SPLIT[1])?],
+                        compression: part.number_or(COMPRESSION, 0.)?,
+                        expansion: part.number_or(EXPANSION, 0.)?,
+                    }
+                } else {
+                    Response::Degressive {
+                        coefficients: [part.number(C)?; 2],
+                        compression: part.number(COMPRESSION)?,
+                        expansion: part.number(EXPANSION)?,
+                    }
                 }
             } else {
                 Response::read(part, C, DAMPER)?
@@ -572,6 +598,10 @@ mod tests {
             r#"{"Damping Coefficient":2,"Degressivity Compression":1}"#,
             r#"{"Damping Coefficient":2,"Degressivity Compression":-1,"Degressivity Expansion":2}"#,
             r#"{"Damping Coefficient":2,"Degressivity Compression":1,"Degressivity Expansion":2,"Free Length":1,"Spring Coefficient":1}"#,
+            r#"{"Damping Coefficient Compression":2}"#,
+            r#"{"Damping Coefficient Compression":2,"Damping Coefficient Expansion":-1}"#,
+            r#"{"Damping Coefficient Compression":2,"Damping Coefficient Expansion":1,"Damping Coefficient":1}"#,
+            r#"{"Damping Coefficient Compression":2,"Damping Coefficient Expansion":1,"Free Length":1,"Spring Coefficient":1}"#,
         ] {
             assert!(ForceLaw::from_json(text).is_none(), "{text}");
         }

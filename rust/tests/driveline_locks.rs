@@ -120,7 +120,7 @@ fn command(b: &mut Bench, driven: &[usize], variant: usize, k: usize) {
             lock(line.axle_locks(driven, Some(9)), true);
             lock(line.central_locks(Some(7)), true);
         }
-        250 => line.disconnect(train).unwrap(),
+        250 => line.disconnect_axles(train).unwrap(),
         _ => {}
     }
 }
@@ -196,8 +196,8 @@ fn lock_selection_and_rejection() {
     let before = format!("{train:?}");
     assert!(ShaftDriveline::lock(&mut train, &[line.locks[0], line.drive + 1000], true).is_none());
     assert_eq!(format!("{train:?}"), before);
-    line.disconnect(&mut train).unwrap();
+    line.disconnect_axles(&mut train).unwrap();
     let once = format!("{train:?}");
-    assert!(line.disconnect(&mut train).is_none());
+    assert!(line.disconnect_axles(&mut train).is_none());
     assert_eq!(format!("{train:?}"), once);
 }

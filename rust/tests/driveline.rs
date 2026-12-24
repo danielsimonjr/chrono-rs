@@ -20,6 +20,7 @@ fn close(actual: f64, expected: f64) {
 
 fn setup(speeds: [f64; 4], moving: bool) -> (System, Train, Couplings, Driveline4WD) {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut chassis = Body::new(5., Vec3::ZERO).unwrap();
     if moving {
         chassis.orientation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_2);

@@ -30,6 +30,10 @@ enum Value {
     // Archive integer fields must survive even outside f64's exact range.
     Integer(String),
     EmptyArray,
+    /// An archive container of containers (`std::vector<std::vector<T>>`): each item is
+    /// an array value ([Value::VehicleNumbers], [Value::Objects], [Value::EmptyArray] or
+    /// again [Value::Arrays]).
+    Arrays(Vec<Value>),
     Object(Object),
     Objects(Vec<Object>),
     VehicleNumbers(Vec<f64>),
@@ -257,35 +261,7 @@ impl Object {
             }
             archive_string(out, key)?;
             out.push(':');
-            match value {
-                Value::Text(text) => archive_string(out, text)?,
-                Value::Boolean(v) => out.push_str(if *v { "true" } else { "false" }),
-                Value::Integer(text) => out.push_str(text),
-                Value::Number(v) => archive_number(out, *v)?,
-                Value::Object(object) => object.write_archive(out)?,
-                Value::Objects(objects) => {
-                    out.push('[');
-                    for (j, child) in objects.iter().enumerate() {
-                        if j != 0 {
-                            out.push(',');
-                        }
-                        child.write_archive(out)?;
-                    }
-                    out.push(']');
-                }
-                Value::VehicleNumbers(values) => {
-                    out.push('[');
-                    for (j, value) in values.iter().enumerate() {
-                        if j != 0 {
-                            out.push(',');
-                        }
-                        archive_number(out, *value)?;
-                    }
-                    out.push(']');
-                }
-                Value::EmptyArray => out.push_str("[]"),
-                _ => return None,
-            }
+            write_archive_value(out, value)?;
         }
         out.push('}');
         Some(())
@@ -404,6 +380,50 @@ impl Object {
             Some(default)
         }
     }
+}
+
+/// One value of an archive document as JSON text (see [Object::write_archive]).
+fn write_archive_value(out: &mut String, value: &Value) -> Option<()> {
+    match value {
+        Value::Text(text) => archive_string(out, text)?,
+        Value::Boolean(v) => out.push_str(if *v { "true" } else { "false" }),
+        Value::Integer(text) => out.push_str(text),
+        Value::Number(v) => archive_number(out, *v)?,
+        Value::Object(object) => object.write_archive(out)?,
+        Value::Objects(objects) => {
+            out.push('[');
+            for (j, child) in objects.iter().enumerate() {
+                if j != 0 {
+                    out.push(',');
+                }
+                child.write_archive(out)?;
+            }
+            out.push(']');
+        }
+        Value::VehicleNumbers(values) => {
+            out.push('[');
+            for (j, value) in values.iter().enumerate() {
+                if j != 0 {
+                    out.push(',');
+                }
+                archive_number(out, *value)?;
+            }
+            out.push(']');
+        }
+        Value::Arrays(items) => {
+            out.push('[');
+            for (j, item) in items.iter().enumerate() {
+                if j != 0 {
+                    out.push(',');
+                }
+                write_archive_value(out, item)?;
+            }
+            out.push(']');
+        }
+        Value::EmptyArray => out.push_str("[]"),
+        _ => return None,
+    }
+    Some(())
 }
 
 pub(crate) fn archive_string(out: &mut String, text: &str) -> Option<()> {
@@ -529,6 +549,10 @@ impl Input<'_> {
         }
         if self.rest.starts_with('{') {
             Some(Value::Objects(self.items(|input| input.object(depth + 1))?))
+        } else if self.mode == Mode::Archive && self.rest.starts_with('[') {
+            Some(Value::Arrays(
+                self.items(|input| input.vehicle_array(depth + 1))?,
+            ))
         } else {
             Some(Value::VehicleNumbers(self.items(Self::number)?))
         }
@@ -556,7 +580,9 @@ impl Input<'_> {
                     }
                     return Some(Value::Objects(self.items(|input| input.object(depth + 1))?));
                 }
-                "Rotation" => return Some(Value::Numbers(self.components::<4>()?.to_vec())),
+                "Rotation" | "Orientation" => {
+                    return Some(Value::Numbers(self.components::<4>()?.to_vec()))
+                }
                 "Body1" | "Body2" | "Attachment Body" | "Antiroll Body" => {
                     let name = self.string()?;
                     self.space();
@@ -740,11 +766,25 @@ mod tests {
             r#"{"x":[{},1]}"#,
             r#"{"x":[{} ,]}"#,
             r#"{"x":[true]}"#,
-            r#"{"x":[[]]}"#,
+            r#"{"x":[[],1]}"#,
+            r#"{"x":[1,[]]}"#,
+            r#"{"x":[[1],{}]}"#,
             r#"{"x":["text"]}"#,
         ] {
             assert!(Object::parse_archive(input).is_none(), "{input}");
         }
+        // A container of containers, as ChArchiveOutJSON writes std::vector<std::vector<T>>.
+        let nested = Object::parse_archive(r#"{"x":[[],[1,2],[[{"a":1}]]]}"#).unwrap();
+        assert_eq!(
+            nested.to_archive().unwrap(),
+            r#"{"x":[[],[1.0,2.0],[[{"a":1}]]]}"#
+        );
+        let deep_arrays = format!(
+            "{{\"a\":{}{}}}",
+            "[".repeat(MAX_OBJECT_DEPTH + 2),
+            "]".repeat(MAX_OBJECT_DEPTH + 2)
+        );
+        assert!(Object::parse_archive(&deep_arrays).is_none());
         let deep = format!(
             "{}{{}}{}",
             r#"{"a":["#.repeat(MAX_OBJECT_DEPTH / 2),

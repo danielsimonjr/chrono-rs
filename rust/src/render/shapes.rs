@@ -506,6 +506,20 @@ pub struct Barrel {
     pub offset: f64,
 }
 
+impl Barrel {
+    /// ChVisualShapeBarrel::GetBoundingBox: the Y range covers the ends
+    /// and the ellipse, the X and Z ranges the horizontal semiaxis.
+    pub fn bounding_box(&self) -> crate::geometry::Aabb {
+        let low = self.low.min(-self.vertical);
+        let high = self.high.max(self.vertical);
+        let h = self.horizontal;
+        crate::geometry::Aabb {
+            min: Vec3::new(-h, low, -h),
+            max: Vec3::new(h, high, h),
+        }
+    }
+}
+
 /// `createEllipticalMesh` in `ChIrrMeshTools.cpp`, with the 15 by 8 facets of
 /// `ChVisualSystemIrrlicht`. Irrlicht calculates the normals of a sphere.
 pub fn barrel(shape: Barrel) -> Option<Geometry> {

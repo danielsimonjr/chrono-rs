@@ -47,10 +47,11 @@ impl Grid {
         if self.bulldozing.is_none() {
             self.movement = (0..self.state.cells.len())
                 .map(|i| SoilMovement {
-                    reference_level: self.initial_level(i),
+                    reference_level: self.reference_level(i),
                     remainder: 0.,
                 })
                 .collect();
+            self.references.clear();
         }
         self.bulldozing = Some(settings);
         Some(self)
@@ -77,7 +78,9 @@ impl Grid {
     pub(super) fn reference_level(&self, i: usize) -> f64 {
         self.movement
             .get(i)
-            .map_or_else(|| self.initial_level(i), |m| m.reference_level)
+            .map(|m| m.reference_level)
+            .or_else(|| self.references.get(&i).copied())
+            .unwrap_or_else(|| self.initial_level(i))
     }
 }
 
@@ -132,6 +135,8 @@ impl Column {
 pub(super) struct Erosion {
     columns: Vec<Column>,
     count: usize,
+    // Boundary and propagation nodes (the erosion domain of SCMLoader).
+    pub(super) front: Vec<usize>,
 }
 
 impl Erosion {
@@ -255,6 +260,7 @@ impl Bulldozing {
         Some(Erosion {
             columns: cols,
             count: front.len(),
+            front,
         })
     }
 

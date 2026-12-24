@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChFunctionOperator	27	rust/src/function_operator.rs Operator	createFunctionOperator	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — All ten operation types replayed.
 ChFunctionOperator()	29	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Created with ADD of two constant operands, as in C++.
 ChFunctionOperator(const ChFunctionOperator& other)	30	rust/src/chrono_archive/functions/library.rs FunctionLibrary::to_json	createFunctionLibrary.toJson	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — A standalone export copies the operand graph. Operator itself is Copy.
-~ChFunctionOperator()	31	missing	missing	missing — not needed: owned values use normal lifetime management.
+~ChFunctionOperator()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 enum OpType	34	rust/src/function_operator.rs Operator	createFunctionOperator kind	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Names map to add, sub, mul, div, pow, max, min, modulo, abs and compose.
 ADD = 0	35	rust/src/function_operator.rs Operator::Add	createFunctionOperator("add")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Sum.
 SUB	36	rust/src/function_operator.rs Operator::Sub	createFunctionOperator("sub")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Difference.
@@ -15,10 +15,10 @@ MODULO	42	rust/src/function_operator.rs Operator::Modulo	createFunctionOperator(
 FABS	43	rust/src/function_operator.rs Operator::Abs	createFunctionOperator("abs")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — First operand only.
 FUNCT	44	rust/src/function_operator.rs Operator::Compose	createFunctionOperator("compose")	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — First applied to the value of the second.
 Clone()	48	rust/src/chrono_archive/functions/library.rs FunctionLibrary::to_json	createFunctionLibrary.toJson	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Export with no bindings gives an independent copy.
-GetType()	50	missing	missing	missing — No runtime ChFunction type discriminator.
+GetType()	50	rust/src/function_operator.rs OperatorFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	53	rust/src/function_operator.rs Operator::value	createFunctionOperator f(x)	rust/tests/core_operator.rs + rust/tests/core_operator.mjs — Nonfinite operands or results give NaN. Missing second operands are rejected.
 SetOperationType(OpType op)	56	rust/src/chrono_archive/functions/library.rs FunctionLibrary::compose	createFunctionLibrary.compose	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — The kind is chosen when the operator is assembled.
-GetOperationType()	59	missing	missing	missing — The kind is written by FunctionLibrary::to_json as operation_type but has no getter.
+GetOperationType()	59	rust/src/function_operator.rs Operator::operation_type	createFunctionLaw law.getOperationType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — ADD by default; every OpType value 0 to 9 set and read back; 10 refused.
 SetFirstOperandFunction(std::shared_ptr<ChFunction> first_fun)	62	rust/src/chrono_archive/functions/library.rs FunctionLibrary::compose	createFunctionLibrary.compose	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Operands keep their identity and can be shared.
 GetFirstOperandFunction()	65	rust/src/chrono_archive/functions/library.rs FunctionLibrary::alias	createFunctionLibrary.alias	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Path [0] names the first operand.
 SetSecondOperandFunction(std::shared_ptr<ChFunction> second_fun)	68	rust/src/chrono_archive/functions/library.rs FunctionLibrary::compose	createFunctionLibrary.compose	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Operands keep their identity and can be shared.

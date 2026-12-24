@@ -291,14 +291,16 @@ impl Driveline {
     }
 
     /// Returns no load update below ChSimpleDriveline's 20 N·m threshold.
-    pub fn spindle_torques(
+    pub fn spindle_torques(&self, shaft_torque: f64, speeds: [f64; 4]) -> Option<[f64; 4]> {
+        (shaft_torque.abs() >= 20.0).then(|| self.split_torque(shaft_torque, speeds))?
+    }
+
+    /// The torque split of [Self::spindle_torques] without the threshold.
+    pub(crate) fn split_torque(
         &self,
         shaft_torque: f64,
         [fl, fr, rl, rr]: [f64; 4],
     ) -> Option<[f64; 4]> {
-        if shaft_torque.abs() < 20.0 {
-            return None;
-        }
         let front = self.front_fraction * shaft_torque;
         let rear = shaft_torque - front;
         let [a, b] = differential_split(front / self.ratios[0], self.biases[0], fl, fr);

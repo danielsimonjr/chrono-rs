@@ -278,6 +278,11 @@ fn utilities_replay_the_compiled_adapter() {
     assert_eq!(read_points(unterminated, true), Err(Error::InvalidInput));
     assert_eq!(read_points(unterminated, false).unwrap().len(), 2);
     assert_eq!(rows[4][1], 99.);
+    // The count line is read by the same getline (ChPreciceAdapter.cpp:1120): without a
+    // line end the stream reaches the end of the file and throws, even for zero points.
+    assert_eq!(read_points("0", true), Err(Error::InvalidInput));
+    assert_eq!(read_points("0", false).unwrap().len(), 0);
+    assert_eq!(read_points("0\n", true).unwrap().len(), 0);
 }
 
 #[test]

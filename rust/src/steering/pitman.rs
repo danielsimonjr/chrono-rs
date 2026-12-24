@@ -43,6 +43,9 @@ pub struct PitmanSpec {
     /// Visualization hardpoints on the Pitman and idler sides. The
     /// suspension supplies the hardpoints used by the actual tie rods.
     pub tierods: [Vec3; 2],
+    /// SetVehicleFrameInertiaFlag: the inertia of both bodies is given in
+    /// centroidal frames aligned with the chassis, not with the steering frame.
+    pub vehicle_frame_inertia: bool,
 }
 
 /// Body and joint IDs to retain alongside a world checkpoint.
@@ -97,7 +100,6 @@ impl PitmanSpec {
         let crank = self.universal - self.pivot;
         self.link.valid()
             && self.arm.valid()
-            && self.arm.products == Vec3::ZERO
             && self.max_angle > 0.
             && self.max_angle < std::f64::consts::PI
             && self.tierods.iter().all(|p| p.is_finite())
@@ -133,13 +135,14 @@ impl PitmanSpec {
         }
         let base = trial.body(chassis)?;
         let mount = mounting_frame(base, frame)?;
+        let turned = self.vehicle_frame_inertia.then_some(frame.rotation);
         let body = |part: PitmanPart| {
             let mut body = moving_part(base, mount, part.com, part.mass, part.inertia)?;
-            if part.products != Vec3::ZERO {
+            if part.products != Vec3::ZERO || turned.is_some() {
                 let principal = MassProperties {
                     mass: part.mass,
                     com: Vec3::ZERO,
-                    inertia: part.tensor(),
+                    inertia: super::in_steering_axes(part.tensor(), turned),
                 }
                 .principal_body()?;
                 body.orientation = mount.rotation * principal.orientation;

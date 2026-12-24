@@ -972,8 +972,10 @@ fn advance(i: u32, force: vec3<f32>, torque: vec3<f32>, found: f32) {
     let nextStep = select(0.0, particles[i].acceleration.w + 1.0, boundaryCount() > 0u);
     if (particles[i].velocity.w != 0.0) {
         // Prescribed velocities and spins still drive slip at all contacts.
+        // The acceleration of a fixed grain is reported (GetParticleLinAcc)
+        // but never integrated.
         var pinned = particles[i];
-        pinned.acceleration.w = nextStep;
+        pinned.acceleration = vec4<f32>(params.gravity + force / params.mass, nextStep);
         pinned.angularAcceleration.w = found;
         outputParticles[i] = pinned;
         return;

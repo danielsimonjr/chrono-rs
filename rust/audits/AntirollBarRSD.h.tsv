@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 AntirollBarRSD(const std::string& filename)	36	rust/src/antiroll.rs AntirollBarSpec::from_json	addAntirollBar	rust/src/antiroll/tests.rs — Reads the file text.
 AntirollBarRSD(const rapidjson::Document& d)	37	rust/src/antiroll.rs AntirollBarSpec::from_json	addAntirollBar	rust/src/antiroll/tests.rs — Parsed document form.
-~AntirollBarRSD()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~AntirollBarRSD()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getArmMass()	40	rust/src/antiroll.rs AntirollBarSpec::mass	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Arm Mass.
 getArmInertia()	41	rust/src/antiroll.rs AntirollBarSpec::inertia	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Arm Inertia.
 getArmLength()	43	rust/src/antiroll.rs AntirollBarSpec::length	addAntirollBar	rust/tests/antiroll_inertia.rs (not named) + rust/tests/antiroll_inertia.mjs — Arm Length.
