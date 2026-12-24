@@ -1,6 +1,6 @@
 // The engine and transmission queries through Wasm against the same compiled table as
 // rust/tests/powertrain_queries.rs (powertrain-queries.csv), with the same declared tolerances:
-// parameters 1e-12 relative, the simple classes 1e-12 and the shaft classes 1e-8 relative to
+// parameters 1e-12 relative, the simple classes 1e-12 and the shaft classes 5e-11 relative to
 // max(1, |value|), gears and template names exact. Rejected calls leave the state unchanged.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ const PAIRS = await Promise.all([
 ].map(pair => Promise.all(pair.map(read))));
 const lines = (await readFile(new URL("powertrain-queries.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(","));
-const PARAMETER = 1e-12, SIMPLE = 1e-12, SHAFTS = 1e-8;
+const PARAMETER = 1e-12, SIMPLE = 1e-12, SHAFTS = 5e-11;
 const close = (actual, expected, tolerance, what) => {
     const error = Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
     assert.ok(error <= tolerance, `${what}: ${actual} vs ${expected}`);
@@ -33,6 +33,8 @@ async function install(pair) {
     const [engine, transmission] = PAIRS[pair];
     if (pair >= 2) return createPowertrain(module, engine, transmission);
     const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+    // SPARSE_QR in the generator has no Rust counterpart; ChSolverPSOR comes closest.
+    system.world.setJointSolver("chrono-psor");
     const chassis = system.world.addBody({ mass: 1, fixed: true });
     return system.addShaftPowertrainAssembly(chassis, engine, transmission, { linearClutch: true });
 }
