@@ -69,13 +69,13 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/bmw | 18 | 181 | 99 | 4 | 78 | 44.1% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 120 | 0 | 99 | 45.2% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
-| src/chrono_models/vehicle/feda | 16 | 211 | 137 | 15 | 59 | 30.1% |
+| src/chrono_models/vehicle/feda | 16 | 211 | 127 | 15 | 69 | 35.2% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 100 | 4 | 53 | 34.6% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 75 | 3 | 56 | 42.7% |
-| src/chrono_models/vehicle/generic | 4 | 34 | 22 | 4 | 8 | 26.7% |
+| src/chrono_models/vehicle/generic | 4 | 34 | 12 | 4 | 18 | 60.0% |
 | src/chrono_models/vehicle/generic/brake | 2 | 7 | 0 | 2 | 5 | 100.0% |
 | src/chrono_models/vehicle/generic/driveline | 3 | 25 | 0 | 3 | 22 | 100.0% |
-| src/chrono_models/vehicle/generic/powertrain | 6 | 38 | 25 | 3 | 10 | 28.6% |
+| src/chrono_models/vehicle/generic/powertrain | 6 | 38 | 0 | 3 | 35 | 100.0% |
 | src/chrono_models/vehicle/generic/steering | 2 | 22 | 0 | 2 | 20 | 100.0% |
 | src/chrono_models/vehicle/generic/suspension | 8 | 248 | 108 | 11 | 129 | 54.4% |
 | src/chrono_models/vehicle/generic/tire | 7 | 58 | 17 | 7 | 34 | 66.7% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 10951 | 2706 | 16690 | 60.4% |
+| **All folders** | 1523 | 30347 | 10906 | 2706 | 16735 | 60.5% |
 
 ## Entries by header
 
@@ -851,7 +851,7 @@ item or a test that never names the item.
 | [Duro_Vehicle.h](Duro_Vehicle.h.tsv) | 19 | 9 | 0 | 10 | 9 / 0 / 10 | 9 / 0 / 10 | 9 / 0 / 10 | 52.6% | 52.6% | 52.6% |
 | [Duro_Wheel.h](Duro_Wheel.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [FEDA.h](FEDA.h.tsv) | 40 | 39 | 1 | 0 | 39 / 1 / 0 | 39 / 1 / 0 | 39 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [FEDA_AntirollBarRSD.h](FEDA_AntirollBarRSD.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [FEDA_AntirollBarRSD.h](FEDA_AntirollBarRSD.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [FEDA_AutomaticTransmissionSimpleMap.h](FEDA_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_BrakeShafts.h](FEDA_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [FEDA_BrakeSimple.h](FEDA_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -897,7 +897,7 @@ item or a test that never names the item.
 | [G500_TMeasyTire.h](G500_TMeasyTire.h.tsv) | 18 | 10 | 0 | 8 | 10 / 0 / 8 | 10 / 0 / 8 | 10 / 0 / 8 | 44.4% | 44.4% | 44.4% |
 | [G500_Vehicle.h](G500_Vehicle.h.tsv) | 18 | 17 | 1 | 0 | 17 / 1 / 0 | 17 / 1 / 0 | 17 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [G500_Wheel.h](G500_Wheel.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
-| [Generic_AntirollBarRSD.h](Generic_AntirollBarRSD.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Generic_AntirollBarRSD.h](Generic_AntirollBarRSD.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [Generic_Chassis.h](Generic_Chassis.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [Generic_Vehicle.h](Generic_Vehicle.h.tsv) | 12 | 11 | 1 | 0 | 11 / 1 / 0 | 11 / 1 / 0 | 11 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [Generic_Wheel.h](Generic_Wheel.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
@@ -906,12 +906,12 @@ item or a test that never names the item.
 | [Generic_Driveline2WD.h](Generic_Driveline2WD.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [Generic_Driveline4WD.h](Generic_Driveline4WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [Generic_SimpleDriveline.h](Generic_SimpleDriveline.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
-| [Generic_AutomaticTransmissionShafts.h](Generic_AutomaticTransmissionShafts.h.tsv) | 12 | 11 | 1 | 0 | 11 / 1 / 0 | 11 / 1 / 0 | 11 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Generic_AutomaticTransmissionShafts.h](Generic_AutomaticTransmissionShafts.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [Generic_AutomaticTransmissionSimpleMap.h](Generic_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [Generic_EngineShafts.h](Generic_EngineShafts.h.tsv) | 7 | 6 | 1 | 0 | 6 / 1 / 0 | 6 / 1 / 0 | 6 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Generic_EngineShafts.h](Generic_EngineShafts.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [Generic_EngineSimple.h](Generic_EngineSimple.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [Generic_EngineSimpleMap.h](Generic_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [Generic_ManualTransmissionShafts.h](Generic_ManualTransmissionShafts.h.tsv) | 9 | 8 | 1 | 0 | 8 / 1 / 0 | 8 / 1 / 0 | 8 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Generic_ManualTransmissionShafts.h](Generic_ManualTransmissionShafts.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Generic_PitmanArm.h](Generic_PitmanArm.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [Generic_RackPinion.h](Generic_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Generic_DoubleWishbone.h](Generic_DoubleWishbone.h.tsv) | 81 | 0 | 3 | 78 | 0 / 3 / 78 | 0 / 3 / 78 | 0 / 3 / 78 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 10951 | 2706 | 16690 | 8671 / 2710 / 18966 | 10010 / 2716 / 17621 | 10140 / 2761 / 17446 | 68.6% | 63.8% | 63.2% |
+| **All reviewed declarations** | 30347 | 10906 | 2706 | 16735 | 8626 / 2710 / 19011 | 9965 / 2716 / 17666 | 10095 / 2761 / 17491 | 68.8% | 63.9% | 63.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

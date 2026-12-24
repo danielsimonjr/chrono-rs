@@ -1,4 +1,5 @@
-//! FMTV_AntirollBarRSD and MTV_Balancer against their descriptions in
+//! FMTV_AntirollBarRSD, MTV_Balancer, Generic_AntirollBarRSD and
+//! FEDA_AntirollBarRSD against their descriptions in
 //! [chrono_rs::vehicle_models], read by the existing AntirollBarSpec and
 //! BalancerSpec readers. Generator: src/tests/rust/models-subsystems.sh.
 //! Columns: variant, kind (0 AntirollBarRSD, 1 Balancer), then 17 values, zero
@@ -10,7 +11,12 @@
 //! numbers of the descriptions.
 use chrono_rs::{antiroll::AntirollBarSpec, math::Vec3, vehicle_models, wheeled::BalancerSpec};
 
-const CLASSES: [(&str, usize); 2] = [("FMTV_AntirollBarRSD", 0), ("MTV_Balancer", 1)];
+const CLASSES: [(&str, usize); 4] = [
+    ("FMTV_AntirollBarRSD", 0),
+    ("MTV_Balancer", 1),
+    ("Generic_AntirollBarRSD", 0),
+    ("FEDA_AntirollBarRSD", 0),
+];
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
     v.extend([x.x, x.y, x.z]);
