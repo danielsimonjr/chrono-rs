@@ -13,7 +13,11 @@
 # links to the entries of data/vehicle plus a link "vehicle" to data/vehicle itself.
 # Output vehicle-cosim-tracked.csv: the M rows of vehicle-cosim.sh (PMPI record of each
 # rank): the census, the shoe geometry, mass and counts, then the states of all shoes and
-# the forces on them at each step.
+# the forces on them at each step; then the output of rank 0 after Initialize (OutputData(0)):
+#   B,time,GetPos x,y,z of the vehicle (17 significant digits)
+#   R,the time and position tokens of the line of results.dat (its solver timers, wall-clock
+#     times, dropped)
+#   F,the tokens of each line of the frame file simulation/data_00001.dat
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
 mkdir -p "${2:?Provide output directory}"
@@ -35,6 +39,7 @@ using namespace chrono;
 using namespace chrono::vehicle;
 void trace_open(const std::string& path);
 void trace_close();
+FILE* trace_file();
 
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
@@ -67,6 +72,12 @@ int main(int argc, char** argv) {
         node = terrain;
     }
     node->Initialize();
+    if (rank == MBS_NODE_RANK) {
+        auto vehicle = static_cast<ChVehicleCosimTrackedVehicleNode*>(node);
+        vehicle->OutputData(0);
+        const auto& p = vehicle->GetVehicle()->GetPos();
+        std::fprintf(trace_file(), "B,%.17g,%.17g,%.17g,%.17g\n", vehicle->GetVehicle()->GetChTime(), p.x(), p.y(), p.z());
+    }
     for (int is = 0; is < steps; is++) {
         double time = is * step;
         node->Synchronize(is, time);
@@ -87,4 +98,10 @@ mpicxx "${flags[@]}" -rdynamic "$tmp/tracked.cpp" "$tmp/pmpi.cpp" -lChrono_vehic
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
 (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 3 "$tmp/run" "$root/data" "$tmp/vdata" > "$tmp/run.log")
-cat "$tmp/run.0" "$tmp/run.1" >"$out/vehicle-cosim-tracked.csv"
+{
+    grep '^M,' "$tmp/run.0"
+    cat "$tmp/run.1"
+    grep '^B,' "$tmp/run.0"
+    awk '{ print "R," $1 "," $2 "," $3 "," $4 }' "$tmp/run_dir/MBS/results.dat"
+    awk '{ $1 = $1; gsub(/ /, ","); print "F," $0 }' "$tmp/run_dir/MBS/simulation/data_00001.dat"
+} >"$out/vehicle-cosim-tracked.csv"

@@ -14,7 +14,9 @@
 # of marker 2 differ from the axes of body 2, and the clamp makes the result depend on which axes the rows use.
 # Body 1 is the second body of the scene (index 1), body 2 the third (index 2).
 # Headerless cpp.csv, one row per step: scene, step, time, then for body 1 and body 2: position[3], rotation[wxyz],
-# velocity[3], world angular velocity[3].
+# velocity[3], world angular velocity[3]; then GetReaction1 and GetReaction2 of the weld or ball joint in world axes:
+# force[3] and torque[3] on body 1 about the origin of frame 1, force[3] and torque[3] on body 2 about the origin of
+# frame 2.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -71,22 +73,27 @@ void run(int scene) {
         hinge->Initialize(b2, truss, ChFramed(VNULL));
         sys.AddLink(hinge);
     }
+    std::shared_ptr<ChLink> joint;
     if (scene == 4 || scene == 8) {
         auto ball = chrono_types::make_shared<ChLinkLockSpherical>();
         ball->Initialize(b1, b2, ChFramed(point));
         sys.AddLink(ball);
+        joint = ball;
     } else if (scene == 5) {
         auto ball = chrono_types::make_shared<ChLinkMateSpherical>();
         ball->Initialize(b1, b2, ChFramed(point));
         sys.AddLink(ball);
+        joint = ball;
     } else if (mate) {
         auto weld = chrono_types::make_shared<ChLinkMateFix>();
         weld->Initialize(b1, b2, ChFramed(point));
         sys.AddLink(weld);
+        joint = weld;
     } else {
         auto weld = chrono_types::make_shared<ChLinkLockLock>();
         weld->Initialize(b1, b2, ChFramed(point));
         sys.AddLink(weld);
+        joint = weld;
     }
     // Displace body 1 after the weld is set up, then set velocities after the rotations.
     b1->SetPos(p1 + offset * ChVector3d(4e-4, -3e-4, 2e-4));
@@ -107,6 +114,14 @@ void run(int scene) {
             vec(b->GetPosDt());
             vec(b->GetAngVelParent());
         }
+        const auto f1 = joint->GetFrame1Abs();
+        const auto f2 = joint->GetFrame2Abs();
+        const auto r1 = joint->GetReaction1();
+        const auto r2 = joint->GetReaction2();
+        vec(f1.TransformDirectionLocalToParent(r1.force));
+        vec(f1.TransformDirectionLocalToParent(r1.torque));
+        vec(f2.TransformDirectionLocalToParent(r2.force));
+        vec(f2.TransformDirectionLocalToParent(r2.torque));
         std::cout << '\n';
     }
 }

@@ -73,26 +73,7 @@ fn body(v: &[f64]) -> Option<Body> {
 }
 
 fn modulation(v: &[f64]) -> Option<Modulation> {
-    Some(match v[0] {
-        0. => Modulation::Constant(v[1]),
-        1. => Modulation::Ramp {
-            intercept: v[1],
-            slope: v[2],
-        },
-        2. => Modulation::Sine {
-            amplitude: v[1],
-            frequency_hz: v[2],
-            phase: v[3],
-            shift: v[4],
-        },
-        3. => Modulation::SineStep {
-            start: v[1],
-            end: v[2],
-            from: v[3],
-            to: v[4],
-        },
-        _ => return None,
-    })
+    Modulation::unpack(v[0], [v[1], v[2], v[3], v[4]])
 }
 
 /// `ChLoadNodeXYZRotForceAbs` after `Update(time)`. Input (22 values): base force, modulation kind (0 constant,

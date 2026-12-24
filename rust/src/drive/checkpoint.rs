@@ -1,6 +1,7 @@
 //! Persist body-local motor frames directly. Reconstructing them with the
 //! world-space constructors would change their reference pose after motion.
-use super::{frames, Drive, Kind, Setpoint};
+use super::{frames, Drive, Kind};
+use crate::shaft::SetpointState;
 use crate::{
     archive::{Reader, Writer},
     math::Vec3,
@@ -72,14 +73,27 @@ impl Drive {
                 travel,
                 input,
                 speed_limit,
+                updated,
             } => {
-                // Unbounded racks retain the original archive tag and size.
-                w.u8(if speed_limit.is_some() { 8 } else { 6 })?;
+                // Unbounded racks retain the original archive tag and size; a rack without the residual of the last
+                // Update keeps tags 6 and 8. Tag 17 adds the input of the last step and is stale.
+                w.u8(match (self.stale, speed_limit) {
+                    (true, _) => 17,
+                    (false, Some(_)) => 8,
+                    (false, None) => 6,
+                })?;
                 w.vec3(neutral)?;
                 w.f64(travel)?;
                 w.f64(input)?;
+                if self.stale {
+                    w.bool(speed_limit.is_some())?;
+                }
                 if let Some(limit) = speed_limit {
                     w.f64(limit)?;
+                }
+                if self.stale {
+                    w.bool(updated.is_some())?;
+                    w.f64(updated.unwrap_or(0.))?;
                 }
                 Some(())
             }
@@ -89,25 +103,29 @@ impl Drive {
                 input,
                 setpoint,
             } => {
-                // A constant function has tag 12. A motor that did not step has no history and keeps the original tag 7.
-                // A motor with the residual of the last Update has tag 13 and always stores its history.
-                let history = if self.stale {
-                    setpoint
-                } else {
-                    setpoint.filter(|s| s.dt > 0.)
+                // A constant function has tag 12. A motor without history and without the residual of the last Update
+                // keeps the original tag 7. Tags 15 and 16 (with the residual of the last Update) store the rate, the
+                // time since the last command and the value of the last Update; tags 11 and 13 are the records of one
+                // command per step and are only read.
+                let fresh = SetpointState {
+                    value: input,
+                    ..SetpointState::default()
                 };
-                w.u8(match setpoint {
-                    None => 12,
-                    Some(_) if self.stale => 13,
-                    Some(_) if history.is_some() => 11,
-                    Some(_) => 7,
+                let history = setpoint.filter(|s| self.stale || *s != fresh);
+                w.u8(match (setpoint, history) {
+                    (None, _) => 12,
+                    (Some(_), None) => 7,
+                    (Some(_), Some(_)) if self.stale => 16,
+                    (Some(_), Some(_)) => 15,
                 })?;
                 w.quat(neutral)?;
                 w.f64(travel)?;
                 w.f64(input)?;
-                if let Some(last) = history {
-                    w.f64(last.input)?;
-                    w.f64(last.dt)?;
+                if let Some(history) = history {
+                    w.f64(history.rate)?;
+                    w.f64(history.since)?;
+                    w.bool(history.updated.is_some())?;
+                    w.f64(history.updated.unwrap_or(0.))?;
                 }
                 Some(())
             }
@@ -214,14 +232,16 @@ impl Drive {
                     can_lock: r.bool()?,
                 }
             }
-            tag @ (6 | 8) if speed == 0. && limit.is_none() => {
+            tag @ (6 | 8 | 17) if speed == 0. && limit.is_none() => {
                 let neutral = r.vec3()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
                 if travel == 0. || !(-1.0..=1.).contains(&input) {
                     return None;
                 }
-                let speed_limit = if tag == 8 {
+                stale = tag == 17;
+                let limited = if stale { r.bool()? } else { tag == 8 };
+                let speed_limit = if limited {
                     let rate = r.f64()?;
                     if rate <= 0. {
                         return None;
@@ -230,37 +250,67 @@ impl Drive {
                 } else {
                     None
                 };
+                let updated = if stale && r.bool()? {
+                    Some(r.f64()?)
+                } else if stale {
+                    (r.f64()? == 0.).then_some(())?;
+                    None
+                } else {
+                    None
+                };
+                if updated.is_some_and(|u| !(-1.0..=1.).contains(&u)) {
+                    return None;
+                }
                 Kind::Steering {
                     speed_limit,
                     neutral,
                     travel,
                     input,
+                    updated,
                 }
             }
-            tag @ (7 | 11 | 12 | 13) if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12 | 13 | 15 | 16) if speed == 0. && limit.is_none() => {
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
-                stale = tag == 13;
-                let setpoint = if tag == 12 {
-                    None
-                } else if tag == 11 || tag == 13 {
-                    let setpoint = Setpoint {
-                        input: r.f64()?,
-                        dt: r.f64()?,
-                    };
-                    let dt_ok = setpoint.dt.is_finite()
-                        && (setpoint.dt > 0. || (stale && setpoint.dt == 0.));
-                    if !(-1.0..=1.).contains(&setpoint.input) || !dt_ok {
-                        return None;
+                stale = tag == 13 || tag == 16;
+                let setpoint = match tag {
+                    12 => None,
+                    11 | 13 => {
+                        let last = r.f64()?;
+                        let dt = r.f64()?;
+                        if !(-1.0..=1.).contains(&last) || !(dt > 0. || (stale && dt == 0.)) {
+                            return None;
+                        }
+                        Some(SetpointState::from_last_step(input, last, dt)?)
                     }
-                    Some(setpoint)
-                } else {
-                    Some(Setpoint::default())
+                    15 | 16 => {
+                        let rate = r.f64()?;
+                        let since = r.f64()?;
+                        let stepped = r.bool()?;
+                        let updated = r.f64()?;
+                        let state = SetpointState {
+                            value: input,
+                            rate,
+                            since,
+                            updated: stepped.then_some(updated),
+                        };
+                        if !state.valid()
+                            || (!stepped && updated != 0.)
+                            || !state.updated.is_none_or(|u| (-1.0..=1.).contains(&u))
+                        {
+                            return None;
+                        }
+                        Some(state)
+                    }
+                    _ => Some(SetpointState {
+                        value: input,
+                        ..SetpointState::default()
+                    }),
                 };
                 if (neutral.norm() - 1.).abs() > 1e-10
                     || travel == 0.
-                    || travel.abs() >= std::f64::consts::PI
+                    || travel.abs() >= std::f64::consts::TAU
                     || !(-1.0..=1.).contains(&input)
                 {
                     return None;
@@ -282,7 +332,7 @@ impl Drive {
                     [r.f64()?, r.f64()?, r.f64()?, r.f64()?],
                 )?;
                 let recovery_speed = r.f64()?;
-                let setpoint_law = matches!(law, crate::shaft::MotorFunction::Setpoint { .. });
+                let setpoint_law = matches!(law, crate::shaft::MotorFunction::Setpoint(_));
                 if recovery_speed < 0. || law.sample(0.).is_none() || (stale && !setpoint_law) {
                     return None;
                 }
@@ -476,6 +526,7 @@ mod tests {
             Body::new(1., Vec3::X).unwrap(),
         ];
         let mut drive = Drive::steering(0, 1, Vec3::Y, -0.25, &bodies).unwrap();
+        assert!(!drive.stale_residual() && drive.set_stale_residual(true));
         assert!(drive.set_steering(-1.));
         bodies[1].position += 0.125 * Vec3::Y;
         let copy = restore(drive, &bodies).unwrap();
@@ -497,11 +548,31 @@ mod tests {
             }
             assert_eq!(restore(invalid, &bodies), None);
         }
+        // The residual of the last Update (tag 17) keeps the input of the last step; without it the rack keeps the
+        // original tags and layout.
+        let mut stepped = drive;
+        stepped.advance_target(1e-3);
+        assert!(stepped.set_steering(0.5));
+        assert_eq!(restore(stepped, &bodies), Some(stepped));
+        // A rack without the residual of the last Update keeps no input and restores exactly after a step.
+        let mut fresh = Drive::steering(0, 1, Vec3::Y, -0.25, &bodies).unwrap();
+        assert!(fresh.set_steering(0.5));
+        fresh.advance_target(1e-3);
+        assert_eq!(restore(fresh, &bodies), Some(fresh));
+        let mut bad = stepped;
+        if let Kind::Steering {
+            ref mut updated, ..
+        } = bad.kind
+        {
+            *updated = Some(1.5);
+        }
+        assert_eq!(restore(bad, &bodies), None);
         let kind = |travel, input| Kind::Steering {
             speed_limit: None,
             neutral: Vec3::X,
             travel,
             input,
+            updated: None,
         };
         for invalid in [
             Drive { speed: 1., ..drive },
@@ -545,7 +616,10 @@ mod tests {
             neutral,
             travel,
             input,
-            setpoint: Some(Setpoint::default()),
+            setpoint: Some(SetpointState {
+                value: input,
+                ..SetpointState::default()
+            }),
         };
         for invalid in [
             Drive { speed: 1., ..arm },
@@ -562,7 +636,7 @@ mod tests {
                 ..arm
             },
             Drive {
-                kind: kind(Quat::IDENTITY, std::f64::consts::PI, 0.),
+                kind: kind(Quat::IDENTITY, std::f64::consts::TAU, 0.),
                 ..arm
             },
             Drive {
@@ -617,6 +691,65 @@ mod tests {
         }
     }
 
+    /// The record of one command per step (tags 11 and 13: the value of the last step and its length) still restores:
+    /// the rate is the backward difference over that step, and the residual of the last Update holds the last value.
+    #[test]
+    fn a_record_of_one_command_per_step_restores_its_rate() {
+        let mut bodies = vec![
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        bodies[0].fixed = true;
+        let arm = Drive::pitman(0, 1, Vec3::Z, -0.7, &bodies).unwrap();
+        let Kind::AngularSteering {
+            neutral, travel, ..
+        } = arm.kind
+        else {
+            unreachable!()
+        };
+        for (tag, last, dt, valid) in [
+            (11, 0.25, 0.002, true),
+            (13, 0.5, 0.002, true),
+            (13, 0.25, 0., true),
+            (11, 0.25, 0., false),
+            (11, 1.5, 0.002, false),
+        ] {
+            let mut w = Writer::new(*b"TEST");
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.vec3(arm.axis_a).unwrap();
+            w.f64(0.).unwrap();
+            w.bool(false).unwrap();
+            w.u8(tag).unwrap();
+            w.quat(neutral).unwrap();
+            w.f64(travel).unwrap();
+            w.f64(0.5).unwrap();
+            w.f64(last).unwrap();
+            w.f64(dt).unwrap();
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, *b"TEST").unwrap();
+            let read = Drive::read(&mut r, &bodies).filter(|_| r.done());
+            assert_eq!(read.is_some(), valid, "{tag} {last} {dt}");
+            let Some(Drive {
+                kind:
+                    Kind::AngularSteering {
+                        setpoint: Some(state),
+                        ..
+                    },
+                stale,
+                ..
+            }) = read
+            else {
+                continue;
+            };
+            assert_eq!(stale, tag == 13);
+            let rate = if dt > 0. { (0.5 - last) / dt } else { 0. };
+            assert_eq!(state.rate, rate);
+            assert_eq!(state.updated, (dt > 0.).then_some(last));
+            assert_eq!(state.since, if dt > 0. && last == 0.5 { dt } else { 0. });
+        }
+    }
+
     #[test]
     fn angular_steering_keeps_its_setpoint_history_and_rejects_a_bad_one() {
         let mut bodies = vec![
@@ -641,16 +774,24 @@ mod tests {
         else {
             unreachable!()
         };
-        for (setpoint_input, dt) in [(1.5, 0.001), (0.1, f64::INFINITY)] {
+        let history = |rate, since, updated| SetpointState {
+            value: input,
+            rate,
+            since,
+            updated,
+        };
+        for setpoint in [
+            history(0., 0.001, Some(1.5)),
+            history(0., f64::INFINITY, Some(0.1)),
+            history(f64::NAN, 0., None),
+            history(0., -1e-3, None),
+        ] {
             let invalid = Drive {
                 kind: Kind::AngularSteering {
                     neutral,
                     travel,
                     input,
-                    setpoint: Some(Setpoint {
-                        input: setpoint_input,
-                        dt,
-                    }),
+                    setpoint: Some(setpoint),
                 },
                 ..arm
             };

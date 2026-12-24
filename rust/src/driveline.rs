@@ -13,7 +13,8 @@ use crate::{
 mod json;
 mod simple;
 pub use json::ShaftSpec;
-pub use simple::SimpleDriveline;
+pub use simple::{SimpleDriveline, SimpleLine};
+mod control;
 mod speeds;
 mod torque;
 pub mod track;

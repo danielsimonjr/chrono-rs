@@ -230,12 +230,17 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             Some(())
         }
         Response::Degressive {
-            coefficient,
+            coefficients: [closing, opening],
             compression,
             expansion,
         } => {
-            w.u8(3)?;
-            w.f64(*coefficient)?;
+            // Records with one coefficient for both strokes keep their form.
+            let split = closing != opening;
+            w.u8(if split { 5 } else { 3 })?;
+            w.f64(*closing)?;
+            if split {
+                w.f64(*opening)?;
+            }
             w.f64(*compression)?;
             w.f64(*expansion)
         }
@@ -305,11 +310,14 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
             }
             Some(Response::Map { deformation, rows })
         }
-        3 => Some(Response::Degressive {
-            coefficient: r.f64()?,
-            compression: r.f64()?,
-            expansion: r.f64()?,
-        }),
+        3 => {
+            let coefficient = r.f64()?;
+            Some(Response::Degressive {
+                coefficients: [coefficient; 2],
+                compression: r.f64()?,
+                expansion: r.f64()?,
+            })
+        }
         4 => {
             let mut v = [0.; 6];
             for x in &mut v {
@@ -319,6 +327,16 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
                 window: [v[0], v[1]],
                 midstroke: [v[2], v[3]],
                 bump: [v[4], v[5]],
+            })
+        }
+        5 => {
+            let coefficients = [r.f64()?, r.f64()?];
+            // Equal coefficients are written with tag 3.
+            (coefficients[0] != coefficients[1]).then_some(())?;
+            Some(Response::Degressive {
+                coefficients,
+                compression: r.f64()?,
+                expansion: r.f64()?,
             })
         }
         _ => None,
@@ -3770,7 +3788,12 @@ mod tests {
         let dampers = [
             damper_map(),
             Response::Degressive {
-                coefficient: 30.,
+                coefficients: [30.; 2],
+                compression: 0.5,
+                expansion: 0.25,
+            },
+            Response::Degressive {
+                coefficients: [30., 70.],
                 compression: 0.5,
                 expansion: 0.25,
             },
@@ -3825,7 +3848,7 @@ mod tests {
         };
         let zero = Response::Linear(0.);
         let degressive = Response::Degressive {
-            coefficient: 1.,
+            coefficients: [1.; 2],
             compression: 1.,
             expansion: 2.,
         };
@@ -3847,7 +3870,7 @@ mod tests {
             record(
                 zero,
                 Response::Degressive {
-                    coefficient: -1.,
+                    coefficients: [1., -1.],
                     compression: 1.,
                     expansion: 1.,
                 },

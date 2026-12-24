@@ -21,14 +21,20 @@
 #        locking limits [N.m];
 #      kind 2 SimpleDriveline: front torque fraction, front and rear
 #        differential maximum biases, front and rear conical gear ratios;
-#      kind 3 SimpleDrivelineXWD: differential maximum bias.
+#      kind 3 SimpleDrivelineXWD: differential maximum bias;
+#      kind 5 ShaftsDriveline8WD: motor block direction xyz, axle direction
+#        xyz, inertias [kg.m2] of the driveshaft, the group and axle
+#        differential input shafts and the axle differential boxes, the axle
+#        conical gear ratio, the axle, group and central differential locking
+#        limits [N.m].
 #    Variants count the rows from 0: the 2WD classes, the 4WD classes, then
 #    the simple drivelines, each kind in alphabetical order of the folder,
 #    then those of the Duro, Kraz, MTV and Unimog U401 models in the same order,
 #    then one block of the MAN, mrole and UAZBUS classes, kinds 0 to 3 in
-#    turn. mrole_Driveline6WD and mrole_Driveline8WD are left out: the C++
-#    has no JSON template for ChShaftsDriveline6WD and ChShaftsDriveline8WD,
-#    and the port no reader.
+#    turn, then mrole_Driveline6WD (kind 4, the columns of kind 1) and
+#    mrole_Driveline8WD. The C++ has no JSON template for the last two: their
+#    keys are those of the port templates ShaftsDriveline6WD and 8WD, without
+#    a round trip.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys.
@@ -79,6 +85,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/man/MAN_5t_SimpleDrivelineXWD.h"
 #include "chrono_models/vehicle/mrole/driveline/mrole_Driveline2WD.h"
 #include "chrono_models/vehicle/mrole/driveline/mrole_Driveline4WD.h"
+#include "chrono_models/vehicle/mrole/driveline/mrole_Driveline6WD.h"
+#include "chrono_models/vehicle/mrole/driveline/mrole_Driveline8WD.h"
 #include "chrono_models/vehicle/mrole/driveline/mrole_SimpleDriveline.h"
 #include "chrono_models/vehicle/mrole/driveline/mrole_SimpleDrivelineXWD.h"
 #include "chrono_models/vehicle/uaz/UAZBUS_Driveline2WD.h"
@@ -105,9 +113,11 @@ static Doc doc2(const std::string& vehicle, const std::string& name, ChShaftsDri
     return d;
 }
 
-static Doc doc4(const std::string& vehicle, const std::string& name, ChShaftsDriveline4WD& x) {
+// The 4WD and 6WD classes have the same getters.
+template <class D>
+static Doc doc4(const std::string& vehicle, const std::string& name, D& x, const char* type = "ShaftsDriveline4WD") {
     Doc d;
-    modeldoc::header(d, vehicle, name, "Driveline", "ShaftsDriveline4WD");
+    modeldoc::header(d, vehicle, name, "Driveline", type);
     directions(d, x);
     d.n("Shaft Inertia|Driveshaft", x.GetDriveshaftInertia());
     d.n("Shaft Inertia|Front Driveshaft", x.GetToFrontDiffShaftInertia());
@@ -147,12 +157,37 @@ static std::vector<double> values2(ChShaftsDriveline2WD& x) {
     return v;
 }
 
-static std::vector<double> values4(ChShaftsDriveline4WD& x) {
+template <class D>
+static std::vector<double> values4(D& x) {
     auto v = dirs(x);
     for (double y : {x.GetDriveshaftInertia(), x.GetToFrontDiffShaftInertia(), x.GetToRearDiffShaftInertia(),
                      x.GetCentralDifferentialBoxInertia(), x.GetFrontDifferentialBoxInertia(),
                      x.GetRearDifferentialBoxInertia(), x.GetFrontConicalGearRatio(), x.GetRearConicalGearRatio(),
                      x.GetAxleDifferentialLockingLimit(), x.GetCentralDifferentialLockingLimit()})
+        v.push_back(y);
+    return v;
+}
+
+static Doc doc8(const std::string& vehicle, const std::string& name, ChShaftsDriveline8WD& x) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Driveline", "ShaftsDriveline8WD");
+    directions(d, x);
+    d.n("Shaft Inertia|Driveshaft", x.GetDriveshaftInertia());
+    d.n("Shaft Inertia|Group Differential Input Shaft", x.GetGroupDiffInputShaftInertia());
+    d.n("Shaft Inertia|Axle Differential Input Shaft", x.GetAxleDiffInputShaftInertia());
+    d.n("Shaft Inertia|Axle Differential Box", x.GetAxleDiffBoxInertia());
+    d.n("Gear Ratio|Axle Conical Gear", x.GetAxleDiffConicalGearRatio());
+    d.n("Axle Differential Locking Limit", x.GetAxleDifferentialLockingLimit());
+    d.n("Group Differential Locking Limit", x.GetGroupDifferentialLockingLimit());
+    d.n("Central Differential Locking Limit", x.GetCentralDifferentialLockingLimit());
+    return d;
+}
+
+static std::vector<double> values8(ChShaftsDriveline8WD& x) {
+    auto v = dirs(x);
+    for (double y : {x.GetDriveshaftInertia(), x.GetGroupDiffInputShaftInertia(), x.GetAxleDiffInputShaftInertia(),
+                     x.GetAxleDiffBoxInertia(), x.GetAxleDiffConicalGearRatio(), x.GetAxleDifferentialLockingLimit(),
+                     x.GetGroupDifferentialLockingLimit(), x.GetCentralDifferentialLockingLimit()})
         v.push_back(y);
     return v;
 }
@@ -288,6 +323,11 @@ int main(int, char** argv) {
         mrole::mrole_SimpleDrivelineXWD rx("driveline");
         xwd("man", "MAN_5t_SimpleDrivelineXWD", mx);
         xwd("mrole", "mrole_SimpleDrivelineXWD", rx);
+        // Never destroyed: ~ChShaftsDriveline6WD and 8WD read their central differential without checking that Initialize made it.
+        auto& r6 = *new mrole::mrole_Driveline6WD("driveline");
+        auto& r8 = *new mrole::mrole_Driveline8WD("driveline");
+        record(4, doc4("mrole", "mrole_Driveline6WD", r6, "ShaftsDriveline6WD"), values4(r6), values4(r6));
+        record(5, doc8("mrole", "mrole_Driveline8WD", r8), values8(r8), values8(r8));
     }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
@@ -301,7 +341,7 @@ for class in artcar/ARTcar_Driveline4WD bmw/BMW_E90_Driveline citybus/CityBus_Dr
     hmmwv/driveline/HMMWV_{Driveline2WD,Driveline4WD,SimpleDriveline} jeep/Cherokee_Driveline4WD sedan/Sedan_Driveline2WD \
     duro/Duro_Driveline4WD kraz/Kraz_tractor_Driveline mtv/FMTV_{Driveline4WD,SimpleDriveline} unimog/U401_Driveline{2WD,4WD} \
     man/MAN_5t_{Driveline4WD,SimpleDriveline,SimpleDrivelineXWD} \
-    mrole/driveline/mrole_{Driveline2WD,Driveline4WD,SimpleDriveline,SimpleDrivelineXWD} uaz/UAZBUS_Driveline{2WD,4WD}; do
+    mrole/driveline/mrole_{Driveline2WD,Driveline4WD,Driveline6WD,Driveline8WD,SimpleDriveline,SimpleDrivelineXWD} uaz/UAZBUS_Driveline{2WD,4WD}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

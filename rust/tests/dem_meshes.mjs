@@ -1,7 +1,7 @@
 // Run from the repository root after building the release Wasm module.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDem, parseObj, parseStl, resumeDem } from "../web/chrono.mjs";
+import { createDem, parseObj, parseStl, resumeDem, demRestitutionBeta } from "../web/chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -44,7 +44,10 @@ const material = await createDem(module, { ...box, stiffness: undefined, damping
     material: { young: 300, poisson: 0, restitution: Math.exp(-Math.PI) },
     meshes: [{ ...mesh, ...flipped }] });
 await material.step(dt);
-near(material.mesh(0).force[2], 25 + 0.5 * Math.sqrt(2 * (5 / 6) * 1.5 * 150));
+// beta = -1/sqrt(2) for restitution exp(-pi) in double; the float lines of the
+// C++ give demRestitutionBeta, which scales the damping.
+const betaScale = -Math.SQRT2 * await demRestitutionBeta(module, Math.exp(-Math.PI), { boundary: true });
+near(material.mesh(0).force[2], 25 + 0.5 * Math.sqrt(2 * (5 / 6) * 1.5 * 150) * betaScale);
 
 // The grain lies on the diagonal of the triangulated quad. The two faces
 // stretch one shared shear spring, which remains loaded when the plate stops.

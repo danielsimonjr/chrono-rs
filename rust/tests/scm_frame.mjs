@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
+// The ray-cast and recorded-node counters are checked by terrain_scm.mjs.
+const contactCounts = ({ hits, patches, active }) => ({ hits, patches, active });
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -53,7 +55,7 @@ for (const source of [
     assert.deepEqual(world.scmGrid().origin, source.origin ?? grid.origin);
     near3(world.scmWorldSurface(2, 2).position, [3.25, 4, 4.75]);
     world.step(dt);
-    assert.deepEqual(world.scmStats(), { hits: 1, patches: 1, active: 1 });
+    assert.deepEqual(contactCounts(world.scmStats()), { hits: 1, patches: 1, active: 1 });
     const local = world.scmSurface(1, 1);
     assert.deepEqual(world.scmSample(0, 0), local);
     near(local.level, -0.125);

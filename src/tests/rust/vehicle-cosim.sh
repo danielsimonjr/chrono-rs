@@ -14,6 +14,10 @@
 #     M,rank,seq,op,peer,tag,datatype,count,values...   op 0 send, 1 recv, 2 allgather
 #       (datatype 0 int, 1 float, 2 double, 3 char; allgather: own value then all values)
 #     D,step,time,location,lin_vel,ang_vel,slip,filtered_slip,dbp,filtered_dbp   (rank 0 after Advance)
+#   vehicle-cosim-tire-output.csv: the files that the tire node of the rigid run writes in
+#     OutputData(0) after the last step, one row per line, the space-separated tokens as printed:
+#     E,tokens  results.dat    I,tokens  mesh_info.dat
+#     V,tokens  simulation/mesh_state_00001.dat    L,tokens  simulation/terrain_force_00001.dat
 #   vehicle-cosim-dbp.csv: motor functions and slip of both DBP rigs (see the D/F/S/A rows below).
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
@@ -120,6 +124,8 @@ int main(int argc, char** argv) {
                          rig->GetDBP(), rig->GetFilteredDBP());
         }
     }
+    if (rank == TIRE_NODE_RANK(0) && !bypass)
+        node->OutputData(0);
     trace_close();
     MPI_Finalize();
     return 0;
@@ -205,3 +211,11 @@ for run in rigid:rigid:3 scm:rigid:3 bypass:bypass:3 other:rigid:4; do
     (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n "$ranks" "$tmp/rig" "$kind" 300 "$tmp/$name" "$root/data" "$tire" > "$tmp/$name.log")
     for ((r = 0; r < ranks; r++)); do cat "$tmp/$name.$r"; done > "$out/vehicle-cosim-$name.csv"
 done
+fields() { awk -v head="$1" '{ $1 = $1; gsub(/ /, ","); print head "," $0 }' "$2"; }
+dir=$(ls -d "$tmp"/rigid_dir/TIRE*)
+{
+    fields E "$dir/results.dat"
+    fields I "$dir/mesh_info.dat"
+    fields V "$dir/simulation/mesh_state_00001.dat"
+    fields L "$dir/simulation/terrain_force_00001.dat"
+} > "$out/vehicle-cosim-tire-output.csv"

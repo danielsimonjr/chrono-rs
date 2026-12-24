@@ -2,17 +2,17 @@ name	line	rust	js	evidence
 class ChApi ChFunctionRamp	27	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law. Intercept and slope are arguments.
 ChFunctionRamp()	29	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: intercept 0, slope 1.
 ChFunctionRamp(double y0, double ang_coeff)	30	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture id 1.
-ChFunctionRamp(const ChFunctionRamp& other)	31	missing	missing	missing — not needed: plain values are Copy.
-~ChFunctionRamp()	32	missing	missing	missing — not needed: automatic cleanup.
-Clone()	35	missing	missing	missing — not needed: plain values are Copy.
-GetType()	37	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+ChFunctionRamp(const ChFunctionRamp& other)	31	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionRamp()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	35	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	37	rust/src/function_law.rs RampFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	39	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 0.
 GetDer(double x)	40	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
 GetDer2(double x)	41	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2 is zero.
 GetDer3(double x)	42	rust/src/functions.rs ramp	createScalarFunctions.ramp	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 3 is zero.
 SetStartVal(double y0)	45	rust/src/chrono_archive/functions/library.rs FunctionLibrary::set_ramp	createFunctionLibrary.setRamp	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Edits intercept and slope together.
-GetStartVal()	48	missing	missing	missing — The stateless law takes the intercept as an argument.
+GetStartVal()	48	rust/src/function_law.rs RampFunction::start_val	createFunctionLaw law.getStartVal	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 0, then -1.
 SetAngularCoeff(double ang_coeff)	51	rust/src/chrono_archive/functions/library.rs FunctionLibrary::set_ramp	createFunctionLibrary.setRamp	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Edits intercept and slope together.
-GetAngularCoeff()	54	missing	missing	missing — The stateless law takes the slope as an argument.
+GetAngularCoeff()	54	rust/src/function_law.rs RampFunction::angular_coeff	createFunctionLaw law.getAngularCoeff	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1, then 3.
 ArchiveOut(ChArchiveOut& archive_out)	57	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Writes m_y0 and m_ang_coeff.
 ArchiveIn(ChArchiveIn& archive_in)	60	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Reads m_y0 and m_ang_coeff.

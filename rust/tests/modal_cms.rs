@@ -1,5 +1,6 @@
-//! Replay of `ChCmsAssembly` (modal-cms.sh): seven reductions of a slewing-beam part, a free
-//! floating beam with an internal body and a Reissner shell, each followed by three reduced states.
+//! Replay of `ChCmsAssembly` (modal-cms.sh): ten reductions of a slewing-beam part, a free
+//! floating beam with an internal body and a Reissner shell (the last three with the static
+//! correction mode, two of them in the Herting basis), each followed by three reduced states.
 //! The reductions take Chrono's modes (`CmsAssembly::reduce_with_modes`), so the algebra is compared
 //! directly; `reduce` with the Rust eigenvalue solver is compared separately.
 //!
@@ -47,7 +48,6 @@ impl Reader {
 
 struct Model {
     id: usize,
-    kind: usize,
     assembly: CmsAssembly,
     gravity: Vec3,
 }
@@ -148,6 +148,7 @@ fn parse_model(line: &str) -> Input {
         static_correction: correction,
         internal_nodes_update: correction || kind == 1,
         automatic_gravity: kind == 1,
+        modal_solver: Default::default(),
         // Chrono's Jacobian of the floating frame; no damping input of the fixture is rejected.
         quirks: CmsQuirks {
             compiled_quirks: true,
@@ -194,7 +195,7 @@ fn parse_model(line: &str) -> Input {
 fn read_model(line: &str, check: &mut Check, compiled_quirks: bool) -> Model {
     let Input {
         id,
-        kind,
+        kind: _,
         model,
         settings,
         damping,
@@ -238,7 +239,6 @@ fn read_model(line: &str, check: &mut Check, compiled_quirks: bool) -> Model {
     r.done();
     Model {
         id,
-        kind,
         assembly: a,
         gravity,
     }
@@ -296,7 +296,9 @@ fn replay_state(model: &mut Model, line: &str, check: &mut Check) {
     check.compare(&tag("modal M"), t.mass.data(), r.mat().data(), tol);
     check.compare(&tag("modal K"), t.stiffness.data(), r.mat().data(), tol);
     check.compare(&tag("modal R"), t.damping.data(), r.mat().data(), tol);
-    if model.kind != 1 && !matches!(model.id, 5) {
+    // As the generator: the internal items are recovered in the update when SetInternalNodesUpdate
+    // is on (before the forces update the static correction mode), and on request otherwise.
+    if !a.settings().internal_nodes_update {
         a.update_internal_state();
     }
     let (full_x, full_v) = a.full_state();
@@ -321,7 +323,7 @@ fn reductions_and_states_match_chrono() {
             }
             models += 1;
         }
-        assert_eq!(models, 7);
+        assert_eq!(models, 10);
     }
     eprintln!(
         "worst fraction of the tolerance {:.3e} ({})",
@@ -396,6 +398,74 @@ fn reduction_with_the_rust_eigenvalue_solver() {
                 );
             }
         }
+    }
+    eprintln!(
+        "worst fraction of the tolerance {:.3e} ({})",
+        check.worst, check.name
+    );
+}
+
+// The reductions with the Rust modes and with Chrono's modes span the same subspace and have the
+// same reduced eigenvalues, whatever the signs of the modes and the rotations inside a repeated
+// pair: the orthogonal projector Psi (Psi' Psi)^-1 Psi' onto the columns of the reduction matrix
+// and the eigenvalues of the pencil (K_red, M_red) do not depend on a change of basis of the
+// modal coordinates. Both are compared at 1e-8 where the comparison itself is that accurate. The
+// reduced mass matrices of models 5, 7 and 9 have condition numbers of 1.3e9, 5.1e9 and 6.8e12:
+// a well conditioned change of the modal basis of Chrono's own matrices, which changes no
+// eigenvalue, already moves their power sums by up to 1.9e-7, 2.5e-7 and 1.9e-5. Their power sums
+// are compared at 2e-7. The projector of model 9 moves by 7.5e-7 in the same way and is compared at
+// 5e-7.
+#[test]
+fn rust_modes_span_the_reduction_of_chrono() {
+    let solver = KrylovSchurSolver {
+        tolerance: 1e-10,
+        max_iterations: 500,
+    };
+    let mut check = Check::new();
+    let projector = |psi: &Mat| {
+        let gram = psi.tr_mul(psi);
+        psi.mul(&gram.solve(&psi.transpose()).unwrap())
+    };
+    // Traces of the powers of M_red^-1 K_red, the power sums of the reduced eigenvalues (K_red
+    // is only semidefinite for a floating assembly, so the eigenvalues are not solved for).
+    let pencil = |a: &CmsAssembly| {
+        let (m, k, _) = a.reduced_matrices();
+        let mk = m.solve(k).unwrap();
+        let trace = |x: &Mat| (0..x.rows()).map(|i| x.get(i, i)).sum::<f64>();
+        let mk2 = mk.mul(&mk);
+        vec![trace(&mk), trace(&mk2), trace(&mk2.mul(&mk))]
+    };
+    for input in inputs() {
+        let tag = |s: &str| format!("model {} {s}", input.id);
+        let num_modes = input.modes.eigenvalues.len();
+        let a = CmsAssembly::reduce(
+            &input.model,
+            input.settings,
+            &input.damping,
+            num_modes,
+            &solver,
+        )
+        .unwrap();
+        let b = CmsAssembly::reduce_with_modes(
+            &input.model,
+            input.settings,
+            &input.damping,
+            input.modes.clone(),
+        )
+        .unwrap();
+        check.compare(
+            &tag("projector"),
+            projector(a.reduction_matrix()).data(),
+            projector(b.reduction_matrix()).data(),
+            if input.id == 9 { 5e-7 } else { 1e-8 },
+        );
+        let (pa, pb) = (pencil(&a), pencil(&b));
+        let tol = if matches!(input.id, 5 | 7 | 9) {
+            2e-7
+        } else {
+            1e-8
+        };
+        check.compare(&tag("reduced eigenvalue power sums"), &pa, &pb, tol);
     }
     eprintln!(
         "worst fraction of the tolerance {:.3e} ({})",
@@ -577,6 +647,73 @@ fn damping_quirks() {
 
 // SetFullStateReset does nothing in the reduced state (ChCmsAssembly.cpp:1457); the default puts
 // the reduced state back to the initial configuration at rest.
+// The results of the modal analysis that Chrono computes in DoModalReduction (and clears after it)
+// are those printed by the generator before the reduction; the damping ratios follow from the
+// diagonal of the reduced matrices: alpha / (2 w) + beta w / 2 for Rayleigh damping of
+// Craig-Bampton modes, whose K_jj / M_jj is the eigenvalue.
+#[test]
+fn getters_of_the_modal_analysis_and_the_settings() {
+    let mut rayleigh = 0;
+    for input in inputs() {
+        let settings = CmsSettings {
+            quirks: CmsQuirks::default(),
+            ..input.settings
+        };
+        let a = CmsAssembly::reduce_with_modes(
+            &input.model,
+            settings,
+            &input.damping,
+            input.modes.clone(),
+        )
+        .unwrap();
+        assert_eq!(a.eigenvalues(), &input.modes.eigenvalues[..]);
+        assert_eq!(a.eigenvectors(), &input.modes.vectors[..]);
+        assert_eq!(*a.settings(), settings);
+        assert_eq!(
+            a.settings().automatic_gravity,
+            input.settings.automatic_gravity
+        );
+        let correction = input.settings.static_correction && input.settings.internal_nodes_update;
+        assert_eq!(a.uses_static_correction(), correction);
+        let (nb, _, nm) = a.sizes();
+        let (x, v) = a.state();
+        let (q, qd) = a.modal_coordinates();
+        assert_eq!((q, qd), (&x[7 * nb..], &v[6 * nb..]));
+        assert_eq!(q.len(), nm);
+        let count = input.modes.eigenvalues.len();
+        let ratios = a.damping_ratios();
+        assert_eq!(ratios.len(), count);
+        match input.damping {
+            CmsDamping::None => assert!(ratios.iter().all(|z| *z == Some(0.))),
+            CmsDamping::Rayleigh { alpha, beta }
+                if input.settings.reduction == ReductionType::CraigBampton =>
+            {
+                rayleigh += 1;
+                for (z, f) in ratios.iter().zip(a.frequencies()) {
+                    let w = std::f64::consts::TAU * f;
+                    let expected = alpha / (2. * w) + beta * w / 2.;
+                    assert!(
+                        (z.unwrap() - expected).abs() <= 1e-10 * expected,
+                        "{z:?} {expected}"
+                    );
+                }
+            }
+            _ => assert!(ratios.iter().all(|z| z.is_some_and(f64::is_finite))),
+        }
+        // Chrono returns no damping ratios (the fixture settings keep its quirks).
+        assert!(input.settings.quirks.compiled_quirks);
+        let b = CmsAssembly::reduce_with_modes(
+            &input.model,
+            input.settings,
+            &input.damping,
+            input.modes,
+        )
+        .unwrap();
+        assert!(b.damping_ratios().is_empty());
+    }
+    assert!(rayleigh > 0);
+}
+
 #[test]
 fn reset_to_the_initial_state() {
     let beam = &inputs()[0];

@@ -258,13 +258,19 @@ fn link_products_of_inertia_give_the_full_tensor() {
 }
 
 #[test]
-fn rejects_indefinite_link_products_and_arm_products() {
+fn rejects_indefinite_products_of_either_body() {
     let first = r#""Products of Inertia":      [0, 0, 0]"#;
-    for invalid in [
-        // Ixz above the geometric mean of Ixx and Izz: not positive definite.
-        HMMWV.replacen(first, r#""Products of Inertia": [0, 0.3, 0]"#, 1),
-        HMMWV.replace(first, r#""Products of Inertia": [0, 0.0001, 0]"#),
-    ] {
+    // Ixz above the geometric mean of Ixx and Izz: not positive definite.
+    let bad = r#""Products of Inertia": [0, 0.3, 0]"#;
+    let link = HMMWV.replacen(first, bad, 1);
+    let last = HMMWV.rfind(first).unwrap();
+    let arm = [&HMMWV[..last], bad, &HMMWV[last + first.len()..]].concat();
+    assert_ne!(link, arm);
+    for invalid in [link, arm] {
         assert!(PitmanSpec::from_json(&invalid).is_none(), "{invalid}");
     }
+    // The arm may have products, as the link.
+    let small = HMMWV.replace(first, r#""Products of Inertia": [0, 0.0001, 0]"#);
+    let spec = PitmanSpec::from_json(&small).unwrap();
+    assert_eq!(spec.arm.products, Vec3::new(0., 0.0001, 0.));
 }
