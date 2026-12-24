@@ -30,3 +30,9 @@ Your notes are pushed and the lead builds the pull request from them. Push to th
 ### models-cars1, models-cars2, models-trucks, models-tracked: what the lane wheeled-powertrain owns
 
 The lane wheeled-powertrain (branch rust-wheeled-powertrain) ports the simple-map engine and transmission of `WheeledVehicle`, SetInitWheelAngVel, the brake locking and the vehicle manifests with a Powertrain or tire key, and removes the duplicate driveline locks. Do not write these. A wrapper run that needs them stays open in your report with "waits for wheeled-powertrain".
+
+### motors-fix
+
+- Push what you have now (the commits after 291b769f and your report). Unpushed work is lost if the session ends.
+- The package examples that fail with "3 !== 2" and the mesh depth assertion (mesh-contact, mesh-pair, rolling-mesh, materials, incline, capsule, cylinder, contact-load and the others) are NOT defects of your lane or of another lane to find: main fixed them in commit 331ecc333e "Choose the contact law and solver of the packaged examples by name" (pull request 328). Your branch started before it. Run `git fetch origin main && git merge origin/main`, then run the package step again. Do not look for their cause.
+- A command that needs an approval (for example a shell script that runs rm) stops your session until a person answers. Do not delete with rm in a loop: write outputs to a new folder under /tmp/lane each time.
