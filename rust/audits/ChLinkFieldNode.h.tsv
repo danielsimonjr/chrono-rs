@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChIndexedNodes;  // forward ref	26	missing: forward declaration	missing	missing: forward declaration
-class ChFieldScalar;  // forward ref	30	missing: forward declaration	missing	missing: forward declaration
+class ChFieldScalar;  // forward ref	30	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldKind::Scalar ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldKind::Scalar ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/node_field.rs FieldKind::Scalar ports
 class ChApi ChLinkField	41	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Holds node 0 on ChFunctionRamp(320, 0.5) and node 11 at 290 K through six steps; temperatures within 1e-11, reactions within 1e-12.
 ChLinkField()	43	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
 ChLinkField(const ChLinkField& other)	44	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
-~ChLinkField()	45	missing: automatic cleanup	missing	missing: no state
+~ChLinkField()	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone()	48	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — TemperatureLink is Copy.
 GetNumAffectedCoords()	51	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One temperature per node of the link.
 GetNumConstraintsBilateral()	54	rust/src/field/thermal_model.rs ThermalModel::add_link	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One multiplier per link.
@@ -37,7 +37,7 @@ GetReaction2()	149	rust/src/field/thermal_model.rs ThermalModel::link_reaction	c
 class ChApi ChLinkFieldField	163	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Keeps T(5) − T(6) = 4 through six steps; temperatures within 1e-11, reactions within 1e-12.
 ChLinkFieldField()	165	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
 ChLinkFieldField(const ChLinkFieldField& other)	166	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
-~ChLinkFieldField()	167	missing: automatic cleanup	missing	missing: no state
+~ChLinkFieldField()	167	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone()	170	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — TemperatureLink is Copy.
 GetNumAffectedCoords()	173	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One temperature per node of the link.
 GetNumConstraintsBilateral()	176	rust/src/field/thermal_model.rs ThermalModel::add_link	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One multiplier per link.
