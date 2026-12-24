@@ -238,3 +238,43 @@ fn rejected_input_leaves_state_unchanged() {
     assert_eq!(l.violation(f64::INFINITY), None);
     assert_eq!(l.polar_force(0., 0., f64::NAN), None);
 }
+
+#[test]
+fn getters_read_back_the_settings_of_each_configuration() {
+    // ChLinkForce::GetActuatorForceTorque, GetSpringCoefficient, GetDampingCoefficient and the three modulation
+    // getters return the stored members; IsActive the flag.
+    let f = force(1);
+    assert!(f.is_active());
+    assert!(!force(3).is_active());
+    assert_eq!(f.actuator_force_torque(), 3.);
+    assert_eq!(f.spring_coefficient(), 10.);
+    assert_eq!(f.damping_coefficient(), 2.);
+    assert_eq!(f.actuator_modulation(), ramp(0.25, 0.5));
+    assert_eq!(f.spring_modulation(), ramp(1., 2.));
+    assert_eq!(f.damper_modulation(), sine(0.5, 0.75, 0.1, 1.5));
+    // The defaults of a new term: constant one for every modulation.
+    let fresh = LinkForce::new();
+    assert_eq!(fresh.actuator_modulation(), Modulation::Constant(1.));
+    assert_eq!(fresh.spring_modulation().pack(), [0., 1., 0., 0., 0.]);
+    // ChLinkLimit coefficient and modulation getters, defaults K = 1000 and R = 100.
+    let l = limit(1);
+    assert_eq!(l.spring_coefficient_max(), 800.);
+    assert_eq!(l.spring_coefficient_min(), 1200.);
+    assert_eq!(l.damping_coefficient_max(), 40.);
+    assert_eq!(l.damping_coefficient_min(), 60.);
+    let l = limit(2);
+    assert_eq!(l.spring_coefficient_max(), 1000.);
+    assert_eq!(l.damping_coefficient_min(), 100.);
+    assert_eq!(l.spring_modulation_max(), ramp(1., 0.5));
+    assert_eq!(l.spring_modulation_min(), step(0., 0.5, 1., 2.));
+    assert_eq!(l.damper_modulation_max(), Modulation::Constant(1.));
+    assert_eq!(l.damper_modulation_min(), sine(0.5, 1., 0., 1.));
+    assert_eq!(
+        limit(6).polar_angle_modulation_max(),
+        sine(0.2, 0.5, 0.1, 1.)
+    );
+    // Copies are values: a changed copy leaves the original as it was (ChLinkForce and ChLinkLimit copy constructors).
+    let mut copy = f;
+    assert!(copy.set_spring_coefficient(5.));
+    assert_eq!(f.spring_coefficient(), 10.);
+}

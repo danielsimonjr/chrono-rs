@@ -25890,12 +25890,20 @@ function modulationArguments(modulation) {
     return [kind, ...values, 0, 0, 0].slice(0, 5);
 }
 
+// The modulation object of five packed values: the inverse of modulationArguments.
+function modulationObject([kind, a, b, c, d]) {
+    return [{ kind: "constant", value: a }, { kind: "ramp", intercept: a, slope: b },
+        { kind: "sine", amplitude: a, frequencyHz: b, phase: c, shift: d },
+        { kind: "sineStep", start: a, end: b, from: c, to: d }][kind];
+}
+
 // ChLinkForce: actuator, spring and damper terms of one link coordinate.
 export async function createLinkForce(source, { active = false, actuator = 0, stiffness = 0, damping = 0,
     actuatorModulation, springModulation, damperModulation } = {}) {
     check(typeof active === "boolean" && [actuator, stiffness, damping].every(Number.isFinite));
     const wasm = await instantiate(source);
     wasm.link_force_init();
+    const state = () => Array.from(geometryResult(wasm, wasm.link_force_state()));
     const set = (field, value) => check(wasm.link_force_set(field, value));
     const modulate = (target, modulation) =>
         check(wasm.link_force_modulation(target, ...modulationArguments(modulation)));
@@ -25912,6 +25920,13 @@ export async function createLinkForce(source, { active = false, actuator = 0, st
             const [actuator, spring, damper, total] = geometryResult(wasm, wasm.link_force_eval(x, xDt, t));
             return { actuator, spring, damper, total };
         },
+        isActive: () => state()[0] === 1,
+        getActuatorForceTorque: () => state()[1],
+        getSpringCoefficient: () => state()[2],
+        getDampingCoefficient: () => state()[3],
+        getActuatorModulation: () => modulationObject(state().slice(4, 9)),
+        getSpringModulation: () => modulationObject(state().slice(9, 14)),
+        getDamperModulation: () => modulationObject(state().slice(14, 19)),
     };
     object.setActive(active);
     object.setActuatorForceTorque(actuator);
@@ -25933,6 +25948,7 @@ const LINK_LIMIT_MODULATIONS = { springMax: 0, springMin: 1, damperMax: 2, dampe
 export async function createLinkLimit(source) {
     const wasm = await instantiate(source);
     wasm.link_limit_init();
+    const coefficients = () => Array.from(geometryResult(wasm, wasm.link_limit_coefficients()));
     return {
         set(name, value) {
             const op = LINK_LIMIT_SETTERS[name];
@@ -25961,6 +25977,15 @@ export async function createLinkLimit(source) {
                 geometryResult(wasm, wasm.link_limit_eval(x, xDt, polar));
             return { violation, force, polarMax, polarForce };
         },
+        getSpringCoefficientMax: () => coefficients()[0],
+        getSpringCoefficientMin: () => coefficients()[1],
+        getDampingCoefficientMax: () => coefficients()[2],
+        getDampingCoefficientMin: () => coefficients()[3],
+        getSpringModulationMax: () => modulationObject(coefficients().slice(4, 9)),
+        getSpringModulationMin: () => modulationObject(coefficients().slice(9, 14)),
+        getDamperModulationMax: () => modulationObject(coefficients().slice(14, 19)),
+        getDamperModulationMin: () => modulationObject(coefficients().slice(19, 24)),
+        getPolarAngleModulationMax: () => modulationObject(coefficients().slice(24, 29)),
     };
 }
 

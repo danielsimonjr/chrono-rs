@@ -49,6 +49,26 @@ impl Modulation {
             _ => return None,
         })
     }
+
+    /// The flat record of [Self::unpack]: the kind, then four parameters, the unused ones zero.
+    pub fn pack(self) -> [f64; 5] {
+        match self {
+            Self::Constant(a) => [0., a, 0., 0., 0.],
+            Self::Ramp { intercept, slope } => [1., intercept, slope, 0., 0.],
+            Self::Sine {
+                amplitude,
+                frequency_hz,
+                phase,
+                shift,
+            } => [2., amplitude, frequency_hz, phase, shift],
+            Self::SineStep {
+                start,
+                end,
+                from,
+                to,
+            } => [3., start, end, from, to],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
