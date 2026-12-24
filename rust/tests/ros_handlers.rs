@@ -881,7 +881,7 @@ fn tf_registers_frames_sensors_and_urdf_links() {
 // fails a sensor handler whose sensor lacks the access filter.
 #[test]
 fn initialize_opens_the_cpp_endpoints() {
-    use chrono_rs::sensor::json::FilterKind as F;
+    use chrono_rs::sensor::json::FilterSpec as F;
     let ends = |e: Vec<Endpoint>| -> Vec<(String, &'static str, Qos, bool)> {
         e.into_iter()
             .map(|e| (e.topic, e.type_name, e.qos, e.subscribe))

@@ -15,7 +15,7 @@ use super::message::{Decoded, FieldError, MessageBuilder, Schema};
 use super::{manager::RosHandler, stamp, valid_frame, Clock, Reading};
 use crate::math::{Frame, Vec3};
 use crate::net::{NetError, Node, Qos};
-use crate::sensor::json::FilterKind;
+use crate::sensor::json::FilterSpec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandlerError {
@@ -84,7 +84,7 @@ fn subscriber(topic: &str, type_name: &'static str) -> Result<Endpoint, HandlerE
 /// list of a sensor holds a filter of the kind of `wanted` (the access
 /// filter that exposes its host buffer). The arguments of a filter do not
 /// matter, as the C++ looks for its type only.
-pub fn check_sensor_has_filter(filters: &[FilterKind], wanted: &FilterKind) -> bool {
+pub fn check_sensor_has_filter(filters: &[FilterSpec], wanted: &FilterSpec) -> bool {
     let kind = std::mem::discriminant(wanted);
     filters
         .iter()
@@ -95,8 +95,8 @@ pub fn check_sensor_has_filter(filters: &[FilterKind], wanted: &FilterKind) -> b
 /// The check of a sensor handler's Initialize. `None` is a handler that is
 /// given its readings without a sensor: nothing to check.
 fn require_filter(
-    filters: &Option<Vec<FilterKind>>,
-    wanted: FilterKind,
+    filters: &Option<Vec<FilterSpec>>,
+    wanted: FilterSpec,
 ) -> Result<(), HandlerError> {
     match filters {
         Some(list) if !check_sensor_has_filter(list, &wanted) => {
@@ -109,7 +109,7 @@ fn require_filter(
 /// Most sensor filters of a handler.
 pub const MAX_SENSOR_FILTERS: usize = 256;
 
-fn filter_list(filters: Vec<FilterKind>) -> Result<Option<Vec<FilterKind>>, HandlerError> {
+fn filter_list(filters: Vec<FilterSpec>) -> Result<Option<Vec<FilterSpec>>, HandlerError> {
     if filters.len() > MAX_SENSOR_FILTERS {
         return Err(HandlerError::Config);
     }
@@ -593,7 +593,7 @@ pub enum Axis3 {
 #[derive(Debug, Clone)]
 pub struct SensorHandler {
     axis: Axis3,
-    filters: Option<Vec<FilterKind>>,
+    filters: Option<Vec<FilterSpec>>,
     frame_id: String,
     topic: String,
     clock: Clock,
@@ -608,9 +608,9 @@ impl SensorHandler {
     /// access filter, then opens the Imu or MagneticField publisher.
     pub fn initialize(&self) -> Result<Vec<Endpoint>, HandlerError> {
         let (filter, type_name) = match self.axis {
-            Axis3::Acceleration => (FilterKind::AccelAccess, "sensor_msgs/msg/Imu"),
-            Axis3::AngularVelocity => (FilterKind::GyroAccess, "sensor_msgs/msg/Imu"),
-            Axis3::MagneticField => (FilterKind::MagnetAccess, "sensor_msgs/msg/MagneticField"),
+            Axis3::Acceleration => (FilterSpec::AccelAccess, "sensor_msgs/msg/Imu"),
+            Axis3::AngularVelocity => (FilterSpec::GyroAccess, "sensor_msgs/msg/Imu"),
+            Axis3::MagneticField => (FilterSpec::MagnetAccess, "sensor_msgs/msg/MagneticField"),
         };
         require_filter(&self.filters, filter)?;
         Ok(vec![publisher(&self.topic, type_name, Qos::DEFAULT)?])
@@ -620,7 +620,7 @@ impl SensorHandler {
     /// the access filter (CheckSensorHasFilter). Without a list the handler
     /// is given its readings directly and the check passes. More than
     /// [MAX_SENSOR_FILTERS] filters are refused with no change.
-    pub fn set_sensor_filters(&mut self, filters: Vec<FilterKind>) -> Result<(), HandlerError> {
+    pub fn set_sensor_filters(&mut self, filters: Vec<FilterSpec>) -> Result<(), HandlerError> {
         self.filters = filter_list(filters)?;
         Ok(())
     }
@@ -706,7 +706,7 @@ pub struct GpsFix {
 /// The covariance comes from the running mean of the local position.
 #[derive(Debug, Clone)]
 pub struct GpsHandler {
-    filters: Option<Vec<FilterKind>>,
+    filters: Option<Vec<FilterSpec>>,
     frame_id: String,
     topic: String,
     reference: Vec3,
@@ -723,7 +723,7 @@ impl GpsHandler {
     /// ChROSGPSHandler::Initialize: fails without a GPS access filter, then
     /// opens the NavSatFix publisher.
     pub fn initialize(&self) -> Result<Vec<Endpoint>, HandlerError> {
-        require_filter(&self.filters, FilterKind::GpsAccess)?;
+        require_filter(&self.filters, FilterSpec::GpsAccess)?;
         Ok(vec![publisher(
             &self.topic,
             "sensor_msgs/msg/NavSatFix",
@@ -735,7 +735,7 @@ impl GpsHandler {
     /// the access filter (CheckSensorHasFilter). Without a list the handler
     /// is given its readings directly and the check passes. More than
     /// [MAX_SENSOR_FILTERS] filters are refused with no change.
-    pub fn set_sensor_filters(&mut self, filters: Vec<FilterKind>) -> Result<(), HandlerError> {
+    pub fn set_sensor_filters(&mut self, filters: Vec<FilterSpec>) -> Result<(), HandlerError> {
         self.filters = filter_list(filters)?;
         Ok(())
     }
@@ -813,7 +813,7 @@ impl GpsHandler {
 /// ChROSCameraHandler: `sensor_msgs/msg/Image`, encoding `rgba8`, sensor-data QoS.
 #[derive(Debug, Clone)]
 pub struct CameraHandler {
-    filters: Option<Vec<FilterKind>>,
+    filters: Option<Vec<FilterSpec>>,
     frame_id: String,
     topic: String,
     width: u32,
@@ -825,7 +825,7 @@ impl CameraHandler {
     /// ChROSCameraHandler::Initialize: fails without an RGBA8 access filter,
     /// then opens the Image publisher with the sensor-data QoS.
     pub fn initialize(&self) -> Result<Vec<Endpoint>, HandlerError> {
-        require_filter(&self.filters, FilterKind::Rgba8Access)?;
+        require_filter(&self.filters, FilterSpec::Rgba8Access)?;
         Ok(vec![publisher(
             &self.topic,
             "sensor_msgs/msg/Image",
@@ -837,7 +837,7 @@ impl CameraHandler {
     /// the access filter (CheckSensorHasFilter). Without a list the handler
     /// is given its readings directly and the check passes. More than
     /// [MAX_SENSOR_FILTERS] filters are refused with no change.
-    pub fn set_sensor_filters(&mut self, filters: Vec<FilterKind>) -> Result<(), HandlerError> {
+    pub fn set_sensor_filters(&mut self, filters: Vec<FilterSpec>) -> Result<(), HandlerError> {
         self.filters = filter_list(filters)?;
         Ok(())
     }
@@ -944,7 +944,7 @@ pub enum LidarMessage {
 #[derive(Debug, Clone)]
 pub struct LidarHandler {
     kind: LidarMessage,
-    filters: Option<Vec<FilterKind>>,
+    filters: Option<Vec<FilterSpec>>,
     frame_id: String,
     topic: String,
     width: u32,
@@ -968,7 +968,7 @@ impl LidarHandler {
     /// ChROSLidarHandler::InitPointCloud2: fails without an XYZI access
     /// filter, then opens the PointCloud2 publisher (sensor-data QoS).
     pub fn init_point_cloud2(&self) -> Result<Vec<Endpoint>, HandlerError> {
-        require_filter(&self.filters, FilterKind::XyziAccess)?;
+        require_filter(&self.filters, FilterSpec::XyziAccess)?;
         Ok(vec![publisher(
             &self.topic,
             "sensor_msgs/msg/PointCloud2",
@@ -979,7 +979,7 @@ impl LidarHandler {
     /// ChROSLidarHandler::InitLaserScan: fails without a DI access filter,
     /// then opens the LaserScan publisher (sensor-data QoS).
     pub fn init_laser_scan(&self) -> Result<Vec<Endpoint>, HandlerError> {
-        require_filter(&self.filters, FilterKind::DiAccess)?;
+        require_filter(&self.filters, FilterSpec::DiAccess)?;
         Ok(vec![publisher(
             &self.topic,
             "sensor_msgs/msg/LaserScan",
@@ -991,7 +991,7 @@ impl LidarHandler {
     /// the access filter (CheckSensorHasFilter). Without a list the handler
     /// is given its readings directly and the check passes. More than
     /// [MAX_SENSOR_FILTERS] filters are refused with no change.
-    pub fn set_sensor_filters(&mut self, filters: Vec<FilterKind>) -> Result<(), HandlerError> {
+    pub fn set_sensor_filters(&mut self, filters: Vec<FilterSpec>) -> Result<(), HandlerError> {
         self.filters = filter_list(filters)?;
         Ok(())
     }

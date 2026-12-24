@@ -79,8 +79,8 @@ fn vec3(a: [f64; 3]) -> Vec3 {
 
 /// The filters without arguments that a sensor filter list may name, for
 /// the access-filter check of the sensor handlers.
-const NAMED_FILTERS: [crate::sensor::json::FilterKind; 14] = {
-    use crate::sensor::json::FilterKind as F;
+const NAMED_FILTERS: [crate::sensor::json::FilterSpec; 14] = {
+    use crate::sensor::json::FilterSpec as F;
     [
         F::Grayscale,
         F::R8Access,
@@ -102,7 +102,7 @@ const NAMED_FILTERS: [crate::sensor::json::FilterKind; 14] = {
 /// `filters` of a sensor handler description: the C++ class names of the
 /// filters of its sensor. `Some(None)` without the key, `None` for an
 /// unknown name or a list above MAX_SENSOR_FILTERS.
-fn filters(config: &Value) -> Option<Option<Vec<crate::sensor::json::FilterKind>>> {
+fn filters(config: &Value) -> Option<Option<Vec<crate::sensor::json::FilterSpec>>> {
     let Some(list) = config.get("filters") else {
         return Some(None);
     };

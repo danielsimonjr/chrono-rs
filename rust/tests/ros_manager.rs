@@ -398,7 +398,7 @@ fn subscription_counts_and_waits_for_messages() {
 #[test]
 fn a_handler_that_fails_to_initialize_changes_nothing() {
     use chrono_rs::ros::{CameraHandler, HandlerError};
-    use chrono_rs::sensor::json::FilterKind;
+    use chrono_rs::sensor::json::FilterSpec;
     let (mut sim, mut ros) = pair();
     let mut manager: RosManager<Box<dyn RosHandler>> = RosManager::new("failing").unwrap();
     manager
@@ -409,7 +409,7 @@ fn a_handler_that_fails_to_initialize_changes_nothing() {
         .unwrap();
     let mut camera = CameraHandler::new(0., "cam", "/cam", 2, 2).unwrap();
     camera
-        .set_sensor_filters(vec![FilterKind::R8Access])
+        .set_sensor_filters(vec![FilterSpec::R8Access])
         .unwrap();
     manager
         .register(&mut sim, Box::new(camera.clone()))
