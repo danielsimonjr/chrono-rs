@@ -23,7 +23,7 @@ fn padding(size: usize, align: usize) -> usize {
 
 /// Builds one size-prefixed buffer. Create every child object before the
 /// table that refers to it, as `flatc` generated code does.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Builder {
     // Bytes in reverse order: `rev[0]` is the last byte of the buffer.
     rev: Vec<u8>,
@@ -54,6 +54,11 @@ impl Builder {
 
     fn size(&self) -> u32 {
         self.rev.len() as u32
+    }
+
+    /// The byte count written so far (FlatBufferBuilder::GetSize).
+    pub fn written(&self) -> usize {
+        self.rev.len()
     }
 
     fn fill(&mut self, n: usize) {
@@ -226,17 +231,27 @@ impl Builder {
 
     /// `FinishSizePrefixed`: the result starts with the byte count that follows.
     pub fn finish_size_prefixed(mut self, root: Offset) -> Option<Vec<u8>> {
-        self.pre_align(8, self.min_align);
+        self.finish(root, true)
+    }
+
+    /// `Finish` (`size_prefixed`: `FinishSizePrefixed`) keeping the builder,
+    /// as FlatBufferBuilder does: objects built later go in front of the
+    /// finished bytes, which stay in the buffer, and the vtables written so
+    /// far are no longer shared (`clear_scratch`). Returns the whole buffer.
+    pub fn finish(&mut self, root: Offset, size_prefixed: bool) -> Option<Vec<u8>> {
+        self.pre_align(if size_prefixed { 8 } else { 4 }, self.min_align);
         self.align(4);
         let relative = self.size() - root.0 + 4;
         self.element(&relative.to_le_bytes());
-        let size = self.size();
-        self.element(&size.to_le_bytes());
+        if size_prefixed {
+            let size = self.size();
+            self.element(&size.to_le_bytes());
+        }
+        self.vtables.clear();
         if self.failed {
             return None;
         }
-        self.rev.reverse();
-        Some(self.rev)
+        Some(self.rev.iter().rev().copied().collect())
     }
 }
 

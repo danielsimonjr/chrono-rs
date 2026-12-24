@@ -5,13 +5,17 @@ use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     synchrono::{
+        agents::{scm_parameters, ScmTerrainAgent, StateAgent, TerrainLevels},
         decode_messages, encode_messages,
         environment::EnvironmentAgent,
         gps::{GpsCoord, GpsTools},
         lanes::{self, LaneHit, LaneMatch},
         manager::{Agent, Zombie, ZombieBudget},
-        messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
-        multipath::MultiPathSteering,
+        messages::{
+            AgentKey, ApproachLane, Envelope, FlatBuffersManager, MapState, NodeLevel, Payload,
+            SpatState,
+        },
+        multipath::{MultiPathAccDriver, MultiPathSteering},
         Message, VehicleState, WheeledChannel, WheeledReceiver,
     },
 };
@@ -401,6 +405,301 @@ pub extern "C" fn syn_env_message(packet: bool) -> usize {
     n
 }
 
+/// A SynChrono agent of the table: a vehicle or copter state agent or an
+/// SCM terrain agent.
+enum WasmAgent {
+    State(Box<StateAgent>),
+    Scm(ScmTerrainAgent),
+}
+
+impl WasmAgent {
+    fn agent(&mut self) -> &mut dyn Agent {
+        match self {
+            WasmAgent::State(a) => a.as_mut(),
+            WasmAgent::Scm(a) => a,
+        }
+    }
+}
+
+thread_local! {
+    static AGENTS: RefCell<Vec<Option<WasmAgent>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Open agents at once.
+const MAX_AGENTS: usize = 256;
+/// Nodes that an SCM agent keeps waiting or in its terrain: about 20 MiB.
+const MAX_SCM_NODES: usize = 1 << 19;
+/// Zombies that an SCM agent registers.
+const MAX_SCM_ZOMBIES: usize = 4096;
+
+fn input_json() -> Option<Value> {
+    INPUT.with_borrow(|bytes| Value::parse(std::str::from_utf8(bytes).ok()?))
+}
+
+fn json_key(v: &Value) -> Option<AgentKey> {
+    let a = v.as_array()?;
+    let id = |v: &Value| i32::try_from(v.as_i64()?).ok();
+    (a.len() == 2).then(|| Some(AgentKey::new(id(&a[0])?, id(&a[1])?)))?
+}
+
+fn json_nodes(v: &Value) -> Option<Vec<NodeLevel>> {
+    let list = v.as_array()?;
+    (list.len() <= MAX_SCM_NODES).then_some(())?;
+    list.iter()
+        .map(|n| {
+            let n = n.as_array()?;
+            let id = |v: &Value| i32::try_from(v.as_i64()?).ok();
+            let level = n.get(2)?.as_f64()?;
+            (n.len() == 3 && level.is_finite()).then_some(())?;
+            Some(NodeLevel {
+                x: id(&n[0])?,
+                y: id(&n[1])?,
+                level,
+            })
+        })
+        .collect()
+}
+
+fn levels_json<'a>(nodes: impl Iterator<Item = (&'a (i32, i32), &'a f64)>) -> Value {
+    Value::Array(
+        nodes
+            .map(|(&(x, y), &level)| {
+                Value::Array(vec![
+                    Value::Float(x.into()),
+                    Value::Float(y.into()),
+                    Value::Float(level),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn key_json(k: AgentKey) -> Value {
+    Value::Array(vec![
+        Value::Float(k.node.into()),
+        Value::Float(k.agent.into()),
+    ])
+}
+
+/// The AgentKey members of keys A (`a_node`, `a_agent`) and B as JSON in the
+/// input buffer: `{ keyString, uniqueId, hash, equal, less, flatbuffersKey }`
+/// for A, where `equal` and `less` are operator== and operator< against B
+/// (unique ids), `uniqueId` is null where it passes 32 bits, `hash` is the
+/// decimal text of operator() and `flatbuffersKey` the hexadecimal bytes of
+/// GetFlatbuffersKey. Returns the byte count.
+#[no_mangle]
+pub extern "C" fn syn_agent_key(a_node: i32, a_agent: i32, b_node: i32, b_agent: i32) -> usize {
+    let (a, b) = (
+        AgentKey::new(a_node, a_agent),
+        AgentKey::new(b_node, b_agent),
+    );
+    let hex: String = a
+        .flatbuffers_key()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let reply = Value::object(vec![
+        ("keyString", Value::Str(a.key_string())),
+        (
+            "uniqueId",
+            a.unique_id()
+                .map_or(Value::Null, |id| Value::Float(id.into())),
+        ),
+        (
+            "hash",
+            a.unique_hash()
+                .map_or(Value::Null, |h| Value::Str(h.to_string())),
+        ),
+        ("equal", Value::Bool(a.same_unique_id(&b))),
+        (
+            "less",
+            Value::Bool(a.cmp_unique_id(&b) == std::cmp::Ordering::Less),
+        ),
+        ("flatbuffersKey", Value::Str(hex)),
+    ])
+    .to_text();
+    let n = reply.len();
+    INPUT.with(|slot| slot.replace(reply.into_bytes()));
+    n
+}
+
+/// SynWheeledVehicleAgent, SynTrackedVehicleAgent and SynCopterAgent (KIND
+/// 0: the description message in the input buffer as the JSON of
+/// `synchrono::envelopes_to_json`, one envelope) or SynSCMTerrainAgent (KIND
+/// 1). Returns the agent id, or -1 for a bad description or a full table.
+#[no_mangle]
+pub extern "C" fn syn_agent_open(kind: u32) -> i32 {
+    let agent = match kind {
+        0 => {
+            let Some(description) = input_json().as_ref().and_then(Envelope::from_json) else {
+                return -1;
+            };
+            let Some(agent) = StateAgent::new(description.payload) else {
+                return -1;
+            };
+            WasmAgent::State(Box::new(agent))
+        }
+        1 => WasmAgent::Scm(ScmTerrainAgent::new()),
+        _ => return -1,
+    };
+    AGENTS.with_borrow_mut(|table| {
+        let id = match table.iter().position(Option::is_none) {
+            Some(free) => free,
+            None if table.len() < MAX_AGENTS => {
+                table.push(None);
+                table.len() - 1
+            }
+            None => return -1,
+        };
+        table[id] = Some(agent);
+        id as i32
+    })
+}
+
+/// A call OP on agent ID with its JSON argument in the input buffer; the JSON
+/// reply replaces it. Returns the reply length, or -1 for a refused call,
+/// which changes nothing.
+///
+/// 0 GetKey: `[node, agent]`; 1 SetKey `[node, agent]`; 2 Update; 3 the state
+/// of a state agent (an envelope of the kind of its description); 4 the
+/// nodes that a terrain step changed `[[x, y, level]]` (SCM); 5
+/// GatherMessages and 6 GatherDescriptionMessages: a list of envelopes; 7
+/// ProcessMessage (an envelope); 8 RegisterZombie `[node, agent]`; 9
+/// SetTerrain (`null` or `[[x, y, level]]`, SCM); 10 the terrain (SCM); 11
+/// the waiting changes (SCM); 12 the registered zombies (SCM); 13 close; 14
+/// SCMParameters (SCM, agent unchanged): `"soft"`, `"mid"`, `"hard"` or the
+/// eight values of SetParameters, giving the eight values of the soil; 15
+/// SetZombieVisualizationFilesFromJSON (state agent, the vehicle JSON text as
+/// a JSON string).
+#[no_mangle]
+pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
+    let arg = if matches!(op, 0 | 2 | 5 | 6 | 10..=13) {
+        Some(Value::Null)
+    } else {
+        input_json()
+    };
+    let Some(arg) = arg else {
+        return -1;
+    };
+    let reply = AGENTS.with_borrow_mut(|table| {
+        let slot = table.get_mut(id as usize)?;
+        if op == 13 {
+            return slot.take().map(|_| Value::Null);
+        }
+        let agent = slot.as_mut()?;
+        let reply = match (op, agent) {
+            (0, a) => key_json(a.agent().key()),
+            (1, a) => {
+                a.agent().set_key(json_key(&arg)?);
+                Value::Null
+            }
+            (2, a) => {
+                a.agent().update();
+                Value::Null
+            }
+            (3, WasmAgent::State(a)) => {
+                a.set_state(Envelope::from_json(&arg)?.payload)
+                    .then_some(())?;
+                Value::Null
+            }
+            (4, WasmAgent::Scm(a)) => {
+                let nodes = json_nodes(&arg)?;
+                (a.pending().len() + nodes.len() <= MAX_SCM_NODES).then_some(())?;
+                a.record(&nodes).then_some(())?;
+                Value::Null
+            }
+            (5 | 6, a) => {
+                let mut out = Vec::new();
+                if op == 5 {
+                    a.agent().gather_messages(&mut out);
+                } else {
+                    a.agent().gather_description_messages(&mut out);
+                }
+                Value::Array(out.iter().map(Envelope::to_json).collect())
+            }
+            (7, a) => {
+                let message = Envelope::from_json(&arg)?;
+                if let (WasmAgent::Scm(scm), Payload::Scm(state)) = (&*a, &message.payload) {
+                    let room = scm.terrain().map_or(0, |t| t.len()) + state.nodes.len();
+                    (room <= MAX_SCM_NODES).then_some(())?;
+                }
+                a.agent().process_message(&message);
+                Value::Null
+            }
+            (8, a) => {
+                let key = json_key(&arg)?;
+                if let WasmAgent::Scm(scm) = &*a {
+                    (scm.zombies().len() < MAX_SCM_ZOMBIES).then_some(())?;
+                }
+                a.agent().register_zombie(key);
+                Value::Null
+            }
+            (9, WasmAgent::Scm(a)) => {
+                let terrain = match arg {
+                    Value::Null => None,
+                    v => Some(
+                        json_nodes(&v)?
+                            .iter()
+                            .map(|n| ((n.x, n.y), n.level))
+                            .collect::<TerrainLevels>(),
+                    ),
+                };
+                a.set_terrain(terrain);
+                Value::Null
+            }
+            (10, WasmAgent::Scm(a)) => a.terrain().map_or(Value::Null, |t| levels_json(t.iter())),
+            (11, WasmAgent::Scm(a)) => levels_json(a.pending().iter()),
+            (12, WasmAgent::Scm(a)) => {
+                Value::Array(a.zombies().iter().map(|&k| key_json(k)).collect())
+            }
+            (14, WasmAgent::Scm(_)) => {
+                let soil = match &arg {
+                    Value::Str(name) if name == "soft" => scm_parameters::soft(),
+                    Value::Str(name) if name == "mid" => scm_parameters::mid(),
+                    Value::Str(name) if name == "hard" => scm_parameters::hard(),
+                    v => {
+                        let p = v
+                            .as_array()?
+                            .iter()
+                            .map(Value::as_f64)
+                            .collect::<Option<Vec<f64>>>()?;
+                        (p.len() == 8 && p.iter().all(|x| x.is_finite())).then_some(())?;
+                        scm_parameters::new(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
+                    }
+                };
+                let values = [
+                    soil.k_phi,
+                    soil.k_c,
+                    soil.n,
+                    soil.cohesion,
+                    soil.friction_deg,
+                    soil.janosi,
+                    soil.elastic,
+                    soil.damping,
+                ];
+                Value::Array(values.iter().map(|&x| Value::Float(x)).collect())
+            }
+            (15, WasmAgent::State(a)) => {
+                let Value::Str(text) = &arg else {
+                    return None;
+                };
+                a.set_zombie_visualization_files_from_json(text)
+                    .then_some(())?;
+                Value::Null
+            }
+            _ => return None,
+        };
+        Some(reply)
+    });
+    let Some(reply) = reply else {
+        return -1;
+    };
+    let text = reply.to_text();
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n as isize
+}
+
 thread_local! {
     static ZOMBIES: RefCell<Vec<Zombie>> = const { RefCell::new(Vec::new()) };
 }
@@ -511,6 +810,7 @@ pub extern "C" fn syn_zombies_json() -> usize {
 thread_local! {
     static MULTIPATH: RefCell<Option<MultiPathSteering>> = const { RefCell::new(None) };
     static PENDING_PATHS: RefCell<Vec<BezierCurve>> = const { RefCell::new(Vec::new()) };
+    static ACC: RefCell<Option<MultiPathAccDriver>> = const { RefCell::new(None) };
 }
 
 /// A path for ChMultiplePathSteeringController through the xyz points in the
@@ -530,6 +830,9 @@ pub extern "C" fn syn_multipath_path(closed: bool) -> isize {
     }) else {
         return -1;
     };
+    if let Some(index) = ACC.with_borrow_mut(|acc| acc.as_mut().map(|d| d.add_path(path.clone()))) {
+        return index as isize;
+    }
     MULTIPATH.with_borrow_mut(|state| match state {
         Some(c) => c.add_path(path) as isize,
         None => PENDING_PATHS.with_borrow_mut(|paths| {
@@ -628,6 +931,226 @@ pub extern "C" fn syn_multipath_advance(step: f64) -> usize {
             ]);
             v.len()
         })
+    })
+}
+
+/// The vehicle reference frame of ten values: position, rotation wxyz and
+/// velocity, in metres, and m/s, in parent axes.
+fn moving_of(v: &[f64]) -> Option<MovingFrame> {
+    let (pose, velocity) = v.split_first_chunk::<7>()?;
+    let &[vx, vy, vz] = velocity else {
+        return None;
+    };
+    Some(MovingFrame {
+        frame: frame_of(*pose),
+        velocity: Vec3::new(vx, vy, vz),
+        ..Default::default()
+    })
+}
+
+/// ChMultiPathFollowerACCDriver on the pending paths, tracking `lane`, named
+/// by the text in the input buffer. The data buffer holds the look-ahead
+/// distance, the steering gains (3), the speed gains (3), the desired speed,
+/// following time and minimum distance, the current distance and the
+/// reference frame (10, see `moving_of`). False, keeping the pending paths,
+/// for bad input.
+#[no_mangle]
+pub extern "C" fn syn_acc_init(lane: usize) -> bool {
+    let Some(name) = INPUT.with_borrow(|b| std::str::from_utf8(b).ok().map(str::to_owned)) else {
+        return false;
+    };
+    let driver = DATA.with_borrow(|v| {
+        let (&[lookahead, kp, ki, kd, skp, ski, skd, speed, gap, min, distance], rest) =
+            v.split_first_chunk::<11>()?;
+        let reference = moving_of(rest)?;
+        let mut steering = MultiPathSteering::new(PENDING_PATHS.with_borrow(Clone::clone), lane)?;
+        (steering.set_look_ahead_distance(lookahead) && steering.set_gains(kp, ki, kd))
+            .then_some(())?;
+        let control = crate::driver::AdaptiveSpeedController::new([skp, ski, skd])?;
+        MultiPathAccDriver::new(
+            steering, control, &name, speed, gap, min, distance, &reference,
+        )
+    });
+    let Some(driver) = driver else {
+        return false;
+    };
+    PENDING_PATHS.with_borrow_mut(Vec::clear);
+    ACC.with(|state| state.replace(Some(driver)));
+    true
+}
+
+/// A setting of the driver from the data buffer: SetDesiredSpeed (0),
+/// SetDesiredFollowingTime (1), SetDesiredFollowingMinDistance (2),
+/// SetCurrentDistance (3), SetThreshholdThrottle (4), changePath (5, the
+/// lane), the steering gains (6, three values) or the speed gains of
+/// GetSpeedController (7, three values). False and no change for bad input.
+#[no_mangle]
+pub extern "C" fn syn_acc_set(what: u32) -> bool {
+    ACC.with_borrow_mut(|state| {
+        let Some(d) = state.as_mut() else {
+            return false;
+        };
+        DATA.with_borrow(|v| match (what, v.as_slice()) {
+            (0, &[x]) => d.set_desired_speed(x),
+            (1, &[x]) => d.set_desired_following_time(x),
+            (2, &[x]) => d.set_desired_following_min_distance(x),
+            (3, &[x]) => d.set_current_distance(x),
+            (4, &[x]) => d.set_threshold_throttle(x),
+            (5, &[x]) => {
+                x.fract() == 0. && (0. ..=u32::MAX as f64).contains(&x) && d.change_path(x as usize)
+            }
+            (6, &[kp, ki, kd]) => d.steering_controller().set_gains(kp, ki, kd),
+            (7, &[kp, ki, kd]) => d.speed_controller().set_gains(kp, ki, kd),
+            _ => false,
+        })
+    })
+}
+
+/// Reset at the reference frame in the data buffer (10 values).
+#[no_mangle]
+pub extern "C" fn syn_acc_reset() -> bool {
+    ACC.with_borrow_mut(|state| {
+        DATA.with_borrow(|v| {
+            let Some(reference) = moving_of(v) else {
+                return false;
+            };
+            state
+                .as_mut()
+                .is_some_and(|d| d.reset(&reference).is_some())
+        })
+    })
+}
+
+/// Advance by `step` seconds at the reference frame in the data buffer.
+/// Writes the steering, throttle and braking; returns 3, or 0 for bad input.
+#[no_mangle]
+pub extern "C" fn syn_acc_advance(step: f64) -> usize {
+    ACC.with_borrow_mut(|state| {
+        DATA.with_borrow_mut(|v| {
+            let Some(reference) = moving_of(v) else {
+                return 0;
+            };
+            let Some(u) = state.as_mut().and_then(|d| d.advance(&reference, step)) else {
+                return 0;
+            };
+            v.clear();
+            v.extend([u.steering, u.throttle, u.brake]);
+            3
+        })
+    })
+}
+
+/// The desired speed, following time, minimum distance, current distance,
+/// throttle threshold, the speed of the speed controller at its last step,
+/// the lane and the path count (8 values in the data buffer), or 0.
+#[no_mangle]
+pub extern "C" fn syn_acc_settings() -> usize {
+    ACC.with_borrow_mut(|state| {
+        let Some(d) = state.as_mut() else {
+            return 0;
+        };
+        let mut out = d.settings().to_vec();
+        out.push(d.speed_controller().current_speed());
+        out.push(d.steering_controller().lane() as f64);
+        out.push(d.paths().len() as f64);
+        DATA.with(|v| v.replace(out));
+        8
+    })
+}
+
+/// ExportPathPovray as a JSON array of include texts in the input buffer;
+/// COMPILED_QUIRKS 1 gives only the last path, as the C++ file keeps it.
+/// Returns the byte count, or 0.
+#[no_mangle]
+pub extern "C" fn syn_acc_povray(compiled_quirks: u32) -> usize {
+    if compiled_quirks > 1 {
+        return 0;
+    }
+    let Some(texts) =
+        ACC.with_borrow(|state| state.as_ref()?.export_path_povray(compiled_quirks == 1))
+    else {
+        return 0;
+    };
+    let text = Value::Array(texts.into_iter().map(Value::Str).collect()).to_text();
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
+/// GetPath: the control points of path `index` of the ACC driver (ACC 1) or
+/// of the steering controller (0) as x, y, z in the data buffer. Returns the
+/// value count, or 0.
+#[no_mangle]
+pub extern "C" fn syn_multipath_points(acc: u32, index: usize) -> usize {
+    let points: Option<Vec<f64>> = match acc {
+        0 => MULTIPATH.with_borrow(|s| {
+            Some(
+                s.as_ref()?
+                    .paths()
+                    .get(index)?
+                    .points()
+                    .flat_map(|p| [p.x, p.y, p.z])
+                    .collect(),
+            )
+        }),
+        1 => ACC.with_borrow(|s| {
+            Some(
+                s.as_ref()?
+                    .paths()
+                    .get(index)?
+                    .points()
+                    .flat_map(|p| [p.x, p.y, p.z])
+                    .collect(),
+            )
+        }),
+        _ => None,
+    };
+    let Some(points) = points else {
+        return 0;
+    };
+    let n = points.len();
+    DATA.with(|v| v.replace(points));
+    n
+}
+
+thread_local! {
+    static LOG: RefCell<crate::synchrono::log::SynLog> = RefCell::new(crate::synchrono::log::SynLog::new());
+}
+
+/// SetLogNodeID of the instance log.
+#[no_mangle]
+pub extern "C" fn syn_log_set(node_id: i32) {
+    LOG.with_borrow_mut(|log| log.set_log_node_id(node_id));
+}
+
+/// The node id of the instance log, or NaN before `syn_log_set`.
+#[no_mangle]
+pub extern "C" fn syn_log_node_id() -> f64 {
+    LOG.with_borrow(|log| log.node_id().map_or(f64::NAN, f64::from))
+}
+
+/// The prefix of SynLog() in the input buffer; returns its byte count.
+#[no_mangle]
+pub extern "C" fn syn_log_prefix() -> usize {
+    let text = LOG.with_borrow(|log| log.prefix());
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
+/// GPScoord::lat_rad and lon_rad of the (lat, lon) pairs in the data buffer,
+/// which become the (lat_rad, lon_rad) pairs. Returns the value count, or 0.
+#[no_mangle]
+pub extern "C" fn syn_gps_radians() -> usize {
+    DATA.with_borrow_mut(|data| {
+        let (pairs, []) = data.as_chunks_mut::<2>() else {
+            return 0;
+        };
+        for pair in pairs.iter_mut() {
+            let g = GpsCoord::new(pair[0], pair[1], 0.);
+            *pair = [g.lat_rad(), g.lon_rad()];
+        }
+        data.len()
     })
 }
 
@@ -830,6 +1353,72 @@ pub extern "C" fn syn_lane_color(intersection: i32, approach: i32, lane: i32) ->
     }
 }
 
+thread_local! {
+    static FB_MANAGER: RefCell<FlatBuffersManager> = RefCell::new(FlatBuffersManager::new());
+    /// Buffer bytes whose messages GetMessages holds.
+    static FB_RECEIVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Buffer bytes whose messages the GetMessages list of the manager may hold.
+const FB_RECEIVED_LIMIT: usize = 16 << 20;
+
+/// SynFlatBuffersManager call OP with its argument in the input buffer, which
+/// takes the reply: 0 a new manager (the constructor); 1 AddMessage (one
+/// envelope as JSON); 2 Finish (JSON `true` for the size prefix or `false`);
+/// 3 Reset; 4 ToMessageBuffer (the bytes); 5 GetSize (the returned value,
+/// no reply); 6 GetFlatBufferMessageList (JSON); 7 ProcessBuffer (the bytes
+/// of a size-prefixed buffer; JSON of its messages, also appended to the
+/// GetMessages list, which holds the messages of at most 16 MiB of
+/// buffers); 8 GetMessages (JSON). Returns the reply length, or -1
+/// for a refused call, which changes nothing.
+#[no_mangle]
+pub extern "C" fn syn_fb_call(op: u32) -> isize {
+    let reply: Option<Vec<u8>> = FB_MANAGER.with_borrow_mut(|m| match op {
+        0 => {
+            *m = FlatBuffersManager::new();
+            FB_RECEIVED.set(0);
+            Some(Vec::new())
+        }
+        1 => {
+            let message = input_json().as_ref().and_then(Envelope::from_json)?;
+            m.add_message(&message).then(Vec::new)
+        }
+        2 => match input_json()? {
+            Value::Bool(prefixed) => m.finish(prefixed).then(Vec::new),
+            _ => None,
+        },
+        3 => {
+            m.reset();
+            Some(Vec::new())
+        }
+        4 => Some(m.to_message_buffer()),
+        6 => Some(crate::synchrono::envelopes_to_json(m.flatbuffer_messages()).into_bytes()),
+        7 => {
+            let received = FB_RECEIVED.get() + INPUT.with_borrow(Vec::len);
+            (received <= FB_RECEIVED_LIMIT).then_some(())?;
+            let mut list = Vec::new();
+            INPUT
+                .with_borrow(|bytes| m.process_buffer(bytes, &mut list))
+                .ok()?;
+            FB_RECEIVED.set(received);
+            let text = crate::synchrono::envelopes_to_json(&list).into_bytes();
+            m.messages().extend(list);
+            Some(text)
+        }
+        8 => Some(crate::synchrono::envelopes_to_json(m.messages()).into_bytes()),
+        _ => None,
+    });
+    if op == 5 {
+        return FB_MANAGER.with_borrow(|m| m.size() as isize);
+    }
+    let Some(reply) = reply else {
+        return -1;
+    };
+    let n = reply.len();
+    INPUT.with(|slot| slot.replace(reply));
+    n as isize
+}
+
 /// The packet in the input buffer becomes its JSON text (see
 /// `synchrono::messages_json`). Returns the byte count, or 0 for a bad packet.
 /// COMPILED_QUIRKS 1 refuses a top-level Approach state as the C++ factory
@@ -846,6 +1435,80 @@ pub extern "C" fn syn_messages_to_json(compiled_quirks: u32) -> usize {
     }) else {
         return 0;
     };
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
+/// SetZombieVisualizationFilesFromJSON of a wheeled or tracked description:
+/// the input buffer holds JSON `{ message, text }` with the vehicle JSON text,
+/// and takes the JSON of the filled message. Returns the byte count, or 0.
+#[no_mangle]
+pub extern "C" fn syn_message_zombie_files() -> usize {
+    let filled = input_json().and_then(|v| {
+        let mut e = Envelope::from_json(v.get("message")?)?;
+        let text = v.get("text")?.as_str()?;
+        let ok = match &mut e.payload {
+            Payload::WheeledDescription(d) => d.set_zombie_visualization_files_from_json(text),
+            Payload::TrackedDescription(d) => d.set_zombie_visualization_files_from_json(text),
+            _ => false,
+        };
+        ok.then(|| e.to_json().to_text())
+    });
+    let Some(text) = filled else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
+/// SynMessage::GetMessageType of the envelope (JSON) in the input buffer:
+/// the SynFlatBuffers::Type that the factory gives a decoded message, or -1.
+#[no_mangle]
+pub extern "C" fn syn_message_type() -> i32 {
+    input_json()
+        .as_ref()
+        .and_then(Envelope::from_json)
+        .map_or(-1, |e| i32::from(e.payload.message_type()))
+}
+
+/// The packet in the input buffer as a SynMessageMap in JSON, `{ node: {
+/// agent: message } }` (see `synchrono::messages::message_map`), the input
+/// buffer taking the text. COMPILED_QUIRKS as `syn_messages_to_json`. Returns
+/// the byte count, or 0 for a bad packet.
+#[no_mangle]
+pub extern "C" fn syn_messages_map(compiled_quirks: u32) -> usize {
+    if compiled_quirks > 1 {
+        return 0;
+    }
+    let Some(map) = INPUT.with_borrow(|bytes| {
+        let list =
+            crate::synchrono::messages::decode_buffer_with(bytes, compiled_quirks == 1).ok()?;
+        Some(crate::synchrono::messages::message_map(&list))
+    }) else {
+        return 0;
+    };
+    let nodes: Vec<(String, Value)> = map
+        .iter()
+        .map(|(node, agents)| {
+            let agents: Vec<(String, Value)> = agents
+                .iter()
+                .map(|(a, e)| (a.to_string(), e.to_json()))
+                .collect();
+            (
+                node.to_string(),
+                Value::object(
+                    agents
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.clone()))
+                        .collect(),
+                ),
+            )
+        })
+        .collect();
+    let text =
+        Value::object(nodes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect()).to_text();
     let n = text.len();
     INPUT.with(|slot| slot.replace(text.into_bytes()));
     n

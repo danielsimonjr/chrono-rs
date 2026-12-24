@@ -20548,6 +20548,8 @@ export async function createSynMultiPath(source, paths, options = {}) {
     let current = lane;
     return {
         addPath,
+        // GetPath: the control points [x, y, z] of each path.
+        paths: () => synPaths(wasm, 0),
         lane: () => current,
         changePath(target) {
             check(Number.isInteger(target) && target >= 0 && wasm.syn_multipath_set(0, target));
@@ -20574,6 +20576,106 @@ export async function createSynMultiPath(source, paths, options = {}) {
                 raw: out[6], steering: out[7], error: out[8], integral: out[9], derivative: out[10],
             };
         },
+    };
+}
+
+function synPaths(wasm, acc) {
+    const out = [];
+    for (let n; (n = wasm.syn_multipath_points(acc, out.length)) > 0;) {
+        const v = Array.from(geometryResult(wasm, n));
+        out.push(Array.from({ length: n / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3)));
+    }
+    return out;
+}
+
+// ChMultiPathFollowerACCDriver of SynChrono: the adaptive speed controller
+// with a multi-path steering controller. paths and lane, lookahead, gains,
+// closed as createSynMultiPath; speedGains [Kp, Ki, Kd]; name (the POV-Ray
+// identifier, default "path"); targetSpeed (m/s), followingTime (s, positive),
+// minDistance and distance (m); reference { position, rotation wxyz,
+// velocity }, the vehicle frame at which the controllers are reset. advance
+// returns { steering, throttle, brake }. A refused call throws and changes
+// nothing. The C++ constructor crashes in Reset: this follows the documented
+// reset (rust/src/synchrono/multipath.rs).
+export async function createSynMultiPathDriver(source, paths, options = {}) {
+    const keys = ["lane", "lookahead", "gains", "speedGains", "closed", "name", "targetSpeed", "followingTime", "minDistance", "distance", "reference"];
+    check(Array.isArray(paths) && paths.length > 0 && options && typeof options === "object" && Object.keys(options).every(k => keys.includes(k)));
+    const { lane = 0, lookahead = 0, gains = [0, 0, 0], speedGains = [0, 0, 0], closed = false, name = "path",
+        targetSpeed = 0, followingTime = 1, minDistance = 0, distance = 0, reference } = options;
+    check(Number.isInteger(lane) && lane >= 0 && typeof closed === "boolean" && typeof name === "string" && name.length > 0);
+    const wasm = await instantiate(source);
+    const addPath = points => {
+        check(Array.isArray(points) && points.every(p => Array.isArray(p) && p.length === 3));
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        const index = wasm.syn_multipath_path(closed);
+        check(index >= 0);
+        return index;
+    };
+    const frame = r => {
+        check(r && typeof r === "object");
+        return [...packArmPose(r), ...vector(r.velocity ?? [0, 0, 0])];
+    };
+    paths.forEach(addPath);
+    writeText(wasm, name);
+    writeVectors(wasm, wasm.mesh_values, [lookahead, ...vector(gains), ...vector(speedGains), targetSpeed, followingTime, minDistance, distance], frame(reference));
+    check(wasm.syn_acc_init(lane));
+    const set = (what, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.syn_acc_set(what));
+    };
+    return {
+        addPath,
+        paths: () => synPaths(wasm, 1),
+        changePath(target) { check(Number.isInteger(target) && target >= 0); set(5, target); },
+        setDesiredSpeed(v) { set(0, v); },
+        setDesiredFollowingTime(v) { set(1, v); },
+        setDesiredFollowingMinDistance(v) { set(2, v); },
+        setCurrentDistance(v) { set(3, v); },
+        setThreshholdThrottle(v) { set(4, v); },
+        // GetSteeringController and GetSpeedController: their gains.
+        setSteeringGains(kp, ki, kd) { set(6, kp, ki, kd); },
+        setSpeedGains(kp, ki, kd) { set(7, kp, ki, kd); },
+        // { targetSpeed, followingTime, minDistance, distance, throttleThreshold,
+        // speed (of the speed controller at its last reset or step), lane, pathCount }.
+        settings() {
+            const [targetSpeed, followingTime, minDistance, distance, throttleThreshold, speed, lane, pathCount] = geometryResult(wasm, wasm.syn_acc_settings());
+            return { targetSpeed, followingTime, minDistance, distance, throttleThreshold, speed, lane, pathCount };
+        },
+        reset(r) {
+            writeVectors(wasm, wasm.mesh_values, frame(r));
+            check(wasm.syn_acc_reset());
+        },
+        advance(r, step) {
+            check(Number.isFinite(step) && step > 0);
+            writeVectors(wasm, wasm.mesh_values, frame(r));
+            const [steering, throttle, brake] = geometryResult(wasm, wasm.syn_acc_advance(step));
+            return { steering, throttle, brake };
+        },
+        // One POV-Ray include text per path; compiledQuirks keeps only the last,
+        // as the C++ code writes every path to the same file.
+        exportPathPovray({ compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const n = wasm.syn_acc_povray(Number(compiledQuirks));
+            check(n > 0);
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+        },
+    };
+}
+
+// SynLog of SynChrono: setLogNodeID(id) sets the node id; prefix() is what SynLog()
+// writes before the text ("[id]:\t", or "" before setLogNodeID) and line(text)
+// prepends it. nodeId is null until set.
+export async function createSynLog(source) {
+    const wasm = await instantiate(source);
+    const prefix = () => {
+        const n = wasm.syn_log_prefix();
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n));
+    };
+    return {
+        setLogNodeID(id) { check((id | 0) === id); wasm.syn_log_set(id); },
+        get nodeId() { const id = wasm.syn_log_node_id(); return Number.isNaN(id) ? null : id; },
+        prefix,
+        line(text) { check(typeof text === "string"); return prefix() + text; },
     };
 }
 
@@ -20612,6 +20714,12 @@ export async function createSynGps(source, origin) {
     const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
     return {
         toCartesian: (gps, height = 0.5, terrain = () => 0) => cartesian([gps], height, terrain)[0],
+        // GPScoord::lat_rad and lon_rad: [latitude, longitude] in radians.
+        radians(gps) {
+            check(gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lon));
+            writeVectors(wasm, wasm.mesh_values, [gps.lat, gps.lon]);
+            return Array.from(geometryResult(wasm, wasm.syn_gps_radians()));
+        },
         curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
             check(Array.isArray(points) && points.length > 0);
             const xyz = cartesian(points, offset, terrain);
@@ -20643,6 +20751,88 @@ export async function createSynGps(source, origin) {
 // zombies() lists { key, kind, bodies, nodes }: each body has part, index,
 // meshes ([file, name]), mirrored, comOffset and the absolute reference and
 // com frames as [x, y, z, qw, qx, qy, qz]; nodes are SCM [x, y, level].
+// AgentKey of SynChrono: keys are [node, agent] arrays; a key left out is the default
+// AgentKey() [-1, -1]. Returns { keyString, uniqueId (null past 32 bits), hash (decimal
+// text of operator()), equal and less (operator== and operator< against `other`, by
+// unique id, so [-1, -1] equals [0, -1]), flatbuffersKey (hexadecimal bytes) }.
+export async function synAgentKeys(source, key = [-1, -1], other = [-1, -1]) {
+    const int32 = (k) => {
+        check(Array.isArray(k) && k.length === 2 && k.every(v => (v | 0) === v));
+        return k;
+    };
+    const wasm = await instantiate(source);
+    const n = wasm.syn_agent_key(...int32(key), ...int32(other));
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+}
+
+// SynWheeledVehicleAgent, SynTrackedVehicleAgent and SynCopterAgent (description: a
+// description message in the JSON form of createSynMessages, source and destination
+// optional) or SynSCMTerrainAgent (description "scm"). Messages are those JSON objects.
+// The caller gives what Update reads from its model: setState(message) of a state agent,
+// record([[x, y, level]]) of the SCM agent after a terrain step. A refused call throws a
+// RangeError and changes nothing. At most 256 agents per instance.
+export async function createSynAgent(source, description) {
+    const wasm = await instantiate(source);
+    const message = (m) => {
+        check(m !== null && typeof m === "object" && !Array.isArray(m));
+        return { source: [-1, -1], destination: [-1, -1], ...m };
+    };
+    const scm = description === "scm";
+    if (!scm) writeText(wasm, JSON.stringify(message(description)));
+    const id = wasm.syn_agent_open(scm ? 1 : 0);
+    if (id < 0) throw new RangeError("not a wheeled, tracked or copter description, or 256 agents");
+    let callback = null;
+    let open = true;
+    function call(op, arg = null) {
+        check(open);
+        writeText(wasm, JSON.stringify(arg));
+        const n = wasm.syn_agent_call(id, op);
+        if (n < 0) throw new RangeError("refused");
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+    }
+    const key = (k) => {
+        check(Array.isArray(k) && k.length === 2);
+        return k;
+    };
+    return {
+        // SynAgent::GetKey: [node, agent], [0, 0] before setKey.
+        get key() { return call(0); },
+        setKey(k) { call(1, key(k)); },
+        update() { call(2); },
+        setState(m) { call(3, message(m)); },
+        record(nodes) { check(Array.isArray(nodes)); call(4, nodes); },
+        gatherMessages() { return call(5); },
+        gatherDescriptionMessages() { return call(6); },
+        // ProcessMessage, then the callback of setProcessMessageCallback.
+        processMessage(m) {
+            const full = message(m);
+            call(7, full);
+            if (callback) callback(full);
+        },
+        setProcessMessageCallback(fn) {
+            check(fn === null || typeof fn === "function");
+            callback = fn;
+        },
+        registerZombie(k) { call(8, key(k)); },
+        // SCM: SetTerrain (null detaches), the terrain levels, the changes waiting
+        // for the next message and the registered zombies.
+        setTerrain(levels) { check(levels === null || Array.isArray(levels)); call(9, levels); },
+        get terrain() { return call(10); },
+        get pending() { return call(11); },
+        get zombies() { return call(12); },
+        // SCMParameters: "soft", "mid", "hard" or the eight values of SetParameters
+        // [Kphi, Kc, n, cohesion, friction, Janosi, elastic K, damping R].
+        soilParameters(preset) { return call(14, preset); },
+        // SetZombieVisualizationFilesFromJSON: the description of a wheeled or
+        // tracked agent from the Zombie object of a vehicle JSON text.
+        setZombieVisualizationFilesFromJSON(text) { check(typeof text === "string"); call(15, text); },
+        close() {
+            if (open) call(13);
+            open = false;
+        },
+    };
+}
+
 export async function createSynZombies(source) {
     const wasm = await instantiate(source);
     function put(packet) {
@@ -20672,6 +20862,44 @@ export async function createSynZombies(source) {
     };
 }
 
+// SynFlatBuffersManager: messages in the JSON form of createSynMessages are added to
+// one builder; finish writes the buffer, which keeps the bytes of every earlier
+// finish until reset, as the C++ builder does (the constructor leaves a finished
+// empty buffer). toMessageBuffer() returns those bytes; processBuffer(bytes) returns
+// the messages of a size-prefixed buffer and appends them to messages. A refused call
+// throws a RangeError and changes nothing.
+export async function createSynFlatBuffersManager(source) {
+    const wasm = await instantiate(source);
+    function call(op, input) {
+        if (input !== undefined) {
+            check(input instanceof Uint8Array && input.length <= 16 * 1024 * 1024);
+            const at = wasm.input_buffer(input.length) >>> 0;
+            check(at !== 0 || input.length === 0);
+            new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+        }
+        const n = wasm.syn_fb_call(op);
+        if (n < 0) throw new RangeError("refused");
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n).slice();
+    }
+    const json = (op, input) => JSON.parse(new TextDecoder().decode(call(op, input)));
+    const text = (value) => new TextEncoder().encode(JSON.stringify(value));
+    check(wasm.syn_fb_call(0) === 0);
+    return {
+        addMessage(message) {
+            check(message !== null && typeof message === "object");
+            call(1, text({ source: [-1, -1], destination: [-1, -1], ...message }));
+        },
+        finish(sizePrefixed = true) { check(typeof sizePrefixed === "boolean"); call(2, text(sizePrefixed)); },
+        reset() { call(3); },
+        toMessageBuffer: () => call(4),
+        // GetSize: the byte count of the buffer.
+        get size() { return wasm.syn_fb_call(5); },
+        get flatBufferMessages() { return json(6); },
+        processBuffer(bytes) { return json(7, bytes); },
+        get messages() { return json(8); },
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
@@ -20695,6 +20923,35 @@ export async function createSynMessages(source) {
         decode(packet, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json(Number(compiledQuirks)))));
+        },
+        // SynMessageMap: { node: { agent: message } }, the last message of each source.
+        decodeMap(packet, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_map(Number(compiledQuirks)))));
+        },
+        // SetZombieVisualizationFilesFromJSON: a copy of a wheeled or tracked
+        // description with the files and counts of the Zombie object of `text`.
+        zombieFilesFromJson(message, text) {
+            check(message !== null && typeof message === "object" && typeof text === "string");
+            const input = new TextEncoder().encode(JSON.stringify({ message: { source: [-1, -1], destination: [-1, -1], ...message }, text }));
+            const at = wasm.input_buffer(input.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+            const n = wasm.syn_message_zombie_files();
+            if (n === 0) throw new RangeError("not a vehicle file for this description");
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+        },
+        // GetMessageType: the SynFlatBuffers::Type of the message once decoded
+        // (Agent_State 1 ... Simulation_State 7).
+        messageType(message) {
+            check(message !== null && typeof message === "object");
+            const text = new TextEncoder().encode(JSON.stringify({ source: [-1, -1], destination: [-1, -1], ...message }));
+            const at = wasm.input_buffer(text.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, text.length).set(text);
+            const type = wasm.syn_message_type();
+            if (type < 0) throw new RangeError("not a message");
+            return type;
         },
     };
 }

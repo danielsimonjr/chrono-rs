@@ -112,7 +112,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
-            assert.ok(/^(point|count|curve)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+            assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
                 "Invalid SynGPSTools row");
             continue;
         }

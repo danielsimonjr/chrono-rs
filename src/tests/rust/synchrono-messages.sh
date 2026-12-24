@@ -8,6 +8,14 @@
 # manager wrote (after Reset, as the communicators use it).
 # synchrono-messages.csv: case,index,kind,tokens of every message that the C++ factory
 # decoded from that buffer ("error" when it throws). Tokens are listed in dump().
+# synchrono-manager.hex: "case size hex" per line ("-" for no bytes), GetSize and
+# ToMessageBuffer of one SynFlatBuffersManager: constructed, after Reset, two
+# messages finished with and without the size prefix, the same without Reset
+# after the constructor, and a second Finish without Reset; then the buffers of a
+# wheeled and a tracked description filled by SetZombieVisualizationFilesFromJSON
+# from the vehicle files below.
+# synchrono-message-types.txt: "case type..." per case of synchrono-messages.hex,
+# GetMessageType of every message the factory decoded ("error" when it throws).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -150,7 +158,7 @@ std::string hex(const std::vector<uint8_t>& bytes) {
     return s.str();
 }
 
-std::ofstream hexfile, csvfile;
+std::ofstream hexfile, csvfile, typesfile;
 
 void emit(const std::string& name, SynMessageList list, bool reset = true) {
     SynFlatBuffersManager manager;
@@ -170,14 +178,19 @@ void emit(const std::string& name, SynMessageList list, bool reset = true) {
         for (auto& m : decoded) dump(os, name, i++, m);
         if (decoded.empty()) os << name << ",0,empty\n";
         csvfile << os.str();
+        typesfile << name;
+        for (auto& m : decoded) typesfile << ' ' << int(m->GetMessageType());
+        typesfile << '\n';
     } catch (const std::exception& e) {
         csvfile << name << ",0,error\n";
+        typesfile << name << " error\n";
     }
 }
 
 int main() {
     hexfile.open("synchrono-messages.hex", std::ios::binary);
     csvfile.open("synchrono-messages.csv", std::ios::binary);
+    typesfile.open("synchrono-message-types.txt", std::ios::binary);
     AgentKey a(1, 2), b(3, 1), all;
 
     auto wheeled = [&](double t, int n) {
@@ -264,6 +277,75 @@ int main() {
     emit("batch_empty", {});
     // The first buffer of a fresh manager carries the constructor's dead bytes behind it.
     emit("deadbytes_first_buffer", {wheeled(0.25, 2)}, false);
+
+    std::ofstream managerfile("synchrono-manager.hex", std::ios::binary);
+    auto state = [&](const std::string& name, SynFlatBuffersManager& m) {
+        auto bytes = m.ToMessageBuffer();
+        managerfile << name << ' ' << m.GetSize() << ' ' << (bytes.empty() ? std::string("-") : hex(bytes)) << '\n';
+    };
+    auto first = wheeled(0.25, 2);
+    {
+        SynFlatBuffersManager m;
+        state("constructed", m);
+        m.Reset();
+        state("reset", m);
+        m.AddMessage(first);
+        m.AddMessage(scm);
+        m.Finish(true);
+        state("two_prefixed", m);
+        m.Reset();
+        m.AddMessage(first);
+        m.AddMessage(scm);
+        m.Finish(false);
+        state("two_unprefixed", m);
+    }
+    {
+        SynFlatBuffersManager m;
+        m.AddMessage(first);
+        m.AddMessage(scm);
+        m.Finish(true);
+        state("no_reset", m);
+    }
+    {
+        SynFlatBuffersManager m;
+        m.Reset();
+        m.AddMessage(first);
+        m.Finish(true);
+        state("one", m);
+        m.AddMessage(scm);
+        m.Finish(true);
+        state("accumulate", m);
+    }
+    const char* wheeled_json = R"({"Name": "SUV", "Type": "Vehicle", "Template": "WheeledVehicle",
+  "Zombie": {"Chassis Visualization File": "Nissan_Patrol/suv_chassis.obj",
+    "Wheel Visualization File": "Nissan_Patrol/suv_rim.obj", "Tire Visualization File": "Nissan_Patrol/suv_tire.obj",
+    "Number of Wheels": 4}})";
+    const char* tracked_json = R"({"Name": "M113", "Type": "Vehicle", "Template": "TrackedVehicle",
+  "Zombie": {"Chassis Visualization File": "M113/meshes/Chassis.obj",
+    "Track Shoe Visualization File": "M113/meshes/TrackShoeSinglePin.obj",
+    "Left Sprocket Visualization File": "M113/meshes/SprocketSinglePin_L.obj",
+    "Right Sprocket Visualization File": "M113/meshes/SprocketSinglePin_R.obj",
+    "Left Idler Visualization File": "M113/meshes/Idler_L.obj", "Right Idler Visualization File": "M113/meshes/Idler_R.obj",
+    "Left Road Wheel Visualization File": "M113/meshes/Roller_L.obj",
+    "Right Road Wheel Visualization File": "M113/meshes/Roller_R.obj",
+    "Number of Track Shoes": 127, "Number of Sprockets": 2, "Number of Idlers": 2, "Number of Road Wheels": 10}})";
+    std::ofstream("wheeled_zombie.json") << wheeled_json;
+    std::ofstream("tracked_zombie.json") << tracked_json;
+    {
+        auto wheeled_description = chrono_types::make_shared<SynWheeledVehicleDescriptionMessage>(a, all);
+        wheeled_description->SetZombieVisualizationFilesFromJSON("wheeled_zombie.json");
+        auto tracked_description = chrono_types::make_shared<SynTrackedVehicleDescriptionMessage>(a, all);
+        tracked_description->SetZombieVisualizationFilesFromJSON("tracked_zombie.json");
+        SynFlatBuffersManager m;
+        m.Reset();
+        m.AddMessage(wheeled_description);
+        m.Finish();
+        state("wheeled_from_json", m);
+        m.Reset();
+        m.AddMessage(tracked_description);
+        m.Finish();
+        state("tracked_from_json", m);
+    }
     return 0;
 }
 CPP
@@ -272,5 +354,5 @@ cd "$out"
     -DEIGEN_DONT_PARALLELIZE -DSYN_API_COMPILE -ffunction-sections -fdata-sections \
     -I"$root/src" -I"$build" -isystem "$inc" -isystem "$fb" reference.cpp \
     "$root/src/chrono_vehicle/ChVehicleDataPath.cpp" \
-    -Wl,--gc-sections -o reference
+    -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o reference
 ./reference

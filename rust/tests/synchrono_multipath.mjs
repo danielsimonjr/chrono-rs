@@ -4,7 +4,7 @@
 // Usage: node rust/tests/synchrono_multipath.mjs path/to/chrono_rs.wasm
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createSynMultiPath } from "../web/chrono.mjs";
+import { createSynMultiPath, createSynMultiPathDriver } from "../web/chrono.mjs";
 
 const wasm = readFileSync(process.argv[2]);
 const rows = readFileSync(new URL("synchrono-multipath.csv", import.meta.url), "utf8").trim().split("\n")
@@ -54,4 +54,60 @@ assert.ok(a.raw !== 0);
 assert.equal(b.raw, -a.raw);
 await assert.rejects(createSynMultiPath(wasm, [lane(0)], { lane: 1 }));
 await assert.rejects(createSynMultiPath(wasm, []));
+// GetPath: the control points of every path, the added one included.
+assert.deepEqual(c.paths(), [lane(0), lane(3.5), lane(-3.5)]);
+
+// ChMultiPathFollowerACCDriver, with the cases of synchrono_multipath.rs: target
+// 10 m/s, time gap 1 s, the vehicle ahead far away, speed gain Kp = 1.
+const moving = (x, speed) => ({ position: [x, 0.3, 0], rotation: [1, 0, 0, 0], velocity: [speed, 0, 0] });
+const options = { lookahead: 5, gains: [0.5, 0.05, 0.1], speedGains: [1, 0, 0], name: "lane", targetSpeed: 10, followingTime: 1, minDistance: 0, distance: 1000, reference: moving(0, 0) };
+const d = await createSynMultiPathDriver(wasm, [lane(0), lane(3.5)], options);
+assert.deepEqual(d.settings(), { targetSpeed: 10, followingTime: 1, minDistance: 0, distance: 1000, throttleThreshold: 0.2, speed: 0, lane: 0, pathCount: 2 });
+const steering = await createSynMultiPath(wasm, [lane(0), lane(3.5)], { lookahead: 5, gains: [0.5, 0.05, 0.1] });
+steering.reset(moving(0, 0));
+const pedals = (x, speed) => {
+    const u = d.advance(moving(x, speed), 0.1);
+    return [u.throttle, u.brake];
+};
+const first = d.advance(moving(1, 5), 0.1);
+assert.deepEqual([first.throttle, first.brake], [1, 0]);
+assert.equal(first.steering, steering.advance(moving(1, 5), 0.1).steering);
+assert.deepEqual(pedals(2, 10.5), [0.5, 0]);
+assert.deepEqual(pedals(3, 11), [0, 0]);
+assert.deepEqual(pedals(4, 10.5), [0, 0.5]);
+d.setThreshholdThrottle(0.9);
+assert.deepEqual(pedals(5, 9.5), [0.5, 0]);
+assert.deepEqual(pedals(6, 10.25), [0, 0.25]);
+d.setCurrentDistance(0);
+assert.deepEqual(pedals(7, 5), [0, 1]);
+d.setCurrentDistance(6);
+d.setDesiredFollowingTime(2);
+d.setDesiredFollowingMinDistance(1);
+assert.deepEqual(pedals(8, 3), [0.125, 0]);
+d.setDesiredSpeed(2);
+// Refused settings and steps change nothing.
+const before = d.settings();
+assert.throws(() => d.setDesiredFollowingTime(-1));
+assert.throws(() => d.setDesiredSpeed(NaN));
+assert.throws(() => d.advance({ ...moving(9, 3), rotation: [0, 0, 0, 0] }, 0.1));
+assert.throws(() => d.reset({ ...moving(9, 3), velocity: [NaN, 0, 0] }));
+assert.throws(() => d.setSpeedGains(NaN, 0, 0));
+assert.deepEqual(d.settings(), before);
+assert.deepEqual(before, { targetSpeed: 2, followingTime: 2, minDistance: 1, distance: 6, throttleThreshold: 0.9, speed: 3, lane: 0, pathCount: 2 });
+// Reset clears the controllers; changePath, addPath, GetPath and ExportPathPovray.
+d.reset(moving(0, 0));
+assert.equal(d.settings().speed, 0);
+assert.equal(d.addPath(lane(7)), 2);
+d.changePath(2);
+assert.throws(() => d.changePath(3));
+assert.equal(d.settings().lane, 2);
+assert.deepEqual(d.paths(), [lane(0), lane(3.5), lane(7)]);
+const texts = d.exportPathPovray();
+assert.equal(texts.length, 3);
+assert.ok(texts.every(t => t.startsWith("#declare lane = object {")));
+assert.deepEqual(d.exportPathPovray({ compiledQuirks: true }), [texts[2]]);
+d.setSteeringGains(0, 0, 0);
+assert.equal(d.advance(moving(1, 5), 0.1).steering, 0);
+await assert.rejects(createSynMultiPathDriver(wasm, [lane(0)], { ...options, followingTime: 0 }));
+await assert.rejects(createSynMultiPathDriver(wasm, [lane(0)], { ...options, name: "two words" }));
 console.log(`synchrono-multipath (Wasm): ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
