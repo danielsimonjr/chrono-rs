@@ -130,9 +130,15 @@ impl FeaTerrain {
     /// With `on`, the side nodes of [Self::initialize] follow the compiled
     /// indices, `(iy + iz N_y) N_y` and `N_x - 1 + iz N_x N_y + iy N_y`
     /// (FEATerrain.cpp:147 and :151), which name the side nodes only when
-    /// N_x = N_y.
+    /// N_x = N_y. The mesh then also steps as compiled
+    /// ([Mesh::set_compiled_quirks]: the
+    /// `ChTimestepperEulerImplicitLinearized` step that damps twice); off, it
+    /// takes the documented step.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
+        if let Some(mesh) = &mut self.mesh {
+            mesh.set_compiled_quirks(on);
+        }
     }
 
     /// The setting of [Self::set_compiled_quirks].
@@ -221,6 +227,7 @@ impl FeaTerrain {
         let (cx, cy) = (nx + 1, ny + 1);
         let layer = cx * cy;
         let mut mesh = Mesh::new_mixed(gravity).ok()?;
+        mesh.set_compiled_quirks(self.compiled_quirks);
         for (i, &f) in fixed.iter().enumerate() {
             let p = [
                 start.x + (i % cx) as f64 * d[0],

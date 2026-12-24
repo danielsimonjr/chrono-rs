@@ -289,3 +289,27 @@ fn documented_side_nodes_and_rejections() {
     assert_eq!(t.coefficient_friction(Vec3::new(1., 2., 3.)), 0.8);
     assert_eq!(t.point(Vec3::new(1., 2., 3.)), Vec3::new(1., 2., 0.));
 }
+
+/// The compiled-quirk switch of the terrain also selects the compiled
+/// linearized Euler step of its mesh, which damps twice, before and after
+/// Initialize; off, the mesh takes the documented step.
+#[test]
+fn compiled_quirks_reach_the_mesh() {
+    let mut t = FeaTerrain::new();
+    let box_ = |t: &mut FeaTerrain| {
+        assert!(t.initialize(
+            Vec3::ZERO,
+            Vec3::new(0.4, 0.4, 0.4),
+            [2, 2, 2],
+            [0., 0., -9.81]
+        ))
+    };
+    box_(&mut t);
+    assert!(!t.mesh().unwrap().compiled_quirks());
+    t.set_compiled_quirks(true);
+    assert!(t.mesh().unwrap().compiled_quirks());
+    box_(&mut t);
+    assert!(t.mesh().unwrap().compiled_quirks());
+    t.set_compiled_quirks(false);
+    assert!(!t.mesh().unwrap().compiled_quirks());
+}
