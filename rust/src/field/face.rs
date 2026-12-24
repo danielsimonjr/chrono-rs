@@ -78,7 +78,7 @@ impl FieldFace {
 
     /// GetManifoldDimensions of ChFieldElementSurface: 2.
     pub fn manifold_dimensions(&self) -> usize {
-        2
+        SURFACE_MANIFOLD_DIMENSIONS
     }
 
     /// ComputeN at (u, v): the weights of the face nodes.
@@ -378,3 +378,7 @@ impl FieldLoadable {
 /// GetManifoldDimensions of ChFieldElementLine: 1, the one tangent of
 /// [`line_jacobian`].
 pub const LINE_MANIFOLD_DIMENSIONS: usize = 1;
+
+/// GetManifoldDimensions of ChFieldElementSurface: 2, the two tangents of
+/// [`surface_jacobian`] and of every [`FieldFace`].
+pub const SURFACE_MANIFOLD_DIMENSIONS: usize = 2;

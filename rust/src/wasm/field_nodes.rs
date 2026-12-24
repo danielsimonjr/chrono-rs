@@ -426,8 +426,8 @@ fn put_matrix(out: &mut Vec<f64>, j: &[[f64; 3]; 3]) {
 /// GetMaterialPointWeight that the class refuses (it throws). Kind 5 the
 /// ChFieldElementLine fallback ComputeJ from n positions and n dN/dη
 /// values, kind 6 the ChFieldElementSurface fallback from n positions and
-/// n pairs of dN/dη (at most 64 nodes): the return and J. Zero means
-/// rejected.
+/// n pairs of dN/dη (at most 64 nodes): GetManifoldDimensions, the return
+/// and J. Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_element_query(
     kind: u32,
@@ -513,7 +513,12 @@ pub extern "C" fn field_element_query(
             let Some((j, r)) = result else {
                 return 0;
             };
-            out.push(r);
+            let manifold = if kind == 5 {
+                crate::field::face::LINE_MANIFOLD_DIMENSIONS
+            } else {
+                crate::field::face::SURFACE_MANIFOLD_DIMENSIONS
+            };
+            out.extend([manifold as f64, r]);
             put_matrix(&mut out, &j);
         }
         _ => return 0,
@@ -591,13 +596,12 @@ pub extern "C" fn node_field_loadable(
     let Some(l) = target.and_then(|t| FieldLoadable::new(t, ids)) else {
         return 0;
     };
-    let mut parts: Vec<Vec<f64>> = values[positions + count..]
-        .chunks(n.max(1))
-        .map(<[f64]>::to_vec)
+    // One vector of n values per part, empty ones included, so that an empty
+    // vector is refused by the range checks of the library.
+    let rest = &values[positions + count..];
+    let mut parts: Vec<Vec<f64>> = (0..vectors)
+        .map(|k| rest[k * n..(k + 1) * n].to_vec())
         .collect();
-    if vectors == 0 {
-        parts.clear();
-    }
     let (oa, ob) = (off_a as usize, off_b as usize);
     let out = with(handle, |f| {
         Some(match op {

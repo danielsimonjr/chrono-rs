@@ -18122,23 +18122,24 @@ export async function createNodeField(source) {
             };
         },
         // The fallback ComputeJ of ChFieldElementLine from node positions and
-        // dN/dη: {scale, j (row-major)}.
+        // dN/dη: {manifoldDimensions (GetManifoldDimensions), scale, j
+        // (row-major)}.
         lineJacobian(positions, dNde) {
             check(Array.isArray(positions) && Array.isArray(dNde) && positions.length === dNde.length
                 && positions.length > 0 && positions.length <= 64, "line");
             write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde]);
             const d = geometryResult(wasm, wasm.field_element_query(5, 0, 0, 0, false));
-            return { scale: d[0], j: Array.from(d.slice(1)) };
+            return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
         },
         // The fallback ComputeJ of ChFieldElementSurface from node positions and
-        // [dN/dη₀, dN/dη₁] of each node: {scale, j}; scale is the area scale
+        // [dN/dη₀, dN/dη₁] of each node: {manifoldDimensions, scale, j}; scale is the area scale
         // |J₀ × J₁|, or |J₀| as compiled with compiledQuirks.
         surfaceJacobian(positions, dNde, { compiledQuirks = false } = {}) {
             check(Array.isArray(positions) && Array.isArray(dNde) && positions.length === dNde.length
                 && positions.length > 0 && positions.length <= 64 && typeof compiledQuirks === "boolean", "surface");
             write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde.flatMap(d => (check(d?.length === 2), d))]);
             const d = geometryResult(wasm, wasm.field_element_query(6, 0, 0, 0, compiledQuirks));
-            return { scale: d[0], j: Array.from(d.slice(1)) };
+            return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
         },
         // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
         // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,

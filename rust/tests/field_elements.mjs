@@ -62,7 +62,7 @@ for (const row of expected) {
             ? fields.lineJacobian([[0.5, 1, -1], [2, 1.5, 0]], [-0.5, 0.5])
             : fields.surfaceJacobian([[0, 0, 0.5], [2, 0.5, 0], [0.5, 1.5, 1]], [[-1, -1], [1, 0], [0, 1]],
                 { compiledQuirks: true });
-        compare(what, [r.scale, ...r.j], row.slice(2), TOLERANCE);
+        compare(what, [r.manifoldDimensions, r.scale, ...r.j], row.slice(2), TOLERANCE);
     } else {
         const p = positions(row[1]);
         const field = fields.field("displacement");
@@ -126,9 +126,17 @@ const ring = Array.from({ length: 64 }, (_, i) => [Math.cos(i), Math.sin(i), 0])
 assert.equal(fields.lineJacobian(ring, ring.map(() => 1 / 64)).j.length, 9);
 assert.throws(() => fields.lineJacobian([...ring, [0, 0, 0]], [...ring, 0].map(() => 0)));
 assert.throws(() => fields.surfaceJacobian([...ring, [0, 0, 0]], [...ring, 0].map(() => [0, 0])));
+// Empty vectors are refused, and the field stays usable.
+assert.throws(() => l.stateBlockPosLevel(0, []));
+assert.throws(() => l.stateBlockVelLevel(0, []));
+assert.throws(() => l.stateIncrement(0, [], [], 0, []));
+assert.equal(l.stateBlockPosLevel(0, new Array(12).fill(0)).length, 12);
 const big = 1 << 19;
 assert.equal(l.stateBlockPosLevel(big - 12, new Array(big).fill(0)).length, big);
 assert.throws(() => l.stateBlockPosLevel(0, new Array(big + 1).fill(0)));
+const zeros = new Array(big).fill(0);
+assert.equal(l.stateIncrement(big - 12, zeros, zeros, big - 12, zeros).length, big);
+assert.throws(() => l.stateIncrement(0, [...zeros, 0], [...zeros, 0], 0, [...zeros, 0]));
 fields.clear();
 assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`field_elements: ${expected.length} rows, ${compared} values, largest relative error ${worst}`);

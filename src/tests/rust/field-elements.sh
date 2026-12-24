@@ -16,7 +16,8 @@
 #     that throws (0 if it returns)
 #  2, case (1 line, 2 triangle), the fallback ComputeJ of
 #     ChFieldElementLine or ChFieldElementSurface on a two-node line or a
-#     three-node triangle defined below at eta (0.3, 0.2): return, J (9)
+#     three-node triangle defined below at eta (0.3, 0.2):
+#     GetManifoldDimensions, return, J (9)
 #  3, element, loadable (1 volume of the element, 2 surface of its face 1),
 #     GetLoadableNumCoordsPosLevel, GetLoadableNumCoordsVelLevel,
 #     GetNumFieldCoords, GetDensity (volume; nan for the surface),
@@ -213,7 +214,7 @@ int main() {
               chrono_types::make_shared<ChNodeFEAfieldXYZ>(ChVector3d(2, 1.5, 0))};
     ChMatrix33d J;
     double r = line.ComputeJ(ChVector3d(0.3, 0.2, 0), J);
-    std::cout << 2 << ',' << 1 << ',' << r;
+    std::cout << 2 << ',' << 1 << ',' << line.GetManifoldDimensions() << ',' << r;
     PutJ(J);
     std::cout << '\n';
     Tri3 tri;
@@ -221,7 +222,7 @@ int main() {
              chrono_types::make_shared<ChNodeFEAfieldXYZ>(ChVector3d(2, 0.5, 0)),
              chrono_types::make_shared<ChNodeFEAfieldXYZ>(ChVector3d(0.5, 1.5, 1))};
     r = tri.ComputeJ(ChVector3d(0.3, 0.2, 0), J);
-    std::cout << 2 << ',' << 2 << ',' << r;
+    std::cout << 2 << ',' << 2 << ',' << tri.GetManifoldDimensions() << ',' << r;
     PutJ(J);
     std::cout << '\n';
     // Loadable wrappers on a displacement field.

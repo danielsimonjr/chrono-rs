@@ -13,7 +13,7 @@
 use chrono_rs::field::deformation::FieldElement;
 use chrono_rs::field::face::{
     line_jacobian, surface_jacobian, FieldFace, FieldLoadable, LoadableElement,
-    LINE_MANIFOLD_DIMENSIONS,
+    LINE_MANIFOLD_DIMENSIONS, SURFACE_MANIFOLD_DIMENSIONS,
 };
 use chrono_rs::field::node_field::{Error, FieldKind, NodeField};
 use chrono_rs::math::Vec3;
@@ -200,23 +200,28 @@ fn element_face_and_loadable_queries_match_the_class() {
                 worst = worst.max(compare(&what, &got, &row[5..], TOL));
             }
             2 => {
-                let (j, r) = if row[1] == 1. {
+                let (manifold, (j, r)) = if row[1] == 1. {
                     // One tangent: the second and third columns follow from it.
-                    assert_eq!(LINE_MANIFOLD_DIMENSIONS, 1);
-                    line_jacobian(
-                        &[Vec3::new(0.5, 1., -1.), Vec3::new(2., 1.5, 0.)],
-                        &[-0.5, 0.5],
+                    (
+                        LINE_MANIFOLD_DIMENSIONS,
+                        line_jacobian(
+                            &[Vec3::new(0.5, 1., -1.), Vec3::new(2., 1.5, 0.)],
+                            &[-0.5, 0.5],
+                        )
+                        .unwrap(),
                     )
-                    .unwrap()
                 } else {
                     let nodes = [
                         Vec3::new(0., 0., 0.5),
                         Vec3::new(2., 0.5, 0.),
                         Vec3::new(0.5, 1.5, 1.),
                     ];
-                    surface_jacobian(&nodes, &[[-1., -1.], [1., 0.], [0., 1.]], true).unwrap()
+                    (
+                        SURFACE_MANIFOLD_DIMENSIONS,
+                        surface_jacobian(&nodes, &[[-1., -1.], [1., 0.], [0., 1.]], true).unwrap(),
+                    )
                 };
-                let mut got = vec![r];
+                let mut got = vec![manifold as f64, r];
                 put_matrix(&mut got, &j);
                 worst = worst.max(compare(&what, &got, &row[2..], TOL));
             }
