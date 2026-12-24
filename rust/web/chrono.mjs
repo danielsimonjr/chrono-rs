@@ -25500,6 +25500,9 @@ function fmiComponent(wasm, variables) {
             check(Number.isFinite(current) && Number.isFinite(interval) && wasm.fmi_drive_step(current, interval));
         },
         time() { return wasm.fmi_drive_time(); },
+        // FMU_WheeledVehicle and the dynamometer are co-simulation units only.
+        isCosimulationAvailable() { return true; },
+        isModelExchangeAvailable() { return false; },
         terminate() { check(wasm.fmi_drive_terminate()); },
         reset() { wasm.fmi_drive_reset(); },
     };

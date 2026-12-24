@@ -6,6 +6,8 @@ import { createFmiDrive, createFmiVehicle } from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rig = await createFmiVehicle(source);
+// FMU_WheeledVehicle.h:69-70: a co-simulation unit without model exchange.
+assert.ok(rig.isCosimulationAvailable() && !rig.isModelExchangeAvailable());
 const dyno = await createFmiDrive(source);
 assert.equal(dyno.variables.length, 11);
 assert.throws(() => dyno.setReal("steering", 0), RangeError);

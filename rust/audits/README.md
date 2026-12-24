@@ -159,9 +159,9 @@ item or a test that never names the item.
 | src/chrono_vehicle/cosim/tire | 2 | 11 | 5 | 0 | 6 | 54.5% |
 | src/chrono_vehicle/driver | 7 | 134 | 15 | 9 | 110 | 88.0% |
 | src/chrono_vehicle/fmi/cosim/fmu2_force_element_tire | 1 | 8 | 0 | 0 | 8 | 100.0% |
-| src/chrono_vehicle/fmi/cosim/fmu2_path_follower_driver | 1 | 17 | 2 | 2 | 13 | 86.7% |
+| src/chrono_vehicle/fmi/cosim/fmu2_path_follower_driver | 1 | 17 | 0 | 4 | 13 | 100.0% |
 | src/chrono_vehicle/fmi/cosim/fmu2_powertrain | 1 | 7 | 5 | 0 | 2 | 28.6% |
-| src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle | 1 | 14 | 3 | 1 | 10 | 76.9% |
+| src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle | 1 | 14 | 0 | 3 | 11 | 100.0% |
 | src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle_ptrain | 1 | 8 | 6 | 0 | 2 | 25.0% |
 | src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver | 1 | 12 | 0 | 1 | 11 | 100.0% |
 | src/chrono_vehicle/powertrain | 14 | 139 | 96 | 0 | 43 | 30.9% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 11034 | 2644 | 16669 | 60.2% |
+| **All folders** | 1523 | 30347 | 11029 | 2648 | 16670 | 60.2% |
 
 ## Entries by header
 
@@ -1479,9 +1479,9 @@ item or a test that never names the item.
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 4 | 0 | 9 | 2 / 0 / 11 | 4 / 0 / 9 | 2 / 1 / 10 | 84.6% | 69.2% | 83.3% |
 | [ChPathFollowerDriver.h](ChPathFollowerDriver.h.tsv) | 49 | 6 | 6 | 37 | 4 / 6 / 39 | 6 / 6 / 37 | 5 / 6 / 38 | 90.7% | 86.0% | 88.4% |
 | [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [FMU_PathFollowerDriver.h](cosim.FMU_PathFollowerDriver.h.tsv) | 17 | 2 | 2 | 13 | 2 / 2 / 13 | 2 / 2 / 13 | 2 / 2 / 13 | 86.7% | 86.7% | 86.7% |
+| [FMU_PathFollowerDriver.h](cosim.FMU_PathFollowerDriver.h.tsv) | 17 | 0 | 4 | 13 | 0 / 4 / 13 | 0 / 4 / 13 | 0 / 4 / 13 | 100.0% | 100.0% | 100.0% |
 | [FMU_Powertrain.h](FMU_Powertrain.h.tsv) | 7 | 5 | 0 | 2 | 5 / 0 / 2 | 5 / 0 / 2 | 5 / 0 / 2 | 28.6% | 28.6% | 28.6% |
-| [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 3 | 1 | 10 | 3 / 1 / 10 | 3 / 1 / 10 | 3 / 1 / 10 | 76.9% | 76.9% | 76.9% |
+| [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 0 | 3 | 11 | 0 / 3 / 11 | 0 / 3 / 11 | 0 / 3 / 11 | 100.0% | 100.0% | 100.0% |
 | [FMU_WheeledVehiclePtrain.h](FMU_WheeledVehiclePtrain.h.tsv) | 8 | 6 | 0 | 2 | 6 / 0 / 2 | 6 / 0 / 2 | 6 / 0 / 2 | 25.0% | 25.0% | 25.0% |
 | [FMU_PathFollowerDriver.h](modex.FMU_PathFollowerDriver.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [AutomaticTransmissionShafts.h](AutomaticTransmissionShafts.h.tsv) | 12 | 12 | 0 | 0 | 1 / 0 / 11 | 12 / 0 / 0 | 12 / 0 / 0 | 91.7% | 0.0% | 0.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 11034 | 2644 | 16669 | 8797 / 2648 / 18902 | 10101 / 2654 / 17592 | 10257 / 2699 / 17391 | 68.2% | 63.5% | 62.9% |
+| **All reviewed declarations** | 30347 | 11029 | 2648 | 16670 | 8792 / 2652 / 18903 | 10096 / 2658 / 17593 | 10252 / 2703 / 17392 | 68.3% | 63.5% | 62.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
