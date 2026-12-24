@@ -10741,6 +10741,40 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             relocate([x, y], yaw) {
                 check(wasm.wheeled_sync_relocate(x, y, yaw));
             },
+            // WheeledVehicle::restart_from: write a recorded state (bodies with their id, position, rotation
+            // [w, x, y, z], velocity and angularVelocity in world axes; shafts with id, angle and speed; one tire
+            // history per wheel, bristles [brx, bry] and lagged { force, moment } or null; brakes, the braking input
+            // of the last synchronize of each brake (an empty list keeps them); gear, shiftElapsed,
+            // outputTorque, the throttle of the last synchronize and the steering setpoint { value, rate, clock,
+            // lastX, updated } or null). Throws, with the systems unchanged, for a state the vehicle refuses.
+            restartFrom(state) {
+                const { bodies, shafts, tires, brakes = [], gear, shiftElapsed, outputTorque, throttle, steering } =
+                    state ?? {};
+                const MAX = 4096;
+                check([bodies, shafts, tires, brakes].every(list => Array.isArray(list) && list.length <= MAX));
+                const values = [bodies.length];
+                for (const b of bodies) {
+                    check(b?.rotation?.length === 4);
+                    values.push(b.id, ...vector(b.position), ...b.rotation, ...vector(b.velocity),
+                        ...vector(b.angularVelocity));
+                }
+                values.push(shafts.length);
+                for (const h of shafts) values.push(h.id, h.angle, h.speed);
+                values.push(tires.length);
+                for (const t of tires) {
+                    check(t?.bristles?.length === 2);
+                    const lag = t.lagged ?? null;
+                    values.push(...t.bristles, lag === null ? 0 : 1,
+                        ...(lag === null ? [0, 0, 0, 0, 0, 0] : [...vector(lag.force), ...vector(lag.moment)]));
+                }
+                values.push(brakes.length, ...brakes);
+                const s = steering ?? null;
+                const updated = s?.updated ?? null;
+                values.push(gear, shiftElapsed, outputTorque, throttle, s === null ? 0 : 1, s?.value ?? 0,
+                    s?.rate ?? 0, s?.clock ?? 0, s?.lastX ?? 0, updated === null ? 0 : 1, updated ?? 0);
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.wheeled_sync_restart(values.length));
+            },
             // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
             // index; each call adds another one, up to 256 chassis loads.
             setAerodynamicDrag(cd, area, airDensity) {
@@ -10801,6 +10835,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs.
             enableBrakeLocking(lock) {
                 check(typeof lock === "boolean" && wasm.wheeled_sync_switch(0, lock ? 1 : 0));
+            },
+            // WheeledVehicle::set_brake_lag: the brakes apply the command of the previous step, as the compiled
+            // ChLinkLockBrake does in a system without contacts; off by default.
+            setBrakeLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(4, lag ? 1 : 0));
             },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).

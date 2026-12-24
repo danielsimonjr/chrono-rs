@@ -24,6 +24,8 @@ enum Kind {
         max_torque: f64,
         modulation: f64,
         can_lock: bool,
+        /// The command at the end of the last step, kept while the drive has the residual of the last Update.
+        updated: Option<f64>,
     },
     Linear {
         local_b: Vec3,
@@ -262,13 +264,17 @@ impl Drive {
     /// new setpoint. The rack of [Self::steering] (ChLinkLockLinActuator with
     /// the ChFunctionConst of ChRackPinion) has no rate and then corrects toward
     /// the input of its last step; it starts with the switch off, the order of
-    /// the vehicle assemblies of the port. Only for [Self::steering], [Self::angular_steering]
+    /// the vehicle assemblies of the port. A [Self::brake] with the switch on
+    /// applies the torque of the command of its last step (see
+    /// [crate::brake::simple::set_brake_lag]); it starts with the switch off.
+    /// Only for [Self::steering], [Self::angular_steering], [Self::brake]
     /// and [Self::linear_position] with a [MotorFunction::Setpoint]; returns
     /// false, with the drive unchanged, for the others.
     pub fn set_stale_residual(&mut self, enabled: bool) -> bool {
         let allowed = matches!(
             self.kind,
             Kind::Steering { .. }
+                | Kind::Brake { .. }
                 | Kind::AngularSteering {
                     setpoint: Some(_),
                     ..
@@ -320,6 +326,37 @@ impl Drive {
         true
     }
 
+    /// Replace the whole state of the ChFunctionSetpoint (`Y`, `Y_dx`, the time of the function, `last_x` and the value
+    /// of the last Update), as a restart from a recorded state needs: the angle of [Self::angular_steering] (radians)
+    /// or the position of [Self::linear_position] with a [MotorFunction::Setpoint] (metres). The input of an angular
+    /// steering drive becomes the angle over the travel. Returns false, with the drive unchanged, for another drive, a
+    /// state that is not [SetpointState::valid] or an angle that exceeds the travel in size.
+    pub fn set_setpoint(&mut self, state: SetpointState) -> bool {
+        if !state.valid() {
+            return false;
+        }
+        match &mut self.kind {
+            Kind::AngularSteering {
+                setpoint: Some(setpoint),
+                travel,
+                input,
+                ..
+            } => {
+                let command = state.value / *travel;
+                if !(-1.0..=1.).contains(&command) {
+                    return false;
+                }
+                (*setpoint, *input) = (state, command);
+            }
+            Kind::PositionLinear {
+                law: MotorFunction::Setpoint(setpoint),
+                ..
+            } => *setpoint = state,
+            _ => return false,
+        }
+        true
+    }
+
     /// Whether the drive loads the residual of the last Update.
     pub fn stale_residual(&self) -> bool {
         self.stale
@@ -365,6 +402,11 @@ impl Drive {
             // Only a rack with the residual of the last Update keeps its input, so that the others restore exactly
             // from the original records; one switched on uses the new input in its first step.
             Kind::Steering { input, updated, .. } => *updated = stale.then_some(*input),
+            Kind::Brake {
+                modulation,
+                updated,
+                ..
+            } => *updated = stale.then_some(*modulation),
             _ => {}
         }
     }
@@ -631,6 +673,7 @@ impl Drive {
             max_torque,
             modulation: 0.,
             can_lock,
+            updated: None,
         };
         Some(drive)
     }
@@ -663,6 +706,7 @@ impl Drive {
             max_torque,
             modulation,
             can_lock,
+            ..
         } = self.kind
         else {
             return None;
@@ -672,6 +716,30 @@ impl Drive {
             capacity: max_torque * modulation,
             locked: can_lock && modulation > 0.99,
         })
+    }
+
+    /// The command of the last step of a brake with [Self::set_stale_residual] on; None before its first step,
+    /// with the switch off and for the other drives.
+    pub fn brake_lagged_command(&self) -> Option<f64> {
+        match self.kind {
+            Kind::Brake { updated, .. } if self.stale => updated,
+            _ => None,
+        }
+    }
+
+    /// Write the command of the last step of a brake with [Self::set_stale_residual] on. False, with the drive
+    /// unchanged, for a command outside 0 to 1, with the switch off and for the other drives.
+    pub fn set_brake_lagged_command(&mut self, command: Option<f64>) -> bool {
+        let stale = self.stale;
+        match &mut self.kind {
+            Kind::Brake { updated, .. }
+                if stale && command.is_none_or(|c| (0.0..=1.).contains(&c)) =>
+            {
+                *updated = command;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn is_motor(&self) -> bool {
@@ -861,11 +929,21 @@ impl Drive {
         jac.extend(components(a + 3, angular_a));
         jac.extend(components(b + 3, angular_b));
         let row = if let Some(BrakeState {
-            capacity: torque,
+            capacity,
             locked: false,
             ..
         }) = self.brake_state()
         {
+            // With the residual of the last Update, the torque is the one ChLinkLockBrake::UpdateForces computed in
+            // the Update that ended the previous step, before ChBrakeSimple::Synchronize set the new command.
+            let torque = match self.kind {
+                Kind::Brake {
+                    max_torque,
+                    updated: Some(command),
+                    ..
+                } if self.stale && !fresh => max_torque * command,
+                _ => capacity,
+            };
             // ChLinkLockBrake samples the speed before the step, with the
             // positive direction at exactly zero. Equal bounds prescribe that
             // signed impulse even when it takes the wheel through zero speed.

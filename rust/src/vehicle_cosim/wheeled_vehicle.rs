@@ -200,7 +200,8 @@ pub struct WheeledVehicleNode {
     /// suspension axle shafts turn the spindles about -Y
     /// (`ChVehicleCosimWheeledVehicleNode.cpp` lines 54-55). The default
     /// turns them at `-speed`, so that the wheels roll forward at the rig's
-    /// wheel speed, as the drawbar-pull rig documents.
+    /// wheel speed, as the drawbar-pull rig documents. It also gives the
+    /// brakes the torque of the last Update ([WheeledVehicle::set_brake_lag]).
     pub compiled_quirks: bool,
     driver: NodeDriver,
     /// The inputs of the last `PreAdvance`.
@@ -340,6 +341,10 @@ impl WheeledMbs for WheeledVehicleNode {
             0.,
         )
         .ok_or(CosimError::Invalid("the vehicle does not install"))?;
+        if self.compiled_quirks {
+            car.set_brake_lag(&mut world, true)
+                .ok_or(CosimError::Invalid("the brakes of the vehicle"))?;
+        }
         let [fl, fr] = car.car.front.spindles();
         let [rl, rr] = car.car.rear.spindles();
         let spindles = [fl, fr, rl, rr];

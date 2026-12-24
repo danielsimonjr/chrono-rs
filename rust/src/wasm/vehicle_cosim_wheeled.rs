@@ -223,8 +223,8 @@ pub extern "C" fn cosim_wheeled_driver(count: u32) -> bool {
 }
 
 /// `compiled_quirks` of the node: the drawbar-pull driver turns the axle
-/// shafts at plus the rig speed, as the compiled C++ does. False without a
-/// node.
+/// shafts at plus the rig speed, as the compiled C++ does, and the brakes
+/// apply the torque of the last Update. False without a node.
 #[no_mangle]
 pub extern "C" fn cosim_wheeled_quirks(on: bool) -> bool {
     NODE.with_borrow_mut(|node| node.as_mut().map(|n| n.compiled_quirks = on).is_some())

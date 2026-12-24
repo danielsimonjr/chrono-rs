@@ -24,6 +24,7 @@ use crate::{
 
 mod balancer;
 mod json;
+mod restart;
 mod simple;
 mod sync;
 mod tandem;
@@ -32,6 +33,7 @@ mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
+pub use restart::{BodyMotion, TireHistory, VehicleState, MAX_RESTART_ITEMS};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
 pub use test_rig::{
     RigCylinder, RigPlot, RigPlotSample, RigVisualization, SuspensionRigAxle,

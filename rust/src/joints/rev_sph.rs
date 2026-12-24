@@ -110,7 +110,11 @@ impl Joint {
     /// `compiled` gives the plane row of the compiled class
     /// ([crate::physics::CompiledQuirks::revolute_spherical_jacobian]). None for another joint or for bodies that do
     /// not match it.
-    pub fn revolute_spherical_rows(&self, bodies: &[Body], compiled: bool) -> Option<[[f64; 13]; 2]> {
+    pub fn revolute_spherical_rows(
+        &self,
+        bodies: &[Body],
+        compiled: bool,
+    ) -> Option<[[f64; 13]; 2]> {
         rows(*self, bodies, compiled)
     }
 }
