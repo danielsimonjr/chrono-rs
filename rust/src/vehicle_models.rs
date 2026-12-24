@@ -85,6 +85,8 @@
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
+pub mod trucks;
+
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that

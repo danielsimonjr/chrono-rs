@@ -957,3 +957,5 @@ models-powertrain-shafts.csv	models-powertrain		shafts.csv
 models-subsystems.csv	models-subsystems		subsystems.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-trucks-springs.csv	models-trucks		springs.csv
+models-trucks-stabilizer.csv	models-trucks		stabilizer.csv

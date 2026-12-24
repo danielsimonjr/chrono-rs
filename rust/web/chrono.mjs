@@ -10884,6 +10884,35 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
+        // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
+        // the roll stabilizer of Duro_Vehicle::Initialize) or "U401_Vehicle", options position, rotation, speed
+        // (m/s) and spin (four spindle speeds, rad/s). Returns the chassis body, the stabilizer bodies (rockers,
+        // front rods, rear rods, left then right) and its ten joints for Duro, and suspension(axle, side), the
+        // spring and shock getters of the vehicle class (m, m/s, N).
+        addTruckVehicle(model, options = {}) {
+            check(typeof wasm.truck_vehicle_add === "function");
+            const code = ["Duro_Vehicle", "U401_Vehicle"].indexOf(model);
+            check(code >= 0);
+            const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
+            check(size === (code === 0 ? 18 : 2));
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            refreshTrain();
+            return {
+                chassis: data[1],
+                stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
+                suspension(axle, side) {
+                    check(Number.isInteger(axle) && axle >= 0 && Number.isInteger(side) && side >= 0);
+                    const n = wasm.truck_suspension_query(axle, side);
+                    check(n === 6);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return {
+                        springLength: d[0], springDeformation: d[1], springForce: d[2],
+                        shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+            };
+        },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
         // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a

@@ -68,7 +68,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/artcar | 13 | 175 | 120 | 3 | 52 | 30.2% |
 | src/chrono_models/vehicle/bmw | 18 | 181 | 99 | 4 | 78 | 44.1% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 120 | 0 | 99 | 45.2% |
-| src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
+| src/chrono_models/vehicle/duro | 14 | 189 | 47 | 0 | 142 | 75.1% |
 | src/chrono_models/vehicle/feda | 16 | 211 | 154 | 3 | 54 | 26.0% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 100 | 4 | 53 | 34.6% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 75 | 3 | 56 | 42.7% |
@@ -107,7 +107,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/mtv/powertrain | 6 | 33 | 0 | 0 | 33 | 100.0% |
 | src/chrono_models/vehicle/sedan | 17 | 174 | 78 | 3 | 93 | 54.4% |
 | src/chrono_models/vehicle/uaz | 20 | 300 | 101 | 1 | 198 | 66.2% |
-| src/chrono_models/vehicle/unimog | 17 | 193 | 55 | 0 | 138 | 71.5% |
+| src/chrono_models/vehicle/unimog | 17 | 193 | 49 | 0 | 144 | 74.6% |
 | src/chrono_multicore | 2 | 11 | 7 | 0 | 4 | 36.4% |
 | src/chrono_multicore/collision | 4 | 30 | 9 | 0 | 21 | 70.0% |
 | src/chrono_multicore/constraints | 3 | 46 | 10 | 0 | 36 | 78.3% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 11128 | 2629 | 16590 | 59.9% |
+| **All folders** | 1523 | 30347 | 11116 | 2629 | 16602 | 59.9% |
 
 ## Entries by header
 
@@ -848,7 +848,7 @@ item or a test that never names the item.
 | [Duro_TMeasyTire.h](Duro_TMeasyTire.h.tsv) | 9 | 4 | 0 | 5 | 4 / 0 / 5 | 4 / 0 / 5 | 4 / 0 / 5 | 55.6% | 55.6% | 55.6% |
 | [Duro_TMsimpleTire.h](Duro_TMsimpleTire.h.tsv) | 9 | 4 | 0 | 5 | 4 / 0 / 5 | 4 / 0 / 5 | 4 / 0 / 5 | 55.6% | 55.6% | 55.6% |
 | [Duro_ToeBarDeDionAxle.h](Duro_ToeBarDeDionAxle.h.tsv) | 32 | 0 | 0 | 32 | 0 / 0 / 32 | 0 / 0 / 32 | 0 / 0 / 32 | 100.0% | 100.0% | 100.0% |
-| [Duro_Vehicle.h](Duro_Vehicle.h.tsv) | 19 | 9 | 0 | 10 | 9 / 0 / 10 | 9 / 0 / 10 | 9 / 0 / 10 | 52.6% | 52.6% | 52.6% |
+| [Duro_Vehicle.h](Duro_Vehicle.h.tsv) | 19 | 3 | 0 | 16 | 3 / 0 / 16 | 3 / 0 / 16 | 3 / 0 / 16 | 84.2% | 84.2% | 84.2% |
 | [Duro_Wheel.h](Duro_Wheel.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [FEDA.h](FEDA.h.tsv) | 40 | 40 | 0 | 0 | 40 / 0 / 0 | 40 / 0 / 0 | 40 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [FEDA_AntirollBarRSD.h](FEDA_AntirollBarRSD.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1182,7 +1182,7 @@ item or a test that never names the item.
 | [U401_TMeasyTire.h](U401_TMeasyTire.h.tsv) | 9 | 4 | 0 | 5 | 4 / 0 / 5 | 4 / 0 / 5 | 4 / 0 / 5 | 55.6% | 55.6% | 55.6% |
 | [U401_TMsimpleTire.h](U401_TMsimpleTire.h.tsv) | 9 | 4 | 0 | 5 | 4 / 0 / 5 | 4 / 0 / 5 | 4 / 0 / 5 | 55.6% | 55.6% | 55.6% |
 | [U401_ToeBarPushPipeAxle.h](U401_ToeBarPushPipeAxle.h.tsv) | 30 | 0 | 0 | 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 100.0% | 100.0% | 100.0% |
-| [U401_Vehicle.h](U401_Vehicle.h.tsv) | 18 | 8 | 0 | 10 | 8 / 0 / 10 | 8 / 0 / 10 | 8 / 0 / 10 | 55.6% | 55.6% | 55.6% |
+| [U401_Vehicle.h](U401_Vehicle.h.tsv) | 18 | 2 | 0 | 16 | 2 / 0 / 16 | 2 / 0 / 16 | 2 / 0 / 16 | 88.9% | 88.9% | 88.9% |
 | [U401_Wheel.h](U401_Wheel.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChMeasures.h](ChMeasures.h.tsv) | 4 | 4 | 0 | 0 | 2 / 0 / 2 | 3 / 0 / 1 | 3 / 0 / 1 | 50.0% | 25.0% | 25.0% |
 | [ChSettings.h](ChSettings.h.tsv) | 7 | 3 | 0 | 4 | 0 / 0 / 7 | 3 / 0 / 4 | 0 / 0 / 7 | 100.0% | 57.1% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 11128 | 2629 | 16590 | 8848 / 2633 / 18866 | 10187 / 2639 / 17521 | 10317 / 2684 / 17346 | 68.1% | 63.2% | 62.7% |
+| **All reviewed declarations** | 30347 | 11116 | 2629 | 16602 | 8836 / 2633 / 18878 | 10175 / 2639 / 17533 | 10305 / 2684 / 17358 | 68.1% | 63.3% | 62.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

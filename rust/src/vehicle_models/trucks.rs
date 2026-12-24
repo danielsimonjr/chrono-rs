@@ -1,0 +1,222 @@
+//! The truck models of chrono_models/vehicle: the roll stabilizer that
+//! `duro::Duro_Vehicle::Initialize` adds outside its subsystems, and the
+//! spring and shock queries of the truck vehicle classes.
+//!
+//! Masses are in kg, inertias in kg·m², lengths in m.
+use crate::{
+    axle::{AxleGuidance, GuidanceSpec, TsdaQuery},
+    coupled::Couplings,
+    joints::Joint,
+    math::{Frame, Quat, Vec3},
+    physics::{Body, System},
+    shaft::checkpoint::Train,
+    wheeled::{Axle, AxleSpec, ShaftVehicle, ShaftVehicleSpec, SuspensionSpec},
+};
+
+/// Mass of each rocker arm of the Duro roll stabilizer
+/// (`Duro_Vehicle::Initialize`, `rockerArmL->SetMass(25)`).
+pub const ROCKER_MASS: f64 = 25.;
+/// Principal moments of each rocker arm.
+pub const ROCKER_INERTIA: Vec3 = Vec3::new(0.05, 0.1, 0.1);
+/// Mass of each of the four rods.
+pub const ROD_MASS: f64 = 10.;
+/// Principal moments of each rod.
+pub const ROD_INERTIA: Vec3 = Vec3::new(0.04, 0.04, 0.01);
+/// Height of the upper rod ends above the axle connectors, along the world Z
+/// axis as `p1L + ChVector3d(0, 0, 0.2)` adds it.
+pub const ROD_HEIGHT: f64 = 0.2;
+
+/// The bodies and joints of the Duro roll stabilizer, IDs in the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RollStabilizer {
+    /// Rocker arms, left then right.
+    pub rockers: [usize; 2],
+    /// Front rods, left then right.
+    pub front_rods: [usize; 2],
+    /// Rear rods, left then right.
+    pub rear_rods: [usize; 2],
+    /// Revolute joints of the rockers on the chassis, left then right.
+    pub pivots: [usize; 2],
+    /// Spherical joints in the C++ order: front rod on the axle tube and on
+    /// the rocker (left, then right), rear rods on the rear tube (left,
+    /// right), then rear rods on the rockers (left, right).
+    pub balls: [usize; 8],
+}
+
+/// `ChDeDionAxle::GetConnectorLocation` and `GetConnectorBody` of an installed
+/// De Dion or toe-bar De Dion axle: the stabilizer connector points (left,
+/// right) in the world and the axle tube body. `frame` is the chassis
+/// reference frame at installation and `location` the suspension location in
+/// it. None for another suspension or a description without the point.
+pub fn dedion_connectors(
+    spec: &AxleSpec<impl Sized>,
+    axle: &Axle,
+    frame: Frame,
+) -> Option<([Vec3; 2], usize)> {
+    let (SuspensionSpec::Guided(s), Axle::Guided(a)) = (&spec.suspension, axle) else {
+        return None;
+    };
+    let (GuidanceSpec::DeDion(d), AxleGuidance::DeDion(_)) = (&s.guidance, &a.guidance) else {
+        return None;
+    };
+    let p = d.stabilizer?;
+    let point = |y: f64| frame.transform_point(spec.location + Vec3::new(p.x, y, p.z));
+    Some(([point(p.y), point(-p.y)], a.base.tube))
+}
+
+impl RollStabilizer {
+    /// The stabilizer of `Duro_Vehicle::Initialize` between the front and
+    /// rear axle tubes: on each side a rocker at the middle of the two upper
+    /// rod ends, hinged on the chassis about its lateral axis, and two rods
+    /// from the connector points of the axles to 0.2 m above them, each with a
+    /// ball joint at either end. The bodies take the chassis rotation and
+    /// start at rest, as in C++. `chassis` is the chassis body, `frame` the
+    /// chassis reference frame, `front` and `rear` the connector points and
+    /// tube bodies of [dedion_connectors]. None, with the world unchanged,
+    /// for an ID or point that does not fit.
+    pub fn install(
+        world: &mut System,
+        chassis: usize,
+        frame: Frame,
+        front: ([Vec3; 2], usize),
+        rear: ([Vec3; 2], usize),
+    ) -> Option<Self> {
+        let mut trial = world.clone();
+        let rotation = frame.rotation;
+        let up = Vec3::new(0., 0., ROD_HEIGHT);
+        let body = |trial: &mut System, mass: f64, inertia: Vec3, at: Vec3| {
+            let mut b = Body::new(mass, at).ok()?;
+            b.inertia = inertia;
+            b.orientation = rotation;
+            b.validate().ok()?;
+            Some(trial.add_body(b))
+        };
+        let mut rockers = [0; 2];
+        let mut front_rods = [0; 2];
+        let mut rear_rods = [0; 2];
+        let mut pivots = [0; 2];
+        let mut points = [[Vec3::ZERO; 5]; 2];
+        for side in 0..2 {
+            let p1 = front.0[side];
+            let p2 = p1 + up;
+            let p5 = rear.0[side];
+            let p4 = p5 + up;
+            let p3 = (p2 + p4) * 0.5;
+            points[side] = [p1, p2, p3, p4, p5];
+            rockers[side] = body(&mut trial, ROCKER_MASS, ROCKER_INERTIA, p3)?;
+            // ChFrame(p3, chassis rotation * QuatFromAngleX(pi/2)): the hinge axis is the turned Z axis.
+            let axis = rotation.rotate(
+                Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2).rotate(Vec3::Z),
+            );
+            pivots[side] = trial.joints.len();
+            let hinge = Joint::revolute(rockers[side], chassis, p3, axis, trial.bodies())?;
+            trial.joints.push(hinge);
+        }
+        let mut balls = [0; 8];
+        let mut k = 0;
+        let mut ball = |trial: &mut System, a: usize, b: usize, at: Vec3| {
+            balls[k] = trial.joints.len();
+            k += 1;
+            let joint = Joint::spherical(a, b, at, trial.bodies())?;
+            trial.joints.push(joint);
+            Some(())
+        };
+        for side in 0..2 {
+            let [p1, p2, ..] = points[side];
+            front_rods[side] = body(&mut trial, ROD_MASS, ROD_INERTIA, (p1 + p2) * 0.5)?;
+            ball(&mut trial, front.1, front_rods[side], p1)?;
+            ball(&mut trial, rockers[side], front_rods[side], p2)?;
+        }
+        for side in 0..2 {
+            let [.., p4, p5] = points[side];
+            rear_rods[side] = body(&mut trial, ROD_MASS, ROD_INERTIA, (p4 + p5) * 0.5)?;
+        }
+        for side in 0..2 {
+            ball(&mut trial, rear.1, rear_rods[side], points[side][4])?;
+        }
+        for side in 0..2 {
+            ball(&mut trial, rockers[side], rear_rods[side], points[side][3])?;
+        }
+        *world = trial;
+        Some(Self {
+            rockers,
+            front_rods,
+            rear_rods,
+            pivots,
+            balls,
+        })
+    }
+
+    /// The six bodies in the order the C++ adds them to the system: rockers
+    /// left and right, front rod left, front rod right, rear rods left and
+    /// right.
+    pub fn bodies(&self) -> [usize; 6] {
+        [
+            self.rockers[0],
+            self.rockers[1],
+            self.front_rods[0],
+            self.front_rods[1],
+            self.rear_rods[0],
+            self.rear_rods[1],
+        ]
+    }
+
+    /// The ten joints in the order the C++ adds them to the system: the left
+    /// pivot, the right pivot, then [Self::balls].
+    pub fn joints(&self) -> [usize; 10] {
+        let mut out = [0; 10];
+        out[..2].copy_from_slice(&self.pivots);
+        out[2..].copy_from_slice(&self.balls);
+        out
+    }
+}
+
+/// `Duro_Vehicle::Initialize`: install the vehicle of `spec` (the description
+/// `Duro_Vehicle` read by [ShaftVehicleSpec::from_json]) with its reference
+/// frame at `frame`, forward speed `speed` (m/s) and spindle speeds `spin`
+/// (rad/s), then the [RollStabilizer] between its two De Dion axles. None,
+/// with the three systems unchanged, when a part fails or the axles are not
+/// De Dion axles with stabilizer points.
+pub fn install_duro(
+    spec: &ShaftVehicleSpec,
+    (world, train, links): (&mut System, &mut Train, &mut Couplings),
+    frame: Frame,
+    speed: f64,
+    spin: [f64; 4],
+) -> Option<(ShaftVehicle, RollStabilizer)> {
+    let mut scene = world.clone();
+    let mut shafts = train.clone();
+    let mut couplings = links.clone();
+    let car = spec.install(&mut scene, &mut shafts, &mut couplings, frame, speed, spin)?;
+    let reference = car.chassis.reference_frame(&scene)?;
+    let front = dedion_connectors(&spec.axles[0], &car.front, reference)?;
+    let rear = dedion_connectors(&spec.axles[1], &car.rear, reference)?;
+    let stabilizer = RollStabilizer::install(&mut scene, car.chassis.body, reference, front, rear)?;
+    *world = scene;
+    *train = shafts;
+    *links = couplings;
+    Some((car, stabilizer))
+}
+
+/// `GetSpringForce`, `GetSpringLength` and `GetSpringDeformation(axle, side)`
+/// of the truck vehicle classes (`Duro_Vehicle`, `U401_Vehicle`,
+/// `LMTV_Vehicle`, `MTV_Vehicle`, `Kraz_tractor`, `Kraz_trailer`): the spring
+/// of side `side` (0 left, 1 right) of axle `axle` of `axles`, in vehicle
+/// order. The C++ getters of Duro, U401, LMTV and MTV cast every axle to the
+/// class of the front axle (Duro_Vehicle.cpp:269-289), which is undefined for
+/// the rear axles; this reads each axle through its own template. None for an
+/// axle or side out of range or an axle without a spring.
+pub fn spring_query(
+    axles: &[&Axle],
+    world: &System,
+    axle: usize,
+    side: usize,
+) -> Option<TsdaQuery> {
+    axles.get(axle)?.spring_query(world, side)
+}
+
+/// `GetShockForce`, `GetShockLength` and `GetShockVelocity(axle, side)` of the
+/// truck vehicle classes, as [spring_query] reads the springs.
+pub fn shock_query(axles: &[&Axle], world: &System, axle: usize, side: usize) -> Option<TsdaQuery> {
+    axles.get(axle)?.shock_query(world, side)
+}
