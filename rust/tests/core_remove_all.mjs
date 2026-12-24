@@ -66,4 +66,22 @@ other.removeAllLinks();
 assert.equal(other.itemCounts().links, 0);
 other.removeAllBodies();
 assert.equal(other.itemCounts().bodies, 0);
+
+// ChSystem::Clear keeps the time and the gravity; handles start again from 0. reset forgets removed handles too.
+const cleared = await scene();
+cleared.step(DT);
+cleared.removeJoint(0);
+cleared.removeBody(1);
+cleared.clear();
+assert.deepEqual(cleared.itemCounts(), { bodies: 0, active: 0, sleeping: 0, fixed: 0, links: 0 });
+assert.equal(cleared.time, DT);
+assert.equal(cleared.addBody({ mass: 1, inertia }), 0);
+assert.equal(cleared.addBody({ mass: 1, inertia }), 1);
+cleared.step(DT);
+assert.ok(Math.abs(cleared.state(1).velocity[2] + 9.81 * DT) < 1e-15);
+cleared.removeBody(1);
+cleared.reset([0, 0, -9.81]);
+cleared.addBody({ mass: 1, inertia });
+assert.equal(cleared.addBody({ mass: 1, inertia }), 1);
+assert.deepEqual(cleared.state(1).position, [0, 0, 0]);
 console.log(`remove all: ${rows.length} rows, largest error ${peak.toExponential(2)}`);

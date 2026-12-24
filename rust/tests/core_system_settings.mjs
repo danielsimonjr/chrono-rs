@@ -75,4 +75,15 @@ assert.throws(() => sys.setChTime(Infinity));
 assert.equal(sys.time, 1.5);
 assert.throws(() => sys.setCompiledQuirks({ rawThreadCounts: 1 }));
 assert.throws(() => sys.setCompiledQuirks({ shaftSleepCountsBodies: 1 }));
+// ChSystem::GetSolver: ChSolverPSOR for a new ChSystemNSC (ChSystemNSC.cpp:34), then each name that setJointSolver takes.
+const fresh = await createSystem(module, [0, 0, 0]);
+assert.equal(fresh.jointSolver(), "chrono-psor");
+for (const name of ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"]) {
+    fresh.setJointSolver(name);
+    assert.equal(fresh.jointSolver(), name);
+}
+fresh.setJointSolver("minres");
+assert.equal(fresh.jointSolver(), "bb");
+assert.throws(() => fresh.setJointSolver("gmres"));
+assert.equal(fresh.jointSolver(), "bb");
 console.log(`system settings: ${rows.length} rows, Wasm matches`);

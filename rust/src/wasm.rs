@@ -123,6 +123,12 @@ pub extern "C" fn body_set_mass(id: usize, mass: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(|body| body.set_mass(mass)))
 }
 
+/// ChSystem::Clear: removes every body, link, load and terrain; the time and the settings stay.
+#[no_mangle]
+pub extern "C" fn system_clear() {
+    WORLD.with_borrow_mut(System::clear);
+}
+
 /// ChSystem::RemoveBody (kind 0) or RemoveLink for a joint (1), a spring (2) or a torsion link (3) by its index;
 /// ChSystem::RemoveAllBodies (4) or RemoveAllLinks (5), which ignore `id`.
 #[no_mangle]
@@ -988,6 +994,22 @@ pub extern "C" fn set_bb_contact_solver() {
 #[no_mangle]
 pub extern "C" fn set_chrono_bb_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::ChronoBb);
+}
+
+/// `ChSystem::GetSolver` as the code of `joints::Solver`: 0 Psor, 1 BarzilaiBorwein, 2 BarzilaiBorweinContact,
+/// 3 PJacobi, 4 ChronoPsor (ChSolverPSOR, the default of a ChSystemNSC), 5 Apgd, 6 ChronoBb.
+#[no_mangle]
+pub extern "C" fn system_joint_solver() -> u32 {
+    use crate::joints::Solver;
+    WORLD.with_borrow(|world| match world.joint_solver {
+        Solver::Psor => 0,
+        Solver::BarzilaiBorwein => 1,
+        Solver::BarzilaiBorweinContact => 2,
+        Solver::PJacobi => 3,
+        Solver::ChronoPsor => 4,
+        Solver::Apgd => 5,
+        Solver::ChronoBb => 6,
+    })
 }
 
 #[no_mangle]

@@ -4,7 +4,7 @@ ChAssembly()	43	missing	missing	missing
 ~ChAssembly()	44	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 Clone()	47	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.
 operator=()	50	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.
-Clear()	55	missing	missing	missing
+Clear()	55	rust/src/physics/remove.rs System::clear	clear	rust/tests/core_remove.rs + rust/tests/core_remove_all.mjs — Every body and link goes; the settings stay.
 AddBody()	62	missing	missing	missing
 AddShaft()	65	missing	missing	missing
 AddLink()	68	missing	missing	missing

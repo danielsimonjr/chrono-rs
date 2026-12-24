@@ -1741,6 +1741,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(wasm.reset(...vector(g)));
         registeredPair = registeredPoint = display = onProximity = null;
         counts.bodies = 0;
+        counts.removed = new Set();
         counts.scanGeneration = {};
     };
     if (importedBodies === undefined) reset(gravity);
@@ -3004,6 +3005,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof select === "function");
             select();
         },
+        // ChSystem::GetSolver: the name that setJointSolver takes; "bb" also stands for "minres". A new system
+        // reports "chrono-psor", the ChSolverPSOR of a ChSystemNSC.
+        jointSolver: () => ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"][wasm.system_joint_solver()],
         // Configure projected solvers without switching the active solver.
         setApgdSettings(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
@@ -3067,6 +3071,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         removeTorsion: link => removeLink(3, link),
         // ChSystem::RemoveAllLinks: every joint, spring and torsion link; refused when a load reads a joint.
         removeAllLinks() { check(wasm.system_remove?.(5, 0)); },
+        // ChSystem::Clear: every body, link, load and terrain goes; the time, the settings and the callbacks stay, and
+        // body handles start again from 0.
+        clear() {
+            wasm.system_clear();
+            counts.bodies = 0;
+            counts.removed = new Set();
+            counts.scanGeneration = {};
+        },
         // ChSystem::RemoveAllBodies: refused while a link, a load, a wheel or SCM terrain uses a body.
         removeAllBodies() {
             check(wasm.system_remove?.(4, 0));

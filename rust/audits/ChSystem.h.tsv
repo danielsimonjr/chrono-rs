@@ -17,9 +17,9 @@ SetMaterialCompositionStrategy(std::unique_ptr<ChContactMaterialCompositionStrat
 GetMaterialCompositionStrategy() const	120	missing	missing	missing — Fixed composition rules.
 SetMaxPenetrationRecoverySpeed(double value)	125	rust/src/physics.rs System::set_max_penetration_recovery_speed	createSystem world.setMaxPenetrationRecoverySpeed	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — m/s. C++ defaults to 0.6; Rust keeps None, which uses 0.6 for links and the legacy local limits elsewhere.
 SetSolver(std::shared_ptr<ChSolver> newsolver)	131	rust/src/physics.rs System::joint_solver	createSystem world.setJointSolver	rust/tests/apgd_rigid.rs + rust/tests/apgd_rigid.mjs — An enum, not a solver object. The default Solver::Psor is not ChSolverPSOR; ChSystemNSC defaults to PSOR, which is Solver::ChronoPsor.
-GetSolver() const	134	rust/src/physics.rs System::joint_solver	missing	rust/tests/apgd_rigid.rs — Public field; JS has no getter.
+GetSolver() const	134	rust/src/physics.rs System::joint_solver	jointSolver	rust/tests/apgd_rigid.rs + rust/tests/core_system_settings.mjs — Public field; jointSolver gives the name, chrono-psor for a new system as ChSystemNSC.cpp:34.
 SetSolverType(ChSolver::Type type)	145	rust/src/physics.rs System::joint_solver	createSystem world.setJointSolver	rust/tests/apgd_rigid.rs + rust/tests/apgd_rigid.mjs — PSOR, BARZILAIBORWEIN, PJACOBI, APGD and direct sparse solvers map to variants of joints::Solver; ADMM, MINRES and GMRES do not run in System.
-GetSolverType() const	148	rust/src/physics.rs System::joint_solver	missing	rust/tests/apgd_rigid.rs — Public field.
+GetSolverType() const	148	rust/src/physics.rs System::joint_solver	jointSolver	rust/tests/apgd_rigid.rs + rust/tests/core_system_settings.mjs — Public field; jointSolver gives the name, chrono-psor for a new system as ChSystemNSC.cpp:34.
 SetSystemDescriptor(std::shared_ptr<ChSystemDescriptor> newdescriptor)	152	missing	missing	missing — No replaceable descriptor.
 GetSystemDescriptor() const	155	rust/src/physics/distance/descriptor.rs System::int_to_descriptor	createSystem world.descriptor	rust/tests/distance_descriptor.rs (not named) + rust/tests/distance_descriptor.mjs (not named) — A descriptor is assembled on request; no persistent object.
 SetGravitationalAcceleration(const ChVector3d& gacc)	158	rust/src/physics.rs System::gravity	createSystem world.setGravity	rust/tests/core_gravity_update.rs + rust/tests/core_gravity_update.mjs — Public field in m/s²; a change acts in the next step, as documented. CompiledQuirks::cached_weight reproduces the compiled weight cache, by which a change acts one step late (ChBody.cpp:550).
@@ -105,7 +105,7 @@ GetNumMeshes() const	511	missing	missing	missing — No FEA mesh in the rigid wo
 GetNumOtherPhysicsItems() const	514	missing	missing	missing — No generic item list.
 GetNumOtherPhysicsItemsActive() const	517	missing	missing	missing — No generic item list.
 ShowHierarchy(std::ostream& m_file, int level = 0) const	521	missing	missing	missing — No text dump.
-Clear()	525	rust/src/physics/remove.rs System::clear	missing	rust/tests/core_remove.rs — Keeps the time and the settings.
+Clear()	525	rust/src/physics/remove.rs System::clear	clear	rust/tests/core_remove.rs + rust/tests/core_remove_all.mjs — Keeps the time and the settings; handles start again from 0.
 GetContactMethod() const = 0	529	rust/src/physics.rs System::contact_method	contactMethod	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — NSC for a new system, SMC after set_smc, None or null for the linear penalty law.
 CustomEndOfStep()	535	missing	missing	missing — No end-of-step hook.
 ComputeCollisions()	542	missing	missing	missing — Collision runs inside System::step; no separate call.
