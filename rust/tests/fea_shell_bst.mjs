@@ -174,4 +174,53 @@ for (let i = 0; i < 4096; i++) bst.node([i, 0, 0]);
 assert.throws(() => bst.node([0, 0, 0]));
 assert.ok(bst.memoryBytes() < 96 * 1024 * 1024);
 bst.clear();
+// A velocity offset at the top of u32 is refused, not wrapped: no trap, and the element still answers.
+{
+    const far = [bst.node([0, 0, 0]), bst.node([1, 0, 0]), bst.node([0, 1, 0])];
+    const e = bst.element();
+    e.setNodes(far);
+    e.addLayer(0.01, 0, bst.material("isotropic", [70, 0.3], 1000));
+    far[0].setOffsetVelLevel(4294967295);
+    e.setupInitial();
+    assert.throws(() => e.eleIntLoadLumpedMassMd([0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 1));
+    assert.throws(() => e.eleIntLoadResidualF(Array(9).fill(0), 1));
+    assert.equal(e.setup().area, 0.5);
+}
+bst.clear();
+// An element without layers or nodes answers with empty lists, not a refusal.
+{
+    const bare = bst.element();
+    assert.deepEqual(bare.layers(), []);
+    assert.deepEqual(bare.injectKRMMatrices(), []);
+    assert.deepEqual(bare.subBlocks(), []);
+}
+bst.clear();
+// The vector limit of one call: 3 * 4096 entries are accepted, one more is refused.
+{
+    const tri = [bst.node([0, 0, 0]), bst.node([1, 0, 0]), bst.node([0, 1, 0])];
+    const e = bst.element();
+    e.setNodes(tri);
+    e.addLayer(0.01, 0, bst.material("isotropic", [70, 0.3], 1000));
+    e.setupInitial();
+    const big = Array(3 * 4096).fill(0);
+    assert.equal(e.eleIntLoadResidualF(big, 1).length, big.length);
+    assert.throws(() => e.eleIntLoadResidualF([...big, 0], 1));
+    assert.equal(e.eleIntLoadResidualMv(big, big, 1).length, big.length);
+    assert.throws(() => e.eleIntLoadResidualMv([...big, 0], [...big, 0], 1));
+    assert.equal(e.genericLumpedMassMd(big, 0, 1).md.length, big.length);
+    assert.throws(() => e.genericLumpedMassMd([...big, 0], 0, 1));
+    assert.equal(e.eleIntLoadLumpedMassMd(big, 0, 1).md.length, big.length);
+    assert.throws(() => e.eleIntLoadLumpedMassMd([...big, 0], 0, 1));
+    assert.equal(e.eleIntLoadResidualFGravity(big, [0, 0, -9.81], 1).length, big.length);
+    assert.throws(() => e.eleIntLoadResidualFGravity([...big, 0], [0, 0, -9.81], 1));
+    assert.ok(bst.memoryBytes() < 96 * 1024 * 1024);
+}
+bst.clear();
+// The layer limit: 256 layers per element, the next is refused with the layers unchanged.
+const stack = bst.element();
+const ply = bst.material("isotropic", [70, 0.3], 1000);
+for (let i = 0; i < 256; i++) stack.addLayer(0.001, 0, ply);
+assert.throws(() => stack.addLayer(0.001, 0, ply));
+assert.equal(stack.layers().length, 256);
+bst.clear();
 console.log(`fea_shell_bst.mjs: ${rows.length} blocks, largest relative error ${worst.toExponential(2)}, stiffness ${worstK.toExponential(2)}`);

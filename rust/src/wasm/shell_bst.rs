@@ -11,6 +11,10 @@ use std::rc::Rc;
 
 /// Nodes, materials and elements held by one instance, each.
 const MAX_ITEMS: usize = 4096;
+/// Layers of one element: each `AddLayer` beyond it is refused, so repeated calls keep the memory bounded.
+const MAX_LAYERS: usize = 256;
+/// Entries of a state, residual or mass vector of one call: three per node.
+const MAX_VECTOR: usize = 3 * MAX_ITEMS;
 
 #[derive(Default)]
 struct Store {
@@ -151,7 +155,7 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
             el.set_nodes(main, [id(a[3])?, id(a[4])?, id(a[5])?])
                 .and(one)
         }
-        1 if a.len() == 3 => {
+        1 if a.len() == 3 && el.num_layers() < MAX_LAYERS => {
             let m = s.materials.get(index(a[2])?)?.clone();
             el.add_layer(a[0], a[1], m).and(one)
         }
@@ -216,7 +220,7 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
             Some(o)
         }
         10 if a.len() == 3 => el.compute_krm_matrices_global(nodes, a[0], a[1], a[2]),
-        11 if a.len() >= 2 && a.len() <= 2 + 3 * MAX_ITEMS => {
+        11 if a.len() >= 2 && a.len() <= 2 + MAX_VECTOR => {
             let (mut md, mut error) = (a[2..].to_vec(), a[1]);
             el.ele_int_load_lumped_mass_md(nodes, &mut md, &mut error, a[0])?;
             md.push(error);
@@ -255,7 +259,7 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
             Some(xn)
         }
         15 if a.is_empty() => {
-            let mut o = Vec::new();
+            let mut o = vec![0.];
             for b in 0..el.num_sub_blocks() {
                 let active = el.is_sub_block_active(nodes, b)?;
                 o.extend([
@@ -279,9 +283,12 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
             Some(o)
         }
         18 if a.is_empty() => Some(
-            el.layers()
-                .iter()
-                .flat_map(|l| [l.thickness(), l.fiber_angle(), l.material().density()])
+            std::iter::once(0.)
+                .chain(
+                    el.layers()
+                        .iter()
+                        .flat_map(|l| [l.thickness(), l.fiber_angle(), l.material().density()]),
+                )
                 .collect(),
         ),
         20 if a.is_empty() => {
@@ -301,23 +308,23 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
                 .concat(),
             )
         }
-        22 if !a.is_empty() => {
+        22 if !a.is_empty() && a.len() <= 1 + MAX_VECTOR => {
             let mut r = a[1..].to_vec();
             FeaElement::ele_int_load_residual_f(el, nodes, &mut r, a[0]).map(|_| r)
         }
-        23 if a.len() % 2 == 1 => {
+        23 if a.len() % 2 == 1 && a.len() <= 1 + 2 * MAX_VECTOR => {
             let l = (a.len() - 1) / 2;
             let mut r = a[1..1 + l].to_vec();
             el.ele_int_load_residual_mv(nodes, &mut r, &a[1 + l..], a[0])
                 .map(|_| r)
         }
-        24 if a.len() >= 2 => {
+        24 if a.len() >= 2 && a.len() <= 2 + MAX_VECTOR => {
             let (mut md, mut error) = (a[2..].to_vec(), a[1]);
             generic::ele_int_load_lumped_mass_md(el, nodes, &mut md, &mut error, a[0])?;
             md.push(error);
             Some(md)
         }
-        25 if a.len() >= 4 => {
+        25 if a.len() >= 4 && a.len() <= 4 + MAX_VECTOR => {
             let mut r = a[4..].to_vec();
             el.ele_int_load_residual_f_gravity(nodes, &mut r, v3(&a[..3])?, a[3])
                 .map(|_| r)
@@ -347,7 +354,11 @@ fn element_op(s: &mut Store, el: &mut ShellBst, op: u32, a: &[f64]) -> Option<Ve
             el.compute_nodal_mass();
             one
         }
-        36 if a.is_empty() => Some(el.inject_krm_matrices().iter().map(|&i| i as f64).collect()),
+        36 if a.is_empty() => Some(
+            std::iter::once(0.)
+                .chain(el.inject_krm_matrices().iter().map(|&i| i as f64))
+                .collect(),
+        ),
         _ => None,
     }
 }
@@ -364,7 +375,7 @@ pub extern "C" fn bst_element_op(handle: u32, op: u32) -> usize {
         let mut trial = el.clone();
         let saved = (op == 4 || op == 5).then(|| s.nodes.clone());
         let out = element_op(s, &mut trial, op, &input);
-        let count = out.map_or(0, |o| input.publish_within(o, 3 * MAX_ITEMS + 1));
+        let count = out.map_or(0, |o| input.publish_within(o, MAX_VECTOR + 1));
         if count > 0 {
             s.elements[handle as usize] = trial;
         } else if let Some(nodes) = saved {

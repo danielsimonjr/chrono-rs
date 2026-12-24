@@ -364,6 +364,14 @@ fn rejected_calls_leave_the_element_unchanged() {
         .loadable_state_increment(&nodes, 1, &mut xn, &vec![0.; n], 0, &vec![0.; n])
         .is_none());
     assert_eq!(xn, vec![7.; n]);
+    // Offsets near the top of usize are refused, not wrapped.
+    assert!(el
+        .loadable_state_increment(&nodes, usize::MAX, &mut xn, &vec![0.; n], 0, &vec![0.; n])
+        .is_none());
+    assert!(el
+        .loadable_get_state_block_pos_level(&nodes, usize::MAX - 1, &mut xn)
+        .is_none());
+    assert_eq!(xn, vec![7.; n]);
     assert!(el
         .evaluate_section_vel_norm(&nodes, 0.2, 0.3, Vec3::new(f64::NAN, 0., 0.))
         .is_none());

@@ -9630,6 +9630,7 @@ export async function createShellBst(source) {
             handle,
             setNodes: (main, neighbours = [null, null, null]) =>
                 done(0, [...main.map(n => n.handle), ...neighbours.map(n => (n ? n.handle : -1))]),
+            // AddLayer: at most 256 layers per element; the next one throws.
             addLayer: (thickness, theta, mat) => done(1, [thickness, theta, mat.handle]),
             setLayerZreferenceCentered: () => done(2),
             setLayerZreference: z => done(3, [z]),
@@ -9680,7 +9681,7 @@ export async function createShellBst(source) {
             },
             loadableStateIncrement: (x, dv) => op(14, [...x, ...dv]),
             // Per used node: velocity offset, size and whether it is free.
-            subBlocks: () => chunks(op(15), 3).map(([offset, size, active]) => ({ offset, size, active: active === 1 })),
+            subBlocks: () => chunks(op(15).slice(1), 3).map(([offset, size, active]) => ({ offset, size, active: active === 1 })),
             setCompiledQuirks: on => done(16, [on ? 1 : 0]),
             // GetNode for each used node, GetNodeMainTriangle, GetNodeNeighbour and LoadableGetVariables, as node handles.
             nodes() {
@@ -9691,7 +9692,7 @@ export async function createShellBst(source) {
                     variables: o.slice(n + 6) };
             },
             // GetLayer for each layer: thickness, fiber angle and material density.
-            layers: () => chunks(op(18), 3).map(([thickness, fiberAngle, density]) => ({ thickness, fiberAngle, density })),
+            layers: () => chunks(op(18).slice(1), 3).map(([thickness, fiberAngle, density]) => ({ thickness, fiberAngle, density })),
             update: () => done(20),
             // The hooks of ChElementBase and ChElementGeneric on solver vectors (R, w and Md indexed by the node offsets).
             eleIntLoadResidualF: (r, c) => op(22, [c, ...r]),
@@ -9718,7 +9719,7 @@ export async function createShellBst(source) {
             loadInternalState: values => done(34, values),
             // EleDoIntegration, ElementUpdateEndStep(time) and ComputeNodalMass: no work for this element.
             eleDoIntegration: (time = 0) => done(35, [time]),
-            injectKRMMatrices: () => op(36),
+            injectKRMMatrices: () => op(36).slice(1),
             // ShapeFunctions, ...DerivativeU, ...DerivativeV, ...DerivativeX and ...DerivativeY (with Jux).
             shapeFunctions(u, v) {
                 const o = op(21, [u, v]);
