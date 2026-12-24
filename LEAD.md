@@ -38,3 +38,12 @@ The lane wheeled-powertrain (branch rust-wheeled-powertrain) ports the simple-ma
 - Push what you have now (the commits after 291b769f and your report). Unpushed work is lost if the session ends.
 - The package examples that fail with "3 !== 2" and the mesh depth assertion (mesh-contact, mesh-pair, rolling-mesh, materials, incline, capsule, cylinder, contact-load and the others) are NOT defects of your lane or of another lane to find: main fixed them in commit 331ecc333e "Choose the contact law and solver of the packaged examples by name" (pull request 328). Your branch started before it. Run `git fetch origin main && git merge origin/main`, then run the package step again. Do not look for their cause.
 - A command that needs an approval (for example a shell script that runs rm) stops your session until a person answers. Do not delete with rm in a loop: write outputs to a new folder under /tmp/lane each time.
+
+### motors-fix3: the stack of pull requests waits for you
+
+The pull request 357 (branch rust-stack-fix, the top of the stack) cannot merge until one test passes on Linux: `cargo test --locked --test wheeled_relocate`, relocation_matches_the_compiled_vehicle, column 15 at step 340: -0.18616 against -0.19987 (bound 0.01). The cause is the spindle hub joint that the review of motors-fix2 repaired (b333e1c093): with that commit the test passes (measured on Windows: column 15 0.0019, the front spindle speeds 0.084 and 0.055 rad/s where they were 0.47 and 0.42). So the hub fix must go in the stack, and the two tests of rust/tests/wheeled_sync.rs that it turns red are the only thing in the way.
+
+Change the order of your work:
+1. FIRST items 1 and 2 of your brief only (the braking window, and the rule for the bounds of the 150-sweep replay). Push the branch as soon as `cargo test --locked --test wheeled_sync --test wheeled_relocate --test vehicle_cosim_wheeled --test motor_setpoint_substeps --test driveline_locks` is green on Linux, and write one line `READY FOR THE STACK: <commit>` at the top of REPORT.md on report-rust-motors-fix3 in a first commit of that branch. Do not wait for the whole suite for this push; run the whole suite after it.
+2. THEN items 3 and 4 (the motorshaft residual, the co-simulation node under braking), as later commits.
+Merge origin/rust-stack-fix into your branch before the push of step 1: it moves.
