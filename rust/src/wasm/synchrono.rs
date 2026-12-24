@@ -407,6 +407,7 @@ pub extern "C" fn syn_env_message(packet: bool) -> usize {
 
 /// A SynChrono agent of the table: a vehicle or copter state agent or an
 /// SCM terrain agent.
+#[derive(Clone)]
 enum WasmAgent {
     State(Box<StateAgent>),
     Scm(ScmTerrainAgent),
@@ -419,11 +420,46 @@ impl WasmAgent {
             WasmAgent::Scm(a) => a,
         }
     }
+
+    /// The estimated bytes that the agent holds: four bytes for each byte
+    /// of the JSON text of its two messages (a number takes 8 bytes in
+    /// memory and as few as 1 in the text), [NODE_BYTES] for each SCM node
+    /// of its terrain, its waiting changes and its message.
+    fn cost(&self) -> usize {
+        let text = |p: &Payload| {
+            Envelope {
+                source: AgentKey::default(),
+                destination: AgentKey::default(),
+                payload: p.clone(),
+            }
+            .to_json()
+            .to_text()
+            .len()
+        };
+        match self {
+            WasmAgent::State(a) => 4 * (text(a.description()) + text(a.state())),
+            WasmAgent::Scm(a) => {
+                let nodes = a.terrain().map_or(0, |t| t.len())
+                    + a.pending().len()
+                    + a.message().nodes.len()
+                    + a.zombies().len();
+                NODE_BYTES * nodes
+            }
+        }
+    }
 }
 
 thread_local! {
-    static AGENTS: RefCell<Vec<Option<WasmAgent>>> = const { RefCell::new(Vec::new()) };
+    /// The agents with their [WasmAgent::cost].
+    static AGENTS: RefCell<Vec<Option<(WasmAgent, usize)>>> = const { RefCell::new(Vec::new()) };
 }
+
+/// The estimated bytes that the agents of one instance may hold together,
+/// so that the table stays far below the 96 MiB of one Wasm call.
+const AGENT_BUDGET: usize = 48 << 20;
+/// The estimated bytes of one SCM node in a map or message (an entry of a
+/// B-tree map takes about 22 bytes).
+const NODE_BYTES: usize = 32;
 
 /// Open agents at once.
 const MAX_AGENTS: usize = 256;
@@ -548,7 +584,12 @@ pub extern "C" fn syn_agent_open(kind: u32) -> i32 {
         1 => WasmAgent::Scm(ScmTerrainAgent::new()),
         _ => return -1,
     };
+    let cost = agent.cost();
     AGENTS.with_borrow_mut(|table| {
+        let used: usize = table.iter().flatten().map(|(_, c)| c).sum();
+        if used + cost > AGENT_BUDGET {
+            return -1;
+        }
         let id = match table.iter().position(Option::is_none) {
             Some(free) => free,
             None if table.len() < MAX_AGENTS => {
@@ -557,7 +598,7 @@ pub extern "C" fn syn_agent_open(kind: u32) -> i32 {
             }
             None => return -1,
         };
-        table[id] = Some(agent);
+        table[id] = Some((agent, cost));
         id as i32
     })
 }
@@ -588,11 +629,36 @@ pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
         return -1;
     };
     let reply = AGENTS.with_borrow_mut(|table| {
+        let used: usize = table.iter().flatten().map(|(_, c)| c).sum();
         let slot = table.get_mut(id as usize)?;
         if op == 13 {
             return slot.take().map(|_| Value::Null);
         }
-        let agent = slot.as_mut()?;
+        let (agent, cost) = slot.as_mut()?;
+        if matches!(op, 0 | 10..=12 | 14) {
+            return agent_call(op, agent, arg);
+        }
+        // A call that may change the agent works on a copy, which replaces
+        // the agent only when the table stays within the budget.
+        let mut trial = agent.clone();
+        let reply = agent_call(op, &mut trial, arg)?;
+        let trial_cost = trial.cost();
+        (used - *cost + trial_cost <= AGENT_BUDGET).then_some(())?;
+        (*agent, *cost) = (trial, trial_cost);
+        Some(reply)
+    });
+    let Some(reply) = reply else {
+        return -1;
+    };
+    let text = reply.to_text();
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n as isize
+}
+
+/// The work of `syn_agent_call` on one agent.
+fn agent_call(op: u32, agent: &mut WasmAgent, arg: Value) -> Option<Value> {
+    {
         let reply = match (op, agent) {
             (0, a) => key_json(a.agent().key()),
             (1, a) => {
@@ -696,14 +762,7 @@ pub extern "C" fn syn_agent_call(id: u32, op: u32) -> isize {
             _ => return None,
         };
         Some(reply)
-    });
-    let Some(reply) = reply else {
-        return -1;
-    };
-    let text = reply.to_text();
-    let n = text.len();
-    INPUT.with(|slot| slot.replace(text.into_bytes()));
-    n as isize
+    }
 }
 
 thread_local! {

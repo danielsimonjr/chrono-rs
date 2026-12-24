@@ -24933,7 +24933,8 @@ export async function synAgentKeys(source, key = [-1, -1], other = [-1, -1]) {
 // optional) or SynSCMTerrainAgent (description "scm"). Messages are those JSON objects.
 // The caller gives what Update reads from its model: setState(message) of a state agent,
 // record([[x, y, level]]) of the SCM agent after a terrain step. A refused call throws a
-// RangeError and changes nothing. At most 256 agents per instance.
+// RangeError and changes nothing. At most 256 agents per instance, which hold at most
+// 48 MiB of messages and SCM nodes together.
 export async function createSynAgent(source, description) {
     const wasm = await instantiate(source);
     const message = (m) => {

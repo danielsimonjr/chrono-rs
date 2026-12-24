@@ -105,4 +105,60 @@ assert.throws(() => scm.soilParameters("loam"), RangeError);
 assert.throws(() => scm.soilParameters([1, 2]), RangeError);
 assert.throws(() => tracked.soilParameters("soft"), RangeError);
 scm.close();
+
+// The agent table of one instance holds at most AGENT_BUDGET (64 MiB) of
+// agent data: SCM agents filled to their node caps are refused once the
+// table is full, a refused call changes nothing, and the Wasm memory stays
+// below 96 MiB. A closed agent frees its share.
+{
+    const { instance } = await WebAssembly.instantiate(wasm);
+    const w = instance.exports;
+    const put = s => {
+        const b = new TextEncoder().encode(s);
+        const o = w.input_buffer(b.length) >>> 0;
+        new Uint8Array(w.memory.buffer, o, b.length).set(b);
+    };
+    const text = n => new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.syn_bytes() >>> 0, n));
+    const full = JSON.stringify(Array.from({ length: 32768 }, (_, i) => [i % 181, Math.floor(i / 181), 0.5 + i]));
+    const one = JSON.stringify([[0, 0, 1]]);
+    const ids = [];
+    let refused = -1;
+    for (let a = 0; a < 256 && refused < 0; a++) {
+        const id = w.syn_agent_open(1);
+        assert.ok(id >= 0);
+        ids.push(id);
+        for (const op of [9, 4]) {
+            put(full);
+            if (w.syn_agent_call(id, op) < 0) { refused = op; break; }
+        }
+        if (refused < 0) {
+            put("null");
+            if (w.syn_agent_call(id, 2) < 0) refused = 2;
+        }
+    }
+    // A full agent holds 3 x 32768 nodes of 32 bytes (3 MiB): 16 fill the 48
+    // MiB exactly, the largest accepted table, and the 17th is refused.
+    assert.equal(refused, 9);
+    assert.equal(ids.length, 17);
+    const last = ids[ids.length - 1];
+    put("null");
+    const before = text(w.syn_agent_call(last, 11)) + text(w.syn_agent_call(last, 10));
+    put(full);
+    assert.equal(w.syn_agent_call(last, refused === 2 ? 4 : refused), -1);
+    put("null");
+    assert.equal(text(w.syn_agent_call(last, 11)) + text(w.syn_agent_call(last, 10)), before);
+    // One node above the budget is refused too; after closing a full agent
+    // the node and then a full terrain fit again.
+    const small = w.syn_agent_open(1);
+    put(one);
+    assert.equal(w.syn_agent_call(small, 9), -1);
+    put("null");
+    assert.ok(w.syn_agent_call(ids[0], 13) >= 0);
+    put(one);
+    assert.ok(w.syn_agent_call(small, 9) >= 0);
+    put(full);
+    assert.ok(w.syn_agent_call(small, 9) >= 0);
+    assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `${w.memory.buffer.byteLength} bytes`);
+    console.log(`agent table: ${ids.length - 1} full SCM agents, memory ${(w.memory.buffer.byteLength / 2 ** 20).toFixed(1)} MiB`);
+}
 console.log("synchrono_agents.mjs: ok");
