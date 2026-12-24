@@ -269,7 +269,7 @@ impl Drive {
     /// the input of its last step; it starts with the switch off, the order of
     /// the vehicle assemblies of the port. A [Self::brake] with the switch on
     /// applies the torque of the command of its last step (see
-    /// [crate::brake::simple::set_brake_lag]); it starts with the switch off.
+    /// [crate::brake::set_brake_lag]); it starts with the switch off.
     /// Only for [Self::steering], [Self::angular_steering], [Self::brake]
     /// and [Self::linear_position] with a [MotorFunction::Setpoint]; returns
     /// false, with the drive unchanged, for the others.
