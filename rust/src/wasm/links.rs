@@ -452,17 +452,6 @@ pub extern "C" fn motor_angle_setpoint(id: usize, angle: f64) -> bool {
     })
 }
 
-/// Give a revolute-spherical joint the plane-row Jacobian of the compiled ChLinkRevoluteSpherical, or the exact one
-/// (`Joint::set_compiled_jacobian`). Returns false, changing nothing, for any other joint.
-#[no_mangle]
-pub extern "C" fn joint_set_compiled_jacobian(id: usize, on: bool) -> bool {
-    WORLD.with_borrow_mut(|w| {
-        w.joints
-            .get_mut(id)
-            .is_some_and(|j| j.set_compiled_jacobian(on))
-    })
-}
-
 /// Write the state of the ChFunctionSetpoint of a drive (`Drive::setpoint`) to the shared buffer: value, rate, seconds
 /// since the last command, 1 when it stepped and then the value of the last Update (else 0 and 0). Returns 5, or 0 for
 /// another joint.

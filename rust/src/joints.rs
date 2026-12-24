@@ -110,9 +110,6 @@ pub enum Joint {
         hinge_b: Vec3,
     },
     /// Rigid massless arm between a revolute pivot on A and a ball on B.
-    /// `compiled_jacobian` selects the angular Jacobian on A of the plane
-    /// row that ChLinkRevoluteSpherical::Update builds (see
-    /// [Joint::set_compiled_jacobian]).
     RevoluteSpherical {
         a: usize,
         b: usize,
@@ -120,7 +117,6 @@ pub enum Joint {
         local_b: Vec3,
         axis_a: Vec3,
         length: f64,
-        compiled_jacobian: bool,
     },
     /// ChLinkRevoluteTranslational. A revolute pivot `p1` with axis `z1` on A
     /// is joined to a point `p2` on B that keeps `distance` along the

@@ -192,10 +192,8 @@ impl Joint {
                 local_b,
                 axis_a,
                 length,
-                compiled_jacobian,
             } => {
-                // Tag 17 keeps the compiled plane-row Jacobian.
-                w.u8(if compiled_jacobian { 17 } else { 6 })?;
+                w.u8(6)?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.vec3(local_a)?;
@@ -490,7 +488,7 @@ impl Joint {
                     plane: r.bool()?,
                 }
             }
-            tag @ (6 | 17) => {
+            6 => {
                 let (a, b) = read_pair(r, bodies)?;
                 let local_a = r.vec3()?;
                 let local_b = r.vec3()?;
@@ -506,7 +504,6 @@ impl Joint {
                     local_b,
                     axis_a,
                     length,
-                    compiled_jacobian: tag == 17,
                 }
             }
             12 => {
@@ -752,17 +749,6 @@ mod tests {
     }
 
     #[test]
-    fn revolute_spherical_keeps_its_plane_jacobian() {
-        let b = bodies();
-        for compiled in [false, true] {
-            let mut joint =
-                Joint::revolute_spherical(0, 1, Vec3::ZERO, Vec3::Z, Vec3::X, &b).unwrap();
-            assert!(joint.set_compiled_jacobian(compiled));
-            assert_eq!(restore(joint, &b), Some(joint));
-        }
-    }
-
-    #[test]
     fn all_joint_types_preserve_local_frames_and_modes() {
         let b = bodies();
         for mode in [Mode::Rod, Mode::MinDistance, Mode::MaxDistance] {
@@ -929,7 +915,6 @@ mod tests {
                 local_b: Vec3::X,
                 axis_a,
                 length,
-                compiled_jacobian: false,
             };
             assert!(restore(joint, &bodies).is_none());
         }

@@ -3823,17 +3823,6 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setPositionSetpoint(handle, value) {
             check(Number.isFinite(value) && wasm.motor_position_setpoint(index(handle, wasm.joint_count()), value));
         },
-        // The number of joints, so that every joint index below it can be visited.
-        jointCount() {
-            return wasm.joint_count();
-        },
-        // Give a revolute-spherical joint the plane-row Jacobian of the compiled ChLinkRevoluteSpherical (on true) or
-        // the exact one: the compiled lever on the pivot body is z x p - u x p instead of z x (d + p). Returns false,
-        // changing nothing, for any other joint.
-        setCompiledJacobian(handle, on) {
-            check(typeof on === "boolean");
-            return wasm.joint_set_compiled_jacobian(index(handle, wasm.joint_count()), Number(on)) !== 0;
-        },
         // Command an angle motor of addAngleSetpointMotor with the angle in radians (at most the travel in size).
         setAngleSetpoint(handle, angle) {
             check(Number.isFinite(angle) && wasm.motor_angle_setpoint(index(handle, wasm.joint_count()), angle));
