@@ -1,7 +1,12 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! The element interfaces `ChElementTetrahedron` and `ChElementCorotational`
-//! over the concrete elements of the port.
-use crate::{hexa, math::Vec3, tetra10};
+//! The element interfaces `ChElementTetrahedron`, `ChElementCorotational`
+//! and `ChElementBeam` over the concrete elements of the port.
+use crate::{
+    beam::ancf::CableElement,
+    hexa,
+    math::{Quat, Vec3},
+    tetra10,
+};
 
 /// A 3 x 3 rotation, row major.
 pub type Rotation = [[f64; 3]; 3];
@@ -49,5 +54,45 @@ impl CorotationalElement for tetra10::Corotational {
 impl CorotationalElement for hexa::Element {
     fn update_rotation(&self, positions: &[Vec3]) -> Option<Rotation> {
         self.rotation(positions).ok()
+    }
+}
+
+/// `ChElementBeam`: a beam element evaluated at the abscissa `eta` in
+/// [-1, 1] for the node coordinates `q` (positions and slopes of the ANCF
+/// cable: A, slope A, B, slope B) or their rates `v`.
+pub trait BeamElement {
+    /// `EvaluateSectionDisplacement`: displacement and rotation of the
+    /// section, zero for the ANCF cable as in C++.
+    fn section_displacement(&self, eta: f64) -> Option<[Vec3; 2]>;
+    /// `EvaluateSectionFrame`: position and rotation of the section.
+    fn section_frame(&self, eta: f64, q: [Vec3; 4]) -> Option<(Vec3, Quat)>;
+    /// `EvaluateSectionVelocity`: the velocity of the section point.
+    fn section_velocity(&self, eta: f64, v: [Vec3; 4]) -> Option<Vec3>;
+    /// `EvaluateSectionStrain`: axial strain and curvature.
+    fn section_strain(&self, eta: f64, q: [Vec3; 4]) -> Option<[f64; 2]>;
+    /// `GetMass`: the total mass in kg.
+    fn mass(&self) -> f64;
+    /// `GetRestLength`, in m.
+    fn rest_length(&self) -> f64;
+}
+
+impl BeamElement for CableElement {
+    fn section_displacement(&self, eta: f64) -> Option<[Vec3; 2]> {
+        (-1. ..=1.).contains(&eta).then_some([Vec3::ZERO; 2])
+    }
+    fn section_frame(&self, eta: f64, q: [Vec3; 4]) -> Option<(Vec3, Quat)> {
+        CableElement::section_frame(self, eta, q)
+    }
+    fn section_velocity(&self, eta: f64, v: [Vec3; 4]) -> Option<Vec3> {
+        CableElement::section_velocity(self, eta, v)
+    }
+    fn section_strain(&self, eta: f64, q: [Vec3; 4]) -> Option<[f64; 2]> {
+        CableElement::section_strain(self, eta, q)
+    }
+    fn mass(&self) -> f64 {
+        self.linear_density() * CableElement::rest_length(self)
+    }
+    fn rest_length(&self) -> f64 {
+        CableElement::rest_length(self)
     }
 }

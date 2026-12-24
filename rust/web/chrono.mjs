@@ -34077,15 +34077,19 @@ export async function createCableElement(source) {
             return {
                 restLength: info[0],
                 usesDamping: info[1] === 1,
-                mass: Array.from(info.slice(2)),
+                mass: Array.from(info.slice(2, 146)),
+                // ChElementBeam::GetMass, in kg.
+                totalMass: info[146],
                 gravity: g => Array.from(own(1, vector(g))),
                 forces: (q, v) => Array.from(own(2, [...block(q), ...block(v)])),
                 krm: (q, v, kFactor = 1, rFactor = 0, mFactor = 0) =>
                     Array.from(own(3, [...block(q), ...block(v)], kFactor, rFactor, mFactor)),
                 section(eta, q, v) {
                     const d = own(4, [...block(q), ...block(v)], eta);
+                    // displacement: EvaluateSectionDisplacement, zero for the cable as in C++.
                     return { point: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7)),
-                             velocity: Array.from(d.slice(7, 10)), strain: d[10], curvature: d[11] };
+                             velocity: Array.from(d.slice(7, 10)), strain: d[10], curvature: d[11],
+                             displacement: [Array.from(d.slice(12, 15)), Array.from(d.slice(15, 18))] };
                 },
                 load(u, force, volume = false) {
                     check(typeof volume === "boolean");
