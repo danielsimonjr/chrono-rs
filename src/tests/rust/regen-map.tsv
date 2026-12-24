@@ -269,6 +269,7 @@ euler-support.csv	euler-frame		euler-support.csv
 euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
 exchange-povray-program.csv	exchange-povray		povray-program.csv
+exchange-povray-names-files.txt	exchange-povray-names		povray-names-files.txt
 exchange-povray-names-program.csv	exchange-povray-names		povray-names-program.csv
 exchange-output-program.csv	exchange-output		output-program.csv
 gnuplot-script.csv	gnuplot-script		gnuplot-script.csv
