@@ -832,3 +832,29 @@ fn cherokee_selects_the_compiled_classes() {
         ([0, 1].as_slice(), 2.578)
     );
 }
+
+/// A vehicle class with shaft brakes and the shaft powertrain reaches the
+/// vehicle description, which the wheeled vehicle refuses for its shaft
+/// brakes (`Unsupported`, not `Invalid`), and the system stays unchanged.
+#[test]
+fn shaft_brakes_are_unsupported() {
+    use chrono_rs::vehicle_models::wrapper::{DriveKind, SteeringKind};
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_drive_type(DriveKind::Rwd);
+    model.set_brake_type(BrakeType::Shafts);
+    model.set_steering_type(SteeringKind::RackPinion);
+    model.set_tire_type(TireKind::TMeasy);
+    let mut world = System::new(-9.81 * Vec3::Z);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let before = format!("{world:?}{train:?}{links:?}");
+    let error = model
+        .initialize_in(&mut world, &mut train, &mut links)
+        .err();
+    assert_eq!(
+        error,
+        Some(ModelError::Unsupported(
+            "shaft brakes on the wheels of a vehicle"
+        ))
+    );
+    assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
+}
