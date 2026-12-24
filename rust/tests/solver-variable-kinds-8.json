@@ -1,0 +1,11 @@
+{
+	"variables"	:
+	{
+		"_version_ChVariablesNode"	: 0,
+		"_version_N6chrono11ChVariablesE"	: 0,
+		"ndof"	: 3,
+		"disabled"	: false,
+		"offset"	: 3,
+		"mass"	: 1.5
+	}
+}

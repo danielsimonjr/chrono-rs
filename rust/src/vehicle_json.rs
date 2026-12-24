@@ -580,7 +580,9 @@ impl Input<'_> {
                     }
                     return Some(Value::Objects(self.items(|input| input.object(depth + 1))?));
                 }
-                "Rotation" => return Some(Value::Numbers(self.components::<4>()?.to_vec())),
+                "Rotation" | "Orientation" => {
+                    return Some(Value::Numbers(self.components::<4>()?.to_vec()))
+                }
                 "Body1" | "Body2" | "Attachment Body" | "Antiroll Body" => {
                     let name = self.string()?;
                     self.space();

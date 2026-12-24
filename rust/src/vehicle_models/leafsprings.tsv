@@ -661,3 +661,66 @@ uaz	UAZBUS_SAELeafspringAxle	Leafspring|Half Clamp|Mass	n	0.77715000000000001
 uaz	UAZBUS_SAELeafspringAxle	Leafspring|Half Clamp|Inertia	v	0.00053241300000000003,0.00065546099999999998,0.0011722
 uaz	UAZBUS_SAELeafspringAxle	Leafspring|Shackle|Mass	n	0.77715000000000001
 uaz	UAZBUS_SAELeafspringAxle	Leafspring|Shackle|Inertia	v	0.00053241300000000003,0.00065546099999999998,0.0011722
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Name	s	UAZBUS_SAEToeBarLeafspringAxle
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Type	s	Suspension
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Template	s	SAEToeBarLeafspringAxle
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Camber Angle (deg)	n	0
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Toe Angle (deg)	n	0
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Spindle|Mass	n	14.705
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Spindle|COM	v	0,0.73250000000000004,0
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Spindle|Radius	n	0.10000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Spindle|Width	n	0.059999999999999998
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Axle Tube|Mass	n	124
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Axle Tube|COM	v	0,0,0
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Axle Tube|Radius	n	0.047600000000000003
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|Mass	n	10
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|COM	v	0,0.66250000000000009,0
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|Radius	n	0.050000000000000003
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|Location Lower	v	0,0.67230580675690932,-0.10000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|Location Upper	v	0,0.65269419324309086,0.10000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Knuckle|Location Draglink	v	0,0.53249999999999997,0.20000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Tierod|Mass	n	5
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Tierod|Inertia	v	1,0.10000000000000001,1
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Tierod|Radius	n	0.02
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Tierod|Location Knuckle	v	-0.19056882661979799,0.60180797152217314,0.10000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Draglink|Mass	n	5
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Draglink|Radius	n	0.02
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Draglink|Location Chassis	v	0.59999999999999998,0.53249999999999997,0.20000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Location Chassis	v	0,0.38240000000000002,0.24760000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Location Axle	v	0,0.38240000000000002,0.047600000000000003
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Free Length	n	0.20000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Spring Coefficient	n	0
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Minimum Length	n	0.12000000000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Maximum Length	n	0.28000000000000003
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Auxiliary Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Shock|Location Chassis	v	-0.36480000000000001,0.41930000000000001,0.32979999999999998
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Shock|Location Axle	v	-0.125,0.441,-0.050700000000000002
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Shock|Damping Coefficient	n	15079.644737230999
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Shock|Degressivity Compression	n	3
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Shock|Degressivity Expansion	n	1
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Axle|Inertia	n	0.40000000000000002
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Location Front Hanger	v	0.49408117175299299,0.38240000000000002,0.126
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Location Rear Hanger	v	-0.44552959803544001,0.38240000000000002,0.189525823498473
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Location Clamp A	v	0.044697881113434,0.38240000000000002,0.102479751287605
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Location Clamp B	v	-0.055165072362022997,0.38240000000000002,0.097246155663310005
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Location Shackle	v	-0.50454836300158101,0.38240000000000002,0.073694975353985004
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Vertical Stiffness	n	94748.202250457805
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Stiffness Bias	n	1
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Lateral Stiffness	n	947482.02250457811
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Vertical Preload Force	n	1999.9999999999998
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Rotational Damping Factor	n	0.050000000000000003
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Rear Lateral Damping Factor	n	0.050000000000000003
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Rear Lateral Damping Factor	N	0.049999640495192954
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Frontleaf|Mass	n	3.5167999999999999
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Frontleaf|Inertia	v	0.0019123899999999999,0.073303400000000005,0.075142299999999995
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Rearleaf|Mass	n	3.5167999999999999
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Rearleaf|Inertia	v	0.0019123899999999999,0.073303400000000005,0.075142299999999995
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Half Clamp|Mass	n	0.70335999999999999
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Half Clamp|Inertia	v	0.00038247800000000001,0.00059348599999999995,0.00096125900000000001
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Shackle|Mass	n	0.70335999999999999
+uaz	UAZBUS_SAEToeBarLeafspringAxle	Leafspring|Shackle|Inertia	v	0.00038247800000000001,0.00059348599999999995,0.00096125900000000001

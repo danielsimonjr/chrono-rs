@@ -175,7 +175,7 @@ fn nsc(scene: usize, row: &[f64]) -> SystemNsc {
         }
         1 => {
             s.solver_mode = Mode::Spinning;
-            sys.change_solver_type(SolverType::Bb);
+            assert!(sys.change_solver_type(SolverType::Bb));
             (s.max_iteration_normal, s.max_iteration_sliding) = (5, 10);
             (s.max_iteration_spinning, s.max_iteration_bilateral) = (10, 0);
             s.clamp_bilaterals = false;
@@ -185,7 +185,7 @@ fn nsc(scene: usize, row: &[f64]) -> SystemNsc {
         }
         _ => {
             s.solver_mode = Mode::Sliding;
-            sys.change_solver_type(SolverType::GaussSeidel);
+            assert!(sys.change_solver_type(SolverType::GaussSeidel));
             (s.max_iteration_normal, s.max_iteration_sliding) = (0, 20);
             (s.max_iteration_spinning, s.max_iteration_bilateral) = (0, 20);
             s.use_full_inertia_tensor = false;

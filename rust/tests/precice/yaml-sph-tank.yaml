@@ -1,0 +1,33 @@
+# A sphere held in a tank as the fluid participant on the SPH driver.
+chrono-version: 11.0
+type: SPH
+model: "yaml-sph-model.yaml"
+solver: "yaml-sph-solver.yaml"
+simulation:
+  end_time: -1
+  gravity: [0, 0, -9.8]
+visualization:
+  color_map:
+    type: VELOCITY
+    map: FAST
+    min: 0.0
+    max: 1.5
+precice_adapter_config:
+  participant_name: Fluid
+  bodies:
+    - name: ball
+      location: [0, 0, -0.3]
+      orientation: [0, 0, 90]
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.12
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      write_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+    - mesh_name: FluidMesh

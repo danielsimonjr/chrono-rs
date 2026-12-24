@@ -4,8 +4,10 @@
 //! toe-bar leaf spring, De Dion, push pipe and solid three-link axles of the
 //! Duro, Kraz, MTV (FMTV, LMTV, MTV) and Unimog U401 models, then
 //! UAZBUS_LeafspringAxle, CityBus_ToeBarLeafspringAxle,
-//! UAZBUS_ToeBarLeafspringAxle and UAZBUS_SAELeafspringAxle (read by SaeSpec,
-//! whose base is a LeafSpec). Generator: src/tests/rust/models-leafsprings.sh. models-leafsprings.csv:
+//! UAZBUS_ToeBarLeafspringAxle, UAZBUS_SAELeafspringAxle and
+//! UAZBUS_SAEToeBarLeafspringAxle (both read by SaeSpec, whose base is a
+//! LeafSpec).
+//! Generator: src/tests/rust/models-leafsprings.sh. models-leafsprings.csv:
 //! variant, then 33 values of the tube, spindle, spring and shock (see the
 //! generator). models-leafsprings-steering.csv: variant, then 33 values of the
 //! knuckle, tie rod and drag link of the toe-bar axles, the drag link point of
@@ -20,7 +22,9 @@
 //! spring (0 lateral A, 1 lateral B, 2 vertical A, 3 vertical B), angle
 //! [rad], rate [rad/s], torque of the class functor and of the functor that
 //! the C++ template builds [N.m]; the port torque is read from the rotational
-//! spring that SaeSpec installs on the left side.
+//! spring that SaeSpec installs on the left side. The toe-bar class damps its
+//! rear lateral spring with the front stiffness: the class torque is that of
+//! the compiled description, and the default one has the documented factor.
 //!
 //! The port force law must give the class force at every sample. The stop
 //! curves of the spring functors, which end at 12500 N for 0.05 m, are in the
@@ -45,7 +49,7 @@ use chrono_rs::{
 
 const TOLERANCE: f64 = 1e-12;
 /// Classes in the order of the generator.
-const CLASSES: [&str; 18] = [
+const CLASSES: [&str; 19] = [
     "CityBus_LeafspringAxle",
     "Kraz_tractor_FrontSuspension",
     "Kraz_tractor_RearSuspension",
@@ -64,12 +68,13 @@ const CLASSES: [&str; 18] = [
     "CityBus_ToeBarLeafspringAxle",
     "UAZBUS_ToeBarLeafspringAxle",
     "UAZBUS_SAELeafspringAxle",
+    "UAZBUS_SAEToeBarLeafspringAxle",
 ];
-/// The SAE variant, read by SaeSpec.
-const SAE: usize = 17;
+/// The SAE variants, read by SaeSpec.
+const SAE: [usize; 2] = [17, 18];
 
-fn sae() -> SaeSpec {
-    SaeSpec::from_json(&vehicle_models::json(CLASSES[SAE]).unwrap()).unwrap()
+fn sae(variant: usize) -> SaeSpec {
+    SaeSpec::from_json(&vehicle_models::json(CLASSES[variant]).unwrap()).unwrap()
 }
 
 /// The parts of a description that the CSVs compare.
@@ -105,8 +110,8 @@ fn from_leaf(s: LeafSpec, guide: Option<(usize, Vec<f64>)>) -> Tube {
 }
 
 fn read(class: &str) -> Tube {
-    if class == CLASSES[SAE] {
-        return from_leaf(sae().base, None);
+    if let Some(&n) = SAE.iter().find(|&&n| class == CLASSES[n]) {
+        return from_leaf(sae(n).base, None);
     }
     let text = vehicle_models::json(class).unwrap();
     if let Some(s) = LeafSpec::from_json(&text) {
@@ -257,7 +262,7 @@ fn model_leafsprings_match_cpp() {
         }
     }
     assert_eq!((steered, guided), (steering.len(), guides.len()));
-    assert_eq!((steered, guided), (6, 6));
+    assert_eq!((steered, guided), (7, 6));
 }
 
 #[test]
@@ -318,10 +323,35 @@ fn draglink_side_follows_the_actuated_knuckle() {
 
 #[test]
 fn model_sae_parts_and_torques_match_cpp() {
-    let s = sae();
+    for (i, variant) in SAE.into_iter().enumerate() {
+        sae_parts_and_torques(i, variant);
+    }
+}
+
+fn sae_parts_and_torques(index: usize, variant: usize) {
+    let compiled = vehicle_models::compiled_json(CLASSES[variant], true).unwrap();
+    let s = SaeSpec::from_json(&compiled).unwrap();
     let rows = rows(include_str!("models-leafsprings-sae.csv"));
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].len(), rows[0][0]), (32, SAE as f64));
+    assert_eq!(rows.len(), SAE.len());
+    let row = &rows[index];
+    assert_eq!((row.len(), row[0]), (32, variant as f64));
+    // The documented factor holds for all four springs; the compiled one of
+    // the rear lateral spring is that of the front stiffness.
+    let factor = [SaeSpec::DAMPING_FACTOR, 0.05][index];
+    let documented = sae(variant);
+    assert_eq!(documented.damping_factor, factor);
+    assert_eq!(
+        documented.rear_lateral_damping_factor,
+        [None, Some(0.05)][index]
+    );
+    if index == 1 {
+        let arm = |a: Vec3, b: Vec3| (a - b).dot(a - b);
+        let front = arm(s.clamps[0], s.front_hanger) / arm(s.clamps[1], s.shackle);
+        let rear = s.rear_lateral_damping_factor.unwrap();
+        assert!((rear - factor * front).abs() < 1e-15 && rear != factor);
+    } else {
+        assert_eq!(s, documented);
+    }
     let mut v = Vec::new();
     for p in [
         s.front_hanger,
@@ -336,16 +366,25 @@ fn model_sae_parts_and_torques_match_cpp() {
         v.push(part.mass);
         xyz(&mut v, part.inertia);
     }
-    assert_eq!(v, rows[0][1..]);
+    assert_eq!(v, row[1..]);
     // The SAE reader rejects a description without its leaf.
-    let text = vehicle_models::json(CLASSES[SAE]).unwrap();
+    let text = vehicle_models::json(CLASSES[variant]).unwrap();
     assert!(SaeSpec::from_json(&text.replace("\"Leafspring\"", "\"Leaf\"")).is_none());
+    // A negative damping factor is refused.
+    let key = "\"Vertical Stiffness\"";
+    let negative = text.replace(key, &format!("\"Rear Lateral Damping Factor\":-1,{key}"));
+    assert!(SaeSpec::from_json(&negative).is_none());
 
     let mut world = System::new(Vec3::ZERO);
     let mut chassis = Body::new(1500., Vec3::ZERO).unwrap();
     chassis.fixed = true;
     world.add_body(chassis);
     let (mut train, mut links) = (Train::default(), Couplings::default());
+    let steering = s
+        .base
+        .steering
+        .as_ref()
+        .map(|t| world.add_body(Body::new(1., t.drag_chassis).unwrap()));
     let axle = s
         .install(
             &mut world,
@@ -354,7 +393,7 @@ fn model_sae_parts_and_torques_match_cpp() {
             0,
             Vec3::ZERO,
             [0.; 2],
-            None,
+            steering,
         )
         .unwrap();
     let side = axle.sides[0];
@@ -366,10 +405,21 @@ fn model_sae_parts_and_torques_match_cpp() {
     ];
     let text = include_str!("models-leafsprings-sae-torques.csv");
     let mut worst = 0_f64;
+    let mut count = 0;
     for row in self::rows(text) {
-        assert_eq!((row.len(), row[0]), (6, SAE as f64));
+        assert_eq!(row.len(), 6);
+        if row[0] != variant as f64 {
+            continue;
+        }
+        count += 1;
         let [angle, rate, class] = [row[2], row[3], row[4]];
-        assert_eq!(class, row[5], "the C++ template gives the class torque");
+        // The C++ template damps both classes at 0.01.
+        let gap = (class - row[5]).abs() / class.abs().max(1.);
+        assert_eq!(
+            gap > TOLERANCE,
+            index == 1 && rate != 0.,
+            "template gap {gap}"
+        );
         let (id, other, axis) = springs[row[1] as usize];
         let body = world.body_mut(other).unwrap();
         body.orientation = Quat::from_axis_angle(axis, angle);
@@ -387,6 +437,6 @@ fn model_sae_parts_and_torques_match_cpp() {
         body.orientation = Quat::IDENTITY;
         body.angular_velocity = Vec3::ZERO;
     }
-    assert_eq!(text.lines().count(), 48);
+    assert_eq!(count, 48);
     eprintln!("48 SAE torques, largest relative error {worst:e}");
 }

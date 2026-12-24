@@ -66,6 +66,11 @@ fn settled_beds_of_both_nodes() {
     // Floor reactions: the container of the OMP node, the lower Z wall of the DEM.
     let fo = -omp.system().unwrap().contact_load(0).0.z;
     let fd = -dem.dem().unwrap().wall_forces()[4].z;
+    // GetNumContacts counts grain pairs: the grains of the one close-packed
+    // layer, placed 0.1 % farther apart than their diameter, settle onto the
+    // floor without touching each other.
+    let contacts = dem.dem().unwrap().contact_count();
+    assert_eq!(contacts, 0);
     let (eo, ed) = ((fo - weight).abs() / weight, (fd - weight).abs() / weight);
     // Overlaps: radius minus the height of the centers above each floor.
     let delta_o = r - omp.current_height().unwrap();
@@ -87,6 +92,35 @@ fn settled_beds_of_both_nodes() {
 }
 
 /// The force messages (tag >= 0, six doubles) that a terrain rank sends.
+/// GetNumContacts of a bed whose grains overlap: grains sampled at 0.98 of
+/// their diameter. The first step counts every pair closer than a diameter
+/// at the sampled positions, as a brute-force count over all pairs does.
+#[test]
+fn overlapping_grains_count_as_contacts() {
+    let mut dem = GranularDemTerrain::from_json(&spec(DEM, "4"), false).unwrap();
+    dem.separation_factor = 0.98;
+    dem.settling_time = dem.step_size;
+    let points = dem.sample().unwrap();
+    // The contact radius is the grain radius in single precision; the
+    // sampling radius of construct_lengths includes the separation factor.
+    let r = f64::from(dem.radius as f32);
+    let mut pairs = 0;
+    for (i, p) in points.iter().enumerate() {
+        pairs += points[..i]
+            .iter()
+            .filter(|q| (*p - **q).norm() < 2. * r)
+            .count();
+    }
+    dem.settle().unwrap();
+    let contacts = dem.dem().unwrap().contact_count();
+    assert!(
+        pairs > points.len(),
+        "{pairs} pairs of {} grains",
+        points.len()
+    );
+    assert_eq!(contacts, pairs);
+}
+
 fn forces(traffic: &[Traffic]) -> Vec<Vec<f64>> {
     traffic
         .iter()

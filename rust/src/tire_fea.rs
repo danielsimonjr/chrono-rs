@@ -49,10 +49,14 @@
 //! Kept as compiled in both modes: `ReissnerToroidalTire.cpp:73` builds the
 //! node frame from the transformed normal and the absolute Y axis, not the
 //! wheel axis, and the toroidal tires give their nodes no velocity.
+//!
+//! [`links`] holds the rest of `ChFEATire::Initialize`: the switches, the
+//! contact surface, the rim connections and `ReportTireForce`.
 #![allow(clippy::needless_range_loop)]
 
 pub mod analysis;
 mod json;
+pub mod links;
 mod mesh;
 
 pub use mesh::{NodeKind, Region, TireElement, TireMesh, TireNode};
@@ -293,6 +297,26 @@ impl WheelFrame {
 
 /// `ChTire::GetTireMass` and friends of an initialised tire.
 impl TireSpec {
+    /// `GetTemplateName` of `ChANCFTire` ("ANCFTire") and `ChReissnerTire`
+    /// ("ReissnerTire"); the toroidal classes inherit it.
+    pub fn template_name(&self) -> &'static str {
+        match self.shell {
+            Shell::Ancf4 | Shell::Ancf8 => "ANCFTire",
+            Shell::Reissner => "ReissnerTire",
+        }
+    }
+
+    /// `ChDeformableTire::GetAddedMass` in kg: zero, because the mesh nodes
+    /// carry the tire mass and the spindle gets none.
+    pub fn added_mass(&self) -> f64 {
+        0.
+    }
+
+    /// `ChDeformableTire::GetAddedInertia` in kg·m²: zero, as [Self::added_mass].
+    pub fn added_inertia(&self) -> Vec3 {
+        Vec3::ZERO
+    }
+
     /// Pressure that `ChDeformableTire::Initialize` uses: `pressure` when it
     /// is positive, otherwise the default pressure.
     pub fn effective_pressure(&self, pressure: f64) -> f64 {
@@ -516,7 +540,20 @@ impl TireSpec {
                 divisions_width: 12,
             },
             lugs: None,
-            contact: None,
+            contact: Some(Self::default_contact()),
+        }
+    }
+
+    /// The `ChContactMaterialSMC` defaults, which the toroidal tires use as
+    /// their contact material until [`TireSpec::contact`] is replaced
+    /// (`SetContactMaterial`): friction 0.6, restitution 0.4, `kn` 2e5 N/m and
+    /// `gn` 40 N·s/m.
+    pub fn default_contact() -> crate::physics::Material {
+        crate::physics::Material {
+            friction: Some(f64::from(0.6_f32)),
+            restitution: Some(f64::from(0.4_f32)),
+            stiffness: Some(2e5),
+            damping: Some(40.),
         }
     }
 
@@ -660,7 +697,7 @@ impl TireSpec {
                 divisions_circumference,
             },
             lugs: None,
-            contact: None,
+            contact: Some(Self::default_contact()),
         }
     }
 

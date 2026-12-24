@@ -579,3 +579,44 @@ fn the_factorization_does_not_depend_on_the_node_numbering() {
     m.solve_static_linear().unwrap();
     assert!(m.positions()[number(a, b, c)].y < 0.4);
 }
+
+#[test]
+fn the_linearized_step_damps_once() {
+    // A viscous cube with small velocities is linear: the linearized step equals the converged implicit one. The
+    // compiled step (ChTimestepperImplicit.cpp:557-566) damps by F(x0, v0) and by dt R once more.
+    let step = |quirks: bool, linearized: bool| {
+        let elastic = StressMaterial::StVenant(Elastic::new(1e4, 0.3, 800.).unwrap());
+        let viscous = StressMaterial::ViscoLinear(stress::Viscous::new(2e3, 1e3).unwrap());
+        let mut material = StressMaterial::parallel(elastic, viscous).unwrap();
+        material.set_density(800.).unwrap();
+        let mut m = DeformationModel {
+            material,
+            ..cube(true)
+        };
+        m.set_compiled_quirks(quirks);
+        m.set_state(6, m.positions()[6], Vec3::new(1e-7, -2e-7, 3e-7))
+            .unwrap();
+        if linearized {
+            m.step_euler_implicit_linearized(1e-2).unwrap();
+        } else {
+            let settings = ImplicitSettings {
+                max_iterations: 20,
+                state_tolerance: 1e-15,
+                ..ImplicitSettings::default()
+            };
+            assert!(m.step_euler_implicit(1e-2, settings).unwrap().converged);
+        }
+        m.velocities()[6]
+    };
+    let implicit = step(false, false);
+    let once = step(false, true);
+    let twice = step(true, true);
+    assert!(
+        (once - implicit).norm() < 1e-5 * implicit.norm(),
+        "{once:?} {implicit:?}"
+    );
+    assert!(
+        (twice - implicit).norm() > 0.05 * implicit.norm(),
+        "{twice:?} {implicit:?}"
+    );
+}

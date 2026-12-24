@@ -1,9 +1,11 @@
 //! Chrono Balancer subchassis with two independently pivoting walking beams.
 use crate::{
+    axle::{pivot_matrix, PivotSpec},
     chassis::Chassis,
     composite::MassProperties,
     joints::{Joint, Mode},
-    math::{Frame, Vec3},
+    loads::Bushing,
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
     vehicle_json::Object,
 };
@@ -20,18 +22,24 @@ pub struct BalancerSpec {
     pub direction: Vec3,
     /// Symmetric pitch limit in radians, strictly between zero and pi.
     pub maximum_pitch: f64,
+    /// Compliant pins in place of the hinges and stops (GetBushingData).
+    pub bushing: Option<PivotSpec>,
 }
 
 /// Body and joint handles for each side, left first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Balancer {
     pub beams: [usize; 2],
-    pub hinges: [usize; 2],
-    pub limits: [usize; 2],
+    /// Kinematic pins and their pitch stops.
+    pub hinges: Option<[usize; 2]>,
+    pub limits: Option<[usize; 2]>,
+    /// Compliant pins, queried by [System::bushing].
+    pub bushings: Option<[usize; 2]>,
 }
 
 impl BalancerSpec {
-    /// Read a kinematic Balancer. Compliant pins with Bushing Data are unsupported.
+    /// Read a Balancer. With Bushing Data the pins are compliant and the file
+    /// needs no Maximum Pitch, which Balancer::Create then ignores.
     pub fn from_json(text: &str) -> Option<Self> {
         let part = Object::parse_suspension(text)?;
         if part.part()? != ("Subchassis", "Balancer")
@@ -54,9 +62,15 @@ impl BalancerSpec {
             "Size",
             "Pin Location",
             "Pin Direction",
+            "Bushing Data",
         ]) {
             return None;
         }
+        let bushing = if beam.contains("Bushing Data") {
+            Some(PivotSpec::from_object(beam.object("Bushing Data")?)?)
+        } else {
+            None
+        };
         let spec = Self {
             mass: beam.number("Mass")?,
             com: beam.vector("COM")?,
@@ -68,7 +82,12 @@ impl BalancerSpec {
             } else {
                 Vec3::Y
             },
-            maximum_pitch: part.number("Maximum Pitch")?,
+            maximum_pitch: if bushing.is_some() {
+                0.
+            } else {
+                part.number("Maximum Pitch")?
+            },
+            bushing,
         };
         spec.valid().then_some(spec)
     }
@@ -96,11 +115,16 @@ impl BalancerSpec {
             && self.pin.is_finite()
             && self.direction.is_finite()
             && self.direction.norm() >= f64::MIN_POSITIVE
-            && self.maximum_pitch > 0.
-            && self.maximum_pitch < std::f64::consts::PI
-            // Reject rounding to zero or a full diameter, which loses the stop.
-            && length > 0.
-            && length < self.size.x
+            && match self.bushing {
+                Some(pin) => pin.valid(),
+                // Reject rounding to zero or a full diameter, which loses the stop.
+                None => {
+                    self.maximum_pitch > 0.
+                        && self.maximum_pitch < std::f64::consts::PI
+                        && length > 0.
+                        && length < self.size.x
+                }
+            }
     }
 
     /// Mount both beams at a chassis reference offset, inheriting its motion.
@@ -169,6 +193,26 @@ impl BalancerSpec {
             }
             body.validate().ok()?;
             let beam = trial.add_body(body);
+            if let Some(pin) = self.bushing {
+                // ChJoint puts the hinge axis along Z. The matrices are
+                // isotropic in the plane across it.
+                let side = if direction.z.abs() < 0.8 {
+                    Vec3::Z
+                } else {
+                    Vec3::Y
+                };
+                let v = side.cross(direction).normalized();
+                let rotation = Quat::from_axes(v.cross(direction), v, direction);
+                let mount = Bushing::new(
+                    beam,
+                    chassis.body,
+                    Frame::new(pivot, rotation),
+                    pivot_matrix(pin.stiffness),
+                    pivot_matrix(pin.damping),
+                    trial.bodies(),
+                )?;
+                return Some((beam, trial.add_bushing(mount)?, 0));
+            }
             let hinge = Joint::revolute(beam, chassis.body, pivot, direction, trial.bodies())?;
             let limit = Joint::distance_at(
                 beam,
@@ -185,10 +229,13 @@ impl BalancerSpec {
         };
         let sides = [add_side(1.)?, add_side(-1.)?];
         *world = trial;
+        let [pins, limits] = [sides.map(|s| s.1), sides.map(|s| s.2)];
+        let compliant = self.bushing.is_some();
         Some(Balancer {
             beams: sides.map(|s| s.0),
-            hinges: sides.map(|s| s.1),
-            limits: sides.map(|s| s.2),
+            hinges: (!compliant).then_some(pins),
+            limits: (!compliant).then_some(limits),
+            bushings: compliant.then_some(pins),
         })
     }
 }

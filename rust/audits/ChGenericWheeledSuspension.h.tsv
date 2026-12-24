@@ -1,30 +1,30 @@
 name	line	rust	js	evidence
-BodyIdentifier(	63	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-BodyIdentifier(	68	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-ChassisIdentifier(	78	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-SubchassisIdentifier(	83	missing: the reader rejects a body named Subchassis	missing	missing — rejected by the reader; nothing is built or compared.
-SteeringIdentifier(	88	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-~ChGenericWheeledSuspension(	91	missing	missing	missing — C++ object lifetime.
-GetTemplateName(	94	missing (a name)	missing	missing — Changes no number.
-DefineBody(	97	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-DefineJoint(	110	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-DefineDistanceConstraint(	121	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-DefineTSDA(	130	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-DefineRSDA(	142	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-Construct(	156	rust/src/axle/generic.rs GenericSpec::install	addGenericAxle(chassis, json, location)	missing — not compared with the compiled class.
-AddVisualizationAssets(	166	missing (visualization is out of scope)	missing	missing — Changes no number.
-RemoveVisualizationAssets(	169	missing (visualization is out of scope)	missing	missing — Changes no number.
-GetTrack(	172	rust/src/axle/generic.rs GenericSpec::install, spindle separation	spindle states	missing — not compared with the compiled class.
-ReportSuspensionForce(	175	rust/src/physics.rs System::spring_state	world.springState	missing — not compared with the compiled class.
-ReportSuspensionTorque(	178	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-LogConstraintViolations(	181	missing (diagnostic output)	missing	missing — Not replayed.
-GetAntirollBody(	185	rust/src/wheeled.rs Axle::antiroll_supports	missing	missing — not compared with the compiled class.
-operator(	279	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-Name(	289	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-TransformPosition(	292	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-TransformDirection(	295	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-TransformRotation(	298	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-FindBody(	301	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-InitializeInertiaProperties(	303	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-UpdateInertiaProperties(	304	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-PopulateComponentList(	306	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+BodyIdentifier(	63	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — names, named sides and unmirrored bodies resolved to the bodies of each element
+BodyIdentifier(	68	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — names, named sides and unmirrored bodies resolved to the bodies of each element
+ChassisIdentifier(	78	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the arms and springs on the chassis
+SubchassisIdentifier(	83	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the springs of case 2 on the beams of a balancer
+SteeringIdentifier(	88	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the tie rods on the link of a Pitman and a rotary arm
+~ChGenericWheeledSuspension(	91	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName(	94	rust/src/axle/query.rs Axle::template	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the template name
+DefineBody(	97	rust/src/axle/generic/json.rs GenericSpec::from_json	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — every named body: mass, center and inertia at assembly, 1.1e-14
+DefineJoint(	110	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — kinematic joints by their violations and bushings of three joint types under load
+DefineDistanceConstraint(	121	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the violation of every distance constraint at displaced poses
+DefineTSDA(	130	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — force, length and velocity of every spring-damper, 160 steps under load: 4.8e-8 m, 3.3e-2 N, 6.8e-6 m/s
+DefineRSDA(	142	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — torque, angle and velocity of every rotational spring, 2.7e-4 N·m and 1.3e-7 rad under load
+Construct(	156	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — every named body: mass, center and inertia at assembly, 1.1e-14; 160 steps under load: 4.8e-8 m, 3.3e-2 N, 6.8e-6 m/s
+AddVisualizationAssets(	166	rust/src/axle/shapes.rs SuspensionSpec::visual_shapes	createShaftCoupledSystem system.suspensionShapes	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the cylinders, spheres, boxes, springs and segments; the shapes carry no color
+RemoveVisualizationAssets(	169	rust/src/axle/shapes.rs SuspensionSpec::visual_shapes	createShaftCoupledSystem system.suspensionShapes	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — no shapes with primitives false
+GetTrack(	172	rust/src/axle/query.rs Axle::track	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the track of the three files
+ReportSuspensionForce(	175	rust/src/axle/query.rs Axle::report_suspension_force	createShaftCoupledSystem system.suspensionQuery	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — 160 steps under load: 4.8e-8 m, 3.3e-2 N, 6.8e-6 m/s
+ReportSuspensionTorque(	178	rust/src/axle/query.rs Axle::report_suspension_torque	createShaftCoupledSystem system.suspensionTorques	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — 2.7e-4 N·m, 1.3e-7 rad under load
+LogConstraintViolations(	181	rust/src/axle/logs.rs Axle::constraint_violations	createShaftCoupledSystem system.suspensionViolations	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — every logged joint and distance at displaced poses, as marker-independent norms
+GetAntirollBody(	185	rust/src/wheeled.rs Axle::antiroll_supports	createShaftCoupledSystem system.suspensionAntirollBodies	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the centers of the two bodies
+operator(	279	rust/src/axle/generic/json.rs GenericSpec::from_json	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the elements keyed by name and side
+Name(	289	rust/src/axle/generic.rs GenericAxle::body_names	createShaftCoupledSystem system.suspensionQuery	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the elements found by name and side
+TransformPosition(	292	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — every named body: mass, center and inertia at assembly, 1.1e-14
+TransformDirection(	295	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the axes of the rotational springs through their angles and torques
+TransformRotation(	298	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the reflected frames through the inertia of the bodies and the joint violations
+FindBody(	301	rust/src/axle/generic.rs GenericSpec::install_on	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — shared, sided and unqualified names
+InitializeInertiaProperties(	303	rust/src/axle/query.rs Axle::mass	createShaftCoupledSystem system.suspensionInertia	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — GetMass, exact to 1e-13
+UpdateInertiaProperties(	304	rust/src/axle/query.rs Axle::inertia_properties	createShaftCoupledSystem system.suspensionInertia	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — center and inertia at steps 0 and 160, 4.8e-8 m and 5.7e-7 kg·m²
+PopulateComponentList(	306	rust/src/axle/query.rs Axle::part_bodies + rust/src/axle/generic.rs GenericAxle::bushings	createShaftCoupledSystem system.addSuspension	rust/tests/generic_suspension.rs + rust/tests/generic_suspension.mjs — the numbers of bodies, shafts, joints, bushings and springs of the GenericAxle

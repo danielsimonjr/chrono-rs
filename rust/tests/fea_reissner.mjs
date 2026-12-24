@@ -119,6 +119,7 @@ async function replayMesh() {
     ];
     const build = shell => {
         const mesh = shell.mesh();
+        mesh.setCompiledQuirks(true);
         for (const r of all.filter(r => r[0] === 10)) {
             const id = mesh.addNode({ position: r.slice(2, 5), rotation: r.slice(5, 9) }, r[9] === 1);
             mesh.setLoad(id, r.slice(10, 13), r.slice(13, 16));
@@ -164,6 +165,7 @@ async function rejections() {
     assert.equal(element.krm(1, 0, 0).length, 576, "the previous state stays after a refused one");
     assert.throws(() => element.krm(NaN, 0, 0));
     const mesh = shell.mesh();
+    mesh.setCompiledQuirks(true);
     assert.throws(() => mesh.addNode({ position: [NaN, 0, 0], rotation: q }));
     const id = mesh.addNode({ position: [0, 0, 0], rotation: q }, true);
     assert.throws(() => mesh.setLoad(9, [0, 0, 0]));

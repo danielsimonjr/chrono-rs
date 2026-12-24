@@ -1,13 +1,15 @@
 //! Node-to-body loads of a mixed mesh, as `ChLoadCustomMultiple` loads in a `ChLoadContainer`: the spring of
-//! `ChLoadNodeXYZBodySpring` between an additive node (`ChNodeFEAxyz`, or a node with slopes such as
-//! `ChNodeFEAxyzD`) and a body, and the bushings of `ChLoadNodeXYZRotBody*` between a
+//! `ChLoadNodeXYZBodySpring` and the bushing of `ChLoadNodeXYZBodyBushing` between an additive node
+//! (`ChNodeFEAxyz`, or a node with slopes such as `ChNodeFEAxyzD`) and a body, and the bushings of `ChLoadNodeXYZRotBody*` between a
 //! rotation node and a body ([`crate::fea::node_load::NodeBushing`]). Each step evaluates the generalized force `Q`
 //! at its start (`ChLoadBase::Update`) and, for a stiff load, the Jacobians `K = -dQ/dx` and `R = -dQ/dv` by the
 //! backward differences of `ChLoadCustomMultiple::ComputeJacobian` with increments of 1e-8 (positions by the state
 //! increment of each node, rotations by a local rotation vector).
 use super::{Error, MeshNode};
 use crate::beam::euler::State;
+use crate::fea::jacobian::backward_jacobians;
 use crate::fea::node_load::{node_state, NodeBushing, NodeBushingLaw, Partner};
+use crate::functions::Interpolator;
 use crate::math::{Frame, Quat, Vec3};
 use crate::shell_reissner::advance_rotation;
 
@@ -26,6 +28,14 @@ pub(super) enum Kind {
         stiffness: f64,
         damping: f64,
         rest: f64,
+    },
+    /// `ChLoadNodeXYZBodyBushing`: application frame in body axes, the force on each local axis as a function of
+    /// the local displacement (`ChFunctionInterp`, `None` for the default `ChFunctionConst` of 0 N) and the damping
+    /// of each axis (N s/m).
+    XyzBushing {
+        application: Frame,
+        forces: Box<[Option<Interpolator>; 3]>,
+        damping: Vec3,
     },
     Bushing(Box<NodeBushing>),
 }
@@ -155,6 +165,51 @@ impl BodyLoad {
         })
     }
 
+    /// `ChLoadNodeXYZBodyBushing` on the additive node `node` and the body `body`, with the coordinates of the node
+    /// as in [`Self::spring`]. The application frame defaults to that of the constructor: at the node, with world
+    /// axes, in body coordinates.
+    pub(super) fn xyz_bushing(
+        nodes: &[MeshNode],
+        node: usize,
+        body: usize,
+        application: Option<Frame>,
+        forces: [Option<Interpolator>; 3],
+        damping: [f64; 3],
+        stiff: bool,
+    ) -> Result<Self, Error> {
+        let (a, b) = (
+            nodes.get(node).ok_or(Error::InvalidInput)?,
+            nodes.get(body).ok_or(Error::InvalidInput)?,
+        );
+        let unit = application
+            .is_none_or(|f| (f.rotation.norm() - 1.).abs() <= 1e-9 && f.position.is_finite());
+        let additive = !a.rotates && a.v.len() >= 3 && a.v.len() % 3 == 0 && a.x.len() == a.v.len();
+        if !additive
+            || !b.rotates
+            || (a.fixed && b.fixed)
+            || !unit
+            || !damping.iter().all(|d| d.is_finite())
+        {
+            return Err(Error::InvalidInput);
+        }
+        let pb = Pose::of(b);
+        let application = application.unwrap_or(Frame {
+            position: rotate_back(pb.q, Pose::of(a).p - pb.p),
+            rotation: pb.q.conjugate(),
+        });
+        Ok(Self {
+            node,
+            body,
+            stiff,
+            kind: Kind::XyzBushing {
+                application,
+                forces: Box::new(forces),
+                damping: Vec3::new(damping[0], damping[1], damping[2]),
+            },
+            output: (Vec3::ZERO, Vec3::ZERO),
+        })
+    }
+
     pub(super) fn bushing(
         nodes: &[MeshNode],
         node: usize,
@@ -221,10 +276,58 @@ impl BodyLoad {
                 }
                 Some((q, (local, Vec3::ZERO)))
             }
+            Kind::XyzBushing {
+                application,
+                forces,
+                damping,
+            } => {
+                // frame_Bw = loc_application_B >> bodycoordB, rel_AB = frame_Aw >> frame_Bw^-1.
+                let arm = b.q.rotate(application.position);
+                let pw = b.p + arm;
+                let axes = b.q * application.rotation;
+                let omega = b.q.rotate(b.w);
+                let vw = b.v + omega.cross(arm);
+                let relative = rotate_back(axes, a.p - pw);
+                let relative_v = rotate_back(axes, a.v - vw - omega.cross(a.p - pw));
+                let f = |i: usize, x: f64| forces[i].as_ref().map_or(0., |t| t.value_slope(x).0);
+                let local = Vec3::new(
+                    f(0, relative.x) - damping.x * relative_v.x,
+                    f(1, relative.y) - damping.y * relative_v.y,
+                    f(2, relative.z) - damping.z * relative_v.z,
+                );
+                let force = axes.rotate(local);
+                let torque = rotate_back(b.q, (pw - b.p).cross(force));
+                let mut q = vec![0.; na + 6];
+                for (k, v) in [(0, force), (na, -force), (na + 3, -torque)] {
+                    q[k..k + 3].copy_from_slice(&[v.x, v.y, v.z]);
+                }
+                Some((q, (local, Vec3::ZERO)))
+            }
             Kind::Bushing(bushing) => {
                 let e = bushing.response(&a.state(), Partner::Node(&b.state()))?;
                 Some((e.q.to_vec(), (e.force, e.torque)))
             }
+        }
+    }
+
+    /// `GetDamping` of a `ChLoadNodeXYZBodyBushing` (N s/m on each axis of its application frame).
+    pub(super) fn xyz_bushing_damping(&self) -> Option<[f64; 3]> {
+        match &self.kind {
+            Kind::XyzBushing { damping, .. } => Some([damping.x, damping.y, damping.z]),
+            _ => None,
+        }
+    }
+
+    /// `GetStiffness`, `GetDamping` and `GetRestLength` of a `ChLoadNodeXYZBodySpring` (N/m, N s/m, m).
+    pub(super) fn spring_law(&self) -> Option<[f64; 3]> {
+        match &self.kind {
+            Kind::Spring {
+                stiffness,
+                damping,
+                rest,
+                ..
+            } => Some([*stiffness, *damping, *rest]),
+            _ => None,
         }
     }
 
@@ -241,7 +344,7 @@ impl BodyLoad {
         let (q0, output) = self.q(a, b, na).ok_or(Error::NumericalFailure)?;
         let n = q0.len();
         let (k, r) = if self.stiff {
-            backward_jacobians(&q0, n, true, |col, velocity| {
+            backward_jacobians(&q0, n, true, DELTA, |col, velocity| {
                 let (pa, pb) = if col < na {
                     (a.incremented(col, DELTA, velocity, rotates), b)
                 } else {
@@ -264,35 +367,6 @@ impl BodyLoad {
             Err(Error::NumericalFailure)
         }
     }
-}
-
-/// `K = -dQ/dx` and `R = -dQ/dv` of `ChLoad::ComputeJacobian` and `ChLoadCustomMultiple::ComputeJacobian`: each
-/// column is `(Q1 - Q0) * (-1 / 1e-8)` with `Q1 = q(column, velocity)` evaluated after an increment of 1e-8 of that
-/// position-level (`velocity` false) or velocity-level coordinate, row-major `n x n`. Without `rates`, `R` is left
-/// empty for a load that does not depend on velocities, whose differences would vanish.
-pub(super) fn backward_jacobians(
-    q0: &[f64],
-    n: usize,
-    rates: bool,
-    mut q: impl FnMut(usize, bool) -> Option<Vec<f64>>,
-) -> Option<(Vec<f64>, Vec<f64>)> {
-    let mut k = vec![0.; n * n];
-    let mut r = if rates { vec![0.; n * n] } else { Vec::new() };
-    for (matrix, velocity) in [(&mut k, false), (&mut r, true)] {
-        if matrix.is_empty() {
-            continue;
-        }
-        for col in 0..n {
-            let q1 = q(col, velocity)?;
-            if q1.len() != q0.len() || q0.len() != n {
-                return None;
-            }
-            for row in 0..n {
-                matrix[row * n + col] = (q1[row] - q0[row]) * (-1.0 / DELTA);
-            }
-        }
-    }
-    Some((k, r))
 }
 
 /// `ChLoad<ChLoaderPressure>` on face `face` of a solid element, with `SetStiff` (`stiff`).
@@ -320,7 +394,7 @@ impl FacePressure {
         let q0 = q(x)?;
         let k = if self.stiff && !self.compiled_quirks {
             let mut moved = x.to_vec();
-            backward_jacobians(&q0, x.len(), false, |col, _| {
+            backward_jacobians(&q0, x.len(), false, DELTA, |col, _| {
                 moved[col] = x[col] + DELTA;
                 let q1 = q(&moved).ok();
                 moved[col] = x[col];

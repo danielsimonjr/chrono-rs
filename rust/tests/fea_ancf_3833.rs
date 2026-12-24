@@ -133,6 +133,7 @@ fn mesh_matches_chrono() {
     // Records 10: id, x[9], fixed, force[3]; 11: id, nodes[8].
     let build = |m: f64| {
         let mut mesh = Mesh::new(9, [0., 0., -9.81]).unwrap();
+        mesh.set_compiled_quirks(true);
         for (_, r) in rows.iter().filter(|(c, _)| *c == 10) {
             let id = mesh.add_node(&r[1..10], &[0.; 9], r[10] == 1.).unwrap();
             mesh.set_force(id, [r[11], r[12], r[13]]).unwrap();

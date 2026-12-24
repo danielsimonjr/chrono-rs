@@ -1,14 +1,14 @@
 name	line	rust	js	evidence
-ChShaftsDriveline6WD(	42	rust/src/driveline.rs ShaftDriveline::mrole	missing	missing — not compared with the compiled class; rust/tests/mrole.rs builds the mrole topology without a C++ reference. The Rust initial speeds include the chassis rotation, which the C++ Initialize of this class ignores.
-~ChShaftsDriveline6WD(	44	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-GetTemplateName(	47	missing (a name)	missing	missing — Changes no number.
-SetMotorBlockDirection(	53	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
-SetAxleDirection(	59	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
-LockAxleDifferential(	66	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
-LockCentralDifferential(	71	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; rust/tests/driveline.rs locks it.
-GetNumDrivenAxles(	75	rust/src/driveline.rs ShaftDriveline::carriers (one per driven axle)	missing	missing — not compared with the compiled class.
+ChShaftsDriveline6WD(	42	rust/src/driveline.rs ShaftDriveline::mrole	createShaftCoupledSystem system.addDriveline	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the topology of mrole_Driveline6WD, run for 400 steps against ShaftDriveline::mrole installed by addDriveline
+~ChShaftsDriveline6WD(	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName(	47	rust/src/driveline/control.rs ShaftDriveline::template_name	createShaftCoupledSystem system.drivelineInfo	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the class name
+SetMotorBlockDirection(	53	rust/src/driveline.rs ShaftDriveline::mrole	createShaftCoupledSystem system.addDriveline	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the directions of the mrole constructor, installed by addDriveline
+SetAxleDirection(	59	rust/src/driveline.rs ShaftDriveline::mrole	createShaftCoupledSystem system.addDriveline	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the directions of the mrole constructor, installed by addDriveline
+LockAxleDifferential(	66	rust/src/driveline/control.rs ShaftDriveline::lock_axle_differential	createShaftCoupledSystem system.lockDrivelineAxle	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — one axle locked and released, then all axles locked
+LockCentralDifferential(	71	rust/src/driveline/control.rs ShaftDriveline::lock_central_differential	createShaftCoupledSystem system.lockDrivelineCentral	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the first central clutch locked and released; each_central_index_engages_its_own_clutch checks the clutch of every index
+GetNumDrivenAxles(	75	rust/src/driveline/control.rs ShaftDriveline::num_driven_axles	createShaftCoupledSystem system.drivelineInfo	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the count of every sampled row
 Initialize(	79	rust/src/driveline.rs ShaftDriveline::mrole + ShaftDriveline::compiled_quirks	addDriveline compiledQuirks	rust/tests/driveline_initial.rs + rust/tests/driveline_initial.mjs — mrole_Driveline6WD on spinning axles (variant 2), as for 4WD (ChShaftsDriveline6WD.cpp:251-260). The front and first rear gears take the rear and front ratios (lines 129 and 208), equal for mrole.
-Synchronize(	87	rust/src/shaft/checkpoint.rs Train (torque of the drive shaft)	missing	missing — not compared with the compiled class.
-GetSpindleTorque(	93	rust/src/driveline/torque.rs spindle_torque	missing	missing — not compared with the compiled class.
-Disconnect(	96	missing	missing	missing — Disabling the differentials is not ported.
-GetOutputDriveshaftSpeed(	100	rust/src/driveline.rs ShaftDriveline::drive speed in the shaft train	missing	missing — not compared with the compiled class.
+Synchronize(	87	rust/src/driveline/control.rs ShaftDriveline::synchronize	createShaftCoupledSystem system.synchronizeDriveline	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — three torque phases over 400 steps
+GetSpindleTorque(	93	rust/src/driveline/control.rs ShaftDriveline::compiled_spindle_torques (documented values: ShaftDriveline::spindle_torques)	createShaftCoupledSystem system.drivelineSpindleTorques	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — both spindles of every axle, 5.67e-9 relative
+Disconnect(	96	rust/src/driveline/control.rs ShaftDriveline::disconnect	createShaftCoupledSystem system.disconnectShaftDriveline	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the wheels free over the last 100 steps
+GetOutputDriveshaftSpeed(	100	rust/src/driveline/control.rs ShaftDriveline::output_driveshaft_speed	createShaftCoupledSystem system.drivelineInfo	rust/tests/driveline_sync.rs + rust/tests/driveline_sync.mjs — the driveshaft speed, 8.14e-11 relative

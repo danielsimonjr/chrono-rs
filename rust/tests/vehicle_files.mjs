@@ -1046,8 +1046,9 @@ function checkPrimaxx(world, axle, location, file) {
         const rise = 0.197 / Math.hypot(0.629, 0.197);
         assert.ok(Math.abs(world.directionToWorld(beam, [0, 0, 1])[2] - rise) < 1e-10, file);
     }
-    // ChHendricksonPRIMAXX initializes both elements at their installed length.
-    for (const [i, length] of [0.25, 0.347, 0.25, 0.347].entries()) {
+    // ChHendricksonPRIMAXX initializes both elements at their installed length. The springs follow the order of its
+    // ReportSuspensionForce: ShockLB (0.347 m), then ShockAH (0.25 m), per side.
+    for (const [i, length] of [0.347, 0.25, 0.347, 0.25].entries()) {
         const state = world.springState(axle.springs[i]);
         assert.ok(Math.abs(state.length - length) < 1e-10 && Math.abs(state.force) < 1e-7, file);
     }
@@ -1085,7 +1086,7 @@ for (const { file, text, template } of [...genericAxles, ...primaxxAxles]) {
         for (const [i, id] of axle.springs.entries()) {
             const { velocity, force } = world.springState(id);
             assert.ok(Math.abs(velocity + 1) < 1e-10, file);
-            assert.ok(Math.abs(force - (i % 2 ? 0 : 22459)) < 1e-7, file);
+            assert.ok(Math.abs(force - (i % 2 ? 22459 : 0)) < 1e-7, file); // ShockAH second, as above
         }
         world.setVelocity(housing, [0, 0, 0]);
         // The C++ transverse beam is a free 1 kg body.

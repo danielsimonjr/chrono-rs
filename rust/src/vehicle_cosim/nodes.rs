@@ -11,6 +11,7 @@ use super::{
     tire_node_rank, BodyState, Census, CosimError, Input, InterfaceType, MeshContact, MeshState,
     NodeType, Op, Participant, Rank, Script, TerrainForce, MBS_NODE_RANK, TERRAIN_NODE_RANK,
 };
+use crate::driver::{DataDriver, DriverInputs};
 use crate::math::Vec3;
 
 fn doubles(m: &Message) -> Vec<f64> {
@@ -79,6 +80,60 @@ fn check_step(step_size: f64) -> Result<(), CosimError> {
 }
 
 // ---------------------------------------------------------------------------
+
+/// A `ChDriver` of a vehicle MBS node (`SetDriver`): `GetInputs`,
+/// `Synchronize(time)` and `Advance(step)`. The node takes the inputs before
+/// it synchronizes the driver, so they lag one step, as in the C++.
+pub trait VehicleDriver: std::fmt::Debug + Send {
+    /// `GetInputs`: the inputs of the last synchronization.
+    fn inputs(&self) -> DriverInputs;
+    /// `Synchronize(time)`, time in s.
+    fn synchronize(&mut self, time: f64);
+    /// `Advance(step)`, step in s; `ChDriver` does nothing.
+    fn advance(&mut self, _step: f64) {}
+    /// A copy, so that a node can step on a trial copy.
+    fn clone_box(&self) -> Box<dyn VehicleDriver>;
+}
+
+impl Clone for Box<dyn VehicleDriver> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
+}
+
+/// `ChDataDriver` as a [VehicleDriver]: `Synchronize(time)` samples the
+/// [DataDriver] (held at the end values, linear in between) and `GetInputs`
+/// returns that sample, zero before the first synchronization as `ChDriver`
+/// starts.
+#[derive(Clone, Debug)]
+pub struct DataDriverInputs {
+    data: DataDriver,
+    last: DriverInputs,
+}
+
+impl DataDriverInputs {
+    pub fn new(data: DataDriver) -> Self {
+        Self {
+            data,
+            last: DriverInputs::default(),
+        }
+    }
+}
+
+impl VehicleDriver for DataDriverInputs {
+    fn inputs(&self) -> DriverInputs {
+        self.last
+    }
+    /// A non-finite time keeps the last inputs.
+    fn synchronize(&mut self, time: f64) {
+        if let Some(inputs) = self.data.sample(time) {
+            self.last = inputs;
+        }
+    }
+    fn clone_box(&self) -> Box<dyn VehicleDriver> {
+        Box::new(self.clone())
+    }
+}
 
 /// The multibody model behind a [WheeledMbsNode]: the virtual methods of
 /// `ChVehicleCosimWheeledMBSNode` (rig, wheeled vehicle, Viper, Curiosity).

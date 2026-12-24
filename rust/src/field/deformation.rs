@@ -439,6 +439,33 @@ pub fn krm_expanded(
     factors: [f64; 3],
     order: Option<usize>,
 ) -> Result<Vec<f64>, Error> {
+    let points = element.point_count(order.unwrap_or(element.default_order()))?;
+    krm_with_data(
+        element,
+        material,
+        positions,
+        velocities,
+        expansion,
+        factors,
+        order,
+        &vec![0.; material.point_width() * points],
+    )
+}
+
+/// [krm_expanded] with the committed point data of the element, laid out as
+/// in [internal_loads_with_data]: the tangent of a material with history
+/// belongs to the same return map as its stress.
+#[allow(clippy::too_many_arguments)]
+pub fn krm_with_data(
+    element: &FieldElement,
+    material: &StressMaterial,
+    positions: &[Vec3],
+    velocities: &[Vec3],
+    expansion: Option<Expansion>,
+    factors: [f64; 3],
+    order: Option<usize>,
+    committed: &[f64],
+) -> Result<Vec<f64>, Error> {
     let [k, r, m] = factors;
     let state = State {
         element,
@@ -452,14 +479,19 @@ pub fn krm_expanded(
         return Err(Error::InvalidParameter);
     }
     let points = element.points(order.unwrap_or(element.default_order()))?;
+    let width = material.point_width();
+    if committed.len() != width * points.len() {
+        return Err(Error::InvalidParameter);
+    }
     let size = 3 * positions.len();
     let mut h = vec![0.; size * size];
-    for p in &points {
+    for (point, p) in points.iter().enumerate() {
         let (kp, rp, mp) = (k * p.s, r * p.s, m * p.s);
         if kp != 0. || rp != 0. {
             let (f, l) = state.kinematics(p)?;
             let f = state.mechanical(p, f)?;
-            let (c, d) = material.tangent(&f, l.as_ref())?;
+            let (c, d) =
+                material.tangent_at(&f, l.as_ref(), &committed[point * width..][..width])?;
             let b = strain_matrix(&p.dndx, &f);
             let product = |t: &[[f64; 6]; 6], factor: f64, h: &mut [f64]| {
                 let bt: Vec<[f64; 6]> = b

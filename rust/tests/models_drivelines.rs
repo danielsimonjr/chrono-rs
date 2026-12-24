@@ -6,7 +6,7 @@
 //! ShaftSpec and SimpleDriveline readers. Generator:
 //! src/tests/rust/models-drivelines.sh. Columns: variant, kind (0
 //! ShaftsDriveline2WD, 1 ShaftsDriveline4WD, 2 SimpleDriveline, 3
-//! SimpleDrivelineXWD), then 16
+//! SimpleDrivelineXWD, 4 ShaftsDriveline6WD, 5 ShaftsDriveline8WD), then 16
 //! values, zero padded (see the generator).
 //!
 //! The shaft drivelines are installed on a fixed chassis and read back from
@@ -21,14 +21,14 @@
 //! conical gear ratios, which is exact.
 use chrono_rs::{
     coupled::{Coupling, Couplings},
-    driveline::{ShaftSpec, SimpleDriveline},
+    driveline::{ShaftDriveline, ShaftSpec, SimpleDriveline},
     math::Vec3,
     physics::{Body, System},
     shaft::{checkpoint::Train, Link, Shaft},
     vehicle_models,
 };
 
-const CLASSES: [&str; 29] = [
+const CLASSES: [&str; 31] = [
     "BMW_E90_Driveline",
     "CityBus_Driveline2WD",
     "Gator_Driveline2WD",
@@ -60,9 +60,11 @@ const CLASSES: [&str; 29] = [
     "mrole_SimpleDriveline",
     "MAN_5t_SimpleDrivelineXWD",
     "mrole_SimpleDrivelineXWD",
+    "mrole_Driveline6WD",
+    "mrole_Driveline8WD",
 ];
-const KINDS: [usize; 29] = [
-    0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2, 0, 0, 1, 1, 1, 2, 2, 3, 3,
+const KINDS: [usize; 31] = [
+    0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 5,
 ];
 
 fn capacity(train: &Train, id: usize) -> f64 {
@@ -125,15 +127,47 @@ fn shaft_values(text: &str, wheels: usize) -> Vec<f64> {
         v.push(ratios[0]);
         assert_eq!(d.locks.len(), 1);
         v.push(capacity(&train, d.locks[0]));
+    } else if wheels == 8 {
+        assert!(d
+            .groups
+            .iter()
+            .all(|&g| train.shafts[g].inertia == train.shafts[d.groups[0]].inertia));
+        v.push(train.shafts[d.groups[0]].inertia);
+        // Every axle takes the one set of axle values.
+        for ids in [&d.branches, &d.carriers] {
+            let inertia = train.shafts[ids[0]].inertia;
+            assert!(ids.iter().all(|&id| train.shafts[id].inertia == inertia));
+            v.push(inertia);
+        }
+        assert!(ratios.iter().all(|r| *r == ratios[0]));
+        v.push(ratios[0]);
+        // Locks: central, two groups, four axles.
+        let limits: Vec<f64> = d.locks.iter().map(|&k| capacity(&train, k)).collect();
+        assert_eq!(limits.len(), 7);
+        assert_eq!(limits[1], limits[2]);
+        assert!(limits[3..].iter().all(|l| *l == limits[3]));
+        v.extend([limits[3], limits[1], limits[0]]);
     } else {
-        v.extend(d.branches.iter().map(|&b| train.shafts[b].inertia));
+        // The third axle of the 6WD driveline repeats the second.
+        let ends = |ids: &[usize]| {
+            let all: Vec<f64> = ids.iter().map(|&id| train.shafts[id].inertia).collect();
+            assert!(all[1..].iter().all(|x| *x == all[1]));
+            [all[0], all[1]]
+        };
+        v.extend(ends(&d.branches));
         // The central box column, filled from the class value by the caller.
         v.push(f64::NAN);
-        v.extend(d.carriers.iter().map(|&c| train.shafts[c].inertia));
-        v.extend(&ratios);
-        assert_eq!(d.locks.len(), 3);
+        v.extend(ends(&d.carriers));
+        assert!(ratios[1..].iter().all(|r| *r == ratios[1]));
+        v.extend(&ratios[..2]);
+        assert_eq!(d.locks.len(), wheels / 2 + 1);
         let axle_limit = capacity(&train, d.locks[1]);
-        assert_eq!(capacity(&train, d.locks[2]), axle_limit);
+        assert!(d.locks[1..]
+            .iter()
+            .all(|&k| capacity(&train, k) == axle_limit));
+        if let Some(hang_on) = d.hang_on {
+            assert_eq!(capacity(&train, hang_on), capacity(&train, d.locks[0]));
+        }
         v.extend([axle_limit, capacity(&train, d.locks[0])]);
     }
     v
@@ -170,9 +204,11 @@ fn model_drivelines_match_cpp() {
             0 => shaft_values(&json, 2),
             1 => shaft_values(&json, 4),
             2 => simple_values(&json),
-            _ => xwd_values(&json),
+            3 => xwd_values(&json),
+            4 => shaft_values(&json, 6),
+            _ => shaft_values(&json, 8),
         };
-        if kind == 1 {
+        if kind == 1 || kind == 4 {
             actual[9] = row[2 + 9];
         }
         assert!(row[2 + actual.len()..].iter().all(|&x| x == 0.), "{class}");
@@ -205,4 +241,39 @@ fn simple_driveline_description_splits_torque_as_the_class() {
     assert_eq!(&t[2..], &[100., 100.]);
     // Below the zero-torque band of 20 N.m there is no update.
     assert_eq!(model.evaluate(&[4.; 4], 19.).unwrap().1, None);
+}
+
+/// The class names of the 6WD and 8WD descriptions install the driveline that ShaftDriveline::mrole builds in code.
+#[test]
+fn the_mrole_descriptions_install_the_mrole_drivelines() {
+    for wheels in [2, 4, 6, 8] {
+        let build = |json: bool| {
+            let mut world = System::new(Vec3::ZERO);
+            world.add_body(Body::new(1000., Vec3::ZERO).unwrap());
+            let (mut train, mut links) = (Train::default(), Couplings::default());
+            let axles: Vec<usize> = (0..wheels).collect();
+            for i in 0..wheels {
+                train.shafts.push(Shaft {
+                    speed: i as f64,
+                    inertia: 1.,
+                    angle: 0.,
+                    torque: 0.,
+                    fixed: false,
+                });
+            }
+            let line = if json {
+                let text = vehicle_models::json(&format!("mrole_Driveline{wheels}WD")).unwrap();
+                let spec = ShaftSpec::from_json(&text).unwrap();
+                assert_eq!(spec.wheel_count(), wheels);
+                for key in ["Shaft Inertia", "Gear Ratio", "Shaft Direction"] {
+                    assert!(ShaftSpec::from_json(&text.replace(key, "Other")).is_none());
+                }
+                spec.install(&world, &mut train, &mut links, 0, &axles)
+            } else {
+                ShaftDriveline::mrole(&world, &mut train, &mut links, 0, &axles)
+            };
+            format!("{:?} {train:?} {links:?}", line.unwrap())
+        };
+        assert_eq!(build(true), build(false), "{wheels} wheels");
+    }
 }

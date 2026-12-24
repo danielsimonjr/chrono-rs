@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChVariablesGeneric(unsigned int dof = 1)	28	rust/src/variables.rs Variables::dense	createVariables	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Identity for mass and inverse. Defaults to one degree of freedom.
-virtual ~ChVariablesGeneric()	29	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ~ChVariablesGeneric()	29	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 ChVariablesGeneric& operator=(const ChVariablesGeneric& other)	32	rust/src/variables.rs Variables::clone	createVariables.clone	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Independent deep copy. JS clone is asynchronous.
 ChMatrixDynamic<>& GetMass()	35	rust/src/variables.rs Variables::mass + set_mass	createVariables.mass + setMass	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Dense row-major coefficients.
 ChMatrixDynamic<>& GetInvMass()	38	rust/src/variables.rs Variables::inverse_mass + set_inverse_mass	createVariables.inverseMass + setInverseMass	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Inverse is supplied independently. No automatic inversion.

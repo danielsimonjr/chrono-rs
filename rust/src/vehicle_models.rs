@@ -450,6 +450,9 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
 ///   `data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json`, read
 ///   by the C++ JSON template; the compiled map gives a capacity factor of
 ///   200 to 202 over the speed ratios 0 to 1.
+/// - `UAZBUS_SAEToeBarLeafspringAxle` damps its rotational springs at 0.05
+///   times their stiffness, but its rear lateral spring with the stiffness
+///   of the front one (UAZBUS_SAEToeBarLeafspringAxle.cpp:219).
 ///
 /// Other descriptions are returned unchanged; `None` for a name not in the
 /// table.
@@ -464,7 +467,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 359);
+        assert_eq!(names.len(), 362);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

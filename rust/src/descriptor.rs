@@ -3,7 +3,7 @@
 //! The descriptor owns a snapshot. Variables and blocks are in insertion
 //! order. Use [SystemDescriptor::begin_insertion] to change the layout or a
 //! Jacobian. Only active variables and constraints occupy global vector slots.
-mod output;
+pub(crate) mod output;
 mod projection;
 pub use output::Diagnostic;
 pub use projection::ProjectionRule;

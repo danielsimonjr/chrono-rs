@@ -13,6 +13,51 @@
 use super::integration::Integrator;
 use crate::json::Value;
 
+/// The text that `ShowJSONUsage` prints: the members that [parse_json] reads.
+pub const JSON_USAGE: &str = "\
+JSON fields:
+sphere_radius
+sphere_density
+box_X
+box_Y
+box_Z
+time_integrator (forward_euler|chung|centered_difference|extended_taylor)
+step_size
+time_end
+grav_X
+grav_Y
+grav_Z
+normalStiffS2S
+normalStiffS2W
+normalStiffS2M
+normalDampS2S
+normalDampS2W
+normalDampS2M
+tangentStiffS2S
+tangentStiffS2W
+tangentStiffS2M
+tangentDampS2S
+tangentDampS2W
+tangentDampS2M
+friction_mode (frictionless|single_step|multi_step)
+static_friction_coeffS2S
+static_friction_coeffS2W
+static_friction_coeffS2M
+rolling_mode (no_resistance|schwartz)
+rolling_friction_coeffS2S
+rolling_friction_coeffS2W
+rolling_friction_coeffS2M
+cohesion_ratio
+adhesion_ratio_s2w
+adhesion_ratio_s2m
+verbose
+psi_T
+psi_L
+output_dir
+checkpoint_file
+write_mode (csv|binary|hdf5|none)
+";
+
 /// `CHDEM_FRICTION_MODE`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrictionMode {

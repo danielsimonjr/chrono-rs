@@ -1473,12 +1473,14 @@ mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+mod violation;
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
 pub use motor_rotation::RotationSpeedLink;
+pub use violation::JointViolation;
 pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:

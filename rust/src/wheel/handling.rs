@@ -183,6 +183,10 @@ pub struct HandlingKinematics {
     pub internal_angle: f64,
     /// ChTire camber angle in radians.
     pub camber: f64,
+    /// Longitudinal and lateral force of the pure slip over its peak, 0 to 1
+    /// (`ChPac02Tire::GetLongitudinalGripSaturation` and its lateral
+    /// counterpart). Zero for the other models.
+    pub grip_saturation: [f64; 2],
 }
 
 /// Wheel-side inputs of one Synchronize and Advance cycle.

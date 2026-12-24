@@ -16,7 +16,7 @@ pub struct Squad {
 
 // Match ChQuaternion::Cross evaluation order. The nested interpolation
 // magnifies rounding near antipodal pairs, especially in the second difference.
-fn product(a: Quat, b: Quat) -> Quat {
+pub(crate) fn product(a: Quat, b: Quat) -> Quat {
     Quat::new(
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
         a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,

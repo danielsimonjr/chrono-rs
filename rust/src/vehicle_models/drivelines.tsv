@@ -322,3 +322,31 @@ mrole	mrole_SimpleDrivelineXWD	Name	s	mrole_SimpleDrivelineXWD
 mrole	mrole_SimpleDrivelineXWD	Type	s	Driveline
 mrole	mrole_SimpleDrivelineXWD	Template	s	SimpleDrivelineXWD
 mrole	mrole_SimpleDrivelineXWD	Differential Max Bias	n	2
+mrole	mrole_Driveline6WD	Name	s	mrole_Driveline6WD
+mrole	mrole_Driveline6WD	Type	s	Driveline
+mrole	mrole_Driveline6WD	Template	s	ShaftsDriveline6WD
+mrole	mrole_Driveline6WD	Shaft Direction|Motor Block	v	1,0,0
+mrole	mrole_Driveline6WD	Shaft Direction|Axle	v	0,1,0
+mrole	mrole_Driveline6WD	Shaft Inertia|Driveshaft	n	0.5
+mrole	mrole_Driveline6WD	Shaft Inertia|Front Driveshaft	n	0.5
+mrole	mrole_Driveline6WD	Shaft Inertia|Rear Driveshaft	n	0.5
+mrole	mrole_Driveline6WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline6WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline6WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline6WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline6WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+mrole	mrole_Driveline6WD	Axle Differential Locking Limit	n	100
+mrole	mrole_Driveline6WD	Central Differential Locking Limit	n	100
+mrole	mrole_Driveline8WD	Name	s	mrole_Driveline8WD
+mrole	mrole_Driveline8WD	Type	s	Driveline
+mrole	mrole_Driveline8WD	Template	s	ShaftsDriveline8WD
+mrole	mrole_Driveline8WD	Shaft Direction|Motor Block	v	1,0,0
+mrole	mrole_Driveline8WD	Shaft Direction|Axle	v	0,1,0
+mrole	mrole_Driveline8WD	Shaft Inertia|Driveshaft	n	0.5
+mrole	mrole_Driveline8WD	Shaft Inertia|Group Differential Input Shaft	n	0.5
+mrole	mrole_Driveline8WD	Shaft Inertia|Axle Differential Input Shaft	n	0.5
+mrole	mrole_Driveline8WD	Shaft Inertia|Axle Differential Box	n	0.59999999999999998
+mrole	mrole_Driveline8WD	Gear Ratio|Axle Conical Gear	n	0.10000000000000001
+mrole	mrole_Driveline8WD	Axle Differential Locking Limit	n	3000
+mrole	mrole_Driveline8WD	Group Differential Locking Limit	n	5000
+mrole	mrole_Driveline8WD	Central Differential Locking Limit	n	5000

@@ -1,0 +1,32 @@
+# Two ANCF cables that carry two bodies, coupled at their nodes.
+chrono-version: 11.0
+type: MBS
+model: "yaml-cable-model.yaml"
+solver: "yaml-cable-solver.yaml"
+simulation:
+  end_time: 100
+  gravity: [0, 0, -9.81]
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 250
+precice_adapter_config:
+  participant_name: Cable
+  meshes:
+    - name: beam2
+    - name: beam1
+  interfaces:
+    - mesh_name: SolidMesh
+      mesh_type: FEA_MESH_NODES
+      read_data:
+        - name: Force
+          type: FORCES
+      write_data:
+        - name: Position
+          type: POSITIONS
+        - name: Displacement
+          type: DISPLACEMENTS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS

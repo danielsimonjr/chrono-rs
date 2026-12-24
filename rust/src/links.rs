@@ -179,6 +179,16 @@ impl Link {
 
     /// World-space (body index, force, torque) for A and B. Sampling is
     /// side-effect free so a rejected step cannot advance the turn counter.
+    /// Torque on the second body along the axis (N·m), angle (rad) and rate (rad/s): ChLinkRSDA::GetTorque, GetAngle
+    /// and GetVelocity.
+    pub fn state(&self, bodies: &[Body]) -> Option<[f64; 3]> {
+        let (axis, angle, turns) = self.sample(bodies)?;
+        let angle = angle + TAU * turns as f64;
+        let rate = axis.dot(bodies[self.b].angular_velocity - bodies[self.a].angular_velocity);
+        let torque = self.preload - self.stiffness * angle - self.damping * rate;
+        torque.is_finite().then_some([torque, angle, rate])
+    }
+
     pub fn loads(&self, bodies: &[Body]) -> Option<[(usize, Vec3, Vec3); 2]> {
         let (axis, angle, turns) = self.sample(bodies)?;
         let deflection = angle + TAU * turns as f64;

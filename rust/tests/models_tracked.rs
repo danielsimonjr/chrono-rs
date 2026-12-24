@@ -399,8 +399,7 @@ fn m113_single_pin_shoes_match_cpp() {
 /// [TrackedVehicleParts::bodies](chrono_rs::driveline::track::TrackedVehicleParts::bodies)
 /// of the vehicle read from the table. Tolerance, declared before the
 /// comparison: 1e-12 relative to max(1, |value|), with the sign of the
-/// quaternion fixed by its largest component. The band shoes and web segments
-/// have no port layout; the test counts them.
+/// quaternion fixed by its largest component.
 #[test]
 fn vehicle_bodies_match_cpp() {
     use chrono_rs::driveline::track::BodyKind;
@@ -429,10 +428,7 @@ fn vehicle_bodies_match_cpp() {
         let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == v as f64).collect();
         let mut next = bodies.iter();
         for row in &mine {
-            if v == 2 && (row[2] == 7. || row[2] == 10.) {
-                band += 1;
-                continue;
-            }
+            band += usize::from(v == 2 && (row[2] == 7. || row[2] == 10.));
             let b = next
                 .next()
                 .unwrap_or_else(|| panic!("{name}: no body for {row:?}"));
@@ -477,7 +473,7 @@ fn vehicle_bodies_match_cpp() {
         }
         assert!(next.next().is_none(), "{name}: more bodies than C++");
     }
-    eprintln!("{compared} bodies, largest relative error {worst:e}; {band} band bodies not placed");
+    eprintln!("{compared} bodies, largest relative error {worst:e}; {band} band bodies");
     // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments.
     assert_eq!(band, 2 * 211);
 }

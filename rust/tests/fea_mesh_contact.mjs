@@ -25,6 +25,7 @@ const material = { friction: 0.3, restitution: 0.8, young: 2e5, poisson: 0.3 };
 
 async function build({ cloud = true, free = false } = {}) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     for (const r of rows.filter(r => r[0] === 1)) {
         assert.equal(mesh.addNode("xyzD", { x: r.slice(2, 8), v: r.slice(8, 14) }), r[1]);
     }
@@ -125,6 +126,7 @@ const close = (got, want, tol, what) => {
 // Without contact turned on, surfaces and boxes are refused.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     mesh.addNode("xyz", { x: [0, 0, 0], v: [0, 0, 0] });
     assert.throws(() => mesh.addNodeCloud([0], 0.005, material));
     assert.deepEqual(mesh.contacts(), []);
