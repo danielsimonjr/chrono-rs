@@ -159,12 +159,96 @@ pub fn set_braking(world: &mut System, id: usize, braking: f64) -> bool {
     true
 }
 
+/// `ChBrake::EnableLocking` of an installed wheel brake. The present braking
+/// input acts under the new setting at once: disabling locking releases a
+/// locked hub. Returns false and keeps the world for an ID that is not a
+/// brake.
+pub fn set_brake_locking(world: &mut System, id: usize, can_lock: bool) -> bool {
+    set_brake_locking_with(world, id, can_lock, false)
+}
+
+/// [set_brake_locking] with `compiled_quirks`: disabling locking keeps a
+/// locked hub locked, whatever the braking input, until locking is enabled
+/// again and a braking input of at most 0.99 releases it. ChBrakeSimple::
+/// Synchronize returns before it reads the lock state when locking is
+/// disabled (ChBrakeSimple.cpp line 67), so a brake locked at that time
+/// stays locked.
+pub fn set_brake_locking_with(
+    world: &mut System,
+    id: usize,
+    can_lock: bool,
+    compiled_quirks: bool,
+) -> bool {
+    let Some(braking) = brake_state(world, id).map(|s| s.modulation) else {
+        return false;
+    };
+    if compiled_quirks && !can_lock {
+        let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+            return false;
+        };
+        return drive.set_can_lock(false);
+    }
+    if !set_braking(world, id, 0.) {
+        return false;
+    }
+    let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+        return false;
+    };
+    drive.set_can_lock(can_lock) && set_braking(world, id, braking)
+}
+
+/// The brake torque of the last Update: with `lag`, an unlocked brake applies in each step the command of the
+/// previous step, as the compiled ChLinkLockBrake does in a system without contacts. It computes its torque in
+/// `UpdateForces` (ChLinkLockBrake.cpp:59), which runs in the Update that ends a step (the timestepper's
+/// StateScatter), and ChSystem::DoStepDynamics runs no Update at the start of a step unless an NSC system has
+/// contacts (ChSystem.cpp:1660-1670), so the torque that ChBrakeSimple::Synchronize sets (ChBrakeSimple.cpp:64)
+/// acts from the step after. Without `lag` (the default) the command acts in the step that follows it. A step
+/// with NSC contacts uses the new command either way. Returns false and keeps the world for an ID that is not a
+/// brake.
+pub fn set_brake_lag(world: &mut System, id: usize, lag: bool) -> bool {
+    match world.joints.get_mut(id) {
+        Some(Joint::Drive(drive)) if drive.brake_state().is_some() => drive.set_stale_residual(lag),
+        _ => false,
+    }
+}
+
+/// The command of the last step that a brake with [set_brake_lag] applies in the next step without contacts, or
+/// None before its first step, without the lag, and for an ID that is not a brake.
+pub fn brake_lagged_command(world: &System, id: usize) -> Option<f64> {
+    let Joint::Drive(drive) = world.joints.get(id)? else {
+        return None;
+    };
+    drive.brake_lagged_command()
+}
+
+/// Write the command of the last step of a brake with [set_brake_lag] (None: the next step uses the present
+/// command). False, with the world unchanged, for a command outside 0 to 1, a brake without the lag or an ID that
+/// is not a brake.
+pub fn set_brake_lagged_command(world: &mut System, id: usize, command: Option<f64>) -> bool {
+    match world.joints.get_mut(id) {
+        Some(Joint::Drive(drive)) => drive.set_brake_lagged_command(command),
+        _ => false,
+    }
+}
+
 /// Return modulation, commanded torque capacity (N·m), and lock status.
 pub fn brake_state(world: &System, id: usize) -> Option<BrakeState> {
     let Joint::Drive(drive) = world.joints.get(id)? else {
         return None;
     };
     drive.brake_state()
+}
+
+/// The relative spin that the compiled ChLinkLockBrake read in its last Update, as the input of the next step of
+/// brake `id` ([crate::drive::Drive::set_brake_tie]): the slip about the brake axis in rad/s, whose sign alone sets
+/// the direction of the sliding torque in that step; None reads the spin of the bodies again. For the replay of a
+/// compiled table that records it (`compiled_quirks`): in the step that releases a locked hub that spin is rounding
+/// noise of the lock. False, with the world unchanged, for an ID that is not a brake or a value that is not finite.
+pub fn set_brake_tie(world: &mut System, id: usize, slip: Option<f64>) -> bool {
+    let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+        return false;
+    };
+    drive.set_brake_tie(slip)
 }
 
 #[cfg(test)]
@@ -225,6 +309,62 @@ mod tests {
         let open = r#"{"Type":"Brake","Template":"BrakeSimple","Maximum Torque":800} /* open"#;
         assert_eq!(SimpleBrakeSpec::from_json(open), None);
         assert_eq!(SimpleBrakeSpec::from_json(&open.replace("/*", "/")), None);
+    }
+
+    /// The slip `spin(B) - spin(A)` of a brake about its axis.
+    fn slip(world: &System, id: usize) -> f64 {
+        let Joint::Drive(drive) = world.joints[id] else {
+            panic!("not a drive")
+        };
+        let (a, b, axis) = drive.brake_mount().unwrap();
+        let spin = |i: usize| {
+            let body = world.body(i).unwrap();
+            if body.fixed {
+                0.
+            } else {
+                body.angular_velocity
+                    .dot(world.body(a).unwrap().orientation.rotate(axis))
+            }
+        };
+        spin(b) - spin(a)
+    }
+
+    #[test]
+    fn a_brake_at_an_exact_tie_turns_the_positive_way_unless_a_tie_is_given() {
+        // At zero slip ChLinkLockBrake keeps the positive torque direction (Vdot(relWvel, torque) > 0 is false), and
+        // the port applies the impulse that drives the slip positive; a given tie decides by its sign for one step.
+        let run = |tie: Option<f64>| {
+            let mut world = scene();
+            let id = WHEEL.install(&mut world, 0, false).unwrap();
+            assert!(set_braking(&mut world, id, 0.5));
+            assert_eq!(slip(&world, id), 0.);
+            assert!(set_brake_tie(&mut world, id, tie));
+            let Joint::Drive(drive) = world.joints[id] else {
+                unreachable!()
+            };
+            assert_eq!(drive.brake_tie(), tie);
+            world.step(1e-3).unwrap();
+            let Joint::Drive(drive) = world.joints[id] else {
+                unreachable!()
+            };
+            assert_eq!(drive.brake_tie(), None, "the tie lasts one step");
+            slip(&world, id)
+        };
+        let free = run(None);
+        assert!(free > 0., "{free}");
+        assert_eq!(run(Some(-1e-14)), free);
+        let tied = run(Some(1e-14));
+        assert!(tied < 0., "{tied}");
+        assert!((tied + free).abs() <= 1e-12 * free, "{tied} {free}");
+
+        let mut world = scene();
+        let id = WHEEL.install(&mut world, 0, false).unwrap();
+        let before = world.joints.clone();
+        assert!(!set_brake_tie(&mut world, id, Some(f64::NAN)));
+        assert!(!set_brake_tie(&mut world, id, Some(f64::INFINITY)));
+        assert!(!set_brake_tie(&mut world, 0, Some(1.)));
+        assert!(!set_brake_tie(&mut world, 9, Some(1.)));
+        assert_eq!(world.joints, before);
     }
 
     #[test]
@@ -314,5 +454,61 @@ mod tests {
             assert!(brake_state(&world, id).is_none());
         }
         assert_eq!(world.joints, initial);
+    }
+
+    /// A spinning hub braked from the second step: by default the command acts
+    /// in the step after it is set; with the lag of the compiled
+    /// ChLinkLockBrake (the torque of the last Update) it acts one step later,
+    /// and a checkpoint keeps the lagged command.
+    #[test]
+    fn the_lag_applies_the_command_of_the_previous_step() {
+        let dt = 1e-3;
+        let speeds = |lag: bool| {
+            let mut world = scene();
+            let id = WHEEL.install(&mut world, 0, false).unwrap();
+            assert!(set_brake_lag(&mut world, id, lag));
+            world.body_mut(0).unwrap().angular_velocity = 10. * Vec3::Y;
+            let mut out = Vec::new();
+            for step in 0..4 {
+                assert!(set_braking(
+                    &mut world,
+                    id,
+                    if step == 0 { 0. } else { 0.5 }
+                ));
+                world.step(dt).unwrap();
+                out.push(world.body(0).unwrap().angular_velocity.y);
+                assert_eq!(
+                    brake_lagged_command(&world, id),
+                    lag.then_some(if step == 0 { 0. } else { 0.5 })
+                );
+            }
+            out
+        };
+        let drop = 400. * dt / scene().body(0).unwrap().inertia.y;
+        let (now, lagged) = (speeds(false), speeds(true));
+        assert!((now[0] - 10.).abs() < 1e-9 && (lagged[0] - 10.).abs() < 1e-9);
+        assert!((now[0] - now[1] - drop).abs() < 1e-6 * drop, "{now:?}");
+        assert!((lagged[1] - 10.).abs() < 1e-9, "{lagged:?}");
+        assert!(
+            (lagged[1] - lagged[2] - drop).abs() < 1e-6 * drop,
+            "{lagged:?}"
+        );
+        assert!(
+            (lagged[3] - now[2]).abs() < 1e-6 * drop,
+            "{now:?} {lagged:?}"
+        );
+        // Not a brake: refused, nothing changes.
+        let mut world = scene();
+        let id = WHEEL.install(&mut world, 0, false).unwrap();
+        let initial = world.joints.clone();
+        assert!(!set_brake_lag(&mut world, 0, true));
+        assert!(!set_brake_lagged_command(&mut world, id, Some(0.5)));
+        assert!(set_brake_lag(&mut world, id, true));
+        assert!(!set_brake_lagged_command(&mut world, id, Some(1.5)));
+        assert!(set_brake_lagged_command(&mut world, id, Some(0.5)));
+        assert_eq!(brake_lagged_command(&world, id), Some(0.5));
+        assert!(set_brake_lag(&mut world, id, false));
+        assert_eq!(brake_lagged_command(&world, id), None);
+        assert_ne!(world.joints, initial);
     }
 }

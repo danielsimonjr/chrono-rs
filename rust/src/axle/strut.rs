@@ -2,7 +2,11 @@
 //! and a massless steering tie rod on each side.
 use super::{connect, mirror, Hub, Mount};
 use crate::{
-    coupled::Couplings, joints::Joint, math::Vec3, physics::System, shaft::checkpoint::Train,
+    coupled::Couplings,
+    joints::Joint,
+    math::{Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
 };
 
 mod json;
@@ -118,13 +122,19 @@ impl StrutSpec {
             let [x, y, z] = self.joint_axes(side)?.map(|d| base.direction_to_world(d));
             let tip = base.point_to_world(local(self.spring.upright));
             let top = base.point_to_world(local(self.spring.chassis));
-            let guide = Joint::cylindrical(strut, upright, tip, z, trial.bodies())?;
+            // ChLinkLock measures the strut in the frame of its second body: the guide axis turns with the upright.
+            let guide = Joint::cylindrical(upright, strut, tip, z, trial.bodies())?;
             let pivot = Joint::universal(chassis, strut, top, x, y, trial.bodies())?;
             let cylinder = trial.joints.len();
             trial.joints.extend([guide, pivot]);
-            let arm = self
-                .lower
-                .install(&mount, &mut trial, chassis, upright, side, false)?;
+            let arm = self.lower.install(
+                &mount,
+                &mut trial,
+                chassis,
+                (upright, Quat::IDENTITY),
+                side,
+                false,
+            )?;
             let tierod = mount.rod(&mut trial, support, upright, side, self.tierod)?;
             let mut element = |e: &StrutElement| {
                 let anchor = mirror(e.upright - self.upright.com, side);

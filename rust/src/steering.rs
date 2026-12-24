@@ -2,6 +2,7 @@
 //! normalized position commands and exposes the moving link body.
 pub use crate::drive::SteeringState;
 use crate::{
+    composite::{rotate_inertia, Tensor},
     drive::Drive,
     joints::Joint,
     math::{Frame, Quat, Vec3},
@@ -11,10 +12,31 @@ use crate::{
 mod column;
 mod json;
 mod pitman;
+mod report;
 mod rotary;
 pub use column::{ColumnSpec, PitmanColumn};
 pub use pitman::{PitmanArm, PitmanPart, PitmanSpec};
+pub use report::{Components, Subsystem, SubsystemShapes};
 pub use rotary::{RotaryArm, RotarySpec};
+
+/// ChPart::TransformInertiaMatrix: a centroidal tensor given in chassis axes, in the axes of the steering frame that
+/// `mount` turns in the chassis. Without `mount` the tensor is already in steering axes.
+fn in_steering_axes(tensor: Tensor, mount: Option<Quat>) -> Tensor {
+    let Some(q) = mount else {
+        return tensor;
+    };
+    let q = q.normalized().conjugate();
+    let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| q.rotate(e));
+    let turn = [[x.x, y.x, z.x], [x.y, y.y, z.y], [x.z, y.z, z.z]];
+    let Some(mut t) = rotate_inertia(&tensor, &turn) else {
+        return [[f64::NAN; 3]; 3];
+    };
+    // The principal axes need the exact symmetry that rounding breaks.
+    for (i, j) in [(1, 0), (2, 0), (2, 1)] {
+        t[i][j] = t[j][i];
+    }
+    t
+}
 
 fn mounting_frame(base: &Body, frame: Frame) -> Option<Frame> {
     base.validate().ok()?;
@@ -115,7 +137,8 @@ impl RackSpec {
         let axis = mount.rotation.rotate(Vec3::Y);
         let mut trial = world.clone();
         let link = trial.add_body(body);
-        let slider = Joint::prismatic(chassis, link, point, axis, trial.bodies())?;
+        // ChLinkLock measures the chassis marker in the frame of its second body: the guide turns with the link.
+        let slider = Joint::prismatic(link, chassis, point, axis, trial.bodies())?;
         // ChRackPinion places the moving marker on the negative Y side.
         // Increasing marker separation therefore decreases the Y coordinate.
         let travel = -self.pinion_radius * self.max_angle;

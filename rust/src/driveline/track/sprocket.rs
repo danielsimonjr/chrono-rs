@@ -58,6 +58,15 @@ pub struct TrackSprocket {
 }
 
 impl TrackSprocket {
+    /// `GetTemplateName` of ChSprocketSinglePin, ChSprocketDoublePin and ChSprocketBand.
+    pub fn template_name(&self) -> &'static str {
+        match self.profile {
+            SprocketProfile::SinglePin { .. } => "SprocketSinglePin",
+            SprocketProfile::DoublePin { .. } => "SprocketDoublePin",
+            SprocketProfile::Band { .. } => "SprocketBand",
+        }
+    }
+
     pub fn valid(&self) -> bool {
         let radii = match self.profile {
             SprocketProfile::SinglePin {

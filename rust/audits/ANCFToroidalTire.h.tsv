@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ANCFToroidalTire()	32	rust/src/tire_fea.rs TireSpec::ancf_toroidal	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 2.
-~ANCFToroidalTire()	33	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~ANCFToroidalTire()	33	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetRadius()	35	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	36	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	37	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
@@ -11,8 +11,8 @@ SetHeight()	42	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToro
 SetThickness()	43	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
 SetDivCircumference()	45	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
 SetDivWidth()	46	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
-SetContactMaterial()	48	missing — no contact surface	missing	missing
-SetDefaultPressure()	50	missing — set TireSpec::default_pressure	missing	missing
-SetAlpha()	51	rust/src/tire_fea.rs TireSpec::alpha	missing	rust/src/tire_fea/tests.rs — Public field.
+SetContactMaterial()	48	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field with the ChContactMaterialSMC defaults; None is rejected when contact is enabled.
+SetDefaultPressure()	50	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field; a pressure argument overrides it.
+SetAlpha()	51	rust/src/tire_fea.rs TireSpec::alpha	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — A public field.
 CreateMesh()	52	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
-CreateContactMaterial()	55	missing — TireSpec::ancf_toroidal leaves contact as None; the default ChContactMaterialSMC is not created	missing	missing — the toroidal spec carries no contact material; no test compares it.
+CreateContactMaterial()	55	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Friction, restitution, normal stiffness and damping of the compiled material.

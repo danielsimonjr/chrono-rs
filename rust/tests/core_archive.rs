@@ -432,7 +432,7 @@ fn reject_unsupported_versions_records_and_references() {
         (r#""collide":false"#, r#""collide":true"#),
         ("ChSolverPSOR", "ChSolverAPGD"),
         (r#""mass":1"#, r#""mass":-1"#),
-        (r#""c_z":true"#, r#""c_z":false"#),
+        (r#""c_y":true"#, r#""c_y":false"#),
         (r#""m_constant":"#, r#""m_constant":1,"m_constant":"#),
         (r#""stepcount":0"#, r#""stepcount":1"#),
     ] {

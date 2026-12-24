@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
-class ChCollisionPair	27	missing	missing	missing — Unused in Chrono. No other source includes this header.
-ChCollisionPair()	30	missing	missing	missing — Unused in Chrono. No other source includes this header.
-ChCollisionPair(mgeo1, mgeo2, mp1, mp2, mnormal, mreaction_cache)	40	missing	missing	missing — Unused in Chrono. No other source includes this header.
-ChCollisionPair(mgeo1, mgeo2)	52	missing	missing	missing — Unused in Chrono. No other source includes this header.
-Set	62	missing	missing	missing — Unused in Chrono. No other source includes this header.
-SwapGeometries	81	missing	missing	missing — Unused in Chrono. No other source includes this header.
-CacheFetchSpeedSolutionFromManifold	95	missing	missing	missing — No reaction cache in contact manifolds.
-CacheFetchPositionSolutionFromManifold	104	missing	missing	missing — No reaction cache in contact manifolds.
-CacheStoreSpeedSolutionIntoManifold	113	missing	missing	missing — No reaction cache in contact manifolds.
-CacheStorePositionSolutionIntoManifold	122	missing	missing	missing — No reaction cache in contact manifolds.
-geo1	132	missing	missing	missing — Unused in Chrono. No other source includes this header.
-geo2	133	missing	missing	missing — Unused in Chrono. No other source includes this header.
-p1	135	missing	missing	missing — Unused in Chrono. No other source includes this header.
-p2	136	missing	missing	missing — Unused in Chrono. No other source includes this header.
-normal	138	missing	missing	missing — Unused in Chrono. No other source includes this header.
-norm_dist	139	missing	missing	missing — Unused in Chrono. No other source includes this header.
-just_intersection	141	missing	missing	missing — Unused in Chrono. No other source includes this header.
-reactions_cache	144	missing	missing	missing — No reaction cache in contact manifolds.
+class ChCollisionPair	27	rust/src/collision/pair.rs CollisionPair	createCollisionPair	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — Record with geometry indices and an owned reaction cache.
+ChCollisionPair()	30	rust/src/collision/pair.rs CollisionPair::default	createCollisionPair reset	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — Normal +X, no geometries, no cache.
+ChCollisionPair(mgeo1, mgeo2, mp1, mp2, mnormal, mreaction_cache)	40	rust/src/collision/pair.rs CollisionPair::new	createCollisionPair set	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — Calls set.
+ChCollisionPair(mgeo1, mgeo2)	52	rust/src/collision/pair.rs CollisionPair::intersection	createCollisionPair intersection	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — C++ leaves the cache pointer uninitialized; the port has no cache.
+Set	62	rust/src/collision/pair.rs CollisionPair::set	createCollisionPair set	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — norm_dist is Vdot(normal, p2 - p1), a float.
+SwapGeometries	81	rust/src/collision/pair.rs CollisionPair::swap_geometries	createCollisionPair swapGeometries	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — norm_dist keeps its value.
+CacheFetchSpeedSolutionFromManifold	95	rust/src/collision/pair.rs CollisionPair::cache_fetch_speed	createCollisionPair cacheFetchSpeed	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — None without a cache, where C++ leaves its outputs.
+CacheFetchPositionSolutionFromManifold	104	rust/src/collision/pair.rs CollisionPair::cache_fetch_position	createCollisionPair cacheFetchPosition	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+CacheStoreSpeedSolutionIntoManifold	113	rust/src/collision/pair.rs CollisionPair::cache_store_speed	createCollisionPair cacheStoreSpeed	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — False without a cache.
+CacheStorePositionSolutionIntoManifold	122	rust/src/collision/pair.rs CollisionPair::cache_store_position	createCollisionPair cacheStorePosition	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+geo1	132	rust/src/collision/pair.rs CollisionPair.geo1	createCollisionPair state geo1	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — Geometry index.
+geo2	133	rust/src/collision/pair.rs CollisionPair.geo2	createCollisionPair state geo2	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+p1	135	rust/src/collision/pair.rs CollisionPair.p1	createCollisionPair state p1	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+p2	136	rust/src/collision/pair.rs CollisionPair.p2	createCollisionPair state p2	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+normal	138	rust/src/collision/pair.rs CollisionPair.normal	createCollisionPair state normal	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — Single precision.
+norm_dist	139	rust/src/collision/pair.rs CollisionPair.norm_dist	createCollisionPair state normDist	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+just_intersection	141	rust/src/collision/pair.rs CollisionPair.just_intersection	createCollisionPair state justIntersection	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs
+reactions_cache	144	rust/src/collision/pair.rs CollisionPair.reactions_cache	createCollisionPair state reactionsCache	rust/tests/collision_pair.rs + rust/tests/collision_pair.mjs — Owned array of six floats.

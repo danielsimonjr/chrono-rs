@@ -1,12 +1,18 @@
 //! `ChVehicleCosimDBPRig` and its two variants: the drawbar-pull rig that
 //! drives the chassis of a wheeled or tracked MBS node along X. The rig logic
 //! (motor functions, imposed speeds, slip and the running-average filters) is
-//! here; the carrier body, its joints and motors belong to the multibody model,
+//! [DbpRig]; [DbpMechanism] adds the ground and carrier bodies with their
+//! joints, motor and resistive load to the system of the multibody model,
 //! which supplies the carrier speed and the raw drawbar pull at each step.
 //! Speeds are in m/s and rad/s, forces in N, times in s.
 
 use super::CosimError;
+use crate::drive::Drive;
 use crate::filters::RunningAverage;
+use crate::joints::Joint;
+use crate::loads::{BodyLoad, Modulation};
+use crate::math::Vec3;
+use crate::physics::{Body, System};
 
 /// Most samples in one drawbar-pull or slip filter: 2^20 values, 8 MiB. The
 /// C++ `ChRunningAverage` stores one double per step of its window.
@@ -392,7 +398,7 @@ impl DbpRig {
             return None;
         }
         let (v, d) = self.last_inputs();
-        let values = [
+        Some(dbp_output_line([
             time,
             v,
             self.ang_vel,
@@ -400,13 +406,166 @@ impl DbpRig {
             self.slip_filtered,
             d,
             self.dbp_filtered,
-        ];
-        let mut line = String::new();
-        for x in values {
-            line.push_str(&crate::cxx_text::scientific_point(x, 7));
-            line.push_str("  ");
+        ]))
+    }
+}
+
+/// One line of `DBP.dat` from its seven values (time, carrier speed,
+/// nominal wheel speed, slip, filtered slip, drawbar pull and filtered
+/// drawbar pull): each in `std::scientific` with precision 7 and followed by
+/// two spaces, then a newline.
+pub fn dbp_output_line(values: [f64; 7]) -> String {
+    scientific_line(&values)
+}
+
+/// A line of the results files of the nodes (`results.dat`, `DBP.dat`):
+/// each value in `std::scientific` with precision 7 and followed by two
+/// spaces, then a newline.
+pub(crate) fn scientific_line(values: &[f64]) -> String {
+    let mut line = String::new();
+    for &x in values {
+        line.push_str(&crate::cxx_text::scientific_point(x, 7));
+        line.push_str("  ");
+    }
+    line.push('\n');
+    line
+}
+
+/// The bodies, joints and load of `ChVehicleCosimDBPRig::Initialize` and of
+/// its two variants on the system of an MBS node: a fixed ground body at the
+/// origin, then a
+/// 10 kg carrier (inertia 1 kg·m² about each axis) at the chassis center of
+/// mass, joined to the chassis by a vertical prismatic joint
+/// (`ChLinkLockPrismatic`). The imposed-slip rig drives the carrier along X
+/// with a speed motor (`ChLinkMotorLinearSpeed`, here a prismatic guide and
+/// [Drive::linear_tracked]) from the initial carrier speed; the
+/// imposed-angular-speed rig lets it slide on a horizontal prismatic joint
+/// against the resistive force `(-1, 0, 0)` of the carrier frame scaled by the
+/// force ramp (`ChLoadBodyForce` with a modulation function).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DbpMechanism {
+    ground: usize,
+    carrier: usize,
+    lin_motor: Option<usize>,
+    lin_func: Option<RampToConstant>,
+    load: Option<usize>,
+    force_func: Option<RampFunction>,
+}
+
+impl DbpMechanism {
+    /// Add the mechanism of the initialized `rig` to `sys`, joined to the
+    /// body `chassis`. On error `sys` is unchanged.
+    pub fn attach(sys: &mut System, chassis: usize, rig: &DbpRig) -> Result<Self, CosimError> {
+        let at = sys
+            .body(chassis)
+            .ok_or(CosimError::Invalid("rig chassis body"))?
+            .position;
+        let body = |mass: f64, pos: Vec3| {
+            let mut b = Body::new(mass, pos).map_err(|_| CosimError::Invalid("rig body"))?;
+            b.inertia = Vec3::splat(1.);
+            Ok::<Body, CosimError>(b)
+        };
+        // Build on a copy, so that a refused joint leaves the system as it was.
+        let mut next = sys.clone();
+        let mut ground = body(1., Vec3::ZERO)?;
+        ground.fixed = true;
+        let ground = next.add_body(ground);
+        let carrier = next.add_body(body(10., at)?);
+        let vertical = Joint::prismatic(carrier, chassis, at, Vec3::Z, next.bodies())
+            .ok_or(CosimError::Invalid("rig vertical joint"))?;
+        next.joints.push(vertical);
+        let mut out = Self {
+            ground,
+            carrier,
+            lin_motor: None,
+            lin_func: None,
+            load: None,
+            force_func: None,
+        };
+        match rig.kind() {
+            DbpRigKind::ImposedSlip { .. } => {
+                if let Some(b) = next.body_mut(carrier) {
+                    b.velocity = Vec3::new(rig.initial_carrier_speed(), 0., 0.);
+                }
+                let guide = Joint::prismatic(ground, carrier, at, Vec3::X, next.bodies())
+                    .ok_or(CosimError::Invalid("rig carrier joint"))?;
+                let motor =
+                    Drive::linear_tracked(ground, carrier, at, Vec3::X, 0., 0.6, next.bodies())
+                        .ok_or(CosimError::Invalid("rig carrier motor"))?;
+                next.joints.push(guide);
+                next.joints.push(Joint::Drive(motor));
+                out.lin_motor = Some(next.joints.len() - 1);
+                out.lin_func = rig.linear_motor_function();
+            }
+            DbpRigKind::ImposedAngVel { .. } => {
+                let guide = Joint::prismatic(carrier, ground, at, Vec3::X, next.bodies())
+                    .ok_or(CosimError::Invalid("rig carrier joint"))?;
+                next.joints.push(guide);
+                // Direction (-1, 0, 0) and point VNULL, both in the carrier frame.
+                let load = BodyLoad {
+                    body: carrier,
+                    vector: Vec3::ZERO,
+                    local: true,
+                    point: Some(Vec3::ZERO),
+                    point_local: true,
+                    reaction: None,
+                    modulation: Modulation::Constant(1.),
+                    compiled_frame: None,
+                };
+                out.load = Some(next.add_load(load).ok_or(CosimError::Invalid("rig load"))?);
+                out.force_func = rig.force_function();
+            }
         }
-        line.push('\n');
-        Some(line)
+        *sys = next;
+        Ok(out)
+    }
+
+    /// Index of the fixed ground body.
+    pub fn ground(&self) -> usize {
+        self.ground
+    }
+
+    /// Index of the carrier body.
+    pub fn carrier(&self) -> usize {
+        self.carrier
+    }
+
+    /// Before a step at the system time: the carrier motor speed of the
+    /// imposed-slip rig and the resistive force of the other rig. False, with
+    /// `sys` unchanged, when the indices do not match `sys`.
+    pub fn prepare(&self, sys: &mut System) -> bool {
+        let t = sys.time();
+        if let (Some(m), Some(f)) = (self.lin_motor, self.lin_func) {
+            let Some(Joint::Drive(d)) = sys.joints.get_mut(m) else {
+                return false;
+            };
+            d.set_speed(f.value(t));
+        }
+        if let (Some(l), Some(f)) = (self.load, self.force_func) {
+            let Some(load) = sys.loads.get_mut(l) else {
+                return false;
+            };
+            load.vector = Vec3::new(-f.value(t), 0., 0.);
+        }
+        true
+    }
+
+    /// `ChLinkMotorLinearSpeed::GetMotorForce` of the imposed-slip rig in N,
+    /// zero for the other rig.
+    pub fn linear_motor_force(&self, sys: &System) -> f64 {
+        self.lin_motor
+            .and_then(|m| sys.drive_reaction(m))
+            .unwrap_or(0.)
+    }
+
+    /// Carrier speed along X (m/s) and raw drawbar pull (N, `GetDBP`): minus
+    /// the motor force, or the force ramp at the system time, the update that
+    /// ended the step.
+    pub fn inputs(&self, sys: &System) -> (f64, f64) {
+        let v = sys.body(self.carrier).map_or(0., |b| b.velocity.x);
+        match self.force_func {
+            Some(f) => (v, f.value(sys.time())),
+            None => (v, -self.linear_motor_force(sys)),
+        }
     }
 }

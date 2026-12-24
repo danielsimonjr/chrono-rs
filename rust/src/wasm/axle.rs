@@ -560,6 +560,35 @@ pub extern "C" fn spring_state(id: usize) -> usize {
     })
 }
 
+/// The world end points of spring `id` (on its first body, then its second) and its rest length: seven values in
+/// DATA, or 0 for an unknown ID or an invalid body state.
+#[no_mangle]
+pub extern "C" fn spring_geometry(id: usize) -> usize {
+    let Some(values) = WORLD.with_borrow(|world| {
+        let spring = world.spring(id)?;
+        let end = |body: usize, local: Vec3| {
+            let body = world.body(body)?;
+            body.validate().ok()?;
+            Some(body.position + body.orientation.normalized().rotate(local))
+        };
+        let (a, b) = (
+            end(spring.a, spring.local_a)?,
+            end(spring.b, spring.local_b)?,
+        );
+        Some([a.x, a.y, a.z, b.x, b.y, b.z, spring.rest_length])
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(7).is_err() {
+            return 0;
+        }
+        data.extend(values);
+        data.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn torsion_count() -> usize {
     WORLD.with_borrow(|world| world.torsion_count())

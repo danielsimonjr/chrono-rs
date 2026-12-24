@@ -38,6 +38,10 @@
 #    trip compares row 4. Their descriptions, in the
 #    EngineShafts and AutomaticTransmissionShafts templates, follow the pairs
 #    in models.tsv.
+#    Rows 5 and 6: Generic_EngineShafts and Generic_AutomaticTransmissionShafts,
+#    row 7 Generic_ManualTransmissionShafts (inertias, gears and clutch torque
+#    limit, see main), whose descriptions go to generic-powertrain.tsv
+#    (rust/src/vehicle_models/generic-powertrain.tsv).
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the rows of the classes and the rows of the C++
 #    JSON templates built from the exported keys; the shaft classes follow
@@ -104,6 +108,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimple.h"
 #include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimpleMap.h"
 #include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineShafts.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_EngineShafts.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_ManualTransmissionShafts.h"
+#include "chrono_vehicle/powertrain/ManualTransmissionShafts.h"
 #include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimple.h"
 #include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimpleMap.h"
 #include "chrono_models/vehicle/unimog/U401_AutomaticTransmissionSimpleMap.h"
@@ -278,12 +286,12 @@ int main(int, char** argv) {
         "HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleCVT");
     // The shaft classes of the Duro and FMTV, after all pairs: their numbers, against the C++ templates
     // built from the descriptions. Rows of shafts.csv count from 0; roundtrip.csv goes on with the variants.
-    std::ofstream shafts(dir + "/shafts.csv");
+    std::ofstream shafts(dir + "/shafts.csv"), generic(dir + "/generic-powertrain.tsv");
     shafts << std::setprecision(17);
     int index = 0;
     auto shaft_row = [&](const std::string& vehicle, const std::string& name, const Doc& d, const Values& v,
                          const Values& j) {
-        d.tsv(table);
+        d.tsv(vehicle == "generic" ? generic : table);
         shafts << index++;
         for (double x : v)
             shafts << ',' << x;
@@ -320,9 +328,43 @@ int main(int, char** argv) {
         const auto map = modelpower::table([&](auto& m) { data.SetTorqueConverterCapacityFactorMap(m); });
         gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts", &map);
     }
+    generic::Generic_EngineShafts ge("e");
+    generic::Generic_AutomaticTransmissionShafts gt("t");
+    engine_row("generic", ge, "Generic_EngineShafts");
+    gearbox_row("generic", gt, "Generic_AutomaticTransmissionShafts");
+    {
+        // Row 7: block, input shaft, motorshaft and driveshaft inertias [kg.m2], the reverse ratio, the forward
+        // ratio count and ratios, and the clutch torque limit [N.m].
+        auto manual_values = [](ChManualTransmissionShafts& t) {
+            std::vector<double> fwd;
+            double rev = 0;
+            t.SetGearRatios(fwd, rev);
+            Values v{t.GetTransmissionBlockInertia(), t.GetIngearShaftInertia(), t.GetMotorshaftInertia(),
+                     t.GetDriveshaftInertia(), rev, double(fwd.size())};
+            v.insert(v.end(), fwd.begin(), fwd.end());
+            v.push_back(t.GetClutchTorqueLimit());
+            return v;
+        };
+        generic::Generic_ManualTransmissionShafts gm("t");
+        std::vector<double> fwd;
+        double rev = 0;
+        gm.SetGearRatios(fwd, rev);
+        Doc d;
+        modeldoc::header(d, "generic", "Generic_ManualTransmissionShafts", "Transmission", "ManualTransmissionShafts");
+        d.n("Transmission Block Inertia", gm.GetTransmissionBlockInertia());
+        d.n("Input Shaft Inertia", gm.GetIngearShaftInertia());
+        d.n("Motorshaft Inertia", gm.GetMotorshaftInertia());
+        d.n("Driveshaft Inertia", gm.GetDriveshaftInertia());
+        d.n("Clutch Torque Limit", gm.GetClutchTorqueLimit());
+        d.n("Gear Box|Reverse Gear Ratio", rev);
+        d.v("Gear Box|Forward Gear Ratios", fwd);
+        std::ofstream(dir + "/transmission.json") << d.json();
+        ManualTransmissionShafts j(dir + "/transmission.json");
+        shaft_row("generic", "Generic_ManualTransmissionShafts", d, manual_values(gm), manual_values(j));
+    }
     std::remove((dir + "/engine.json").c_str());
     std::remove((dir + "/transmission.json").c_str());
-    if (!table || !csv || !trip || !shift || !shafts)
+    if (!table || !csv || !trip || !shift || !shafts || !generic)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
@@ -334,6 +376,7 @@ for class in artcar/ARTcar_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     gator/Gator_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimple,AutomaticTransmissionSimpleMap} \
     gclass/G500_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     generic/powertrain/Generic_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    generic/powertrain/Generic_{EngineShafts,AutomaticTransmissionShafts,ManualTransmissionShafts} \
     hmmwv/powertrain/HMMWV_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     jeep/Cherokee_{EngineSimpleMap,AutomaticTransmissionSimpleMap} sedan/Sedan_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     duro/Duro_{EngineShafts,AutomaticTransmissionShafts} kraz/Kraz_tractor_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Kraz()	43	missing	missing	missing — The wrapper that builds Kraz_tractor and Kraz_trailer, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 Kraz(ChSystem* system)	44	missing	missing	missing — The wrapper that builds Kraz_tractor and Kraz_trailer, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
-~Kraz()	45	missing	missing	missing — The wrapper that builds Kraz_tractor and Kraz_trailer, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
+~Kraz()	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	47	missing	missing	missing — The wrapper that builds Kraz_tractor and Kraz_trailer, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	48	missing	missing	missing — The wrapper that builds Kraz_tractor and Kraz_trailer, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetChassisFixed(bool val)	50	missing	missing	missing — The wrapper that builds Kraz_tractor and Kraz_trailer, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.

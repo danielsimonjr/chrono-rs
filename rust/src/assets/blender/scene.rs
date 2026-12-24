@@ -46,6 +46,17 @@ pub struct BlenderScene {
     /// The compiled ChBlender stores the background (ChBlender.cpp:47) but
     /// never writes it: with this flag no background is written.
     pub compiled_quirks: bool,
+    /// ChBlender render output path, `<dir>/<base>anim/<picture>_######`
+    /// (`OutputNames::render_path` of `SetBasePath` and `SetPictureFilebase`).
+    /// Written to the assets script before the resolution, as the C++ class
+    /// writes it; `None` writes nothing. A quote, a backslash or a control
+    /// character is rejected: the C++ class writes the path raw into a quoted
+    /// Python string.
+    pub render_path: Option<String>,
+    /// ChBlender::SetShowCOGs: show flag and symbol size, (false, 0.04) by
+    /// default; see [BlenderScene::set_show_cogs]. Stored only: the compiled
+    /// class never writes it and the Chrono importer has no COG symbol.
+    pub cogs: (bool, f64),
 }
 
 impl Default for BlenderScene {
@@ -61,7 +72,25 @@ impl Default for BlenderScene {
             background: Color::new(1., 1., 1.),
             custom_script: String::new(),
             compiled_quirks: false,
+            render_path: None,
+            cogs: (false, 0.04),
         }
+    }
+}
+
+impl BlenderScene {
+    /// ChBlender::SetShowCOGs: the size changes only when `show` is true, as
+    /// in ChBlender.cpp. Rejects a size that is not finite and positive with
+    /// the setting unchanged.
+    pub fn set_show_cogs(&mut self, show: bool, size: f64) -> Option<()> {
+        if show && !positive(size) {
+            return None;
+        }
+        self.cogs.0 = show;
+        if show {
+            self.cogs.1 = size;
+        }
+        Some(())
     }
 }
 
@@ -129,6 +158,15 @@ impl BlenderScene {
         super::commands::background(&mut background, self.background)?;
         if !self.compiled_quirks {
             text.push_str(&background);
+        }
+        if let Some(path) = &self.render_path {
+            if path
+                .chars()
+                .any(|c| c.is_control() || c == '\'' || c == '\\')
+            {
+                return None;
+            }
+            writeln!(text, "bpy.context.scene.render.filepath = '{path}'").ok()?;
         }
         if let Some([width, height]) = self.resolution {
             if !(4..=65536).contains(&width) || !(4..=65536).contains(&height) {

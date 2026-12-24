@@ -1,7 +1,7 @@
 //! `ChAdaptiveSpeedController` and `ChPathFollowerACCDriver`: cruise control
 //! that slows the vehicle to keep a time gap to the vehicle ahead.
 
-use super::{pedals, speed::forward_speed, DriverFeedback};
+use super::{log::DataLog, pedals, speed::forward_speed, DriverFeedback};
 use crate::{controller::PathSteering, kinematics::MovingFrame, vehicle_json::Object};
 
 /// Speed controller with a following-distance limit. Speeds are in m/s,
@@ -14,9 +14,22 @@ use crate::{controller::PathSteering, kinematics::MovingFrame, vehicle_json::Obj
 /// two values. This port evaluates `gap * (d - d_min) / (gap - d_min)`. A
 /// distance not above the minimum distance applies full braking, as the C++
 /// comment says. The C++ code compares the scaled distance instead.
+/// [Self::set_compiled_quirks] gives both C++ results
+/// (ChAdaptiveSpeedController.cpp:89 and :115).
 #[derive(Clone, Debug)]
 pub struct AdaptiveSpeedController {
     gains: [f64; 3],
+    compiled_quirks: bool,
+    speed: f64,
+    err: f64,
+    integral: f64,
+    /// Data collection: time, target speed and measured speed of each advance.
+    pub log: DataLog,
+}
+
+/// The state of [AdaptiveSpeedController] after a step that is not yet taken.
+struct SpeedStep {
+    output: f64,
     speed: f64,
     err: f64,
     integral: f64,
@@ -27,9 +40,11 @@ impl AdaptiveSpeedController {
     pub fn new(gains: [f64; 3]) -> Option<Self> {
         gains.into_iter().all(f64::is_finite).then_some(Self {
             gains,
+            compiled_quirks: false,
             speed: 0.,
             err: 0.,
             integral: 0.,
+            log: DataLog::default(),
         })
     }
 
@@ -50,6 +65,19 @@ impl AdaptiveSpeedController {
         }
     }
 
+    /// With `true`, the distance scaling `(gap * d - d_min) / (gap - d_min)`
+    /// and the braking test on the scaled distance of the compiled C++ code;
+    /// with `false` (the default), the documented scaling and the test on
+    /// the measured distance.
+    pub fn set_compiled_quirks(&mut self, compiled_quirks: bool) {
+        self.compiled_quirks = compiled_quirks;
+    }
+
+    /// Whether the compiled C++ scaling is used.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
     /// Forward speed at the last reset or advance.
     pub fn current_speed(&self) -> f64 {
         self.speed
@@ -61,18 +89,15 @@ impl AdaptiveSpeedController {
         if !frame.is_finite() || !speed.is_finite() {
             return None;
         }
-        *self = Self {
-            speed,
-            err: 0.,
-            integral: 0.,
-            ..self.clone()
-        };
+        (self.speed, self.err, self.integral) = (speed, 0., 0.);
         Some(())
     }
 
     /// Return the unclamped controller output, or -1 when the following
     /// distance is not above the minimum. `time_gap` and `step` must be
-    /// positive.
+    /// positive. `time` is the simulation time for the data log. A rejected
+    /// call leaves the controller unchanged.
+    #[allow(clippy::too_many_arguments)]
     pub fn advance(
         &mut self,
         frame: &MovingFrame,
@@ -80,8 +105,31 @@ impl AdaptiveSpeedController {
         time_gap: f64,
         min_distance: f64,
         distance: f64,
+        time: f64,
         step: f64,
     ) -> Option<f64> {
+        if !time.is_finite() {
+            return None;
+        }
+        let next = self.evaluate(frame, target_speed, time_gap, min_distance, distance, step)?;
+        self.commit(&next, target_speed, time);
+        Some(next.output)
+    }
+
+    fn commit(&mut self, next: &SpeedStep, target_speed: f64, time: f64) {
+        self.log.record(&[time, target_speed, next.speed]);
+        (self.speed, self.err, self.integral) = (next.speed, next.err, next.integral);
+    }
+
+    fn evaluate(
+        &self,
+        frame: &MovingFrame,
+        target_speed: f64,
+        time_gap: f64,
+        min_distance: f64,
+        distance: f64,
+        step: f64,
+    ) -> Option<SpeedStep> {
         let speed = forward_speed(frame);
         let inputs = [target_speed, time_gap, min_distance, distance, step];
         if !frame.is_finite()
@@ -93,7 +141,9 @@ impl AdaptiveSpeedController {
             return None;
         }
         let desired_gap = target_speed / time_gap;
-        let scaled = if desired_gap > min_distance {
+        let scaled = if desired_gap > min_distance && self.compiled_quirks {
+            (desired_gap * distance - min_distance) / (desired_gap - min_distance)
+        } else if desired_gap > min_distance {
             desired_gap * (distance - min_distance) / (desired_gap - min_distance)
         } else {
             distance
@@ -109,7 +159,12 @@ impl AdaptiveSpeedController {
         let derivative = (err - self.err) / step;
         let integral = self.integral + (err + self.err) * step / 2.;
         let [kp, ki, kd] = self.gains;
-        let output = if distance > min_distance {
+        let compared = if self.compiled_quirks {
+            scaled
+        } else {
+            distance
+        };
+        let output = if compared > min_distance {
             kp * err + ki * integral + kd * derivative
         } else {
             -1.
@@ -117,8 +172,12 @@ impl AdaptiveSpeedController {
         if !output.is_finite() {
             return None;
         }
-        (self.speed, self.err, self.integral) = (speed, err, integral);
-        Some(output)
+        Some(SpeedStep {
+            output,
+            speed,
+            err,
+            integral,
+        })
     }
 }
 
@@ -201,14 +260,29 @@ impl AccDriver {
         &self.speed
     }
 
+    /// `GetSpeedController`, for its gains and its data log.
+    pub fn speed_controller_mut(&mut self) -> &mut AdaptiveSpeedController {
+        &mut self.speed
+    }
+
+    /// `GetSteeringController`.
+    pub fn steering_controller(&self) -> &PathSteering {
+        &self.steering
+    }
+
+    /// `GetSteeringController`, for its gains and look-ahead distance.
+    pub fn steering_controller_mut(&mut self) -> &mut PathSteering {
+        &mut self.steering
+    }
+
     /// Reseed the path tracker and clear both controllers. The last
     /// throttle command is kept, as in Chrono.
     pub fn reset(&mut self, reference: MovingFrame) -> Option<()> {
-        let mut speed = self.speed.clone();
-        speed.reset(&reference)?;
+        if !reference.is_finite() || !forward_speed(&reference).is_finite() {
+            return None;
+        }
         self.steering.reset(reference.frame)?;
-        self.speed = speed;
-        Some(())
+        self.speed.reset(&reference)
     }
 
     /// Evaluate one step at absolute time `time`. Rejected samples leave
@@ -216,23 +290,21 @@ impl AccDriver {
     pub fn advance(
         &mut self,
         reference: MovingFrame,
-        _time: f64,
+        time: f64,
         step: f64,
     ) -> Option<DriverFeedback> {
-        if !reference.is_finite() || !step.is_finite() || step <= 0. {
+        if !time.is_finite() || !reference.is_finite() || !step.is_finite() || step <= 0. {
             return None;
         }
-        let mut speed = self.speed.clone();
-        let command = speed
-            .advance(
-                &reference,
-                self.target_speed,
-                self.time_gap,
-                self.min_distance,
-                self.distance,
-                step,
-            )?
-            .clamp(-1., 1.);
+        let next = self.speed.evaluate(
+            &reference,
+            self.target_speed,
+            self.time_gap,
+            self.min_distance,
+            self.distance,
+            step,
+        )?;
+        let command = next.output.clamp(-1., 1.);
         let tracking = self.steering.advance(reference.frame, step)?;
         let inputs = pedals(
             self.target_speed,
@@ -242,11 +314,11 @@ impl AccDriver {
             1.,
             self.throttle_threshold,
         );
-        self.speed = speed;
+        self.speed.commit(&next, self.target_speed, time);
         self.throttle = inputs.throttle;
         Some(DriverFeedback {
             inputs,
-            forward_speed: forward_speed(&reference),
+            forward_speed: next.speed,
             tracking: Some(tracking),
         })
     }
@@ -270,17 +342,17 @@ mod tests {
         // and 10 m at 10 m, so the allowed speed is 0 and 5 m/s.
         let mut c = AdaptiveSpeedController::new([1., 0., 0.]).unwrap();
         let v = moving(0.);
-        assert_eq!(c.advance(&v, 20., 2., 4., 10., 0.1), Some(5.));
+        assert_eq!(c.advance(&v, 20., 2., 4., 10., 0., 0.1), Some(5.));
         c.reset(&v).unwrap();
         // 5 m above the minimum is 5/6 of the way to the gap: 10 * 1 / 6 / 2 = 5/6 m/s.
-        let out = c.advance(&v, 20., 2., 4., 5., 0.1).unwrap();
+        let out = c.advance(&v, 20., 2., 4., 5., 0., 0.1).unwrap();
         assert!((out - 10. * 1. / 6. / 2.).abs() < 1e-14);
         c.reset(&v).unwrap();
         // At the minimum distance the controller brakes at full effort.
-        assert_eq!(c.advance(&v, 20., 2., 4., 4., 0.1), Some(-1.));
+        assert_eq!(c.advance(&v, 20., 2., 4., 4., 0., 0.1), Some(-1.));
         // A far vehicle leaves cruise control: the speed limit is the target.
         c.reset(&v).unwrap();
-        assert_eq!(c.advance(&v, 20., 2., 4., 1000., 0.1), Some(20.));
+        assert_eq!(c.advance(&v, 20., 2., 4., 1000., 0., 0.1), Some(20.));
     }
 
     #[test]
@@ -288,10 +360,10 @@ mod tests {
         let mut c = AdaptiveSpeedController::new([0.5, 0.25, 0.125]).unwrap();
         let v = moving(1.);
         // gap = 3 / 2 = 1.5 m is below the 2 m minimum: no scaling.
-        let a = c.advance(&v, 3., 2., 2., 3., 0.5).unwrap();
+        let a = c.advance(&v, 3., 2., 2., 3., 0., 0.5).unwrap();
         // err = min(3 / 2, 3) - 1 = 0.5, integral 0.125, derivative 1.
         assert!((a - (0.25 + 0.03125 + 0.125)).abs() < 1e-15);
-        let b = c.advance(&v, 3., 2., 2., 3., 0.5).unwrap();
+        let b = c.advance(&v, 3., 2., 2., 3., 0., 0.5).unwrap();
         assert!((b - (0.25 + 0.25 * 0.375)).abs() < 1e-15);
         assert_eq!(c.current_speed(), 1.);
     }
@@ -300,14 +372,14 @@ mod tests {
     fn invalid_input_is_rejected_without_changing_state() {
         let mut c = AdaptiveSpeedController::new([1., 1., 1.]).unwrap();
         let v = moving(2.);
-        let first = c.advance(&v, 10., 2., 1., 20., 0.1).unwrap();
+        let first = c.advance(&v, 10., 2., 1., 20., 0., 0.1).unwrap();
         let mut copy = c.clone();
-        assert!(c.advance(&v, 10., 0., 1., 20., 0.1).is_none());
-        assert!(c.advance(&v, 10., 2., 1., 20., 0.).is_none());
-        assert!(c.advance(&v, f64::NAN, 2., 1., 20., 0.1).is_none());
+        assert!(c.advance(&v, 10., 0., 1., 20., 0., 0.1).is_none());
+        assert!(c.advance(&v, 10., 2., 1., 20., 0., 0.).is_none());
+        assert!(c.advance(&v, f64::NAN, 2., 1., 20., 0., 0.1).is_none());
         assert_eq!(
-            c.advance(&v, 10., 2., 1., 20., 0.1),
-            copy.advance(&v, 10., 2., 1., 20., 0.1)
+            c.advance(&v, 10., 2., 1., 20., 0., 0.1),
+            copy.advance(&v, 10., 2., 1., 20., 0., 0.1)
         );
         assert!(first.is_finite());
         assert!(AdaptiveSpeedController::new([f64::NAN, 0., 0.]).is_none());

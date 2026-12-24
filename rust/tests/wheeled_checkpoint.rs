@@ -87,7 +87,7 @@ fn run(
     world: &mut System,
     train: &mut Train,
     links: &mut Couplings,
-    car: &WheeledVehicle,
+    car: &mut WheeledVehicle,
     steps: usize,
     throttle: f64,
 ) {
@@ -102,7 +102,7 @@ fn run(
 #[test]
 fn a_restored_vehicle_continues_bit_for_bit() {
     let (mut world, mut train, mut links, mut car) = scene(-9.81 * Vec3::Z);
-    run(&mut world, &mut train, &mut links, &car, 200, 0.5);
+    run(&mut world, &mut train, &mut links, &mut car, 200, 0.5);
     car.set_drive_mode(&mut train, DriveMode::Reverse).unwrap();
     car.set_aerodynamic_drag(&mut world, 0.5, 5., 1.2).unwrap();
     let side = ChassisLoad {
@@ -112,11 +112,12 @@ fn a_restored_vehicle_continues_bit_for_bit() {
     };
     assert_eq!(car.add_external_load(&mut world, side), Some(1));
     car.apply_parking_brake(&mut world, true).unwrap();
-    run(&mut world, &mut train, &mut links, &car, 30, 0.3);
+    run(&mut world, &mut train, &mut links, &mut car, 30, 0.3);
     let saved = links.checkpoint(&world, &train).unwrap();
     let state = car.save_state().unwrap();
-    let (mut w2, mut t2, mut l2, c2) = (world.clone(), train.clone(), links.clone(), car.clone());
-    run(&mut w2, &mut t2, &mut l2, &c2, 150, 0.3);
+    let (mut w2, mut t2, mut l2, mut c2) =
+        (world.clone(), train.clone(), links.clone(), car.clone());
+    run(&mut w2, &mut t2, &mut l2, &mut c2, 150, 0.3);
     let reference = l2.checkpoint(&w2, &t2).unwrap();
 
     // A detour changes every flag and adds a load; the restore takes it back.
@@ -125,13 +126,13 @@ fn a_restored_vehicle_continues_bit_for_bit() {
     car.add_external_load(&mut world, ChassisLoad::default())
         .unwrap();
     car.disconnect_driveline(&mut train).unwrap();
-    run(&mut world, &mut train, &mut links, &car, 40, 0.8);
+    run(&mut world, &mut train, &mut links, &mut car, 40, 0.8);
     let (links, world, train) = Couplings::restore(&saved).unwrap();
     let (mut links, mut world, mut train) = (links, world, train);
     car.restore_state(&state, &world, &train).unwrap();
     assert!(car.parking_brake() && car.drive_mode() == DriveMode::Reverse);
     assert!(!car.is_driveline_disconnected());
-    run(&mut world, &mut train, &mut links, &car, 150, 0.3);
+    run(&mut world, &mut train, &mut links, &mut car, 150, 0.3);
     assert!(links.checkpoint(&world, &train).unwrap() == reference);
     assert_eq!(car.add_external_load(&mut world, side), Some(2));
     car.apply_parking_brake(&mut world, false).unwrap();

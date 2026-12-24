@@ -300,11 +300,41 @@ fn plastic_shear_order_and_history() {
     assert!(StressMaterial::StVenant(elastic)
         .stress_at(&f, None, &[], &mut [])
         .is_ok());
-    // The tangent stays elastic, as ChMaterial3DStressStVenant.
-    assert_eq!(
-        m.tangent(&f, None).unwrap().0,
-        elastic.stress_strain_matrix()
-    );
+    // The tangent of the yielding point is the derivative of the stress at a fixed history; elastic points and
+    // `with_elastic_tangent` keep the C of ChMaterial3DStressStVenant.
+    let elastic_c = elastic.stress_strain_matrix();
+    let law = VonMisesPlastic::new(elastic, 1e-3).unwrap();
+    assert!(!law.elastic_tangent());
+    let frozen = StressMaterial::Plastic(law.with_elastic_tangent(true));
+    assert_eq!(frozen.tangent(&f, None).unwrap().0, elastic_c);
+    assert_eq!(m.tangent_at(&f, None, &trial).unwrap().0, elastic_c);
+    assert!(m.tangent_at(&f, None, &trial[..5]).is_err());
+    let strained = |e: &[f64; 6]| {
+        // C = I + 2 E from the engineering Voigt strain xx, yy, zz, yz, xz, xy.
+        [
+            [1. + 2. * e[0], e[5], e[4]],
+            [e[5], 1. + 2. * e[1], e[3]],
+            [e[4], e[3], 1. + 2. * e[2]],
+        ]
+    };
+    let e = [2e-3, -1e-3, 5e-4, 1e-3, -2e-3, 3e-3];
+    let history = [1e-4, -2e-4, 1e-4, 3e-4, 0., -1e-4];
+    let tangent = law.tangent(&strained(&e), &history).unwrap();
+    for j in 0..6 {
+        let (mut a, mut b) = (e, e);
+        a[j] += 1e-8;
+        b[j] -= 1e-8;
+        let (p, _) = law.stress(&strained(&a), &history).unwrap();
+        let (q, _) = law.stress(&strained(&b), &history).unwrap();
+        for i in 0..6 {
+            let slope = (p[i] - q[i]) / 2e-8;
+            assert!(
+                (slope - tangent[i][j]).abs() < 1e-6 * elastic_c[0][0],
+                "{i} {j}: {slope} {}",
+                tangent[i][j]
+            );
+        }
+    }
 }
 
 #[test]
@@ -350,8 +380,4 @@ fn plastic_shear_cycle_follows_the_closed_form() {
     // The last branch yields from γ = −2 γy on, so at γ = 0 the plastic
     // shear is −γy and the stress +τy.
     assert!((gp + gamma_y).abs() < 1e-12);
-    // The tangent is the elastic C of St Venant–Kirchhoff whatever the
-    // history, not the consistent tangent of the return map, so a Newton
-    // loop in the plastic range converges linearly.
-    assert_eq!(p.tangent(), p.elastic().stress_strain_matrix());
 }

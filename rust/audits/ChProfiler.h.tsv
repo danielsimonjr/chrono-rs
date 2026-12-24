@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChProfileNode(const char* name, ChProfileNode* parent)	45	missing	missing	missing — Node construction belongs to the owning tree.
-~ChProfileNode(void)	46	missing	missing	missing — Lifetime managed by ownership.
+~ChProfileNode(void)	46	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 ChProfileNode* Get_Sub_Node(const char* name)	48	rust/src/profiler.rs Profiler::start	start	rust/tests/profile.rs + rust/tests/profile.mjs — Same-name children are found by string value, not address.
 ChProfileNode* Get_Parent(void)	50	rust/src/profiler.rs ProfileCursor::parent	cursor.state().parent	rust/tests/profile.rs + rust/tests/profile.mjs — Independent tree cursor over read-only records, newest child first.
 ChProfileNode* Get_Sibling(void)	51	rust/src/profiler.rs ProfileCursor::advance	cursor.next	rust/tests/profile.rs + rust/tests/profile.mjs — Independent tree cursor over read-only records, newest child first.

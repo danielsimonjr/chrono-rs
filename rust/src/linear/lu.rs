@@ -22,6 +22,12 @@ mod solve;
 /// fill of a shell mesh.
 pub const ORDERED_PIVOT_THRESHOLD: f64 = 1e-3;
 
+/// A zero-diagonal row may be ordered after its neighbours ([CsrMatrix::factor_lu_ordered]) when the diagonal of
+/// each neighbour is at least this multiple of their coupling. That is the condition under which the neighbour's
+/// diagonal stays the pivot of its own column. A stricter rule would leave out the joints of light bodies, whose
+/// inertia is much smaller than the lever arms of the joints.
+pub const DEFERRED_DOMINANCE: f64 = ORDERED_PIVOT_THRESHOLD;
+
 /// Reusable LU factors of a real square matrix. The original matrix may
 /// be dropped once factorization succeeds.
 #[derive(Clone, Debug)]
@@ -112,13 +118,38 @@ impl CsrMatrix {
         })
     }
 
+    /// The rows that the deferred order places after their neighbours: a zero diagonal, and couplings that no neighbour's
+    /// diagonal is smaller than ([DEFERRED_DOMINANCE] times the coupling). The columns of those neighbours then keep
+    /// their diagonal pivots, and the deferred row receives its diagonal from them. A zero-diagonal row coupled to a
+    /// smaller diagonal (a light node held by a joint) is taken as an off-diagonal pivot by that neighbour's column in
+    /// any order, and deferring it gains nothing.
+    fn deferred_rows(&self) -> Vec<bool> {
+        let n = self.offsets.len() - 1;
+        let diagonal: Vec<f64> = (0..n).map(|i| self.entry(i, i).abs()).collect();
+        let mut deferred: Vec<bool> = diagonal.iter().map(|&d| d == 0.).collect();
+        for i in 0..n {
+            for k in self.offsets[i]..self.offsets[i + 1] {
+                let (j, coupling) = (self.columns[k], DEFERRED_DOMINANCE * self.values[k].abs());
+                if diagonal[j] < coupling {
+                    deferred[i] = false;
+                }
+                if diagonal[i] < coupling {
+                    deferred[j] = false;
+                }
+            }
+        }
+        deferred
+    }
+
     /// Factor a nonempty square matrix after the symmetric approximate
     /// minimum degree order of the pattern of `A + Aᵀ`, with threshold
     /// partial pivoting ([ORDERED_PIVOT_THRESHOLD]) by a left-looking
     /// elimination whose work is proportional to its arithmetic. The
     /// solutions equal those of [Self::factor_lu] up to rounding; the fill,
     /// bounded by `max_entries` stored factor entries, is much smaller for
-    /// the matrices of meshes.
+    /// the matrices of meshes. With zero-diagonal rows that can wait for
+    /// their neighbours ([DEFERRED_DOMINANCE]), a second order defers them,
+    /// and the order of smaller fill is kept.
     pub fn factor_lu_ordered(&self, max_entries: usize) -> Result<SparseLu, LinearError> {
         let n = self.offsets.len().saturating_sub(1);
         if n == 0 {
@@ -132,7 +163,46 @@ impl CsrMatrix {
                 .iter()
                 .map(move |&j| (i, j))
         });
-        let (position, fill) = order::order_and_fill(n, entries)?;
+        let plain = order::order_and_fill(n, entries.clone(), &[])?;
+        let deferred = self.deferred_rows();
+        if !deferred.contains(&true) {
+            return self.factor_in_order(plain, max_entries);
+        }
+        // Two orders; the symbolic fill assumes diagonal pivots, which the plain order does not keep for the
+        // zero-diagonal rows. The deferred order goes first unless its fill is clearly larger. A try stops at twice
+        // its expected entries, and the plain one already where the deferred one is expected to end. The last
+        // resort is the plain order with the whole budget, after any failure of a try, so whatever the plain order
+        // factors within `max_entries` still factors.
+        let later = order::order_and_fill(n, entries, &deferred)?;
+        let expected = |fill: usize| fill.saturating_mul(2).saturating_add(n);
+        let twice = |fill: usize| expected(fill).saturating_mul(2).min(max_entries);
+        let budget = twice(plain.1).min(expected(later.1));
+        let mut plain_failure = None;
+        if 4 * later.1 > 5 * plain.1 {
+            match self.factor_in_order(plain.clone(), budget) {
+                Err(error) if budget == max_entries => plain_failure = Some(error),
+                Err(_) => {}
+                done => return done,
+            }
+        }
+        let budget = twice(later.1);
+        if let Ok(lu) = self.factor_in_order(later, budget) {
+            return Ok(lu);
+        }
+        match plain_failure {
+            Some(error) => Err(error),
+            None => self.factor_in_order(plain, max_entries),
+        }
+    }
+
+    /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected
+    /// strictly lower fill `fill`.
+    fn factor_in_order(
+        &self,
+        (position, fill): (Vec<usize>, usize),
+        max_entries: usize,
+    ) -> Result<SparseLu, LinearError> {
+        let n = position.len();
         let mut order = vec![0; n];
         for (i, &k) in position.iter().enumerate() {
             order[k] = i;

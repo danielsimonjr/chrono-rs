@@ -3,15 +3,23 @@ use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
     shafts::TRAIN,
-    WORLD,
+    world_source, WORLD,
 };
-use crate::driveline::{self, track, ShaftDriveline, ShaftSpec, SimpleDriveline};
+use crate::driveline::{self, track, ShaftDriveline, ShaftSpec, SimpleDriveline, SimpleLine};
 use crate::line_path::Piece;
+use crate::shaft::checkpoint::Train;
 use std::cell::RefCell;
+
+/// Largest number of shaft drivelines of one world that the run-time exports address.
+pub const MAX_DRIVELINES: usize = 16;
 
 thread_local! {
     // Temporary copyout for JS. The mechanical state lives in TRAIN and COUPLINGS.
     static LAST: RefCell<Option<ShaftDriveline>> = const { RefCell::new(None) };
+    // The installed drivelines of the current world, for the run-time exports, and the handle of the last one.
+    static LINES: RefCell<(Vec<(u64, ShaftDriveline)>, i32)> = const { RefCell::new((Vec::new(), -1)) };
+    // The simple drivelines of the current world.
+    static SIMPLE: RefCell<Vec<(u64, SimpleLine)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn install(model: u32, chassis: usize, axles: &[usize]) -> Option<ShaftDriveline> {
@@ -52,8 +60,179 @@ pub extern "C" fn driveline_add(
 
 pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     let success = drive.is_some();
+    // Past MAX_DRIVELINES the install still succeeds, without a handle.
+    register(drive.as_ref());
     LAST.set(drive);
     success
+}
+
+/// Add `line` to the drivelines of the current world and make it the last one; returns its handle, or -1 for None or
+/// once [MAX_DRIVELINES] are registered.
+fn register(line: Option<&ShaftDriveline>) -> i32 {
+    LINES.with_borrow_mut(|(table, last)| {
+        let source = world_source();
+        table.retain(|(s, _)| *s == source);
+        *last = -1;
+        if let Some(line) = line.filter(|_| table.len() < MAX_DRIVELINES) {
+            table.push((source, line.clone()));
+            *last = table.len() as i32 - 1;
+        }
+        *last
+    })
+}
+
+/// The handle of the shaft driveline installed last for [driveline_info] and the other run-time exports, or -1 after
+/// a failed install or once [MAX_DRIVELINES] are installed in the world.
+#[no_mangle]
+pub extern "C" fn driveline_handle() -> i32 {
+    LINES.with_borrow(|(_, last)| *last)
+}
+
+/// Register again a shaft driveline of the current train from its IDs, as after a restore of a checkpoint or in
+/// another instance that restored it: INPUT holds the driveshaft, then the branches, carriers, groups, differentials,
+/// locks and gears, each list as its length and its IDs, then the hang-on clutch or -1. Returns the handle for
+/// [driveline_info] and the other run-time exports, or -1 for IDs that do not form a driveline of the train
+/// (ShaftDriveline::matches) or once [MAX_DRIVELINES] are registered.
+#[no_mangle]
+pub extern "C" fn driveline_attach() -> i32 {
+    let input = super::geometry::Input::take();
+    let line = attached(&input).filter(|line| TRAIN.with_borrow(|train| line.matches(train)));
+    let Some(line) = line else {
+        return -1;
+    };
+    // The same IDs take the same handle, so that repeated calls do not fill the table.
+    let source = world_source();
+    let known =
+        LINES.with_borrow(|(table, _)| table.iter().position(|(s, l)| *s == source && *l == line));
+    match known {
+        Some(handle) => {
+            LINES.with_borrow_mut(|(_, last)| *last = handle as i32);
+            handle as i32
+        }
+        None => register(Some(&line)),
+    }
+}
+
+/// The driveline IDs in the layout of [driveline_attach], or None for another layout.
+fn attached(input: &[f64]) -> Option<ShaftDriveline> {
+    let id = super::geometry::index;
+    let mut values = input.iter().copied();
+    let list = |values: &mut dyn Iterator<Item = f64>| -> Option<Vec<usize>> {
+        let n = id(values.next()?)?;
+        if n > 8 {
+            return None;
+        }
+        (0..n).map(|_| id(values.next()?)).collect()
+    };
+    let drive = list(&mut values).filter(|d| d.len() == 1)?[0];
+    let mut lists = Vec::with_capacity(6);
+    for _ in 0..6 {
+        lists.push(list(&mut values)?);
+    }
+    let hang_on = match values.next()? {
+        -1. => None,
+        v => Some(id(v)?),
+    };
+    values.next().is_none().then_some(())?;
+    let [branches, carriers, groups, differentials, locks, gears]: [Vec<usize>; 6] =
+        lists.try_into().ok()?;
+    Some(ShaftDriveline {
+        drive,
+        branches,
+        carriers,
+        groups,
+        differentials,
+        locks,
+        gears,
+        hang_on,
+    })
+}
+
+fn with_line<T>(
+    handle: usize,
+    f: impl FnOnce(&ShaftDriveline, &mut Train) -> Option<T>,
+) -> Option<T> {
+    let line = LINES.with_borrow(|(table, _)| {
+        let (source, line) = table.get(handle)?;
+        (*source == world_source()).then(|| line.clone())
+    })?;
+    TRAIN.with_borrow_mut(|train| f(&line, train))
+}
+
+fn write_values(values: Option<Vec<f64>>) -> usize {
+    let Some(values) = values else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(values.len()).is_err() {
+            return 0;
+        }
+        data.extend_from_slice(&values);
+        data.len()
+    })
+}
+
+/// GetTemplateName (0 ShaftsDriveline2WD to 3 ShaftsDriveline8WD), GetNumDrivenAxles and GetOutputDriveshaftSpeed
+/// (rad/s) of a shaft driveline: 3 doubles, or zero for an unknown handle.
+#[no_mangle]
+pub extern "C" fn driveline_info(handle: usize) -> usize {
+    write_values(with_line(handle, |line, train| {
+        let code = line.num_driven_axles().checked_sub(1)?;
+        line.template_name()?;
+        Some(vec![
+            code as f64,
+            line.num_driven_axles() as f64,
+            line.output_driveshaft_speed(train)?,
+        ])
+    }))
+}
+
+/// Synchronize: the driveshaft torque (N·m) of the next steps. False for an unknown handle or a non-finite torque.
+#[no_mangle]
+pub extern "C" fn driveline_synchronize(handle: usize, torque: f64) -> bool {
+    with_line(handle, |line, train| line.synchronize(train, torque)).is_some()
+}
+
+/// LockAxleDifferential (central false) or LockCentralDifferential (central true) of a shaft driveline, `which`
+/// -1 for all. False, with the train unchanged, where ShaftDriveline refuses the call.
+#[no_mangle]
+pub extern "C" fn driveline_lock(handle: usize, central: bool, which: i32, lock: bool) -> bool {
+    let which = match which {
+        -1 => None,
+        w => match usize::try_from(w) {
+            Ok(w) => Some(w),
+            Err(_) => return false,
+        },
+    };
+    with_line(handle, |line, train| {
+        if central {
+            line.lock_central_differential(train, which, lock)
+        } else {
+            line.lock_axle_differential(train, which, lock)
+        }
+    })
+    .is_some()
+}
+
+/// Disconnect a shaft driveline. Writes the spindle torques that the compiled GetSpindleTorque keeps reporting
+/// (ShaftDriveline::disconnect) and returns their count, or zero with the train unchanged.
+#[no_mangle]
+pub extern "C" fn driveline_disconnect(handle: usize) -> usize {
+    write_values(with_line(handle, |line, train| line.disconnect(train)))
+}
+
+/// GetSpindleTorque of every driven axle, left then right (N·m): documented (ShaftDriveline::spindle_torques) or
+/// compiled (ShaftDriveline::compiled_spindle_torques). Returns the count, or zero.
+#[no_mangle]
+pub extern "C" fn driveline_spindle_torques(handle: usize, compiled: bool) -> usize {
+    write_values(with_line(handle, |line, train| {
+        if compiled {
+            line.compiled_spindle_torques(train)
+        } else {
+            line.spindle_torques(train)
+        }
+    }))
 }
 
 /// Reset the initial speeds of the shaft driveline installed last to those
@@ -74,7 +253,7 @@ fn read_json<T>(parse: fn(&str) -> Option<T>) -> Option<T> {
     INPUT.with_borrow(|bytes| parse(std::str::from_utf8(bytes).ok()?))
 }
 
-/// Install a two- or four-wheel shaft driveline from the JSON input buffer.
+/// Install a shaft driveline of two to eight wheels from the JSON input buffer.
 #[no_mangle]
 pub extern "C" fn driveline_json(
     chassis: usize,
@@ -83,8 +262,12 @@ pub extern "C" fn driveline_json(
     b: usize,
     c: usize,
     d: usize,
+    e: usize,
+    f: usize,
+    g: usize,
+    h: usize,
 ) -> bool {
-    let wheels = [a, b, c, d];
+    let wheels = [a, b, c, d, e, f, g, h];
     save_ids(read_json(ShaftSpec::from_json).and_then(|spec| {
         let axles = wheels.get(..count)?;
         WORLD.with_borrow(|world| {
@@ -119,6 +302,77 @@ pub extern "C" fn simple_driveline(count: usize, torque: f64) -> i32 {
         Some(result)
     })
     .unwrap_or(0)
+}
+
+/// Attach the SimpleDriveline or SimpleDrivelineXWD of the JSON input to the shaft IDs in DATA (SimpleLine::new) and
+/// return its handle, or -1. A world takes [MAX_DRIVELINES] of them.
+#[no_mangle]
+pub extern "C" fn simple_line_add() -> i32 {
+    let line = read_json(SimpleDriveline::from_json).and_then(|model| {
+        DATA.with_borrow(|data| {
+            let short = data.len() <= 2 * SimpleLine::MAX_AXLES;
+            (short && data.iter().all(|&id| id as usize as f64 == id)).then_some(())?;
+            let ids: Vec<usize> = data.iter().map(|&id| id as usize).collect();
+            TRAIN.with_borrow(|train| SimpleLine::new(model, train, &ids))
+        })
+    });
+    SIMPLE.with_borrow_mut(|table| {
+        let source = world_source();
+        table.retain(|(s, _)| *s == source);
+        match line.filter(|_| table.len() < MAX_DRIVELINES) {
+            Some(line) => {
+                table.push((source, line));
+                table.len() as i32 - 1
+            }
+            None => -1,
+        }
+    })
+}
+
+fn with_simple<T>(
+    handle: usize,
+    f: impl FnOnce(&mut SimpleLine, &mut Train) -> Option<T>,
+) -> Option<T> {
+    SIMPLE.with_borrow_mut(|table| {
+        let (source, line) = table.get_mut(handle)?;
+        (*source == world_source()).then_some(())?;
+        TRAIN.with_borrow_mut(|train| f(line, train))
+    })
+}
+
+/// Template (0 SimpleDriveline, 1 SimpleDrivelineXWD), number of driven axles, driveshaft speed (rad/s), then
+/// GetSpindleTorque (N·m) left and right per driven axle, then the differential biases. Returns the count, or zero.
+#[no_mangle]
+pub extern "C" fn simple_line_info(handle: usize) -> usize {
+    write_values(with_simple(handle, |line, train| {
+        let template = f64::from(u8::from(line.template_name() == "SimpleDrivelineXWD"));
+        let mut values = vec![
+            template,
+            line.num_driven_axles() as f64,
+            line.output_driveshaft_speed(),
+        ];
+        values.extend(line.spindle_torques(train)?);
+        values.extend(line.max_bias());
+        Some(values)
+    }))
+}
+
+/// SimpleLine::synchronize with the driveshaft torque in N·m. False leaves the loads unchanged.
+#[no_mangle]
+pub extern "C" fn simple_line_synchronize(handle: usize, torque: f64) -> bool {
+    with_simple(handle, |line, train| line.synchronize(train, torque)).is_some()
+}
+
+/// SimpleLine::set_zero_torque_band in N·m.
+#[no_mangle]
+pub extern "C" fn simple_line_band(handle: usize, band: f64) -> bool {
+    with_simple(handle, |line, _| line.set_zero_torque_band(band)).is_some()
+}
+
+/// SimpleLine::disconnect; `compiled` keeps the last loads on the axle shafts.
+#[no_mangle]
+pub extern "C" fn simple_line_disconnect(handle: usize, compiled: bool) -> bool {
+    with_simple(handle, |line, train| line.disconnect(train, compiled)).is_some()
 }
 
 /// Attach a tracked driveline using defaults (0) or a UTF-8 JSON
@@ -197,19 +451,6 @@ pub extern "C" fn driveline_id(field: u32, index: usize) -> i32 {
         i32::try_from(id).ok()
     })
     .unwrap_or(-1)
-}
-
-/// Last spindle torque in N·m. Select the left (0) or right (1) wheel.
-#[no_mangle]
-pub extern "C" fn spindle_torque(differential: usize, clutch: usize, right: u32) -> f64 {
-    let right = match right {
-        0 => false,
-        1 => true,
-        _ => return f64::NAN,
-    };
-    TRAIN.with_borrow(|train| {
-        driveline::spindle_torque(train, differential, clutch, right).unwrap_or(f64::NAN)
-    })
 }
 
 #[no_mangle]

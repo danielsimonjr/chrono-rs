@@ -482,3 +482,87 @@ fn assembly_rejects_bad_descriptions_and_parts() {
         .load(|name| (!name.contains("idler_wheel")).then(|| data(name)))
         .is_none());
 }
+
+// GetTemplateName of every tracked part class that the readers build: the shoe, sprocket,
+// brake, wheel, idler, suspension, driveline and assembly templates of the M113 files. No
+// file has a single track wheel or a rotational damper suspension, so those two come from the
+// double wheel and the translational damper files with the template key replaced.
+#[test]
+fn template_names_follow_the_part_classes() {
+    use chrono_rs::driveline::track::{DamperSuspension, Idler, TrackDriveline, TrackWheel};
+    let shoe = |f: &str| TrackShoe::from_json(&data(f)).unwrap().template_name();
+    assert_eq!(shoe(SHOES[0]), "TrackShoeSinglePin");
+    assert_eq!(shoe(SHOES[1]), "TrackShoeDoublePin");
+    let sprocket = |f: &str| TrackSprocket::from_json(&data(f)).unwrap().template_name();
+    assert_eq!(sprocket(SPROCKETS[0]), "SprocketSinglePin");
+    assert_eq!(sprocket(SPROCKETS[2]), "SprocketDoublePin");
+    let brake = |f: &str| TrackBrake::from_json(&data(f)).unwrap().template_name();
+    assert_eq!(brake(BRAKES[0]), "TrackBrakeSimple");
+    assert_eq!(brake(BRAKES[1]), "TrackBrakeShafts");
+    let wheel = data("M113/road_wheel/M113_DoubleRoadWheel_Left.json");
+    assert_eq!(
+        TrackWheel::from_json(&wheel).unwrap().template_name(),
+        "DoubleTrackWheel"
+    );
+    let single = wheel.replace("\"DoubleTrackWheel\"", "\"SingleTrackWheel\"");
+    assert_eq!(
+        TrackWheel::from_json(&single).unwrap().template_name(),
+        "SingleTrackWheel"
+    );
+    let idler = |f: &str| Idler::from_json(&data(f)).unwrap().template_name();
+    assert_eq!(
+        idler("M113/idler/M113_DoubleIdler_Left.json"),
+        "TranslationalIdler"
+    );
+    assert_eq!(
+        idler("M113_RS/idler/M113_DoubleIdler_Distance_Left.json"),
+        "DistanceIdler"
+    );
+    let damper = data("M113/suspension/M113_TranslationalDamperSuspension_Left.json");
+    let translational = DamperSuspension::from_json(&damper).unwrap();
+    assert_eq!(
+        translational.template_name(),
+        "TranslationalDamperSuspension"
+    );
+    let rotational = damper.replace(
+        "\"TranslationalDamperSuspension\"",
+        "\"RotationalDamperSuspension\"",
+    );
+    assert_eq!(
+        DamperSuspension::from_json(&rotational)
+            .unwrap()
+            .template_name(),
+        "RotationalDamperSuspension"
+    );
+    let driveline = |f: &str| TrackDriveline::from_json(&data(f)).unwrap().template_name();
+    assert_eq!(
+        driveline("M113/driveline/M113_SimpleTrackDriveline.json"),
+        "SimpleTrackDriveline"
+    );
+    assert_eq!(
+        driveline("M113/driveline/M113_TrackDrivelineBDS.json"),
+        "TrackDrivelineBDS"
+    );
+    let assembly = |f: &str| {
+        TrackAssemblyDescription::from_json(&data(f))
+            .unwrap()
+            .chain
+            .template_name()
+    };
+    assert_eq!(
+        assembly("M113/track_assembly/M113_TrackAssemblySinglePin_Left.json"),
+        "TrackAssemblySinglePin"
+    );
+    assert_eq!(
+        assembly("M113/track_assembly/M113_TrackAssemblyDoublePin_Left.json"),
+        "TrackAssemblyDoublePin"
+    );
+    assert_eq!(
+        assembly("M113/track_assembly/M113_TrackAssemblyBandBushing_Left.json"),
+        "TrackAssemblyBandBushing"
+    );
+    assert_eq!(
+        ChainKind::BandBushing.template_name(),
+        "TrackAssemblyBandBushing"
+    );
+}

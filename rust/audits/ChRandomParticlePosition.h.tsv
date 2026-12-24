@@ -1,15 +1,15 @@
 name	line	rust	js	evidence
-class ChRandomParticlePosition	34	rust/src/particle/random.rs Position	createEmitter.source	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed enum; adds box and disk outlets.
+class ChRandomParticlePosition	34	rust/src/particle/random.rs Position	createEmitter.source	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs (not named) — Closed enum; adds box and disk outlets.
 ChRandomParticlePosition()	36	rust/src/particle/random.rs Position::Point	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Point outlet replayed.
-virtual ~ChRandomParticlePosition()	37	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
-RandomPosition() { return VNULL; }	42	rust/src/particle/random.rs Position::sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Point returns the origin of the emitter frame.
+virtual ~ChRandomParticlePosition()	37	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+RandomPosition() { return VNULL; }	42	rust/src/particle/random.rs Position::sample	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Point returns the origin of the emitter frame.
 class ChRandomParticlePositionRectangleOutlet	47	rust/src/particle/random.rs Position::Rectangle	createEmitter.source rectangle	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Chrono draw order with the family generator.
 ChRandomParticlePositionRectangleOutlet()	49	rust/src/particle/random.rs Position::Rectangle	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Explicit width and height; C++ defaults 0.1 by 0.1 are not applied.
-RandomPosition() override	58	rust/src/particle/random.rs Position::sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — y drawn before x, matching the compiled argument order.
+RandomPosition() override	58	rust/src/particle/random.rs Position::sample	createEmitter.step	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — y drawn before x, matching the compiled argument order.
 Outlet()	66	rust/src/particle.rs Config::frame	createEmitter position and rotation	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Outlet frame given by the emitter frame.
 OutletWidth()	69	rust/src/particle/random.rs Position::Rectangle width	createEmitter.source.size[0]	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Local X.
 OutletHeight()	72	rust/src/particle/random.rs Position::Rectangle height	createEmitter.source.size[1]	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Local Y.
-class ChRandomParticlePositionOnGeometry	82	missing — sampling on arbitrary ChGeometry not ported	missing	missing — No reference.
-ChRandomParticlePositionOnGeometry()	84	missing — sampling on arbitrary ChGeometry not ported	missing	missing — No reference.
-RandomPosition() override {	88	missing — sampling on arbitrary ChGeometry not ported	missing	missing — No reference.
-SetGeometry(std::shared_ptr<ChGeometry> geometry, const ChFramed& frame)	106	missing — sampling on arbitrary ChGeometry not ported	missing	missing — No reference.
+class ChRandomParticlePositionOnGeometry	82	rust/src/particle/source.rs OnGeometry	createParticleFactory.emitter setParticlePositioner	rust/tests/particle_factory.rs + rust/tests/particle_factory.mjs — Rust samples any line, surface or volume function; JavaScript the box, the segment and geometries without a parametrization.
+ChRandomParticlePositionOnGeometry()	84	rust/src/particle/source.rs OnGeometry::default	createParticleFactory.emitter setParticlePositioner	rust/tests/particle_factory.rs + rust/tests/particle_factory.mjs — Box of 0.1 m sides replayed. JavaScript has no default geometry.
+RandomPosition() override {	88	rust/src/particle/source.rs OnGeometry::sample	createParticleFactory.emitter samplePosition	rust/tests/particle_factory.rs + rust/tests/particle_factory.mjs — Line, surface, volume, box and other geometry replayed with their draw order. By default the frame places the geometry and the whole box is covered; the compiled option ignores the frame and covers its central half.
+SetGeometry(std::shared_ptr<ChGeometry> geometry, const ChFramed& frame)	106	rust/src/particle/source.rs OnGeometry::set_geometry	createParticleFactory.emitter setParticlePositioner	rust/tests/particle_factory.rs + rust/tests/particle_factory.mjs — The C++ code overwrites the frame without using it.

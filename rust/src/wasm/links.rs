@@ -22,26 +22,7 @@ thread_local! {
 }
 
 fn modulation(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<Modulation> {
-    Some(match index(kind)? {
-        0 => Modulation::Constant(a),
-        1 => Modulation::Ramp {
-            intercept: a,
-            slope: b,
-        },
-        2 => Modulation::Sine {
-            amplitude: a,
-            frequency_hz: b,
-            phase: c,
-            shift: d,
-        },
-        3 => Modulation::SineStep {
-            start: a,
-            end: b,
-            from: c,
-            to: d,
-        },
-        _ => return None,
-    })
+    Modulation::unpack(kind, [a, b, c, d])
 }
 
 fn motor_function(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<MotorFunction> {
@@ -394,7 +375,7 @@ pub extern "C" fn motor_position_add(
         return -1;
     };
     WORLD.with_borrow_mut(|w| {
-        let Some(drive) = Drive::linear_position(
+        let Some(mut drive) = Drive::linear_position(
             a,
             b,
             Vec3::new(px, py, pz),
@@ -405,6 +386,8 @@ pub extern "C" fn motor_position_add(
         ) else {
             return -1;
         };
+        // A ChFunctionSetpoint counts its time from zero: a motor added later takes its first rate over that time.
+        drive.set_setpoint_time(w.time());
         w.joints.push(Joint::Drive(drive));
         handle(Some(w.joints.len() - 1))
     })
@@ -412,7 +395,7 @@ pub extern "C" fn motor_position_add(
 
 /// ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a ChLinkLockRevolute
 /// at the frame (rotation w, x, y, z) and an angle drive about its Z axis whose
-/// command in [-1, 1] times `travel` (radians, below pi) is the angle of B
+/// command in [-1, 1] times `travel` (radians, below 2 pi) is the angle of B
 /// relative to A. Returns the joint index of the drive, the hinge is the one
 /// before it, or -1 with the world unchanged.
 #[no_mangle]
@@ -438,12 +421,14 @@ pub extern "C" fn motor_angle_setpoint_add(
     WORLD.with_borrow_mut(|w| {
         let frame = crate::math::Frame::new(Vec3::new(px, py, pz), rotation);
         let axis = frame.rotation.normalized().rotate(Vec3::Z);
-        let (Some(hinge), Some(drive)) = (
+        let (Some(hinge), Some(mut drive)) = (
             Joint::lock_revolute(a, b, frame, w.bodies()),
             Drive::angular_steering(a, b, axis, travel, w.bodies()),
         ) else {
             return -1;
         };
+        // A ChFunctionSetpoint counts its time from zero: a motor added later takes its first rate over that time.
+        drive.set_setpoint_time(w.time());
         w.joints.extend([hinge, Joint::Drive(drive)]);
         handle(Some(w.joints.len() - 1))
     })
@@ -456,6 +441,35 @@ pub extern "C" fn motor_position_setpoint(id: usize, value: f64) -> bool {
         Some(Joint::Drive(drive)) => drive.set_position_setpoint(value),
         _ => false,
     })
+}
+
+/// Command an angle motor added with a setpoint law with the angle in radians (`Drive::set_angle_setpoint`).
+#[no_mangle]
+pub extern "C" fn motor_angle_setpoint(id: usize, angle: f64) -> bool {
+    WORLD.with_borrow_mut(|w| match w.joints.get_mut(id) {
+        Some(Joint::Drive(drive)) => drive.set_angle_setpoint(angle),
+        _ => false,
+    })
+}
+
+/// Write the state of the ChFunctionSetpoint of a drive (`Drive::setpoint`) to the shared buffer: value, rate, seconds
+/// since the last command, 1 when it stepped and then the value of the last Update (else 0 and 0). Returns 5, or 0 for
+/// another joint.
+#[no_mangle]
+pub extern "C" fn drive_setpoint_state(id: usize) -> usize {
+    let state = WORLD.with_borrow(|w| match w.joints.get(id) {
+        Some(Joint::Drive(drive)) => drive.setpoint(),
+        _ => None,
+    });
+    let Some(s) = state else {
+        return 0;
+    };
+    let stepped = f64::from(u8::from(s.updated.is_some()));
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([s.value, s.rate, s.since(), stepped, s.updated.unwrap_or(0.)]);
+    });
+    5
 }
 
 /// Load the residual of the last Update (see `Drive::set_stale_residual`).

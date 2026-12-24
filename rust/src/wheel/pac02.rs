@@ -4,7 +4,7 @@
 //! the ADAMS/Car TIR parameter reader, combined slip, overturning, rolling and
 //! aligning moments and a Dahl bristle at low speed.
 //!
-//! The compiled C++ loses information in four places. With
+//! The compiled C++ loses information in five places. With
 //! [Pac02Tire::compiled_quirks] false the documented behaviour applies:
 //! 1. `ChPac02Tire::Synchronize` clamps `m_states.gamma` but never assigns the
 //!    camber angle to it (the assignment was dropped in commit 744013c891), so
@@ -18,6 +18,11 @@
 //! 4. `GetNormalStiffnessForce` reads `dpi` of the previous step, which is
 //!    uninitialized before the first contact and 1 after a separation. Here the
 //!    pressure ratio follows from the parameters.
+//! 5. `LoadVerticalTable` and `LoadBottomingTable` (ChPac02Tire.cpp:1451-1478
+//!    and the function after it) skip comment lines but pass a blank line to
+//!    `std::stod`, which throws: the 70 psi file of `FEDA_Pac02Tire` ends its
+//!    `[DEFLECTION_LOAD_CURVE]` with one. Here a blank line carries no data
+//!    and is skipped; with `compiled_quirks` the file is refused.
 //!
 //! With `compiled_quirks` true the model reproduces the library as built.
 use super::handling::{
@@ -296,7 +301,7 @@ impl Tir {
     // Two-column table rows. The last row is lost when the file lacks a final
     // line feed, because the loader tests feof straight after fgets.
     // The outer None is a malformed row, the inner None an absent section.
-    fn table(&self, name: &str) -> Option<Option<Vec<[f64; 2]>>> {
+    fn table(&self, name: &str, compiled_quirks: bool) -> Option<Option<Vec<[f64; 2]>>> {
         let Some(first) = self.section(name) else {
             return Some(None);
         };
@@ -308,6 +313,7 @@ impl Tir {
             match row(chunk, true) {
                 Row::End => break,
                 Row::Skip => {}
+                Row::Data(s) if !compiled_quirks && s.trim().is_empty() => {}
                 Row::Data(s) => {
                     let (x, used) = stod(s)?;
                     let (y, _) = stod(&s[used..])?;
@@ -452,8 +458,8 @@ impl Pac02Tire {
                 }
             }
         }
-        let vertical = tir.table("[DEFLECTION_LOAD_CURVE]")?;
-        let bottom = tir.table("[BOTTOMING_CURVE]")?;
+        let vertical = tir.table("[DEFLECTION_LOAD_CURVE]", compiled_quirks)?;
+        let bottom = tir.table("[BOTTOMING_CURVE]", compiled_quirks)?;
         if let Some(rows) = &vertical {
             let rows: Vec<[f64; 2]> = rows
                 .iter()
@@ -690,9 +696,17 @@ impl Pac02Tire {
         fc + fb
     }
 
-    // ChPac02Tire::CalcFxyMz. Returns `[Fx, Fy, Mz]` in the SAE axes.
+    // ChPac02Tire::CalcFxyMz. Returns `[Fx, Fy, Mz]` in the SAE axes and the
+    // two grip saturations.
     #[allow(clippy::too_many_arguments)]
-    fn fxy_mz(&self, s: &Derived, kappa: f64, alpha: f64, fz: f64, gamma: f64) -> [f64; 3] {
+    fn fxy_mz(
+        &self,
+        s: &Derived,
+        kappa: f64,
+        alpha: f64,
+        fz: f64,
+        gamma: f64,
+    ) -> ([f64; 3], [f64; 2]) {
         let p = &self.coefficients;
         let (dfz0, dpi, fz0p) = (s.dfz0, s.dpi, s.fz0p);
         let r0 = self.unloaded_radius;
@@ -783,7 +797,15 @@ impl Pac02Tire {
             * p.LMUY;
         let cr = 1.0;
         let mzr = dr * (cr * (br * alpha_r).atan()).cos() * alpha.cos();
-        match self.use_mode {
+        let saturation = [(fx0 - svx, dx), (fy0 - svy, dy)].map(|(force, peak)| {
+            let ratio = (force / fz).abs() / (peak / fz).abs();
+            if ratio.is_finite() {
+                ratio.clamp(0., 1.)
+            } else {
+                0.
+            }
+        });
+        let force = match self.use_mode {
             1 => [fx0, 0., 0.],
             2 => [0., fy0, -t * fy0 + mzr],
             3 => [fx0, fy0, -t * fy0 + mzr],
@@ -791,13 +813,13 @@ impl Pac02Tire {
                 let kappa_c = kappa + shx + svx / kx;
                 let alpha_c = alpha + shy + svy / ky;
                 let alpha_s = alpha_c.sin();
-                let beta = (kappa_c.abs() / kappa_c.hypot(alpha_s)).acos();
+                let beta = (kappa_c.abs() / crate::math::hypot(kappa_c, alpha_s)).acos();
                 let mu_x_act = ((fx0 - svx) / fz).abs();
                 let mu_y_act = ((fy0 - svy) / fz).abs();
                 let mu_x_max = dx / fz;
                 let mu_y_max = dy / fz;
-                let mu_x_c = 1.0 / (1.0 / mu_x_act).hypot(beta.tan() / mu_y_max);
-                let mu_y_c = beta.tan() / (1.0 / mu_x_max).hypot(beta.tan() / mu_y_act);
+                let mu_x_c = 1.0 / crate::math::hypot(1.0 / mu_x_act, beta.tan() / mu_y_max);
+                let mu_y_c = beta.tan() / crate::math::hypot(1.0 / mu_x_max, beta.tan() / mu_y_act);
                 let (rx, ry) = (mu_x_c / mu_x_act, mu_y_c / mu_y_act);
                 // The reduction is a ratio of two vanishing terms at exactly zero
                 // slip. The documented behaviour leaves the force unreduced.
@@ -849,7 +871,8 @@ impl Pac02Tire {
                 [fx, fy, -tc * fy_prime + mzrc + sarm * fx]
             }
             _ => [0.; 3],
-        }
+        };
+        (force, saturation)
     }
 
     // ChPac02Tire::CalcMx
@@ -909,7 +932,7 @@ impl Pac02Tire {
         let alpha = vsy
             .atan2(vx.abs() + 0.1)
             .clamp(-FRAC_PI_2 + 0.01, FRAC_PI_2 - 0.01);
-        let kin = HandlingKinematics {
+        let mut kin = HandlingKinematics {
             in_contact: true,
             loaded: normal_force >= 0.,
             depth: i.depth,
@@ -920,6 +943,7 @@ impl Pac02Tire {
             internal_slip: kappa,
             internal_angle: alpha,
             camber: i.camber,
+            grip_saturation: [0.; 2],
         };
         let mut next_state = TMeasyState {
             radius: r_eff,
@@ -942,11 +966,13 @@ impl Pac02Tire {
         let fz = normal_force;
         let (fx, fy, mx, my, mz) = match self.use_mode {
             1 => {
-                let [fx, _, _] = self.fxy_mz(&s, kappa, 0.0, fz, gamma);
+                let ([fx, _, _], grip) = self.fxy_mz(&s, kappa, 0.0, fz, gamma);
+                kin.grip_saturation = grip;
                 (fx, 0., 0., self.my(&s, fx, fz, gamma), 0.)
             }
             2 => {
-                let [_, fy, mz] = self.fxy_mz(&s, 0.0, alpha, fz, gamma);
+                let ([_, fy, mz], grip) = self.fxy_mz(&s, 0.0, alpha, fz, gamma);
+                kin.grip_saturation = grip;
                 (0., fy, self.mx(&s, fy, fz, gamma), 0., mz)
             }
             3 | 4 => {
@@ -958,7 +984,8 @@ impl Pac02Tire {
                     Rule::Trapezoid,
                 )?;
                 next_state.bristles = bristles;
-                let [fx_ss, fy_ss, mz] = self.fxy_mz(&s, kappa, alpha, fz, gamma);
+                let ([fx_ss, fy_ss, mz], grip) = self.fxy_mz(&s, kappa, alpha, fz, gamma);
+                kin.grip_saturation = grip;
                 let b = blend(vx.abs(), 1., 3.);
                 let fx = (1.0 - b) * slow[0] + b * fx_ss;
                 let fy = (1.0 - b) * slow[1] + b * fy_ss;

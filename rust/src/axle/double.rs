@@ -86,7 +86,7 @@ struct Side {
 }
 
 // ChJoint::REVOLUTE uses a separate rotational coefficient about local Z.
-fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
+pub(crate) fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
     let mut matrix = [[0.; 6]; 6];
     for (i, value) in [linear, linear, linear, rotational, rotational, axial]
         .into_iter()
@@ -125,7 +125,10 @@ impl TierodSpec {
         rod.orientation = Quat::from_axes(x, y, z);
         let body = trial.add_body(rod);
         let ball = trial.joints.len();
-        let spherical = Joint::spherical(upright, body, outboard, trial.bodies())?;
+        // ChJoint::SPHERICAL is a ChLinkLockSpherical(upright, tierod) on the chassis axes
+        // (ChDoubleWishbone.cpp:271-272): the separation in the axes of the tie-rod marker.
+        let marker = Frame::new(outboard, mount.base.frame().rotation);
+        let spherical = Joint::lock_spherical_frame(upright, body, marker, trial.bodies())?;
         let universal = Joint::universal(support, body, inboard, x, y, trial.bodies())?;
         trial.joints.extend([spherical, universal]);
         Some(Tierod {
@@ -137,12 +140,14 @@ impl TierodSpec {
 }
 
 impl ControlArm {
+    /// Add the arm with its pivot on `chassis` and its ball joint on the upright of `ball`, whose marker has the
+    /// axes of the second member of `ball` in world coordinates.
     pub(super) fn install(
         &self,
         mount: &Mount<'_>,
         trial: &mut System,
         chassis: usize,
-        upright: usize,
+        (upright, ball_axes): (usize, Quat),
         side: f64,
         vehicle_frame: bool,
     ) -> Option<ArmAssembly> {
@@ -191,13 +196,26 @@ impl ControlArm {
             )?;
             (None, Some(trial.add_bushing(pivot)?))
         } else {
+            // The pivot is a ChLinkLockRevolute(chassis, arm) on the frame of Z along the pivot and Y normal to the arm
+            // plane (ChDoubleWishbone.cpp:208-222, ChMacPhersonStrut.cpp:215-227, ChMultiLink.cpp:222-237): the
+            // separation in the axes of the chassis marker and two quaternion rows, each clamped on its own at the
+            // recovery speed.
             let id = trial.joints.len();
-            let pivot = Joint::revolute(chassis, arm, center, x, trial.bodies())?;
+            let pivot = Joint::lock_revolute(
+                chassis,
+                arm,
+                Frame::new(center, Quat::from_axes(y, z, x)),
+                trial.bodies(),
+            )?;
             trial.joints.push(pivot);
             (Some(id), None)
         };
+        // The ball joint is a ChLinkLockSpherical(arm, upright) on `ball_axes`: the chassis axes in
+        // ChDoubleWishbone.cpp:225-227, world axes (QUNIT) in ChMacPhersonStrut.cpp:233-234 and ChMultiLink.cpp:240-244.
+        // The separation is measured in the axes of the upright marker.
         let ball = trial.joints.len();
-        let spherical = Joint::spherical(upright, arm, tip, trial.bodies())?;
+        let spherical =
+            Joint::lock_spherical_frame(arm, upright, Frame::new(tip, ball_axes), trial.bodies())?;
         trial.joints.push(spherical);
         Some(ArmAssembly {
             body: arm,
@@ -237,6 +255,8 @@ impl DoubleSpec {
             spindle: self.spindle,
             axle_inertia: self.axle_inertia,
         };
+        // `chassisRot`, the axes in which the hardpoints are placed: the marker of the ball joints.
+        let chassis_axes = mount.base.frame().rotation;
         let mut trial = world.clone();
         let mut add_side = |side: f64, speed: f64| {
             let local = |point| location + mirror(point, side);
@@ -251,12 +271,22 @@ impl DoubleSpec {
             let (upright, hub) =
                 mount.add_upright_body(&mut trial, body, side, angles, speed, -1.)?;
             let frame = self.vehicle_frame_inertia;
-            let upper = self
-                .upper
-                .install(&mount, &mut trial, chassis, upright, side, frame)?;
-            let lower = self
-                .lower
-                .install(&mount, &mut trial, chassis, upright, side, frame)?;
+            let upper = self.upper.install(
+                &mount,
+                &mut trial,
+                chassis,
+                (upright, chassis_axes),
+                side,
+                frame,
+            )?;
+            let lower = self.lower.install(
+                &mount,
+                &mut trial,
+                chassis,
+                (upright, chassis_axes),
+                side,
+                frame,
+            )?;
             let (tierod, link) = if let Some(spec) = &self.tierod_body {
                 let points = self.tierod.map(|p| mirror(p, side));
                 let link = spec.install(&mount, &mut trial, tie_mount, upright, points)?;

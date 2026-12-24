@@ -105,11 +105,9 @@ fn scenes_match_the_cpu() {
 }
 
 // dem-browser.cjs recorded the f64 Wasm solver and the f32 WebGPU solver of
-// the browser modules, which use the same WGSL.
-#[test]
-fn native_results_match_the_browser() {
-    let Some(gpu) = common::gpu() else { return };
-    let rows: Vec<(&str, Vec<Vec3>)> = include_str!("dem-browser.csv")
+// the browser modules, which use the same WGSL: one row of each per scene.
+fn recorded_rows() -> Vec<(&'static str, Vec<Vec3>)> {
+    include_str!("dem-browser.csv")
         .lines()
         .map(|line| {
             let mut fields = line.splitn(3, ',');
@@ -122,27 +120,53 @@ fn native_results_match_the_browser() {
                 .map(|&[x, y, z]| v(x, y, z));
             (name, vectors.collect())
         })
-        .collect();
-    let recorded = [
+        .collect()
+}
+
+fn recorded_scenes() -> [Scene; 4] {
+    [
         scenes::bed(),
         scenes::sphere(),
         scenes::mixed(false),
         scenes::mixed(true),
-    ];
+    ]
+}
+
+// Equal f64 results show that the CPU solver and the recorded Wasm rows
+// describe the same scene. This needs no device.
+#[test]
+fn cpu_results_match_the_recorded_wasm_rows() {
+    let rows = recorded_rows();
+    let recorded = recorded_scenes();
     assert_eq!(rows.len(), 2 * recorded.len());
-    for (mut scene, [wasm, browser]) in recorded.into_iter().zip(rows.as_chunks().0) {
+    for (mut scene, [wasm, _]) in recorded.into_iter().zip(rows.as_chunks().0) {
+        let name = scene.name;
+        assert_eq!(wasm.0, name);
+        for &steps in scene.batches {
+            for _ in 0..steps {
+                scene.cpu.step(scene.dt).unwrap();
+            }
+        }
+        let cpu = state!(&scene.cpu);
+        let error = largest(&cpu.concat(), &wasm.1);
+        println!("{name}: {error:.1e} from the recorded Wasm row");
+        assert!(error < 1e-11, "{name}: {error:e}");
+    }
+}
+
+#[test]
+fn native_results_match_the_browser() {
+    let Some(gpu) = common::gpu() else { return };
+    let rows = recorded_rows();
+    let recorded = recorded_scenes();
+    assert_eq!(rows.len(), 2 * recorded.len());
+    for (scene, [wasm, browser]) in recorded.into_iter().zip(rows.as_chunks().0) {
         let name = scene.name;
         assert_eq!([wasm.0, browser.0], [name; 2]);
         let mut native = Dem::new(&gpu, scene.cpu.clone()).unwrap();
         for &steps in scene.batches {
             native.run(scene.dt, steps).unwrap();
-            for _ in 0..steps {
-                scene.cpu.step(scene.dt).unwrap();
-            }
         }
-        // Equal f64 results show that both files describe the same scene.
-        let cpu = state!(&scene.cpu);
-        assert!(largest(&cpu.concat(), &wasm.1) < 1e-11, "{name}");
         // Two f32 devices can differ from each other by twice the tolerance.
         let [motion, loads] = state!(native.state().unwrap());
         let (browser_motion, browser_loads) = browser.1.split_at(motion.len());
@@ -319,6 +343,13 @@ fn mesh_faces_edges_and_motion() {
         let mut cpu = scenes::solver(2048., 8., -8. * Vec3::Z);
         assert!(cpu.set_attraction(0., 1.) && cpu.set_mesh_rolling_resistance(Some(1. / 64.)));
         let position = v(0.25 + GAP, -0.375, 1.125);
+        // Rolling resistance needs a friction mode; without tangential
+        // stiffness or damping the single-step law adds no sliding force.
+        assert!(cpu.set_friction(Friction {
+            coefficient: 0.6,
+            stiffness: 0.,
+            damping: 0.,
+        }));
         if sliding {
             // The torque acts at the full radius, not at the overlap midpoint.
             assert!(cpu.set_multi_step_friction(Friction {

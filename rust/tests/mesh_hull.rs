@@ -88,6 +88,13 @@ fn large_origin_contact_tolerance_and_rejected_inputs() {
     assert_eq!(hull.contains(origin - Vec3::X * 0.125, 0.12), Some(false));
     assert_eq!(hull.contains(origin, -1.), None);
     assert!(HullPoints::read("# empty\nhull\nhull").unwrap().is_empty());
+    // ChCollisionShapeConvexHull::Read separates at any line that starts with
+    // "hull", such as the hull_0 of ChConvexDecomposition.
+    let clouds = HullPoints::read("hull_0\n1 2 3\n\nhull_1\n4 5 6\n7 8 9\n").unwrap();
+    assert_eq!(
+        clouds.iter().map(|c| c.points().len()).collect::<Vec<_>>(),
+        [1, 2]
+    );
     for text in ["a b c", "1 2 3 4", "0 1", "1 NaN 2"] {
         assert!(HullPoints::read(text).is_none());
     }

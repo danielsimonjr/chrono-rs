@@ -109,6 +109,7 @@ impl Dem {
         self.spheres.push(sphere);
         self.sphere_forces.push(Vec3::ZERO);
         self.sphere_torques.push(Vec3::ZERO);
+        self.register_boundary(super::BoundaryKind::Sphere(id));
         Some(id)
     }
 

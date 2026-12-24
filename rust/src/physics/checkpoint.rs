@@ -47,6 +47,8 @@ const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 // The bodies with collision switched off (ChBody::EnableCollision), before the mesh trees that read the switch.
 const COLLIDE_TAG: [u8; 4] = *b"CE01";
+// The removed bodies, joints, springs and torsion links.
+const REMOVED_TAG: [u8; 4] = *b"RM01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
@@ -87,6 +89,10 @@ const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 const OBJECT_TAG: [u8; 4] = *b"OB01";
 // The ChTimestepper::Type value of a system whose type is not the default.
 const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
+// The settings, internal step size and counts of the implicit stepper, after the type.
+const IMPLICIT_TAG: [u8; 4] = *b"IM01";
+// The system name and the thread counts of ChSystem::SetNumThreads when they differ from the defaults.
+const SETTINGS_TAG: [u8; 4] = *b"SN01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -230,12 +236,17 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             Some(())
         }
         Response::Degressive {
-            coefficient,
+            coefficients: [closing, opening],
             compression,
             expansion,
         } => {
-            w.u8(3)?;
-            w.f64(*coefficient)?;
+            // Records with one coefficient for both strokes keep their form.
+            let split = closing != opening;
+            w.u8(if split { 5 } else { 3 })?;
+            w.f64(*closing)?;
+            if split {
+                w.f64(*opening)?;
+            }
             w.f64(*compression)?;
             w.f64(*expansion)
         }
@@ -305,11 +316,14 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
             }
             Some(Response::Map { deformation, rows })
         }
-        3 => Some(Response::Degressive {
-            coefficient: r.f64()?,
-            compression: r.f64()?,
-            expansion: r.f64()?,
-        }),
+        3 => {
+            let coefficient = r.f64()?;
+            Some(Response::Degressive {
+                coefficients: [coefficient; 2],
+                compression: r.f64()?,
+                expansion: r.f64()?,
+            })
+        }
         4 => {
             let mut v = [0.; 6];
             for x in &mut v {
@@ -319,6 +333,16 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
                 window: [v[0], v[1]],
                 midstroke: [v[2], v[3]],
                 bump: [v[4], v[5]],
+            })
+        }
+        5 => {
+            let coefficients = [r.f64()?, r.f64()?];
+            // Equal coefficients are written with tag 3.
+            (coefficients[0] != coefficients[1]).then_some(())?;
+            Some(Response::Degressive {
+                coefficients,
+                compression: r.f64()?,
+                expansion: r.f64()?,
             })
         }
         _ => None,
@@ -2336,6 +2360,27 @@ impl System {
                 w.usize(id)?;
             }
         }
+        let bodies = self.bodies.iter().enumerate();
+        let removed = [
+            &bodies
+                .filter(|(_, b)| b.removed)
+                .map(|(id, _)| id)
+                .collect(),
+            &self.removed_links.joints,
+            &self.removed_links.springs,
+            &self.removed_links.torsion,
+        ];
+        if removed.iter().any(|set| !set.is_empty()) {
+            for byte in REMOVED_TAG {
+                w.u8(byte)?;
+            }
+            for set in removed {
+                w.usize(set.len())?;
+                for &id in set {
+                    w.usize(id)?;
+                }
+            }
+        }
         // Omit bodies without slots. Within a body, zero loads still occupy
         // a slot so existing accumulator indices remain valid after restore.
         let populated = self
@@ -2500,6 +2545,21 @@ impl System {
             }
             w.u8(self.timestepper.id() as u8)?;
         }
+        if let Some(stepper) = &self.implicit {
+            for byte in IMPLICIT_TAG {
+                w.u8(byte)?;
+            }
+            stepper.write(&mut w)?;
+        }
+        if !self.name.is_empty() || self.threads != [1; 3] {
+            for byte in SETTINGS_TAG {
+                w.u8(byte)?;
+            }
+            w.bytes(self.name.as_bytes())?;
+            for count in self.threads {
+                w.usize(count as usize)?;
+            }
+        }
         // The identifier is not stored: a restored body is a new object, as after a C++ archive.
         let named = self
             .bodies
@@ -2627,6 +2687,7 @@ impl System {
             MESH_MODE_TAG,
             MOTION_TAG,
             COLLIDE_TAG,
+            REMOVED_TAG,
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
@@ -2662,6 +2723,8 @@ impl System {
             LINK_LOAD_TAG,
             PROXIMITY_TAG,
             TIMESTEPPER_TAG,
+            IMPLICIT_TAG,
+            SETTINGS_TAG,
             OBJECT_TAG,
             RAW_HISTORY_TAG,
         ]
@@ -2916,6 +2979,44 @@ impl System {
                         Some(())
                     })?;
                 }
+                REMOVED_TAG => {
+                    let limits = [
+                        system.bodies.len(),
+                        system.joints.len(),
+                        system.springs.len(),
+                        system.torsion.len(),
+                    ];
+                    let mut sets: [std::collections::BTreeSet<usize>; 4] = Default::default();
+                    for (set, limit) in sets.iter_mut().zip(limits) {
+                        for _ in 0..r.count(4)? {
+                            let id = r.usize()?;
+                            if id >= limit || set.last().is_some_and(|&last| last >= id) {
+                                return None;
+                            }
+                            set.insert(id);
+                        }
+                    }
+                    let [bodies, joints, springs, torsion] = sets;
+                    if [&bodies, &joints, &springs, &torsion]
+                        .iter()
+                        .all(|s| s.is_empty())
+                        || !joints.iter().all(|&i| system.joints[i].is_detached())
+                        || !bodies.iter().all(|&i| {
+                            let body = &system.bodies[i];
+                            body.fixed && !body.collide
+                        })
+                    {
+                        return None;
+                    }
+                    for i in bodies {
+                        system.bodies[i].removed = true;
+                    }
+                    system.removed_links = super::remove::Links {
+                        joints,
+                        springs,
+                        torsion,
+                    };
+                }
                 ACCUMULATOR_TAG => {
                     // Each body has a slot count and at least one force/torque pair.
                     const SLOT_BYTES: usize = 6 * 8;
@@ -3102,6 +3203,22 @@ impl System {
                         return None;
                     }
                     system.set_timestepper_type(kind).ok()?;
+                }
+                IMPLICIT_TAG => {
+                    system.implicit =
+                        Some(super::ImplicitStepper::read(&mut r, system.timestepper)?);
+                }
+                SETTINGS_TAG => {
+                    let name = std::str::from_utf8(r.bytes()?).ok()?;
+                    if !system.set_name(name) {
+                        return None;
+                    }
+                    for count in &mut system.threads {
+                        *count = u32::try_from(r.usize()?).ok()?;
+                    }
+                    if system.name.is_empty() && system.threads == [1; 3] {
+                        return None;
+                    }
                 }
                 OBJECT_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 + 1, |r, body| {
@@ -3770,7 +3887,12 @@ mod tests {
         let dampers = [
             damper_map(),
             Response::Degressive {
-                coefficient: 30.,
+                coefficients: [30.; 2],
+                compression: 0.5,
+                expansion: 0.25,
+            },
+            Response::Degressive {
+                coefficients: [30., 70.],
                 compression: 0.5,
                 expansion: 0.25,
             },
@@ -3825,7 +3947,7 @@ mod tests {
         };
         let zero = Response::Linear(0.);
         let degressive = Response::Degressive {
-            coefficient: 1.,
+            coefficients: [1.; 2],
             compression: 1.,
             expansion: 2.,
         };
@@ -3847,7 +3969,7 @@ mod tests {
             record(
                 zero,
                 Response::Degressive {
-                    coefficient: -1.,
+                    coefficients: [1., -1.],
                     compression: 1.,
                     expansion: 1.,
                 },

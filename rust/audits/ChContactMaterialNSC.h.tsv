@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChContactMaterialNSC	32	rust/src/physics/contact_material.rs ContactMaterialNsc	combineContactMaterials("nsc")	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Five NSC materials, all 25 ordered pairs, two strategies.
 ChContactMaterialNSC()	34	rust/src/physics/contact_material.rs ContactMaterialNsc::default	defaultContactMaterial("nsc")	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Friction 0.6, restitution 0.4, the other six members zero.
-ChContactMaterialNSC(const ChContactMaterialNSC& other)	35	rust/src/physics/contact_material.rs ContactMaterialNsc (Copy)	missing	missing — Member-wise copy is the derived Copy.
-~ChContactMaterialNSC()	36	missing	missing	missing — Value record.
-Clone() const	39	rust/src/physics/contact_material.rs ContactMaterialNsc (Copy)	missing	missing — Covariant virtual copy; a Copy value in Rust.
+ChContactMaterialNSC(const ChContactMaterialNSC& other)	35	rust/src/physics/contact_material.rs ContactMaterialNsc (Copy)	missing — n/a: copy of a value type; Material derives Clone.	missing — n/a: copy of a value type; Material derives Clone.
+~ChContactMaterialNSC()	36	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+Clone() const	39	rust/src/physics/contact_material.rs ContactMaterialNsc (Copy)	missing — n/a: copy of a value type; Material derives Clone.	missing — n/a: copy of a value type; Material derives Clone.
 GetContactMethod() const	41	rust/src/physics/contact_material.rs ContactMaterialNsc::METHOD	missing	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Code 0 against the C++.
 GetCohesion()	44	rust/src/physics/contact_material.rs ContactMaterialNsc::cohesion	combineContactMaterials cohesion	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Cohesion 0 to 100 N; negative rejected by valid() and the Wasm export.
 SetCohesion(float mval)	45	rust/src/physics/contact_material.rs ContactMaterialNsc::cohesion	combineContactMaterials cohesion	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Cohesion 0 to 100 N; negative rejected by valid() and the Wasm export.

@@ -77,12 +77,12 @@ for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
 assert.throws(() => models.json("Sedan_EngineShafts"),
     { name: "RangeError", message: /^unknown vehicle model entry/ });
 
-// The shaft classes of the Duro and FMTV (models-powertrain-shafts.csv): every number of their descriptions against
+// The shaft classes of the Duro, FMTV and Generic (models-powertrain-shafts.csv): every number of their descriptions against
 // the class, engine map speeds converted from RPM, then each pair installed and driven.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 const shaftRows = (await readFile(new URL("models-powertrain-shafts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(shaftRows.length, 5);
+assert.equal(shaftRows.length, 8);
 const rpm = 2 * Math.PI / 60;
 const flat = (map, scale = 1) => [map.length, ...map.flatMap(([x, y]) => [x * scale, y])];
 let worstShaft = 0;
@@ -95,7 +95,8 @@ const compare = (actual, expected, label) => {
     });
 };
 // Rows: 0 and 1 the Duro engine and gearbox, 2 the FMTV engine, 3 the FMTV gearbox as compiled, 4 the FMTV gearbox
-// with the capacity factor map of its data file, which the description holds.
+// with the capacity factor map of its data file, which the description holds, 5 and 6 the Generic engine and gearbox, 7 the
+// Generic manual gearbox.
 const gearbox = (t, row, label) => {
     const g = t["Gear Box"], c = t["Torque Converter"];
     compare([t["Transmission Block Inertia"], t["Input Shaft Inertia"], t["Motorshaft Inertia"], t["Driveshaft Inertia"],
@@ -103,15 +104,24 @@ const gearbox = (t, row, label) => {
         g["Downshift RPM"], g["Shift Latency"], ...flat(c["Capacity Factor Map"]), ...flat(c["Torque Ratio Map"])],
         shaftRows[row].slice(1), label);
 };
-for (const [k, prefix] of ["Duro", "FMTV"].entries()) {
+for (const [k, prefix] of ["Duro", "FMTV", "Generic"].entries()) {
     const e = JSON.parse(models.json(`${prefix}_EngineShafts`)), t = JSON.parse(models.json(`${prefix}_AutomaticTransmissionShafts`));
-    const box = k === 0 ? 1 : 4;
-    assert.deepEqual([shaftRows[2 * k][0], shaftRows[box][0]], [2 * k, box]);
+    const box = [1, 4, 6][k];
+    const engineRow = [0, 2, 5][k];
+    assert.deepEqual([shaftRows[engineRow][0], shaftRows[box][0]], [engineRow, box]);
     compare([e["Motor Block Inertia"], e["Motorshaft Inertia"], ...flat(e["Torque Map"], rpm), ...flat(e["Losses Map"], rpm)],
-        shaftRows[2 * k].slice(1), `${prefix} engine`);
+        shaftRows[engineRow].slice(1), `${prefix} engine`);
     gearbox(t, box, `${prefix} gearbox`);
 }
 gearbox(JSON.parse(models.compiledJson("FMTV_AutomaticTransmissionShafts", true)), 3, "FMTV gearbox as compiled");
+{
+    // Row 7: Generic_ManualTransmissionShafts, inertias, gears and clutch torque limit.
+    const t = JSON.parse(models.json("Generic_ManualTransmissionShafts")), g = t["Gear Box"];
+    assert.equal(shaftRows[7][0], 7);
+    compare([t["Transmission Block Inertia"], t["Input Shaft Inertia"], t["Motorshaft Inertia"], t["Driveshaft Inertia"],
+        g["Reverse Gear Ratio"], g["Forward Gear Ratios"].length, ...g["Forward Gear Ratios"], t["Clutch Torque Limit"]],
+        shaftRows[7].slice(1), "Generic manual gearbox");
+}
 console.log(`shaft classes: largest relative error ${worstShaft.toExponential(2)}`);
 const drive = async (engine, gearbox, steps = 50) => {
     const system = await createShaftCoupledSystem(module);
@@ -124,6 +134,7 @@ const drive = async (engine, gearbox, steps = 50) => {
     return system.train.state(shaft).speed;
 };
 assert.ok(await drive(models.json("Duro_EngineShafts"), models.json("Duro_AutomaticTransmissionShafts")) > 0);
+assert.ok(await drive(models.json("Generic_EngineShafts"), models.json("Generic_AutomaticTransmissionShafts")) > 0);
 // FMTV_AutomaticTransmissionShafts.cpp fills its capacity factor map with the engine torque map (speeds of -10.5 to
 // 283 rad/s, factors 200 to -400), which reads 200 to 202 over the speed ratios 0 to 1: the converter passes about
 // (speed / 200)^2 N.m. Both maps run for 200 steps; the compiled one turns the output shaft far less.

@@ -102,6 +102,54 @@ fn schemas_blobs_and_texts_equal_cpp() {
     }
 }
 
+// TypeRecord (TypeDef with its name and fields), ArrayKind (Shape) and
+// kBlobVersion (BLOB_VERSION): every schema that C++ built has the types and
+// fields of its specification, and every blob starts with the version.
+#[test]
+fn type_records_shapes_and_blob_version_equal_cpp() {
+    let all = schemas();
+    let mut fields = 0;
+    let mut kinds = [0; 4];
+    for r in rows("schema").filter(|r| all.contains_key(r[1])) {
+        let s = &all[r[1]];
+        let specs: Vec<&str> = r[2].split('/').filter(|t| !t.is_empty()).collect();
+        assert_eq!(s.type_count(), specs.len(), "{}", r[1]);
+        for (i, spec) in specs.iter().enumerate() {
+            let mut parts = spec.split(';');
+            let t: &TypeDef = s.at(i).unwrap();
+            assert_eq!(t.name, parts.next().unwrap(), "{}", r[1]);
+            let records: Vec<Vec<&str>> = parts.map(|f| f.split(' ').collect()).collect();
+            assert_eq!(t.fields.len(), records.len(), "{}", r[1]);
+            for (f, w) in t.fields.iter().zip(&records) {
+                let size: usize = w[3].parse().unwrap();
+                let (code, want) = match w[2] {
+                    "0" => (0, Shape::Single),
+                    "1" => (1, Shape::Array(size)),
+                    "2" => (2, Shape::Sequence(Some(size))),
+                    _ => (3, Shape::Sequence(None)),
+                };
+                assert_eq!((f.name.as_str(), f.shape), (w[0], want), "{}", r[1]);
+                kinds[code] += 1;
+                fields += 1;
+            }
+        }
+        let blob = unhex(r[4]);
+        assert_eq!(
+            u16::from_le_bytes([blob[0], blob[1]]),
+            BLOB_VERSION,
+            "{}",
+            r[1]
+        );
+    }
+    assert_eq!(fields, 86);
+    assert!(kinds.iter().all(|&n| n > 0), "{kinds:?}");
+    // Another version is refused with the C++ text of the blob rows.
+    let mut blob = all["root-last"].encode_blob().unwrap();
+    blob[0] = (BLOB_VERSION + 1) as u8;
+    let text = Schema::decode_blob(&blob).unwrap_err().to_string();
+    assert!(text.starts_with("schema error: schema blob version mismatch: got 2, expected 1"));
+}
+
 #[test]
 fn schema_lookups_equal_cpp() {
     let all = schemas();

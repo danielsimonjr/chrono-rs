@@ -16,9 +16,13 @@ pub const MAX_GRID_BODIES: usize = 1 << 16;
 pub const MAX_GRID_BINS: u64 = 1 << 24;
 /// Most shape–bin intersections, checked before they are stored.
 pub const MAX_BIN_ENTRIES: u64 = 1 << 20;
-/// Most shape pairs sharing a bin, checked before they are tested; it also
-/// bounds the pairs reported. With 2^21, repeated Wasm calls reached 110 MiB.
-pub const MAX_PAIR_TESTS: u64 = 1 << 20;
+/// Most shape pairs sharing a bin, checked before they are tested: a bound on
+/// time. A layer of 16384 spheres fills the ten bins of the default grid
+/// across its thickness and needs 14 million tests.
+pub const MAX_PAIR_TESTS: u64 = 1 << 26;
+/// Most pairs reported: a bound on memory. With 2^21, repeated Wasm calls
+/// reached 110 MiB.
+pub const MAX_GRID_PAIRS: usize = 1 << 20;
 
 /// Grid resolution rule, `ChBroadphase::GridType` with its parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,8 +124,8 @@ fn valid_vec(v: Vec3) -> bool {
 /// non-finite or inverted AABB, a bad grid parameter (zero bins, size or
 /// density not finite and positive), a grid whose extent is zero on an axis,
 /// more than [`MAX_GRID_BINS`] bins, more than [`MAX_BIN_ENTRIES`]
-/// shape–bin intersections or more than [`MAX_PAIR_TESTS`] shape pairs
-/// sharing a bin.
+/// shape–bin intersections, more than [`MAX_PAIR_TESTS`] shape pairs
+/// sharing a bin or more than [`MAX_GRID_PAIRS`] pairs.
 pub fn grid_broadphase(
     shapes: &[GridShape],
     bodies: &[GridBody],
@@ -286,9 +290,9 @@ pub fn grid_broadphase_bounded(
         return None;
     }
 
-    // f_Store_AABB_AABB_Intersection over the active bins. The pair tests
-    // bound the pairs: reserve once instead of doubling.
-    let mut pairs = Vec::with_capacity(tests as usize);
+    // f_Store_AABB_AABB_Intersection over the active bins. Reserve the
+    // largest possible list once instead of doubling.
+    let mut pairs = Vec::with_capacity((tests as usize).min(MAX_GRID_PAIRS));
     for group in entries.chunk_by(|a, b| a.0 == b.0) {
         let bin = group[0].0;
         for (i, &(_, a)) in group.iter().enumerate() {
@@ -312,6 +316,9 @@ pub fn grid_broadphase_bounded(
                 let corner = [0, 1, 2].map(|k| amin[k].max(bmin[k]));
                 if hash_index(hash_min(corner, inv), bins) != bin {
                     continue;
+                }
+                if pairs.len() == MAX_GRID_PAIRS {
+                    return None;
                 }
                 pairs.push((a.min(b), a.max(b)));
             }
@@ -472,20 +479,39 @@ mod tests {
         );
         many.push(point(0));
         assert!(grid_broadphase(&many, &bodies, r, false).is_none());
-        // 1448 shapes in one bin give 1448 * 1447 / 2 pair tests, within 2^20
-        // (all on one body, so none reported); 1449 give 2^20 + 500.
-        let crowd: Vec<GridShape> = (0..1448)
-            .map(|i| shape([i as f64 * 1e-4; 3], [1.; 3], 0))
-            .collect();
+        // 11585 shapes in one bin give 11585 * 11584 / 2 pair tests, within
+        // 2^26 (all on one body, so none reported); one more passes it.
         let one = GridType::FixedResolution([1, 1, 1]);
+        let mut crowd: Vec<GridShape> = (0..11585)
+            .map(|i| shape([i as f64 * 1e-5; 3], [1.; 3], 0))
+            .collect();
         assert_eq!(
             grid_broadphase(&crowd, &bodies, one, false).map(|o| o.pairs.len()),
             Some(0)
         );
-        let crowd: Vec<GridShape> = (0..1449)
-            .map(|i| shape([i as f64 * 1e-4; 3], [1.; 3], 0))
-            .collect();
+        crowd.push(crowd[0]);
         assert!(grid_broadphase(&crowd, &bodies, one, false).is_none());
+        // 1448 overlapping shapes on bodies of their own report
+        // 1448 * 1447 / 2 pairs, within 2^20; one more passes it by 500.
+        let own = [BODY; 1449];
+        let mut crowd: Vec<GridShape> = (0..1448)
+            .map(|i| shape([i as f64 * 1e-4; 3], [1.; 3], i))
+            .collect();
+        assert_eq!(
+            grid_broadphase(&crowd, &own, one, false).map(|o| o.pairs.len()),
+            Some(1448 * 1447 / 2)
+        );
+        crowd.push(shape([0.; 3], [1.; 3], 1448));
+        assert!(grid_broadphase(&crowd, &own, one, false).is_none());
+        // A last box that touches 948 of them reaches 2^20 pairs, the most;
+        // one that touches 949 passes it.
+        crowd[1448] = shape([-1.; 3], [0.09475; 3], 1448);
+        assert_eq!(
+            grid_broadphase(&crowd, &own, one, false).map(|o| o.pairs.len()),
+            Some(MAX_GRID_PAIRS)
+        );
+        crowd[1448].aabb_max = vec([0.09485; 3]);
+        assert!(grid_broadphase(&crowd, &own, one, false).is_none());
         assert!(grid_broadphase(&shapes, &bodies, GridType::FixedDensity(0.), false).is_none());
         assert!(grid_broadphase(
             &shapes,

@@ -112,7 +112,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
-            assert.ok(/^(point|count|curve)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+            assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
                 "Invalid SynGPSTools row");
             continue;
         }
@@ -182,11 +182,54 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "fsi-sph-render" || name === "terrain-crg") {
             // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
-            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius, the NaN spacings given to EstimateFsiSphRenderCount and
+            // the NaN heights of OpenCRG roads with missing grid values.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
+            continue;
+        }
+        if (name === "suspension-queries") {
+            // Case, row kind, then numbers; kind 0 names the template, kind 2 a spring-damper and kind 5 a hardpoint.
+            const [, kind] = fields;
+            const label = { 0: 2, 2: 4, 5: 2 }[kind];
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-5]$/.test(kind) && fields.every((x, i) =>
+                i === label ? /^[A-Za-z0-9_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension query row");
+            continue;
+        }
+        if (name === "driveline-sync" || name === "driveline-simple") {
+            // Variant and GetTemplateName, then the numeric rows of the variant.
+            assert.ok(/^\d+$/.test(fields[0]) && (fields.length === 2 ? /^(ShaftsDriveline[2468]WD|SimpleDriveline(XWD)?)$/.test(fields[1])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid driveline row");
+            continue;
+        }
+        if (name === "generic-suspension") {
+            // Case and kind, then the template, element names and joint types among numbers.
+            const labels = { 0: [2], 1: [2], 3: [3], 4: [3], 12: [3, 4] }[fields[1]] ?? [];
+            assert.ok(/^\d+$/.test(fields[0]) && /^\d+$/.test(fields[1]) && fields.every((x, i) =>
+                labels.includes(i) ? /^[A-Za-z ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid generic suspension row");
+            continue;
+        }
+        if (name === "subsystem-reports") {
+            // Case and kind, then the joint label (kind 6) in column 3 among numbers.
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-7]$/.test(fields[1]) && fields.every((x, i) => i === 2 && fields[1] === "6"
+                ? /^[A-Za-z ()-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid subsystem report row");
+            continue;
+        }
+        if (name === "suspension-logs") {
+            // Case and kind, then the joint label (kind 0) or hardpoint name (kind 1) in column 4 among numbers.
+            const label = fields[1] === "0" || fields[1] === "1" ? 3 : -1;
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-5]$/.test(fields[1]) && fields.every((x, i) =>
+                i === label ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension log row");
+            continue;
+        }
+        if (name === "suspension-getters") {
+            // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
+            const [index, getter, ...values] = fields;
+            assert.ok(/^\d+$/.test(index) && /^(get|Use)[A-Za-z]+$/.test(getter) && values.length &&
+                (values.join() === "none" || values.every(x => x.trim() && Number.isFinite(Number(x)))),
+                "Invalid suspension getter row");
             continue;
         }
         if (name === "ros-cdr") {
@@ -220,6 +263,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
             continue;
         }
+        if (name === "collision-pair") {
+            // Cases 8 and 9 store the infinite float distance of finite points far apart (columns 12 and 24).
+            assert.ok(fields.every((x, k) => (x.trim() && Number.isFinite(Number(x))) ||
+                (["8", "9"].includes(fields[0]) && [12, 24].includes(k) && /^-?inf$/.test(x))), "Invalid collision pair row");
+            continue;
+        }
         if (name === "sensor-formulas") {
             // The gamma curve of the physics-based camera has no finite value for a dark pixel.
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "8" && x === "inf")),
@@ -250,6 +299,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const texts = { assembly: 0, write: 0, channel: 2, couple: 4, node: 2 }[fields[0]] ?? 2;
             assert.ok(/^(assembly|write|channel|body|shaft|joint|couple|bushing|tsda|rsda|lin_motor|rot_motor|mesh|node)$/.test(fields[0]) &&
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
+            continue;
+        }
+        if (name === "precice-output" || name === "precice-mbs-yaml" || name === "precice-cable") {
+            // Case and code, then numbers, or for codes 50 and 51 one text line in hexadecimal.
+            assert.ok(/^\d$/.test(fields[0]) && (/^5[01]$/.test(fields[1]) ? fields.length === 3 && /^(?:[0-9a-f]{2})*$/.test(fields[2])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid preCICE output row");
             continue;
         }
         if (name === "parser-opensim-standin") {
@@ -288,6 +343,33 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
             continue;
         }
+        if (name === "blender-names") {
+            // Scene, kind and a path in hexadecimal; or "3,show,size" and "4,equal".
+            assert.ok((fields.length === 3 && /^[01]$/.test(fields[0]) && /^[012]$/.test(fields[1]) && /^(?:[0-9a-f]{2})+$/.test(fields[2])) ||
+                (fields[0] === "3" && fields.length === 3 && fields.slice(1).every(x => Number.isFinite(Number(x)))) ||
+                (fields[0] === "4" && fields.length === 2 && /^[01]$/.test(fields[1])), "Invalid Blender name row");
+            continue;
+        }
+        if (name === "parser-adams-shapes") {
+            // Case, row kind, then numbers; report and console rows end in text, lookups name an item.
+            assert.ok(/^\d+$/.test(fields[0]) && /^(shape|lists|getbody|getjoint|report|console)$/.test(fields[1]) &&
+                (/^(report|console)$/.test(fields[1]) || (/^get/.test(fields[1]) ? fields.length === 4 && /^-?\d+$/.test(fields[3]) :
+                    fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid ADAMS shape row");
+            continue;
+        }
+        if (name === "parser-opensim-shapes") {
+            // Case, row kind, then numbers; report, console and mesh rows end in text.
+            assert.ok(/^\d$/.test(fields[0]) && /^(body|collision|material|sphere|cylinder|mesh|report|console)$/.test(fields[1]) &&
+                (/^(report|console)$/.test(fields[1]) || (fields[1] === "mesh" ? /^\d+$/.test(fields[2]) :
+                    fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
+            continue;
+        }
+        if (name === "gnuplot-run") {
+            // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
+            assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),
+                "Invalid gnuplot run row");
+            continue;
+        }
         if (name === "blender-commands") {
             // File, owner before the custom line (-1 for none), its key and its number.
             const [script, owner, key, value] = fields;
@@ -295,11 +377,56 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
             continue;
         }
-        if (name === "exchange-povray-program") {
+        if (name === "exchange-povray-program" || name === "exchange-povray-names-program") {
             // ChPovRay scene rows: a keyword; geometry, camera and contact rows are all numbers.
-            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
+            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data|get|end)$/.test(fields[0]) &&
                 (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
+            continue;
+        }
+        if (name === "powertrain-queries") {
+            // Record 0 names the engine and transmission templates (GetTemplateName) in fields 2 and 3.
+            assert.ok(fields.every((x, i) => (fields[0] === "0" && (i === 2 || i === 3) ? /^[A-Za-z]+$/.test(x) :
+                x.trim() && Number.isFinite(Number(x)))), "Invalid powertrain query row");
+            continue;
+        }
+        if (name === "vehicle-record") {
+            // Case, table, key and a value: a number, a quoted string, a flag, an empty list or a checkpoint line.
+            assert.ok(/^\d$/.test(fields[0]) && /^[a-z]+$/.test(fields[1]) && fields[2] &&
+                (/^(true|false|\[\]|\{\}|"[^"]*"|COMPONENT)$/.test(fields[3]) ||
+                    fields[3].trim().split(/\s+/).every(x => x && Number.isFinite(Number(x)))), "Invalid vehicle record row");
+            continue;
+        }
+        if (name === "sensor-names") {
+            // Enum kind, ordinal and the text of the ChSensorUtils function.
+            assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
+                "Invalid enum name row");
+            continue;
+        }
+        if (name === "models-tracked-visual") {
+            // Ten numbers of a body shape, then the name of a mesh shape (empty for other shapes).
+            assert.ok(fields.length === 11 && fields.slice(0, 10).every(x => x.trim() && Number.isFinite(Number(x))) &&
+                /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
+            continue;
+        }
+        if (name === "sensor-image-ops") {
+            // Images with values that are not finite.
+            assert.ok(fields.every(x => x.trim() && (/^-?(nan|inf)$/.test(x) || Number.isFinite(Number(x)))), "Invalid image row");
+            continue;
+        }
+        if (name === "sensor-settings") {
+            // Class, case, step and state, the class:name of each filter, then the values of the getters.
+            const list = fields[8];
+            assert.ok(fields.filter((_, i) => i !== 8).every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (list === "" || list.split(";").every(f => /^[A-Za-z0-9]+:[A-Za-z0-9() ]*$/.test(f))), "Invalid sensor state row");
+            continue;
+        }
+        if (name === "sensor-graph") {
+            // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
+            const [c, k, input, result, ...text] = fields;
+            assert.ok([c, k, input, result].every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (result === "-4" ? text.length === 1 && /^[A-Za-z ]+(\\n)?$/.test(text[0]) : text.length === 0),
+                "Invalid filter graph row");
             continue;
         }
         if (name.startsWith("optix-")) {
@@ -956,6 +1083,11 @@ for (const path of [
     "src/chrono_multicore/solver/ChSolverMulticore.h",
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
+    "src/chrono_multicore/ChApiMulticore.h",
+    "src/chrono_multicore/ChDataManager.h",
+    "src/chrono_multicore/ChMulticoreDefines.h",
+    "src/chrono_multicore/ChTimerMulticore.h",
+    "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
     "src/chrono_multicore/physics/ChFluidKernels.h",
     "src/chrono_multicore/physics/Ch3DOFContainer.h",
     "src/chrono_multicore/constraints/ChConstraintBilateral.h",
@@ -2000,11 +2132,6 @@ const unauditedHeaders = new Set([
     "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
     "src/chrono_models/robot/robosimian/RoboSimianURDF.h",
     "src/chrono_models/vehicle/ChVehicleModelDefs.h",
-    "src/chrono_multicore/ChApiMulticore.h",
-    "src/chrono_multicore/ChDataManager.h",
-    "src/chrono_multicore/ChMulticoreDefines.h",
-    "src/chrono_multicore/ChTimerMulticore.h",
-    "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
     "src/chrono_ros/tests_dev/ChROSTestUtils.h",
     "src/chrono_synchrono/SynChronoManager.h",
     "src/chrono_synchrono/agent/SynWheeledVehicleAgent.h",
@@ -2045,14 +2172,10 @@ const pendingAudits = new Set([
     "src/chrono/fea/ChBeamSectionShape.h",
     "src/chrono/fea/ChContactSurfaceMesh.h",
     "src/chrono/fea/ChContactSurfaceSegmentSet.h",
-    "src/chrono/fea/ChElementBase.h",
     "src/chrono/fea/ChLinkNodeFrame.h",
     "src/chrono/fea/ChLinkNodeSlopeFrame.h",
     "src/chrono/fea/ChLoaderPressure.h",
-    "src/chrono/fea/ChMaterialFEA.h",
     "src/chrono/fea/ChMesh.h",
-    "src/chrono/fea/ChNodeFEAxyz.h",
-    "src/chrono/fea/ChNodeFEAxyzrot.h",
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
@@ -2061,7 +2184,6 @@ const pendingAudits = new Set([
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
-    "src/chrono/solver/ChConstraint.h",
 ]);
 let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>

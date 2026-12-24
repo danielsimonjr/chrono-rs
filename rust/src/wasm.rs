@@ -44,6 +44,12 @@ pub extern "C" fn time() -> f64 {
     WORLD.with_borrow(System::time)
 }
 
+/// `ChSystem::SetChTime` in s. False, with the clock unchanged, for a time that is not finite.
+#[no_mangle]
+pub extern "C" fn system_set_time(time: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_time(time))
+}
+
 #[no_mangle]
 pub extern "C" fn add_body(mass: f64, x: f64, y: f64, z: f64, fixed: bool, radius: f64) -> i32 {
     let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
@@ -117,6 +123,103 @@ pub extern "C" fn body_set_mass(id: usize, mass: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(|body| body.set_mass(mass)))
 }
 
+/// `UpdateFlags` operators on 8-bit sets: op 0 `|`, 1 `&`, 2 `^`, 3 `~a` (b ignored), 4 `has_flag(a, b)` as 0 or 1,
+/// 5 `a |= b`, 6 `a &= b`, 7 `a ^= b`. -1 for another op or a set above 255.
+#[no_mangle]
+pub extern "C" fn update_flags(op: u32, a: u32, b: u32) -> i32 {
+    use crate::physics::UpdateFlags;
+    let (Ok(a), Ok(b)) = (u8::try_from(a), u8::try_from(b)) else {
+        return -1;
+    };
+    let (mut x, y) = (UpdateFlags(a), UpdateFlags(b));
+    let result = match op {
+        0 => x | y,
+        1 => x & y,
+        2 => x ^ y,
+        3 => !x,
+        4 => return i32::from(x.has_flag(y)),
+        5 => {
+            x |= y;
+            x
+        }
+        6 => {
+            x &= y;
+            x
+        }
+        7 => {
+            x ^= y;
+            x
+        }
+        _ => return -1,
+    };
+    i32::from(result.0)
+}
+
+/// ChSystem::Clear: removes every body, link, load and terrain; the time and the settings stay.
+#[no_mangle]
+pub extern "C" fn system_clear() {
+    WORLD.with_borrow_mut(System::clear);
+}
+
+/// ChSystem::RemoveBody (kind 0) or RemoveLink for a joint (1), a spring (2) or a torsion link (3) by its index;
+/// ChSystem::RemoveAllBodies (4) or RemoveAllLinks (5), which ignore `id`.
+#[no_mangle]
+pub extern "C" fn system_remove(kind: u32, id: usize) -> bool {
+    WORLD.with_borrow_mut(|world| match kind {
+        0 => world.remove_body(id),
+        1 => world.remove_joint(id),
+        2 => world.remove_spring(id),
+        3 => world.remove_torsion(id),
+        4 => world.remove_all_bodies(),
+        5 => world.remove_all_links(),
+        _ => false,
+    })
+}
+
+/// Whether the world has this body, neither unknown nor removed.
+#[no_mangle]
+pub extern "C" fn body_present(id: usize) -> bool {
+    WORLD.with_borrow(|world| world.body(id).is_some())
+}
+
+/// Write ChAssembly::GetBodies as the indices of the bodies in the order of the C++ body list: one value for each body
+/// that was not removed.
+#[no_mangle]
+pub extern "C" fn system_body_list() -> usize {
+    let list = WORLD.with_borrow(System::body_list);
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(list.into_iter().map(|i| i as f64));
+        out.len()
+    })
+}
+
+/// Write ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: 4 values.
+#[no_mangle]
+pub extern "C" fn system_shaft_counts() -> usize {
+    let c = WORLD.with_borrow(System::shaft_counts);
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([c.shafts, c.sleeping, c.fixed, c.total].map(|n| n as f64));
+        out.len()
+    })
+}
+
+/// Write ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks.
+#[no_mangle]
+pub extern "C" fn system_counts() -> usize {
+    WORLD.with_borrow(|world| {
+        let c = world.body_counts();
+        geometry::DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(
+                [c.total(), c.active, c.sleeping, c.fixed, world.link_count()].map(|n| n as f64),
+            );
+            out.len()
+        })
+    })
+}
+
 /// ChSystem::SetGravitationalAcceleration in m/s². False, with the system unchanged, for a vector that is not finite.
 #[no_mangle]
 pub extern "C" fn system_set_gravity(x: f64, y: f64, z: f64) -> bool {
@@ -128,14 +231,68 @@ pub extern "C" fn system_set_gravity(x: f64, y: f64, z: f64) -> bool {
     true
 }
 
-/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`. Other bits are refused.
+/// `ChSystem::SetGravityX`, `SetGravityY` or `SetGravityZ` for axis 0, 1 or 2; another axis is refused.
+#[no_mangle]
+pub extern "C" fn system_set_gravity_axis(axis: u32) -> bool {
+    let set: fn(&mut System) = match axis {
+        0 => System::set_gravity_x,
+        1 => System::set_gravity_y,
+        2 => System::set_gravity_z,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(set);
+    true
+}
+
+/// Write `ChSystem::GetGravitationalAcceleration` in m/s²: 3 values.
+#[no_mangle]
+pub extern "C" fn system_gravity() -> usize {
+    let g = WORLD.with_borrow(|world| world.gravity);
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([g.x, g.y, g.z]);
+        out.len()
+    })
+}
+
+/// `ChSystem::SetNumThreads` with the Chrono, collision and Eigen counts. Every count is accepted, as in the C++.
+#[no_mangle]
+pub extern "C" fn system_set_num_threads(chrono: i32, collision: i32, eigen: i32) {
+    WORLD.with_borrow_mut(|world| world.set_num_threads(chrono, collision, eigen));
+}
+
+/// Write `ChSystem::GetNumThreadsChrono`, `GetNumThreadsCollision` and `GetNumThreadsEigen`: 3 values.
+#[no_mangle]
+pub extern "C" fn system_num_threads() -> usize {
+    let counts = WORLD.with_borrow(|world| {
+        [
+            world.num_threads_chrono(),
+            world.num_threads_collision(),
+            world.num_threads_eigen(),
+        ]
+    });
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(counts.map(f64::from));
+        out.len()
+    })
+}
+
+/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`,
+/// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
+/// 16 `CompiledQuirks::revolute_spherical_jacobian`.
+/// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 1 {
+    if bits > 31 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
         cached_weight: bits & 1 != 0,
+        psor_mass_factor: bits & 2 != 0,
+        raw_thread_counts: bits & 4 != 0,
+        shaft_sleep_counts_bodies: bits & 8 != 0,
+        revolute_spherical_jacobian: bits & 16 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -281,6 +438,7 @@ mod ancf_hexa3813_9;
 mod ancf_shell;
 mod ancf_solid;
 mod antiroll;
+mod any_geometry;
 mod archive_model;
 mod assembly;
 mod assets;
@@ -299,30 +457,46 @@ mod chrono_archive;
 mod chrono_checkpoint;
 mod cms;
 mod collision;
+mod collision_info;
+mod collision_model;
+mod collision_pair;
+mod collision_shape;
 mod composite;
 mod connected;
 mod constant_jerk;
 mod constrained_hht;
+mod constraint_rows;
 mod contact_material;
 mod contact_solver;
+mod continuum;
 mod controller;
+mod convex_decomposition;
+mod conveyor;
 mod copter;
 mod coupled;
 mod coupling;
+mod crg_terrain;
 mod crm_terrain;
 mod cubic_spline;
 mod data_path;
 mod delaunay;
 mod descriptor;
+mod direct_complex;
 mod display;
 mod distribution;
 mod double;
 mod eigen3;
+mod eigen_solver;
 mod element_load;
 mod emitter;
 mod explicit;
+mod external_dynamics;
+mod fea_contact;
+mod fea_link;
 mod fea_lu;
+mod fea_node;
 mod fea_step;
+mod fea_terrain;
 mod ffrf;
 mod field_heat;
 mod field_stress;
@@ -333,10 +507,12 @@ mod fmi_external;
 mod fmi_output;
 mod fmi_units;
 mod function_analysis;
+mod function_law;
 mod function_operator;
 mod gauss_rule;
 mod geometry;
 mod glyphs;
+mod granular_terrain;
 mod hdf5;
 mod hexa;
 mod hmmwv;
@@ -348,9 +524,11 @@ mod industrial_arm;
 mod integral;
 mod joint_links;
 mod joint_trajectory;
+mod kirchhoff;
 mod line_path;
 mod linear;
 mod links;
+mod load_hooks;
 mod loads;
 mod matrix;
 mod mbd_matrix;
@@ -358,9 +536,12 @@ mod mbs_yaml;
 mod mesh;
 mod motion_profile;
 mod multicore_contact;
+mod multicore_hooks;
 mod multicore_math;
 mod multicore_system;
+mod multicore_tools;
 mod net;
+mod newton;
 mod node_load;
 mod node_loads;
 mod numerical_arm;
@@ -368,6 +549,8 @@ mod nurbs;
 mod nurbs_surface;
 mod opensim;
 mod output;
+mod particle_cloud;
+mod particle_factory;
 mod path_view;
 mod physical_smc;
 mod physics_core;
@@ -408,6 +591,7 @@ mod sph_boundary;
 mod sph_cfd;
 mod sph_crm;
 mod sph_dynamics;
+mod sph_fea;
 mod sph_gpu;
 mod sph_problem;
 mod sph_run;
@@ -425,14 +609,21 @@ mod terrain;
 mod tetra10_corot;
 mod triangle;
 mod turtlebot;
+mod user_system;
 mod vehicle_core;
 mod vehicle_cosim;
 mod vehicle_cosim_granular;
 mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
+mod vehicle_record;
+mod visual_material;
+mod visual_shape;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
+mod asset_shape;
+mod color;
 mod gps_utils;
+mod math_utils;
 mod mesh_io;
 mod modal_eigen;
 mod models;
@@ -447,8 +638,10 @@ mod precice;
 mod projected;
 mod semi;
 mod shell;
+mod shell_bst;
 mod thermal;
 mod three;
+mod torque_functors;
 mod vector;
 
 #[no_mangle]
@@ -733,22 +926,28 @@ pub extern "C" fn mesh_self_contacts(nv: usize, nt: usize, sweep_radius: f64) ->
 
 mod dem;
 mod dem_units;
+mod dem_view;
 mod driveline;
 mod drivers;
 mod driving;
 mod exchange;
 mod profiler;
 mod scm;
+mod sensor_kdtree;
+mod sensor_manager;
 mod sensors;
 mod shaft_powertrain;
 mod shafts;
 mod slew;
 mod steering;
+mod subsystem;
+mod suspension;
 mod suspension_rig;
 mod timer;
 mod tire_fea;
 mod track_contact;
 mod track_parts;
+mod trucks;
 mod urdf;
 mod validation;
 mod variables;
@@ -852,6 +1051,22 @@ pub extern "C" fn set_bb_contact_solver() {
 #[no_mangle]
 pub extern "C" fn set_chrono_bb_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::ChronoBb);
+}
+
+/// `ChSystem::GetSolver` as the code of `joints::Solver`: 0 Psor, 1 BarzilaiBorwein, 2 BarzilaiBorweinContact,
+/// 3 PJacobi, 4 ChronoPsor (ChSolverPSOR, the default of a ChSystemNSC), 5 Apgd, 6 ChronoBb.
+#[no_mangle]
+pub extern "C" fn system_joint_solver() -> u32 {
+    use crate::joints::Solver;
+    WORLD.with_borrow(|world| match world.joint_solver {
+        Solver::Psor => 0,
+        Solver::BarzilaiBorwein => 1,
+        Solver::BarzilaiBorweinContact => 2,
+        Solver::PJacobi => 3,
+        Solver::ChronoPsor => 4,
+        Solver::Apgd => 5,
+        Solver::ChronoBb => 6,
+    })
 }
 
 #[no_mangle]

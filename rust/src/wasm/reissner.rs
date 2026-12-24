@@ -394,6 +394,20 @@ pub extern "C" fn reissner_mesh_static() -> bool {
     })
 }
 
+/// Replay the compiled linearized implicit Euler step (`set_compiled_quirks`), which damps a force with a damping
+/// Jacobian twice: 1 on, 0 off (the default adds `dt R v`). False for another value or without a mesh, which keep
+/// the setting.
+#[no_mangle]
+pub extern "C" fn reissner_mesh_compiled_quirks(on: u32) -> bool {
+    on <= 1
+        && MESH.with_borrow_mut(|slot| {
+            slot.as_mut().is_some_and(|m| {
+                m.set_compiled_quirks(on == 1);
+                true
+            })
+        })
+}
+
 #[no_mangle]
 pub extern "C" fn reissner_mesh_step(dt: f64) -> bool {
     MESH.with_borrow_mut(|slot| {

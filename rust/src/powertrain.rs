@@ -5,14 +5,16 @@
 
 mod configured;
 mod engine;
+mod queries;
 mod shafts;
 pub use configured::{ConfiguredPowertrain, TransmissionModel};
-pub use engine::EngineModel;
+pub use engine::{EngineMap, EngineModel};
+pub use queries::{ConverterQueries, EngineTemplate, PowertrainQueries, TransmissionTemplate};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use shafts::shaft_controls;
-pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec};
+pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec, ShaftTorques};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SimpleEngine {
     max_torque: f64,
     max_power: f64,
@@ -30,6 +32,21 @@ impl SimpleEngine {
                 max_power,
                 max_speed,
             })
+    }
+
+    /// `ChEngineSimple::GetMaxTorque` in N·m.
+    pub fn max_torque(&self) -> f64 {
+        self.max_torque
+    }
+
+    /// `ChEngineSimple::GetMaxPower` in W.
+    pub fn max_power(&self) -> f64 {
+        self.max_power
+    }
+
+    /// `ChEngineSimple::GetMaxSpeed` in rad/s.
+    pub fn max_speed(&self) -> f64 {
+        self.max_speed
     }
 
     /// Constant torque below the power limit, then constant power until cutoff.
@@ -65,7 +82,7 @@ pub struct DriveOutput {
 }
 
 /// Continuously variable transmission. Ratio is shaft speed / motor speed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cvt {
     speed_start: f64,
     ratio_start: f64,
@@ -104,6 +121,23 @@ impl Cvt {
         })
     }
 
+    /// `m_efficiency` of `ChAutomaticTransmissionSimpleCVT::SetOperationRange`.
+    pub fn efficiency(&self) -> f64 {
+        self.efficiency
+    }
+
+    /// `m_cvt_gear_ratios` of `SetOperationRange`: the ratio held 100 rad/s
+    /// before the start speed and after the end speed, linear between.
+    pub fn ratio_map(&self) -> [[f64; 2]; 4] {
+        [
+            [-100., self.ratio_start],
+            [self.speed_start, self.ratio_start],
+            [self.speed_end, self.ratio_end],
+            [self.speed_end + 100., self.ratio_end],
+        ]
+    }
+
+    /// The CVT ratio, shaft speed over motor speed, at a driveshaft speed in rad/s.
     pub fn ratio(&self, shaft_speed: f64) -> f64 {
         let speed = shaft_speed.abs();
         if speed <= self.speed_start {
@@ -257,14 +291,16 @@ impl Driveline {
     }
 
     /// Returns no load update below ChSimpleDriveline's 20 N·m threshold.
-    pub fn spindle_torques(
+    pub fn spindle_torques(&self, shaft_torque: f64, speeds: [f64; 4]) -> Option<[f64; 4]> {
+        (shaft_torque.abs() >= 20.0).then(|| self.split_torque(shaft_torque, speeds))?
+    }
+
+    /// The torque split of [Self::spindle_torques] without the threshold.
+    pub(crate) fn split_torque(
         &self,
         shaft_torque: f64,
         [fl, fr, rl, rr]: [f64; 4],
     ) -> Option<[f64; 4]> {
-        if shaft_torque.abs() < 20.0 {
-            return None;
-        }
         let front = self.front_fraction * shaft_torque;
         let rear = shaft_torque - front;
         let [a, b] = differential_split(front / self.ratios[0], self.biases[0], fl, fr);

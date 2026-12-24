@@ -168,3 +168,24 @@ pub extern "C" fn opensim_apply(compiled_quirks: bool) -> bool {
         })
     })
 }
+
+/// Input: an OpenSim settings program, a line `deck` and the document (see
+/// `opensim::shapes::run_program`). Output: the printed rows (collision and
+/// visual shapes, families, materials, PrintReport and console text), at
+/// most 8 MiB. Returns the byte count, 0 for a program that prints nothing,
+/// and -1 for a refused program.
+#[no_mangle]
+pub extern "C" fn opensim_shapes() -> isize {
+    let out = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        crate::opensim::shapes::run_program(text).ok()
+    });
+    match out {
+        Some(text) => {
+            let len = text.len();
+            INPUT.with(|slot| slot.replace(text.into_bytes()));
+            len as isize
+        }
+        None => -1,
+    }
+}

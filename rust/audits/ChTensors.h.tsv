@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChVoigtTensor()	41	rust/src/tensor.rs Tensor::default	Array(6).fill(0)	rust/tests/core_tensor_ops.rs + rust/tests/core_tensor_ops.mjs — Zero tensor in either shear convention.
-~ChVoigtTensor()	43	missing	missing	missing — Values have ordinary ownership. No explicit destruction API.
+~ChVoigtTensor()	43	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 ChVoigtTensor(const Eigen::MatrixBase<OtherDerived>& other)	47	rust/src/tensor.rs Tensor::from_voigt	tools.analyze(v)	rust/tests/core_tensor_ops.rs + rust/tests/core_tensor_ops.mjs — Six finite entries by value. No Eigen expression templates.
 ChVoigtTensor(const ChMatrix33<RealB>& msource)	51	rust/src/tensor.rs Tensor::from_upper_triangle	tools.fromUpperTriangle(m)	rust/tests/core_tensor_ops.rs + rust/tests/core_tensor_ops.mjs — Value constructor reads upper triangle of finite matrix. C++ abstract base cannot be instantiated directly.
 operator=(const Eigen::MatrixBase<OtherDerived>& other)	57	rust/src/tensor.rs Tensor::from_voigt	tools.analyze(v)	rust/tests/core_tensor_ops.rs + rust/tests/core_tensor_ops.mjs — Six finite entries by value. No Eigen expression templates.

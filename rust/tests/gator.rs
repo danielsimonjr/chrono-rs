@@ -163,7 +163,9 @@ fn mixed_brakes_and_failed_second_install_leave_original_vehicle_intact() {
     assert!(right.set(&mut train, 0.25));
     assert_eq!(brake_state(&world, hub).unwrap().capacity, 200.);
     links.step(&mut world, &mut train, 0.0001).unwrap();
-    assert!((world.drive_reaction(hub).unwrap() - 200.).abs() < 1e-5);
+    // ChBrakeSimple.cpp:49-58 builds the brake on the bodies and markers of the hub, a ChLinkLockRevolute(spindle,
+    // upright) (ChSingleWishbone.cpp:164): the reaction is the full capacity, signed in that order.
+    assert!((world.drive_reaction(hub).unwrap() + 200.).abs() < 1e-5);
     assert!((right.axle_torque(&train).unwrap() - 200.).abs() < 1e-5);
     for wheel in &car.wheels[..2] {
         assert!(world.wheel_state(*wheel).unwrap().omega < 10.);

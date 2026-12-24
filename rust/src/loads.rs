@@ -22,6 +22,35 @@ pub enum Modulation {
     },
 }
 
+impl Modulation {
+    /// The modulation of a flat record: `kind` 0 constant (`a`), 1 ramp (intercept `a`, slope `b`), 2 sine (amplitude
+    /// `a`, frequency `b` in Hz, phase `c` in rad, shift `d`) or 3 sine step (from `c` at `a` to `d` at `b`); parameters
+    /// that the kind does not use are ignored. None for any other kind, a fraction included. The values are checked
+    /// by the users of the modulation.
+    pub fn unpack(kind: f64, [a, b, c, d]: [f64; 4]) -> Option<Self> {
+        Some(match kind {
+            0. => Self::Constant(a),
+            1. => Self::Ramp {
+                intercept: a,
+                slope: b,
+            },
+            2. => Self::Sine {
+                amplitude: a,
+                frequency_hz: b,
+                phase: c,
+                shift: d,
+            },
+            3. => Self::SineStep {
+                start: a,
+                end: b,
+                from: c,
+                to: d,
+            },
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyLoad {
     pub body: usize,
@@ -86,6 +115,11 @@ pub use bushing::BushingJacobians;
 pub(crate) const JACOBIAN_DELTA: f64 = 1e-8;
 pub(crate) use bushing::ImplicitTerms;
 mod checkpoint;
+mod custom;
+pub use custom::{
+    BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadJacobians,
+    LoadModel, PairSpringLoad, LOAD_FD_DELTA, MAX_LOADABLES,
+};
 mod link;
 mod node;
 pub use link::LinkLoad;

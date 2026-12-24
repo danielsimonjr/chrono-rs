@@ -12,13 +12,33 @@
 //!
 //! Units: m, s, kg, N, N m, rad.
 //!
-//! Not ported: FEA meshes (`AddCouplingFEAMesh`, `FEA_MESH_NODES`), the
-//! hydrodynamic added mass (`SetAddedMassBlocks`, dynamic added mass), the
-//! YAML model constructor, soft real time and output. A configuration that
-//! needs them is rejected at initialization.
-use super::{Adapter, DataType, Error, MeshType, Participant, Solver};
-use crate::math::{Frame, Vec3};
-use crate::physics::System;
+//! A coupling with added-mass meshes puts the infinite-frequency added mass
+//! of `ChLoadHydrodynamics` on the coupling bodies ([Mbs::set_added_mass_blocks]),
+//! plus the increments that other participants send. It is solved with the
+//! step of the system (module `hydro_load`), which must have no contacts.
+//!
+//! [Mbs::from_yaml] is the constructor from a YAML model. The output frames
+//! of the adapter hold the coupling bodies.
+//!
+//! ANCF cables ([Mbs::set_cables]) exchange the states of their nodes and
+//! take nodal forces (`FEA_MESH_NODES`). They move with the bodies of their own
+//! model ([Motion]), beside the rigid system, and cannot be rolled back: an
+//! implicit window is refused. `FEA_MESH_POINTS` is not implemented in the
+//! C++ either.
+use super::fea::FeaPart;
+use super::{
+    hydro_load, mbs_yaml, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver,
+};
+use crate::chrono_io::output::{BodyState, Components, FrameState};
+use crate::chrono_io::utils_hdf5::{read_double, read_matrix, Quirks};
+use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::cable::Motion;
+use crate::physics::{Body, System};
+use crate::tdpf::added_mass::{
+    shift_self_block, shift_transformation, AddedMass, AddedMassFrame, Matrix6,
+    MAX_BODIES as MAX_HYDRO_BODIES,
+};
+use crate::timer::Timer;
 
 /// Most coupling bodies, and most points on one body.
 pub const MAX_BODIES: usize = 4096;
@@ -27,6 +47,53 @@ pub const MAX_POINTS: usize = 1 << 20;
 /// `BeforeStepDynamicsCallback` and `AfterStepDynamicsCallback`: called with
 /// the system, the step start time and the step size, in seconds.
 pub type StepCallback = Box<dyn FnMut(&mut System, f64, f64)>;
+
+/// A monotonic clock in nanoseconds that advances on its own.
+pub type Clock = Box<dyn FnMut() -> u64>;
+
+/// `m_enforce_realtime` and `m_rt_timer`.
+struct Realtime {
+    on: bool,
+    clock: Option<Clock>,
+    timer: Timer,
+}
+
+impl Realtime {
+    /// The timer starts with the participant, as ChRealtimeStepTimer does.
+    fn new(clock: Option<Clock>) -> Self {
+        let mut timer = Timer::default();
+        let mut clock = clock;
+        if let Some(clock) = &mut clock {
+            timer.start_at(clock(), true);
+        }
+        Self {
+            on: false,
+            clock,
+            timer,
+        }
+    }
+
+    fn platform() -> Option<Clock> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let origin = std::time::Instant::now();
+            Some(Box::new(move || origin.elapsed().as_nanos() as u64))
+        }
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
+    /// `Spin(step)`, if real time is enforced and there is a clock.
+    fn spin(&mut self, step: f64) -> Result<(), Error> {
+        match &mut self.clock {
+            Some(clock) if self.on => self
+                .timer
+                .spin_with(step, clock, |_| std::hint::spin_loop())
+                .ok_or(Error::Solver),
+            _ => Ok(()),
+        }
+    }
+}
 
 /// CouplingBody.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +114,22 @@ struct Checkpoint {
     v: Vec<f64>,
 }
 
+/// The added mass of the coupling bodies.
+#[derive(Debug, Clone, Default)]
+struct Hydro {
+    /// `m_added_mass_blocks`: baseline blocks, 6 × 6n row-major per body.
+    blocks: Option<Vec<Vec<f64>>>,
+    /// `m_added_mass_from_file`.
+    from_file: bool,
+    frame: AddedMassFrame,
+    /// `m_added_mass_ref_points`, in the body reference frames (m).
+    points: Vec<Vec3>,
+    /// `m_added_mass_shifts`, set at initialization.
+    shifts: Vec<Matrix6>,
+    /// `m_hydro_load`, created at initialization.
+    load: Option<AddedMass>,
+}
+
 /// ChPreciceAdapterMbs over a rigid [System]. Use it as the [Solver] of an
 /// [Adapter] that holds the coupling meshes.
 pub struct Mbs {
@@ -59,6 +142,84 @@ pub struct Mbs {
     compiled_quirks: bool,
     /// Gravity of the last `ChSystem::Update` (m/s²), None before the first step.
     updated_gravity: Option<Vec3>,
+    hydro: Hydro,
+    /// Received added-mass increments were rejected; the next step fails.
+    rejected_increments: bool,
+    realtime: Realtime,
+    /// COM accelerations at the last ChSystem::Update, per coupling body, for
+    /// the compiled output.
+    stale: Vec<Accelerations>,
+    /// The solver settings and motors of a YAML model.
+    pub(super) model: Option<mbs_yaml::ModelStep>,
+    pub(super) fea: Option<FeaPart>,
+}
+
+/// `ChFrameMoving` accelerations of the COM frame of a body: of the position
+/// (m/s²) and the second derivative of the quaternion (1/s²).
+type Accelerations = (Vec3, Quat);
+
+fn add(a: Quat, b: Quat) -> Quat {
+    Quat::new(a.w + b.w, a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn pure(v: Vec3) -> Quat {
+    Quat::new(0., v.x, v.y, v.z)
+}
+
+fn accelerations(b: &Body) -> Accelerations {
+    let q = b.orientation;
+    let rate = pure(b.angular_velocity * 0.5) * q;
+    let second = add(
+        pure(b.angular_acceleration * 0.5) * q,
+        pure(b.angular_velocity * 0.5) * rate,
+    );
+    (b.acceleration, second)
+}
+
+/// The reference frame accelerations that ChBodyAuxRef::Update computes at
+/// the current pose and velocity of `b` from the stored COM accelerations.
+fn reference_accelerations(b: &Body, (linear, second): Accelerations) -> (Vec3, Vec3) {
+    let q = b.orientation;
+    let rate = pure(b.angular_velocity * 0.5) * q;
+    // The reference origin in the COM frame.
+    let p = q
+        .conjugate()
+        .rotate(b.reference_moving_frame().frame.position - b.position);
+    let bent = (second * pure(p) * q.conjugate()).vector() * 2.;
+    let turned = (rate * pure(p) * rate.conjugate()).vector() * 2.;
+    (
+        linear + bent + turned,
+        (second * q.conjugate()).vector() * 2.,
+    )
+}
+
+/// What ChOutput::WriteBodies takes from a body; `stale` holds the COM
+/// accelerations of its last ChBodyAuxRef::Update when compiled.
+fn body_state(b: &Body, stale: Option<Accelerations>) -> BodyState {
+    let moving = b.reference_moving_frame();
+    let (ref_acc, ref_ang_acc) = match stale {
+        Some(stale) => reference_accelerations(b, stale),
+        None => (moving.acceleration, b.angular_acceleration),
+    };
+    let turning = |lin_vel, lin_acc, ang_acc, frame: Frame| FrameState {
+        pos: frame.position,
+        rot: frame.rotation,
+        lin_vel,
+        ang_vel: b.angular_velocity,
+        lin_acc,
+        ang_acc,
+    };
+    BodyState {
+        id: b.identifier() as i32,
+        name: b.name().into_owned(),
+        com: turning(
+            b.velocity,
+            b.acceleration,
+            b.angular_acceleration,
+            Frame::new(b.position, b.orientation),
+        ),
+        reference: turning(moving.velocity, ref_acc, ref_ang_acc, moving.frame),
+    }
 }
 
 fn vector(dim: usize, v: Vec3) -> [f64; 3] {
@@ -106,6 +267,12 @@ impl Mbs {
             after: None,
             compiled_quirks: false,
             updated_gravity: None,
+            hydro: Hydro::default(),
+            rejected_increments: false,
+            realtime: Realtime::new(Realtime::platform()),
+            stale: Vec::new(),
+            model: None,
+            fea: None,
         })
     }
 
@@ -150,6 +317,213 @@ impl Mbs {
             accumulator,
         });
         Ok(())
+    }
+
+    /// `EnforceRealtime`: wait after each step until the step size has
+    /// passed since the last wait, or since the participant was created
+    /// (false by default). The wait is a busy wait on the platform clock. In
+    /// Wasm there is no clock: the steps run on without a wait, unless
+    /// [Mbs::set_clock] gives one.
+    pub fn enforce_realtime(&mut self, realtime: bool) {
+        self.realtime.on = realtime;
+    }
+    pub fn realtime(&self) -> bool {
+        self.realtime.on
+    }
+    /// Replaces the clock of the soft real time and restarts its interval.
+    /// The clock must advance between calls, else a wait never ends.
+    pub fn set_clock(&mut self, clock: Clock) {
+        let on = self.realtime.on;
+        self.realtime = Realtime::new(Some(clock));
+        self.realtime.on = on;
+    }
+
+    /// Indexes in the system of the coupling bodies, in the order they were
+    /// added.
+    pub fn coupling_bodies(&self) -> Vec<usize> {
+        self.bodies.iter().map(|c| c.body).collect()
+    }
+
+    /// Points of all coupling bodies and nodes of all coupled cables together.
+    pub fn num_points(&self) -> usize {
+        let nodes = self.fea.as_ref().map_or(0, |f| f.vertices().len());
+        nodes + self.bodies.iter().map(|c| c.points.len()).sum::<usize>()
+    }
+
+    /// The accelerations that the next ChSystem::Update finds, for the
+    /// compiled output.
+    fn stored_accelerations(&self) -> Vec<Accelerations> {
+        if !self.compiled_quirks {
+            return Vec::new();
+        }
+        let bodies = self.bodies.iter().filter_map(|c| self.system.body(c.body));
+        bodies.map(accelerations).collect()
+    }
+
+    /// `m_output_data`: the output state of the coupling bodies, in the
+    /// order they were added. With compiled quirks the accelerations of the
+    /// reference frames lag: the implicit Euler step updates a ChBodyAuxRef
+    /// before it stores the new COM accelerations
+    /// (ChTimestepperImplicit.cpp:678), so ChOutput writes those that follow
+    /// from the previous step.
+    pub fn output_components(&self) -> Components {
+        Components {
+            bodies: self
+                .bodies
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    let stale = self.stale.get(i).copied();
+                    self.system.body(c.body).map(|b| body_state(b, stale))
+                })
+                .collect(),
+            mesh_nodes: self
+                .fea
+                .as_ref()
+                .map(FeaPart::output_nodes)
+                .unwrap_or_default(),
+            ..Components::default()
+        }
+    }
+
+    /// `SetAddedMassBlocks(blocks)`: one baseline block of 6 × 6n
+    /// coefficients (row-major; kg, kg·m, kg·m²) per coupling body, before
+    /// initialization. A coupling without added-mass meshes ignores them.
+    /// The number of blocks and their sizes are checked at initialization. A
+    /// nonfinite value or more than [MAX_HYDRO_BODIES] blocks are rejected
+    /// with the state unchanged.
+    pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), Error> {
+        self.store_blocks(blocks.to_vec(), false)
+    }
+
+    fn store_blocks(&mut self, blocks: Vec<Vec<f64>>, from_file: bool) -> Result<(), Error> {
+        if self.checkpoint.is_some()
+            || blocks.len() > MAX_HYDRO_BODIES
+            || !blocks.iter().flatten().all(|v| v.is_finite())
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.hydro.blocks = Some(blocks);
+        self.hydro.from_file = from_file;
+        Ok(())
+    }
+
+    /// `SetAddedMassBlocks(h5_filename)`: the infinite-frequency added mass
+    /// of a BEMIO file (its bytes), times the density of the file, for the
+    /// coupling bodies added so far. A file without these datasets is
+    /// rejected with the state unchanged.
+    pub fn set_added_mass_file(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if self.bodies.len() > MAX_HYDRO_BODIES {
+            return Err(Error::InvalidInput);
+        }
+        let quirks = Quirks::default();
+        let file = crate::hdf5::File::parse(bytes).map_err(|_| Error::InvalidInput)?;
+        let rho = read_double(&file, "simulation_parameters/rho", quirks)
+            .map_err(|_| Error::InvalidInput)?;
+        let mut blocks = Vec::new();
+        for i in 1..=self.bodies.len() {
+            let name = format!("body{i}/hydro_coeffs/added_mass/inf_freq");
+            let m = read_matrix(&file, &name, quirks).map_err(|_| Error::InvalidInput)?;
+            blocks.push(m.values.iter().map(|v| v * rho).collect());
+        }
+        self.store_blocks(blocks, true)
+    }
+
+    /// `SetAddedMassFrame`: the axes of the coefficients, before
+    /// initialization. Those of a file are always in inertial axes.
+    pub fn set_added_mass_frame(&mut self, frame: AddedMassFrame) -> Result<(), Error> {
+        if self.checkpoint.is_some() {
+            return Err(Error::InvalidInput);
+        }
+        self.hydro.frame = frame;
+        Ok(())
+    }
+
+    /// `SetAddedMassReferencePoints`: the points about which the
+    /// coefficients are given, one per coupling body in its reference frame
+    /// (m), before initialization; none for the reference origins. The
+    /// number is checked at initialization.
+    pub fn set_added_mass_reference_points(&mut self, points: &[Vec3]) -> Result<(), Error> {
+        if self.checkpoint.is_some()
+            || points.len() > MAX_HYDRO_BODIES
+            || !points.iter().all(|p| p.is_finite())
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.hydro.points = points.to_vec();
+        Ok(())
+    }
+
+    /// The added mass applied to the coupling bodies, after initialization
+    /// and with the last received increments; `None` without added mass.
+    pub fn added_mass(&self) -> Option<&AddedMass> {
+        self.hydro.load.as_ref()
+    }
+
+    /// The added-mass part of InitializeParticipant.
+    fn create_load(&self, dynamic: bool) -> Result<Option<(Vec<Matrix6>, AddedMass)>, Error> {
+        let n = self.bodies.len();
+        let zero;
+        let blocks = match (&self.hydro.blocks, dynamic) {
+            (Some(blocks), _) => blocks,
+            (None, true) if n <= MAX_HYDRO_BODIES => {
+                zero = vec![vec![0.; 36 * n]; n];
+                &zero
+            }
+            (None, true) => return Err(Error::AddedMass),
+            (None, false) => return Ok(None),
+        };
+        let (frame, points) = (self.hydro.frame, &self.hydro.points);
+        if blocks.len() != n
+            || !(points.is_empty() || points.len() == n)
+            || (self.hydro.from_file && frame != AddedMassFrame::Inertial)
+        {
+            return Err(Error::AddedMass);
+        }
+        let mut load = AddedMass::new(blocks, frame).map_err(|_| Error::AddedMass)?;
+        let mut shifts = Vec::with_capacity(n);
+        for (i, c) in self.bodies.iter().enumerate() {
+            let point = points.get(i).copied().unwrap_or(Vec3::ZERO);
+            shifts.push(shift_transformation(
+                self.reference(c)?.rotation,
+                point,
+                frame,
+            ));
+        }
+        load.shift(&shifts).map_err(|_| Error::AddedMass)?;
+        Ok(Some((shifts, load)))
+    }
+
+    /// The FEA model of the participant: cables with the bodies that carry
+    /// them, before initialization. Its step size must be that of the
+    /// participant, whose rigid system is stepped beside it. Rejected with
+    /// the state unchanged: another step size, a model that has run or a
+    /// second model.
+    pub fn set_cables(&mut self, motion: Motion) -> Result<(), Error> {
+        if self.checkpoint.is_some()
+            || self.fea.is_some()
+            || motion.time() != 0.
+            || motion.model().timestep != self.time_step
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.fea = Some(FeaPart::new(motion));
+        Ok(())
+    }
+
+    /// The cables of [Mbs::set_cables].
+    pub fn cables(&self) -> Option<&Motion> {
+        self.fea.as_ref().map(FeaPart::motion)
+    }
+
+    /// AddCouplingFEAMesh: the cable `name` of [Mbs::set_cables], all of
+    /// whose nodes are exchanged, before initialization. An unknown name is
+    /// rejected.
+    pub fn add_coupling_mesh(&mut self, name: &str) -> Result<(), Error> {
+        if self.checkpoint.is_some() {
+            return Err(Error::InvalidInput);
+        }
+        self.fea.as_mut().ok_or(Error::InvalidInput)?.couple(name)
     }
 
     /// Reproduce the compiled gravity timing: `ChBody` caches its weight at
@@ -238,9 +612,13 @@ impl Mbs {
                         vertices.extend(c.points.iter().map(|p| c.initial.transform_point(*p)));
                     }
                 }
-                // No FEA mesh is coupled (the C++ asserts one), and
-                // FEA_MESH_POINTS is not implemented in C++ either.
-                MeshType::FeaMeshNodes | MeshType::FeaMeshPoints => return Err(Error::Interface),
+                // The C++ asserts a coupled FEA mesh here.
+                MeshType::FeaMeshNodes => {
+                    let fea = self.fea.as_ref().filter(|f| f.is_coupled());
+                    vertices = fea.ok_or(Error::Interface)?.vertices();
+                }
+                // Not implemented in the C++ either.
+                MeshType::FeaMeshPoints => return Err(Error::Interface),
             }
             meshes.push((mesh.to_owned(), vertices));
         }
@@ -259,8 +637,15 @@ impl Mbs {
                 b.empty_accumulator(c.accumulator);
             }
         }
+        if let Some(fea) = &mut self.fea {
+            fea.clear_forces();
+        }
         for mesh in adapter.mesh_names() {
             let kind = adapter.mesh_type(mesh);
+            if kind == Some(MeshType::FeaMeshNodes) {
+                self.apply_node_forces(adapter, mesh);
+                continue;
+            }
             if !matches!(
                 kind,
                 Some(MeshType::RigidBodyRefs | MeshType::RigidBodyPoints)
@@ -308,9 +693,35 @@ impl Mbs {
         }
     }
 
-    /// The values of one write block of WriteBodyRefData or WriteBodyMeshData.
+    /// ReadFeaNodeData.
+    fn apply_node_forces<P: Participant>(&mut self, adapter: &Adapter<P>, mesh: &str) {
+        let Some(fea) = &mut self.fea else { return };
+        for data in adapter.read_names(mesh) {
+            if adapter.data_used(mesh, data) != Some(true)
+                || adapter.data_type(mesh, data) != Some(DataType::Forces)
+            {
+                continue;
+            }
+            if let (Some(dim), Some(values)) = (
+                adapter.data_dimensions(mesh, data),
+                adapter.data_block(mesh, data),
+            ) {
+                let chunks = values.chunks_exact(dim.max(1));
+                fea.add_forces(chunks.map(|v| read_vector(dim, v)));
+            }
+        }
+    }
+
+    /// The values of one write block of WriteBodyRefData, WriteBodyMeshData or
+    /// WriteFeaNodeData.
     fn values(&self, kind: MeshType, data: DataType, dim: usize) -> Vec<f64> {
         let mut out = Vec::new();
+        if kind == MeshType::FeaMeshNodes {
+            for v in self.fea.iter().flat_map(|f| f.values(data)) {
+                out.extend_from_slice(&vector(dim, v)[..dim]);
+            }
+            return out;
+        }
         for c in &self.bodies {
             let Some(b) = self.system.body(c.body) else {
                 continue;
@@ -369,15 +780,26 @@ impl<P: Participant> Solver<P> for Mbs {
         if self.checkpoint.is_some() {
             return Err(Error::State);
         }
-        if adapter.configuration().added_mass {
-            return Err(Error::AddedMass);
-        }
         let meshes = self.validate(adapter)?;
+        let config = adapter.configuration();
+        let load = if config.added_mass {
+            self.create_load(config.dynamic_added_mass)?
+        } else {
+            None
+        };
         let checkpoint = self.gather()?;
         for (mesh, vertices) in &meshes {
             adapter.register_mesh(mesh, vertices)?;
+            if adapter.mesh_type(mesh) == Some(MeshType::FeaMeshNodes) {
+                let edges = self.fea.as_ref().map(FeaPart::edges).unwrap_or_default();
+                adapter.register_edges(mesh, &edges)?;
+            }
         }
         self.checkpoint = Some(checkpoint);
+        if let Some((shifts, load)) = load {
+            self.hydro.shifts = shifts;
+            self.hydro.load = Some(load);
+        }
         Ok(())
     }
 
@@ -391,7 +813,10 @@ impl<P: Participant> Solver<P> for Mbs {
             let Some(kind) = adapter.mesh_type(mesh) else {
                 continue;
             };
-            if !matches!(kind, MeshType::RigidBodyRefs | MeshType::RigidBodyPoints) {
+            if !matches!(
+                kind,
+                MeshType::RigidBodyRefs | MeshType::RigidBodyPoints | MeshType::FeaMeshNodes
+            ) {
                 continue;
             }
             for data in adapter.write_names(mesh) {
@@ -412,19 +837,25 @@ impl<P: Participant> Solver<P> for Mbs {
     /// OnReadCheckpoint: scatter the saved state. A time other than the
     /// checkpoint time is rejected, as the C++ assertion does.
     fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error> {
-        let c = self.checkpoint.as_ref().ok_or(Error::State)?;
-        if c.time != time {
+        if self.checkpoint.as_ref().ok_or(Error::State)?.time != time {
             return Err(Error::Solver);
         }
+        let stored = self.stored_accelerations();
+        let c = self.checkpoint.as_ref().ok_or(Error::State)?;
         self.system
             .state_scatter(&c.x, &c.v, c.time)
             .map_err(|_| Error::Solver)?;
         self.updated_gravity = Some(self.system.gravity);
+        self.stale = stored;
         Ok(())
     }
 
-    /// OnWriteCheckpoint: gather the state at `time`.
+    /// OnWriteCheckpoint: gather the state at `time`. Refused with cables,
+    /// whose state cannot be restored.
     fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error> {
+        if self.fea.is_some() {
+            return Err(Error::Solver);
+        }
         let mut c = self.gather()?;
         c.time = time;
         self.checkpoint = Some(c);
@@ -439,28 +870,56 @@ impl<P: Participant> Solver<P> for Mbs {
     /// AdvanceParticipant: the callbacks around one system step. A start
     /// time other than the system time is rejected, as in C++.
     fn advance(&mut self, time: f64, dt: f64) -> Result<(), Error> {
-        if time != self.system.time() {
+        if time != self.system.time() || self.rejected_increments {
             return Err(Error::Solver);
         }
         if let Some(f) = self.before.as_mut() {
             f(&mut self.system, time, dt);
         }
+        let stored = self.stored_accelerations();
         let requested = self.system.gravity;
         if self.compiled_quirks {
             self.system.gravity = self.updated_gravity.unwrap_or(requested);
         }
-        let result = self.system.step(dt);
+        let model = self.model.as_ref();
+        let advance = |s: &mut System, dt: f64| match model {
+            Some(model) => model.advance(s, dt),
+            None => s.step(dt).map_err(|_| Error::Solver),
+        };
+        let before = self.fea.is_some().then(|| self.system.clone());
+        let mut result = match &self.hydro.load {
+            Some(load) => {
+                let ids: Vec<usize> = self.bodies.iter().map(|c| c.body).collect();
+                hydro_load::step(&mut self.system, load, &ids, dt, &advance)
+            }
+            None => advance(&mut self.system, dt),
+        };
         self.system.gravity = requested;
-        result.map_err(|_| Error::Solver)?;
+        if let (Ok(()), Some(fea), Some(before)) = (result, &mut self.fea, before) {
+            result = fea.step(dt);
+            if result.is_err() {
+                self.system = before;
+                self.system.gravity = requested;
+            }
+        }
+        result?;
         self.updated_gravity = Some(requested);
+        self.stale = stored;
         if let Some(f) = self.after.as_mut() {
             f(&mut self.system, time, dt);
         }
-        Ok(())
+        self.realtime.spin(dt)
     }
 
+    /// OnWriteOutput: the frame of the coupling bodies.
+    fn on_write_output(&mut self, frame: usize, time: f64, db: &mut OutputDb) -> Result<(), Error> {
+        db.write(frame, time, &[&self.output_components()], &[])
+            .map_err(|_| Error::Solver)
+    }
+
+    /// The gravity of the cables is fixed.
     fn supports_gravity(&self) -> bool {
-        true
+        self.fea.is_none()
     }
     /// GetSolverGravity, in m/s².
     fn gravity(&mut self) -> Vec3 {
@@ -473,5 +932,34 @@ impl<P: Participant> Solver<P> for Mbs {
     /// GetNumFsiBodies.
     fn fsi_bodies(&self) -> usize {
         self.bodies.len()
+    }
+
+    /// OnReadDataAM: the self blocks become the baseline plus the received
+    /// increments, both about the reference points, shifted to the reference
+    /// origins. The baseline never changes, so a repeated window starts from
+    /// it again. Increments that are not finite fail the next step.
+    fn on_read_added_mass(&mut self, blocks: &[Block]) {
+        let n6 = 6 * self.bodies.len();
+        let hydro = &mut self.hydro;
+        let updated = hydro.load.as_mut().is_some_and(|load| {
+            let own: Vec<Matrix6> = blocks
+                .iter()
+                .enumerate()
+                .zip(&hydro.shifts)
+                .map(|((i, block), shift)| {
+                    let mut sum = *block;
+                    if let Some(baseline) = hydro.blocks.as_ref().and_then(|b| b.get(i)) {
+                        for (r, line) in sum.iter_mut().enumerate() {
+                            for (c, v) in line.iter_mut().enumerate() {
+                                *v += baseline[r * n6 + 6 * i + c];
+                            }
+                        }
+                    }
+                    shift_self_block(&sum, shift)
+                })
+                .collect();
+            load.update_self_blocks(&own).is_ok()
+        });
+        self.rejected_increments = !updated;
     }
 }

@@ -81,6 +81,32 @@ fn check_dbp(
     }
 }
 
+/// The files of OutputData(0) after the last step of the rigid run, character
+/// for character (vehicle-cosim-tire-output.csv).
+fn check_tire_files(files: &TireFiles) {
+    let table = include_str!("vehicle-cosim-tire-output.csv");
+    // The tokens of each line joined again: by two spaces in results.dat, with
+    // a space after each in the files of ChWriterCSV.
+    let lines = |kind: &str| {
+        let rows: Vec<Vec<&str>> = table
+            .lines()
+            .filter_map(|l| l.strip_prefix(kind))
+            .map(|l| l.split(',').collect())
+            .collect();
+        assert!(!rows.is_empty());
+        rows
+    };
+    let csv = |kind: &str| -> String {
+        let rows = lines(kind);
+        rows.iter().map(|r| r.join(" ") + " \n").collect()
+    };
+    let results: String = lines("E,").iter().map(|r| r.join("  ") + "\n").collect();
+    assert_eq!(files.results, results);
+    assert_eq!(files.mesh_info, csv("I,"));
+    assert_eq!(files.mesh_state, csv("V,"));
+    assert_eq!(files.terrain_force, csv("L,"));
+}
+
 fn replay(name: &str, text: &str, make_tire: fn() -> ReplayTire) {
     let trace = Trace::parse(text).unwrap();
     assert_eq!(trace.ranks.len(), 3);
@@ -117,6 +143,9 @@ fn replay(name: &str, text: &str, make_tire: fn() -> ReplayTire) {
     assert_eq!(setup.load_mass, vec![w.spindle_load() + w.physics.mass()]);
     match &w.physics {
         ReplayTire::Rigid(rigid) => {
+            if name == "rigid" {
+                check_tire_files(&rigid.output().unwrap());
+            }
             // The C++ rigid tire node reports the mass of its ChPart, which the
             // co-simulation never initializes: 0 instead of 37.6 kg.
             assert_eq!(m.tire_info(), &[[0., 0.4699, 0.254]]);

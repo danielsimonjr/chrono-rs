@@ -324,21 +324,66 @@ pub extern "C" fn hexa_mesh_load(id: usize, fx: f64, fy: f64, fz: f64) -> bool {
     })
 }
 
+/// A `ChLoaderPressure` of `pressure` Pa on face `face` of element `element` with `points` Gauss points per
+/// direction; `flags` bit 0 makes it stiff and bit 1 gives the compiled load. Returns the load number, or -1.
 #[no_mangle]
-pub extern "C" fn hexa_mesh_static(tolerance: f64, max_iterations: usize) -> bool {
+pub extern "C" fn hexa_mesh_face_pressure(
+    element: u32,
+    face: u32,
+    pressure: f64,
+    points: u32,
+    flags: u32,
+) -> i32 {
+    if flags > 3 {
+        return -1;
+    }
     MESH.with_borrow_mut(|slot| {
         slot.as_mut()
-            .is_some_and(|m| m.solve_static_linear(tolerance, max_iterations).is_ok())
+            .and_then(|m| {
+                m.add_face_pressure(
+                    element as usize,
+                    face as usize,
+                    pressure,
+                    points as usize,
+                    flags & 1 != 0,
+                    flags & 2 != 0,
+                )
+                .ok()
+            })
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(-1)
     })
 }
 
+/// One linear static step (`DoStaticLinear`) with the sparse LU of the mixed mesh.
 #[no_mangle]
-pub extern "C" fn hexa_mesh_step(dt: f64, tolerance: f64, max_iterations: usize) -> bool {
+pub extern "C" fn hexa_mesh_static() -> bool {
     MESH.with_borrow_mut(|slot| {
-        slot.as_mut().is_some_and(|m| {
-            m.step_chrono_implicit(dt, tolerance, max_iterations)
-                .is_ok()
+        slot.as_mut()
+            .is_some_and(|m| m.solve_static_linear().is_ok())
+    })
+}
+
+/// Replay the compiled linearized implicit Euler step (`set_compiled_quirks`), which damps a force with a damping
+/// Jacobian twice: 1 on, 0 off (the default adds `dt R v`). False for another value or without a mesh, which keep
+/// the setting.
+#[no_mangle]
+pub extern "C" fn hexa_mesh_compiled_quirks(on: u32) -> bool {
+    on <= 1
+        && MESH.with_borrow_mut(|slot| {
+            slot.as_mut().is_some_and(|m| {
+                m.set_compiled_quirks(on == 1);
+                true
+            })
         })
+}
+
+/// One linearized implicit Euler step of `dt` seconds.
+#[no_mangle]
+pub extern "C" fn hexa_mesh_step(dt: f64) -> bool {
+    MESH.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|m| m.step_chrono_implicit(dt).is_ok())
     })
 }
 

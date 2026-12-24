@@ -103,8 +103,9 @@ fn mirrored_joint_frames_moving_chassis_and_steering_mount() {
         else {
             panic!()
         };
-        assert_eq!((a, b), (axle.struts[i], axle.uprights[i]));
-        near(strut.direction_to_world(axis_a), z);
+        // The second body of the ChLinkLock, the upright, carries the guide axis.
+        assert_eq!((a, b), (axle.uprights[i], axle.struts[i]));
+        near(world.body(a).unwrap().direction_to_world(axis_a), z);
         near(world.body(b).unwrap().direction_to_world(axis_b), z);
         let Joint::Anchored {
             a,
@@ -143,14 +144,17 @@ fn mirrored_joint_frames_moving_chassis_and_steering_mount() {
         assert!(
             (train.shafts[axle.shafts[i]].speed + wheel.angular_velocity.dot(axis)).abs() < 1e-9
         );
+        // ChMacPhersonStrut.cpp:178: a ChLinkLockRevolute(spindle, upright) on spindleRot * X(-pi / 2).
         let Joint::Anchored {
-            rotation: Rotation::Hinge { axis_b, .. },
+            a,
+            rotation: Rotation::LockRevolute { marker_a, .. },
             ..
         } = world.joints[axle.hubs[i]]
         else {
             panic!()
         };
-        near(axis_b, Vec3::Y);
+        assert_eq!(a, axle.spindles[i]);
+        near(marker_a.rotate(Vec3::Z), Vec3::Y);
     }
 }
 
@@ -198,7 +202,8 @@ fn initial_tension_shortens_both_struts_along_guides() {
         let travel = world.body(b).unwrap().point_to_world(local_b) - guide.point_to_world(local_a);
         let axis = guide.direction_to_world(axis_a);
         assert!(travel.cross(axis).norm() < 1e-7);
-        assert!((travel.dot(axis) - (initial - left)).abs() < 1e-7);
+        // The strut slides down the guide of the rising upright.
+        assert!((travel.dot(axis) + (initial - left)).abs() < 1e-7);
         assert!(world.spring_state(axle.shocks[i]).unwrap().force > 0.);
     }
 }

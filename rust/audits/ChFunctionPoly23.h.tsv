@@ -2,10 +2,10 @@ name	line	rust	js	evidence
 class ChApi ChFunctionPoly23	29	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law. Amplitude, start and end are arguments.
 ChFunctionPoly23()	31	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: amplitude 1, start 0, end 1.
 ChFunctionPoly23(double ampl, double x_start, double x_end)	32	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture id 5.
-ChFunctionPoly23(const ChFunctionPoly23& other)	33	missing	missing	missing — not needed: plain values are Copy.
-~ChFunctionPoly23()	34	missing	missing	missing — not needed: automatic cleanup.
-Clone()	37	missing	missing	missing — not needed: plain values are Copy.
-GetType()	39	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+ChFunctionPoly23(const ChFunctionPoly23& other)	33	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionPoly23()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	37	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	39	rust/src/function_law.rs Poly23Function::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	41	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 0, both sides of the interval.
 GetDer(double x)	42	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
 GetDer2(double x)	43	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2.
@@ -13,9 +13,9 @@ GetDer3(double x)	44	rust/src/functions.rs poly23	createScalarFunctions.poly23	r
 SetStartArg(double x_start)	47	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument. An empty interval gives NaN.
 SetEndArg(double x_end)	50	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument. An empty interval gives NaN.
 SetAmplitude(double ampl)	53	rust/src/functions.rs poly23	createScalarFunctions.poly23	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument.
-GetStart()	56	missing	missing	missing — The stateless law takes the start as an argument.
-GetEnd()	59	missing	missing	missing — The stateless law takes the end as an argument.
-GetAmplitude()	62	missing	missing	missing — The stateless law takes the amplitude as an argument.
+GetStart()	56	rust/src/function_law.rs Poly23Function::start	createFunctionLaw law.getStart	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 0, then 1.
+GetEnd()	59	rust/src/function_law.rs Poly23Function::end	createFunctionLaw law.getEnd	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1, then 3.
+GetAmplitude()	62	rust/src/function_law.rs Poly23Function::amplitude	createFunctionLaw law.getAmplitude	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1, then -2.
 GetPositiveAccelerationCoeff()	64	rust/src/functions.rs MotionCoefficients::POLY23	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 6.0.
 GetNegativeAccelerationCoeff()	65	rust/src/functions.rs MotionCoefficients::POLY23	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 6.0.
 GetVelocityCoefficient()	66	rust/src/functions.rs MotionCoefficients::POLY23	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 1.5.

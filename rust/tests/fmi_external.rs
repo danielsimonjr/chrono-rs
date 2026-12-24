@@ -295,3 +295,40 @@ fn refused_update_restores_the_states() {
         assert_eq!(fmu.states(), states.as_slice());
     }
 }
+
+/// The structure of the demo units (vdpFMU.cpp:105-108 of both versions):
+/// der(x) depends on v; der(v) on x, v and mu, as a derivative and as a
+/// declared dependency. The input u is not listed, as in the C++.
+#[test]
+fn derivative_dependencies_match_the_demo_units() {
+    use chrono_rs::fmi2::units::Model;
+    for v in [Version::Fmi2, Version::Fmi3] {
+        let d = VanDerPol::new(v).table().unwrap().description().unwrap();
+        let r = |n: &str| d.reference(n).unwrap();
+        let deps = |of: &str| -> Vec<u32> {
+            let mut list = d
+                .derivatives
+                .iter()
+                .find(|(x, _)| *x == r(of))
+                .unwrap_or_else(|| panic!("{of} is not a derivative"))
+                .1
+                .clone();
+            list.sort();
+            list
+        };
+        let mut xvmu = vec![r("x"), r("v"), r("mu")];
+        xvmu.sort();
+        assert_eq!(deps("der(v)"), xvmu, "{v:?}");
+        assert_eq!(deps("der(x)"), vec![r("v")], "{v:?}");
+        let mut unknown = d
+            .initial_unknowns
+            .iter()
+            .find(|(x, _)| *x == r("der(v)"))
+            .map(|(_, l)| l.clone())
+            .unwrap_or_default();
+        unknown.sort();
+        if v == Version::Fmi2 {
+            assert_eq!(unknown, xvmu);
+        }
+    }
+}

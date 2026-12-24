@@ -482,24 +482,26 @@ for (const angled of [false, true]) {
     const drive = sim.addHmmwv4WD(chassis, wheels);
     assert.deepEqual(drive, { drive: 5, branches: [6, 7], carriers: [8, 9],
         differentials: [1, 3, 5], locks: [2, 4, 6], gears: [1, 2] });
-    assert.throws(() => sim.spindleTorques(drive), RangeError);
+    assert.throws(() => sim.drivelineSpindleTorques(drive), RangeError);
     train.setTorque(drive.drive, 10);
     sim.step(0.01);
-    const open = sim.spindleTorques(drive);
+    const open = sim.drivelineSpindleTorques(drive);
     assert.equal(open.length, 4);
     assert.ok(Math.abs(open[0]) > 0.1);
     near(open[0], open[1]);
     near(open[2], open[3]);
-    assert.throws(() => sim.spindleTorques({ ...drive, locks: drive.differentials }), RangeError);
+    // IDs that addHmmwv4WD did not return have no driveline handle.
+    assert.throws(() => sim.drivelineSpindleTorques({ ...drive, locks: drive.differentials }), RangeError);
     for (const id of drive.locks) train.setModulation(id, 1);
     train.setTorque(wheels[0], 4);
     train.setTorque(wheels[3], -2);
     const replay = await createShaftCoupledSystem(module);
     replay.restore(sim.checkpoint());
-    assert.deepEqual(replay.spindleTorques(drive), open);
+    // The replay and a restored system take the driveline IDs again.
+    assert.deepEqual(replay.drivelineSpindleTorques(drive), open);
     for (const system of [sim, replay]) {
         system.step(0.01);
-        const torques = system.spindleTorques(drive);
+        const torques = system.drivelineSpindleTorques(drive);
         for (const axle of [1, 2]) {
             const [, left, right] = system.train.planetaryTorques(drive.differentials[axle]);
             const lock = system.train.reaction(drive.locks[axle]);
@@ -638,7 +640,7 @@ for (const n of [2, 4]) {
     assert.equal(line.carriers.length, n / 2);
     sim.train.setTorque(line.drive, 10);
     sim.step(0.01);
-    assert.equal(sim.spindleTorques(line).length, n);
+    assert.equal(sim.drivelineSpindleTorques(line).length, n);
     line.carriers.forEach((id, i) => {
         const input = sim.train.state(line.branches[i]).speed;
         assert.ok(input > 0);
@@ -698,14 +700,19 @@ for (const model of ["hmmwv", "mrole"]) {
         if (n === 6) sim.train.setModulation(drive.hangOn, 1);
         sim.train.setTorque(drive.drive, 10);
         sim.step(0.01);
-        const torques = sim.spindleTorques(drive);
+        const torques = sim.drivelineSpindleTorques(drive);
         assert.equal(torques.length, n);
         assert.ok(torques.some(t => Math.abs(t) > 0.01));
         // Spindle torque opposes the axle shaft's change in angular momentum.
         wheels.forEach((id, i) => near(torques[i] * 0.01, -(1 + i) * sim.train.state(id).speed));
         const replay = await createShaftCoupledSystem(module);
         replay.restore(sim.checkpoint());
-        assert.deepEqual(replay.spindleTorques(drive), torques);
+        assert.deepEqual(replay.drivelineSpindleTorques(drive), torques);
+        sim.restore(sim.checkpoint());
+        assert.deepEqual(sim.drivelineSpindleTorques(drive), torques);
+        // IDs that are not those of a driveline are refused; copies of the same IDs share one handle.
+        assert.throws(() => replay.drivelineSpindleTorques({ ...drive, locks: drive.differentials }), RangeError);
+        for (let i = 0; i < 20; i++) assert.deepEqual(replay.drivelineSpindleTorques({ ...drive }), torques);
         for (const system of [sim, replay]) {
             for (const lock of drive.locks) system.train.setModulation(lock, 1);
             system.step(0.01);
@@ -1665,13 +1672,16 @@ for (const manual of [false, true]) {
     assert.equal(selected().gear, 2);
     assert.equal(selected().automatic, false);
     const checkpoint = sim.checkpoint();
-    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1],
-                        manual ? [0.7, "auto"] : [0.7, 1, 0.5]]) {
+    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1]]) {
         assert.throws(() => control(...args), RangeError);
         assert.deepEqual(sim.checkpoint(), checkpoint);
     }
     if (manual) {
         assert.equal(power.converter, null);
+        // A manual gearbox keeps its gear without a shift command.
+        control(0.2, "auto");
+        assert.equal(selected().gear, 2);
+        assert.equal(selected().automatic, false);
         control(0.2, 0);
         sim.step(0.001);
         near(sim.train.reaction(power.clutch), 0);
@@ -1680,6 +1690,9 @@ for (const manual of [false, true]) {
     } else {
         assert.equal(power.clutch, null);
         assert.equal(sim.train.converterState(power.converter).torques.length, 3);
+        // A torque converter ignores the clutch pedal.
+        control(0.2, 2, 0.5);
+        assert.deepEqual(sim.checkpoint(), checkpoint);
         control(0.2, "auto");
         assert.equal(selected().gear, 2);
         assert.equal(selected().automatic, true);
@@ -2760,8 +2773,10 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     // Isolate a rolling wall contact from a pair of touching spheres.
-    // Neither needs tangential sliding friction.
+    // Rolling resistance needs a friction mode; a coefficient without
+    // tangential stiffness or damping adds no sliding force.
     const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],
+        friction: { coefficient: 1, stiffness: 0, damping: 0 },
         min: [-5, -5, 0], max: [5, 5, 5],
         particles: [
             { position: [-3, 0, 0.75], angularVelocity: [0, 2, 0] },

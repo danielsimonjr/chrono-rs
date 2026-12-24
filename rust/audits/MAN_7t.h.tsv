@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 MAN_7t()	50	missing — a wrapper of MAN_7t_Vehicle, which no table holds	missing	missing — a wrapper of MAN_7t_Vehicle, which no table holds
 MAN_7t(ChSystem* system)	51	missing — a wrapper of MAN_7t_Vehicle, which no table holds	missing	missing — a wrapper of MAN_7t_Vehicle, which no table holds
-~MAN_7t()	53	missing — a wrapper of MAN_7t_Vehicle, which no table holds	missing	missing — a wrapper of MAN_7t_Vehicle, which no table holds
+~MAN_7t()	53	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	55	missing — a wrapper of MAN_7t_Vehicle, which no table holds	missing	missing — a wrapper of MAN_7t_Vehicle, which no table holds
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	56	missing — a wrapper of MAN_7t_Vehicle, which no table holds	missing	missing — a wrapper of MAN_7t_Vehicle, which no table holds
 SetChassisFixed(bool val)	58	missing — a wrapper of MAN_7t_Vehicle, which no table holds	missing	missing — a wrapper of MAN_7t_Vehicle, which no table holds

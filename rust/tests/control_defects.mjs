@@ -87,7 +87,20 @@ for (const [, , distance, compiled, expected] of scenarios(7)) {
     const { output } = c.advance(rest, { targetSpeed: 12, followingTime: 3, minDistance: 2, distance }, 0.1);
     near("documented output", output, expected, 1e-11);
     if (distance !== 1) assert.ok(Math.abs(output - compiled) > 0.3);
+    // compiled_quirks: the C++ scaling (ChAdaptiveSpeedController.cpp:89 and :115).
+    const q = await createAdaptiveSpeedController(module, { gains: [1, 0, 0] });
+    q.setCompiledQuirks(true);
+    q.reset(rest);
+    near("compiled output", q.advance(rest, { targetSpeed: 12, followingTime: 3, minDistance: 2, distance }, 0.1).output,
+        compiled, 1e-11);
 }
+// Analytic, at 1 m/s: distance 1.9 m scales to 2.8 m in the C++ code, above the minimum: no braking.
+const quirky = await createAdaptiveSpeedController(module, { gains: [1, 0, 0] });
+quirky.setCompiledQuirks(true);
+quirky.reset(rest);
+near("compiled 1.9 m", quirky.advance(rest, { targetSpeed: 12, followingTime: 3, minDistance: 2, distance: 1.9 }, 0.1).output,
+    2.8 / 3 - 1, 1e-12);
+assert.throws(() => quirky.setCompiledQuirks(1), RangeError);
 assert.deepEqual(scenarios(8)[0].slice(2), [-1, 1]);
 const speed = await createAdaptiveSpeedController(module, { gains: [1, 0, 0] });
 speed.reset(rest);

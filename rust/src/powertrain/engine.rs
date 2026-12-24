@@ -1,18 +1,18 @@
 //! JSON engine models following ChEngineSimple and ChEngineSimpleMap.
-use super::SimpleEngine;
+use super::{EngineTemplate, SimpleEngine};
 use crate::{shaft::lookup, vehicle_json::Object};
 use std::f64::consts::TAU;
 
 pub(super) const RPM_TO_RAD_S: f64 = TAU / 60.;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EngineModel {
     Simple(SimpleEngine),
     Map(EngineMap),
 }
 
 /// Validated zero- and full-throttle curves with speeds stored in rad/s.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EngineMap {
     max_speed: f64,
     zero: Vec<[f64; 2]>,
@@ -37,7 +37,28 @@ pub(super) fn curve(pairs: &[[f64; 2]]) -> Option<Vec<[f64; 2]>> {
     Some(map)
 }
 
+impl EngineMap {
+    /// `ChEngineSimpleMap::GetMaxEngineSpeed` in rad/s.
+    pub fn max_engine_speed(&self) -> f64 {
+        self.max_speed
+    }
+
+    /// `ChEngineSimpleMap::SetEngineTorqueMaps`: the knots (speed in rad/s,
+    /// torque in N·m) at zero and at full throttle.
+    pub fn torque_maps(&self) -> [&[[f64; 2]]; 2] {
+        [&self.zero, &self.full]
+    }
+}
+
 impl EngineModel {
+    /// `GetTemplateName` of the engine class.
+    pub fn template(&self) -> EngineTemplate {
+        match self {
+            Self::Simple(_) => EngineTemplate::Simple,
+            Self::Map(_) => EngineTemplate::SimpleMap,
+        }
+    }
+
     /// Parse an EngineSimple description (rad/s) or EngineSimpleMap
     /// description (RPM). Map knots must have strictly increasing speeds.
     pub fn from_json(text: &str) -> Option<Self> {
@@ -60,6 +81,16 @@ impl EngineModel {
                 }))
             }
             _ => None,
+        }
+    }
+
+    /// `GetMotorSpeed` after a Synchronize with `speed` in rad/s: the speed
+    /// as given for ChEngineSimple, clamped to zero and the maximum engine
+    /// speed for ChEngineSimpleMap.
+    pub fn reported_speed(&self, speed: f64) -> f64 {
+        match self {
+            Self::Simple(_) => speed,
+            Self::Map(map) => speed.clamp(0., map.max_speed),
         }
     }
 

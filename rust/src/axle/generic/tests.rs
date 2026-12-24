@@ -127,11 +127,13 @@ fn wishbone_mirrors_frames_and_steering_anchors_before_mounting() {
             point(Vec3::new(-0.04, 0.91, -0.026)),
         );
         near(body(spindle).angular_velocity, spin[i] * wheel_axis);
-        let Rotation::Hinge { axis_b, .. } = anchored(&world, axle.hubs[i], (upright, spindle))
+        // ChGenericWheeledSuspension.cpp:449: a ChLinkLockRevolute(spindle, support) whose Z is the hinge.
+        let Rotation::LockRevolute { marker_a, .. } =
+            anchored(&world, axle.hubs[i], (spindle, upright))
         else {
             panic!()
         };
-        near(axis_b, -Vec3::Y);
+        near(marker_a.rotate(Vec3::Z), -Vec3::Y);
         let shaft = axle.shafts[i];
         assert!((train.shafts[shaft].speed + spin[i]).abs() < 1e-12);
         assert_eq!(train.shafts[shaft].inertia, 0.4);
@@ -196,7 +198,7 @@ fn uaz_shared_tube_explicit_knuckles_and_mirrored_torsions() {
             joint(18 + i, (tube, ids[i])),
             Rotation::Hinge { .. }
         ));
-        anchored(&world, axle.hubs[i], (ids[i], axle.spindles[i]));
+        anchored(&world, axle.hubs[i], (axle.spindles[i], ids[i]));
         let state = world.spring_state(axle.springs[i]).unwrap();
         assert!((state.length - 0.2).abs() < 1e-12);
         assert!(state.force.abs() < 1e-7);
@@ -263,7 +265,7 @@ fn named_attachment_overrides_and_optional_steering() {
         .unwrap();
     assert_eq!(axle.antiroll, Some([axle.bodies[0], axle.bodies[1]]));
     for i in 0..2 {
-        anchored(&world, axle.hubs[i], (axle.bodies[2 + i], axle.spindles[i]));
+        anchored(&world, axle.hubs[i], (axle.spindles[i], axle.bodies[2 + i]));
         assert!(matches!(
             world.joints[axle.distances[i]],
             Joint::DistanceAt { a: 0, .. }
@@ -402,7 +404,11 @@ fn malformed_parts_do_not_create_partial_definitions() {
             r#""Antiroll Body": "Missing""#,
         ),
         (HMMWV, r#""Body2": "UCA""#, r#""Body2": "Missing""#),
-        (HMMWV, r#""Steering""#, r#""Subchassis""#),
+        (
+            HMMWV,
+            r#""Attachment Body": "Upright""#,
+            r#""Attachment Body": "Subchassis""#,
+        ),
         (HMMWV, r#""Revolute""#, r#""Unsupported""#),
         (HMMWV, r#""Revolute""#, r#""Revolute", "Bushing Data": {}"#),
         (HMMWV, "[ 1, 0, 0, 0 ]", "[ 0, 0, 0, 0 ]"),
@@ -417,6 +423,9 @@ fn malformed_parts_do_not_create_partial_definitions() {
         assert_ne!(bad, file);
         assert!(GenericSpec::from_json(&bad).is_none(), "{from} -> {to}");
     }
+    let hung = HMMWV.replacen(r#""Steering""#, r#""Subchassis""#, 1);
+    let spec = GenericSpec::from_json(&hung).unwrap();
+    assert!(spec.requires_subchassis() && !spec.requires_steering());
 }
 
 #[test]

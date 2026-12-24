@@ -343,14 +343,15 @@ for (const file of manifests) {
         for (let i = 0; i < steps; i++) {
             assert.doesNotThrow(() => system.step(0.0001), `${file}, step ${i + 1}`);
         }
-        assert.equal(system.spindleTorques(line).length, 2 * driven.length, file);
+        // The driveline handle belongs to the system that installed it; the replay is checked by its checkpoint.
+        if (system === sim) assert.equal(system.drivelineSpindleTorques(line).length, 2 * driven.length, file);
     }
     if (checkSteering) {
         const { displacement, target } = world.steeringState(steering.actuator);
         const pivot = steeringSpec[rotary ? "Pitman Arm" : "Revolute Joint"];
         assert.ok(Math.abs(target + 0.0001 * pivot["Maximum Angle (deg)"] * Math.PI / 180) < 1e-12, file);
         assert.ok(Math.abs(displacement - target) < 1e-7, file);
-        const torques = sim.spindleTorques(line);
+        const torques = sim.drivelineSpindleTorques(line);
         assert.ok(torques.every(Number.isFinite) && torques.some(t => Math.abs(t) > 1e-6), file);
     }
     for (const [i, brake] of brakes.entries()) {
@@ -446,8 +447,8 @@ for (const file of [...multiManifests, ...xwdManifests]) {
         steering.forEach(({ actuator }, i) => system.world.setSteering(actuator, i ? -0.0001 : 0.0001));
         system.step(0.0001);
         assert.equal(system.world.brakeState(brakes.at(-1)).modulation, 0.01, file);
-        if (xwd) continue;
-        const torques = system.spindleTorques(line);
+        if (xwd || system !== sim) continue;
+        const torques = system.drivelineSpindleTorques(line);
         assert.equal(torques.length, 2 * driven.length, file);
         assert.ok(torques.every(Number.isFinite) && torques.some(t => Math.abs(t) > 1e-6), file);
     }
@@ -634,10 +635,11 @@ const walkingBeam = "mtv/vehicle/MTV_Vehicle_WalkingBeam.json";
         system.train.setModulation(brakes[5].clutch, 0.01);
         system.world.setSteering(steering[0].actuator, 0.0001);
         system.step(0.0001);
-        const torques = system.spindleTorques(line);
+        assert.equal(system.brakeLimit(brakes[5]), 75);
+        if (system !== sim) continue;
+        const torques = system.drivelineSpindleTorques(line);
         assert.equal(torques.length, 4);
         assert.ok(torques.every(Number.isFinite) && torques.some(t => Math.abs(t) > 1e-6));
-        assert.equal(system.brakeLimit(brakes[5]), 75);
     }
     const { target, displacement } = world.steeringState(steering[0].actuator);
     assert.ok(Math.abs(target + 0.0001 * 22.7 * Math.PI / 180) < 1e-12);
@@ -1046,8 +1048,9 @@ function checkPrimaxx(world, axle, location, file) {
         const rise = 0.197 / Math.hypot(0.629, 0.197);
         assert.ok(Math.abs(world.directionToWorld(beam, [0, 0, 1])[2] - rise) < 1e-10, file);
     }
-    // ChHendricksonPRIMAXX initializes both elements at their installed length.
-    for (const [i, length] of [0.25, 0.347, 0.25, 0.347].entries()) {
+    // ChHendricksonPRIMAXX initializes both elements at their installed length. The springs follow the order of its
+    // ReportSuspensionForce: ShockLB (0.347 m), then ShockAH (0.25 m), per side.
+    for (const [i, length] of [0.347, 0.25, 0.347, 0.25].entries()) {
         const state = world.springState(axle.springs[i]);
         assert.ok(Math.abs(state.length - length) < 1e-10 && Math.abs(state.force) < 1e-7, file);
     }
@@ -1085,7 +1088,7 @@ for (const { file, text, template } of [...genericAxles, ...primaxxAxles]) {
         for (const [i, id] of axle.springs.entries()) {
             const { velocity, force } = world.springState(id);
             assert.ok(Math.abs(velocity + 1) < 1e-10, file);
-            assert.ok(Math.abs(force - (i % 2 ? 0 : 22459)) < 1e-7, file);
+            assert.ok(Math.abs(force - (i % 2 ? 22459 : 0)) < 1e-7, file); // ShockAH second, as above
         }
         world.setVelocity(housing, [0, 0, 0]);
         // The C++ transverse beam is a free 1 kg body.

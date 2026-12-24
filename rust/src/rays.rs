@@ -22,7 +22,9 @@ pub use camera::{
     MAX_FILM,
 };
 pub use light::Light;
-pub use material::{Hapke, Material, Reflectance, Textures};
+pub use material::{
+    BsdfType, Hapke, Material, Reflectance, TextureFiles, TextureMap, Textures, MAX_TEXTURE_NAME,
+};
 pub use mesh::Mesh;
 pub use random::Random;
 pub(crate) use scene::{blend, key_interval, valid_rotation, Inverse};

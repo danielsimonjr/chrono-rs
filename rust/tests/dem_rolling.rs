@@ -7,7 +7,20 @@ use chrono_rs::{
 
 const DT: f64 = 0.01;
 
+// Rolling resistance acts only outside the frictionless mode. A friction
+// coefficient with no tangential stiffness or damping selects single-step
+// friction without a tangential force.
 fn system(damping: f64) -> Dem {
+    let mut dem = frictionless(damping);
+    assert!(dem.set_friction(Friction {
+        coefficient: 1.,
+        stiffness: 0.,
+        damping: 0.,
+    }));
+    dem
+}
+
+fn frictionless(damping: f64) -> Dem {
     Dem::new(
         1.,
         2.,
@@ -149,4 +162,22 @@ fn invalid_coefficients_and_late_failure_preserve_the_previous_state() {
     replay.step(DT).unwrap();
     assert!(dem.angular_velocity(id).unwrap().x < spin.x);
     assert_eq!(dem.checkpoint().unwrap(), replay.checkpoint().unwrap());
+}
+
+#[test]
+fn frictionless_contacts_have_no_rolling_resistance() {
+    // ChDemSMC.cuh evaluates computeRollingAngAcc inside the friction
+    // branch, so SetRollingMode has no effect while the friction mode is
+    // FRICTIONLESS (ChSystemDem.h, SetRollingMode).
+    let mut dem = frictionless(0.);
+    let a = dem
+        .add_particle(Vec3::new(-0.875, 0., 3.), Vec3::ZERO)
+        .unwrap();
+    dem.add_particle(Vec3::new(0.875, 0., 3.), Vec3::ZERO)
+        .unwrap();
+    let w = Vec3::new(2., 4., 3.);
+    assert!(dem.set_angular_velocity(a, w));
+    assert!(dem.set_rolling_resistance(0.32, 0.32));
+    dem.step(DT).unwrap();
+    assert_eq!(dem.angular_velocity(a), Some(w));
 }

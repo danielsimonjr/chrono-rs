@@ -1,6 +1,6 @@
 //! Boundary spheres exchange forces with grains one step out of phase.
 use chrono_rs::{
-    dem::{Dem, Error, Friction, Integrator, Material, Sphere},
+    dem::{restitution_beta, Dem, Error, Friction, Integrator, Material, Sphere},
     math::Vec3,
 };
 
@@ -90,10 +90,13 @@ fn fixed_boundaries_reverse_only_the_spring_and_use_relative_velocity() {
             d.add_particle(3.5 * Vec3::X, 0.5 * Vec3::X).unwrap();
             d.step(0.01).unwrap();
             // Combined Young's modulus 150 Pa, reduced mass 1.5 kg,
-            // restitution beta = -1/sqrt(2) for a unit separating speed.
+            // restitution beta = -1/sqrt(2) for a unit separating speed, as
+            // the double formula gives it; the float lines of the C++ give
+            // restitution_beta.
             let sn = 300. * 0.5_f64.sqrt();
+            let beta = restitution_beta((-std::f64::consts::PI).exp(), true);
             let (spring, damper) = if materials {
-                (sn / 3., (2.5 * sn).sqrt())
+                (sn / 3., (2.5 * sn).sqrt() * -beta * 2_f64.sqrt())
             } else {
                 (50., 4.)
             };

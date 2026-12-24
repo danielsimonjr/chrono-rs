@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 class ChApi ChCone	27	rust/src/geometry/quadric.rs Cone	coneProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local solid properties plus optional connected mesh.
-ChCone()	29	missing	missing	missing — Zero dimensions yield no valid mass properties.
+ChCone()	29	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero size.
 ChCone(dimensions)	30	rust/src/geometry/quadric.rs Cone::new	coneProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Positive dimensions with finite moments.
 ChCone(source)	31	rust/src/geometry/quadric.rs Cone::Copy	coneProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Immutable shape values.
-~ChCone()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChCone()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone	35	rust/src/geometry/quadric.rs Cone::Clone	coneProperties	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Value copies, no virtual heap ownership.
 GetType	38	rust/src/geometry/quadric.rs Cone::to_archive	coneProperties.type	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named) — Archive and JS type tags.
 GetVolume	41	rust/src/geometry/quadric.rs Cone::properties().volume	coneProperties.volume	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
@@ -11,7 +11,7 @@ GetGyration	44	rust/src/geometry/quadric.rs Cone::properties().chrono_gyration	c
 GetBoundingBox	47	rust/src/geometry/quadric.rs Cone::properties().bounds	coneProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
 GetBoundingSphereRadius	50	rust/src/geometry/quadric.rs Cone::properties().bounding_radius	coneProperties.boundingRadius	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
 Barycenter	53	rust/src/geometry/quadric.rs Cone::properties().chrono_barycenter	coneProperties.chronoBarycenter	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.
-Evaluate	56	missing	missing	missing — Upstream TODO returns zero.
+Evaluate	56	rust/src/geometry/any.rs AnyGeometry::evaluate	createGeometry evaluate	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ marks it TODO and returns the center, the documented ChVolume default.
 GetRadius	62	rust/src/geometry/quadric.rs Cone::radius	coneProperties.radius	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named)
 GetHeight	65	rust/src/geometry/quadric.rs Cone::height	coneProperties.height	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs (not named)
 CalcVolume	68	rust/src/geometry/quadric.rs Cone::properties().volume	coneProperties.volume	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Local frame.

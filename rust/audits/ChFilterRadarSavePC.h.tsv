@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-class ChSensor	32	missing: not needed	missing: not needed	missing: forward declaration
+class ChSensor	32	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it
 class CH_SENSOR_API ChFilterRadarSavePC	39	rust/src/sensor/save.rs csv_rows	encodeSensorFile csv	rust/tests/sensor_save.rs + rust/tests/sensor_save.mjs — Position, velocity, amplitude and object id of each return, byte for byte.
 ChFilterRadarSavePC(std::string data_path, std::string name = "ChFilterRadarSavePC")	44	rust/src/sensor/save.rs frame_name	missing: the caller names the file	rust/tests/sensor_save.rs + rust/tests/sensor_save.mjs — Case 6 uses the prefix radar_.
-virtual ~ChFilterRadarSavePC()	47	missing: not needed	missing: not needed	missing: no state to release
+virtual ~ChFilterRadarSavePC()	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 virtual void Apply()	50	rust/src/sensor/save.rs csv_rows	encodeSensorFile csv	rust/tests/sensor_save.rs + rust/tests/sensor_save.mjs — Case 6: three returns with 1e+07 in exponent form.
-virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	55	missing: not needed	missing: not needed	missing: checks for a radar
-CUstream m_cuda_stream	62	missing: not needed	missing: not needed	missing: CUDA stream handle
+virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	55	rust/src/sensor/graph.rs initialize_filter	createSensorManager initializeFilter	rust/tests/sensor_graph.rs + rust/tests/sensor_graph.mjs — ChFilterRadarSavePC::Initialize compiled for the host on all 12 sensor classes and 19 input buffers (sensor-graph.csv): the output buffer or the error it raises.
+CUstream m_cuda_stream	62	missing — n/a: handle of a replaced back-end: the CUDA stream; rust/src/sensor/save.rs csv_rows does the work on host memory	missing — n/a: handle of a replaced back-end: the CUDA stream; rust/src/sensor/save.rs csv_rows does the work on host memory	missing — n/a: handle of a replaced back-end: the CUDA stream; rust/src/sensor/save.rs csv_rows does the work on host memory

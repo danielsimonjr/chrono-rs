@@ -6,12 +6,11 @@ use chrono_rs::{
     coupled::Couplings,
     drive::Drive,
     joints::{Joint, Solver},
-    json::Value,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::{checkpoint::Train, MotorFunction},
     steering::{set_steering, PitmanSpec},
-    wheel::WheelSpec,
+    wheel::{TMeasyModel, WheelSpec},
     wheeled::{
         Axle, SuspensionRigAxle, SuspensionRigDataDriver, SuspensionRigKind, SuspensionSpec,
         SuspensionTestRig,
@@ -20,11 +19,14 @@ use chrono_rs::{
 
 // Tolerances, declared before the comparison. Chrono solves the linearized implicit Euler system with a direct solver and
 // the port projects the velocity constraints with Barzilai-Borwein; the bounds are those of axle_replay.rs for the same
-// suspension family (1e-6 m, 1e-3 m/s, 0.1 N). The spin of the wheel about its axle and the actuator force are
-// printed and not bounded: they do not match (numbers in the tests).
+// suspension family (1e-6 m, 1e-3 m/s, 0.1 N). The actuator force balances the spring, shock, inertia and tire loads
+// of about 3e5 N, each solved to the accuracy of the spring and shock forces; 2 N is 7e-6 of that load. The spin of the
+// wheel about its axle has the bound of the spindle axis.
 const POSITION: f64 = 1e-6;
 const VELOCITY: f64 = 1e-3;
 const FORCE: f64 = 0.1;
+const ACTUATOR: f64 = 2.;
+const SPIN: f64 = POSITION;
 const MASS: f64 = 1e-12;
 const DT: f64 = 1e-3;
 const LIMIT: f64 = 0.15;
@@ -82,7 +84,7 @@ fn rig() -> Rig {
         )
         .unwrap();
     // The wheel and the TMeasy tire add their mass and inertia to the spindle (ChWheel, ChTire::Initialize).
-    let mut rim = WheelSpec::from_json(&data("hmmwv/wheel/HMMWV_Wheel.json")).unwrap();
+    let rim = WheelSpec::from_json(&data("hmmwv/wheel/HMMWV_Wheel.json")).unwrap();
     // The tire file has comment lines, which rapidjson accepts and the JSON reader does not.
     let text = data("hmmwv/tire/HMMWV_TMeasyTire.json");
     let text: String = text
@@ -90,14 +92,13 @@ fn rig() -> Rig {
         .filter(|l| !l.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let tire = Value::parse(&text).unwrap();
-    let tire = tire.get("Design").unwrap();
-    rim.mass += tire.get("Mass [kg]").unwrap().as_f64().unwrap();
-    let inertia = tire.get("Inertia [kg.m2]").unwrap().as_array().unwrap();
-    let inertia: Vec<f64> = inertia.iter().map(|v| v.as_f64().unwrap()).collect();
-    rim.inertia += Vec3::new(inertia[0], inertia[1], inertia[2]);
+    let tire = TMeasyModel::from_json(&text).unwrap();
     for s in axle.spindles() {
-        world.add_wheel(s, rim, 0., None).unwrap();
+        let wheel = world.add_wheel(s, rim, 0., None).unwrap();
+        world.fit_tmeasy(wheel, tire.clone()).unwrap();
+        // ChSuspensionTestRigPushrod has no terrain under the tires (CalcTerrainHeight is -1000). The replay of the
+        // compiled rig applies the tire load of the table instead (see `replay`).
+        assert!(world.set_wheel_road(wheel, Vec3::new(0., 0., -1000.), Vec3::Z, 0.8));
     }
     let rest = axle.spindles().map(|s| world.bodies()[s].position);
     let mut motors = [0; 2];
@@ -135,7 +136,7 @@ impl Worst {
 }
 
 /// Replay case `case` of the table with the driver `table` and return the largest error of each quantity.
-fn replay(case: f64, table: &str) -> Worst {
+fn replay(case: f64, table: &str, ground: bool) -> Worst {
     let rows: Vec<Vec<f64>> = rows()
         .into_iter()
         .filter(|r| r[1] == case)
@@ -216,24 +217,43 @@ fn replay(case: f64, table: &str) -> Worst {
                     .unwrap();
             rig.world.joints[rig.motors[side]] = Joint::Drive(drive);
         }
+        let width = 20 + items;
+        if ground {
+            // The tire load of the compiled rig on each spindle: a world force at the spindle origin and a torque in
+            // spindle axes, both from the tire accumulator of the step.
+            for (side, s) in [left, right].into_iter().enumerate() {
+                let r = &row[4 + width * side..4 + width * (side + 1)];
+                let at = 14 + items;
+                let force = Vec3::new(r[at], r[at + 1], r[at + 2]);
+                let torque = Vec3::new(r[at + 3], r[at + 4], r[at + 5]);
+                let body = rig.world.body_mut(s).unwrap();
+                let torque = body.orientation.rotate(torque);
+                body.apply_force(force);
+                body.apply_torque(torque);
+            }
+        }
         rig.links.step(&mut rig.world, &mut rig.train, DT).unwrap();
         let after = rig.world.time();
-        let width = 14 + items;
         for (side, s) in [left, right].into_iter().enumerate() {
             let r = &row[4 + width * side..4 + width * (side + 1)];
             let body = &rig.world.bodies()[s];
             worst.check("setpoint", (step.setpoint[0][side] - r[0]).abs(), 1e-14);
             let force = rig.world.drive_reaction(rig.motors[side]).unwrap();
-            // GetActuatorForce, measured and not bounded (see the tests).
-            worst.check("actuator force", (force - r[1]).abs(), f64::INFINITY);
+            // GetActuatorForce holds the tire load, so without it only the first step, before the tires touch the
+            // plane z = 0, agrees.
+            if ground || row[1] == 0. {
+                worst.check("actuator force", (force - r[1]).abs(), ACTUATOR);
+            }
             let p = Vec3::new(r[2], r[3], r[4]);
             worst.check("spindle position", (body.position - p).norm(), POSITION);
             let q = Quat::new(r[5], r[6], r[7], r[8]);
             let axis = body.orientation.rotate(Vec3::Y) - q.rotate(Vec3::Y);
             worst.check("spindle axis", axis.norm(), POSITION);
-            // The spin of the free wheel about its axle, measured and not bounded (see the tests).
-            let dq = body.orientation.conjugate() * q;
-            worst.check("spin about the axle", 2. * dq.y.abs(), f64::INFINITY);
+            // The spin of the free wheel about its axle, which the tire load drives.
+            if ground {
+                let dq = body.orientation.conjugate() * q;
+                worst.check("spin about the axle", 2. * dq.y.abs(), SPIN);
+            }
             let v = Vec3::new(r[9], r[10], r[11]);
             worst.check("spindle velocity", (body.velocity - v).norm(), VELOCITY);
             let travel = stage.wheel_travel(0, side, after, body.position.z).unwrap();
@@ -256,29 +276,37 @@ fn replay(case: f64, table: &str) -> Worst {
     worst
 }
 
-/// Without steering the spindle position, velocity and axis, the wheel travel, the camber and the spring and shock
-/// forces match the compiled rig. Two quantities do not and are only printed: the spin of the free wheel about its axle
-/// (6.0e-3 rad after 200 steps; Chrono spins the wheel and the port does not) and `GetActuatorForce` (Chrono reports
-/// -2e5 to -3.5e5 N while the spindle moves at a steady speed, the port 1e4 to 3e4 N, the static load).
+/// The compiled rig, without steering: the tire load of the table on each spindle (see suspension-rig-dynamics.sh:
+/// TestRigTerrain does not override ChTerrain::GetPoint, so the tires touch the plane z = 0), and every column matches:
+/// GetActuatorForce, which holds that load, the spindle pose and velocity, the spin of the wheel, the wheel travel, the
+/// camber and the spring and shock forces.
 #[test]
 fn pushrod_rig_moves_the_hmmwv_front_suspension_as_the_compiled_rig() {
-    let worst = replay(0., include_str!("suspension_rig_dynamics_fixed.dat"));
+    let worst = replay(0., include_str!("suspension_rig_dynamics_fixed.dat"), true);
+    assert_eq!(worst.0.len(), 10);
     for (what, error, tolerance) in &worst.0 {
         assert!(error <= tolerance, "{what}: {error:e} > {tolerance:e}");
     }
 }
 
-/// With steering the setpoints, the steering input and the vertical motion match. The Pitman arm motor of the
-/// compiled vehicle (`ChLinkMotorRotationAngle` with a `ChFunctionSetpoint`) corrects the angle toward the setpoint
-/// of the previous step, as the actuators do, while the steering drive of the port corrects it toward the setpoint of
-/// this step; the measured differences after 200 steps are 2.2e-3 m in the spindle position, 3.2e-2 rad in its rotation,
-/// 7.3e-4 in the camber sine, 0.16 m/s in the spindle velocity and 81 N in the spring and shock forces.
+/// The compiled rig with steering: the Pitman arm motor corrects toward the setpoint of the previous step (the residual
+/// of the last Update), as the actuators do, and every column matches.
 #[test]
-fn pushrod_rig_with_steering_matches_the_compiled_inputs_and_travel() {
-    let worst = replay(1., include_str!("suspension_rig_dynamics.dat"));
+fn pushrod_rig_with_steering_matches_the_compiled_rig() {
+    let worst = replay(1., include_str!("suspension_rig_dynamics.dat"), true);
+    assert_eq!(worst.0.len(), 10);
     for (what, error, tolerance) in &worst.0 {
-        if ["steering", "setpoint", "wheel travel"].contains(what) {
-            assert!(error <= tolerance, "{what}: {error:e} > {tolerance:e}");
-        }
+        assert!(error <= tolerance, "{what}: {error:e} > {tolerance:e}");
+    }
+}
+
+/// The documented rig has no terrain under the tires: the motion is the same, as the actuators prescribe the vertical
+/// motion, and GetActuatorForce agrees at the first step only, before the compiled tires touch the plane z = 0.
+#[test]
+fn pushrod_rig_without_ground_keeps_the_motion() {
+    let worst = replay(0., include_str!("suspension_rig_dynamics_fixed.dat"), false);
+    assert_eq!(worst.0.len(), 9);
+    for (what, error, tolerance) in &worst.0 {
+        assert!(error <= tolerance, "{what}: {error:e} > {tolerance:e}");
     }
 }

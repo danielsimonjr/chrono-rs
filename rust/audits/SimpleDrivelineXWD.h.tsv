@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-SimpleDrivelineXWD(	36	rust/src/wheeled/json.rs (SimpleDrivelineXWD bias read for XwdDrive)	missing	missing — not compared with the compiled class.
-SimpleDrivelineXWD(	37	rust/src/wheeled/json.rs (SimpleDrivelineXWD bias read for XwdDrive)	missing	missing — not compared with the compiled class.
-~SimpleDrivelineXWD(	38	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-GetDifferentialMaxBias(	40	rust/src/wheeled/json.rs (SimpleDrivelineXWD bias read for XwdDrive)	missing	missing — not compared with the compiled class.
+SimpleDrivelineXWD(	36	rust/src/driveline/simple.rs SimpleDriveline::from_json	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the MAN 5t file, as text
+SimpleDrivelineXWD(	37	rust/src/driveline/simple.rs SimpleDriveline::from_json	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the MAN 5t file, as text
+~SimpleDrivelineXWD(	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetDifferentialMaxBias(	40	rust/src/driveline/simple.rs SimpleLine::max_bias	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the bias of the MAN 5t file

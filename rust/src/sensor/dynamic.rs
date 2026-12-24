@@ -4,10 +4,12 @@
 //! schedule of ChDynamicsManager. Rates are in Hz, times in seconds and kept
 //! in single precision where Chrono stores them as `float`.
 
+use super::access::LagQueue;
+use super::base::{BufferKind, Filter, FilterKind, Sensor};
+use super::graph::SensorClass;
 use super::{cartesian_to_gps, magnetic_field, noise_model::NoiseModel};
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
-use std::collections::VecDeque;
 
 /// Axis of ChTachometerSensor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,41 @@ pub enum Kind {
     Magnetometer { reference: Vec3 },
     /// Body angular speed about one local axis in rpm.
     Tachometer { axis: Axis },
+}
+
+impl Kind {
+    /// The update filter that the constructor of the C++ class places.
+    pub fn update_filter(self) -> FilterKind {
+        match self {
+            Kind::Gps { .. } => FilterKind::GpsUpdate,
+            Kind::Accelerometer => FilterKind::AccelerometerUpdate,
+            Kind::Gyroscope => FilterKind::GyroscopeUpdate,
+            Kind::Magnetometer { .. } => FilterKind::MagnetometerUpdate,
+            Kind::Tachometer { .. } => FilterKind::TachometerUpdate,
+        }
+    }
+
+    /// The sensor class of the filter graph.
+    pub fn class(self) -> SensorClass {
+        match self {
+            Kind::Gps { .. } => SensorClass::Gps,
+            Kind::Accelerometer => SensorClass::Accelerometer,
+            Kind::Gyroscope => SensorClass::Gyroscope,
+            Kind::Magnetometer { .. } => SensorClass::Magnetometer,
+            Kind::Tachometer { .. } => SensorClass::Tachometer,
+        }
+    }
+
+    /// The buffer kind of the update filter and of the access filter.
+    pub fn buffer(self) -> BufferKind {
+        match self {
+            Kind::Gps { .. } => BufferKind::Gps,
+            Kind::Accelerometer => BufferKind::Accel,
+            Kind::Gyroscope => BufferKind::Gyro,
+            Kind::Magnetometer { .. } => BufferKind::Magnet,
+            Kind::Tachometer { .. } => BufferKind::Tachometer,
+        }
+    }
 }
 
 /// The buffer that `GetMostRecentBuffer` returns. `values` is None before the
@@ -62,25 +99,21 @@ struct Keyframe {
 #[derive(Clone, Debug)]
 pub struct DynamicSensor {
     kind: Kind,
-    parent: usize,
-    rate: f32,
-    offset: Frame,
-    lag: f32,
-    window: f32,
-    launches: u32,
+    base: Sensor,
     noise: Option<NoiseModel>,
     compiled_quirks: bool,
     keyframes: Vec<Keyframe>,
-    max_lag_buffers: usize,
-    lag_buffers: VecDeque<Reading>,
-    user: Reading,
+    // Sized when a manager takes the sensor.
+    access: Option<LagQueue<Reading>>,
 }
 
 impl DynamicSensor {
     /// Construct at simulation time `time`, as Chrono does inside a running
     /// system: the launch counter starts at `trunc(time rate)`. `parent`
     /// indexes the bodies passed to [DynamicsManager::update]. The rate must
-    /// be positive and the offset rotation a unit quaternion.
+    /// be positive and the offset rotation a unit quaternion. The filter list
+    /// holds the update filter of the class and the access filter, which a
+    /// C++ program pushes after construction.
     pub fn new(
         kind: Kind,
         parent: usize,
@@ -89,62 +122,67 @@ impl DynamicSensor {
         noise: Option<NoiseModel>,
         time: f64,
     ) -> Option<Self> {
-        let launches = time * f64::from(rate);
-        let valid = rate.is_finite()
-            && rate > 0.
-            && (1. / rate).is_finite()
-            && launches >= 0.
-            && launches < f64::from(i32::MAX)
-            && offset.position.is_finite()
-            && (offset.rotation.norm() - 1.).abs() < 1e-9
-            && match kind {
-                Kind::Gps { reference } | Kind::Magnetometer { reference } => reference.is_finite(),
-                _ => true,
-            };
-        valid.then(|| Self {
+        let mut sensor = Self::without_access(kind, parent, rate, offset, noise, time)?;
+        sensor
+            .base
+            .push_filter(Filter::new(FilterKind::Access(kind.buffer())));
+        Some(sensor)
+    }
+
+    /// As [DynamicSensor::new] with the update filter alone, as the C++
+    /// constructor leaves the list: without an access filter the sensor has
+    /// no buffer for the user.
+    pub fn without_access(
+        kind: Kind,
+        parent: usize,
+        rate: f32,
+        offset: Frame,
+        noise: Option<NoiseModel>,
+        time: f64,
+    ) -> Option<Self> {
+        let valid = match kind {
+            Kind::Gps { reference } | Kind::Magnetometer { reference } => reference.is_finite(),
+            _ => true,
+        };
+        let mut base = Sensor::new(parent, rate, offset, time).filter(|_| valid)?;
+        // The constructor of the C++ class places its update filter at the
+        // front without a stream index.
+        base.place_filter(Filter::new(kind.update_filter()), true);
+        Some(Self {
             kind,
-            parent,
-            rate,
-            offset,
-            lag: 0.,
-            window: 0.,
-            launches: launches as u32,
+            base,
             noise,
             compiled_quirks: false,
             keyframes: Vec::new(),
-            max_lag_buffers: 1,
-            lag_buffers: VecDeque::new(),
-            user: EMPTY,
+            access: None,
         })
+    }
+
+    /// The ChSensor state: name, filter list, random stream identity.
+    pub fn base(&self) -> &Sensor {
+        &self.base
+    }
+
+    /// The ChSensor state, for its setters.
+    pub fn base_mut(&mut self) -> &mut Sensor {
+        &mut self.base
     }
 
     /// `SetLag`: negative values become zero. Changes after the sensor joins
     /// a manager delay delivery but keep the buffer capacity.
     pub fn set_lag(&mut self, lag: f32) -> bool {
-        if lag.is_nan() {
-            return false;
-        }
-        self.lag = lag.max(0.);
-        true
+        self.base.set_lag(lag)
     }
 
     /// `SetCollectionWindow`: clamped to `[0, 1 / rate]`. Keyframes collected
     /// during the window are averaged (the GPS uses the last one).
     pub fn set_collection_window(&mut self, window: f32) -> bool {
-        if window.is_nan() {
-            return false;
-        }
-        self.window = window.clamp(0., 1. / self.rate);
-        true
+        self.base.set_collection_window(window)
     }
 
     /// `SetUpdateRate`. The window keeps its value.
     pub fn set_update_rate(&mut self, rate: f32) -> bool {
-        if !(rate.is_finite() && rate > 0. && (1. / rate).is_finite()) {
-            return false;
-        }
-        self.rate = rate;
-        true
+        self.base.set_update_rate(rate)
     }
 
     /// Reproduce the compiled sensors where they contradict the buffer
@@ -156,33 +194,29 @@ impl DynamicSensor {
     }
 
     pub fn set_offset_pose(&mut self, offset: Frame) -> bool {
-        if !offset.position.is_finite() || (offset.rotation.norm() - 1.).abs() >= 1e-9 {
-            return false;
-        }
-        self.offset = offset;
-        true
+        self.base.set_offset_pose(offset)
     }
 
     pub fn kind(&self) -> Kind {
         self.kind
     }
     pub fn parent(&self) -> usize {
-        self.parent
+        self.base.parent()
     }
     pub fn offset_pose(&self) -> Frame {
-        self.offset
+        self.base.offset_pose()
     }
     pub fn update_rate(&self) -> f32 {
-        self.rate
+        self.base.update_rate()
     }
     pub fn lag(&self) -> f32 {
-        self.lag
+        self.base.lag()
     }
     pub fn collection_window(&self) -> f32 {
-        self.window
+        self.base.collection_window()
     }
     pub fn num_launches(&self) -> u32 {
-        self.launches
+        self.base.num_launches()
     }
     pub fn noise(&self) -> Option<&NoiseModel> {
         self.noise.as_ref()
@@ -190,12 +224,12 @@ impl DynamicSensor {
 
     fn push_keyframe(&mut self, body: &Body, time: f64, gravity: Vec3) {
         let world = Frame::new(body.position, body.orientation);
-        let point = world.position + body.orientation.rotate(self.offset.position);
+        let point = world.position + body.orientation.rotate(self.base.offset_pose().position);
         let value = match self.kind {
             Kind::Gps { .. } => point,
             Kind::Accelerometer => super::accelerometer(
                 body,
-                self.offset.position,
+                self.base.offset_pose().position,
                 body.acceleration,
                 body.angular_acceleration,
                 gravity,
@@ -206,7 +240,7 @@ impl DynamicSensor {
         self.keyframes.push(Keyframe {
             time: time as f32,
             value,
-            frame: Frame::new(point, body.orientation * self.offset.rotation),
+            frame: Frame::new(point, body.orientation * self.base.offset_pose().rotation),
         });
     }
 
@@ -218,7 +252,7 @@ impl DynamicSensor {
     // The update filter of the class. None if a noise model fails.
     fn apply(&mut self, body: &Body, time: f64) -> Option<Reading> {
         let mut reading = Reading {
-            launched: self.launches,
+            launched: self.base.num_launches(),
             time_stamp: time as f32,
             values: None,
         };
@@ -282,20 +316,14 @@ impl DynamicSensor {
     /// buffer whose stamp plus the lag has passed and return the newest one
     /// delivered so far.
     pub fn most_recent_buffer(&mut self, time: f64) -> Reading {
-        let now = f64::from(time as f32);
-        while let Some(front) = self.lag_buffers.front() {
-            if now <= f64::from(front.time_stamp + self.lag) - 1e-7 {
-                break;
-            }
-            self.user = *front;
-            self.lag_buffers.pop_front();
-        }
-        self.user
+        let lag = self.base.lag();
+        self.access
+            .as_mut()
+            .and_then(|q| q.deliver(time, lag, |r| r.time_stamp))
+            .copied()
+            .unwrap_or(EMPTY)
     }
 }
-
-/// Largest lag queue of one sensor, in readings.
-pub const MAX_LAG_BUFFERS: usize = 1_000_000;
 
 /// Largest number of keyframes that one collection window holds: about
 /// 44 MB. Each call of [DynamicsManager::update] inside a window adds one.
@@ -315,14 +343,11 @@ impl DynamicsManager {
 
     /// `AssignSensor`. Sizes the lag queue as `1 + ceil((lag + window) rate)`
     /// and returns the sensor index. Returns None, with the manager
-    /// unchanged, if the queue would hold more than [MAX_LAG_BUFFERS]
+    /// unchanged, if the queue would hold more than
+    /// [super::access::MAX_LAG_BUFFERS]
     /// readings: Chrono casts an unbounded size to `unsigned int`.
     pub fn add(&mut self, mut sensor: DynamicSensor) -> Option<usize> {
-        let count = f64::from(((sensor.lag + sensor.window) * sensor.rate).ceil());
-        if count.is_nan() || count >= MAX_LAG_BUFFERS as f64 {
-            return None;
-        }
-        sensor.max_lag_buffers = 1 + count as usize;
+        sensor.access = Some(LagQueue::new(&sensor.base)?);
         self.sensors.push(sensor);
         Some(self.sensors.len() - 1)
     }
@@ -357,7 +382,7 @@ impl DynamicsManager {
         // Which sensors collect and which launch, before any change.
         let mut steps = Vec::with_capacity(self.sensors.len());
         for sensor in &self.sensors {
-            let body = bodies.get(sensor.parent)?;
+            let body = bodies.get(sensor.base.parent())?;
             let state = [
                 body.position,
                 body.velocity,
@@ -368,9 +393,10 @@ impl DynamicsManager {
             if !state.iter().all(|v| v.is_finite()) || !(body.orientation.norm() - 1.).is_finite() {
                 return None;
             }
-            let start = sensor.launches as f32 / sensor.rate;
+            let b = &sensor.base;
+            let start = b.num_launches() as f32 / b.update_rate();
             let collect = time > f64::from(start) - 1e-7;
-            let launch = collect && time > f64::from(start + sensor.window) - 1e-7;
+            let launch = collect && time > f64::from(start + b.collection_window()) - 1e-7;
             if collect && !launch && sensor.keyframes.len() >= MAX_KEYFRAMES {
                 return None;
             }
@@ -383,13 +409,14 @@ impl DynamicsManager {
             if !launch {
                 continue;
             }
-            let body = &bodies[sensor.parent];
+            let body = &bodies[sensor.base.parent()];
             let noise = sensor.noise;
             sensor.push_keyframe(body, time, gravity);
-            sensor.launches += 1;
+            let launches = sensor.base.num_launches();
+            sensor.base.set_num_launches(launches + 1);
             let reading = sensor.apply(body, time);
             let advanced = std::mem::replace(&mut sensor.noise, noise);
-            sensor.launches -= 1;
+            sensor.base.set_num_launches(launches);
             sensor.keyframes.pop();
             readings.push((reading?, advanced));
         }
@@ -398,14 +425,13 @@ impl DynamicsManager {
             if !collect {
                 continue;
             }
-            sensor.push_keyframe(&bodies[sensor.parent], time, gravity);
+            sensor.push_keyframe(&bodies[sensor.base.parent()], time, gravity);
             if launch {
                 let (reading, noise) = readings.next()?;
-                sensor.launches += 1;
+                sensor.base.increment_num_launches();
                 sensor.noise = noise;
-                sensor.lag_buffers.push_back(reading);
-                while sensor.lag_buffers.len() > sensor.max_lag_buffers {
-                    sensor.lag_buffers.pop_front();
+                if let Some(queue) = &mut sensor.access {
+                    queue.push(reading);
                 }
                 sensor.keyframes.clear();
             }
@@ -414,8 +440,12 @@ impl DynamicsManager {
     }
 
     /// The buffer of sensor `index` at time `time`, as `GetMostRecentBuffer`.
+    /// None for an unknown index or a sensor without an access filter of its
+    /// buffer kind, where the C++ throws.
     pub fn most_recent_buffer(&mut self, index: usize, time: f64) -> Option<Reading> {
-        Some(self.sensors.get_mut(index)?.most_recent_buffer(time))
+        let sensor = self.sensors.get_mut(index)?;
+        sensor.base.access_filter(sensor.kind.buffer()).ok()?;
+        Some(sensor.most_recent_buffer(time))
     }
 }
 

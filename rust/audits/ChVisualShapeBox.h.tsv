@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeBox	27	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Unit buffer scaled by half the side lengths. Also rust/src/exchange_povray.rs Geometry::Box.
-ChVisualShapeBox()	29	missing	missing	missing — No empty box.
+ChVisualShapeBox()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name BOX.
 ChVisualShapeBox(double length_x, double length_y, double length_z)	30	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Side lengths.
 ChVisualShapeBox(const ChVector3d& lengths)	31	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Side lengths.
 ChVisualShapeBox(const ChBox& box)	32	missing	missing	missing — No geometry object argument.
-~ChVisualShapeBox()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeBox()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	37	missing	missing	missing — No geometry object.
 GetHalflengths	40	rust/src/exchange_povray.rs Geometry::Box	writePovRay shape row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Half lengths of the POV-Ray box.
-GetLengths	43	rust/src/render/model.rs Shape::Box	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Variant value.
-GetBoundingBox	46	missing	missing	missing — No shape bounds getter.
+GetLengths	43	rust/src/render/model.rs Shape::lengths	createVisualShape shape.getLengths	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Full side lengths.
+GetBoundingBox	46	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
 ArchiveOut	49	missing	missing	missing — Visual asset serialization.
 ArchiveIn	52	missing	missing	missing — Visual asset deserialization.

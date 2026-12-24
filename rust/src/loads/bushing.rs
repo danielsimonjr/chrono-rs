@@ -30,7 +30,8 @@ fn valid_frame(frame: Frame) -> bool {
 }
 
 fn valid_body(body: &Body) -> bool {
-    body.position.is_finite()
+    !body.is_removed()
+        && body.position.is_finite()
         && body.velocity.is_finite()
         && body.angular_velocity.is_finite()
         && body.orientation.is_finite()
@@ -201,47 +202,44 @@ impl Bushing {
         };
         let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
         let q = generalized(&pair)?;
+        // The velocity state of the compiled loop; it lives across the columns of R.
         let mut state = Self::velocity_state([&pair[0], &pair[1]]);
-        let mut stiffness = [[0.; 12]; 12];
-        let mut damping = [[0.; 12]; 12];
-        for j in 0..12 {
+        let (k, r) = crate::fea::jacobian::backward_jacobians(&q, 12, true, DELTA, |j, rate| {
             let (k, axis) = (j / 6, j % 6);
             let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
-            for rate in [false, true] {
-                let mut work = pair.each_ref().map(Body::snapshot);
-                let body = &mut work[k];
-                match (axis < 3, rate) {
-                    (true, false) => body.position += unit * DELTA,
-                    (false, false) => {
-                        // Chrono's velocity state holds the angular velocity in the body frame, which stays fixed.
-                        let local = body.orientation.conjugate().rotate(body.angular_velocity);
-                        body.orientation = (body.orientation
-                            * crate::math::Quat::from_axis_angle(unit, DELTA))
-                        .normalized();
-                        body.angular_velocity = body.orientation.rotate(local);
-                    }
-                    // Every column of the compiled loop reads the velocity state that the earlier columns left behind.
-                    (_, true) if self.compiled_quirks => {
-                        state[j] += DELTA;
-                        for (body, v) in work.iter_mut().zip(state.as_chunks::<6>().0) {
-                            body.velocity = Vec3::new(v[0], v[1], v[2]);
-                            body.angular_velocity =
-                                body.orientation.rotate(Vec3::new(v[3], v[4], v[5]));
-                        }
-                        state[j] -= DELTA;
-                    }
-                    (true, true) => body.velocity += unit * DELTA,
-                    (false, true) => {
-                        body.angular_velocity += body.orientation.rotate(unit) * DELTA;
-                    }
+            let mut work = pair.each_ref().map(Body::snapshot);
+            let body = &mut work[k];
+            match (axis < 3, rate) {
+                (true, false) => body.position += unit * DELTA,
+                (false, false) => {
+                    // Chrono's velocity state holds the angular velocity in the body frame, which stays fixed.
+                    let local = body.orientation.conjugate().rotate(body.angular_velocity);
+                    body.orientation = (body.orientation
+                        * crate::math::Quat::from_axis_angle(unit, DELTA))
+                    .normalized();
+                    body.angular_velocity = body.orientation.rotate(local);
                 }
-                let moved = generalized(&work)?;
-                let matrix = if rate { &mut damping } else { &mut stiffness };
-                for (row, (m, b)) in matrix.iter_mut().zip(moved.iter().zip(&q)) {
-                    row[j] = -(m - b) / DELTA;
+                // Every column of the compiled loop reads the velocity state that the earlier columns left behind.
+                (_, true) if self.compiled_quirks => {
+                    state[j] += DELTA;
+                    for (body, v) in work.iter_mut().zip(state.as_chunks::<6>().0) {
+                        body.velocity = Vec3::new(v[0], v[1], v[2]);
+                        body.angular_velocity =
+                            body.orientation.rotate(Vec3::new(v[3], v[4], v[5]));
+                    }
+                    state[j] -= DELTA;
+                }
+                (true, true) => body.velocity += unit * DELTA,
+                (false, true) => {
+                    body.angular_velocity += body.orientation.rotate(unit) * DELTA;
                 }
             }
-        }
+            generalized(&work).map(|q| q.to_vec())
+        })?;
+        let square = |m: Vec<f64>| -> [[f64; 12]; 12] {
+            std::array::from_fn(|i| std::array::from_fn(|j| m[12 * i + j]))
+        };
+        let (stiffness, damping) = (square(k), square(r));
         Some(BushingJacobians {
             q,
             stiffness,
@@ -432,5 +430,63 @@ mod tests {
         };
         assert!(Bushing::new(0, 1, invalid, ZERO, ZERO, &bodies).is_none());
         assert!(Bushing::new(0, 0, Frame::IDENTITY, ZERO, ZERO, &bodies).is_none());
+    }
+
+    #[test]
+    fn compiled_damping_follows_the_column_loop_with_a_stored_velocity() {
+        const DELTA: f64 = crate::loads::JACOBIAN_DELTA;
+        let mut bodies = pair();
+        let (mut k, mut d) = (ZERO, ZERO);
+        for i in 0..6 {
+            k[i][i] = 10. + i as f64;
+            d[i][i] = 2. + 0.5 * i as f64;
+        }
+        (k[0][4], k[4][0], d[1][3], d[3][1]) = (1.5, 1.5, 0.75, 0.75);
+        let frame = Frame::new(
+            Vec3::new(0.25, 0., 0.25),
+            Quat::from_axis_angle(Vec3::Y, 0.3),
+        );
+        let plain = Bushing::new(0, 1, frame, k, d, &bodies).unwrap();
+        bodies[0].position = Vec3::new(0.1, -0.2, 0.05);
+        // A power of two is the value where `v + 1e-8 - 1e-8` is not `v`: the sum is rounded to a coarser grid.
+        bodies[0].velocity = Vec3::new(1024., -512., 256.);
+        bodies[0].angular_velocity = Vec3::new(128., 64., -2048.);
+        bodies[1].velocity = Vec3::new(-1., 2., 4096.);
+        bodies[1].angular_velocity = Vec3::new(512., -1024., 32.);
+        let quirks = Bushing {
+            compiled_quirks: true,
+            ..plain.clone()
+        };
+        // The R loop of ChLoad.cpp:449-457 on one velocity state: add 1e-8 to column i, evaluate, subtract it again.
+        let pair = [bodies[0].snapshot(), bodies[1].snapshot()];
+        let q0 = plain.generalized(&pair).unwrap().0;
+        let mut state = Bushing::velocity_state([&pair[0], &pair[1]]);
+        let mut expected = [[0.; 12]; 12];
+        let mut older = [[0.; 12]; 12];
+        for i in 0..12 {
+            state[i] += DELTA;
+            let mut work = pair.each_ref().map(Body::snapshot);
+            for (body, v) in work.iter_mut().zip(state.as_chunks::<6>().0) {
+                body.velocity = Vec3::new(v[0], v[1], v[2]);
+                body.angular_velocity = body.orientation.rotate(Vec3::new(v[3], v[4], v[5]));
+            }
+            state[i] -= DELTA;
+            let q1 = plain.generalized(&work).unwrap().0;
+            for row in 0..12 {
+                expected[row][i] = (q1[row] - q0[row]) * (-1.0 / DELTA);
+                older[row][i] = -(q1[row] - q0[row]) / DELTA;
+            }
+        }
+        let (with, without) = (
+            quirks.jacobians(&bodies).unwrap(),
+            plain.jacobians(&bodies).unwrap(),
+        );
+        assert_eq!(with.damping, expected);
+        assert_ne!(with.damping, without.damping);
+        assert_eq!((&with.q, &with.stiffness), (&without.q, &without.stiffness));
+        // The division of the older form differs from the product of ChLoad.cpp by a rounding.
+        for (x, y) in with.damping.iter().flatten().zip(older.iter().flatten()) {
+            assert!((x - y).abs() <= 4. * f64::EPSILON * x.abs().max(y.abs()));
+        }
     }
 }

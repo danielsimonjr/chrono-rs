@@ -34,6 +34,7 @@ mod bb;
 mod bezier;
 mod body;
 mod casting;
+mod direct;
 mod distance;
 mod explicit;
 mod factory;
@@ -49,6 +50,7 @@ mod settings;
 mod simulation;
 mod smc;
 mod spring;
+mod stepper;
 mod sweep;
 mod tsda;
 mod vi;
@@ -58,6 +60,7 @@ use self::{
     functions::Functions,
 };
 use crate::{
+    coupled::Spindle,
     math::{Frame, Quat, Vec3},
     physics::{Body, Smc},
     vehicle_json::Object,
@@ -490,9 +493,46 @@ struct Link {
     frame: Frame,
     angle: Option<AngleMotor>,
     torque_drive: bool,
+    /// Rows that ChLinkMotorRotation::SetSpindleConstraint leaves on a motor. Every other link keeps the default.
+    spindle: Spindle,
 }
 
 impl Link {
+    /// Active rows x, y, z, rx, ry, rz in the axes of marker 2.
+    fn mask(&self) -> [bool; 6] {
+        if self.spherical() {
+            [true, true, true, false, false, false]
+        } else if self.slider() {
+            [true, true, false, true, true, true]
+        } else {
+            let mut mask = self.spindle.mask();
+            mask[5] = self.shadowed();
+            mask
+        }
+    }
+
+    /// Whether the motor row rz holds a shadow frame that turns by the commanded angle.
+    fn shadowed(&self) -> bool {
+        self.function.is_some() && !self.torque_drive
+    }
+
+    /// Whether the two markers can tilt against each other although the link is not a ball.
+    fn tilting(&self) -> bool {
+        self.spindle == Spindle::Free
+    }
+
+    /// The angle about Z, nearest to `angle`, that leaves no residual in the motor row of the relative rotation `q`.
+    fn twist(q: Quat, angle: f64) -> f64 {
+        let residual = q * Quat::from_axis_angle(Vec3::Z, -angle);
+        angle + 2. * residual.z.atan2(residual.w)
+    }
+
+    /// The rotation of marker 1 in the axes of marker 2.
+    fn relative(&self, bodies: &[Body]) -> Quat {
+        (bodies[self.second].orientation * self.local[1].rotation).conjugate()
+            * (bodies[self.first].orientation * self.local[0].rotation)
+    }
+
     // Retain the original centering tolerance for checkpoint compatibility.
     fn slider(&self) -> bool {
         matches!(self.formulation, Formulation::Prismatic(_))
@@ -607,15 +647,32 @@ impl Link {
             if o.contains("c_rz") || mask.iter().any(|k| o.contains(k)) {
                 return None;
             }
-        } else if o.boolean("c_rz")? == (hinge || torque_drive)
-            || !mask.iter().all(|k| o.boolean(k) == Some(true))
-        {
+        } else if o.boolean("c_rz")? == (hinge || torque_drive) {
             return None;
         }
+        let spindle = if direct {
+            Spindle::Revolute
+        } else {
+            let rows = mask
+                .iter()
+                .map(|k| o.boolean(k))
+                .collect::<Option<Vec<_>>>()?;
+            let spindle = Spindle::ALL
+                .into_iter()
+                .find(|s| s.mask()[..5] == rows[..])?;
+            if hinge && spindle != Spindle::Revolute {
+                return None;
+            }
+            spindle
+        };
         let [(first, a, local_a), (second, b, local_b)] = Self::endpoints(o, indices, bodies)?;
+        // Only the constrained components of the gap must vanish.
+        let gap = b.rotation.conjugate().rotate(a.position - b.position);
+        let rows = spindle.mask();
+        let held = |value: f64, row: usize| if rows[row] { value } else { 0. };
+        let gap = Vec3::new(held(gap.x, 0), held(gap.y, 1), held(gap.z, 2));
         if first == second
-            || ((time == 0. || !Self::displaced(&[local_a, local_b]))
-                && (a.position - b.position).norm() > 1e-12)
+            || ((time == 0. || !Self::displaced(&[local_a, local_b])) && gap.norm() > 1e-12)
         {
             return None;
         }
@@ -644,8 +701,10 @@ impl Link {
                 function: None,
                 angle: None,
                 torque_drive: false,
+                spindle,
             });
         }
+        let tilting = spindle == Spindle::Free;
         let angle = o.number("mrot")?;
         let offset = if torque_drive {
             0.
@@ -657,7 +716,20 @@ impl Link {
         }
         let angle_motor = match o.string("_type")? {
             "ChLinkMotorRotationSpeed" => {
-                if (offset != 0. && offset != angle) || !o.boolean("avoid_angle_drift")? {
+                // The angle of tilted markers is not the twist that the row holds, see [Self::twist].
+                let held = if tilting && time != 0. {
+                    Self::twist(relative, angle)
+                } else {
+                    angle
+                };
+                let error = if tilting {
+                    1e-12 * held.abs().max(1.)
+                } else {
+                    0.
+                };
+                if (offset != 0. && (offset - held).abs() > error)
+                    || !o.boolean("avoid_angle_drift")?
+                {
                     return None;
                 }
                 None
@@ -680,7 +752,14 @@ impl Link {
         // relative quaternion. Antipodal frames reverse that Jacobian but
         // leave the commanded velocity term unchanged.
         let residual = relative * Quat::from_axis_angle(Vec3::Z, -angle);
-        if residual.w < 0. || residual.vector().norm() > 1e-12 {
+        let error = if tilting && time != 0. {
+            0.
+        } else if tilting {
+            residual.z.abs()
+        } else {
+            residual.vector().norm()
+        };
+        if residual.w < 0. || error > 1e-12 {
             return None;
         }
         Some(Self {
@@ -693,6 +772,7 @@ impl Link {
             function: Some(functions.read(o.object("m_func")?)?),
             angle: angle_motor,
             torque_drive,
+            spindle,
         })
     }
 }
@@ -883,9 +963,21 @@ impl SystemArchive {
             .collect();
         functions.commands(&torque_ids, time)?;
         // Each free body has one fixed spin direction. Different trees
-        // may share a fixed support without sharing an axis.
+        // may share a fixed support without sharing an axis. A free spindle
+        // lets its bodies tumble, so they can carry only balls besides it.
         let mut axes: Vec<Option<Vec3>> = vec![None; bodies.len()];
-        for link in links.iter().filter(|l| !l.spherical()) {
+        let mut tumbling = vec![false; bodies.len()];
+        for link in links.iter().filter(|l| l.tilting()) {
+            for id in [link.first, link.second] {
+                if !bodies[id].fixed && std::mem::replace(&mut tumbling[id], true) {
+                    return None;
+                }
+            }
+        }
+        for link in links.iter().filter(|l| !l.spherical() && !l.tilting()) {
+            if tumbling[link.first] || tumbling[link.second] {
+                return None;
+            }
             for (id, marker) in [link.first, link.second].into_iter().zip(link.local) {
                 if bodies[id].fixed {
                     continue;
@@ -914,8 +1006,14 @@ impl SystemArchive {
                 .object_mut("assembly")?
                 .objects_mut("links")?;
             for (link, motor) in records.iter_mut().filter(|o| !is_load_link(o)).zip(&links) {
-                if motor.function.is_some() && motor.angle.is_none() && !motor.torque_drive {
-                    link.set_number("rot_offset", link.number("mrot")?)?;
+                if motor.shadowed() && motor.angle.is_none() {
+                    let angle = link.number("mrot")?;
+                    let offset = if motor.tilting() {
+                        Link::twist(motor.relative(&bodies), angle)
+                    } else {
+                        angle
+                    };
+                    link.set_number("rot_offset", offset)?;
                 }
             }
         }
@@ -1308,12 +1406,14 @@ fn checkpoint(
         // spurious constraint torque when C++ restarts the assembly.
         let [(_, a, _), (_, b, _)] = Link::endpoints(link, &indices, bodies)?;
         let relative = b.rotation.conjugate() * a.rotation;
-        let residual = relative * Quat::from_axis_angle(Vec3::Z, -integral);
-        let angle = integral + 2. * residual.z.atan2(residual.w);
+        let twist = Link::twist(relative, integral);
+        // Only a free spindle leaves both tilt rows open. Its archived angle
+        // is the Z component of the rotation vector, tracked by the solver.
+        let tilting = !link.boolean("c_rx")? && !link.boolean("c_ry")?;
         link.set_number("ChTime", time)?;
-        link.set_number("mrot", angle)?;
+        link.set_number("mrot", if tilting { integral } else { twist })?;
         if link.string("_type")? == "ChLinkMotorRotationSpeed" {
-            link.set_number("rot_offset", angle)?;
+            link.set_number("rot_offset", twist)?;
         }
     }
     // Apply the same consistency and size checks as an imported checkpoint.

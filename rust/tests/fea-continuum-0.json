@@ -1,0 +1,12 @@
+{
+	"material"	:
+	{
+		"_version_ChContinuumElastic"	: 0,
+		"_version_ChContinuumMaterial"	: 0,
+		"m_density"	: 7800,
+		"m_E"	: 200,
+		"m_poisson"	: 0.3,
+		"m_rayl_damping_alpha"	: 0.1,
+		"m_rayl_damping_beta"	: 0.02
+	}
+}

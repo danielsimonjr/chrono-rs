@@ -4,7 +4,7 @@
 //! origin: 7 or 10 numbers. Results leave in DATA.
 
 use super::{
-    controller::STEERING,
+    controller::{collect, log_text, STEERING},
     geometry::{pose, DATA, INPUT, PATH},
 };
 use crate::{
@@ -12,8 +12,9 @@ use crate::{
     curve::BezierCurve,
     driver::{
         circle_path, double_lane_change_path, straight_line_path, AccDriver,
-        AdaptiveSpeedController, AiDriver, DataDriver, DriverFeedback, DriverInputs, HumanDriver,
-        InputKey, InputMode, InteractiveDriver, KeyboardMode, SpeedController, MAX_DATA_ENTRIES,
+        AdaptiveSpeedController, AiDriver, DataDriver, DriverFeedback, DriverInputs,
+        DriverPathLine, HumanDriver, InputKey, InputMode, InteractiveDriver, KeyboardMode,
+        SpeedController, MAX_DATA_ENTRIES,
     },
     kinematics::MovingFrame,
     math::Vec3,
@@ -124,13 +125,22 @@ pub extern "C" fn adaptive_speed_advance(
     time_gap: f64,
     min_distance: f64,
     distance: f64,
+    time: f64,
     dt: f64,
 ) -> usize {
     DATA.with_borrow_mut(|v| {
         let frame = moving(v)?;
         let (output, speed) = SPEED.with_borrow_mut(|c| {
             let c = c.as_mut()?;
-            let output = c.advance(&frame, target_speed, time_gap, min_distance, distance, dt)?;
+            let output = c.advance(
+                &frame,
+                target_speed,
+                time_gap,
+                min_distance,
+                distance,
+                time,
+                dt,
+            )?;
             Some((output, c.current_speed()))
         })?;
         v.clear();
@@ -284,6 +294,93 @@ pub extern "C" fn speed_pid_output() -> usize {
     let n = text.len();
     INPUT.with(|p| p.replace(text.into_bytes()));
     n + 1
+}
+
+/// Data collection of the adaptive speed controller, or of that of the ACC
+/// driver with `acc`; see `path_controller_collect`.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_collect(acc: bool, op: u32) -> i32 {
+    adaptive(acc, |c| collect(&mut c.log, op)).unwrap_or(-1)
+}
+
+/// See `path_controller_output`.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_output(acc: bool) -> usize {
+    adaptive(acc, |c| log_text(&c.log)).unwrap_or(0)
+}
+
+/// `AdaptiveSpeedController::set_compiled_quirks` of the adaptive speed
+/// controller, or of that of the ACC driver with `acc`: 1 for the compiled
+/// C++ distance scaling, 0 for the documented one. False when there is no
+/// controller.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_quirks(acc: bool, compiled_quirks: bool) -> bool {
+    adaptive(acc, |c| c.set_compiled_quirks(compiled_quirks)).is_some()
+}
+
+fn adaptive<T>(acc: bool, f: impl FnOnce(&mut AdaptiveSpeedController) -> T) -> Option<T> {
+    if acc {
+        ACC.with_borrow_mut(|d| Some(f(d.as_mut()?.speed_controller_mut())))
+    } else {
+        SPEED.with_borrow_mut(|c| c.as_mut().map(f))
+    }
+}
+
+/// The controllers of the ACC driver: the PID steering gains, the look-ahead
+/// distance in metres, the speed gains and the throttle threshold. False
+/// leaves the driver unchanged.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn acc_driver_configure(
+    kp: f64,
+    ki: f64,
+    kd: f64,
+    lookahead: f64,
+    speed_kp: f64,
+    speed_ki: f64,
+    speed_kd: f64,
+    threshold: f64,
+) -> bool {
+    let values = [
+        kp, ki, kd, lookahead, speed_kp, speed_ki, speed_kd, threshold,
+    ];
+    values.into_iter().all(f64::is_finite)
+        && ACC.with_borrow_mut(|d| {
+            d.as_mut().is_some_and(|d| {
+                let steering = d.steering_controller_mut();
+                steering.set_gains(kp, ki, kd)
+                    && steering.set_look_ahead_distance(lookahead)
+                    && d.speed_controller_mut()
+                        .set_gains(speed_kp, speed_ki, speed_kd)
+                    && d.set_throttle_threshold(threshold)
+            })
+        })
+}
+
+/// `DriverPathLine` of the name and the path text in INPUT, a NUL byte between
+/// them. With `povray`, INPUT receives the include file and the result is its
+/// length. Otherwise DATA receives the render points and the result is their
+/// count. 0 when refused.
+#[no_mangle]
+pub extern "C" fn driver_path_line(closed: bool, povray: bool) -> usize {
+    let line = INPUT.with_borrow(|bytes| {
+        let (name, path) = std::str::from_utf8(bytes).ok()?.split_once('\0')?;
+        DriverPathLine::new(BezierCurve::parse(path, closed)?, name)
+    });
+    let Some(line) = line else {
+        return 0;
+    };
+    if povray {
+        return line.povray().map_or(0, |text| {
+            let n = text.len();
+            INPUT.set(text.into_bytes());
+            n
+        });
+    }
+    line.points().map_or(0, |points| {
+        DATA.set(points.iter().flat_map(|p| [p.x, p.y, p.z]).collect());
+        points.len()
+    })
 }
 
 /// Take the PID path steering made by `path_steering_init`, plus the speed

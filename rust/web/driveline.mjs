@@ -35,7 +35,7 @@ for (let i = 1; i <= 1000; i++) {
     const previous = axles.map(speed);
     system.step(dt);
     const drive = speed(line.drive), branches = line.branches.map(speed);
-    const wheels = axles.map(speed), spindle = system.spindleTorques(line);
+    const wheels = axles.map(speed), spindle = system.drivelineSpindleTorques(line);
     const locked = i >= engage;
     near(drive, acceleration * i * dt);
     near(drive, (branches[0] + branches[1]) / 2);

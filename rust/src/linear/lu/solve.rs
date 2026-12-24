@@ -48,33 +48,17 @@ impl SparseLu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linear::lu::left::{Columns, Compressed};
-
-    fn compressed(columns: &[&[(usize, f64)]]) -> Compressed {
-        let mut c = Compressed {
-            offsets: vec![0],
-            rows: Vec::new(),
-            values: Vec::new(),
-        };
-        for column in columns {
-            for &(i, v) in *column {
-                c.rows.push(i);
-                c.values.push(v);
-            }
-            c.offsets.push(c.rows.len());
-        }
-        c
-    }
+    use crate::linear::lu::left::Columns;
 
     fn cyclic() -> SparseLu {
         // A = [-0.5 -0.25 4; 2 1 0; 1 3.5 -2]. The permutation is
         // a three-cycle so exchanging P and Pᵀ changes both solutions.
         SparseLu {
-            factors: Columns {
-                lower: compressed(&[&[(1, 0.5), (2, -0.25)], &[], &[]]),
-                upper: compressed(&[&[], &[(0, 1.)], &[(1, -2.)]]),
-                diagonal: vec![2., 3., 4.],
-            },
+            factors: Columns::from_columns(
+                &[&[(1, 0.5), (2, -0.25)], &[], &[]],
+                &[&[], &[(0, 1.)], &[(1, -2.)]],
+                vec![2., 3., 4.],
+            ),
             permutation: vec![1, 2, 0],
             order: Vec::new(),
         }
@@ -102,11 +86,7 @@ mod tests {
             assert_eq!(lu.solve_transpose(rhs), Err(LinearError::InvalidInput));
         }
         let tiny = SparseLu {
-            factors: Columns {
-                lower: compressed(&[&[]]),
-                upper: compressed(&[&[]]),
-                diagonal: vec![f64::MIN_POSITIVE],
-            },
+            factors: Columns::from_columns(&[&[]], &[&[]], vec![f64::MIN_POSITIVE]),
             permutation: vec![0],
             order: Vec::new(),
         };

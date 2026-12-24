@@ -1,0 +1,894 @@
+//! The tracked wrapper classes of chrono_models/vehicle, `m113::M113` and
+//! `marder::Marder`: one type, [TrackedModel], that takes the name of the
+//! model and holds the options of the C++ setters (`SetTrackShoeType`,
+//! `SetDrivelineType`, `SetBrakeType`, `SetEngineType`, `SetInitPosition`,
+//! ...) with the defaults of the C++ constructors. [TrackedModel::parts]
+//! names the classes that `Initialize` builds for the options, and
+//! [TrackedModel::initialize] builds the vehicle as `Initialize` does, in a new
+//! [System] configured as `ChVehicle` configures its own, or in a given one
+//! ([TrackedModel::initialize_in], the constructor that takes a `ChSystem`):
+//! the chassis at the initial pose with the initial forward speed, and both
+//! track assemblies ([TrackAssembly::install]) at the offsets of the vehicle
+//! description, with or without their shoes (`CreateTrack`). The driveline,
+//! the brakes and the powertrain are the descriptions of the classes that the
+//! options select ([TrackedModel::parts], [TrackedVehicle::powertrain]).
+//!
+//! As in C++, an engine or transmission type that a model does not provide
+//! leaves the vehicle without powertrain, and `EngineModelType::SIMPLE` takes
+//! the one-gear `AutomaticTransmissionSimple` whatever the transmission type.
+//! The Marder wrapper has no setters for the shoe type, the driveline and the
+//! M113 options: [TrackedModel] refuses them for it.
+//!
+//! The M113 and Marder track assemblies take a `BrakeType` and ignore it:
+//! every M113 assembly builds `M113_BrakeSimple` and the Marder assembly
+//! `Marder_BrakeShafts` ([super::tracked_json]). By default the brake follows
+//! `SetBrakeType`, as the wrappers document it; with
+//! [TrackedModel::set_compiled_quirks] the brake of the compiled classes.
+//!
+//! `SetCollisionSystemType` chooses a collision back-end that the contact
+//! detection of [System] replaces. What the port does not build,
+//! [TrackedModel::initialize] refuses with [TrackedModelError] and leaves the
+//! system unchanged: SMC contact, chassis contact shapes, arm bushings
+//! (`SetSuspensionBushings`: [super::tracked::arm_bushing_data] gives their
+//! data, the track assembly installs revolute arms), the ANCF band track
+//! (`TrackShoeType::BAND_ANCF`), and two double-pin connectors without track
+//! bushings, which `ChTrackShoeDoublePin` asserts. The vehicle is not stepped:
+//! `Synchronize` and `Advance` wait for the stepped `ChTrackedVehicle` of the
+//! track lane. Units are SI.
+use super::{
+    tracked::{part_visuals, ModelShape},
+    tracked_json,
+    wrapper::{ChassisCollision, EngineKind, TransmissionKind},
+    BrakeType,
+};
+use crate::{
+    chassis::Chassis,
+    coupled::Couplings,
+    driveline::track::{
+        DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline, TrackShoe,
+        TrackedVehicleDescription, TrackedVehicleParts, VisualSelection, VEHICLE_BB_ITERATIONS,
+    },
+    joints::Solver,
+    math::{Frame, Quat, Vec3},
+    mbs_yaml::utils::VisualizationType,
+    physics::{contact_material::ContactMethod, BbContactSettings, Nsc, System},
+    shaft::{checkpoint::Train, Shaft},
+};
+
+/// `TrackShoeType` of ChSubsysDefs.h.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackShoeType {
+    SinglePin,
+    DoublePin,
+    BandBushing,
+    BandAncf,
+}
+
+/// `DrivelineTypeTV` of ChSubsysDefs.h.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrivelineTypeTv {
+    /// Braked differential steering (`TrackDrivelineBDS`).
+    Bds,
+    /// The kinematic `SimpleTrackDriveline`.
+    Simple,
+}
+
+/// `ChTrackShoeBandANCF::ElementType`: the shell element of the web.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AncfElementType {
+    Ancf4,
+    Ancf8,
+}
+
+/// The options of a tracked wrapper, with the defaults of its C++
+/// constructor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackedOptions {
+    /// `SetContactMethod`.
+    pub contact_method: ContactMethod,
+    /// `SetChassisFixed`.
+    pub chassis_fixed: bool,
+    /// `SetChassisCollisionType`.
+    pub chassis_collision: ChassisCollision,
+    /// `SetBrakeType`.
+    pub brake: BrakeType,
+    /// `SetTrackShoeType` (M113).
+    pub shoe: TrackShoeType,
+    /// `SetDoublePinTrackShoeType` (M113).
+    pub topology: DoublePinTopology,
+    /// `SetANCFTrackShoeElementType` (M113).
+    pub ancf_element: AncfElementType,
+    /// `SetANCFTrackShoeNumElements`: elements along the length and across
+    /// the width of a web (M113).
+    pub ancf_elements: [usize; 2],
+    /// `SetANCFTrackShoeCurvatureConstraints` (M113).
+    pub ancf_curvature: bool,
+    /// `SetDrivelineType` (M113).
+    pub driveline: DrivelineTypeTv,
+    /// `SetEngineType`.
+    pub engine: EngineKind,
+    /// `SetTransmissionType`.
+    pub transmission: TransmissionKind,
+    /// `SetTrackBushings` (M113).
+    pub track_bushings: bool,
+    /// `SetSuspensionBushings` (M113).
+    pub suspension_bushings: bool,
+    /// `SetTrackStiffness`: the bending RSDA between shoes (M113).
+    pub track_rsda: bool,
+    /// `SetInitPosition`: the chassis reference frame in the world.
+    pub init_position: Frame,
+    /// `SetInitFwdVel` in m/s.
+    pub init_fwd_vel: f64,
+    /// `SetGyrationMode` of the driveline (M113).
+    pub gyration: bool,
+    /// `SetAerodynamicDrag`: drag coefficient, frontal area in m² and air
+    /// density in kg/m³, or None.
+    pub aerodynamic_drag: Option<[f64; 3]>,
+    /// `CreateTrack`.
+    pub create_track: bool,
+}
+
+/// The defaults of `M113()` and `Marder()`.
+pub const TRACKED_DEFAULTS: TrackedOptions = TrackedOptions {
+    contact_method: ContactMethod::Nsc,
+    chassis_fixed: false,
+    chassis_collision: ChassisCollision::None,
+    brake: BrakeType::Simple,
+    shoe: TrackShoeType::SinglePin,
+    topology: DoublePinTopology::OneConnector,
+    ancf_element: AncfElementType::Ancf4,
+    ancf_elements: [3, 4],
+    ancf_curvature: false,
+    driveline: DrivelineTypeTv::Simple,
+    engine: EngineKind::Shafts,
+    transmission: TransmissionKind::AutomaticShafts,
+    track_bushings: false,
+    suspension_bushings: false,
+    track_rsda: false,
+    init_position: Frame {
+        position: Vec3::new(0., 0., 1.),
+        rotation: Quat::IDENTITY,
+    },
+    init_fwd_vel: 0.,
+    gyration: false,
+    aerodynamic_drag: None,
+    create_track: true,
+};
+
+/// The largest count of ANCF elements along or across a web that
+/// [TrackedModel::set_ancf_num_elements] takes.
+pub const MAX_ANCF_ELEMENTS: usize = 64;
+
+/// The classes of a tracked model family.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackedClasses {
+    /// The wrapper class, `"M113"` or `"Marder"`.
+    pub name: &'static str,
+    /// The class prefix of the parts, `"M113"` or `"Marder"`.
+    prefix: &'static str,
+    /// The vehicle class and its description for each shoe type.
+    vehicles: &'static [(TrackShoeType, &'static str)],
+    /// The model has the M113 setters (shoe type, driveline, bushings, ...).
+    m113_setters: bool,
+}
+
+const M113: TrackedClasses = TrackedClasses {
+    name: "M113",
+    prefix: "M113",
+    vehicles: &[
+        (TrackShoeType::SinglePin, "M113_Vehicle_SinglePin"),
+        (TrackShoeType::DoublePin, "M113_Vehicle_DoublePin"),
+        (TrackShoeType::BandBushing, "M113_Vehicle_BandBushing"),
+    ],
+    m113_setters: true,
+};
+
+const MARDER: TrackedClasses = TrackedClasses {
+    name: "Marder",
+    prefix: "Marder",
+    vehicles: &[(TrackShoeType::SinglePin, "Marder_Vehicle")],
+    m113_setters: false,
+};
+
+/// The names that [TrackedModel::new] takes.
+pub fn tracked_model_names() -> [&'static str; 2] {
+    [M113.name, MARDER.name]
+}
+
+/// Why [TrackedModel::initialize] refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackedModelError {
+    /// The port does not build this option (see the module documentation).
+    Unsupported(&'static str),
+    /// A description or a part was refused by its reader or installer.
+    Invalid,
+}
+
+/// A tracked wrapper class and its options, before `Initialize`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackedModel {
+    classes: &'static TrackedClasses,
+    options: TrackedOptions,
+    compiled_quirks: bool,
+}
+
+/// The classes that [TrackedModel::initialize] builds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackedParts {
+    /// The vehicle class, e.g. `"M113_Vehicle_DoublePin"`.
+    pub vehicle: &'static str,
+    /// The track assembly descriptions of the table that hold the shoes,
+    /// left then right.
+    pub assemblies: [&'static str; 2],
+    /// The shoe description.
+    pub shoe: &'static str,
+    /// The brake class of both assemblies.
+    pub brake: &'static str,
+    /// The driveline class.
+    pub driveline: &'static str,
+    /// The engine and transmission classes, None where the model provides
+    /// none for the type (the vehicle then has no powertrain).
+    pub engine: Option<&'static str>,
+    pub transmission: Option<&'static str>,
+}
+
+impl TrackedModel {
+    /// The wrapper `name` (`"M113"` or `"Marder"`) with the defaults of its
+    /// constructor, or None.
+    pub fn new(name: &str) -> Option<Self> {
+        let classes = [&M113, &MARDER].into_iter().find(|c| c.name == name)?;
+        Some(Self {
+            classes,
+            options: TRACKED_DEFAULTS,
+            compiled_quirks: false,
+        })
+    }
+
+    /// The name of the wrapper class.
+    pub fn name(&self) -> &'static str {
+        self.classes.name
+    }
+
+    /// The options as set.
+    pub fn options(&self) -> &TrackedOptions {
+        &self.options
+    }
+
+    /// Build the brake of the compiled assembly classes in place of the brake
+    /// of `SetBrakeType` (see the module documentation).
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    // Apply an M113 option: false, with the options unchanged, for the Marder.
+    fn m113(&mut self, set: impl FnOnce(&mut TrackedOptions)) -> bool {
+        if self.classes.m113_setters {
+            set(&mut self.options);
+        }
+        self.classes.m113_setters
+    }
+
+    /// `SetContactMethod`.
+    pub fn set_contact_method(&mut self, method: ContactMethod) {
+        self.options.contact_method = method;
+    }
+
+    /// `SetChassisFixed`.
+    pub fn set_chassis_fixed(&mut self, fixed: bool) {
+        self.options.chassis_fixed = fixed;
+    }
+
+    /// `SetChassisCollisionType`.
+    pub fn set_chassis_collision_type(&mut self, collision: ChassisCollision) {
+        self.options.chassis_collision = collision;
+    }
+
+    /// `SetBrakeType`.
+    pub fn set_brake_type(&mut self, brake: BrakeType) {
+        self.options.brake = brake;
+    }
+
+    /// `SetTrackShoeType` of the M113; false for the Marder.
+    pub fn set_track_shoe_type(&mut self, shoe: TrackShoeType) -> bool {
+        self.m113(|o| o.shoe = shoe)
+    }
+
+    /// `SetDoublePinTrackShoeType` of the M113; false for the Marder.
+    pub fn set_double_pin_track_shoe_type(&mut self, topology: DoublePinTopology) -> bool {
+        self.m113(|o| o.topology = topology)
+    }
+
+    /// `SetANCFTrackShoeElementType` of the M113; false for the Marder.
+    pub fn set_ancf_element_type(&mut self, element: AncfElementType) -> bool {
+        self.m113(|o| o.ancf_element = element)
+    }
+
+    /// `SetANCFTrackShoeNumElements` of the M113: elements along the length
+    /// and across the width of a web, each 1 to [MAX_ANCF_ELEMENTS]; false,
+    /// with the options unchanged, for other counts and for the Marder.
+    pub fn set_ancf_num_elements(&mut self, length: usize, width: usize) -> bool {
+        let valid = |n: usize| (1..=MAX_ANCF_ELEMENTS).contains(&n);
+        valid(length) && valid(width) && self.m113(|o| o.ancf_elements = [length, width])
+    }
+
+    /// `SetANCFTrackShoeCurvatureConstraints` of the M113; false for the Marder.
+    pub fn set_ancf_curvature_constraints(&mut self, constrain: bool) -> bool {
+        self.m113(|o| o.ancf_curvature = constrain)
+    }
+
+    /// `SetDrivelineType` of the M113; false for the Marder.
+    pub fn set_driveline_type(&mut self, driveline: DrivelineTypeTv) -> bool {
+        self.m113(|o| o.driveline = driveline)
+    }
+
+    /// `SetEngineType`.
+    pub fn set_engine_type(&mut self, engine: EngineKind) {
+        self.options.engine = engine;
+    }
+
+    /// `SetTransmissionType`.
+    pub fn set_transmission_type(&mut self, transmission: TransmissionKind) {
+        self.options.transmission = transmission;
+    }
+
+    /// `SetTrackBushings` of the M113; false for the Marder.
+    pub fn set_track_bushings(&mut self, on: bool) -> bool {
+        self.m113(|o| o.track_bushings = on)
+    }
+
+    /// `SetSuspensionBushings` of the M113; false for the Marder.
+    pub fn set_suspension_bushings(&mut self, on: bool) -> bool {
+        self.m113(|o| o.suspension_bushings = on)
+    }
+
+    /// `SetTrackStiffness` of the M113; false for the Marder.
+    pub fn set_track_stiffness(&mut self, on: bool) -> bool {
+        self.m113(|o| o.track_rsda = on)
+    }
+
+    /// `SetGyrationMode` of the M113; false for the Marder.
+    pub fn set_gyration_mode(&mut self, on: bool) -> bool {
+        self.m113(|o| o.gyration = on)
+    }
+
+    /// `SetInitPosition`: false, with the options unchanged, for a frame that
+    /// is not finite or a rotation that is not a unit quaternion.
+    pub fn set_init_position(&mut self, frame: Frame) -> bool {
+        let valid = frame.position.is_finite()
+            && frame.rotation.is_finite()
+            && (frame.rotation.norm() - 1.).abs() <= 1e-10;
+        if valid {
+            self.options.init_position = frame;
+        }
+        valid
+    }
+
+    /// `SetInitFwdVel` in m/s: false for a speed that is not finite.
+    pub fn set_init_fwd_vel(&mut self, speed: f64) -> bool {
+        if speed.is_finite() {
+            self.options.init_fwd_vel = speed;
+        }
+        speed.is_finite()
+    }
+
+    /// `SetAerodynamicDrag`: false, with the options unchanged, for values
+    /// whose product `½ cd area air_density` is not finite.
+    pub fn set_aerodynamic_drag(&mut self, cd: f64, area: f64, air_density: f64) -> bool {
+        let valid = [cd, area, air_density].iter().all(|x| x.is_finite())
+            && (0.5 * cd * area * air_density).is_finite();
+        if valid {
+            self.options.aerodynamic_drag = Some([cd, area, air_density]);
+        }
+        valid
+    }
+
+    /// `CreateTrack`.
+    pub fn create_track(&mut self, on: bool) {
+        self.options.create_track = on;
+    }
+
+    /// The classes that `Initialize` builds with these options.
+    pub fn parts(&self) -> Result<TrackedParts, TrackedModelError> {
+        let o = &self.options;
+        let c = self.classes;
+        let shoe_type = if c.m113_setters {
+            o.shoe
+        } else {
+            TrackShoeType::SinglePin
+        };
+        if shoe_type == TrackShoeType::BandAncf {
+            return Err(TrackedModelError::Unsupported("ANCF band track"));
+        }
+        let vehicle = c
+            .vehicles
+            .iter()
+            .find(|(k, _)| *k == shoe_type)
+            .map(|v| v.1)
+            .ok_or(TrackedModelError::Invalid)?;
+        let two =
+            shoe_type == TrackShoeType::DoublePin && o.topology == DoublePinTopology::TwoConnectors;
+        let (assemblies, shoe) = match (c.m113_setters, shoe_type, two) {
+            (false, _, _) => (
+                [
+                    "Marder_TrackAssemblySinglePinLeft",
+                    "Marder_TrackAssemblySinglePinRight",
+                ],
+                "Marder_TrackShoeSinglePin",
+            ),
+            (true, TrackShoeType::SinglePin, _) => (
+                [
+                    "M113_TrackAssemblySinglePinLeft",
+                    "M113_TrackAssemblySinglePinRight",
+                ],
+                "M113_TrackShoeSinglePin",
+            ),
+            (true, TrackShoeType::DoublePin, false) => (
+                [
+                    "M113_TrackAssemblyDoublePinLeft",
+                    "M113_TrackAssemblyDoublePinRight",
+                ],
+                "M113_TrackShoeDoublePin",
+            ),
+            (true, TrackShoeType::DoublePin, true) => (
+                [
+                    "M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft",
+                    "M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight",
+                ],
+                "M113_TrackShoeDoublePinTwoConnectors",
+            ),
+            (true, _, _) => (
+                [
+                    "M113_TrackAssemblyBandBushingLeft",
+                    "M113_TrackAssemblyBandBushingRight",
+                ],
+                "M113_TrackShoeBandBushing",
+            ),
+        };
+        // The brake that the assembly description names for the options.
+        let assembly = tracked_json(assemblies[0], o.brake, self.compiled_quirks)
+            .and_then(|t| TrackAssemblyDescription::from_json(&t))
+            .ok_or(TrackedModelError::Invalid)?;
+        let brake = super::classes()
+            .into_iter()
+            .map(|(_, class)| class)
+            .find(|class| *class == assembly.brake)
+            .ok_or(TrackedModelError::Invalid)?;
+        let driveline = match (c.m113_setters, o.driveline) {
+            (false, _) => "Marder_SimpleDriveline",
+            (true, DrivelineTypeTv::Simple) => "M113_SimpleDriveline",
+            (true, DrivelineTypeTv::Bds) => "M113_DrivelineBDS",
+        };
+        let class = |kind: &str| -> &'static str {
+            match (c.prefix, kind) {
+                ("M113", "EngineShafts") => "M113_EngineShafts",
+                ("M113", "EngineSimpleMap") => "M113_EngineSimpleMap",
+                ("M113", "EngineSimple") => "M113_EngineSimple",
+                ("M113", "AutomaticTransmissionShafts") => "M113_AutomaticTransmissionShafts",
+                ("M113", "AutomaticTransmissionSimpleMap") => "M113_AutomaticTransmissionSimpleMap",
+                ("M113", _) => "M113_AutomaticTransmissionSimple",
+                (_, "EngineShafts") => "Marder_EngineShafts",
+                (_, "EngineSimpleMap") => "Marder_EngineSimpleMap",
+                (_, "EngineSimple") => "Marder_EngineSimple",
+                (_, "AutomaticTransmissionShafts") => "Marder_AutomaticTransmissionShafts",
+                (_, "AutomaticTransmissionSimpleMap") => "Marder_AutomaticTransmissionSimpleMap",
+                _ => "Marder_AutomaticTransmissionSimple",
+            }
+        };
+        let engine = Some(class(match o.engine {
+            EngineKind::Shafts => "EngineShafts",
+            EngineKind::SimpleMap => "EngineSimpleMap",
+            EngineKind::Simple => "EngineSimple",
+        }));
+        let transmission = match (o.engine, o.transmission) {
+            (EngineKind::Simple, _) => Some(class("AutomaticTransmissionSimple")),
+            (_, TransmissionKind::AutomaticShafts) => Some(class("AutomaticTransmissionShafts")),
+            (_, TransmissionKind::AutomaticSimpleMap) => {
+                Some(class("AutomaticTransmissionSimpleMap"))
+            }
+            _ => None,
+        };
+        // ChVehicle::InitializePowertrain is called only with both.
+        let (engine, transmission) = match transmission {
+            Some(t) => (engine, Some(t)),
+            None => (None, None),
+        };
+        Ok(TrackedParts {
+            vehicle,
+            assemblies,
+            shoe,
+            brake,
+            driveline,
+            engine,
+            transmission,
+        })
+    }
+
+    /// The vehicle parts that `Initialize` builds: the vehicle description of
+    /// the shoe type, with the brake, the driveline and the track bushings and
+    /// bending RSDA of the options.
+    pub fn vehicle_parts(&self) -> Result<TrackedVehicleParts, TrackedModelError> {
+        let o = &self.options;
+        let p = self.parts()?;
+        let read = super::json;
+        let invalid = TrackedModelError::Invalid;
+        let mut description =
+            TrackedVehicleDescription::from_json(&read(p.vehicle).ok_or(invalid)?)
+                .ok_or(invalid)?;
+        description.tracks = p.assemblies.map(str::to_owned);
+        description.driveline = p.driveline.to_owned();
+        let segmented = self.classes.m113_setters && o.shoe != TrackShoeType::BandBushing;
+        let two = p.shoe == "M113_TrackShoeDoublePinTwoConnectors";
+        if two && !(o.track_bushings && segmented) {
+            return Err(TrackedModelError::Unsupported(
+                "two double-pin connectors without track bushings",
+            ));
+        }
+        let mut tracks = Vec::new();
+        for name in p.assemblies {
+            let text = tracked_json(name, o.brake, self.compiled_quirks).ok_or(invalid)?;
+            let mut d = TrackAssemblyDescription::from_json(&text).ok_or(invalid)?;
+            // The descriptions with bushings and RSDA hold their data; each
+            // option keeps or drops its part.
+            let variant = match o.shoe {
+                TrackShoeType::DoublePin => {
+                    name.replace("DoublePin", "DoublePinTwoConnectorsBushingsRSDA")
+                }
+                _ => name.replace("SinglePin", "SinglePinBushingsRSDA"),
+            };
+            let variant = if two { name.to_owned() } else { variant };
+            let with = if segmented {
+                read(&variant).and_then(|t| TrackAssemblyDescription::from_json(&t))
+            } else {
+                None
+            };
+            d.shoes.bushing = match (&with, o.track_bushings && segmented) {
+                (Some(w), true) => Some(w.shoes.bushing.ok_or(invalid)?),
+                (None, true) => return Err(invalid),
+                _ => None,
+            };
+            d.shoes.rsda = match (&with, o.track_rsda && segmented) {
+                (Some(w), true) => Some(w.shoes.rsda.ok_or(invalid)?),
+                (None, true) => return Err(invalid),
+                _ => None,
+            };
+            tracks.push(d.load(read).ok_or(invalid)?);
+        }
+        let [left, right]: [_; 2] = tracks.try_into().map_err(|_| invalid)?;
+        let chassis =
+            crate::chassis::ChassisSpec::from_json(&read(&description.chassis).ok_or(invalid)?)
+                .ok_or(invalid)?;
+        let driveline =
+            TrackDriveline::from_json(&read(p.driveline).ok_or(invalid)?).ok_or(invalid)?;
+        Ok(TrackedVehicleParts {
+            description,
+            chassis,
+            tracks: [left, right],
+            driveline,
+        })
+    }
+
+    /// `Initialize` of a wrapper constructed without a system: a new [System]
+    /// with gravity -9.81 m/s² along Z, NSC contact with full position
+    /// correction, the Barzilai-Borwein solver with 150 iterations and a
+    /// contact recovery speed of 0.6 m/s, as `ChVehicle` sets them.
+    pub fn initialize(&self) -> Result<TrackedVehicle, TrackedModelError> {
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.set_nsc(Some(Nsc {
+            recovery: 1.,
+            ..Nsc::default()
+        }));
+        world.joint_solver = Solver::ChronoBb;
+        let settings = BbContactSettings {
+            max_iterations: VEHICLE_BB_ITERATIONS,
+            record_violation: false,
+        };
+        if !world.set_bb_contact_settings(settings)
+            || !world.set_max_penetration_recovery_speed(Some(0.6))
+        {
+            return Err(TrackedModelError::Invalid);
+        }
+        let mut train = Train::default();
+        let mut links = Couplings::default();
+        let installed = self.initialize_in(&mut world, &mut train, &mut links)?;
+        Ok(TrackedVehicle {
+            world,
+            train,
+            links,
+            installed,
+        })
+    }
+
+    /// `Initialize` of a wrapper constructed with a system: the vehicle in
+    /// `world`, its two axle shafts in `train` and their couplings in
+    /// `links`, which stay unchanged when the call fails.
+    pub fn initialize_in(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        links: &mut Couplings,
+    ) -> Result<InstalledTracked, TrackedModelError> {
+        let o = &self.options;
+        if o.contact_method != ContactMethod::Nsc {
+            return Err(TrackedModelError::Unsupported("SMC contact"));
+        }
+        if o.chassis_collision != ChassisCollision::None {
+            return Err(TrackedModelError::Unsupported("chassis contact shapes"));
+        }
+        if o.suspension_bushings && self.classes.m113_setters {
+            return Err(TrackedModelError::Unsupported("suspension arm bushings"));
+        }
+        let parts = self.parts()?;
+        let vehicle = self.vehicle_parts()?;
+        let invalid = TrackedModelError::Invalid;
+        let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
+        // ChChassis::Initialize: a fixed chassis keeps the velocity that it is given.
+        let speed = if o.chassis_fixed { 0. } else { o.init_fwd_vel };
+        let chassis = vehicle
+            .chassis
+            .install_without_contact(&mut w, o.init_position, speed, o.chassis_fixed)
+            .ok_or(invalid)?;
+        let body = w.body_mut(chassis.body).ok_or(invalid)?;
+        body.velocity = o.init_position.rotation.rotate(o.init_fwd_vel * Vec3::X);
+        // TrackAssembly::install places the parts in the frame of the chassis
+        // body, its centre of mass: shift the locations of the reference frame
+        // by the centre of mass, whose axes are those of the reference frame.
+        let com = chassis.reference;
+        if com.rotation != Quat::IDENTITY {
+            return Err(invalid);
+        }
+        let mut tracks = Vec::new();
+        for (side, track) in vehicle.tracks.iter().enumerate() {
+            let shaft = t.shafts.len();
+            t.shafts.push(Shaft {
+                inertia: track.sprocket.axle_inertia,
+                ..Shaft::default()
+            });
+            let location = Vec3::new(0., vehicle.description.offsets[side], 0.);
+            let installed = TrackAssembly::install(
+                &mut w,
+                track,
+                chassis.body,
+                com.transform_point(location),
+                o.create_track,
+                shaft,
+            )
+            .ok_or(invalid)?;
+            l.add(installed.coupling, &w, &t).ok_or(invalid)?;
+            tracks.push(installed);
+        }
+        let [left, right]: [_; 2] = tracks.try_into().map_err(|_| invalid)?;
+        *world = w;
+        *train = t;
+        *links = l;
+        Ok(InstalledTracked {
+            parts,
+            vehicle,
+            chassis,
+            tracks: [left, right],
+            gyration: o.gyration,
+            aerodynamic_drag: o.aerodynamic_drag,
+            visualization: TrackedVisualization::default(),
+        })
+    }
+}
+
+/// An initialized tracked vehicle in a system.
+#[derive(Clone, Debug)]
+pub struct InstalledTracked {
+    /// The classes built.
+    pub parts: TrackedParts,
+    /// The parts of the vehicle.
+    pub vehicle: TrackedVehicleParts,
+    /// The chassis (`GetChassis`, `GetChassisBody`).
+    pub chassis: Chassis,
+    /// The left and right track assemblies.
+    pub tracks: [TrackAssembly; 2],
+    /// `SetGyrationMode` of the driveline.
+    pub gyration: bool,
+    /// The drag of `SetAerodynamicDrag`.
+    pub aerodynamic_drag: Option<[f64; 3]>,
+    /// The visualization types of the subsystems ([Self::visual_shapes]).
+    pub visualization: TrackedVisualization,
+}
+
+/// The visualization type of each subsystem of a tracked wrapper
+/// (`SetChassisVisualizationType` and its siblings); all `NONE` after
+/// `Initialize`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackedVisualization {
+    pub chassis: VisualizationType,
+    pub sprocket: VisualizationType,
+    pub idler: VisualizationType,
+    pub suspension: VisualizationType,
+    pub idler_wheel: VisualizationType,
+    pub road_wheel: VisualizationType,
+    pub roller: VisualizationType,
+    pub track_shoe: VisualizationType,
+}
+
+impl Default for TrackedVisualization {
+    fn default() -> Self {
+        let none = VisualizationType::None;
+        Self {
+            chassis: none,
+            sprocket: none,
+            idler: none,
+            suspension: none,
+            idler_wheel: none,
+            road_wheel: none,
+            roller: none,
+            track_shoe: none,
+        }
+    }
+}
+
+impl InstalledTracked {
+    /// `SetChassisVisualizationType`: only `NONE` is accepted (false
+    /// otherwise, unchanged): the box primitives and the mesh file of
+    /// `M113_Chassis` and `Marder_Chassis` are not in the tables.
+    pub fn set_chassis_visualization_type(&mut self, vis: VisualizationType) -> bool {
+        let ok = vis == VisualizationType::None;
+        if ok {
+            self.visualization.chassis = vis;
+        }
+        ok
+    }
+
+    /// `SetSprocketVisualizationType`.
+    pub fn set_sprocket_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.sprocket = vis;
+    }
+
+    /// `SetIdlerVisualizationType`: the idler carrier and tensioner; any
+    /// type but `NONE` shows the primitives, as `ChTranslationalIdler` does.
+    pub fn set_idler_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.idler = vis;
+    }
+
+    /// `SetSuspensionVisualizationType`: the suspension arms; any type but
+    /// `NONE` shows the primitives, as `ChTranslationalDamperSuspension` does.
+    pub fn set_suspension_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.suspension = vis;
+    }
+
+    /// `SetIdlerWheelVisualizationType`.
+    pub fn set_idler_wheel_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.idler_wheel = vis;
+    }
+
+    /// `SetRoadWheelVisualizationType`.
+    pub fn set_road_wheel_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.road_wheel = vis;
+    }
+
+    /// `SetRollerVisualizationType` (the Marder rollers; the M113 has none).
+    pub fn set_roller_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.roller = vis;
+    }
+
+    /// `SetTrackShoeVisualizationType`: any type for band shoes; only `NONE`
+    /// for single-pin and double-pin shoes (false otherwise, unchanged): the
+    /// boxes, cylinders and mesh file of their classes are not in the tables.
+    pub fn set_track_shoe_visualization_type(&mut self, vis: VisualizationType) -> bool {
+        let band = matches!(self.vehicle.tracks[0].shoe, TrackShoe::Band(_));
+        let ok = band || vis == VisualizationType::None;
+        if ok {
+            self.visualization.track_shoe = vis;
+        }
+        ok
+    }
+
+    /// The visualization shapes of the subsystems after their
+    /// `Set*VisualizationType` calls, as `(body ID, shape)` pairs: the
+    /// sprocket gears, the track wheels and the band shoes with their web
+    /// segments take the shapes of [super::tracked::part_visuals] of their
+    /// classes, the idler carriers and the suspension arms those of
+    /// [TrackAssembly::visuals]. Bodies in the order of the left track then
+    /// the right: sprocket, idler carrier, idler wheel, suspension arms, road
+    /// wheels, rollers, shoes. `None` when a part class has no shapes in the
+    /// tables.
+    pub fn visual_shapes(&self) -> Option<Vec<(usize, ModelShape)>> {
+        use VisualizationType as V;
+        let v = self.visualization;
+        let mut out = Vec::new();
+        // The class that a description key of `class` names.
+        let named = |class: &str, key: &str| {
+            super::rows()
+                .find(|r| r.class == class && r.path == key)
+                .map(|r| r.value)
+        };
+        let add = |out: &mut Vec<(usize, ModelShape)>, bodies: &[usize], class: &str, vis| {
+            let shapes = part_visuals(class, vis)?;
+            for (body, list) in bodies.iter().zip(shapes) {
+                out.extend(list.into_iter().map(|shape| (*body, shape)));
+            }
+            Some(())
+        };
+        for (a, p) in self.tracks.iter().zip(&self.vehicle.tracks) {
+            let d = &p.description;
+            add(&mut out, &[a.sprocket], &d.sprocket.file, v.sprocket)?;
+            let select = VisualSelection {
+                idler: v.idler != V::None,
+                suspension: v.suspension != V::None,
+                ..VisualSelection::default()
+            };
+            let primitives = a.visuals(p, select)?.parts;
+            let shapes = |body: usize| {
+                primitives
+                    .iter()
+                    .filter(move |s| s.body == body)
+                    .map(move |s| {
+                        let shape = ModelShape::Primitive {
+                            shape: s.shape.clone(),
+                            name: String::new(),
+                        };
+                        (body, shape)
+                    })
+            };
+            out.extend(shapes(a.carrier));
+            let wheel = named(&d.idler.file, "Idler Wheel Input File")?;
+            add(&mut out, &[a.idler_wheel], wheel, v.idler_wheel)?;
+            for &arm in &a.arms {
+                out.extend(shapes(arm));
+            }
+            for (&body, s) in a.road_wheels.iter().zip(&d.suspensions) {
+                let wheel = named(&s.file, "Road Wheel Input File")?;
+                add(&mut out, &[body], wheel, v.road_wheel)?;
+            }
+            for (&body, r) in a.rollers.iter().zip(&d.rollers) {
+                add(&mut out, &[body], &r.file, v.roller)?;
+            }
+            if v.track_shoe != V::None {
+                for (&shoe, webs) in a.shoes.iter().zip(&a.connectors) {
+                    let bodies: Vec<usize> =
+                        std::iter::once(shoe).chain(webs.iter().copied()).collect();
+                    add(&mut out, &bodies, &d.shoes.file, v.track_shoe)?;
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// An initialized wrapper with its own system: `GetSystem`, `GetVehicle`,
+/// `GetChassis`, `GetChassisBody` and `GetDriveline`.
+#[derive(Clone, Debug)]
+pub struct TrackedVehicle {
+    pub world: System,
+    pub train: Train,
+    pub links: Couplings,
+    pub installed: InstalledTracked,
+}
+
+impl TrackedVehicle {
+    /// `GetChassisBody`: the body ID of the chassis in [Self::world].
+    pub fn chassis_body(&self) -> usize {
+        self.installed.chassis.body
+    }
+
+    /// `GetDriveline`: the driveline description, `SimpleTrackDriveline` or
+    /// `TrackDrivelineBDS`, and its gyration mode.
+    pub fn driveline(&self) -> (&TrackDriveline, bool) {
+        (&self.installed.vehicle.driveline, self.installed.gyration)
+    }
+
+    /// The force in N of the drag load of `SetAerodynamicDrag` at the current
+    /// chassis velocity, in the axes of the chassis centre of mass; None
+    /// without drag.
+    pub fn drag_force(&self) -> Option<Vec3> {
+        let [cd, area, rho] = self.installed.aerodynamic_drag?;
+        self.installed
+            .chassis
+            .kinematics(&self.world)?
+            .drag_force(cd, area, rho)
+    }
+
+    /// The powertrain classes, engine then transmission, or None for a vehicle
+    /// without powertrain.
+    pub fn powertrain(&self) -> Option<(&'static str, &'static str)> {
+        self.installed
+            .parts
+            .engine
+            .zip(self.installed.parts.transmission)
+    }
+}

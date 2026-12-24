@@ -36,6 +36,11 @@ fn orientation(body: &Body) -> Option<Quat> {
 }
 
 impl Link {
+    /// Leave a link without torque, as [crate::physics::System::remove_torsion] needs.
+    pub(crate) fn clear(&mut self) {
+        (self.stiffness, self.damping, self.preload) = (0., 0., 0.);
+    }
+
     /// The bodies A and B of the torsion link (ChLink::GetBody1 and GetBody2), as given to the constructor.
     pub fn bodies(&self) -> [usize; 2] {
         [self.a, self.b]
@@ -77,6 +82,12 @@ impl Link {
             || ![stiffness, damping]
                 .into_iter()
                 .all(|x| x.is_finite() && x >= 0.)
+        {
+            return None;
+        }
+        if [a, b]
+            .iter()
+            .any(|&i| bodies.get(i).is_some_and(Body::is_removed))
         {
             return None;
         }
@@ -179,6 +190,16 @@ impl Link {
 
     /// World-space (body index, force, torque) for A and B. Sampling is
     /// side-effect free so a rejected step cannot advance the turn counter.
+    /// Torque on the second body along the axis (N·m), angle (rad) and rate (rad/s): ChLinkRSDA::GetTorque, GetAngle
+    /// and GetVelocity.
+    pub fn state(&self, bodies: &[Body]) -> Option<[f64; 3]> {
+        let (axis, angle, turns) = self.sample(bodies)?;
+        let angle = angle + TAU * turns as f64;
+        let rate = axis.dot(bodies[self.b].angular_velocity - bodies[self.a].angular_velocity);
+        let torque = self.preload - self.stiffness * angle - self.damping * rate;
+        torque.is_finite().then_some([torque, angle, rate])
+    }
+
     pub fn loads(&self, bodies: &[Body]) -> Option<[(usize, Vec3, Vec3); 2]> {
         let (axis, angle, turns) = self.sample(bodies)?;
         let deflection = angle + TAU * turns as f64;

@@ -6,8 +6,13 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
+    mbs_yaml::utils::VisualizationType,
     terrain::{DiscMethod, Terrain},
-    wheel::{FialaTire, HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
+    vehicle_cosim::TerrainForce,
+    wheel::{
+        FialaTire, HandlingModel, RigidTire, Side, SpindlePart, SpindleShape, SpindleVisual,
+        TMeasyModel, TMsimpleTire, TireVisual, WheelSpec, WheelVisual,
+    },
 };
 use std::cell::RefCell;
 
@@ -46,6 +51,126 @@ pub extern "C" fn tire_estimate_inertia(
     DATA.with_borrow_mut(|out| {
         *out = vec![j.x, j.y, j.z];
         out.len()
+    })
+}
+
+fn visualization_type(code: u32) -> Option<VisualizationType> {
+    Some(match code {
+        0 => VisualizationType::None,
+        1 => VisualizationType::Primitives,
+        2 => VisualizationType::Mesh,
+        3 => VisualizationType::Collision,
+        _ => return None,
+    })
+}
+
+/// Spindle visualization assets of a JSON wheel and a JSON force-element or rigid tire
+/// ([SpindleVisual], ChWheel and ChForceElementTire::AddVisualizationAssets). INPUT holds the
+/// wheel JSON, NUL, the tire JSON and, for a Pac02Tire that names a TIR file, NUL and the TIR
+/// text. `side` 0 left or 1 right, `offset` in metres; `wheel_vis` and `tire_vis` 0 NONE,
+/// 1 PRIMITIVES, 2 MESH, 3 COLLISION; `remove` bit 0 removes the wheel shapes and bit 1 the tire
+/// shapes after the adds. DATA receives the tire visualization width and radius, the wheel
+/// radius and width, the signed offset, the side, the tire GetMeshFilename index (-1 none,
+/// 0 left, 1 right), the shape count, then per shape the owner (0 wheel, 1 tire), the kind
+/// (0 cylinder, 1 mesh), position, quaternion (e0..e3), radius and height, and last the byte
+/// count of the names that replace INPUT: wheel mesh, NUL, left tire mesh, NUL, right tire mesh,
+/// NUL, contact mesh of a rigid tire (empty when absent). Returns the DATA length, or 0 for invalid input (DATA and INPUT kept).
+#[no_mangle]
+pub extern "C" fn tire_visual(
+    side: u32,
+    offset: f64,
+    wheel_vis: u32,
+    tire_vis: u32,
+    remove: u32,
+) -> usize {
+    let (Some(wheel_vis), Some(tire_vis)) =
+        (visualization_type(wheel_vis), visualization_type(tire_vis))
+    else {
+        return 0;
+    };
+    let side = match side {
+        0 => Side::Left,
+        1 => Side::Right,
+        _ => return 0,
+    };
+    if remove > 3 {
+        return 0;
+    }
+    let parsed = INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let wheel = WheelVisual::from_json(fields.next()?)?;
+        let tire_text = fields.next()?;
+        let tir = fields.next();
+        if fields.next().is_some() {
+            return None;
+        }
+        let tire = TireVisual::from_json_with(tire_text, |_| tir.map(str::to_owned))?;
+        Some((wheel, tire))
+    });
+    let Some((wheel, tire)) = parsed else {
+        return 0;
+    };
+    let Some(mut spindle) = SpindleVisual::new(side, offset) else {
+        return 0;
+    };
+    if spindle.add_wheel(&wheel, wheel_vis).is_none() || spindle.add_tire(&tire, tire_vis).is_none()
+    {
+        return 0;
+    }
+    if remove & 1 == 1 {
+        spindle.remove_wheel();
+    }
+    if remove & 2 == 2 {
+        spindle.remove_tire();
+    }
+    let [left, right] = tire.meshes.clone().unwrap_or_default();
+    let tire_mesh = match spindle.tire_mesh_file() {
+        None => -1.,
+        Some(f) if f == left => 0.,
+        Some(_) => 1.,
+    };
+    let contact = tire.contact_mesh.as_deref().unwrap_or("");
+    let names = format!(
+        "{}\0{left}\0{right}\0{contact}",
+        wheel.mesh.as_deref().unwrap_or("")
+    );
+    let mut out = vec![
+        tire.width,
+        tire.radius,
+        wheel.radius,
+        wheel.width,
+        spindle.offset(),
+        f64::from(u8::from(side == Side::Right)),
+        tire_mesh,
+    ];
+    let shapes: Vec<_> = spindle.shapes().collect();
+    out.push(shapes.len() as f64);
+    for (part, shape) in shapes {
+        let owner = f64::from(u8::from(part == SpindlePart::Tire));
+        let (kind, radius, height) = match shape {
+            SpindleShape::Cylinder { radius, height, .. } => (0., *radius, *height),
+            SpindleShape::Mesh { .. } => (1., 0., 0.),
+        };
+        let f = shape.frame();
+        out.extend([
+            owner,
+            kind,
+            f.position.x,
+            f.position.y,
+            f.position.z,
+            f.rotation.w,
+            f.rotation.x,
+            f.rotation.y,
+            f.rotation.z,
+            radius,
+            height,
+        ]);
+    }
+    out.push(names.len() as f64);
+    INPUT.set(names.into_bytes());
+    DATA.with_borrow_mut(|data| {
+        *data = out;
+        data.len()
     })
 }
 
@@ -956,4 +1081,167 @@ pub extern "C" fn wheel_test_rig_channels() -> usize {
         return 0;
     };
     set_data(&values)
+}
+
+fn put_text(text: &str) -> usize {
+    INPUT.set(text.as_bytes().to_vec());
+    text.len()
+}
+
+/// `System::wheel_spindle`: the body of a wheel, or -1.
+#[no_mangle]
+pub extern "C" fn wheel_spindle(id: usize) -> i32 {
+    WORLD.with_borrow(|world| {
+        world
+            .wheel_spindle(id)
+            .and_then(|b| i32::try_from(b).ok())
+            .unwrap_or(-1)
+    })
+}
+
+/// `System::tire_template`: INPUT receives the template name, or `-` for a
+/// bare rim. Returns the byte count, or 0 for an invalid handle.
+#[no_mangle]
+pub extern "C" fn wheel_tire_template(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        world
+            .tire_template(id)
+            .map_or(0, |t| put_text(t.unwrap_or("-")))
+    })
+}
+
+/// `System::set_tire_step` with a step in s, or 0 for the step of the system.
+#[no_mangle]
+pub extern "C" fn wheel_set_tire_step(id: usize, step: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_tire_step(id, (step != 0.).then_some(step)))
+}
+
+/// `System::tire_step`: the step in s, 0 for the step of the system, or -1
+/// for a bare rim or an invalid handle.
+#[no_mangle]
+pub extern "C" fn wheel_tire_step(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.tire_step(id).map_or(-1., |s| s.unwrap_or(0.)))
+}
+
+/// `System::apply_tire_force`: point (m), force (N) and moment (N·m) in world
+/// axes from the first nine entries of DATA.
+#[no_mangle]
+pub extern "C" fn wheel_apply_tire_force(id: usize) -> bool {
+    let force = DATA.with_borrow(|d| {
+        let v = |i: usize| Some(Vec3::new(*d.get(i)?, *d.get(i + 1)?, *d.get(i + 2)?));
+        Some(TerrainForce {
+            point: v(0)?,
+            force: v(3)?,
+            moment: v(6)?,
+        })
+    });
+    let Some(force) = force else {
+        return false;
+    };
+    WORLD.with_borrow_mut(|world| world.apply_tire_force(id, force).is_some())
+}
+
+/// `System::tire_report` and `System::tire_states`: DATA receives the contact
+/// flag, the frame position and rotation (w, x, y, z), force, moment, normal
+/// force, deflection, omega, the two grip saturations and the two states.
+/// Returns 21, or 0 without such a tire.
+#[no_mangle]
+pub extern "C" fn wheel_tire_report(id: usize) -> usize {
+    let row = WORLD.with_borrow(|world| {
+        let r = world.tire_report(id)?;
+        let states = world.tire_states(id)?;
+        let mut row = match r.frame {
+            Some(f) => {
+                let (p, q) = (f.position, f.rotation);
+                vec![1., p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+            }
+            None => vec![0.; 8],
+        };
+        let (f, m) = (r.force, r.moment);
+        row.extend([f.x, f.y, f.z, m.x, m.y, m.z]);
+        row.extend([r.normal_force, r.deflection, r.omega]);
+        row.extend(r.grip_saturation.into_iter().chain(states));
+        Some(row)
+    });
+    row.map_or(0, |row| {
+        let size = row.len();
+        DATA.set(row);
+        size
+    })
+}
+
+/// `System::set_tire_states` in m.
+#[no_mangle]
+pub extern "C" fn wheel_set_tire_states(id: usize, x: f64, y: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_tire_states(id, [x, y]).is_some())
+}
+
+/// `System::tire_checkpoint`: INPUT receives the text. Returns its byte
+/// count, or 0 without internal states.
+#[no_mangle]
+pub extern "C" fn wheel_tire_checkpoint(id: usize, compiled_quirks: bool) -> usize {
+    WORLD.with_borrow(|world| {
+        world
+            .tire_checkpoint(id, compiled_quirks)
+            .map_or(0, |t| put_text(&t))
+    })
+}
+
+/// `System::read_tire_checkpoint` with the text of INPUT.
+#[no_mangle]
+pub extern "C" fn wheel_read_tire_checkpoint(id: usize) -> bool {
+    parse_input(|text| WORLD.with_borrow_mut(|world| world.read_tire_checkpoint(id, text)))
+        .is_some()
+}
+
+/// `System::rigid_tire_vertices`: DATA receives position (m) and velocity
+/// (m/s) of each vertex. Returns the count of values, or 0.
+#[no_mangle]
+pub extern "C" fn wheel_rigid_vertices(id: usize) -> usize {
+    let Some(states) = WORLD.with_borrow(|world| world.rigid_tire_vertices(id)) else {
+        return 0;
+    };
+    let values = states
+        .into_iter()
+        .flatten()
+        .flat_map(|v| [v.x, v.y, v.z])
+        .collect::<Vec<_>>();
+    let size = values.len();
+    DATA.set(values);
+    size
+}
+
+/// `System::rigid_tire_slip`: DATA receives longitudinal slip, slip angle and
+/// camber angle. Returns 3, or 0 for another tire.
+#[no_mangle]
+pub extern "C" fn wheel_rigid_slip(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        world.rigid_tire_slip(id).map_or(0, |slip| {
+            DATA.set(slip.to_vec());
+            3
+        })
+    })
+}
+
+/// The Gnuplot script of `WritePlots` for a FialaTire, TMeasyTire or
+/// TMsimpleTire description: INPUT holds the JSON, NUL, the title, NUL and the
+/// part name, and receives the script. Returns its byte count plus one, or 0
+/// for invalid input.
+#[no_mangle]
+pub extern "C" fn tire_plot_script(compiled_quirks: bool) -> usize {
+    let script = parse_input(|input| {
+        let mut fields = input.split('\0');
+        let (json, title, name) = (fields.next()?, fields.next()?, fields.next()?);
+        if fields.next().is_some() {
+            return None;
+        }
+        if let Some(t) = FialaTire::from_json(json) {
+            return t.plot_script(name, title);
+        }
+        match TMsimpleTire::from_json(json) {
+            Some(t) => t.plot_script(title, compiled_quirks),
+            None => TMeasyModel::from_json(json)?.plot_script(title, compiled_quirks),
+        }
+    });
+    script.map_or(0, |s| put_text(&s) + 1)
 }

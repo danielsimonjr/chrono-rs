@@ -157,10 +157,10 @@ pub fn read_sensor_json(
 /// Returns the number of filters.
 pub fn check_filter_list_json(text: &str, kind: Kind) -> Result<usize, JsonError> {
     let access = match kind {
-        Kind::Gps { .. } => FilterKind::GpsAccess,
-        Kind::Accelerometer => FilterKind::AccelAccess,
-        Kind::Gyroscope => FilterKind::GyroAccess,
-        Kind::Magnetometer { .. } => FilterKind::MagnetAccess,
+        Kind::Gps { .. } => FilterSpec::GpsAccess,
+        Kind::Accelerometer => FilterSpec::AccelAccess,
+        Kind::Gyroscope => FilterSpec::GyroAccess,
+        Kind::Magnetometer { .. } => FilterSpec::MagnetAccess,
         Kind::Tachometer { .. } => {
             return Err(JsonError::Unsupported("ChFilterTachometerAccess".into()))
         }
@@ -172,14 +172,8 @@ pub fn check_filter_list_json(text: &str, kind: Kind) -> Result<usize, JsonError
     Ok(filters.len())
 }
 
-/// `CameraLensModelType` that ReadCameraSensorJSON selects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LensModel {
-    /// `PINHOLE`.
-    Pinhole,
-    /// `FOV_LENS`, the wide-angle spherical lens.
-    FovLens,
-}
+/// ReadCameraSensorJSON selects the pinhole or the FOV lens.
+pub use super::ray::LensModel;
 
 /// The arguments of the ChCameraSensor constructor that ReadCameraSensorJSON
 /// passes.
@@ -228,8 +222,8 @@ pub struct OpticalSensor {
 /// factor: 4096 x 4096. A larger image is rejected before any allocation.
 pub const MAX_CAMERA_RAYS: u64 = 1 << 24;
 
-/// Filters of one filter list.
-pub const MAX_FILTERS: usize = 256;
+/// Filters of one filter list: the limit of a sensor's list.
+pub use super::base::MAX_FILTERS;
 
 /// Largest width or height of a display or resize filter, in pixels.
 pub const MAX_FILTER_SIZE: i64 = 1 << 14;
@@ -454,7 +448,7 @@ pub fn read_optical_sensor_json(
 
 /// A filter of CreateFilterJSON with the arguments of its constructor.
 #[derive(Clone, Debug, PartialEq)]
-pub enum FilterKind {
+pub enum FilterSpec {
     CameraNoiseConstNormal {
         mean: f32,
         stdev: f32,
@@ -518,7 +512,7 @@ pub enum FilterKind {
     },
 }
 
-impl FilterKind {
+impl FilterSpec {
     /// The `Filter` value of the JSON.
     pub fn name(&self) -> &'static str {
         match self {
@@ -554,7 +548,7 @@ impl FilterKind {
 /// One filter of a filter list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterJson {
-    pub kind: FilterKind,
+    pub kind: FilterSpec,
     /// `Name`, empty without one. The save filters read no name.
     pub name: String,
 }
@@ -611,13 +605,13 @@ impl FilterJson {
     /// order; a return mode as [return_mode_code].
     pub fn arguments(&self) -> Vec<f64> {
         match &self.kind {
-            FilterKind::CameraNoiseConstNormal { mean, stdev } => {
+            FilterSpec::CameraNoiseConstNormal { mean, stdev } => {
                 vec![(*mean).into(), (*stdev).into()]
             }
-            FilterKind::CameraNoisePixDep { slope, intercept } => {
+            FilterSpec::CameraNoisePixDep { slope, intercept } => {
                 vec![(*slope).into(), (*intercept).into()]
             }
-            FilterKind::LidarNoiseXyzi {
+            FilterSpec::LidarNoiseXyzi {
                 range,
                 vertical,
                 horizontal,
@@ -625,19 +619,19 @@ impl FilterJson {
             } => [range, vertical, horizontal, intensity]
                 .map(|&v| f64::from(v))
                 .to_vec(),
-            FilterKind::Visualize { width, height } | FilterKind::ImageResize { width, height } => {
+            FilterSpec::Visualize { width, height } | FilterSpec::ImageResize { width, height } => {
                 vec![(*width).into(), (*height).into()]
             }
-            FilterKind::LidarIntensityClip {
+            FilterSpec::LidarIntensityClip {
                 threshold,
                 default_distance,
             } => {
                 vec![(*threshold).into(), (*default_distance).into()]
             }
-            FilterKind::LidarReduce { mode, radius } => {
+            FilterSpec::LidarReduce { mode, radius } => {
                 vec![return_mode_code(*mode).into(), (*radius).into()]
             }
-            FilterKind::VisualizePointCloud {
+            FilterSpec::VisualizePointCloud {
                 width,
                 height,
                 zoom,
@@ -652,9 +646,9 @@ impl FilterJson {
     /// filter, else the name.
     pub fn text(&self) -> &str {
         match &self.kind {
-            FilterKind::Save { path }
-            | FilterKind::SavePtCloud { path }
-            | FilterKind::RadarSavePc { path } => path,
+            FilterSpec::Save { path }
+            | FilterSpec::SavePtCloud { path }
+            | FilterSpec::RadarSavePc { path } => path,
             _ => &self.name,
         }
     }
@@ -669,41 +663,41 @@ fn filter_json(value: &Value) -> Result<FilterJson, JsonError> {
     let size = |key| integer(value, key, 1, MAX_FILTER_SIZE).map(|v| v as i32);
     let path = || text_or_empty(value, "Data Path");
     let kind = match filter {
-        "ChFilterCameraNoiseConstNormal" => FilterKind::CameraNoiseConstNormal {
+        "ChFilterCameraNoiseConstNormal" => FilterSpec::CameraNoiseConstNormal {
             mean: finite(value, "Mean")?,
             stdev: finite(value, "Standard Deviation")?,
         },
-        "ChFilterCameraNoisePixDep" => FilterKind::CameraNoisePixDep {
+        "ChFilterCameraNoisePixDep" => FilterSpec::CameraNoisePixDep {
             slope: finite(value, "Variance Slope")?,
             intercept: finite(value, "Variance Intercept")?,
         },
-        "ChFilterLidarNoiseXYZI" => FilterKind::LidarNoiseXyzi {
+        "ChFilterLidarNoiseXYZI" => FilterSpec::LidarNoiseXyzi {
             range: finite(value, "Standard Deviation Range")?,
             vertical: finite(value, "Standard Deviation Vertical Angle")?,
             horizontal: finite(value, "Standard Deviation Horizontal Angle")?,
             intensity: finite(value, "Standard Deviation Intensity")?,
         },
-        "ChFilterVisualize" => FilterKind::Visualize {
+        "ChFilterVisualize" => FilterSpec::Visualize {
             width: size("Width")?,
             height: size("Height")?,
         },
-        "ChFilterSave" => FilterKind::Save { path: path()? },
-        "ChFilterSavePtCloud" => FilterKind::SavePtCloud { path: path()? },
-        "ChFilterGrayscale" => FilterKind::Grayscale,
-        "ChFilterR8Access" => FilterKind::R8Access,
-        "ChFilterRGBA8Access" => FilterKind::Rgba8Access,
-        "ChFilterXYZIAccess" => FilterKind::XyziAccess,
-        "ChFilterDIAccess" => FilterKind::DiAccess,
-        "ChFilterAccelAccess" => FilterKind::AccelAccess,
-        "ChFilterGyroAccess" => FilterKind::GyroAccess,
-        "ChFilterMagnetAccess" => FilterKind::MagnetAccess,
-        "ChFilterGPSAccess" => FilterKind::GpsAccess,
-        "ChFilterPCfromDepth" => FilterKind::PcFromDepth,
-        "ChFilterLidarIntensityClip" => FilterKind::LidarIntensityClip {
+        "ChFilterSave" => FilterSpec::Save { path: path()? },
+        "ChFilterSavePtCloud" => FilterSpec::SavePtCloud { path: path()? },
+        "ChFilterGrayscale" => FilterSpec::Grayscale,
+        "ChFilterR8Access" => FilterSpec::R8Access,
+        "ChFilterRGBA8Access" => FilterSpec::Rgba8Access,
+        "ChFilterXYZIAccess" => FilterSpec::XyziAccess,
+        "ChFilterDIAccess" => FilterSpec::DiAccess,
+        "ChFilterAccelAccess" => FilterSpec::AccelAccess,
+        "ChFilterGyroAccess" => FilterSpec::GyroAccess,
+        "ChFilterMagnetAccess" => FilterSpec::MagnetAccess,
+        "ChFilterGPSAccess" => FilterSpec::GpsAccess,
+        "ChFilterPCfromDepth" => FilterSpec::PcFromDepth,
+        "ChFilterLidarIntensityClip" => FilterSpec::LidarIntensityClip {
             threshold: finite(value, "Intensity Threshold")?,
             default_distance: finite(value, "Default Distance")?,
         },
-        "ChFilterLidarReduce" => FilterKind::LidarReduce {
+        "ChFilterLidarReduce" => FilterSpec::LidarReduce {
             mode: return_mode(
                 &text_or_empty(value, "Return Mode")?,
                 ReturnMode::Mean,
@@ -711,17 +705,17 @@ fn filter_json(value: &Value) -> Result<FilterJson, JsonError> {
             ),
             radius: integer(value, "Reduce Radius", 1, 1 << 10)? as i32,
         },
-        "ChFilterRadarXYZReturn" => FilterKind::RadarXyzReturn,
-        "ChFilterRadarProcess" => FilterKind::RadarProcess,
-        "ChFilterRadarSavePC" => FilterKind::RadarSavePc { path: path()? },
-        "ChFilterRadarAccess" => FilterKind::RadarAccess,
-        "ChFilterRadarXYZAccess" => FilterKind::RadarXyzAccess,
-        "ChFilterVisualizePointCloud" => FilterKind::VisualizePointCloud {
+        "ChFilterRadarXYZReturn" => FilterSpec::RadarXyzReturn,
+        "ChFilterRadarProcess" => FilterSpec::RadarProcess,
+        "ChFilterRadarSavePC" => FilterSpec::RadarSavePc { path: path()? },
+        "ChFilterRadarAccess" => FilterSpec::RadarAccess,
+        "ChFilterRadarXYZAccess" => FilterSpec::RadarXyzAccess,
+        "ChFilterVisualizePointCloud" => FilterSpec::VisualizePointCloud {
             width: size("Width")?,
             height: size("Height")?,
             zoom: finite(value, "Zoom")?,
         },
-        "ChFilterImageResize" => FilterKind::ImageResize {
+        "ChFilterImageResize" => FilterSpec::ImageResize {
             width: size("Width")?,
             height: size("Height")?,
         },
@@ -729,7 +723,7 @@ fn filter_json(value: &Value) -> Result<FilterJson, JsonError> {
     };
     let named = !matches!(
         kind,
-        FilterKind::Save { .. } | FilterKind::SavePtCloud { .. } | FilterKind::RadarSavePc { .. }
+        FilterSpec::Save { .. } | FilterSpec::SavePtCloud { .. } | FilterSpec::RadarSavePc { .. }
     );
     let name = if named {
         text_or_empty(value, "Name")?

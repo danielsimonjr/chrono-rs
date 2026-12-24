@@ -13,14 +13,26 @@ pub use collision_draw::{
 mod collision_bounds;
 mod contact;
 mod contact_work;
+mod external_dynamics;
+pub use external_dynamics::{
+    DaeModel, External, ExternalDae, ExternalOde, LinearOde, OdeModel, PendulumDae, RotorDae,
+    VanDerPolOde, FD_DELTA as EXTERNAL_FD_DELTA, MAX_ITEMS as MAX_EXTERNAL_ITEMS,
+    MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
+};
+mod conveyor;
 mod hydraulic_implicit;
+pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
+mod particle_cloud;
+pub use particle_cloud::{ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES};
 mod manifolds;
 pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
 pub use manifolds::ContactManifold;
 mod impact;
 mod proximity;
+mod remove;
 pub use callbacks::{BroadphaseCallback, NarrowphaseCallback};
 pub use proximity::AddProximityCallback;
+pub use remove::{BodyCounts, ShaftCounts};
 mod ray;
 pub use ray::{RayFilter, RayHit};
 mod mesh_step;
@@ -61,6 +73,7 @@ pub enum Error {
     InvalidStep,
     InvalidEnvironment,
     ConstraintFailure,
+    InvalidExternal,
 }
 
 impl std::fmt::Display for Error {
@@ -72,6 +85,9 @@ impl std::fmt::Display for Error {
             Self::InvalidStep => "time step must advance time by a finite positive amount",
             Self::InvalidEnvironment => "invalid gravity or contact coefficients",
             Self::ConstraintFailure => "joint or contact constraint projection failed",
+            Self::InvalidExternal => {
+                "external dynamics item refused its state or has a singular block"
+            }
         })
     }
 }
@@ -175,6 +191,8 @@ pub struct Body {
     /// hits. A new body is enabled, unlike a new ChBody, and collides as soon as it has a shape.
     /// [System::set_collision_enabled] also keeps the order of calls between two steps.
     pub collide: bool,
+    // Taken out by [System::remove_body]: a fixed placeholder that keeps the indices of the other bodies.
+    pub(crate) removed: bool,
     /// The ChObj identity: identifier, name and tag.
     info: object::ObjectInfo,
     accumulators: Vec<BodyAccumulator>,
@@ -222,6 +240,7 @@ impl Body {
             family,
             mask,
             collide,
+            removed,
             info,
             accumulators,
             force,
@@ -263,6 +282,7 @@ impl Body {
             family: *family,
             mask: *mask,
             collide: *collide,
+            removed: *removed,
             info: info.snapshot(),
             accumulators: accumulators.clone(),
             force: *force,
@@ -442,6 +462,7 @@ impl Body {
             family: 0,
             mask: u16::MAX,
             collide: true,
+            removed: false,
             info: object::ObjectInfo::new(),
             accumulators: Vec::new(),
             force: Vec3::ZERO,
@@ -529,7 +550,7 @@ impl Body {
 
     /// The partner families that collision detection admits: [Self::mask], or none while [Self::collide] is off.
     pub(crate) fn partners(&self) -> u16 {
-        if self.collide {
+        if self.collide && !self.removed {
             self.mask
         } else {
             0
@@ -1065,6 +1086,29 @@ pub struct CompiledQuirks {
     /// the default applies the current gravity and mass in each step. Only the EULER_IMPLICIT_LINEARIZED step reads
     /// this switch.
     pub cached_weight: bool,
+    /// Solve the corrections of an implicit type with the mass matrix `M` in place of `c_a M` when the solver is
+    /// [crate::joints::Solver::ChronoPsor], as ChSolverPSOR does: it inverts the masses of the variables and never
+    /// reads the mass factor of ChSystemDescriptor::SetMassFactor (ChSystemDescriptor.h:117). Only HHT has a factor
+    /// other than 1, `1 / (1 + alpha)`; there each Newton iteration removes `-alpha / (1 + alpha)` of the residual
+    /// (a fourth for the default alpha -0.2) instead of all of it, and a step that needs more iterations than the
+    /// limit halves its size down to the smallest step and fails.
+    pub psor_mass_factor: bool,
+    /// Give a collision or Eigen count of 0 or less in [System::set_num_threads] the Chrono count as passed, before
+    /// it is clamped to 1, as ChSystem::SetNumThreads does (ChSystem.cpp:422-423); the unsigned getters
+    /// (ChSystem.h:356-358) then return 0 for 0 and 4294967294 for -2. The header promises the Chrono count, so the
+    /// default takes the clamped one.
+    pub raw_thread_counts: bool,
+    /// Count the sleeping bodies in [System::shaft_counts], as ChSystem::GetNumShaftsSleeping does: it returns
+    /// `assembly.GetNumBodiesSleeping()` (ChSystem.h:496) where ChAssembly::GetNumShaftsSleeping (ChAssembly.h:179)
+    /// counts shafts.
+    pub shaft_sleep_counts_bodies: bool,
+    /// Load the plane row of ChLinkRevoluteSpherical ([crate::joints::Joint::RevoluteSpherical]) with the rotation
+    /// part of body A that ChLinkRevoluteSpherical::Update compiles (ChLinkRevoluteSpherical.cpp:225:
+    /// `Vcross(m_dir1, m_pos1) - Vcross(u12_loc1, m_pos1)`). The constraint it documents (ChLinkRevoluteSpherical.cpp
+    /// :222, `dot(dir1_abs, pos2_abs - pos1_abs) = 0`) has the derivative `Vcross(m_dir1, d12_loc1 + m_pos1)`, the
+    /// default. The compiled row is not the derivative of that constraint, so it prescribes other velocities while
+    /// body A turns, and the position term of the row pulls the drift back.
+    pub revolute_spherical_jacobian: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1099,6 +1143,12 @@ pub struct System {
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
     timestepper: crate::timestepper::Type,
+    // The timestepper object of an implicit type, kept between steps as ChSystem keeps its timestepper.
+    implicit: Option<ImplicitStepper>,
+    implicit_log: String,
+    // ChSystem::GetName and the counts of ChSystem::SetNumThreads (Chrono, collision, Eigen).
+    name: String,
+    threads: [u32; 3],
     compiled_quirks: CompiledQuirks,
     weight_cache: WeightCache,
     solver_settings: crate::joints::SolverSettings,
@@ -1122,6 +1172,7 @@ pub struct System {
     // The joint count when each spring and torsion link was added, in the order they were added, so that the sleeping
     // pass visits every link in the order of ChAssembly::linklist.
     link_order: Vec<LinkMark>,
+    pub(crate) removed_links: remove::Links,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
@@ -1134,6 +1185,8 @@ pub struct System {
     trial_hydraulics: Vec<Mount>,
     // Previous incoming [stroke, speed, command] for each linearized circuit.
     hydraulic_samples: Vec<[f64; 3]>,
+    // ChExternalDynamicsODE and ChExternalDynamicsDAE items, committed with the bodies.
+    external: external_dynamics::Items,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Bodies,
@@ -1177,6 +1230,10 @@ impl System {
             mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: crate::joints::Solver::ChronoPsor,
             timestepper: Default::default(),
+            implicit: None,
+            implicit_log: String::new(),
+            name: String::new(),
+            threads: [1; 3],
             compiled_quirks: Default::default(),
             weight_cache: Default::default(),
             solver_settings: Default::default(),
@@ -1200,6 +1257,7 @@ impl System {
             sleeping: false,
             torsion: Vec::new(),
             link_order: Vec::new(),
+            removed_links: remove::Links::default(),
             loads: Vec::new(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
@@ -1210,6 +1268,7 @@ impl System {
             hydraulics: Vec::new(),
             trial_hydraulics: Vec::new(),
             hydraulic_samples: Vec::new(),
+            external: external_dynamics::Items::default(),
             time: 0.0,
             next: Bodies::default(),
             sweep: Sweep::default(),
@@ -1304,14 +1363,16 @@ impl System {
 
     /// `ChAssembly::SearchBody`: the index of the first body with this name.
     pub fn search_body(&self, name: &str) -> Option<usize> {
-        self.bodies.iter().position(|b| b.name() == name)
+        self.bodies
+            .iter()
+            .position(|b| !b.removed && b.name() == name)
     }
 
     /// `ChAssembly::SearchBodyID`: the index of the body with this identifier.
     pub fn search_body_id(&self, identifier: u32) -> Option<usize> {
         self.bodies
             .iter()
-            .position(|b| b.identifier() == identifier)
+            .position(|b| !b.removed && b.identifier() == identifier)
     }
 
     /// The force law of [Self::set_smc_force_law].
@@ -1336,6 +1397,18 @@ impl System {
 
     pub fn nsc(&self) -> Option<Nsc> {
         self.nsc
+    }
+
+    /// `ChSystem::GetContactMethod`: NSC for a ChSystemNSC (the default), SMC after [Self::set_smc]. None for the
+    /// linear penalty law of [Self::set_spring_damper], which is neither.
+    pub fn contact_method(&self) -> Option<contact_material::ContactMethod> {
+        if self.nsc.is_some() {
+            Some(contact_material::ContactMethod::Nsc)
+        } else if self.smc.is_some() {
+            Some(contact_material::ContactMethod::Smc)
+        } else {
+            None
+        }
     }
 
     /// `ChSystem::SetMaxPenetrationRecoverySpeed`, in m/s: the clamp of C/dt in the linearized Euler step for the
@@ -1772,16 +1845,19 @@ impl System {
     }
 
     /// Bodies in stable insertion order, indexed by body ID.
+    /// The bodies by index. A body taken out by [Self::remove_body] leaves a placeholder ([Body::is_removed]).
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }
 
+    /// None for an unknown or removed body.
     pub fn body(&self, id: usize) -> Option<&Body> {
-        self.bodies.get(id)
+        self.bodies.get(id).filter(|b| !b.removed)
     }
 
+    /// None for an unknown or removed body.
     pub fn body_mut(&mut self, id: usize) -> Option<&mut Body> {
-        self.bodies.get_mut(id)
+        self.bodies.get_mut(id).filter(|b| !b.removed)
     }
 
     /// Add contacts to the next step, after its collision detection, as a callback that
@@ -1827,7 +1903,7 @@ impl System {
     /// for repeated values. Returns false without modifying the body for an
     /// invalid ID, family above 15 or more than 65,536 pending rebindings.
     pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
-        let Some(body) = self.bodies.get(id) else {
+        let Some(body) = self.body(id) else {
             return false;
         };
         let partners = if body.collide { mask } else { 0 };
@@ -1844,7 +1920,7 @@ impl System {
     /// enabling adds it behind the other bodies, as ChCollisionSystemBullet::Add does. An unchanged state does
     /// nothing. Returns false without a change for an invalid ID or more than 65,536 pending rebindings.
     pub fn set_collision_enabled(&mut self, id: usize, enabled: bool) -> bool {
-        let Some(body) = self.bodies.get(id) else {
+        let Some(body) = self.body(id) else {
             return false;
         };
         if body.collide == enabled {
@@ -1975,8 +2051,8 @@ impl System {
 
     fn push_spring(&mut self, link: Spring, law: Option<ForceLaw>) -> Result<usize, Error> {
         if link.a == link.b
-            || link.a >= self.bodies.len()
-            || link.b >= self.bodies.len()
+            || self.body(link.a).is_none()
+            || self.body(link.b).is_none()
             || !link.local_a.is_finite()
             || !link.local_b.is_finite()
             || !nonnegative(link.rest_length)
@@ -2014,6 +2090,11 @@ impl System {
             let [a, b] = link.bodies();
             (a, Some(b))
         };
+        let live_joints = |range: std::ops::Range<usize>| {
+            range
+                .filter(|i| !self.removed_links.joints.contains(i))
+                .map(|i| joint(&self.joints[i]))
+        };
         let mut links =
             Vec::with_capacity(self.joints.len() + self.springs.len() + self.torsion.len());
         let (mut joints, mut springs, mut torsions) = (0, 0, 0);
@@ -2024,17 +2105,36 @@ impl System {
             };
             let Some(next) = next else { continue };
             let until = mark.joints.min(self.joints.len()).max(joints);
-            links.extend(self.joints[joints..until].iter().map(joint));
+            links.extend(live_joints(joints..until));
             joints = until;
-            links.push(next);
+            let removed = match mark.kind {
+                LinkKind::Spring => &self.removed_links.springs,
+                LinkKind::Torsion => &self.removed_links.torsion,
+            };
+            let index = match mark.kind {
+                LinkKind::Spring => springs,
+                LinkKind::Torsion => torsions,
+            };
+            if !removed.contains(&index) {
+                links.push(next);
+            }
             match mark.kind {
                 LinkKind::Spring => springs += 1,
                 LinkKind::Torsion => torsions += 1,
             }
         }
-        links.extend(self.joints[joints..].iter().map(joint));
-        links.extend(self.springs[springs..].iter().map(spring));
-        links.extend(self.torsion[torsions..].iter().map(torsion));
+        links.extend(live_joints(joints..self.joints.len()));
+        let (springs, torsions) = (springs..self.springs.len(), torsions..self.torsion.len());
+        links.extend(
+            springs
+                .filter(|i| !self.removed_links.springs.contains(i))
+                .map(|i| spring(&self.springs[i])),
+        );
+        links.extend(
+            torsions
+                .filter(|i| !self.removed_links.torsion.contains(i))
+                .map(|i| torsion(&self.torsion[i])),
+        );
         links
     }
 
@@ -2382,7 +2482,12 @@ impl System {
         match kind {
             Type::Custom => {}
             Type::EulerExplicitI | Type::EulerSemiImplicit => return Err(Error::InvalidStep),
-            _ => self.timestepper = kind,
+            // The same type keeps its stepper and settings (ChSystem.cpp:480-482).
+            _ if kind == self.timestepper => {}
+            _ => {
+                self.timestepper = kind;
+                self.implicit = ImplicitStepper::for_type(kind);
+            }
         }
         Ok(())
     }
@@ -2390,6 +2495,7 @@ impl System {
     /// Select behaviour of the compiled ChSystem (see [CompiledQuirks]). A change marks the system out of date.
     pub fn set_compiled_quirks(&mut self, quirks: CompiledQuirks) {
         self.compiled_quirks = quirks;
+        self.solver_settings.compiled_revolute_spherical = quirks.revolute_spherical_jacobian;
         self.weight_cache = WeightCache::default();
     }
 
@@ -2454,13 +2560,19 @@ impl System {
     /// - EULER_EXPLICIT_II, RUNGE_KUTTA, HEUN and LEAPFROG take the stages of [Self::step_explicit] and serve the
     ///   same systems: free bodies, rods and springs, without contacts. Any other content fails with
     ///   [Error::ConstraintFailure].
-    /// - The other implicit types are not connected to the rigid world yet and fail with
-    ///   [Error::InvalidEnvironment]. So do [Self::step_filtered] and the coupled steps of other modules for any
-    ///   type but the default.
+    /// - EULER_IMPLICIT, EULER_IMPLICIT_PROJECTED, TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED, NEWMARK and HHT run the
+    ///   Newton iterations of [crate::timestepper::Timestepper] on the same content, with the settings of
+    ///   [Self::implicit_stepper]: the correction matrix `[c_a M, Cqᵀ; Cq, 0]` is solved directly, as a ChSystem
+    ///   with ChSolverSparseLU does. [Self::step_filtered] and the coupled steps of other modules refuse any type
+    ///   but the default with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
         match self.timestepper {
             Type::EulerImplicitLinearized => self.step_with_loads(dt, |_| {}),
+            _ if self.implicit.is_some() => {
+                self.step_failure = None;
+                self.advance_implicit(dt)
+            }
             kind => match kind.explicit() {
                 Some(method) => {
                     self.step_failure = None;
@@ -2558,6 +2670,7 @@ impl System {
         {
             return Err(Error::InvalidEnvironment);
         }
+        let external = self.external_trial(dt, external_dynamics::StepMethod::Linearized)?;
         self.next.clone_from(&self.bodies);
         // ChSystem collides at the quaternions as ChBody stores them, without
         // a normalization; the dynamics below use the normalized ones.
@@ -2988,6 +3101,7 @@ impl System {
         self.contact_stats = projection.stats;
         self.bb_trace = projection.bb_trace;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
+        self.external_commit(external);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }
@@ -3018,8 +3132,17 @@ mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;
 mod failure;
+mod implicit;
 pub use failure::StepFailure;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use implicit::JACOBIAN_UPDATES;
+pub use implicit::{ImplicitStepper, MAX_STEP_SOLVES};
+mod matrices;
+pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;
+mod settings;
+mod update_flags;
+pub use update_flags::UpdateFlags;
 mod solve;
 mod state;
 pub use state::RigidState;
