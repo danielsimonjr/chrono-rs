@@ -3348,6 +3348,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [length, velocity, force] = geometryResult(wasm, size);
             return { length, velocity, force };
         },
+        // World end points of a spring-damper (first body, then second) in m and its rest length.
+        springGeometry(handle) {
+            const size = wasm.spring_geometry(index(handle, wasm.spring_count()));
+            check(size === 7);
+            const row = geometryResult(wasm, size);
+            return { points: [Array.from(row.subarray(0, 3)), Array.from(row.subarray(3, 6))], restLength: row[6] };
+        },
         // ChParticleCloud of spheres: { radius, envelope = 0, smc: { kn, kt, gn, gt }, friction, family = 0,
         // mask = 0xffff, mass = 1, inertiaXX = [1, 1, 1], inertiaXY = [0, 0, 0], collide = false, fixed = false,
         // limitSpeed = false, maxLinVel = 0.5, maxAngVel = 2 pi (as floats) }. Each particle is a body of this system

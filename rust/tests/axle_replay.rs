@@ -225,24 +225,53 @@ fn sample(stand: &Stand) -> Vec<f64> {
     values
 }
 
+/// Length, velocity and force of each spring-damper in the order of the system.
 fn springs(world: &System) -> Vec<[f64; 3]> {
-    let mut list: Vec<[f64; 3]> = (0..world.spring_count())
+    (0..world.spring_count())
         .map(|i| {
             let s = world.spring_state(i).unwrap();
             [s.length, s.velocity, s.force]
         })
-        .collect();
-    sort_springs(&mut list);
-    list
+        .collect()
 }
 
-// Spring and damper elements are matched by length, then force, in both tables.
-fn sort_springs(list: &mut [[f64; 3]]) {
-    list.sort_by(|a, b| {
-        ((a[0] * 1e5).round(), a[2])
-            .partial_cmp(&((b[0] * 1e5).round(), b[2]))
-            .unwrap()
-    });
+/// The Rust spring-damper of each TSDA of the table (rows of kind 3, in system order), matched by unordered end points
+/// and rest length in the assembled state, with the distance of the match. The samples keep this match: re-matching
+/// them by state would pair a left element with a right one whenever both have the same length and force.
+fn match_springs(rows: &[Vec<f64>], world: &System, verbose: bool) -> Vec<(usize, f64)> {
+    let mut free: Vec<usize> = (0..world.spring_count()).collect();
+    rows.iter()
+        .filter(|r| r[1] == 3.)
+        .map(|row| {
+            let ends = [
+                Vec3::new(row[2], row[3], row[4]),
+                Vec3::new(row[5], row[6], row[7]),
+            ];
+            let (slot, distance) = free
+                .iter()
+                .enumerate()
+                .map(|(k, &i)| {
+                    let s = world.spring(i).unwrap();
+                    let a = world_point(&world.bodies()[s.a], s.local_a);
+                    let b = world_point(&world.bodies()[s.b], s.local_b);
+                    let straight = (a - ends[0]).norm().max((b - ends[1]).norm());
+                    let swapped = (a - ends[1]).norm().max((b - ends[0]).norm());
+                    if verbose {
+                        eprintln!(
+                            "spring {k}: anchors {:e} rest {:e} (rust {} chrono {})",
+                            straight.min(swapped),
+                            (s.rest_length - row[8]).abs(),
+                            s.rest_length,
+                            row[8]
+                        );
+                    }
+                    (k, straight.min(swapped) + (s.rest_length - row[8]).abs())
+                })
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+                .expect("a spring for each TSDA row");
+            (free.swap_remove(slot), distance)
+        })
+        .collect()
 }
 
 fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &str) {
@@ -326,35 +355,9 @@ fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &
 
     // Spring-dampers match by unordered end points and rest length. Linear coefficients are compared when Chrono has them.
     let verbose = !worst.strict;
-    let mut free: Vec<usize> = (0..world.spring_count()).collect();
-    for row in rows.iter().filter(|r| r[1] == 3.) {
-        let ends = [
-            Vec3::new(row[2], row[3], row[4]),
-            Vec3::new(row[5], row[6], row[7]),
-        ];
-        let (slot, distance) = free
-            .iter()
-            .enumerate()
-            .map(|(k, &i)| {
-                let s = world.spring(i).unwrap();
-                let a = world_point(&world.bodies()[s.a], s.local_a);
-                let b = world_point(&world.bodies()[s.b], s.local_b);
-                let straight = (a - ends[0]).norm().max((b - ends[1]).norm());
-                let swapped = (a - ends[1]).norm().max((b - ends[0]).norm());
-                if verbose {
-                    eprintln!(
-                        "spring {k}: anchors {:e} rest {:e} (rust {} chrono {})",
-                        straight.min(swapped),
-                        (s.rest_length - row[8]).abs(),
-                        s.rest_length,
-                        row[8]
-                    );
-                }
-                (k, straight.min(swapped) + (s.rest_length - row[8]).abs())
-            })
-            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
-            .unwrap_or_else(|| panic!("{file}: no spring"));
-        let spring = world.spring(free.swap_remove(slot)).unwrap();
+    let matches = match_springs(rows, world, verbose);
+    for (row, (index, distance)) in rows.iter().filter(|r| r[1] == 3.).zip(matches) {
+        let spring = world.spring(index).unwrap();
         worst.check("spring anchors and rest length", distance, ASSEMBLY);
         if row[9] != 0. || row[10] != 0. {
             worst.check(
@@ -442,6 +445,15 @@ fn steps_of(file: &str) -> usize {
 fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file: &str) {
     let steps = steps_of(file);
     let mut samples = rows.iter().filter(|r| r[1] == 5.);
+    let expected_springs = |row: &[f64]| -> Vec<[f64; 3]> {
+        (0..row[36] as usize)
+            .map(|i| [row[37 + 3 * i], row[38 + 3 * i], row[39 + 3 * i]])
+            .collect()
+    };
+    let pairing: Vec<usize> = match_springs(rows, &stand.world, false)
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect();
     let check = |stand: &Stand, row: &Vec<f64>, worst: &mut Worst, tolerance: f64| {
         let ours = sample(stand);
         // 5 header values, then two spindles of 13 values, then five angles.
@@ -470,13 +482,12 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
             );
         }
         let count = row[36] as usize;
-        let mut expected: Vec<[f64; 3]> = (0..count)
-            .map(|i| [row[37 + 3 * i], row[38 + 3 * i], row[39 + 3 * i]])
-            .collect();
-        sort_springs(&mut expected);
+        let expected = expected_springs(row);
         let actual = springs(&stand.world);
         assert_eq!(actual.len(), count, "{file}: spring count");
-        for (a, b) in actual.iter().zip(&expected) {
+        assert_eq!(pairing.len(), count, "{file}: spring count");
+        for (b, &j) in expected.iter().zip(&pairing) {
+            let a = &actual[j];
             worst.check("spring length", (a[0] - b[0]).abs(), tolerance);
             worst.check(
                 "spring velocity",
