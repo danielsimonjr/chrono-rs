@@ -180,7 +180,11 @@ impl RoundedBox {
 
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChRoundedBox")? {
-            AnyGeometry::RoundedBox(solid) => solid,
+            // The archive keeps zero sizes for collision shapes; the solid
+            // requires positive ones, as RoundedBox::new does.
+            AnyGeometry::RoundedBox(solid) => {
+                solid.and_then(|s| Self::new(s.lengths(), s.sphere_radius()))
+            }
             _ => None,
         }
     }
@@ -279,7 +283,9 @@ impl RoundedCylinder {
 
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChRoundedCylinder")? {
-            AnyGeometry::RoundedCylinder(solid) => solid,
+            AnyGeometry::RoundedCylinder(solid) => {
+                solid.and_then(|s| Self::new(s.radius(), s.height(), s.sphere_radius()))
+            }
             _ => None,
         }
     }

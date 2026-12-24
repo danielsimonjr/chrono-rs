@@ -96,6 +96,10 @@ fn shape_roundtrips_and_rejected_inputs() {
     assert!(Cone::from_archive(&cone.replace("solid", "wrong")).is_none());
     assert!(Ellipsoid::from_archive(cone).is_none());
     assert!(Cone::from_archive(&cone.replace("0.375", "-1")).is_none());
+    // The solids keep requiring positive sizes when read from an archive, as
+    // their constructors do; only the collision shapes keep zero sizes.
+    assert!(Cone::from_archive(&cone.replace("0.375", "0")).is_none());
+    assert!(Ellipsoid::from_archive(&ellipsoid.replace("0.25", "0")).is_none());
     assert!(Ellipsoid::from_archive(&ellipsoid.replace("rad", "axes")).is_none());
     assert!(c.mesh(2).is_none());
     assert!(c.mesh(32769).is_none());
