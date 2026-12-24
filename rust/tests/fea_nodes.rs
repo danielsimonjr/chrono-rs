@@ -371,6 +371,11 @@ fn defaults_follow_the_cpp_constructors() {
 fn rejected_calls_leave_the_node_unchanged() {
     for mut n in nodes() {
         let before = n.clone();
+        // The field members of ChNodeFEAxyzP exist on no other node class.
+        if n.kind() != NodeKind::XyzP {
+            assert!(n.set_field_value(5.).is_none() && n.set_field_rate(5.).is_none());
+            assert_eq!(n, before);
+        }
         let reach = n.num_coords_pos_level();
         let mut short = vec![0.; reach - 1];
         let mut full = vec![0.; reach];

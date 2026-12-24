@@ -157,6 +157,9 @@ assert.throws(() => d.nodeIntStateScatter(1, sentinel(12), 0, sentinel(12)));
 assert.throws(() => d.setValue(4, [1, 2, 3]));
 assert.throws(() => d.setValue(0, [NaN, 2, 3]));
 assert.throws(() => d.setBlockFixed(0, true));
+// The field setters of ChNodeFEAxyzP are refused on a node with a position.
+assert.throws(() => d.setFieldValue(5));
+assert.throws(() => d.setFieldRate(5));
 assert.throws(() => d.emptyAccumulator(1));
 assert.throws(() => d.nodeIntStateGather(0, sentinel(4097), 0, sentinel(12)));
 assert.throws(() => p.setAcceleration(0, [1, 1, 1]));
