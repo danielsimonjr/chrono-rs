@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapeRoundedCylinder	27	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers. A rim radius of zero stays finite.
+class ChApi ChVisualShapeRoundedCylinder	27	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Equal buffers. A rim radius of zero stays finite.
 ChVisualShapeRoundedCylinder()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name ROUNDEDCYL.
-ChVisualShapeRoundedCylinder(double radius, double height, double sphere_radius)	30	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius, height and rim radius.
+ChVisualShapeRoundedCylinder(double radius, double height, double sphere_radius)	30	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Radius, height and rim radius.
 ChVisualShapeRoundedCylinder(const ChRoundedCylinder& cyl)	31	missing	missing	missing — No geometry object argument.
 ~ChVisualShapeRoundedCylinder()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	36	missing	missing	missing — No geometry object.
