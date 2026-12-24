@@ -7,7 +7,14 @@ Read this file before every push. An order for one lane names the lane.
 - A branch that is a pull request is closed for new work. When your report is pushed, stop. Rows that stay open go to a later lane.
 - A review session can work on your branch at the same time. Fetch and merge before every push. Never force push.
 - No bound of a test is raised without the C++ evidence in the commit message.
+- Do not wait for an answer of another session. A message to another session needs the approval of a person and can stay unanswered. Read the branch of the other lane (`git fetch origin rust-LANE`) and decide.
 
 ## Single lanes
 
-- (none)
+### models-cars1, models-cars2, models-trucks: one wrapper for the vehicle model classes
+
+The wrapper classes of chrono_models (HMMWV, Sedan, UAZBUS, CityBus, MAN, Duro and the others) have the same rows: SetTireType, SetBrakeType, SetChassisFixed, SetInitPosition, Initialize, Synchronize, Advance, GetVehicle, GetChassis and so on.
+
+- models-cars1 OWNS the shared wrapper: one generic type in `rust/src/vehicle_models/wrapper.rs` (and one Wasm export and one JavaScript factory) that takes the name of the model. Push its first version, with one vehicle and its test, as your FIRST commit, before any other work, so that the other two lanes can build on it.
+- models-cars2 and models-trucks do NOT write a wrapper. Until `git fetch origin rust-models-cars1` shows `rust/src/vehicle_models/wrapper.rs`, work on the rows that need no wrapper (subsystem classes, tables, visualization data). Then merge origin/rust-models-cars1 and add your vehicles as data of that wrapper. If the wrapper lacks something, add it there in a small commit that names the need, and say so in your report.
+- Each lane adds only its own vehicles to the tables. Two lanes never write the same row of a `.tsv` in rust/src/vehicle_models.
