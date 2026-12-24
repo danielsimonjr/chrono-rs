@@ -20,6 +20,7 @@
 # OUT/convex-decomposition-hacd.chulls and .obj:
 # WriteConvexHullsAsChullsFile and WriteConvexHullsAsWavefrontObj of case 1.
 #
+# The tolerance of case 7 fuses separate points of the torus.
 # The meshes 2 to 9 reach border loops that RepairTJoints closes, faces that
 # share an edge with two others, hulls without points and exact side tests
 # that NormalizeMantissa (dgGoogol.cpp) spoils. That function shifts by 64
@@ -150,7 +151,7 @@ int main(int, char** argv) {
         {0, false, 256, 256, 64, 0.2f, 0, 1e-9f},    {0, true, 256, 256, 64, 0.02f, 0, 1e-9f},
         {1, true, 256, 256, 64, 0.2f, 0, 1e-9f},     {1, true, 256, 256, 16, 0.05f, 0, 1e-9f},
         {1, true, 256, 6, 64, 0.05f, 0, 1e-9f},      {1, true, 256, 256, 12, 0.05f, 10, 1e-9f},
-        {1, true, 3, 256, 64, 0.001f, 0, 1e-9f},     {1, true, 256, 0, 64, 0.1f, 0, 0.09f},
+        {1, true, 3, 256, 64, 0.001f, 0, 1e-9f},     {1, true, 256, 0, 64, 0.1f, 0, 0.2f},
         {2, true, 1, 256, 64, 0.1f, 1, 1e-9f},       {3, true, 16, 256, 4, 0.5f, 0, 1e-9f},
         {4, true, 2, 1, 16, 0, 5, 1e-9f},            {5, true, 256, 256, 6, 0.001f, 1, 1e-9f},
         {6, true, 2, 4, 6, 0, 1, 1e-9f},             {7, true, 16, 4, 8, 0.001f, 30, 1e-9f},

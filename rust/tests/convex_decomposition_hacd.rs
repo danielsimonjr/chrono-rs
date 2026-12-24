@@ -70,7 +70,7 @@ fn hulls(d: &ConvexDecompositionHacd) -> Hulls {
 #[test]
 fn hulls_match_cpp() {
     let [triangles, cases, sizes, points, faces] = rows();
-    assert_eq!((cases.len(), sizes.len()), (16, 66));
+    assert_eq!((cases.len(), sizes.len()), (16, 67));
     let mut differ = Vec::new();
     let mut corners = 0;
     for case in &cases {

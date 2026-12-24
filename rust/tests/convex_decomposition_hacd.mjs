@@ -102,6 +102,7 @@ assert.equal(load(many.slice(0, 72)), 1);
 assert.equal(load(many.slice(0, 9)), 0);
 // Hulls that touch merge into fewer.
 assert.ok(run(boxes(60, 1.05), 256, 8, 64, 0.2, 0, 1e-9) <= 8);
+assert.equal(run(boxes(1024, 1.05), 0xffffffff, 1, 64, 0.2, 0, 1e-9), 1);
 // Triangles that share every point and edge need copies of the points.
 const copies = Array.from({ length: 1024 }, () => box(0, 0, 0, 1).slice(0, 9)).flat();
 assert.equal(run(copies, 256, 256, 64, 0.2, 0, 1e-9), 0);

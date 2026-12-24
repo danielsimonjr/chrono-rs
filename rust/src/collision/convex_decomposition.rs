@@ -269,6 +269,10 @@ impl ConvexDecompositionHacd {
     ///   `performHACD`) instead of none. C++ reads memory that it does not
     ///   own when it merges one; here its box is the origin, so such a merge
     ///   can differ.
+    ///
+    /// Not reproduced: C++ loses all hulls if the pair to merge has no hull
+    /// with `max_hull_vertices` vertices (MergeHulls.cpp, `combineHulls`).
+    /// Here the merging ends. No input that does this is known.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
