@@ -26,15 +26,30 @@ const FILES = [
     "generic/suspension/SemiTrailingArm.json", "gator/json/Gator_SingleWishboneFront.json",
 ];
 const read = name => readFile(new URL("../../data/vehicle/" + name, import.meta.url), "utf8");
+// The variants of suspension-getters-variants.tsv (cases 26 and up), as the generator builds them: the source file with
+// each (old, new) row applied in turn to the first occurrence of old.
+const variants = new Map();
+for (const line of (await readFile(new URL("suspension-getters-variants.tsv", import.meta.url), "utf8")).trimEnd()
+    .split("\n")) {
+    const [name, source, old, nu] = line.split("\t");
+    if (!variants.has(name)) variants.set(name, await read(source));
+    const text = variants.get(name);
+    assert.ok(text.includes(old), `variant ${name}: text not found: ${old}`);
+    variants.set(name, text.replace(old, () => nu));
+}
+const CASES = [...FILES, ...variants.keys()];
+const texts = [...await Promise.all(FILES.map(read)), ...variants.values()];
 const rows = (await readFile(new URL("suspension-getters.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split(","));
 
 const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
 const handles = [];
-for (const [i, file] of FILES.entries()) {
+for (const [i, text] of texts.entries()) {
     const chassis = system.world.addBody({ mass: 2000, position: [10 * i, 0, 0], fixed: true });
-    handles.push(system.addSuspension(chassis, await read(file), [0, 0, 0], [0, 0]).handle);
+    handles.push(system.addSuspension(chassis, text, [0, 0, 0], [0, 0]).handle);
 }
+// The reduced double wishbone reports one spring rest length for its single spring-damper.
+const reduced = new Set(texts.flatMap((t, i) => /"Template":\s*"DoubleWishboneReduced"/.test(t) ? [i] : []));
 const worst = { number: 0, functor: 0 };
 function close(a, b, kind, what) {
     const e = Math.abs(a - b) / Math.max(Math.abs(b), 1);
@@ -43,10 +58,10 @@ function close(a, b, kind, what) {
 }
 for (const [caseText, name, ...values] of rows) {
     const c = Number(caseText);
-    const what = `${FILES[c]} ${name}`;
+    const what = `${CASES[c]} ${name}`;
     const nums = values.filter(v => v !== "none").map(Number);
     if (name.endsWith("ForceFunctor") || name.endsWith("ForceCallback")) {
-        const element = c === 20 ? "Spring" : name.slice(3).replace(/Force(Functor|Callback)$/, "");
+        const element = reduced.has(c) ? "Spring" : name.slice(3).replace(/Force(Functor|Callback)$/, "");
         const rest = Number(rows.find(r => r[0] === caseText && r[1] === `get${element}RestLength`)[2]);
         const got = system.suspensionGetter(handles[c], name, FORCE_SAMPLES.map(([dx, v]) => [rest + dx, v]));
         got.forEach((v, k) => close(v, nums[k], "functor", what));
@@ -55,7 +70,10 @@ for (const [caseText, name, ...values] of rows) {
     } else if (name.endsWith("BushingData")) {
         const got = system.suspensionGetter(handles[c], name);
         if (values[0] === "none") assert.equal(got, null, what);
-        else Object.values(got).forEach((v, k) => close(v, nums[k], "number", what));
+        else {
+            assert.equal(Object.values(got).length, nums.length, what);
+            Object.values(got).forEach((v, k) => close(v, nums[k], "number", what));
+        }
     } else {
         const got = system.suspensionGetter(handles[c], name);
         if (typeof got === "boolean") assert.equal(Number(got), nums[0], what);
@@ -63,6 +81,7 @@ for (const [caseText, name, ...values] of rows) {
         assert.equal([got].flat().length, nums.length, what);
     }
 }
+assert.equal(Number(rows.at(-1)[0]) + 1, CASES.length, "every case answered");
 // Rejections: an unknown name, a name the class does not declare, a non-finite sample, an unknown handle.
 assert.throws(() => system.suspensionGetter(handles[18], "getAxleTubeMass"));
 assert.throws(() => system.suspensionGetter(handles[18], ""));
