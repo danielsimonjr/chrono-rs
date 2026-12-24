@@ -212,7 +212,9 @@ pub(super) fn install(
         data.extend(car.car.wheels.map(|id| id as f64));
         data.extend(car.car.brakes.map(|id| id as f64));
         data.push(car.car.steering.actuator() as f64);
-        data.push(f64::from(u8::from(car.power.is_some())));
+        data.push(f64::from(u8::from(
+            car.power.is_some() || car.map.is_some(),
+        )));
         let id = INSTALLS.get() + 1;
         INSTALLS.set(id);
         VEHICLE.set(Some(Installed {
@@ -245,7 +247,7 @@ pub extern "C" fn wheeled_sync_synchronize(
     }
     with_vehicle(|car| {
         WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| car.synchronize(world, train, &driver).is_some())
+            TRAIN.with_borrow_mut(|train| car.synchronize_powered(world, train, &driver).is_some())
         })
     })
     .unwrap_or(false)
@@ -425,7 +427,8 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
 /// the forward speed (m/s), the four spindle omegas (rad/s), the gear, the
 /// engine motorshaft, transmission motorshaft and driveline driveshaft
 /// speeds (rad/s), the powertrain output torque (N·m) and the vehicle mass
-/// (kg). Without a powertrain the gear, the two motorshaft speeds and the
+/// (kg); a simple-map powertrain gives the motorshaft speed that its engine
+/// read and the one its transmission returned. Without a powertrain the gear, the two motorshaft speeds and the
 /// torque are 0. Returns the count, or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_state() -> usize {
@@ -437,14 +440,20 @@ pub extern "C" fn wheeled_sync_state() -> usize {
                     let (p, q) = (frame.position, frame.rotation);
                     let mut row = vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?];
                     row.extend(car.spindle_omegas(train)?);
-                    let (gear, engine, motor, torque) = match &car.power {
-                        Some(power) => (
+                    let (gear, engine, motor, torque) = match (&car.power, &car.map) {
+                        (_, Some(map)) => (
+                            f64::from(map.power.gear()),
+                            map.engine_speed,
+                            map.last.map_or(0., |o| o.motor_speed),
+                            map.output_torque(),
+                        ),
+                        (Some(power), None) => (
                             f64::from(power.gear(train)?),
                             train.shafts.get(power.engine_motor)?.speed,
                             train.shafts.get(power.motor)?.speed,
                             power.output_torque(train)?,
                         ),
-                        None => (0., 0., 0., 0.),
+                        (None, None) => (0., 0., 0., 0.),
                     };
                     let drive = train.shafts.get(car.car.line.drive)?.speed;
                     row.extend([gear, engine, motor, drive, torque, car.mass(world)?]);

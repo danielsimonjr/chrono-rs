@@ -26,8 +26,10 @@
 //! (the wheels of [crate::wheeled::WheeledVehicle] take TMeasy and handling
 //! tires), a tire step size other than the step of the system (the port
 //! tires integrate over the system step), initial wheel speeds other than
-//! zero, brake locking, and powertrains other than the shaft engine and the shaft automatic
-//! transmission (the wheeled vehicle has no simple-map powertrain).
+//! zero, brake locking, and a shaft engine with a transmission without shafts
+//! or the reverse. A simple engine and transmission (`SIMPLE_MAP`, `SIMPLE`,
+//! `AUTOMATIC_SIMPLE_MAP`, `AUTOMATIC_SIMPLE_CVT`) become a
+//! [crate::wheeled::MapPowertrain] of the vehicle.
 //!
 //! Limits of this version that a model family meets when it adds its data:
 //! four wheels (the initial wheel speeds hold four values, the tire side
@@ -43,7 +45,7 @@ use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, BbContactSettings, System},
-    powertrain::ShaftPowertrainSpec,
+    powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::{HandlingModel, Side, TMeasyModel},
@@ -515,14 +517,25 @@ impl VehicleModel {
         }
         let power = match (parts.engine, parts.transmission) {
             (Some(e), Some(t)) => {
-                if (o.engine, o.transmission)
-                    != (EngineKind::Shafts, TransmissionKind::AutomaticShafts)
-                {
-                    return Err(ModelError::Unsupported("simple-map powertrain"));
-                }
+                let shafts = (
+                    o.engine == EngineKind::Shafts,
+                    o.transmission == TransmissionKind::AutomaticShafts,
+                );
                 let (e, t) = (super::json(e), super::json(t));
                 let (e, t) = e.zip(t).ok_or(ModelError::Invalid)?;
-                Some(ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?)
+                match shafts {
+                    (true, true) => Some(Power::Shafts(
+                        ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?,
+                    )),
+                    (false, false) => Some(Power::Map(
+                        ConfiguredPowertrain::from_json(&e, &t).ok_or(ModelError::Invalid)?,
+                    )),
+                    _ => {
+                        return Err(ModelError::Unsupported(
+                            "a shaft engine with a simple transmission or the reverse",
+                        ))
+                    }
+                }
             }
             _ => None,
         };
@@ -532,13 +545,15 @@ impl VehicleModel {
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let spec = VehicleSpec::from_json(&text, &catalog).ok_or(ModelError::Invalid)?;
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
-        let mut car = WheeledVehicle::install(
-            &spec,
-            power.as_ref(),
-            (&mut w, &mut t, &mut l),
-            o.init_position,
-            o.init_fwd_vel,
-        )
+        let systems = (&mut w, &mut t, &mut l);
+        let (frame, speed) = (o.init_position, o.init_fwd_vel);
+        let mut car = match power {
+            Some(Power::Map(p)) => WheeledVehicle::install_map(&spec, p, systems, frame, speed),
+            Some(Power::Shafts(p)) => {
+                WheeledVehicle::install(&spec, Some(&p), systems, frame, speed)
+            }
+            None => WheeledVehicle::install(&spec, None, systems, frame, speed),
+        }
         .ok_or(ModelError::Invalid)?;
         for (i, &wheel) in car.car.wheels.iter().enumerate() {
             let side = if i % 2 == 0 { Side::Left } else { Side::Right };
@@ -592,6 +607,12 @@ impl VehicleModel {
     }
 }
 
+/// The powertrain that `Initialize` installs.
+enum Power {
+    Shafts(ShaftPowertrainSpec),
+    Map(ConfiguredPowertrain),
+}
+
 enum Tire {
     TMeasy(TMeasyModel),
     Handling(HandlingModel),
@@ -627,7 +648,7 @@ impl ModelVehicle {
     /// vehicle refuses the inputs.
     pub fn synchronize(&mut self, driver: &DriverCommands) -> Option<()> {
         self.vehicle
-            .synchronize(&mut self.world, &mut self.train, driver)
+            .synchronize_powered(&mut self.world, &mut self.train, driver)
     }
 
     /// `Advance(step)`: one coupled step of the bodies and the shafts.

@@ -6,7 +6,7 @@ use super::{Cvt, DriveMode, DriveOutput, EngineModel};
 use crate::vehicle_core::{GearBox, ShiftMode, TransmissionKind};
 use crate::vehicle_json::Object;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Transmission {
     /// The gear box of `ChTransmission::Initialize` and the shift points
     /// (downshift, upshift) of each forward gear, in rad/s.
@@ -18,7 +18,7 @@ enum Transmission {
 }
 
 /// Validated Chrono automatic transmission configuration.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TransmissionModel(Transmission);
 
 impl TransmissionModel {
@@ -112,7 +112,7 @@ impl TransmissionModel {
 }
 
 /// Stateful engine and automatic transmission with staggered synchronization.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConfiguredPowertrain {
     engine: EngineModel,
     transmission: TransmissionModel,

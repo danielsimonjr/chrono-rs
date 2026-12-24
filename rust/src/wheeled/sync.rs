@@ -1,6 +1,7 @@
 //! ChWheeledVehicle::Synchronize and Advance for a vehicle that
 //! [VehicleSpec::install] built, with an optional ChPowertrainAssembly of
-//! shaft engine and transmission files ([ShaftPowertrainAssembly]).
+//! shaft engine and transmission files ([ShaftPowertrainAssembly]) or of a
+//! simple engine and transmission without shafts ([MapPowertrain]).
 //!
 //! Synchronize follows the C++ order: it reads the powertrain output torque
 //! and the driveline speed of the last step, passes the speed to the
@@ -19,7 +20,9 @@ use crate::{
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
     physics::{Body, System},
-    powertrain::{DriveMode, ShaftPowertrainAssembly, ShaftPowertrainSpec},
+    powertrain::{
+        ConfiguredPowertrain, DriveMode, DriveOutput, ShaftPowertrainAssembly, ShaftPowertrainSpec,
+    },
     shaft::{checkpoint::Train, Error, Link},
     steering::set_steering,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
@@ -64,6 +67,39 @@ struct ExternalLoad {
     ids: [usize; 2],
 }
 
+/// A ChPowertrainAssembly of an engine and an automatic transmission without
+/// shafts (`ChEngineSimpleMap` or `ChEngineSimple` with
+/// `ChAutomaticTransmissionSimpleMap` or `ChAutomaticTransmissionSimpleCVT`):
+/// the [ConfiguredPowertrain] and the outputs of its last Synchronize.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPowertrain {
+    /// The engine and the transmission with their gear state.
+    pub power: ConfiguredPowertrain,
+    /// The outputs of the last Synchronize; None before the first.
+    pub last: Option<DriveOutput>,
+    /// `ChEngine::GetMotorSpeed` in rad/s: the motorshaft speed that the
+    /// engine read in the last Synchronize (the transmission output of the
+    /// one before), 0 before the second.
+    pub engine_speed: f64,
+}
+
+impl MapPowertrain {
+    /// The engine and transmission at rest, in first gear.
+    pub fn new(power: ConfiguredPowertrain) -> Self {
+        Self {
+            power,
+            last: None,
+            engine_speed: 0.,
+        }
+    }
+
+    /// `ChPowertrainAssembly::GetOutputTorque` in N·m: the driveshaft torque
+    /// of the last Synchronize, 0 before the first.
+    pub fn output_torque(&self) -> f64 {
+        self.last.map_or(0., |o| o.shaft_torque)
+    }
+}
+
 /// An installed wheeled vehicle stepped as ChWheeledVehicle does. Lengths
 /// are in m, speeds in m/s, angular speeds in rad/s and torques in N·m.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +108,9 @@ pub struct WheeledVehicle {
     pub car: Vehicle,
     /// The powertrain, if one was installed.
     pub power: Option<ShaftPowertrainAssembly>,
+    /// The simple-map powertrain, if one was installed with
+    /// [Self::install_map]; then [Self::synchronize_powered] steps it.
+    pub map: Option<MapPowertrain>,
     /// Bodies that the vehicle added to the system.
     bodies: Range<usize>,
     /// `DisconnectDriveline` was called.
@@ -141,6 +180,7 @@ impl WheeledVehicle {
                 Some(Self {
                     car,
                     power,
+                    map: None,
                     bodies: first..world.bodies().len(),
                     disconnected: false,
                     turning_radius: spec.turning_radius,
@@ -154,23 +194,87 @@ impl WheeledVehicle {
         )
     }
 
+    /// [Self::install] with the simple-map powertrain `power` in place of a
+    /// shaft powertrain: `InitializePowertrain` of an engine and an automatic
+    /// transmission that add no shafts. Step the vehicle with
+    /// [Self::synchronize_powered]. Invalid input leaves the three systems
+    /// unchanged.
+    pub fn install_map(
+        spec: &VehicleSpec,
+        power: ConfiguredPowertrain,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+    ) -> Option<Self> {
+        let mut car = Self::install(spec, None, systems, frame, speed)?;
+        car.map = Some(MapPowertrain::new(power));
+        Some(car)
+    }
+
     /// `ChWheeledVehicle::Synchronize(time, driver_inputs)` with the clamped
     /// inputs of a [DriverCommands]. The automatic transmission shifts in
     /// [Self::advance], at the start of the step, with the clock of the
     /// gearbox. Returns None and leaves both systems unchanged when an ID
-    /// does not match the system.
+    /// does not match the system, and for a vehicle with a simple-map
+    /// powertrain, whose state only [Self::synchronize_powered] advances.
     pub fn synchronize(
         &self,
         world: &mut System,
         train: &mut Train,
         driver: &DriverCommands,
     ) -> Option<()> {
+        if self.map.is_some() {
+            return None;
+        }
+        self.synchronize_with(world, train, driver, None)
+    }
+
+    /// `ChWheeledVehicle::Synchronize(time, driver_inputs)` of a vehicle with
+    /// any powertrain or none. A simple-map powertrain applies the driveshaft
+    /// torque of its last Synchronize to the driveline, then synchronizes with
+    /// the driveshaft speed of the last step, as ChPowertrainAssembly does:
+    /// the engine with the motorshaft speed of the transmission, the
+    /// transmission with the engine torque of the last Synchronize and the
+    /// drive mode of [Self::set_drive_mode]. Returns None and leaves the
+    /// vehicle and both systems unchanged when an ID does not match or the
+    /// powertrain refuses the speed.
+    pub fn synchronize_powered(
+        &mut self,
+        world: &mut System,
+        train: &mut Train,
+        driver: &DriverCommands,
+    ) -> Option<()> {
+        let Some(map) = &self.map else {
+            return self.synchronize_with(world, train, driver, None);
+        };
+        let speed = train.shafts.get(self.car.line.drive)?.speed;
+        let mut next = map.clone();
+        let throttle = driver.inputs().throttle;
+        let out = next.power.synchronize(speed, throttle, self.drive_mode)?;
+        next.engine_speed = map.last.map_or(0., |o| o.motor_speed);
+        next.last = Some(out);
+        self.synchronize_with(world, train, driver, Some(map.output_torque()))?;
+        self.map = Some(next);
+        Some(())
+    }
+
+    /// The common part of [Self::synchronize] and [Self::synchronize_powered]:
+    /// `torque` is the output torque of a simple-map powertrain, None for the
+    /// shaft powertrain or none.
+    fn synchronize_with(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        driver: &DriverCommands,
+        torque: Option<f64>,
+    ) -> Option<()> {
         let inputs = driver.inputs();
         let drive = self.car.line.drive;
         let speed = train.shafts.get(drive)?.speed;
-        let torque = match &self.power {
-            Some(p) => p.output_torque(train)?,
-            None => 0.,
+        let torque = match (&self.power, torque) {
+            (_, Some(t)) => t,
+            (Some(p), None) => p.output_torque(train)?,
+            (None, None) => 0.,
         };
         let mut shafts = train.clone();
         if let Some(p) = &self.power {
@@ -527,10 +631,17 @@ impl WheeledVehicle {
     /// `GetTransmission()->asAutomatic()->SetDriveMode(mode)`: forward
     /// (first gear), neutral or reverse, kept by the following
     /// [Self::synchronize] calls. The present mode changes nothing, even after
-    /// another gear was selected directly. None, with the vehicle and the train
-    /// unchanged, without a powertrain, for a manual transmission or for IDs
-    /// that do not match.
+    /// another gear was selected directly. A simple-map transmission takes the
+    /// mode in the next [Self::synchronize_powered]. None, with the vehicle and
+    /// the train unchanged, without a powertrain, for a manual transmission or
+    /// for IDs that do not match.
     pub fn set_drive_mode(&mut self, train: &mut Train, mode: DriveMode) -> Option<()> {
+        if self.map.is_some() {
+            // The gear box of the simple-map transmission takes the mode in
+            // its next Synchronize.
+            self.drive_mode = mode;
+            return Some(());
+        }
         let power = self.power.as_ref()?;
         power.converter?;
         if self.drive_mode != mode {
@@ -620,8 +731,13 @@ impl WheeledVehicle {
     /// that carry them. A checkpoint of the coupled scene together with these
     /// bytes restores a vehicle that continues bit for bit
     /// ([Self::restore_state]). The C++ vehicle checkpoint
-    /// (`ChVehicle::WriteCheckpoint`) holds component states only.
+    /// (`ChVehicle::WriteCheckpoint`) holds component states only. None for a
+    /// vehicle with a simple-map powertrain, whose state is not in the bytes.
     pub fn save_state(&self) -> Option<Vec<u8>> {
+        // The state of a simple-map powertrain is not in these bytes.
+        if self.map.is_some() {
+            return None;
+        }
         let mut w = Writer::new(STATE_TAG);
         w.u8(match self.drive_mode {
             DriveMode::Forward => 0,
@@ -652,7 +768,8 @@ impl WheeledVehicle {
     /// Take the state of [Self::save_state] back after `world` and `train`
     /// were restored from the checkpoint taken with it. None, with the
     /// vehicle unchanged, for bytes that do not decode or a state that does
-    /// not match the world and the train: a drive mode other than forward
+    /// not match the world and the train: a vehicle with a simple-map
+    /// powertrain, a drive mode other than forward
     /// without a powertrain, hub joints that are not locked as the parking
     /// flag says, axle clutches
     /// that are not disabled as the disconnect flag says, or loads that are
@@ -691,7 +808,7 @@ impl WheeledVehicle {
         }
         // No gear check: a gear selected on the train directly leaves the
         // mode as it was, as ChTransmission::SetGear does.
-        if self.power.is_none() && drive_mode != DriveMode::Forward {
+        if self.map.is_some() || (self.power.is_none() && drive_mode != DriveMode::Forward) {
             return None;
         }
         let hubs_match = self.parking.iter().all(|&(id, free)| {
@@ -725,6 +842,9 @@ impl WheeledVehicle {
 
     /// Current gear of the powertrain: −1, 0 or a forward gear.
     pub fn gear(&self, train: &Train) -> Option<i32> {
+        if let Some(map) = &self.map {
+            return Some(map.power.gear());
+        }
         self.power.as_ref()?.gear(train)
     }
 }
