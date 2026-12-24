@@ -107,6 +107,12 @@ for (let id = 0; id < 8; ++id) {
     assert.throws(() => world.setSleepLimits(b, { time: -1 }));
     assert.throws(() => world.setSleepLimits(b, { minSpeed: 1e39 }));
     assert.throws(() => world.setSleepLimits(b, { minAngularSpeed: NaN }));
+    // The getters return the ChBody defaults, then the stored float32 values; a refused call changed nothing.
+    assert.deepEqual(world.sleepLimits(b), { allowed: true, time: Math.fround(0.6), minSpeed: Math.fround(0.1),
+        minAngularSpeed: Math.fround(0.04) });
+    world.setSleepLimits(b, { allowed: false, time: 1.5, minSpeed: 0.25, minAngularSpeed: 0.125 });
+    assert.deepEqual(world.sleepLimits(b), { allowed: false, time: 1.5, minSpeed: 0.25, minAngularSpeed: 0.125 });
+    assert.throws(() => world.sleepLimits(5));
     assert.throws(() => world.setSleepingAllowed(1));
     assert.equal(world.sleepingAllowed(), false);
     world.setSleepingAllowed(true);

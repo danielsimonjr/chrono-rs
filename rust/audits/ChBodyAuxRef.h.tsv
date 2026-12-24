@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChBodyAuxRef()	41	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — registered ChBodyAuxRef v0 in collision-free rotor systems.
-ChBodyAuxRef(const ChBodyAuxRef& other)	42	rust/src/physics.rs Body::clone	missing	missing — Partial field copy, no polymorphic copy constructor.
-~ChBodyAuxRef()	43	missing — automatic drop	missing	missing — Rust lifecycle only.
+ChBodyAuxRef(const ChBodyAuxRef& other)	42	rust/src/physics.rs Body::clone	missing — n/a: copy of a value type; Body derives Clone.	missing — n/a: copy of a value type; Body derives Clone.
+~ChBodyAuxRef()	43	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 virtual ChBodyAuxRef* Clone() const	46	rust/src/physics.rs Body::clone	missing	missing — No polymorphic Clone.
 void SetFrameRefToAbs(const ChFramed& frame)	50	rust/src/kinematics.rs Body::set_reference_to_world	setReferenceToWorld	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
 virtual const ChFrameMoving<>& GetFrameRefToAbs() const	54	rust/src/chrono_archive/simulation.rs Simulation::reference_frame	referenceFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — reports cached acceleration. Body::reference_moving_frame recomputes it.

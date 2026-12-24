@@ -131,6 +131,29 @@ impl Joint {
     }
 }
 
+impl Joint {
+    /// A mate without a row between two bodies: the place that a removed joint keeps in the joint list.
+    pub(crate) fn detached(a: usize, b: usize) -> Self {
+        let rest = [MotorFunction::Constant(0.); 3];
+        Self::MotionImposed(MotionImposedLink {
+            a,
+            b,
+            p1: Vec3::ZERO,
+            q1: Quat::IDENTITY,
+            p2: Vec3::ZERO,
+            q2: Quat::IDENTITY,
+            position: rest,
+            angles: rest,
+            sequence: AngleSequence::CardanXyz,
+            mask: [false; 6],
+        })
+    }
+
+    pub(crate) fn is_detached(&self) -> bool {
+        matches!(self, Self::MotionImposed(link) if link.mask == [false; 6])
+    }
+}
+
 fn sample(law: MotorFunction, t: f64) -> Sample {
     law.sample(t)
         .map_or([f64::NAN; 4], |[value, rate]| [value, rate, 0., 0.])

@@ -100,6 +100,25 @@ fn point_velocity(body: &Body, point: Vec3) -> Vec3 {
 
 impl LinkLoad {
     /// Check body references, the guide joint and every stored number.
+    /// The joint that the load reads.
+    pub(crate) fn joint(&self) -> Option<usize> {
+        match self {
+            Self::Slide { joint, .. } => Some(*joint),
+            _ => None,
+        }
+    }
+
+    /// Whether the load acts on this body.
+    pub(crate) fn uses_body(&self, id: usize, joints: &[Joint]) -> bool {
+        match self {
+            Self::Slide { joint, .. } => {
+                joints.get(*joint).is_some_and(|j| j.bodies().contains(&id))
+            }
+            Self::MotorForce { guide, slider, .. } => [*guide, *slider].contains(&id),
+            Self::Mesh { body, .. } => *body == id,
+        }
+    }
+
     pub fn valid(&self, joints: &[Joint], bodies: &[Body]) -> bool {
         match self {
             Self::Slide { joint, .. } => {

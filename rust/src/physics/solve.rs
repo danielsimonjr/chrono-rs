@@ -4,7 +4,7 @@
 use super::{nonnegative, Error, System};
 use crate::{
     joints::{Joint, Mode},
-    linear::CsrMatrix,
+    linear::{CsrMatrix, SparseLu},
     solver::lumped_acceleration,
     timestepper::ConstraintPenalty,
 };
@@ -75,10 +75,20 @@ impl System {
                 vec![],
             ));
         }
-        let n = r.len();
+        let lu = self.factor_correction(diagonal)?;
+        Self::solve_correction(&lu, r, qc)
+    }
+
+    /// Factor `[c_a M, Cqᵀ; Cq, 0]` at the current pose from the scaled mass diagonal `c_a M` (ChSystem::
+    /// StateSolveCorrection with a direct solver: LoadConstraintJacobians and LoadKRMMatrices, then the set-up of the
+    /// factors). The rigid bodies, rods and non-stiff forces of [Self::check_rigid_solve] add no stiffness or damping
+    /// matrix, so `c_v` and `c_x` have no term.
+    pub(super) fn factor_correction(&self, diagonal: Vec<f64>) -> Result<SparseLu, Error> {
+        let n = diagonal.len();
+        let m = self.joints.len();
         // Bound assembly and sparse fill. More rows than velocities imply
         // a singular multiplier block, so reject before allocating it.
-        if qc.len() > n || n + qc.len() > 32768 {
+        if m > n || n + m > 32768 {
             return Err(Error::ConstraintFailure);
         }
         let mut entries: Vec<_> = diagonal
@@ -91,13 +101,25 @@ impl System {
                 entries.extend([(n + i, j, value), (j, n + i, value)]);
             }
         }
+        CsrMatrix::from_triplets(n + m, entries)
+            .and_then(|m| m.factor_lu_with_limit(1_000_000))
+            .map_err(|_| Error::ConstraintFailure)
+    }
+
+    /// Solve with the factors of [Self::factor_correction]: `Dv` and the multipliers `L` for the residuals `R` and
+    /// `Qc`. The symmetric descriptor unknown is `[Dv, -L]`.
+    pub(super) fn solve_correction(
+        lu: &SparseLu,
+        r: &[f64],
+        qc: &[f64],
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        let n = r.len();
+        if lu.size() != n + qc.len() {
+            return Err(Error::ConstraintFailure);
+        }
         let mut rhs = r.to_vec();
         rhs.extend(qc.iter().map(|v| -v));
-        // The symmetric descriptor unknown is [dv, -L].
-        let mut solution = CsrMatrix::from_triplets(rhs.len(), entries)
-            .and_then(|m| m.factor_lu_with_limit(1_000_000))
-            .and_then(|lu| lu.solve(&rhs))
-            .map_err(|_| Error::ConstraintFailure)?;
+        let mut solution = lu.solve(&rhs).map_err(|_| Error::ConstraintFailure)?;
         let mut lambda = solution.split_off(n);
         for l in &mut lambda {
             *l = -*l;

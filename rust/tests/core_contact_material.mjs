@@ -88,3 +88,14 @@ write([1, 2, 3]);
 assert.equal(wasm.contact_material_create(0), -1);
 assert.equal(wasm.contact_material_create(7), -1);
 console.log(`core-contact-material: ${rows.length} rows, Wasm matches`);
+
+// ChSystem::GetContactMethod of a system through the same module.
+{
+    const { createSystem } = await import("../web/chrono.mjs");
+    const sys = await createSystem(module, [0, 0, 0]);
+    assert.equal(sys.contactMethod(), "nsc");
+    sys.setSmc();
+    assert.equal(sys.contactMethod(), "smc");
+    sys.setSpringDamper();
+    assert.equal(sys.contactMethod(), null);
+}
