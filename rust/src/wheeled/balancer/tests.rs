@@ -58,7 +58,7 @@ fn pivots_and_motion_follow_the_rear_reference_frame() {
             local_a,
             local_b,
             rotation: Rotation::Hinge { axis_a, axis_b },
-        } = world.joints[balancer.hinges[i]]
+        } = world.joints[balancer.hinges.unwrap()[i]]
         else {
             panic!();
         };
@@ -78,7 +78,7 @@ fn pivots_and_motion_follow_the_rear_reference_frame() {
             local_b,
             length,
             mode: Mode::MaxDistance,
-        } = world.joints[balancer.limits[i]]
+        } = world.joints[balancer.limits.unwrap()[i]]
         else {
             panic!();
         };

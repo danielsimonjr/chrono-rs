@@ -38,7 +38,7 @@ const n = (info.length - 12) / 3;
 const contacts = rows.filter(r => r[0] === 3 && r[1] === 0).map(r => ({ a: r[2], b: r[3], pointA: r.slice(4, 7),
     pointB: r.slice(7, 10), normal: r.slice(10, 13), distance: r[19], radius: r[20] }));
 assert.equal(contacts.length, info[11]);
-const options = { rideHeight: 0.55, limit: 0.15, delay: 0.02, maxTorque: 5000, dt: 2e-3, axleSpeed: 0,
+const options = { rideHeight: 0.55, limit: 0.15, delay: 0.02, maxTorque: 5000, dt: 2e-3, axleSpeed: 0, compiledQuirks: true,
     setpoint: Array.from({ length: n }, (_, i) => info[12 + 3 * i]),
     setpointSpeed: Array.from({ length: n }, (_, i) => info[13 + 3 * i]), axleLoad: info[4], contacts };
 const result = world.trackRigStep(json, parts, options);

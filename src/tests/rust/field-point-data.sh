@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/field-point-data.sh BUILD OUT (shared Chrono_core)
+# Usage: bash src/tests/rust/field-point-data.sh BUILD OUT [--consistent] (shared Chrono_core)
+# --consistent gives the plastic material the tangent of its return map
+# (table field-plastic-newton.csv) in place of the inherited elastic C.
 # Headerless cpp.csv, 17 significant digits. The mesh of field-newton.sh (a
 # ChFEModelDeformation over two ChFieldElementHexahedron8 and one
 # ChFieldElementTetrahedron4 on 13 ChNodeFEAfieldXYZ nodes, the four nodes
@@ -48,6 +50,12 @@ set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
 out=$(realpath "$2")
+tangent=()
+case "${3:-}" in
+    --consistent) tangent=(-DCONSISTENT_TANGENT) ;;
+    "") ;;
+    *) echo "Unknown option $3" >&2; exit 2 ;;
+esac
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -120,6 +128,58 @@ class PlasticStress : public ChMaterial3DStressStVenant {
         if (data)
             data->trial = trial;
     }
+#ifdef CONSISTENT_TANGENT
+    // K 1x1 + 2 mu t P_dev - 2 mu t n x n with t = |dev(guess - flow)| / |dev guess| and n = dev guess / |dev guess|,
+    // where the return map flows; n holds tensor components and the strains are engineering ones. A point that
+    // committed its flow lies on the yield surface to rounding: a flow below 1e-10 of the guess counts as none, so
+    // rounding does not choose the branch.
+    void ComputeTangentModulus(ChMatrixNM<double, 6, 6>& C, ChMatrixNM<double, 6, 6>* D, const ChMatrix33d& F,
+                               const ChMatrix33d* l, ChFieldData* point, ChElementData* element) override {
+        ChMaterial3DStressStVenant::ComputeTangentModulus(C, D, F, l, point, element);
+        auto* data = dynamic_cast<PlasticData*>(point);
+        if (!data)
+            return;
+        ChMatrix33d E = 0.5 * (F.transpose() * F - ChMatrix33d::Identity());
+        ChStrainTensor<> guess;
+        guess.XX() = E(0, 0);
+        guess.YY() = E(1, 1);
+        guess.ZZ() = E(2, 2);
+        guess.SetXY(E(0, 1));
+        guess.SetYZ(E(1, 2));
+        guess.SetXZ(E(0, 2));
+        guess -= data->committed;
+        ChStrainTensor<> zero, flow;
+        zero.setZero();
+        law.ComputeReturnMapping(flow, guess, zero, zero);
+        if (flow.norm() <= 1e-10 * guess.norm())
+            return;
+        // Voigt order of the framework: xx, yy, zz, yz, xz, xy.
+        auto deviator = [](const ChStrainTensor<>& e) {
+            double m = (e.XX() + e.YY() + e.ZZ()) / 3;
+            ChVectorN<double, 6> d;
+            d << e.XX() - m, e.YY() - m, e.ZZ() - m, e.GetYZ(), e.GetXZ(), e.GetXY();
+            return d;
+        };
+        auto length = [](const ChVectorN<double, 6>& d) {
+            return std::sqrt(d.head<3>().squaredNorm() + 2 * d.tail<3>().squaredNorm());
+        };
+        ChStrainTensor<> elastic = guess;
+        elastic -= flow;
+        ChVectorN<double, 6> n = deviator(guess);
+        double size = length(n);
+        double t = length(deviator(elastic)) / size;
+        n /= size;
+        double mu = GetShearModulus();
+        double bulk = GetLameFirstParam() + 2 * mu / 3;
+        C.setZero();
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j)
+                C(i, j) = bulk + 2 * mu * t * ((i == j ? 1 : 0) - 1.0 / 3);
+            C(i + 3, i + 3) = mu * t;
+        }
+        C -= 2 * mu * t * n * n.transpose();
+    }
+#endif
     void ComputeUpdateEndStep(ChFieldData* point, ChElementData*, double) override {
         if (auto* data = dynamic_cast<PlasticData*>(point))
             data->committed = data->trial;
@@ -337,6 +397,6 @@ int main() {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$out/points.cpp" \
+"${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG "${tangent[@]}" -I"$root/src" -I"$build" -isystem "$eigen" "$out/points.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/points"
 "$out/points" > "$out/cpp.csv"

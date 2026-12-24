@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChIterativeSolverVI()	57	rust/src/solver/pjacobi.rs ProjectedSweep::default	solveChronoPsor, solvePJacobi	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Concrete PSOR and PJacobi controls only, no abstract base construction.
-~ChIterativeSolverVI()	59	missing	missing	missing
-SetOmega()	64	rust/src/solver/pjacobi.rs ProjectedSweep.omega	omega	rust/tests/archive_multi.rs (not named) + rust/tests/archive_multi.mjs (not named) — Custom over- and under-relaxation in linked and independent PSOR rotor systems.
-SetSharpnessLambda()	69	rust/src/solver/pjacobi.rs ProjectedSweep.sharpness	sharpness	rust/tests/archive_multi.rs (not named) + rust/tests/archive_multi.mjs (not named) — Sharpness controls the multiplier update, including short warm and cold sweeps.
-SetMaxIterations()	72	rust/src/solver/pjacobi.rs ProjectedSweep.max_iterations	maxIterations	rust/tests/archive_multi.rs (not named) + rust/tests/archive_multi.mjs (not named) — Two sweeps, 96 and 128 sweeps. Bounded global budget.
+~ChIterativeSolverVI()	59	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+SetOmega()	64	rust/src/solver/pjacobi.rs ProjectedSweep.omega	omega	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Replays solver-sweep-archive.sh: the omega of each record, and a solve with 1.25.
+SetSharpnessLambda()	69	rust/src/solver/pjacobi.rs ProjectedSweep.sharpness	sharpness	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Replays solver-sweep-archive.sh: the sharpness of each record, and a solve with 0.375.
+SetMaxIterations()	72	rust/src/solver/pjacobi.rs ProjectedSweep.max_iterations	maxIterations	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Replays solver-sweep-archive.sh: the iteration limit of each record.
 SetRecordViolation()	77	rust/src/solver/pjacobi.rs ProjectedSweep::solve_recorded	recordViolation	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Per-call option on PSOR and PJacobi.
 GetOmega()	80	rust/src/solver/pjacobi.rs ProjectedSweep.omega	omega	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Serialized relaxation read as a solver setting.
 GetSharpnessLambda()	83	rust/src/solver/pjacobi.rs ProjectedSweep.sharpness	sharpness	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Serialized projected multiplier weight.
@@ -12,8 +12,8 @@ GetViolationHistory()	90	rust/src/solver/pjacobi.rs SweepHistory.violation	viola
 GetDeltalambdaHistory()	94	rust/src/solver/pjacobi.rs SweepHistory.delta_lambda	deltaLambdaHistory	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Per-sweep maximum absolute multiplier change.
 ArchiveOut()	97	rust/src/chrono_archive/sweep.rs ProjectedSweepArchive::to_json	writeChronoPsorArchive, writePJacobiArchive	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Inherited version-zero fields. No history or warm multipliers saved.
 ArchiveIn()	100	rust/src/chrono_archive/sweep.rs ProjectedSweepArchive::from_json	readChronoPsorArchive, readPJacobiArchive	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Supports by-value or shared settings records under solver.
-IsIterative()	103	missing	missing	missing
-IsDirect()	104	missing	missing	missing
-AsIterative()	105	missing	missing	missing
+IsIterative()	103	rust/src/solver/kinds.rs SolverType::is_iterative	solverTypes isIterative	rust/tests/solver_direct_ls.rs + rust/tests/solver_direct_ls.mjs — Replays solver-direct-ls.sh: 10 classes.
+IsDirect()	104	rust/src/solver/kinds.rs SolverType::is_direct	solverTypes isDirect	rust/tests/solver_direct_ls.rs + rust/tests/solver_direct_ls.mjs — Replays solver-direct-ls.sh: 10 classes.
+AsIterative()	105	rust/src/solver/kinds.rs SolverType::is_iterative	solverTypes isIterative	rust/tests/solver_direct_ls.rs + rust/tests/solver_direct_ls.mjs — Replays solver-direct-ls.sh: AsIterative returns the solver exactly where the type is iterative (10 classes).
 AtIterationEnd()	111	rust/src/solver/pjacobi.rs ProjectedSweep::solve_impl	recordViolation	rust/tests/solver_sweep.rs (not named) + rust/tests/solver_sweep.mjs — Internal history collection for projected sweeps. No user hook.
-SolveRequiresMatrix()	117	missing	missing	missing
+SolveRequiresMatrix()	117	rust/src/solver/kinds.rs SolverType::solve_requires_matrix	solverTypes solveRequiresMatrix	rust/tests/solver_direct_ls.rs + rust/tests/solver_direct_ls.mjs — Replays solver-direct-ls.sh: 10 classes.

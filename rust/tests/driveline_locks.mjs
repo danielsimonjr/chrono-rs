@@ -1,0 +1,80 @@
+// The lock and disconnect rules of the shaft drivelines (driveline-locks.csv) through Wasm, as driveline_locks.rs does.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createShaftCoupledSystem } from "../web/chrono.mjs";
+
+const here = new URL(".", import.meta.url);
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? new URL("../../target/wasm32-unknown-unknown/release/chrono_rs.wasm", here)));
+// The bounds of the native replay.
+// Declared before the comparison: measured 1.1e-10 rad/s and 6.2e-8 N m (variant 3), natively and through Wasm.
+const SPEED = 1e-9, TORQUE = 1e-6, DT = 1e-3;
+const data = path => readFile(new URL(`../../data/vehicle/${path}`, here), "utf8");
+const rows = (await readFile(new URL("driveline-locks.csv", here), "utf8")).trim().split("\n")
+    .map(line => line.split(",").map(Number));
+const rigid = await data("generic/suspension/RigidSuspension.json");
+const lines = [await data("hmmwv/driveline/HMMWV_Driveline2WD.json"), await data("hmmwv/driveline/HMMWV_Driveline4WD.json")];
+
+async function bench(variant, compiledQuirks) {
+    const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const chassis = system.world.addBody({ mass: 2000, position: [0, 0, 0.5], fixed: true });
+    const axles = [];
+    for (let i = 0; i <= variant; i++)
+        axles.push(...system.addRigidAxle(chassis, rigid, [1.5 - 1.2 * i, 0, 0], [3 + 2 * i, 5 + i]).shafts);
+    const line = variant < 2
+        ? system.addDrivelineJSON(chassis, axles, lines[variant], { compiledQuirks })
+        : system.addDriveline("mrole", chassis, axles, { compiledQuirks });
+    return { system, axles, line };
+}
+
+const worst = [0, 0];
+for (let variant = 0; variant < 4; variant++) {
+    const { system, axles, line } = await bench(variant, true);
+    const n = variant + 1;
+    const table = rows.filter(r => r[0] === variant);
+    const central = [[], [line.locks[0]], [line.hangOn, line.locks[0]], [line.locks[1], line.locks[2], line.locks[0]]][variant];
+    const clutches = [...central, ...line.locks.slice(-n)];
+    const lockAxle = (axle, lock) => system.lockAxleDifferential(line, axle, lock);
+    const lockCentral = (which, lock) => system.lockCentralDifferential(line, which, lock);
+    // One driven axle has no longitudinal differential, two ignore the index.
+    const valid = which => variant === 1 || which < [0, 0, 2, 3][variant];
+    const commands = {
+        30: () => assert.ok(lockAxle(variant, true)),
+        60: () => assert.equal(lockCentral(0, true), valid(0)),
+        90: () => assert.equal(lockCentral(1, true), valid(1)),
+        120: () => assert.equal(lockCentral(2, true), valid(2)),
+        150: () => assert.ok(lockAxle(null, true)),
+        180: () => assert.equal(lockCentral(null, false), variant > 0),
+        200: () => assert.ok(lockAxle(null, false)),
+        210: () => lockCentral(null, true),
+        220: () => lockCentral(null, false),
+        230: () => { assert.equal(lockAxle(9, true), variant === 0); assert.equal(lockCentral(7, true), variant === 1); },
+        250: () => { assert.ok(system.disconnectDriveline(line)); assert.equal(system.disconnectDriveline(line), false); },
+    };
+    for (let k = 0; k < 300; k++) {
+        commands[k]?.();
+        system.train.setTorque(line.drive, 60);
+        system.step(DT);
+        if (k % 5) continue;
+        const r = table[k / 5].slice(2);
+        // The locks of the row are 0 or 1; a disabled clutch keeps its modulation.
+        assert.deepEqual(clutches.map(id => system.train.clutchState(id).modulation), r.slice(0, clutches.length));
+        const speeds = [...axles, line.drive].map(id => system.train.state(id).speed);
+        const want = r.slice(clutches.length);
+        speeds.forEach((v, i) => {
+            worst[0] = Math.max(worst[0], Math.abs(v - want[i]));
+            assert.ok(Math.abs(v - want[i]) <= SPEED, `variant ${variant}, step ${k}: ${v} ${want[i]}`);
+        });
+        if (k < 5 || k >= 250) continue;
+        system.spindleTorques(line).forEach((v, i) => {
+            const b = want[4 * n + 1 + i];
+            worst[1] = Math.max(worst[1], Math.abs(v - b));
+            assert.ok(Math.abs(v - b) <= TORQUE, `variant ${variant}, step ${k}: torque ${v} ${b}`);
+        });
+    }
+    // Vehicle axles that are driven, in another numbering.
+    assert.equal(system.lockAxleDifferential(line, 40, true, Array.from({ length: n }, (_, i) => 40 + i)), true);
+    assert.throws(() => system.lockAxleDifferential(line, 0, 1), RangeError);
+    assert.throws(() => system.lockAxleDifferential(line, 0, true, []), RangeError);
+}
+console.log(`driveline_locks.mjs: ok, speed ${worst[0]}, torque ${worst[1]}`);

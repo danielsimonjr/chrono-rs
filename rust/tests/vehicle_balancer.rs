@@ -89,7 +89,7 @@ fn replay(compiled_quirks: bool) -> (usize, f64) {
                 local_a,
                 rotation: Rotation::Hinge { axis_a, .. },
                 ..
-            } = world.joints[balancer.hinges[side]]
+            } = world.joints[balancer.hinges.unwrap()[side]]
             else {
                 panic!("{what}: no hinge");
             };
@@ -222,7 +222,7 @@ fn documented_hinge_follows_the_chassis_and_the_quirk_doubles_its_yaw() {
         let Joint::Anchored {
             rotation: Rotation::Hinge { axis_a, .. },
             ..
-        } = world.joints[b.hinges[0]]
+        } = world.joints[b.hinges.unwrap()[0]]
         else {
             panic!();
         };

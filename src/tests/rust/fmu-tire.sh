@@ -17,6 +17,7 @@
 #   scene 3: as scene 2 on level terrain at height 0, creeping through standstill, where the
 #            bristles and the friction coefficient shape the force.
 #   scene 4: as scene 3 with step_size 1 ms and intervals of 1 ms.
+#   scene 5: as scene 1 with a lateral tilt: the normal leans along Y as well as X.
 set -euo pipefail
 build=$(realpath "${1:?Provide the static Chrono FMI build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -97,9 +98,12 @@ def state(scene, t):
     if scene == 0 and 0.30 < t < 0.42:
         z = radius + 0.02          # lifted: no contact
     height, normal = 0.0, [0.0, 0.0, 1.0]
-    if scene in (1, 2):
+    if scene in (1, 2, 5):
         tilt = 0.05 * math.sin(0.7 * t)
         normal = [math.sin(tilt), 0.0, math.cos(tilt)]
+        if scene == 5:
+            roll = 0.07 * math.sin(1.1 * t + 0.3) + 0.04
+            normal = [math.sin(tilt) * math.cos(roll), math.sin(roll), math.cos(tilt) * math.cos(roll)]
         height = 0.03 * math.sin(1.9 * t)
         if 0.25 < t < 0.275:
             height = z + 0.01      # wheel center below the terrain height
@@ -115,7 +119,7 @@ rows = []
 for scene, step_size, intervals in ((0, 1e-3, [1e-3] * 600), (1, 1e-3, [2.5e-3] * 240),
                                      (2, 4e-3, [1e-2 if k % 3 else 3e-3 for k in range(90)]),
                                      (3, 4e-3, [1e-2 if k % 3 else 3e-3 for k in range(90)]),
-                                     (4, 1e-3, [1e-3] * 300)):
+                                     (4, 1e-3, [1e-3] * 300), (5, 1e-3, [2.5e-3] * 240)):
     call, set_real, get_real = unit()
     call("SetupExperiment", 0, 0.0, 0.0, 0, 0.0)
     call("EnterInitializationMode")

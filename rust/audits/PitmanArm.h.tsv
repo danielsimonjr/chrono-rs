@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 PitmanArm(const std::string& filename)	36	rust/src/steering/pitman/json.rs PitmanSpec::from_json	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Reads the file text.
 PitmanArm(const rapidjson::Document& d)	37	rust/src/steering/pitman/json.rs PitmanSpec::from_json	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parsed document form.
-~PitmanArm()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~PitmanArm()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getSteeringLinkMass()	40	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
 getPitmanArmMass()	41	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
 getSteeringLinkRadius()	43	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Visualization radius.

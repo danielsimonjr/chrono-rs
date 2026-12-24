@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChDrivelineTV()	37	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~ChDrivelineTV()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetSprocketTorque()	40	rust/src/driveline/track/drive/pair/bds.rs M113Bds::sprocket_torques	state().bds.sprocketTorques	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Differential torques on the sprockets exclude the clutch and both service brakes.
 GetSprocketSpeed()	43	rust/src/driveline/track/drive.rs TrackState::speed	state().speed	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Sprocket angular speed about +Y. Each signed axle shaft speed is the negative of this quantity.
 SetGyrationMode()	46	rust/src/driveline/track/drive/pair.rs M113Controls::gyration	stepDriven input gyration	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Per-step option. Inside sprocket torque changes sign beyond half steering.

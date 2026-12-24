@@ -8,8 +8,8 @@
 //! `ChConvexDecompositionVHACD` never selects the best-plane search, the
 //! surface and ray fill modes or the asynchronous interface; they are not
 //! here.
-mod googol;
-mod hull;
+pub(super) mod googol;
+pub(super) mod hull;
 mod mesh;
 
 use crate::math::Vec3;

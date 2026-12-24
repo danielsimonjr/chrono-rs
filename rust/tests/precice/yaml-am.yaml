@@ -1,0 +1,55 @@
+# Two free bodies with added mass in body axes about reference points.
+chrono-version: 11.0
+type: MBS
+model: "yaml-free.yaml"
+solver: "yaml-solver.yaml"
+simulation:
+  end_time: -1
+  gravity: [0, -9.81, 0.5]
+  enforce_realtime: true
+
+precice_adapter_config:
+  participant_name: Solid3
+  bodies:
+    - name: first
+    - name: second
+  added_mass:
+    density: 100
+    frame: body
+    reference_points:
+      - name: first
+        location: [0.3, -0.1, 0.2]
+      - name: second
+        location: [-0.15, 0.25, 0.4]
+    blocks:
+      - name: first
+        data:
+          - [3.0, 0.2, 0.04, -0.12, 0.28, 0.12, -0.04, -0.2, 0.2, 0.04, -0.12, 0.28]
+          - [0.04, 3.25, 0.28, 0.12, -0.04, -0.2, 0.2, 0.04, -0.12, 0.28, 0.12, -0.04]
+          - [0.28, 0.12, 3.5, -0.2, 0.2, 0.04, -0.12, 0.28, 0.12, -0.04, -0.2, 0.2]
+          - [-0.04, -0.2, 0.2, 3.75, -0.12, 0.28, 0.12, -0.04, -0.2, 0.2, 0.04, -0.12]
+          - [0.2, 0.04, -0.12, 0.28, 4.0, -0.04, -0.2, 0.2, 0.04, -0.12, 0.28, 0.12]
+          - [-0.12, 0.28, 0.12, -0.04, -0.2, 4.25, 0.04, -0.12, 0.28, 0.12, -0.04, -0.2]
+      - name: second
+        data:
+          - [0.12, -0.04, -0.2, 0.2, 0.04, -0.12, 4.5, 0.12, -0.04, -0.2, 0.2, 0.04]
+          - [-0.2, 0.2, 0.04, -0.12, 0.28, 0.12, -0.04, 4.75, 0.2, 0.04, -0.12, 0.28]
+          - [0.04, -0.12, 0.28, 0.12, -0.04, -0.2, 0.2, 0.04, 5.0, 0.28, 0.12, -0.04]
+          - [0.28, 0.12, -0.04, -0.2, 0.2, 0.04, -0.12, 0.28, 0.12, 5.25, -0.2, 0.2]
+          - [-0.04, -0.2, 0.2, 0.04, -0.12, 0.28, 0.12, -0.04, -0.2, 0.2, 5.5, -0.12]
+          - [0.2, 0.04, -0.12, 0.28, 0.12, -0.04, -0.2, 0.2, 0.04, -0.12, 0.28, 5.75]
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+      write_data:
+        - name: Position
+          type: POSITIONS
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS
+        - name: AngularAcceleration
+          type: ANGULAR_ACCELERATIONS

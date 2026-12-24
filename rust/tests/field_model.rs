@@ -122,6 +122,8 @@ fn model_replay() {
     for case in 0..3 {
         let case_rows: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == case as f64).collect();
         let mut m = build(case);
+        // The table holds the compiled step, which damps twice.
+        m.set_compiled_quirks(true);
         let reference = flat(m.positions());
         let scale_x = largest(&case_rows, 4..43, None);
         let scale_dx = largest(&case_rows, 4..43, Some(&reference));

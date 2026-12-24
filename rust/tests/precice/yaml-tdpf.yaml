@@ -1,0 +1,43 @@
+# The two-body OSWEC in a regular wave as the fluid of a preCICE coupling.
+chrono-version: 11.0
+type: TDPF
+model: "yaml-tdpf-model.yaml"
+solver: "yaml-tdpf-solver.yaml"
+simulation:
+  gravity: [0, 0, -9.7]
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 20
+visualization:
+  update_fps: 25
+  color_map:
+    type: HEIGHT
+    map: BLUE
+    min: -1.5
+    max: 1.25
+precice_adapter_config:
+  participant_name: Fluid
+  bodies:
+    - name: flap
+      location: [0, 0, -3.9]
+      orientation: [0, 12, 5]
+    - name: base
+      location: [0, 0, -10.9]
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Position
+          type: POSITIONS
+        - name: Rotation
+          type: ROTATIONS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: AngularVelocity
+          type: ANGULAR_VELOCITIES
+      write_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES

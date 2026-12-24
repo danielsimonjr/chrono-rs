@@ -26,6 +26,12 @@
 //!   2000 iterations, variant 1).
 //! - the vehicle mass to 1e-12 relative.
 //!
+//! At the end of the steering manoeuvre (rows 1660 to 1700) a wheel unloads
+//! and the spindle omegas swing by 2 rad/s within 20 steps; this run is
+//! 1.07 rad/s off on row 1660. The Wasm run, whose libm rounds differently,
+//! differs from this one by 1.16 rad/s on row 1700 and skips the whole-run
+//! omega and shaft speed bounds on that row (wheeled_sync.mjs).
+//!
 //! The ingear shaft gains 0.033 rad/s per step at the upshift, so the speed
 //! error of the drift moves the shift by 3 steps. The 200 steps after the
 //! compiled shift are compared in a run that shifts on the compiled step
@@ -418,4 +424,23 @@ fn the_shift_transient_matches_on_the_compiled_shift_step() {
         }
     }
     eprintln!("largest errors after the shift: {worst:?}");
+}
+
+#[test]
+fn tire_sources_use_the_portable_hypot() {
+    // f64::hypot rounds differently on native and Wasm targets; the tire
+    // models use chrono_rs::math's hypot so that both runs see one value.
+    for file in [
+        "wheel.rs",
+        "wheel/tmeasy.rs",
+        "wheel/tmeasy/full.rs",
+        "wheel/tmsimple.rs",
+        "wheel/pac02.rs",
+        "wheel/pac89.rs",
+        "wheel/fiala.rs",
+    ] {
+        let path = format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(".hypot("), "{path} calls f64::hypot");
+    }
 }

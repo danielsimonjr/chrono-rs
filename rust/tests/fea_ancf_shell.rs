@@ -258,6 +258,7 @@ fn plate_layers() -> Vec<Layer> {
 
 fn plate(rows: &[(u32, Vec<f64>)]) -> Mesh {
     let mut mesh = Mesh::new(6, [0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     for (code, r) in rows.iter().filter(|(c, _)| *c == 10) {
         assert_eq!(*code, 10);
         let id = mesh.add_node(&r[1..7], &[0.; 6], r[7] == 1.).unwrap();

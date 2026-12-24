@@ -1,0 +1,70 @@
+# Coupling solids of the scripted SPH fluid of precice-sph-mock.hpp.
+precice_adapter_config:
+  participant_name: Fluid
+  data_path:
+    type: RELATIVE
+    root: "."
+  bodies:
+    - name: hull
+      location: [0.5, 1, -0.25]
+      orientation: [10, 20, -30]
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.2
+        - type: BOX
+          location: [0.1, 0, 0]
+          orientation: [0, 0, 0]
+          dimensions: [0.2, 0.3, 0.4]
+    - name: buoy
+      location: [-1, 0, 2]
+      points: yaml-ball.txt
+  node_directions: average
+  meshes:
+    - name: cable
+      nodes:
+        - [0, 0, 0.8]
+        - [0, 0.1, 0.6]
+        - [0.05, 0.1, 0.4]
+      bce_pattern_1D: STAR
+      remove_center: true
+      check_embedded: false
+    - name: net
+      nodes: yaml-net.txt
+      segments:
+        - [4, 2]
+        - [2, 1]
+        - [3, 2]
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Position
+          type: POSITIONS
+        - name: Rotation
+          type: ROTATIONS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: AngularVelocity
+          type: ANGULAR_VELOCITIES
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS
+        - name: AngularAcceleration
+          type: ANGULAR_ACCELERATIONS
+      write_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+    - mesh_name: FluidMesh
+      mesh_type: FEA_MESH_NODES
+      read_data:
+        - name: Position
+          type: POSITIONS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS
+      write_data:
+        - name: Force
+          type: FORCES

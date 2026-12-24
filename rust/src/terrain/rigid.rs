@@ -4,11 +4,41 @@
 //! through the patch's Bullet collision model; this module reuses the
 //! Bullet-scalar triangle ray of [crate::geometry] so the hit points carry
 //! the same single-precision rounding. Lengths are metres.
-use super::{valid_friction, valid_size, Sample, Surface, Terrain};
+use super::{valid_friction, valid_size, PatchType, Sample, Surface, Terrain};
 use crate::archive::{Reader, Writer};
 use crate::geometry::{ray::Segment, CollisionMesh};
 use crate::math::{Frame, Quat, Vec3};
-use crate::surface::TriangleMesh;
+use crate::surface::{ConnectedAsset, TriangleMesh};
+use std::sync::Arc;
+
+/// The height-map mesh as the C++ patch builds it: averaged unit face
+/// normals per vertex (normal indices equal to vertex indices) and UV
+/// coordinates `(ix / (nx - 1), iy / (ny - 1))` with `iy` the image row.
+fn smoothed_asset(mesh: TriangleMesh, nx: usize, ny: usize) -> ConnectedAsset {
+    let v = mesh.vertices();
+    let mut normals = vec![Vec3::ZERO; v.len()];
+    let mut count = vec![0usize; v.len()];
+    for &[a, b, c] in mesh.faces() {
+        let n = (v[b] - v[a]).cross(v[c] - v[a]).normalized();
+        for i in [a, b, c] {
+            normals[i] += n;
+            count[i] += 1;
+        }
+    }
+    for (n, &k) in normals.iter_mut().zip(&count) {
+        *n /= k as f64;
+    }
+    let mut asset = ConnectedAsset::new(mesh);
+    asset.normal_indices = asset.mesh.faces().iter().map(|f| f.map(Some)).collect();
+    asset.normals = normals;
+    let (sx, sy) = (1.0 / (nx - 1) as f64, 1.0 / (ny - 1) as f64);
+    asset.uv = (0..ny)
+        .rev()
+        .flat_map(|iy| (0..nx).map(move |ix| [ix as f64 * sx, iy as f64 * sy]))
+        .collect();
+    asset.uv_indices = asset.normal_indices.clone();
+    asset
+}
 
 /// `ChCollisionModel` default envelope, which `RayHit` removes from the
 /// Bullet hit point along the hit normal.
@@ -22,6 +52,10 @@ pub(super) struct MeshPatch {
     mesh: CollisionMesh,
     frame: Frame,
     sweep: f64,
+    /// A triangle soup (`connected_mesh = false`): Bullet's ray hits the
+    /// triangles without the envelope margin, and RayHit still removes the
+    /// envelope along the normal, one envelope below a connected mesh.
+    soup: bool,
     /// `m_radius`: the ray runs `radius + 1000` m below the query point.
     radius: f64,
     /// Highest world vertex plus sweep radius and envelope, the top of the
@@ -33,14 +67,39 @@ impl MeshPatch {
     /// Downward ray from `loc`. A hit returns the hit point and normal.
     pub(super) fn find(&self, loc: Vec3) -> Option<(Vec3, Vec3)> {
         let to = loc - Vec3::Z * (self.radius + 1000.0);
-        let hit = Segment::new(loc, to)?
+        let segment = Segment::new(loc, to)?;
+        if self.soup {
+            let hit = segment
+                .cast(&self.mesh, self.frame, self.sweep, 0.)
+                .ok()??;
+            let point = hit.point - hit.normal * f64::from(ENVELOPE as f32);
+            return Some((point, hit.normal));
+        }
+        let hit = segment
             .cast(&self.mesh, self.frame, self.sweep, ENVELOPE)
             .ok()??;
         Some((hit.point, hit.normal))
     }
 
+    pub(super) fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    pub(super) fn soup(&self) -> bool {
+        self.soup
+    }
+
+    pub(super) fn set_soup(&mut self, soup: bool) {
+        self.soup = soup;
+    }
+
     pub(super) fn top(&self) -> f64 {
         self.top
+    }
+
+    /// Pose, collision mesh and sweep radius for the ground body.
+    pub(super) fn collision(&self) -> (Frame, &CollisionMesh, f64) {
+        (self.frame, &self.mesh, self.sweep)
     }
 
     pub(super) fn faces(&self) -> usize {
@@ -90,19 +149,22 @@ impl MeshPatch {
             faces.push([r.usize()?, r.usize()?, r.usize()?]);
         }
         let surface = TriangleMesh::new(vertices, faces).ok()?;
-        terrain.push_mesh(
-            Frame { position, rotation },
-            surface,
-            radius,
-            sweep,
-            friction,
-        )
+        terrain
+            .push_mesh(
+                Frame { position, rotation },
+                surface,
+                radius,
+                sweep,
+                friction,
+                PatchType::Mesh,
+            )
+            .map(|_| ())
     }
 }
 
 // The pose of a new patch with its rotation normalized once; a rotation that
 // is not finite or has no direction is rejected.
-fn normalized(frame: Frame) -> Option<Frame> {
+pub(super) fn normalized(frame: Frame) -> Option<Frame> {
     (frame.rotation.is_finite() && frame.rotation.norm() >= f64::MIN_POSITIVE)
         .then(|| Frame::new(frame.position, frame.rotation))
 }
@@ -110,14 +172,15 @@ fn normalized(frame: Frame) -> Option<Frame> {
 impl Terrain {
     /// `frame.rotation` must be normalized: [Terrain::add_mesh_patch] and
     /// [Terrain::add_height_map_patch] normalize it, a checkpoint keeps it.
-    fn push_mesh(
+    pub(super) fn push_mesh(
         &mut self,
         frame: Frame,
         surface: TriangleMesh,
         radius: f64,
         sweep: f64,
         friction: f64,
-    ) -> Option<()> {
+        kind: PatchType,
+    ) -> Option<usize> {
         if !frame.position.is_finite()
             || !frame.rotation.is_finite()
             || frame.rotation.norm() < f64::MIN_POSITIVE
@@ -145,12 +208,11 @@ impl Terrain {
             mesh,
             frame,
             sweep,
+            soup: false,
             radius,
             top,
         };
-        self.patches
-            .push((Surface::Mesh(Box::new(patch)), friction));
-        Some(())
+        Some(self.push(Surface::Mesh(Box::new(patch)), friction, Some(kind)))
     }
 
     /// `RigidTerrain::AddPatch(material, position, mesh_file, connected_mesh,
@@ -164,13 +226,45 @@ impl Terrain {
         sweep: f64,
         friction: f64,
     ) -> Option<()> {
-        let radius = surface
+        self.add_mesh_asset(frame, ConnectedAsset::new(surface), "", sweep, friction)
+            .map(|_| ())
+    }
+
+    /// `RigidTerrain::AddPatch(material, position, mesh_file, connected_mesh,
+    /// sweep_sphere_radius)` from a Wavefront asset with its normals:
+    /// `name` is the stem of `mesh_file`, the name of the exports. A
+    /// triangle soup is the same patch after [Terrain::set_connected_mesh].
+    /// Returns the patch index.
+    pub fn add_mesh_asset(
+        &mut self,
+        frame: Frame,
+        asset: ConnectedAsset,
+        name: &str,
+        sweep: f64,
+        friction: f64,
+    ) -> Option<usize> {
+        if name.len() > crate::physics::object::MAX_NAME {
+            return None;
+        }
+        let radius = asset
+            .mesh
             .vertices()
             .iter()
             .map(|v| v.norm_squared())
             .fold(0.0, f64::max)
             .sqrt();
-        self.push_mesh(normalized(frame)?, surface, radius, sweep, friction)
+        let id = self.push_mesh(
+            normalized(frame)?,
+            asset.mesh.clone(),
+            radius,
+            sweep,
+            friction,
+            PatchType::Mesh,
+        )?;
+        let patch = &mut self.patches[id];
+        patch.mesh_name = name.to_owned();
+        patch.asset = Some(Arc::new(asset));
+        Some(id)
     }
 
     /// `RigidTerrain::AddPatch(material, position, heightmap_file, length,
@@ -237,25 +331,44 @@ impl Terrain {
         }
         let surface = TriangleMesh::new(vertices, faces).ok()?;
         let radius = Vec3::new(length, width, h_max - h_min).norm() / 2.0;
-        self.push_mesh(normalized(frame)?, surface, radius, sweep, friction)
+        let id = self.push_mesh(
+            normalized(frame)?,
+            surface.clone(),
+            radius,
+            sweep,
+            friction,
+            PatchType::HeightMap,
+        )?;
+        self.patches[id].asset = Some(Arc::new(smoothed_asset(surface, nx, ny)));
+        Some(())
     }
 
     /// `RigidTerrain(system, filename)`: the patches of a RigidTerrain JSON
     /// description on the RigidTerrain miss plane. `mesh` returns the
-    /// patch-local triangles of a `Mesh Filename` (read in single precision,
+    /// patch-local asset of a `Mesh Filename` (read in single precision,
     /// for instance with [crate::surface::ConnectedAsset::from_obj]) and
     /// `height_map` the column count and 16-bit gray levels of a
     /// `Height Map Filename`. Patch friction is the float `Coefficient of
-    /// Friction` of its contact material. Unconnected meshes are rejected.
+    /// Friction` of its contact material, a box takes the third
+    /// `Dimensions` value as its thickness, the mesh name is the file stem
+    /// and a `Visualization` object sets the colour and texture; without it
+    /// the patch is not visualized.
     pub fn from_rigid_json(
         text: &str,
-        mut mesh: impl FnMut(&str) -> Option<TriangleMesh>,
+        mut mesh: impl FnMut(&str) -> Option<ConnectedAsset>,
         mut height_map: impl FnMut(&str) -> Option<(usize, Vec<u16>)>,
     ) -> Option<Self> {
         let root = crate::vehicle_json::Object::parse_vehicle(text)?;
         if root.string("Template")? != "RigidTerrain" {
             return None;
         }
+        let stem = |file: &str| {
+            std::path::Path::new(file)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_owned()
+        };
         let mut terrain = Self::flat(0.0, f64::from(0.8f32))?;
         for patch in root.objects("Patches")? {
             let q = patch.numbers("Orientation")?;
@@ -269,16 +382,15 @@ impl Terrain {
                 .number("Coefficient of Friction")?;
             let friction = f64::from(mu as f32);
             let geometry = patch.object("Geometry")?;
-            if geometry.contains("Dimensions") {
+            let connected = match geometry.contains("Connected Mesh") {
+                true => geometry.boolean("Connected Mesh")?,
+                false => true,
+            };
+            let id = if geometry.contains("Dimensions") {
                 let size = geometry.vector("Dimensions")?;
-                terrain.add_patch(frame, size.x, size.y, friction)?;
-                continue;
-            }
-            if geometry.contains("Connected Mesh") && !geometry.boolean("Connected Mesh")? {
-                return None;
-            }
-            if let Some(file) = geometry.string("Mesh Filename") {
-                terrain.add_mesh_patch(frame, mesh(file)?, 0.0, friction)?;
+                terrain.add_box_patch(frame, size.x, size.y, size.z, None, friction)?
+            } else if let Some(file) = geometry.string("Mesh Filename") {
+                terrain.add_mesh_asset(frame, mesh(file)?, &stem(file), 0.0, friction)?
             } else {
                 let file = geometry.string("Height Map Filename")?;
                 let [sx, sy] = <[f64; 2]>::try_from(geometry.numbers("Size")?).ok()?;
@@ -286,6 +398,29 @@ impl Terrain {
                 let (columns, levels) = height_map(file)?;
                 terrain
                     .add_height_map_patch(frame, columns, &levels, sx, sy, lo, hi, 0.0, friction)?;
+                let id = terrain.patches.len() - 1;
+                terrain.patches[id].mesh_name = stem(file);
+                id
+            };
+            if !connected {
+                terrain.set_connected_mesh(id, false);
+            }
+            let target = &mut terrain.patches[id];
+            target.visualize = patch.contains("Visualization");
+            if let Some(vis) = patch.object("Visualization") {
+                if vis.contains("Color") {
+                    let [r, g, b] = <[f64; 3]>::try_from(vis.numbers("Color")?).ok()?;
+                    target.set_color(crate::color::Color::new(r as f32, g as f32, b as f32));
+                }
+                if let Some(file) = vis.string("Texture File") {
+                    let [sx, sy] = match vis.numbers("Texture Scaling") {
+                        Some(s) => <[f64; 2]>::try_from(s).ok()?,
+                        None => [1.0, 1.0],
+                    };
+                    if !target.set_texture(file, sx as f32, sy as f32) {
+                        return None;
+                    }
+                }
             }
         }
         Some(terrain)
@@ -307,11 +442,21 @@ impl Terrain {
     /// return height 0 and the float friction 0.8, that is
     /// `Terrain::flat(0.0, f64::from(0.8f32))`; `FlatTerrain(h, mu)` is
     /// `Terrain::flat(h, mu)` without patches.
+    ///
+    /// Registered functors replace the matching values; with all four the
+    /// ray cast is skipped, as in `RigidTerrain::GetProperties`.
     pub fn query(&self, loc: Vec3) -> Option<Sample> {
-        Some(
+        if !loc.is_finite() {
+            return None;
+        }
+        let mut sample = if self.all_functors() {
+            self.fallback(loc.x, loc.y)
+        } else {
             self.find_point(loc)?
-                .unwrap_or_else(|| self.fallback(loc.x, loc.y)),
-        )
+                .unwrap_or_else(|| self.fallback(loc.x, loc.y))
+        };
+        self.apply_functors(loc, &mut sample);
+        Some(sample)
     }
 }
 

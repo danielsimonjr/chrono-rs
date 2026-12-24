@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ChSingleTrackWheel()	37	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
-~ChSingleTrackWheel()	40	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
-GetTemplateName()	43	missing	missing	missing — No runtime template-name query.
+~ChSingleTrackWheel()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName()	43	rust/src/driveline/track/wheel.rs TrackWheel::template_name	trackWheel().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — SingleTrackWheel of a wheel file with that template.
 GetType()	46	rust/src/driveline/track/wheel.rs TrackWheel::double	trackWheel().template	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The guide pin type follows the wheel topology.
 Construct()	49	rust/src/driveline/track/wheel.rs TrackWheel::local_cylinders	trackWheel().cylinders	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Contact cylinders against the real Construct code read back from a rigid body. Source: Single track wheel .cpp.
-AddVisualizationAssets()	56	missing	missing	missing — Visualization is out of scope.
-RemoveVisualizationAssets()	59	missing	missing	missing — Visualization is out of scope.
+AddVisualizationAssets()	56	rust/src/driveline/track/visual.rs TrackWheel::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — One cylinder, checked against the source in Rust; no assembly file has a single wheel.
+RemoveVisualizationAssets()	59	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns

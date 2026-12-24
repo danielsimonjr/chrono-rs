@@ -37,6 +37,12 @@ pub struct SaeSpec {
     pub vertical_preload: f64,
     /// Rear to front linear stiffness ratio.
     pub bias: f64,
+    /// Damping of the rotational springs over their stiffness, in s. The C++
+    /// templates fix [Self::DAMPING_FACTOR].
+    pub damping_factor: f64,
+    /// The factor of the rear lateral spring where it differs:
+    /// UAZBUS_SAEToeBarLeafspringAxle.cpp:219 multiplies the front stiffness.
+    pub rear_lateral_damping_factor: Option<f64>,
 }
 
 /// Component IDs on one side, indexed by front and rear half.
@@ -64,11 +70,15 @@ pub struct SaeAxle {
     pub sides: [SaeSide; 2],
 }
 
+/// The rotational stiffnesses (N·m/rad), damping rates (N·m·s/rad) and the constant vertical torque (N·m) of one leaf
+/// half.
 #[derive(Clone, Copy)]
-struct Rates {
-    vertical: f64,
-    lateral: f64,
-    preload: f64,
+pub(in crate::axle) struct Rates {
+    pub(in crate::axle) vertical: f64,
+    pub(in crate::axle) lateral: f64,
+    pub(in crate::axle) vertical_damping: f64,
+    pub(in crate::axle) lateral_damping: f64,
+    pub(in crate::axle) preload: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -89,7 +99,11 @@ impl SaeBody {
 }
 
 impl SaeSpec {
-    fn rates(&self) -> [Rates; 2] {
+    /// The rotational damping factor of SAELeafspringAxle::Create and
+    /// SAEToeBarLeafspringAxle::Create, in s.
+    pub const DAMPING_FACTOR: f64 = 0.01;
+
+    pub(in crate::axle) fn rates(&self) -> [Rates; 2] {
         let arms = [
             self.clamps[0] - self.front_hanger,
             self.clamps[1] - self.shackle,
@@ -105,9 +119,12 @@ impl SaeSpec {
             // third LinearSpringDamperTorque argument. That argument is a
             // constant torque, even though the C++ variable says rest_angle.
             let preload = (self.vertical_preload * 0.5 * r.x) / vertical;
+            let rear = self.rear_lateral_damping_factor.filter(|_| i == 1);
             Rates {
                 vertical,
                 lateral,
+                vertical_damping: self.damping_factor * vertical,
+                lateral_damping: rear.unwrap_or(self.damping_factor) * lateral,
                 preload,
             }
         })
@@ -121,12 +138,16 @@ impl SaeSpec {
             && positive(&[self.vertical_stiffness, self.bias])
             && self.lateral_stiffness.is_finite()
             && self.lateral_stiffness >= 0.
+            && self.damping_factor >= 0.
+            && self.rear_lateral_damping_factor.is_none_or(|f| f >= 0.)
             && (self.shackle - self.rear_hanger).norm().is_normal()
             && (self.clamps[0] - self.clamps[1]).norm().is_normal()
-            && self
-                .rates()
-                .iter()
-                .all(|r| positive(&[r.vertical]) && r.lateral.is_finite() && r.preload.is_finite())
+            && self.rates().iter().all(|r| {
+                positive(&[r.vertical])
+                    && [r.lateral, r.vertical_damping, r.lateral_damping, r.preload]
+                        .iter()
+                        .all(|x| x.is_finite())
+            })
     }
 
     fn add_side(
@@ -167,10 +188,10 @@ impl SaeSpec {
             trial.joints.extend([ball, tube_joint, leaf_joint]);
 
             let rate = rates[i];
-            let mut spring = |other, axis, k: f64, preload| {
+            let mut spring = |other, axis, k: f64, damping, preload| {
                 let id = trial.torsion_count();
                 trial
-                    .add_torsion(clamp, other, axis, k, 0.01 * k, preload)
+                    .add_torsion(clamp, other, axis, k, damping, preload)
                     .ok()?;
                 Some(id)
             };
@@ -180,8 +201,14 @@ impl SaeSpec {
                 ball: first,
                 clamp_hinge: first + 1,
                 leaf_hinge: first + 2,
-                lateral: spring(tube, yaw, rate.lateral, 0.)?,
-                vertical: spring(leaf, bend, rate.vertical, rate.preload)?,
+                lateral: spring(tube, yaw, rate.lateral, rate.lateral_damping, 0.)?,
+                vertical: spring(
+                    leaf,
+                    bend,
+                    rate.vertical,
+                    rate.vertical_damping,
+                    rate.preload,
+                )?,
             })
         };
         let halves = [

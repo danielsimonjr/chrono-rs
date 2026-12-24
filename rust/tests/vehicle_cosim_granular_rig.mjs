@@ -62,14 +62,14 @@ async function phase(nodes, boxes, gather, sent) {
     for (const node of nodes) assert.equal(node.poll(), null, "deadlock: a receive has no message");
 }
 
-async function run({ rig, steps = STEPS, terrain = { granularTerrain: { spec, stepSize: 1e-4, settlingTime: 0.02, compiledQuirks: true } } }) {
+async function run({ rig, steps = STEPS, terrain = { granularTerrain: { spec, stepSize: 1e-4, settlingTime: 0.02, compiledQuirks: true } }, record = trace }) {
     const options = rank => {
         const o = { tireJSON, tireOBJ, length: 2, width: 0.6, pathLength: 2 };
         if (rank === 0 && rig) o.rig = { location: rig, mass: 100 };
         if (rank === 1) Object.assign(o, terrain);
         return o;
     };
-    const nodes = await Promise.all([0, 1, 2].map(r => createCosimReplay(wasm, trace, r, options(r))));
+    const nodes = await Promise.all([0, 1, 2].map(r => createCosimReplay(wasm, record, r, options(r))));
     const boxes = [[], [], []], gather = [], sent = [];
     for (const n of nodes) n.initialize();
     await phase(nodes, boxes, gather, sent);
@@ -88,6 +88,12 @@ const within = (name, e, tol) => {
 };
 let nodes = await run({ rig: false });
 within("open terrain", nodes[1].errors(), OPEN);
+// 70 steps with NSC contact in the terrain node and its step of 1 ms.
+const nscTrace = readFileSync(new URL("vehicle-cosim-granular-nsc-rig.csv", here), "utf8").split("\n").slice(1).join("\n");
+nodes = await run({ rig: false, steps: 70, record: nscTrace, terrain: { granularTerrain: { spec, stepSize: 1e-3, settlingTime: 0.02, compiledQuirks: true, contactMethod: "NSC" } } });
+within("open NSC terrain", nodes[1].errors(), { pose: 0, velocity: 0, force: 1e-6, other: 1e-12 });
+assert.ok(Math.max(...verticalForces(nodes.sent)) > 1e5);
+assert.ok(nodes[1].memoryBytes() < 96 * MIB);
 // "PlainCoulomb" is read only without compiledQuirks (the C++ reader tests "Hertz" twice):
 // with compiledQuirks the bed keeps the Hertz law of the recording, without it the law
 // changes and the forces leave the recording once the tire touches.

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-ChVariables()	37	missing	missing	missing — Abstract zero-DOF default is unavailable. The default concrete dense variable has one degree of freedom.
+ChVariables()	37	rust/src/variables.rs Variables::default	createVariables	rust/tests/solver_variable_kinds.rs + rust/tests/solver_variable_kinds.mjs — Variables::default is the ChVariablesGeneric of one degree of freedom; createVariables without options builds it.
 ChVariables(unsigned int dof)	38	rust/src/variables.rs Variables::dense or diagonal	createVariables	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Unit mass with zeroed state and force. Positive dimensions only.
-virtual ~ChVariables()	39	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ~ChVariables()	39	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 ChVariables& operator=(const ChVariables& other)	42	rust/src/variables.rs Variables::clone	createVariables.clone	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Independent deep copy. JS clone is asynchronous.
 void SetDisabled(bool dis)	45	rust/src/variables.rs Variables::set_disabled	createVariables.setDisabled	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — A descriptor flag. The direct block kernels still run.
 bool IsDisabled() const	48	rust/src/variables.rs Variables::is_disabled	createVariables.disabled	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Activation flag retained after cloning and metadata restore.

@@ -100,12 +100,14 @@ fn solve(
         out.clear();
         out.extend([result.iterations as f64, result.relative_residual]);
         out.extend(result.x);
+        out.push(result.residual);
         Ok(out.len() as i32)
     })
 }
 
 /// Read triplets, RHS and optional initial guess. Return iterations, relative
-/// residual and solution in DATA.
+/// residual, solution and absolute residual `||b - A x||` in DATA. `absolute_tolerance`
+/// is [KrylovOptions::absolute_tolerance] (`SetAbsRes`, 0 for none).
 #[no_mangle]
 pub extern "C" fn sparse_solve(
     method: u32,
@@ -116,12 +118,15 @@ pub extern "C" fn sparse_solve(
     max_iterations: usize,
     restart: usize,
     precondition: bool,
+    absolute_tolerance: f64,
 ) -> i32 {
     if !valid_size(n, nnz)
         || !(1..=100_000).contains(&max_iterations)
         || restart > 256
         || !tolerance.is_finite()
         || tolerance <= 0.
+        || !absolute_tolerance.is_finite()
+        || absolute_tolerance < 0.
     {
         return -1;
     }
@@ -138,6 +143,7 @@ pub extern "C" fn sparse_solve(
     let options = KrylovOptions {
         method,
         tolerance,
+        absolute_tolerance,
         max_iterations,
         precondition,
     };

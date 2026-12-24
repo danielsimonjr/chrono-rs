@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ANCFTire()	37	rust/src/tire_fea.rs TireSpec::from_ancf_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 0 and 1.
 ANCFTire()	38	rust/src/tire_fea.rs TireSpec::from_ancf_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 0 and 1.
-~ANCFTire()	39	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~ANCFTire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetRadius()	42	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	44	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	46	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
@@ -9,4 +9,4 @@ GetDefaultPressure()	48	rust/src/tire_fea.rs TireSpec::default_pressure	createFe
 GetConnectedNodes()	51	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
 CreateMesh()	55	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
 ProcessJSON()	60	rust/src/tire_fea/json.rs ancf	createFeaTire	rust/tests/tire_fea.rs (not named) + rust/tests/tire_fea.mjs — HMMWV files with fewer divisions. Reached through TireSpec::from_ancf_json.
-CreateContactMaterial()	61	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs tests::json_contact_and_isotropic_materials_are_read — partial: friction, restitution, normal stiffness and damping of the HMMWV ANCF4 file are read with the chassis contact reader; the SMC material is not created.
+CreateContactMaterial()	61	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Friction, restitution, normal stiffness and damping of the compiled material.

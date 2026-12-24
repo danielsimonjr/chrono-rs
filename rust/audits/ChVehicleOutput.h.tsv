@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-struct OutputData	36	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)
-Write(int frame, double time) const	41	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)
+struct OutputData	36	rust/src/vehicle_core/record/vehicle.rs OutputTarget	createVehicleRecord car.outputTargets	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The database file and its parts.
+Write(int frame, double time) const	41	rust/src/vehicle_core/record/vehicle.rs OutputTarget::components	createVehicleRecord car.outputTargets	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The component sets of one write; the writers are those of rust/src/chrono_io.

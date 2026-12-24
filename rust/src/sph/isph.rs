@@ -56,6 +56,13 @@ pub const MAX_ENTRIES: usize = if cfg!(target_arch = "wasm32") {
 /// Largest `LinearSolver_Max_Iter` that a step accepts (the default is 1000).
 pub const MAX_ITERATIONS: u32 = 10_000;
 
+/// Largest product of the list entries and `LinearSolver_Max_Iter` that one step accepts: each of
+/// the two Jacobi solves sweeps every entry once per iteration, and the pressure solve runs all
+/// its iterations under the default tolerance 0. The bound admits the default 1000 iterations at
+/// [MAX_ENTRIES] entries (about 1.2 s for 2^19 entries in Wasm) and refuses, for example, 10,000
+/// iterations there (about 12 s in Wasm, a minute natively at 2^22 entries).
+pub const MAX_WORK: u64 = MAX_ENTRIES as u64 * 1000;
+
 /// `PPE_relaxation` of `Update_AND_Calc_Res`, which ChFsiFluidSystemSPH fixes at 1.
 const RELAXATION: f64 = 1.;
 
@@ -172,7 +179,7 @@ pub enum Error {
     /// Mismatched lengths, a neighbor list that does not start with its marker, an index out of
     /// range, an invalid parameter or step.
     InvalidInput,
-    /// More than [MAX_ENTRIES] list entries.
+    /// More than [MAX_ENTRIES] list entries, or more than [MAX_WORK] entries times iterations.
     TooLarge,
     /// A non-finite state after the step.
     NotFinite,
@@ -392,6 +399,9 @@ pub fn force(
         return Err(Error::InvalidInput);
     }
     check(m, prescribed, start, list)?;
+    if list.len() as u64 * u64::from(p.max_iter) > MAX_WORK {
+        return Err(Error::TooLarge);
+    }
     let n = m.position.len();
     let ctx = Ctx {
         p,
@@ -915,6 +925,41 @@ mod tests {
         assert_eq!(
             check(&m, &pres, &[0, MAX_ENTRIES as u32 + 1], &list),
             Err(Error::TooLarge)
+        );
+    }
+
+    /// The default 1000 iterations fit [MAX_WORK] at [MAX_ENTRIES] entries; 1001 do not, and the
+    /// refused step leaves the markers unchanged.
+    #[test]
+    fn the_work_of_one_step_is_limited() {
+        assert!(MAX_ENTRIES as u64 * 1000 <= MAX_WORK);
+        assert!(MAX_ENTRIES as u64 * 1001 > MAX_WORK);
+        let entries = MAX_ENTRIES;
+        let (mut pos, mut vel, mut rpm) = (
+            vec![Vec3::ZERO],
+            vec![Vec3::ZERO],
+            vec![[1000., 0., 1e-3, -1.]],
+        );
+        let list = vec![0u32; entries];
+        let mut p = params();
+        p.max_iter = 1001;
+        let r = force(
+            &p,
+            &mut Markers {
+                position: &mut pos,
+                velocity: &mut vel,
+                rho_pres_mu: &mut rpm,
+            },
+            &[Prescribed::default()],
+            &[0, entries as u32],
+            &list,
+            1e-3,
+            false,
+        );
+        assert_eq!(r, Err(Error::TooLarge));
+        assert_eq!(
+            (pos[0], vel[0], rpm[0]),
+            (Vec3::ZERO, Vec3::ZERO, [1000., 0., 1e-3, -1.])
         );
     }
 }

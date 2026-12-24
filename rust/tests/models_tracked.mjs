@@ -193,14 +193,13 @@ console.log(`M113 single-pin shoes: ${shoeCount}, largest difference ${shoeWorst
 
 // Every body of the four vehicles after Initialize at the origin (models-tracked-bodies.csv: vehicle, side, kind,
 // index, mass, centre of mass, position, rotation e0..e3) against trackedVehicleBodies, which reads the vehicle
-// description and each part that it names with the port reader and places the bodies. The band shoes and web
-// segments (kinds 7 and 10 of the band vehicle) have no port layout and are counted.
+// description and each part that it names with the port reader and places the bodies.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|), the sign of the quaternion fixed by
 // its largest component.
 const bodyRows = (await readFile(new URL("models-tracked-bodies.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const kinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
-    "connectorLeft", "connectorRight"];
+    "connectorLeft", "connectorRight", "webSegment"];
 let bodyWorst = 0, bodyCount = 0, bandBodies = 0;
 for (const [v, name] of ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M113_Vehicle_BandBushing",
     "Marder_Vehicle"].entries()) {
@@ -208,7 +207,7 @@ for (const [v, name] of ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M1
     const bodies = world.trackedVehicleBodies(json, catalog(json));
     let k = 0;
     for (const row of bodyRows.filter(r => r[0] === v)) {
-        if (v === 2 && (row[2] === 7 || row[2] === 10)) { bandBodies++; continue; }
+        if (v === 2 && (row[2] === 7 || row[2] === 10)) bandBodies++;
         const b = bodies[k++];
         assert.ok(b, `${name}: no body for ${row.slice(1, 4)}`);
         assert.deepEqual([b.side, kinds.indexOf(b.kind), b.index], row.slice(1, 4), name);
@@ -229,4 +228,4 @@ assert.equal(bandBodies, 2 * 211);
 const single = models.json("M113_Vehicle_SinglePin"), singleParts = catalog(single);
 assert.throws(() => world.trackedVehicleBodies(single, { ...singleParts, M113_SprocketSinglePinLeft: "{}" }));
 assert.throws(() => world.trackedVehicleBodies(single, singleParts, { position: [0, 0, 0], rotation: [2, 0, 0, 0] }));
-console.log(`tracked vehicle bodies: ${bodyCount}, largest relative error ${bodyWorst.toExponential(2)}; ${bandBodies} band bodies not placed`);
+console.log(`tracked vehicle bodies: ${bodyCount}, largest relative error ${bodyWorst.toExponential(2)}; ${bandBodies} band bodies`);
