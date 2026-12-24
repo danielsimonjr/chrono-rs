@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
-class ChApi ChCollisionInfo	26	rust/src/driveline/track/contact.rs Collision	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Narrowphase record of the track collision manager. rust/src/physics/contact.rs Hit is the rigid contact record.
-modelA	28	rust/src/driveline/track/contact.rs Collision.body_a	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Body index, not a model.
-modelB	29	rust/src/driveline/track/contact.rs Collision.body_b	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Body index, not a model.
-shapeA	30	missing	missing	missing — One shape per body, so no shape reference.
-shapeB	31	missing	missing	missing — One shape per body, so no shape reference.
-vpA	32	rust/src/driveline/track/contact.rs Collision.point_a	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — World point on A.
-vpB	33	rust/src/driveline/track/contact.rs Collision.point_b	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — World point on B.
-vN	34	rust/src/driveline/track/contact.rs Collision.normal	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Unit normal from A to B.
-distance	35	rust/src/driveline/track/contact.rs Collision.distance	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Negative on penetration.
-eff_radius	36	rust/src/geometry.rs Contact.effective_radius	collidePrimitives effectiveRadius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Field of the geometry contact. The PRIMS contact has the same field.
-reaction_cache	37	missing	missing	missing — No reaction cache in contact records.
-ChCollisionInfo()	40	missing	missing	missing — No default record. Every field is given.
-ChCollisionInfo(other, swap)	43	rust/src/driveline/track/contact.rs Collision::swapped	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Copy, or swapped copy, exercised through the track collision manager.
-SwapModels	46	rust/src/driveline/track/contact.rs Collision::swapped	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Returns a swapped copy. Exercised through the track collision manager.
-SetDefaultEffectiveCurvatureRadius	55	missing	missing	missing — No process-wide default. rust/src/physics/smc.rs Smc.effective_radius overrides every SMC contact instead.
-GetDefaultEffectiveCurvatureRadius	58	missing	missing	missing — The 0.1 default is a literal in each contact routine, with no getter.
+class ChApi ChCollisionInfo	26	rust/src/collision/info.rs CollisionInfo	createCollisionInfo	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Record with model and shape indices and an owned reaction cache. The track lane's Collision repeats it.
+modelA	28	rust/src/collision/info.rs CollisionInfo.model_a	createCollisionInfo state modelA	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Model index.
+modelB	29	rust/src/collision/info.rs CollisionInfo.model_b	createCollisionInfo state modelB	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Model index.
+shapeA	30	rust/src/collision/info.rs CollisionInfo.shape_a	createCollisionInfo state shapeA	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Shape index within model A.
+shapeB	31	rust/src/collision/info.rs CollisionInfo.shape_b	createCollisionInfo state shapeB	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Shape index within model B.
+vpA	32	rust/src/collision/info.rs CollisionInfo.vp_a	createCollisionInfo state vpA	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Absolute point on A, meters.
+vpB	33	rust/src/collision/info.rs CollisionInfo.vp_b	createCollisionInfo state vpB	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Absolute point on B, meters.
+vN	34	rust/src/collision/info.rs CollisionInfo.vn	createCollisionInfo state vN	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Normal with respect to A.
+distance	35	rust/src/collision/info.rs CollisionInfo.distance	createCollisionInfo state distance	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Negative on penetration.
+eff_radius	36	rust/src/collision/info.rs CollisionInfo.eff_radius	createCollisionInfo state effRadius	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Effective radius of curvature, meters.
+reaction_cache	37	rust/src/collision/info.rs CollisionInfo.reaction_cache	createCollisionInfo state reactionCache	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Six owned floats instead of a pointer.
+ChCollisionInfo()	40	rust/src/collision/info.rs CollisionInfo::default	createCollisionInfo reset	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Normal +X and the current default radius.
+ChCollisionInfo(other, swap)	43	rust/src/collision/info.rs CollisionInfo::copied	createCollisionInfo copy	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Copy, or swapped copy.
+SwapModels	46	rust/src/collision/info.rs CollisionInfo::swap_models	createCollisionInfo swapModels	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Swaps models, shapes and points and negates the normal.
+SetDefaultEffectiveCurvatureRadius	55	rust/src/collision/info.rs CollisionInfo::set_default_effective_curvature_radius	createCollisionInfo setDefaultEffectiveCurvatureRadius	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Rejects a radius that is not positive and finite. The scalar Bullet mesh contacts read it.
+GetDefaultEffectiveCurvatureRadius	58	rust/src/collision/info.rs CollisionInfo::default_effective_curvature_radius	createCollisionInfo defaultEffectiveCurvatureRadius	rust/tests/collision_info.rs + rust/tests/collision_info.mjs — Per thread; a Wasm instance has one.

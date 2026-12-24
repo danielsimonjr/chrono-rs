@@ -60,7 +60,9 @@ for (let k = 0; k < 3; ++k) {
     for (let step = 1; step <= 40; ++step) {
         const out = sim.step(dt);
         const state = rows[index++];
-        assert.deepEqual(state.slice(0, 4), [k, step, 0, out.contacts]);
+        const { rigidContacts, neighbors } = sim.container();
+        assert.deepEqual(state.slice(0, 7), [k, step, 0, out.contacts, rigidContacts, neighbors, out.iterations]);
+        worst = Math.max(worst, compare([out.residual], state.slice(7, 8), TOL, `scene ${k} step ${step} residual`));
         const values = out.bodies.flatMap(b => [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity]);
         for (const p of sim.particles()) values.push(...p.position, ...p.velocity);
         assert.equal(values.length, 13 * nb + 6 * 27);

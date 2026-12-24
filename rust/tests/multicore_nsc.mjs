@@ -169,5 +169,25 @@ const mib = most.memory() / 2 ** 20;
 assert.ok(mib < 96, `${mib} MiB`);
 const over = await boxes(2049);
 assert.throws(() => over.step(STEP));
+
+// A layer of 16384 separate spheres, the most bodies, 128 along X at 0.3 m:
+// every sphere fills the ten bins of the default grid across the layer (14
+// million pair tests). In a single bin the layer passes the test budget and
+// the step is refused with the state kept.
+const layer = bins => ({
+    ...(bins && { bins }), iterations: { sliding: 5 },
+    bodies: Array.from({ length: 16384 }, (_, i) => ({
+        position: [.3 * (i % 128), .3 * Math.floor(i / 128), 0], shapes: [{ type: "sphere", size: [.1] }],
+    })),
+});
+const wide = await createMulticoreSystem(module, layer());
+const fallen = wide.step(STEP);
+assert.deepEqual([fallen.contacts, fallen.bodies.length], [0, 16384]);
+assert.ok(fallen.bodies.every(b => b.velocity[2] === -9.81 * STEP));
+const layerMib = wide.memory() / 2 ** 20;
+assert.ok(layerMib < 96, `${layerMib} MiB`);
+const crowded = await createMulticoreSystem(module, layer([1, 1, 1]));
+assert.throws(() => crowded.step(STEP), RangeError);
+await assert.rejects(createMulticoreSystem(module, { bodies: Array(16385).fill({}) }), RangeError);
 assert.equal(reports, 110);
-console.log(`multicore NSC: 100 steps, largest error ${worst}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB`);
+console.log(`multicore NSC: 100 steps, largest error ${worst}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB, 16384 spheres in ${layerMib} MiB`);

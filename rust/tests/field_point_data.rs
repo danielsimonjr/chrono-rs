@@ -6,6 +6,10 @@
 //! the nonlinear and linear static analyses and the implicit Euler steps
 //! of `chrono_rs::field::model::DeformationModel`.
 //!
+//! field-plastic-newton.csv holds the same operations with the consistent
+//! tangent of the return map in the C++ material, the default here; the
+//! first table keeps the inherited elastic C (`with_elastic_tangent`).
+//!
 //! The iteration counts and converged flags must match exactly; the
 //! generator prints the norms that decide them.
 //!
@@ -38,18 +42,20 @@ const POINTS: usize = 8 + 8 + 1;
 const WIDTH: usize = 12 + 117 + 6 * POINTS;
 const LOADED: usize = 10;
 
-fn plastic() -> StressMaterial {
+fn plastic(elastic_tangent: bool) -> StressMaterial {
     StressMaterial::Plastic(
-        VonMisesPlastic::new(Elastic::new(YOUNG, 0.3, 100.).unwrap(), 5e-3).unwrap(),
+        VonMisesPlastic::new(Elastic::new(YOUNG, 0.3, 100.).unwrap(), 5e-3)
+            .unwrap()
+            .with_elastic_tangent(elastic_tangent),
     )
 }
 
-fn build(case: usize) -> DeformationModel {
+fn build(case: usize, elastic_tangent: bool) -> DeformationModel {
     let visco = || StressMaterial::ViscoNewton(Viscous::new(200., 80.).unwrap());
     let material = match case {
-        0 => plastic(),
-        1 => StressMaterial::parallel(plastic(), visco()).unwrap(),
-        _ => StressMaterial::parallel(visco(), plastic()).unwrap(),
+        0 => plastic(elastic_tangent),
+        1 => StressMaterial::parallel(plastic(elastic_tangent), visco()).unwrap(),
+        _ => StressMaterial::parallel(visco(), plastic(elastic_tangent)).unwrap(),
     };
     let mut m = DeformationModel::new(material).unwrap();
     if case > 0 {
@@ -165,7 +171,32 @@ fn apply(m: &mut DeformationModel, row: &[f64]) -> Option<NewtonReport> {
 
 #[test]
 fn point_data_replay() {
-    let rows: Vec<Vec<f64>> = include_str!("field-point-data.csv")
+    replay(include_str!("field-point-data.csv"), true);
+}
+
+#[test]
+fn consistent_tangent_replay() {
+    let solves = |table: &str| -> f64 {
+        table
+            .lines()
+            .map(|l| {
+                l.split(',')
+                    .map(|v| v.parse().unwrap())
+                    .collect::<Vec<f64>>()
+            })
+            .filter(|r| r[0] == 0. && r[11] == 1. && r[1] < 3.)
+            .map(|r| r[10])
+            .sum()
+    };
+    let table = include_str!("field-plastic-newton.csv");
+    replay(table, false);
+    // The converged static loops, some of them yielding, take a third of the solves.
+    let elastic = solves(include_str!("field-point-data.csv"));
+    assert!(3. * solves(table) < elastic, "{} {elastic}", solves(table));
+}
+
+fn replay(table: &str, elastic_tangent: bool) {
+    let rows: Vec<Vec<f64>> = table
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect();
@@ -175,7 +206,7 @@ fn point_data_replay() {
     let (mut converged, mut exhausted) = (0, 0);
     for case in 0..3 {
         let case_rows: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == case as f64).collect();
-        let mut m = build(case);
+        let mut m = build(case, elastic_tangent);
         let reference = flat(m.positions());
         let scale_x = largest(&case_rows, 12..51, None);
         let scale_dx = largest(&case_rows, 12..51, Some(&reference));
@@ -230,5 +261,5 @@ fn point_data_replay() {
         converged >= 10 && exhausted >= 10,
         "{converged} {exhausted}"
     );
-    println!("field-point-data: largest scaled error {worst_position:e} in positions, {worst_state:e} in displacements and velocities, {worst_residual:e} in residuals, {worst_plastic:e} in plastic strains");
+    println!("elastic tangent {elastic_tangent}: largest scaled error {worst_position:e} in positions, {worst_state:e} in displacements and velocities, {worst_residual:e} in residuals, {worst_plastic:e} in plastic strains");
 }

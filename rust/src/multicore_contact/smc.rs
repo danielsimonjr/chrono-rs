@@ -661,4 +661,44 @@ mod tests {
         let kn = 2. / 3. * 2. * 2e5 * (0.05f64 * 0.01).sqrt();
         assert!((f[0].force.z + kn * 0.01).abs() < 1e-12 * kn);
     }
+
+    #[test]
+    fn an_overlap_past_both_centers_keeps_no_spinning_radius() {
+        // The radius of the contact circle comes from
+        // r1² - xc² with r1 = r2 = 0.1 and an overlap of 0.5: D = -0.3,
+        // xc = -0.15, so the difference is negative and the radius is
+        // clamped to the machine epsilon. With an overlap of 0.1 it is
+        // sqrt(0.01 - 0.0025). The damping is past the critical one, which
+        // keeps the spinning friction from the first step.
+        let mut bodies = [ball(0.), ball(0.2)];
+        bodies[1].angular_velocity = Vec3::new(0., 0., 2.);
+        let settings = Settings {
+            model: ForceModel::Hooke,
+            use_material_properties: false,
+            ..Settings::default()
+        };
+        let torque = |depth: f64| {
+            let c = Contact {
+                bodies: [0, 1],
+                shapes: [0, 1],
+                point_a: Vec3::new(0., 0., 0.1),
+                point_b: Vec3::new(0., 0., 0.1),
+                normal: Vec3::new(0., 0., 1.),
+                depth,
+                effective_radius: 0.05,
+                material: Material {
+                    friction: [0., 0., 0.25],
+                    user: [1e5, 0., 1e4, 0.],
+                    ..Material::default()
+                },
+            };
+            let mut h = new_history(2).unwrap();
+            let (f, _) = contact_forces(&settings, &bodies, &[c], &mut h).unwrap();
+            assert_eq!(f[0].force.z, 1e5 * depth);
+            f[0].torque[0].z
+        };
+        let radius = 0.0075f64.sqrt();
+        assert!((torque(-0.1) - 0.25 * radius * 1e4).abs() < 1e-9);
+        assert!((torque(-0.5) - 0.25 * f64::EPSILON * 5e4).abs() < 1e-20);
+    }
 }

@@ -98,6 +98,18 @@ impl Mesh {
         self.inner.set_velocity(id, &v).map_err(to_reissner)
     }
 
+    /// Replay the compiled linearized implicit Euler step, which damps a force with a damping Jacobian twice
+    /// (`ancf_core::Mesh::set_compiled_quirks`). Off by default: the step adds `dt R v₀`, the documented Newton
+    /// iteration.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.inner.set_compiled_quirks(on);
+    }
+
+    /// Whether [`Mesh::set_compiled_quirks`] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.inner.compiled_quirks()
+    }
+
     /// One linear static step `K dx = F` at the current state, as `ChSystem::DoStaticLinear`.
     /// Positions advance by `dx`; rotations advance by the node-frame rotation vector. Velocities are unchanged.
     pub fn solve_static_linear(&mut self) -> Result<(), Error> {

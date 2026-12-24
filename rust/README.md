@@ -1020,7 +1020,7 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 - Use `world.setFixed(body, true)` to fix a rigid body and `world.setFixed(body, false)` to release it. The setter preserves stored motion. In native Rust, edit `Body.fixed`. The scalar mesh tree keeps the existing proxy slots through these changes, including when saving before the next step.
 - With smooth contact (SMC), `world.setMeshContactMode("scalar")` also tracks contact points between rigid primitives across steps. Both primitives need positive margins for scalar contact. Spheres and capsules use their radii. Boxes and cylinders use their configured rounding margins. A sharp box or cylinder keeps the analytical contact calculation. SMC ignores NSC envelopes and reports only penetrating points, including points that carry zero load during separation.
 - For coupled NSC, use `world.setMeshContactMode("scalar")` with `world.setJointSolver("bb-contact")` to track contact order across mesh bodies. The global tree requires at least two colliders drawn from nonempty meshes, spheres, capsules, boxes and cylinders. Bodies without collision geometry, such as joint anchors, do not occupy tree leaves. Older readers cannot load the new `MT04` tree records for scenes containing those bodies. A [mesh with one box or cylinder](PARITY.md#a-box-and-cylinder-sharing-one-mesh) keeps its tree when another collider joins. Older readers reject checkpoints with these two-body tree records. Earlier versions also reject primitive-only tree checkpoints. For the [rolling and sliding sphere replay](PARITY.md#sustained-mixed-friction), set `world.setMeshBoxMargin(floor, 0.01)` and keep both envelopes at zero. The tree supports [all pairings of boxes, cylinders, spheres and capsules](PARITY.md#direct-contacts-with-spheres-and-capsules). Collision masks control which pairs can make contact. The [rounded stack tests](PARITY.md#rounded-stacks-on-a-four-face-floor) compare free motion and simultaneous contacts against C++ over 3,584 steps. The tree also supports a single mesh with [one sphere or capsule](PARITY.md#moving-mesh-with-a-sphere-and-a-capsule). Older readers cannot load the mixed tree records. Meshes with a zero collision mask still influence tree order without producing contacts. Older readers reject tree records containing those meshes. A fixed-only scene also preserves the tree for later insertions. Fixed compound meshes retain child manifolds without producing solver hits. Older readers that require a mover cannot load fixed-only tree records or dispatcher entries for two fixed meshes. Meshes can have different face counts. Two faces meeting at a seam may each report the same corner. Combining those contacts or grouping them by body pair changes the solver rows. In eight [four-face floor replays](PARITY.md#stack-impacts-on-a-four-face-floor), native Rust and Wasm match all 15,790 ordered C++ contacts and all 8,192 iteration counts. Other mixed scenes use approximate global order.
-- Use `world.setMeshContactMode("scalar")` or `system.mesh_contact_mode = MeshContactMode::Scalar` to reproduce scalar Bullet contacts between a mesh and spheres, capsules, boxes or cylinders. Each step generates and refreshes at most one candidate per triangle, then passes the reported contacts to the active solver. For a new contact on a multi-face mesh, the primitive and triangle bounds must overlap in both mesh and world coordinates. The two faces of a two-triangle mesh are visited in reverse insertion order. For larger meshes, the local bounding-volume tree determines the initial order. Single precision can change whether a near-tangent contact survives. Single triangles follow body order and compound triangles dispatch mesh first. For spheres and capsules, scalar mode includes the collision envelope in the radius and uses Bullet’s single-precision contact refresh. The `auto` mode retains the analytical distance tests. Each visited triangle replaces its previous contact. A triangle skipped by the local tree can keep a contact while its world bounds still overlap the primitive. Steps and checkpoints preserve [the order of overlapping triangles](PARITY.md#scalar-boxes-and-cylinders-on-a-four-face-fan), including empty slots. Older readers cannot load checkpoints with the new `PC01` section.
+- Use `world.setMeshContactMode("scalar")` or `system.mesh_contact_mode = MeshContactMode::Scalar` to reproduce scalar Bullet contacts between a mesh and spheres, capsules, boxes or cylinders. Each step generates and refreshes at most one candidate per triangle, then passes the reported contacts to the active solver. For a new contact on a multi-face mesh, the primitive and triangle bounds must overlap in both mesh and world coordinates. The two faces of a two-triangle mesh are visited in reverse insertion order. For larger meshes, the local bounding-volume tree determines the initial order. Single precision can change whether a near-tangent contact survives. Single triangles follow body order and compound triangles dispatch mesh first. A one-face mesh is a Bullet proxy of its own: with any solver its new pair with a primitive exists only while the proxy bounds overlap (the triangle widened by envelope and sweep, the primitive's rotated box), so a contact inside the breaking distance but outside those bounds is not created; [mesh-viper-box](tests/mesh-viper-box.csv) checks the Viper wheel and each of its 2499 triangles alone, in both insertion orders, with `chrono-psor` and `psor`. For spheres and capsules, scalar mode includes the collision envelope in the radius and uses Bullet’s single-precision contact refresh. The `auto` mode retains the analytical distance tests. Each visited triangle replaces its previous contact. A triangle skipped by the local tree can keep a contact while its world bounds still overlap the primitive. Steps and checkpoints preserve [the order of overlapping triangles](PARITY.md#scalar-boxes-and-cylinders-on-a-four-face-fan), including empty slots. Older readers cannot load checkpoints with the new `PC01` section.
 - To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode and a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`); the default envelope `0.03` and rounding margin `0.01` are those of the C++ scene (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin` change them). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses and on every step of two rolling sequences of 120 steps ([cylinder-floor](PARITY.md#reference-replays)); like ChCollisionModelBullet, the collision uses the quaternion of a body as set, not a normalized copy and, with the compiled NSC material described below, follows the C++ drop of a tilted cylinder, including its topple, to 3.7e-15 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), and a cylinder dropped with its axis tilted by 0.3 rad topples as in C++, with or without an envelope. Its position differs from the C++ position by up to 1.8e-2 m until step 500. Unlike Bullet, this mode has no rounded rim and keeps no older witnesses.
 - `bullet-pairs` replays the Bullet contacts of every ordered pair of sphere, box, capsule and cylinder with the default envelope and margin and nothing else set: 1,280 static poses (faces, edges, corners and sides, over the middle and the edge of the fixed body, from penetration to separation), a trajectory of 20 steps per pair and insertion order that fills the persistent manifold with up to four points, a tilted thin cylinder whose clamped margin, not its rounding, sets the reporting distance, and a sphere that rolls over the fixed sphere, where Bullet clears the sphere manifold in every pass and reports one point. A plate 0.01 m thick, under twice the margin, has a negative core in the compiled class (ChCollisionModelBullet.cpp:136-139); the port clamps its rounding to a tenth of the side, as the header documents, which keeps the counts, distances and face height and moves the point of a flat face along that face by up to 6.3e-4 m. Count, points, normals and distances equal the compiled C++ to 2.2e-16 in Rust and Wasm.
 - `bullet-compound` compares a cylinder that a body carries with a shape frame, which Bullet puts in a compound of one child, with the same cylinder added centered. The compiled compound runs the child pair only while the world boxes of the child and of the other shape touch, without the contact breaking threshold of the broad phase. `Aabb::overlaps_inclusive` is that test; on the boxes of `System::model_bounds` it predicts every framed pose without contact. The compound also refreshes its manifold with the transform of the body, so the framed cylinder keeps one contact per step. The physics step does not apply either rule yet.
@@ -1086,6 +1086,95 @@ points = world.updateContactManifold(points, a, { position: [0.01, 0, 0] }, null
 ```
 
 Keep the same body order across calls. A nearby candidate replaces the nearest local anchor on A. When the cache is full, Bullet compares stored depths and patch areas before refreshing the points. This query tracks geometry only. Chrono clears its triangle-versus-convex and triangle-versus-triangle manifolds on each collision pass, so the rigid mesh solver rebuilds those contacts.
+
+### Collision pair records
+
+`collision::CollisionPair` (`ChCollisionPair`) is a contact record header that no other Chrono class uses. It keeps two optional geometry indices, the two witness points in metres, a single-precision unit normal from the first geometry to the second, the signed distance and an optional link to six single-precision reaction values (three speed impulses, then three position impulses). `set` computes the distance as Chrono does, a dot product rounded to single precision, and rejects non-finite input without changing the record. `swap_geometries` exchanges the geometries and points and flips the normal; the distance is kept. Without a reaction cache, fetches return `None` and stores return `false`.
+
+```js
+const pair = await createCollisionPair(module);
+pair.set(3, 7, [0, 0, 0], [0, 0, 0.01], [0, 0, 1], [0, 0, 0, 0, 0, 0]);
+pair.cacheStoreSpeed(1.5, 0, 0);
+console.log(pair.state().normDist, pair.cacheFetchSpeed());
+```
+
+`intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. Non-finite points, normals or cached reactions are refused; finite points far apart give the infinite (or NaN) float distance that C++ stores. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly, two overflowing distances included.
+
+### Collision shapes
+
+`collision::CollisionShape` stands for `ChCollisionShape` and its subclasses. It holds the type-specific `ShapeGeometry`, which reuses the solid and line types of the port (`Sphere`, `Cuboid`, `Cylinder`, `RoundedBox`, `Piece`, `LinePath`, `TriangleMesh`, ...), an optional `ContactMaterial`, the mutable flag and an optional parent index. `CollisionShape::empty` gives a class's default constructor (zero-size geometry, a 0.01 m point radius); fields that C++ leaves uninitialized start at zero. The constructors reject non-finite values and negative lengths. `bounding_box` is `GetBoundingBox` in the shape frame: classes without an override return the inverted box, and the rounded box and rounded cylinder ignore their sphere radius as in C++. Points that C++ keeps by pointer (segments and connected triangles) are copied.
+
+```js
+const shape = await createCollisionShape(module, {type: "capsule", material: "nsc", radius: 0.25, height: 3});
+const s = shape.state();
+console.log(s.typeName, s.capsuleLength, s.boundingBox);  // CAPSULE 3.5 {min: [-0.25, -0.25, -1.75], ...}
+```
+
+[collision-shapes](tests/collision-shapes.csv) replays 46 shapes of every class exactly. The shapes do not take part in the rigid-body collision of `physics::System`, which keeps one collider per body.
+
+### Collision models
+
+`collision::CollisionModel` stands for `ChCollisionModel`: a list of collision shapes, each placed by a frame in the model, with the family group and mask, the envelope and safe margin in metres (single precision, as in C++) and an optional owner index. A new model has family 0, admits every family and starts with the suggested envelope and margin (0.03 m and 0.01 m). `add_cylinder` places a cylinder between two end points and `add_shapes` copies the shapes of another model. `bounding_box(true)` is the union of the shape bounds; `bounding_box(false)` returns the inverted box, as C++ does for a model that no collision system has bound. Invalid families, masks, frames and margins leave the model unchanged. One `createCollisionModels` instance holds up to 64 models.
+
+```js
+const models = await createCollisionModels(module);
+const model = models.create();
+model.addShape({type: "sphere", material: "nsc", radius: 0.3}, {position: [1, 0, 0]});
+model.setFamily(3);
+model.disallowCollisionsWith(5);
+console.log(model.state().localBoundingBox, model.collidesWith(5));  // {min: [0.7, -0.3, -0.3], ...} false
+```
+
+[collision-model](tests/collision-model.csv) replays the compiled class within 1e-15. Like the shapes, the model does not take part in the collision of `physics::System`.
+
+`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 26 compiled documents; both replays rewrite 25 of them field for field. In the last, C++ writes the second use of a shape, a mesh and a path as a `_reference_ID`. The reader resolves such a reference to a copy of the object it read before, and the writer writes each use in full.
+
+### Geometry values and archives
+
+`geometry::AnyGeometry` stands for `ChGeometry`: one value that holds any of its 24 concrete classes and answers the calls of the base classes: type, manifold dimension, closed and periodic flags, complexity, bounding box and sphere, `evaluate` at normalized parameters, and the class archive. `AnyGeometry::empty("ChSphere")` is the default constructor of a class. As in C++, a line other than the Bezier line has no bounding box of its own and returns the inverted box; its bounding radius is then `None` where C++ gives infinity. A solid without a parametrization evaluates to its center. Two C++ results contradict the documentation: `ChGeometry::InflateBoundingBox` (ChGeometry.cpp:56) takes the smaller maximum, so the bounding box of a non-empty triangle soup keeps a maximum of -DBL_MAX, and `ChBox::Evaluate` (ChBox.cpp:33) scales by the half lengths. The default gives the box of the corners and the whole box; `bounding_box_quirks`, `bounding_radius_quirks` and `evaluate_quirks` with `compiled_quirks` (`{compiledQuirks: true}` in `createGeometry`) give the compiled results.
+
+```js
+const box = await createGeometry(module, {type: "box", lengths: [1, 2, 3]});
+console.log(box.state().type, box.state().manifoldDimension, box.evaluate(0, 0, 0));  // BOX 3 [-0.5, -1, -1.5]
+const copy = await createGeometry(module, {archive: box.archive()});
+```
+
+Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line and connected mesh (positions and faces only), up to 2 MiB; polylines, Bezier lines, surfaces and triangle soups keep the archive functions of their own types. `Aabb` and `IntAabb` have archives too. A cam is archived with its motion law: `Cam::to_archive` takes the text that `FunctionLibrary::to_json` writes, and `Cam::from_archive` returns it. `Cam::empty` gives the base defaults of the C++ default constructor: complexity 10, zero phase and base radius. C++ leaves the follower dimensions uninitialized and the type `TRANSLATING_INLINE` for every class, so compiled default cams write arbitrary values; `Cam::empty` sets the dimensions to zero and the follower to the requested class. `initialize` and the setters follow the C++ members, and `set_complexity` keeps any int, as `SetComplexity` does. As in `ChLineCam::ArchiveIn`, `Cam::from_archive` keeps every member as written: the base radius that an oscillating cam stores, and dimensions that `Cam::new` refuses, such as those of an empty cam, which then evaluates to None.
+
+`bspline::surface_basis` (`surfaceBasis` in JS) gives the active basis functions of a B-spline or NURBS surface with up to two derivatives. The compiled `BasisEvaluateDeriv` of both surface classes reads past the end of its basis vectors, so the reference applies the quotient rule to the compiled curve tables. That rule follows the C++ formulas except the mixed NURBS term: ChBasisToolsNurbs.h:310-313 pairs `N_u' N_v` with `dW/du` and `N_u N_v'` with `dW/dv`, the wrong way round. A finite-difference test (`surface_derivatives_match_finite_differences`) checks the derivatives independently of the reference. `MeshProperty::set_size` resets the data as `ChProperty` documents; the compiled quirk keeps the first items, as C++ does.
+
+[geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field, the default arc with its CSYSNULL origin among them. As in C++, that zero quaternion maps a local point `p` to `-p`.
+
+### Convex decomposition
+
+`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1021 cells along the longest side is rejected. To bound its memory, the Wasm export stops at 110 cells, 131,072 triangles and 1024 parts before merging; `compute_within` sets such a limit in Rust. `ConvexDecompositionHacd` below is the other method behind the same interface.
+
+```js
+const d = await createConvexDecomposition(module);
+d.addMesh({vertices, faces});
+d.setParameters({maxHulls: 16});
+for (let i = 0, n = d.compute(); i < n; i++) console.log(d.hull(i).vertices.length);
+const text = d.toChulls();  // parseConvexHulls reads it back
+```
+
+[convex-decomposition](tests/convex-decomposition.csv) replays nine compiled decompositions of three meshes, five of them with merging, and both text formats exactly. A second `compute` on one object gives the same hulls. In C++ it can give others: `VHACDImpl::Clean` (VHACD.h:7018) keeps the merge queue of the first call, also across `Reset`. `set_compiled_quirks(true)` (`setCompiledQuirks` in JavaScript) keeps it too and replays the compiled second call and the call after `Reset` of three cases; two of them give other hulls. The Wasm export refuses a call while more than 2^18 kept pairs wait.
+
+`collision::ConvexDecompositionHacd` (`createConvexDecompositionHacd`) is `ChConvexDecompositionHACDv2`, a port of the older HACDv2 library that Chrono bundles. It joins neighboring faces into clusters while their distance from the common convex hull stays below `concavity`, a length, and then merges hulls down to `max_merged_hulls`. The coordinates of its hulls have single precision. `HacdParameters` holds the arguments of `SetParameters`; there is no `verbose`, because nothing is printed. As in C++, `reset` returns the parameters to their defaults, except the fuse tolerance. The lengths in the library are absolute: a cube with sides of 0.0003 has no hull and one with sides of 0.001 has, so scale a mesh of small triangles up first. The Wasm export takes 32,768 triangles and stops at 1024 hulls before merging.
+
+[convex-decomposition-hacd](tests/convex-decomposition-hacd.csv) replays 16 compiled decompositions of ten meshes and both text formats exactly. The compiled library has two defects that `set_compiled_quirks(true)` reproduces; eight of the 16 cases give other hulls with them. Its exact test for the side of a face works on damaged numbers, because `NormalizeMantissa` (dgGoogol.cpp) shifts a word by 64 bits; the reference values are those of an x86-64 processor. And a part without volume gives a hull without points. By default the test is exact and such a part gives no hull.
+
+### Collision info records and the default curvature radius
+
+`collision::CollisionInfo` (`ChCollisionInfo`) is the record a collision system reports for one contact: optional model and shape indices, the two absolute points in metres, the normal with respect to A, the signed distance, the effective radius of curvature used by smooth contact, and an optional six-value reaction cache. `copied(true)` and `swap_models` exchange A and B and negate the normal. `CollisionInfo::set_default_effective_curvature_radius` sets the radius that new records start with (0.1 m in C++); the scalar Bullet mesh-primitive contacts and the connected mesh-mesh contacts read it (tested in [collision_info.rs](tests/collision_info.rs)). The multicore `CollisionSystem` keeps its own radius, set with `set_radii`. It is kept per thread, so a Wasm instance has one value. A radius that is not positive and finite is rejected.
+
+```js
+const info = await createCollisionInfo(module);
+info.setDefaultEffectiveCurvatureRadius(0.05);
+info.reset();
+console.log(info.state().effRadius);  // 0.05
+```
+
+[collision-info](tests/collision-info.csv) replays the compiled class bit for bit.
 
 ### Mesh-to-mesh collision
 
@@ -2683,7 +2772,8 @@ lattice of touching boxes on a grid with four bins in z. With `compiledQuirks`
 a flat AABB lying exactly on a bin boundary is stored in no bin and loses
 its pairs, as in Chrono; the default bins it where it lies (unit test in
 `collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
-2^20 shape–bin intersections and 2^20 shape pairs sharing a bin.
+2^20 shape–bin intersections, 2^26 shape pairs sharing a bin and 2^20
+reported pairs.
 
 ### Multicore collision system and ray test
 
@@ -2858,11 +2948,13 @@ ChSettings.h documents `solver_type` as the
 solver of the step, but the compiled step runs the solver of the last
 `ChangeSolverType` (APGD by default); the port follows the field unless the
 system is built with `compiled_quirks`, and accepts CG and MINRES, for which
-`ChangeSolverType` creates no solver. A step that fails leaves the system
+`ChangeSolverType` creates no solver. The seven `SolverType` values without
+a solver class (steepest descent, gradient descent, CGS, BiCG, BiCGStab,
+QMR, PDIP) are refused by `change_solver_type`, and a step whose settings
+name one of them is refused. A step that fails leaves the system
 unchanged; contact forces of the last step follow `CalculateContactForces`.
 A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
-Shafts and motors are not part of the step; links and particle containers
-are described below.
+Links, shafts, motors and particle containers are described below.
 
 ### Multicore SMC time step
 
@@ -2937,9 +3029,117 @@ markers as `Initialize(body1, body2, false, frame1, frame2)`;
 the 200 steps with every row, state and multiplier bit for bit natively and
 through the `links` option, `addLink` and `bilateralRows` in Wasm. The
 compiled sum of two products in `UpdateState` evaluates rows 0 and 1 of its
-second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
-shafts, motors and the other link families are not part of the port. A step
-takes at most 4096 links and 16384 rows.
+second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). The rows of
+the other link families enter through `set_bilaterals`. A step takes at most
+4096 links and 16384 rows.
+
+### Multicore settings, measures and contact hooks
+
+`settings()` of `SystemNsc` and `SystemSmc` gives the `settings_container`
+and `measures()` the `measures_container` after the last step: the grid, bin
+and bounding box values of `collision_measures` and the iterations,
+residual, objective, step lengths and histories of `solver_measures`
+(`measuresContainer()` in Wasm). `mass_matrix` is `ComputeMassMatrix`,
+`RigidRigid::dx` and `d_tx` the products of `ChConstraintRigidRigid`, and
+`contact_forces_map` the `ct_body_map` of the smooth-contact step.
+`applied_forces` gives `GetBodyAppliedForce` and `GetBodyAppliedTorque` and
+`constraint_violation` the residuals of `CalculateConstraintViolation`. The
+options `binSize`, `gridDensity` and `activeBox` of the Wasm systems pick the
+other grid rules and the active box of `collision_settings`. The phases of a
+step are not timed, and every step runs on one thread.
+`solve_system` runs a step without moving the bodies (`SolveSystem`), and
+`assemble_system` gives the rows, speeds and forces that `AssembleSystem`
+puts into the descriptor. The compiled `AssembleSystem` never returns once
+the system has a contact: its loop runs to the contact count that
+`AddContact` increments (ChSystemMulticoreNSC.cpp:157). The [C++
+comparison](tests/multicore_measures.rs) replays 20 steps to 8.5e-16.
+
+`set_material_composition_strategy` replaces the laws that combine two
+materials (`setComposition`), `register_add_contact_callback` takes a
+function that changes the composite material of each contact
+(`setAddContactCallback`) and `add_contact` adds a contact of the caller to
+the next step (`addContact`), as a custom collision callback does. In Wasm
+the callback runs before the step on the contacts of `candidateContacts()`.
+Two compiled defects are documented: the callback receives each contact
+point with the body position added to a point already in the world frame
+(ChContactContainerMulticoreNSC.cpp:149, ChContactContainerMulticoreSMC.cpp:143),
+which `compiled_quirks` gives, and `AddContact` without materials stores no
+composite, so that the compiled step reads past its arrays; here it takes
+the materials of the two shapes. The [C++
+comparison](tests/multicore_callbacks.rs) replays 90 steps bit for bit,
+natively and in Wasm.
+
+`constraint_utils::ConstraintMatrix` holds the matrix helpers of
+ChConstraintUtils.h for a caller that builds rows of its own
+(`createConstraintMatrix`), and `compute_jacobian_rolling` the rolling axes
+of a contact (`multicoreRollingJacobian`).
+
+### Multicore export, timers and force network
+
+`export::export_current_system` gives the texts that `ExportCurrentSystem`
+of the data manager writes for the last step (`exportCurrentSystem()`), and
+`print_matrix` the text of `PrintMatrix`. The [C++
+comparison](tests/multicore_export.rs) matches the compiled helpers byte for
+byte; the compiled `ExportCurrentSystem` itself throws `std::bad_alloc`
+before its first file (ChDataManager.cpp:85), so a system built with
+`compiled_quirks` refuses the call and the default writes the friction
+vector that the comment asks for. `timers::TimerSet` holds the
+named timers of `ChTimerMulticore` with a clock that the caller supplies
+(`createMulticoreTimers`); the steps themselves read no clock.
+
+`force_network` of both systems selects the contacts that
+`ChMulticoreVisualizationVSG` draws: those past a force threshold and inside
+a slab or box, as half-segments from the bodies or shapes to the contact
+point, with the normal force, Coulomb ratio or stored tangential
+displacement as the value. `forceNetwork()` returns them for
+`createRenderScene().forceNetwork().set`. The plugin needs a window, so the
+[test](tests/multicore_force_network.rs) compares the segments with the
+contact reports instead of a compiled run.
+
+### Multicore shafts and motor variables
+
+`SystemNsc` and `SystemSmc` hold `ChShaft` elements
+(`multicore_contact::shafts`, `add_shaft`, `set_shaft`): one velocity
+column per shaft after the six of every body, then one per motor variable
+(`add_motor`, the column of a `ChLinkMotorRotationSpeed` or
+`ChLinkMotorLinearSpeed`), then the three of every particle, so the rows of
+a 3-DOF container address `6 nb + shafts + motors` onward (`body_offset`).
+`add_shaft_link` takes the items that `GetBilateralType` knows:
+`ChShaftsGear` (SHAFT_SHAFT), `ChShaftsPlanetary` (SHAFT_SHAFT_SHAFT),
+`ChShaftsGearbox` and `ChShaftsGearboxAngled` (SHAFT_SHAFT_BODY) and
+`ChShaftBodyRotation` (SHAFT_BODY). Their rows follow the link rows with
+the columns in ascending order (`ChConstraintBilateral::Build_D`), a zero
+right-hand side and zero compliance; the shaft diagonal of M^-1 is the
+inverse inertia, the force of a shaft its applied load times the step, the
+force of a motor variable its imposed speed times the step on a unit mass,
+and the scatter advances the angle of every active shaft by its new speed
+times the step and sets its acceleration. The reaction of each item is its
+multiplier over the step, negated for `ChShaftBodyRotation`. The compiled
+M^-1 keeps the inverse inertia of a fixed shaft
+(ChIterativeSolverMulticore.cpp:110), so a gear to a fixed shaft lets its
+partner move as if both were free while the fixed shaft stays where it is;
+with `compiled_quirks` false the fixed shaft has zero inverse inertia and
+holds its partner, as `ChShaft::SetFixed` documents
+([test](tests/multicore_shafts.rs)). The [C++
+comparison](tests/multicore_shafts.rs) replays 100 compiled steps of
+ChSystemMulticoreNSC with seven shafts joined by every item, a housing box
+on a floor, a sphere on a `ChLinkMotorRotationSpeed` and eight particles,
+and 100 of ChSystemMulticoreSMC with the same items and a fixed eighth
+shaft, each from the state before it: contacts, rigid-particle contacts,
+particle pairs, iterations, residual, the rows of the items, every body,
+shaft, motor and particle state and every multiplier agree bit for bit
+natively; through the `shafts`, `shaftLinks` and `motors` options,
+`addShaft`, `addShaftLink`, `addMotor`, `setMotorSpeed` and `shafts()` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm they agree
+bit for bit too (declared bound 1e-12), the reactions included: both sides
+multiply the multiplier by the factor 1 / step, as
+`ConstraintsFetch_react` does (ChSystemMulticore.cpp:121). The motor
+link rows themselves enter through `setBilaterals`: the scatter of
+`AdvanceDynamics` updates the motor (ChSystemMulticore.cpp:174), which
+recomputes its Jacobians at the new poses, so the generator reads the rows
+the step solved from D^T. A system takes at most 4096 shafts, 4096 items and
+4096 motors; one step of all three at the limit uses less than 96 MiB of
+Wasm memory.
 
 ### Multicore moving meshes
 
@@ -2960,8 +3160,10 @@ and through `createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm
 (bodies with `triangles` and `material` in place of shapes, `family`, and
 `setTriangles`). A mesh body holds at most 4096 triangles in Wasm; the
 step keeps the bounds of the broadphase, which refuses a grid of zero
-extent on an axis (a flat mesh alone) and more than 2^20 pair tests in the
-bins (4096 triangles in one bin). Moving
+extent on an axis (a flat mesh alone), more than 2^26 pairs of shapes
+sharing a bin and more than 2^20 overlapping pairs. A layer of 16384 spheres
+runs on the default grid of 10 bins per axis; in one bin it is refused.
+Moving
 a body to another triangle count, a vertex that is not finite or a
 degenerate triangle is refused with the mesh unchanged.
 
@@ -3005,6 +3207,23 @@ in Wasm the first five steps agree bit for bit and later ones within a few
 ulps (at most 6.8e-13 on densities near 1000 kg/m³); the cause is not
 established, the Wasm `pow` being the likely one.
 
+`SystemNsc::particles_mut` gives the installed container between steps, so
+`set_position` and `set_velocity` (`SetPos`, `SetPosDt`; `setParticle` in
+Wasm) act on the next step, and `container_counts` its rigid-particle
+contacts and particle pairs. The container also holds the fields that C++
+declares and no step reads: `ElasticSettings` (yield stress, Poisson ratio,
+Young's modulus, hardening coefficient, Lamé parameters, `theta_s`,
+`theta_c`, `alpha_flip`, stored apart from each other), `shear_tensor` and
+`shear_trace` (none or one per fluid particle) and `start_row`, the first
+container row of the last step. Wasm takes them in the `particles` option
+(`elastic`, `shearTensor`, `shearTrace`, `startRow`) and in `setContainer`,
+and `container()` returns them with the two counts. No C++ constructor sets
+`yield_stress` and `start_row`; both start at 0 here. `ComputeDOF`,
+`InnerSolve` and `UpdateRhs` are empty and nothing calls them; they are
+no-ops here. The [C++ comparison](tests/multicore_container.rs) checks the
+constructor values and 40 steps with moved particles bit for bit, natively
+and in Wasm.
+
 Three compiled defects are not reproduced unless `compiled_quirks` is set,
 or are refused: particles without any rigid shape crash the compiled step
 (ChNarrowphase.cpp:71 clears the rigid-particle counts that
@@ -3015,7 +3234,11 @@ ChIterativeSolverMulticoreNSC.cpp:327-330), which `compiled_quirks` gives
 and the documented step replaces by the whole rows; when that count passes
 the rows, the compiled copy runs past R and corrupts the heap, and the step
 is refused. A neighbour list that would pass 64 entries (C++ cuts it and
-miscounts its rows) refuses the step. Jacobi and Gauss-Seidel refuse
+miscounts its rows) refuses the step, and so do more than 786432 entries in
+all rows of a step with a container (`MAX_ROW_ENTRIES`): a system keeps the
+rows of its last step while it builds the next, and at that limit repeated
+steps stay below 96 MiB of Wasm memory (85.4 MiB after 100 steps with 8192
+rigid contacts). Jacobi and Gauss-Seidel refuse
 particle rows. `Normalize_Density_Fluid` divides the densities in place
 while later sums read them, a race between threads that one thread turns
 into reading lower neighbours already normalized
@@ -6028,7 +6251,7 @@ console.log(lu.storedEntries);
 
 - Each call to `factorSparse` creates an independent Wasm instance. Both solve methods are synchronous and return a fresh Float64Array. In Rust use `CsrMatrix::factor_lu()` followed by `SparseLu::solve` or `solve_transpose`.
 - The factorization is left-looking (Gilbert-Peierls: a depth-first search finds the rows that each column reaches, so the work follows the arithmetic) with partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies to the stored factors as they grow; the factors keep their columns, so no second packed copy is made.
-- Rust's `CsrMatrix::factor_lu_ordered` first applies `linear::minimum_degree_order`, an approximate minimum degree order (Amestoy, Davis and Duff) of the pattern of `A + Aᵀ` that merges the coordinates of one node and orders dense rows last, and pivots on the diagonal while it is at least `ORDERED_PIVOT_THRESHOLD` (10⁻³, UMFPACK's symmetric value) times the largest candidate. On a 40 × 40 grid the order removes 44 % of the fill of the natural order. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
+- Rust's `CsrMatrix::factor_lu_ordered` first applies `linear::minimum_degree_order`, an approximate minimum degree order (Amestoy, Davis and Duff) of the pattern of `A + Aᵀ` that merges the coordinates of one node and orders dense rows last, and pivots on the diagonal while it is at least `ORDERED_PIVOT_THRESHOLD` (10⁻³, UMFPACK's symmetric value) times the largest candidate. On a 40 × 40 grid the order removes 44 % of the fill of the natural order. A zero-diagonal row (a constraint row of a saddle-point system) taken early by its small degree has no diagonal pivot, and the off-diagonal pivot spreads its node's row through every later column of the node's neighbours. Such rows whose neighbours' diagonals are at least `DEFERRED_DOMINANCE` (10⁻³, the pivot threshold) times their couplings can instead wait in the order until their neighbours are eliminated. The factorization computes both orders and tries first the deferred one unless its symbolic fill exceeds the plain one's by a quarter; each try stops at twice its expected entries (the plain one also where the deferred one is expected to end), and after any failure the last is the plain order with the whole budget. On a mesh of 58 × 57 ANCF 3423 shells with 100 bodies, each held by two `ChLinkNodeFrame` joints (21,384 unknowns), one implicit step factors 4,237,588 entries in 2.2 s; without the waiting rows it needs 11,594,343 entries and 34.5 s. On a synthetic grid of 58 × 57 nodes with 3 coordinates and 200 constraints between random node pairs (10,118 unknowns) the factorization fell from 48.6 s and 14,992,824 entries to 0.52 s and 2,025,080 entries (the plain grid has 1,590,156), with a growth (largest factor over largest matrix entry) of 2.4 against 1.0 and scaled residuals of 1.4e-15 and 1.8e-15. A chain of 4,000 thermal link rows keeps the plain order (46,789 entries; the deferred order would hold 834,326). Tests: `constraint_rows_keep_the_fill_of_the_mesh`, `the_joints_of_light_bodies_keep_the_fill_of_the_mesh`, `a_failed_deferred_order_falls_back_to_the_plain_one`, `the_deferred_order_may_use_the_whole_budget`, `a_chain_of_links_keeps_the_plain_order`, `random_constraint_systems_solve_with_small_growth`. A multiplier that underflows to zero is now a zero entry; it used to fail the factorization. L and U share one store, refused before a column would pass `max_entries` and grown by doubling only up to it: a refused 11 × 11 × 11 hexahedron cube under a budget of 2,000,000 entries peaks at 38.0 MB instead of 62.0 MB natively (`rust/tests/linear_lu_memory.rs`), which lets `field::model` take 4,000,000 entries. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
 - Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
 
 ### Sparse harmonic response and complex systems
@@ -7650,12 +7873,13 @@ const { strain, stress } = e.strain([0, 0, 0]);             // element frame, en
 const weight = e.gravity(1, [0, 0, -9.81]);                 // one Gauss point, as ChMesh gravity
 const pressure = e.face(5, 2, 1e3);                         // four corner forces of face 5, total = pressure x area
 const mesh = hexa.mesh([0, 0, -9.81]);
-// mesh.addNode, mesh.addElement, mesh.setLoad, mesh.solveStatic, mesh.step, mesh.state
+// mesh.addNode, mesh.addElement, mesh.setLoad, mesh.addFacePressure, mesh.solveStatic, mesh.step, mesh.state
 ```
 
 - The element frame is built from the average edge directions of the first eight nodes, not from a polar decomposition. The rotation is `A = R_current R_reference^T`.
 - Mass is lumped, `V rho / n` on every node. Gravity integrates the shape functions with `detJ = V / 8`, so the 20-node element puts negative forces on its corner nodes when one Gauss point is used.
-- `Mesh::solve_static_linear` is one linear step `K dx = F` at the current shape, as `DoStaticLinear`. `Mesh::step_chrono_implicit` is linearized implicit Euler. Both assemble sparse matrices and solve with Jacobi conjugate gradients.
+- `hexa::Mesh` wraps the mixed mesh `fea::step::Mesh` (`mixed()` gives it). `Mesh::solve_static_linear` is one linear step `K dx = F` at the current shape, as `DoStaticLinear`. `Mesh::step_chrono_implicit` is linearized implicit Euler. Both are the steps of the mixed mesh, with its sparse LU. A static solve whose relative residual exceeds `ancf_core::STATIC_RESIDUAL_LIMIT` (1e-6), as for a free mesh under a net load, fails and leaves the mesh unchanged. The limits of the mixed mesh apply: in WebAssembly an 8 × 6 × 6 block of twenty-node hexahedra solves at 73 MiB, and a 16 × 8 × 8 cube (1,024 elements) exceeds `MAX_MATRIX_ENTRIES` and is refused, both below 96 MiB.
+- `mesh.addFacePressure(element, face, pressure, points, { stiff, chrono })` and Rust `Mesh::add_face_pressure` add a `ChLoaderPressure` on a `ChHexahedronFace` that follows the face in the steps. `stiff` adds its backward-difference Jacobian; `chrono` (`compiled_quirks`) gives the compiled load, four times the true one, and no Jacobian, since the compiled face ignores the differenced state. The fixture `fea-hexa-pressure` replays a static solve and 20 implicit steps of hexahedra of 8 and 20 nodes within 1.1e-13.
 - A second call of `ComputeStiffnessMatrix` doubles the matrix in Chrono. The Rust element builds the matrix once in its constructor.
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
 - `createMesh` bars are `ChElementBar`: `mesh.bar(i)` gives lengths, strain, stress and force, `mesh.barForces(i)` the two nodal forces and `mesh.barMatrix(i, k, r, m)` the 6 x 6 matrix with geometric stiffness and lumped mass. Rust rejects the negative Rayleigh ratios that Chrono accepts.
@@ -7916,7 +8140,7 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 
 `fea::step::Mesh` (`ancf_core::Mesh` with the elements of `fea::step::Element`) is one `ChMesh` in a `ChSystemSMC`
 with rigid bodies, advanced like `ChTimestepperEulerImplicitLinearized` with a direct solver (`ChSolverSparseLU`) or
-`DoStaticLinear`. It holds xyz nodes (`ChElementTetraCorot_4`), xyzD nodes (`ChElementShellANCF_3423`), xyzDD nodes
+`DoStaticLinear`. It holds xyz nodes (`ChElementTetraCorot_4`, `ChElementBar`), xyzD nodes (`ChElementShellANCF_3423`), xyzDD nodes
 (`ChElementShellANCF_3833` and the other ANCF elements of the solid kit), xyzrot nodes (`ChElementShellReissner4`)
 and bodies (rotation nodes with a mass and an inertia tensor, with the gyroscopic torque of `ChBody`), and the links
 `ChLinkNodeFrame`, `ChLinkNodeSlopeFrame` and `ChLinkMateFix` (an xyzrot node on a body) as rows of the same linear system, with the position recovery
@@ -7926,7 +8150,7 @@ and bodies (rotation nodes with a mass and an inertia tensor, with the gyroscopi
 const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
 const body = mesh.addNode("xyzrot", { x: [0, 0, 1, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] });
 mesh.setMass(body, 1, [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]]);
-// addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addShellAncf, addShell3833, addReissner
+// addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addBar, addShellAncf, addShell3833, addReissner
 const link = mesh.addFrameLink(node, body);  // addSlopeLink (xyzD slope), addMateLink (xyzrot node)
 mesh.addPressure(shell, 1500, 2);            // ChLoaderPressure, 2 Gauss points per direction
 mesh.step(1e-3);
@@ -7939,6 +8163,11 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   `fea-mixed-mate` holds the Reissner edge to the body by two `ChLinkMateFix` instead: 1.7e-10 on the states and
   3.6e-10 on the reactions. A finite-difference
   test checks every link row with offset frames, which `Initialize(node, body)` never builds.
+- `addBar(nodes, { area, density, young, damping })` (`Element::Bar` with `AxialBar`) adds a `ChElementBar` between two
+  xyz nodes, the element of `fea::Mesh` with the same force and matrix. It has mass but no weight, as in Chrono.
+  `fea-bar-step` holds a node with a body on a `ChLinkNodeFrame` by three bars, one of them to a tetrahedron, for 60
+  steps, and solves a tripod of bars with `DoStaticLinear`: 1.3e-13 on the states and 3.2e-14 of the largest force
+  on the bar forces. The node-to-node, node-to-face and partial body links of `fea::Mesh` stay with that mesh.
 - `addPressure(element, pressure, points)` (`Mesh::add_pressure`) adds a `ChLoaderPressure` on an ANCF 3423, ANCF
   3833 or Reissner shell, evaluated at the state of the step without a Jacobian. `fea-mixed-pressure` loads all three:
   1e-10 on the states and 3e-10 on the reactions; `fea-mixed-rows` checks the rows of one shell with one fixed node
@@ -7958,6 +8187,14 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   the body pose from coordinates 3 to 9 of its loadable state (`ChLoadsNodeXYZ.cpp:192-193`, `220-224`), which on a
   `ChNodeFEAxyzD` (six coordinates) are the slope and the body position: a spring on an xyzD node takes the slope as
   the body position and puts the body force on the slope rows. The mesh accepts springs on xyz nodes only.
+- `addXyzBodyBushing(node, body, { frame, forceX, forceY, forceZ, damping, stiff })` (`Mesh::add_node_xyz_body_bushing`)
+  adds a `ChLoadNodeXYZBodyBushing` between an additive node and a body: on each axis of the application frame
+  (in body axes; by default at the node with world axes, as the C++ constructor sets it) the force is a
+  `ChFunctionInterp` table of the displacement, `{ points: [[x, f], ...], extrapolate }` (`functions::Interpolator`;
+  a missing table is the zero function), minus the damping times the speed. `fea-xyz-body-bushing` replays two
+  bushings whose tables are clamped and extrapolated for 50 steps: 1.7e-13 with plain loads and 1.3e-7 with a stiff
+  one. `GetForce` after a compiled step is the force at the end of the step, which `bodyLoadOutput` reports after the
+  next step.
 - `addFacePressure(element, face, pressure, points, { stiff, compiledQuirks })` (`Mesh::add_face_pressure`) adds a
   `ChLoad<ChLoaderPressure>` on a `ChTetrahedronFace` of a tetrahedron (`element_load::Pressure`), with the
   backward-difference Jacobian of `ChLoad::ComputeJacobian` when stiff. `fea-mixed-face` loads two tetrahedra with
@@ -8001,6 +8238,20 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   The fixture `fea-mixed-gradient` records it: the compiled body turns free of the spring torque (the port matches
   that rotation to 5e-15), and with 300 N/m the compiled steps reach NaN within 9 steps. That compiled result is not
   ported: `compiled_quirks` is refused on a node with slopes.
+- The step is compiled `ChTimestepperEulerImplicitLinearized`: `[M + dt R + dt² K] v₁ = M v₀ + dt f`
+  (ChTimestepperImplicit.cpp:565-583). Its `f` already holds the damping force at `v₀`, so every force whose damping
+  Jacobian `R` enters the matrix (a stiff spring, Rayleigh damping) is damped twice, and the steps do not converge as
+  `dt` falls to those of the same force without its Jacobian. The fixture `fea-linearized-damping` records it in
+  Chrono: a stiff and a plain spring of 300 N/m, 2 N s/m and rest length 0.1 m end 0.797 m/s apart after 60 ms in
+  steps of 1 ms and still 0.751 m/s apart in steps of 0.1 ms (the port matches the four runs within 1.1e-7, the plain
+  ones within 7.7e-12 with `Mesh::set_compiled_quirks(true)`, `setCompiledQuirks(true)` in chrono.mjs). By default
+  the mesh adds `dt R v₀`, the first Newton iteration of implicit Euler that the class description promises, and the
+  difference falls with the step: 0.123, 0.0122 and 0.00122 m/s at 1, 0.1 and 0.01 ms. The replays of the mesh steps
+  against Chrono set the compiled quirks; `hexa::Mesh`, `shell_reissner::Mesh` and the meshes of `createHexahedra`,
+  `createReissnerShell`, `createAncfShell` (and `createAncfShell3443`, `createAncfShell3833`, `createAncfHexa3843`),
+  `createAncfHexa3813` and `createAncfHexa3813x9`
+  offer the same setting. The rigid-body stepper of
+  `constrained_hht` keeps the compiled right-hand side.
 
 ### Node clouds of a mesh on rigid boxes
 
@@ -8303,13 +8554,17 @@ to 5 points). `residual` gives the system residual per node.
 `solve_static_linear` is DoStaticLinear: one solve K dx = F with the sparse
 LU, so repeated calls converge as a modified Newton method.
 `step_euler_implicit_linearized` is one step of
-ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
+ChTimestepperEulerImplicitLinearized with the consistent mass. It adds
+`dt R v₀` to the momentum, which makes it the first Newton iteration of
+implicit Euler; `set_compiled_quirks(true)` leaves the term out as compiled,
+so viscous stresses then act twice. A failed
 solve leaves the state unchanged. The sparse LU factors in the
 approximate minimum degree order of the system, so its fill follows the
 mesh and not the node numbers. At most 4,000 nodes, 2,000 elements and
-2 million stored factor entries bound one solve. Through WebAssembly a
-block of 70 × 4 × 4 hexahedra with the plastic material is accepted and a
-cube of 11 × 11 × 11 is refused, both below 96 MiB
+4 million stored factor entries bound one solve. Through WebAssembly a
+block of 70 × 4 × 4 hexahedra and a cube of 11 × 11 × 11 with the plastic
+material are accepted, and the cube with 80 overlaid larger hexahedra is
+refused, all below 96 MiB
 (`rust/tests/field_memory.mjs`), and one call of the Newton exports takes
 at most 6e8 solves times the square of the unknowns. The
 [field-model](PARITY.md) replay compares a static and two 50-step
@@ -8333,7 +8588,12 @@ A material with history keeps it in the point data of the model, one
 range per element as the `matpoints_data` of ChFEModel:
 `StressMaterial::Plastic` (`field::stress::plastic`) is St Venant–Kirchhoff
 elasticity with von Mises flow on the Green–Lagrange strain, its plastic
-strain stored per integration point and its tangent the elastic C. The
+strain stored per integration point. Its tangent is the derivative of the
+return map, `K 1⊗1 + 2μθ P_dev − 2μθ n⊗n` with `θ = R / |s_trial|`, where a
+point yields, so yielding no longer slows a Newton loop: a compiled static
+solve of [field-plastic-newton](PARITY.md) falls from 35 solves to 4.
+`with_elastic_tangent(true)` (`elasticTangent` in chrono.mjs) keeps the
+elastic C that a class derived from ChMaterial3DStressStVenant inherits. The
 framework ships no plastic stress class, so the replay uses one written in
 its generator through the hooks of ChMaterial3DStress: ComputeStress keeps
 a trial and ComputeUpdateEndStep commits it. StateOnEndStep is documented
