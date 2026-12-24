@@ -67,6 +67,9 @@ int main() {
         {{0, 0, 0}, {0, 0, -0.01}, {0, 0, 1}, true},
         {{2, 2, 2}, {2, 2, 2}, {0, 1, 0}, false},
         {{0.3, -0.7, 0.11}, {-0.3, 0.7, -0.11}, {-1, 0, 0}, true},
+        // Finite points whose distance overflows the float that Vdot returns.
+        {{0, 0, 0}, {1e39, 0, 0}, {1, 0, 0}, false},
+        {{0, 0, 0}, {1e39, 0, 0}, {-1, 0, 0}, false},
     };
     int k = 2;
     for (const auto& c : cases) {

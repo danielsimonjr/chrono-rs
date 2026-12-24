@@ -53,15 +53,16 @@ pub struct Cam {
     negative: bool,
     internal: bool,
     base_radius: f64,
-    complexity: usize,
+    complexity: i32,
 }
 
 const CAM: &str = "ChLineCam";
 
 impl Cam {
     /// The default constructor of `ChLineCam` + `kind`, for example
-    /// `TranslatingInline`: every dimension zero (C++ leaves the follower
-    /// dimensions uninitialized) at the origin. It has no profile, so
+    /// `TranslatingInline`: every dimension zero at the origin. C++ leaves
+    /// the follower dimensions uninitialized and the type TRANSLATING_INLINE
+    /// for every class; here the follower is `kind`. It has no profile, so
     /// evaluation gives None until `initialize`.
     pub fn empty(kind: &str) -> Option<Self> {
         let follower = match kind {
@@ -130,19 +131,16 @@ impl Cam {
         true
     }
 
-    /// `GetComplexity`: 10 unless changed. Sampling uses it as the number of
-    /// control intervals.
-    pub fn complexity(&self) -> usize {
+    /// `GetComplexity`: 10 unless changed. A cam is not sampled, so any
+    /// value is kept, as in C++.
+    pub fn complexity(&self) -> i32 {
         self.complexity
     }
 
-    /// `SetComplexity`. False, unchanged, outside 1..=65536.
-    pub fn set_complexity(&mut self, complexity: usize) -> bool {
-        let ok = (1..=65_536).contains(&complexity);
-        if ok {
-            self.complexity = complexity;
-        }
-        ok
+    /// `SetComplexity`: any int, as in C++ (ChLine.h:56). Always true.
+    pub fn set_complexity(&mut self, complexity: i32) -> bool {
+        self.complexity = complexity;
+        true
     }
 
     /// `GetOrigin`: the cam origin in its XY plane.
@@ -266,7 +264,12 @@ impl Cam {
     }
 
     /// Read a cam and its motion law, `{"function": {...}}` for
-    /// `FunctionLibrary::load`, from what `to_archive` or C++ wrote.
+    /// `FunctionLibrary::load`, from what `to_archive` or C++ wrote. As in
+    /// ChLineCam::ArchiveIn, every member is kept as it is: the stored base
+    /// radius, which an oscillating cam derives but does not evaluate with,
+    /// and any complexity. Dimensions that [Cam::new] refuses, such as the
+    /// zero base radius of a default cam, give a cam that evaluates to None,
+    /// as from [Cam::empty]. None for non-finite values.
     pub fn from_archive(text: &str) -> Option<(Self, String)> {
         Reader::document(text, |r, n| {
             r.version(n, CAM, 0)?;
@@ -274,7 +277,7 @@ impl Cam {
             r.version(n, class::GEOMETRY, 0)?;
             n.expect("ChGeometry__Type", "LINE_CAM")?;
             n.boolean("closed")?;
-            let complexity = n.id("complexityU")? as usize;
+            let complexity = n.signed("complexityU")?;
             let kind = n.text("ChLineCam__Type")?;
             let origin = r.vector2(n, "origin")?;
             let motion = format!("{{\"function\":{}}}", n.json("motlaw")?);
@@ -305,10 +308,48 @@ impl Cam {
                 },
                 _ => return None,
             };
-            let mut cam = Self::new(follower, origin, phase, negative, internal)?;
-            // An oscillating cam stores the base radius that it derives.
-            ((cam.base_radius - base_radius).abs() <= 1e-12 * base_radius.abs()).then_some(())?;
-            cam.set_complexity(complexity).then_some((cam, motion))
+            let values: &[f64] = match follower {
+                Follower::TranslatingInline { roller_radius, .. } => &[roller_radius],
+                Follower::TranslatingOffset {
+                    roller_radius,
+                    offset,
+                    ..
+                } => &[roller_radius, offset],
+                Follower::TranslatingFlat { .. } => &[],
+                Follower::OscillatingRoller {
+                    roller_radius,
+                    arm_length,
+                    distance,
+                    angle0,
+                } => &[roller_radius, arm_length, distance, angle0],
+                Follower::OscillatingFlat {
+                    offset,
+                    distance,
+                    angle0,
+                } => &[offset, distance, angle0],
+            };
+            let finite = values.iter().all(|x| x.is_finite())
+                && base_radius.is_finite()
+                && phase.is_finite()
+                && origin.iter().all(|x| x.is_finite());
+            finite.then_some(())?;
+            let cam = match Self::new(follower, origin, phase, negative, internal) {
+                Some(cam) => Self {
+                    base_radius,
+                    complexity,
+                    ..cam
+                },
+                None => Self {
+                    follower,
+                    origin,
+                    phase,
+                    negative,
+                    internal,
+                    base_radius,
+                    complexity,
+                },
+            };
+            Some((cam, motion))
         })
     }
 
@@ -392,7 +433,16 @@ impl Cam {
     /// evaluations that produce non-finite curvature return `None`.
     pub fn evaluate(&self, u: f64, motion: impl FnOnce(f64) -> Sample) -> Option<CamSample> {
         let [mut y, mut dy, mut ddy, _] = motion(self.motion_angle(u)?);
-        if self.base_radius == 0. || ![y, dy, ddy].into_iter().all(f64::is_finite) {
+        // Dimensions that `new` refuses, as those of `empty`, have no profile.
+        let valid = Self::new(
+            self.follower,
+            self.origin,
+            self.phase,
+            self.negative,
+            self.internal,
+        )
+        .is_some();
+        if !valid || ![y, dy, ddy].into_iter().all(f64::is_finite) {
             return None;
         }
         // The oscillating laws mirror displacement but retain both derivatives.

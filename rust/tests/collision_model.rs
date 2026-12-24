@@ -148,7 +148,6 @@ fn collision_model_rejects_without_change() {
     assert!(!m.set_family_group(0) && !m.set_family_group(3) && !m.set_family_group(-4));
     assert!(!m.set_family_mask(-1));
     assert!(!m.set_envelope(-0.1) && !m.set_safe_margin(f32::NAN));
-    assert!(!m.add_cylinder(None, 0.1, Vec3::X, Vec3::X));
     assert!(!m.add_cylinder(None, -0.1, Vec3::ZERO, Vec3::X));
     let nan = Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY);
     assert!(!m.add_shape(CollisionShape::empty(CollisionShapeType::Sphere), nan));
@@ -171,6 +170,14 @@ fn collision_model_rejects_without_change() {
         ),
         (0, 1, 0x7FFF, 0)
     );
+    // Coincident end points: as in ChCollisionModel.cpp:171, a cylinder of
+    // height 0 whose frame takes the X direction of GetNormalized.
+    let mut z = CollisionModel::default();
+    assert!(z.add_cylinder(None, 0.1, Vec3::X, Vec3::X));
+    assert!(z.add_cylinder(None, 0.1, Vec3::ZERO, Vec3::new(2., 0., 0.)));
+    let (a, b) = (z.shape_instance(0).unwrap(), z.shape_instance(1).unwrap());
+    assert_eq!((a.shape.height(), a.frame.position), (Some(0.), Vec3::X));
+    assert_eq!(a.frame.rotation, b.frame.rotation);
     // A material of the other contact method is refused.
     let nsc = Some(ContactMaterial::default_material(ContactMethod::Nsc));
     assert!(m.add_shape(CollisionShape::sphere(nsc, 0.1).unwrap(), Frame::IDENTITY));

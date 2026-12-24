@@ -17495,7 +17495,7 @@ export async function createCam(source, options) {
             check(Object.keys(changes).every(key => keys.includes(key)));
             const { origin, phase, negative, internal, complexity } = { ...old, ...changes };
             check(origin?.length === 2 && typeof negative === "boolean" && typeof internal === "boolean" &&
-                Number.isInteger(complexity) && complexity >= 0 && complexity <= 65536);
+                Number.isInteger(complexity) && complexity === (complexity | 0));
             check(wasm.cam_set(origin[0], origin[1], phase, negative, internal, complexity));
         },
         initialize({ type, ...geometry }) { check(wasm.cam_initialize(...dimensions(type, geometry))); },

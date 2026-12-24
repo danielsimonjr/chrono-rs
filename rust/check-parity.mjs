@@ -220,6 +220,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
             continue;
         }
+        if (name === "collision-pair") {
+            // Cases 8 and 9 store the infinite float distance of finite points far apart (columns 12 and 24).
+            assert.ok(fields.every((x, k) => (x.trim() && Number.isFinite(Number(x))) ||
+                (["8", "9"].includes(fields[0]) && [12, 24].includes(k) && /^-?inf$/.test(x))), "Invalid collision pair row");
+            continue;
+        }
         if (name === "sensor-formulas") {
             // The gamma curve of the physics-based camera has no finite value for a dark pixel.
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "8" && x === "inf")),

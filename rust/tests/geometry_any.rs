@@ -147,7 +147,7 @@ fn geometry_archives_match_cpp() {
         assert_eq!(got, want, "{name}");
         count += 1;
     }
-    assert_eq!(count, 14 + 4 + 2);
+    assert_eq!(count, 14 + 4 + 2 + 1);
     let closed = |name| AnyGeometry::from_archive(archive(name)).unwrap();
     for name in ["closed-bspline", "closed-nurbs", "closed-path"] {
         assert_eq!(closed(name).is_closed(), Some(true), "{name}");
@@ -156,7 +156,7 @@ fn geometry_archives_match_cpp() {
     let spline = closed("closed-bspline");
     let ends = [0., 1.].map(|u| spline.evaluate(Vec3::new(u, 0., 0.)).unwrap());
     assert!((ends[0] - ends[1]).norm() < 1e-15);
-    let AnyGeometry::Path(Some(path)) = closed("item11") else {
+    let AnyGeometry::Path(Some(path), _) = closed("item11") else {
         panic!("path");
     };
     assert_eq!(path.end_times_raw(), [0.125, 0.625, 2.625]);
@@ -364,10 +364,13 @@ fn invalid_archives_and_calls_are_rejected() {
     assert!(AnyGeometry::empty("ChLine").is_none());
     let triangle = AnyGeometry::empty("ChTriangle").unwrap();
     assert!(triangle.evaluate(Vec3::ZERO).is_none() && triangle.complexity().is_none());
-    let segment = AnyGeometry::Piece(Piece::Segment {
-        start: Vec3::ZERO,
-        end: Vec3::X,
-    });
+    let segment = AnyGeometry::Piece(
+        Piece::Segment {
+            start: Vec3::ZERO,
+            end: Vec3::X,
+        },
+        false,
+    );
     assert!(segment.evaluate(Vec3::new(f64::NAN, 0., 0.)).is_none());
 
     let text = archive("cam0");
@@ -375,7 +378,6 @@ fn invalid_archives_and_calls_are_rejected() {
     let before = cam;
     assert!(!cam.initialize(Follower::TranslatingFlat { base_radius: 0. }));
     assert!(!cam.set_origin([f64::NAN, 0.]) && !cam.set_phase(f64::INFINITY));
-    assert!(!cam.set_complexity(0) && !cam.set_complexity(65_537));
     assert_eq!(cam, before);
     assert!(cam.weight(1.5, &Sequence).is_none());
     assert!(cam
@@ -383,7 +385,36 @@ fn invalid_archives_and_calls_are_rejected() {
         .is_none());
     assert!(cam.to_archive(&law).is_some());
     assert!(Cam::from_archive(&text.replace("TRANSLATING_INLINE", "TRANSLATING_FLAT")).is_none());
-    assert!(Cam::from_archive(&archive("cam3").replace("1.90981", "1.90982")).is_none());
+}
+
+/// ChLineCam::ArchiveIn (ChLineCam.cpp:75) reads every member as it is: a
+/// base radius of 0, the base radius that an oscillating cam stores with
+/// fewer digits, and any complexity (ChLine.h:56).
+#[test]
+fn cam_archives_read_what_cpp_reads() {
+    let (_, law) = Cam::from_archive(archive("cam0")).unwrap();
+    for kind in [
+        "TranslatingInline",
+        "TranslatingOffset",
+        "TranslatingFlat",
+        "OscillatingRoller",
+        "OscillatingFlat",
+    ] {
+        let empty = Cam::empty(kind).unwrap();
+        let text = empty.to_archive(&law).unwrap();
+        let (back, _) = Cam::from_archive(&text).expect(kind);
+        assert_eq!(back, empty, "{kind}");
+        assert_eq!(back.to_archive(&law).unwrap(), text, "{kind}");
+    }
+    let short = archive("cam3").replace("1.909814848577445", "1.90981");
+    let (cam, _) = Cam::from_archive(&short).unwrap();
+    assert_eq!(cam.base_radius(), 1.90981);
+    assert!(cam.to_archive(&law).unwrap().contains("\"Rb\":1.90981,"));
+    let (mut cam, _) =
+        Cam::from_archive(&archive("cam0").replace("\"complexityU\": 45", "\"complexityU\": -3"))
+            .unwrap();
+    assert_eq!(cam.complexity(), -3);
+    assert!(cam.set_complexity(0) && cam.complexity() == 0);
 }
 
 /// ChGeometry::InflateBoundingBox (ChGeometry.cpp:56) takes the smaller of
@@ -409,4 +440,39 @@ fn soup_bounding_box_with_compiled_quirks() {
     // Other classes do not change.
     let sphere = AnyGeometry::empty("ChSphere").unwrap();
     assert_eq!(sphere.bounding_box_quirks(true), sphere.bounding_box());
+}
+
+/// C++ stores the `closed` member of every ChLine and reads any arc radius:
+/// a segment, an arc or an empty path archived with `closed: true`, and an
+/// arc of radius 0 or -1, read back and write the same text.
+#[test]
+fn closed_lines_and_any_arc_radius_read_back() {
+    for class in ["ChLineSegment", "ChLineArc", "ChLinePath"] {
+        let open = AnyGeometry::empty(class).unwrap().to_archive().unwrap();
+        assert!(open.contains("\"closed\":false"), "{open}");
+        let text = open.replacen("\"closed\":false", "\"closed\":true", 1);
+        let g = AnyGeometry::from_archive(&text).expect(class);
+        assert_eq!(g.is_closed(), Some(true), "{class}");
+        assert_eq!(g.to_archive().unwrap(), text, "{class}");
+    }
+    let arc = AnyGeometry::empty("ChLineArc")
+        .unwrap()
+        .to_archive()
+        .unwrap();
+    let radius = arc
+        .split("\"radius\":")
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap();
+    for value in ["0", "-1"] {
+        let text = arc.replacen(
+            &format!("\"radius\":{radius}"),
+            &format!("\"radius\":{value}"),
+            1,
+        );
+        let g = AnyGeometry::from_archive(&text).expect(value);
+        assert_eq!(g.to_archive().unwrap(), text);
+    }
 }

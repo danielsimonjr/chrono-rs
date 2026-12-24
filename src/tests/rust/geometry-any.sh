@@ -219,6 +219,9 @@ void geometries(std::ofstream& file) {
     save(file, "aabb", box, "geometry");
     ChIntAABB grid(ChVector3i(-1, 2, 3), ChVector3i(4, 5, 6));
     save(file, "int-aabb", grid, "geometry");
+    // The default arc: its origin is CSYSNULL, with a zero quaternion.
+    ChLineArc arc;
+    save(file, "arc-default", arc, "geometry");
 }
 void cams(std::ofstream& file) {
     std::vector<std::shared_ptr<ChLineCam>> list = {
@@ -290,6 +293,7 @@ void shapes(std::ofstream& file) {
     one("path-empty", make<ChCollisionShapePath2D>());
     one("segment2d", make<ChCollisionShapeSegment2D>(nsc, ChLineSegment(a, b), 0.0625));
     one("arc2d", make<ChCollisionShapeArc2D>(nsc, ChLineArc(ChCoordsysd({1, 1, 0}), 1, -1.5, 0.25, true), 0.0625));
+    one("arc2d-empty", make<ChCollisionShapeArc2D>());
     one("tetrahedron", make<ChCollisionShape>(ChCollisionShape::Type::TETRAHEDRON, nsc));
     ChCollisionModel model;
     save(file, "model-empty", model, "model");
@@ -302,6 +306,17 @@ void shapes(std::ofstream& file) {
     model.AddShape(make<ChCollisionShapePath2D>(smc, path, 0.0625), ChFramed({0, 1, 0}));
     model.AddShape(make<ChCollisionShapeSphere>(), ChFramed({0, 0, 1}));
     save(file, "model", model, "model");
+    // One shape, one mesh and one path used twice: the archive writes the
+    // second use as a reference.
+    ChCollisionModel shared;
+    auto sphere = make<ChCollisionShapeSphere>(nsc, 0.5);
+    shared.AddShape(sphere);
+    shared.AddShape(sphere, ChFramed({1, 0, 0}));
+    shared.AddShape(make<ChCollisionShapeTriangleMesh>(nsc, mesh, true, false, 0.0625));
+    shared.AddShape(make<ChCollisionShapeTriangleMesh>(smc, mesh, false, true, 0.125), ChFramed({0, 1, 0}));
+    shared.AddShape(make<ChCollisionShapePath2D>(nsc, path, 0.0625));
+    shared.AddShape(make<ChCollisionShapePath2D>(nsc, path, 0.125), ChFramed({0, 0, 1}));
+    save(file, "model-shared", shared, "model");
 }
 int main(int, char** argv) {
     std::cout << std::setprecision(17);

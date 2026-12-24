@@ -5,7 +5,7 @@ radius	32	rust/src/line_path.rs Piece::Arc.radius	createLinePath arc radius	rust
 angle1	33	rust/src/line_path.rs Piece::Arc.angle1	createLinePath arc angle1	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radians.
 angle2	34	rust/src/line_path.rs Piece::Arc.angle2	createLinePath arc angle2	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radians.
 counterclockwise	35	rust/src/line_path.rs Piece::Arc.counterclockwise	createLinePath arc counterclockwise	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Both wrap directions replayed.
-ChLineArc(morigin,mradius,mangle1,mangle2,mcounterclockwise)	38	rust/src/line_path.rs Piece::DEFAULT_ARC	createLinePath arc defaults	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radius 1, 2 pi to 0, clockwise. C++ CSYSNULL has a zero quaternion and maps p to -p; Rust uses the identity origin and the test checks the sign.
+ChLineArc(morigin,mradius,mangle1,mangle2,mcounterclockwise)	38	rust/src/line_path.rs Piece::DEFAULT_ARC	createLinePath arc defaults	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radius 1, 2 pi to 0, clockwise. The origin is CSYSNULL: its zero quaternion maps p to -p, as in C++, and the archive writes it (geometry-archive.txt arc-default).
 ChLineArc(source)	39	rust/src/line_path.rs Piece::Copy	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
 ~ChLineArc()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone	43	rust/src/line_path.rs Piece::Clone	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.

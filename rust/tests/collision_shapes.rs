@@ -398,6 +398,87 @@ fn shape_type_names_match_get_type_as_string() {
     );
 }
 
+/// C++ stores any size, and its default constructors make zero sizes. A
+/// zero radius, height or length builds a shape with that size, its getters,
+/// its bounding box and an archive that reads back; negative sizes stay
+/// refused.
+#[test]
+fn zero_sizes_are_kept() {
+    let b = |s: &CollisionShape| {
+        let b = s.bounding_box();
+        (b.min, b.max)
+    };
+    let s = CollisionShape::sphere(None, 0.).unwrap();
+    assert_eq!((s.radius(), b(&s)), (Some(0.), (Vec3::ZERO, Vec3::ZERO)));
+    let s = CollisionShape::cylinder(None, 1., 0.).unwrap();
+    assert_eq!(
+        (s.radius(), s.height(), b(&s)),
+        (Some(1.), Some(0.), (v(-1., -1., 0.), v(1., 1., 0.)))
+    );
+    let s = CollisionShape::cylinder(None, 0., 2.).unwrap();
+    assert_eq!(b(&s), (v(0., 0., -1.), v(0., 0., 1.)));
+    let s = CollisionShape::cone(None, 0.5, 0.).unwrap();
+    assert_eq!((s.radius(), s.height()), (Some(0.5), Some(0.)));
+    let s = CollisionShape::capsule(None, 0., 2.).unwrap();
+    assert_eq!(s.radius(), Some(0.));
+    let s = CollisionShape::cuboid(None, v(1., 2., 0.)).unwrap();
+    assert_eq!(
+        (s.lengths(), b(&s)),
+        (Some(v(1., 2., 0.)), (v(-0.5, -1., 0.), v(0.5, 1., 0.)))
+    );
+    let s = CollisionShape::ellipsoid(None, v(0., 2., 4.)).unwrap();
+    assert_eq!(b(&s), (v(0., -1., -2.), v(0., 1., 2.)));
+    let s = CollisionShape::rounded_box(None, v(1., 0., 3.), 0.25).unwrap();
+    assert_eq!(
+        (s.lengths(), s.sweep_radius()),
+        (Some(v(1., 0., 3.)), Some(0.25))
+    );
+    assert_eq!(b(&s), (v(-0.5, 0., -1.5), v(0.5, 0., 1.5)));
+    let s = CollisionShape::rounded_cylinder(None, 0.5, 0., 0.1).unwrap();
+    assert_eq!(
+        (s.radius(), s.height(), s.sweep_radius()),
+        (Some(0.5), Some(0.), Some(0.1))
+    );
+    for s in [
+        CollisionShape::sphere(None, 0.).unwrap(),
+        CollisionShape::cylinder(None, 1., 0.).unwrap(),
+        CollisionShape::cuboid(None, v(1., 2., 0.)).unwrap(),
+        CollisionShape::rounded_cylinder(None, 0.5, 0., 0.1).unwrap(),
+    ] {
+        let text = s.to_archive(false).unwrap();
+        let back = CollisionShape::from_archive(&text).unwrap();
+        assert_eq!(
+            (back.radius(), back.height(), back.lengths()),
+            (s.radius(), s.height(), s.lengths())
+        );
+    }
+    assert!(CollisionShape::sphere(None, -0.1).is_none());
+    assert!(CollisionShape::cylinder(None, 1., -1.).is_none());
+}
+
+/// An Arc2D shape with radius 0 or -1, which C++ builds and reads, reads its
+/// own archive back.
+#[test]
+fn arc_shapes_with_any_radius_read_back() {
+    for radius in [0., -1., 0.75] {
+        let arc = Piece::Arc {
+            origin: Frame::new(v(1., 2., 0.), Quat::IDENTITY),
+            radius,
+            angle1: 0.5,
+            angle2: 2.5,
+            counterclockwise: true,
+        };
+        let g = ShapeGeometry::Arc2D {
+            arc,
+            sweep_radius: 0.03,
+        };
+        let shape = CollisionShape::new(g, None).unwrap();
+        let text = shape.to_archive(false).unwrap();
+        let back = CollisionShape::from_archive(&text).expect("arc");
+        assert_eq!(back.to_archive(false).unwrap(), text);
+    }
+}
+
 #[test]
 fn invalid_shapes_are_rejected() {
     assert!(CollisionShape::sphere(None, f64::NAN).is_none());

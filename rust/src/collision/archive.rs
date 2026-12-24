@@ -212,8 +212,8 @@ impl ShapeGeometry {
             G::Capsule(g) => ("gcapsule", AnyGeometry::Capsule(*g)),
             G::Cone(g) => ("gcone", AnyGeometry::Cone(*g)),
             G::Triangle(t) => ("gtriangle", AnyGeometry::Triangle(*t)),
-            G::Segment2D { segment, .. } => ("m_segment", AnyGeometry::Piece(*segment)),
-            G::Arc2D { arc, .. } => ("m_arc", AnyGeometry::Piece(*arc)),
+            G::Segment2D { segment, .. } => ("m_segment", AnyGeometry::Piece(*segment, false)),
+            G::Arc2D { arc, .. } => ("m_arc", AnyGeometry::Piece(*arc, false)),
             _ => return None,
         })
     }
@@ -239,8 +239,14 @@ fn read_pointer(r: &mut Reader, n: &Node, key: &str, class: &str) -> Option<Opti
     }
     r.object(n, key, |r, n| {
         n.expect("_type", class)?;
-        r.identity(n)?;
-        AnyGeometry::read(r, n, class)
+        // A pointer read before is written again as a reference.
+        if n.has("_reference_ID") {
+            return r.geometries.get(&n.id("_reference_ID")?).cloned();
+        }
+        let id = r.identity(n)?;
+        let geometry = AnyGeometry::read(r, n, class)?;
+        r.geometries.insert(id, geometry.clone());
+        Some(geometry)
     })
     .map(Some)
 }
@@ -317,7 +323,7 @@ fn write_shape(
             w.number("sradius", t.sphere_radius)
         }
         G::Path2D { path, sweep_radius } => {
-            let path = path.clone().map(|p| AnyGeometry::Path(Some(p)));
+            let path = path.clone().map(|p| AnyGeometry::Path(Some(p), false));
             write_pointer(w, "m_path", path)?;
             w.number("m_sweep_radius", *sweep_radius)
         }
@@ -344,11 +350,11 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: CollisionShapeType) -> Option<S
             (A::Capsule(g), _) => G::Capsule(g),
             (A::Cone(g), _) => G::Cone(g),
             (A::Triangle(t), _) => G::Triangle(t),
-            (A::Piece(segment), CollisionShapeType::Segment2D) => G::Segment2D {
+            (A::Piece(segment, false), CollisionShapeType::Segment2D) => G::Segment2D {
                 segment,
                 sweep_radius: n.number("m_sweep_radius")?,
             },
-            (A::Piece(arc), CollisionShapeType::Arc2D) => G::Arc2D {
+            (A::Piece(arc, false), CollisionShapeType::Arc2D) => G::Arc2D {
                 arc,
                 sweep_radius: n.number("m_sweep_radius")?,
             },
@@ -416,7 +422,7 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: CollisionShapeType) -> Option<S
         }
         CollisionShapeType::Path2D => G::Path2D {
             path: match read_pointer(r, n, "m_path", PATH)? {
-                Some(A::Path(path)) => path,
+                Some(A::Path(path, closed)) if path.is_some() || !closed => path,
                 None => None,
                 _ => return None,
             },
@@ -503,7 +509,9 @@ impl CollisionModel {
         })
     }
 
-    /// `ArchiveIn`: read what `to_archive` or C++ wrote. Family fields
+    /// `ArchiveIn`: read what `to_archive` or C++ wrote. A shape, mesh or
+    /// path that C++ writes again as a `_reference_ID` reads as a copy of the
+    /// object read before; a reference to no such object is refused. Family fields
     /// written as `{}` keep the default family, as in C++. None for malformed
     /// text, unknown fields, invalid values or a contactable.
     pub fn from_archive(text: &str) -> Option<Self> {
@@ -524,8 +532,15 @@ impl CollisionModel {
                 r.version(n, INSTANCE, 0)?;
                 let shape = r.object(n, "shape", |r, n| {
                     let class = n.text("_type")?;
-                    r.identity(n)?;
-                    let shape = read_shape(r, n)?;
+                    // A shape used twice is written again as a reference.
+                    let shape = if n.has("_reference_ID") {
+                        r.shapes.get(&n.id("_reference_ID")?)?.clone()
+                    } else {
+                        let id = r.identity(n)?;
+                        let shape = read_shape(r, n)?;
+                        r.shapes.insert(id, shape.clone());
+                        shape
+                    };
                     (class_name(shape.kind()) == class).then_some(shape)
                 })?;
                 Some(CollisionShapeInstance {

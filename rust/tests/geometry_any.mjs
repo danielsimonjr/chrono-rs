@@ -69,7 +69,7 @@ for (const [name, json] of archives) {
     }
     written++;
 }
-assert.equal(written, 20);
+assert.equal(written, 21);
 assert.throws(() => boxes.intSize({min: [-2147483647, 0, 0], max: [2147483647, 1, 1]}), RangeError);
 // The options of createCollisionShape build the same geometry as the archive.
 for (const [name, options] of [
@@ -101,7 +101,7 @@ for (const [k, r] of rows.filter(r => r[0] === 1).entries()) {
     other.set({origin, phase, negative, internal, complexity});
     assert.deepEqual(other.state(), s);
     assert.throws(() => other.set({phase: NaN}), RangeError);
-    assert.throws(() => other.set({complexity: 0}), RangeError);
+    assert.throws(() => other.set({complexity: 2 ** 31}), RangeError);
     assert.throws(() => other.weight(1.5), RangeError);
     assert.deepEqual(other.state(), s);
 }
@@ -140,10 +140,12 @@ const models = await createCollisionModels(module);
 const collision = await lines("collision-archive.txt");
 for (const [name, json] of collision) {
     const item = name.startsWith("model") ? models.fromArchive(json) : await createCollisionShape(module, {archive: json});
-    same(item.archive({compiledQuirks: true}), json, name);
-    if (!["segment", "connected-triangle", "model", "model-empty"].includes(name)) same(item.archive(), json, name);
+    if (name !== "model-shared") same(item.archive({compiledQuirks: true}), json, name);
+    // C++ writes a shared shape, mesh or path again as a reference; the port writes each use in full.
+    if (!["segment", "connected-triangle", "model", "model-empty", "model-shared"].includes(name)) same(item.archive(), json, name);
+    if (name === "model-shared") assert.equal(item.state().numShapes, 6);
 }
-assert.equal(collision.length, 24);
+assert.equal(collision.length, 26);
 const model = models.create();
 model.setFamily(3);
 model.disallowCollisionsWith(5);
@@ -187,6 +189,14 @@ for (const [name, bytes, call, refused] of [
     }
     assert.equal(call(wasm), refused, name);
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${name}: ${wasm.memory.buffer.byteLength / 2 ** 20} MiB`);
+}
+// A refused surface basis leaves its input in mesh_values for the next call.
+{
+    const wasm = (await WebAssembly.instantiate(module, imports)).exports;
+    const offset = wasm.mesh_values(8) >>> 0;
+    new Float64Array(wasm.memory.buffer, offset, 8).set([0, 0, 1, 1, 0, 0, 1, 1]);
+    assert.equal(wasm.bspline_surface_basis(1, 3, 1, 2, 0, 0.5, 0.5, 0), 0);
+    assert.equal(wasm.bspline_surface_basis(1, 2, 1, 2, 0, 0.5, 0.5, 0), 2 + 4);
 }
 // A document near the 2 MiB limit is read within the same memory.
 {

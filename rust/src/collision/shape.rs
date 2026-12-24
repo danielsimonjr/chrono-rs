@@ -363,22 +363,26 @@ impl CollisionShape {
         ok.then(|| Self::with(geometry, material))
     }
 
-    /// `ChCollisionShapeSphere(material, radius)`.
+    /// `ChCollisionShapeSphere(material, radius)`. As in C++, a zero size
+    /// is kept, here and in the other solid shapes; a negative one is refused.
     pub fn sphere(material: Option<ContactMaterial>, radius: f64) -> Option<Self> {
-        Self::new(ShapeGeometry::Sphere(Some(Sphere::new(radius)?)), material)
+        Self::new(
+            ShapeGeometry::Sphere(Some(Sphere::sized(radius)?)),
+            material,
+        )
     }
 
     /// `ChCollisionShapeEllipsoid(material, axes)`: full axis lengths.
     pub fn ellipsoid(material: Option<ContactMaterial>, axes: Vec3) -> Option<Self> {
         Self::new(
-            ShapeGeometry::Ellipsoid(Some(Ellipsoid::new(axes)?)),
+            ShapeGeometry::Ellipsoid(Some(Ellipsoid::sized(axes)?)),
             material,
         )
     }
 
     /// `ChCollisionShapeBox(material, lengths)`: full side lengths.
     pub fn cuboid(material: Option<ContactMaterial>, lengths: Vec3) -> Option<Self> {
-        Self::new(ShapeGeometry::Box(Some(Cuboid::new(lengths)?)), material)
+        Self::new(ShapeGeometry::Box(Some(Cuboid::sized(lengths)?)), material)
     }
 
     /// `ChCollisionShapeRoundedBox(material, lengths, sradius)`.
@@ -387,14 +391,14 @@ impl CollisionShape {
         lengths: Vec3,
         sphere_radius: f64,
     ) -> Option<Self> {
-        let geometry = RoundedBox::new(lengths, sphere_radius)?;
+        let geometry = RoundedBox::sized(lengths, sphere_radius)?;
         Self::new(ShapeGeometry::RoundedBox(Some(geometry)), material)
     }
 
     /// `ChCollisionShapeCylinder(material, radius, height)`.
     pub fn cylinder(material: Option<ContactMaterial>, radius: f64, height: f64) -> Option<Self> {
         Self::new(
-            ShapeGeometry::Cylinder(Some(Cylinder::new(radius, height)?)),
+            ShapeGeometry::Cylinder(Some(Cylinder::sized(radius, height)?)),
             material,
         )
     }
@@ -406,14 +410,14 @@ impl CollisionShape {
         height: f64,
         sphere_radius: f64,
     ) -> Option<Self> {
-        let geometry = RoundedCylinder::new(radius, height, sphere_radius)?;
+        let geometry = RoundedCylinder::sized(radius, height, sphere_radius)?;
         Self::new(ShapeGeometry::RoundedCylinder(Some(geometry)), material)
     }
 
     /// `ChCollisionShapeCapsule(material, radius, height)`.
     pub fn capsule(material: Option<ContactMaterial>, radius: f64, height: f64) -> Option<Self> {
         Self::new(
-            ShapeGeometry::Capsule(Some(Capsule::new(radius, height)?)),
+            ShapeGeometry::Capsule(Some(Capsule::sized(radius, height)?)),
             material,
         )
     }
@@ -421,7 +425,7 @@ impl CollisionShape {
     /// `ChCollisionShapeCone(material, radius, height)`.
     pub fn cone(material: Option<ContactMaterial>, radius: f64, height: f64) -> Option<Self> {
         Self::new(
-            ShapeGeometry::Cone(Some(Cone::new(radius, height)?)),
+            ShapeGeometry::Cone(Some(Cone::sized(radius, height)?)),
             material,
         )
     }
@@ -463,7 +467,9 @@ impl CollisionShape {
     /// shape without a path or mesh.
     pub fn any_geometry(&self) -> Option<AnyGeometry> {
         match &self.geometry {
-            ShapeGeometry::Path2D { path, .. } => Some(AnyGeometry::Path(Some(path.clone()?))),
+            ShapeGeometry::Path2D { path, .. } => {
+                Some(AnyGeometry::Path(Some(path.clone()?), false))
+            }
             ShapeGeometry::TriangleMesh { mesh, .. } => {
                 Some(AnyGeometry::Mesh(Some(mesh.clone()?)))
             }
