@@ -18,4 +18,4 @@ The version is the version of the Rust crate in `rust/Cargo.toml`. `sh rust/pack
 - `load()` finds and compiles `chrono_rs.wasm` in Node.js, in a browser and in a worker.
 - Entry points `.`, `./net`, `./render`, `./render-gpu`, `./controls`, `./ray-tracer`, `./sph-gpu`, `./scm-gpu`
   and `./chrono_rs.wasm`, each with TypeScript declarations.
-- License expression `BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib`, with every notice in `LICENSE`.
+- License expression `Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib`, with every notice in `LICENSE`.

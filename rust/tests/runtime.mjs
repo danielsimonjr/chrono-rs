@@ -23,6 +23,12 @@ assert.match(notices, /Bullet Continuous Collision Detection and Physics Library
 assert.match(notices, /Stan Melax Convex Hull Computation/);
 assert.match(notices, /Open Dynamics Engine, Copyright \(C\) 2001,2002 Russell L\. Smith/);
 assert.match(notices, /from the book Real-Time Collision Detection by\s+Christer Ericson/);
+assert.match(notices, /Copyright \(c\) 2011, Khaled Mamou/);
+assert.match(notices, /Copyright \(c\) 20011 by John W\. Ratcliff/);
+assert.match(notices, /Julio Jerez, Newton Game Dynamics/);
+assert.match(notices, /Copyright \(c\) 2006, 2007 Marcin Kalicinski/);
+assert.match(notices, /Copyright \(c\) 2017 Sean Barrett/);
+assert.match(notices, /Apache License\s+Version 2\.0, January 2004/);
 assert.match(notices, /Mozilla Public License Version 2\.0/);
 assert.match(notices, /1998-2003 by the University of Florida/);
 assert.ok(notices.endsWith(await readFile(new URL("../src/linear/ordered.rs", import.meta.url), "utf8")));

@@ -103,4 +103,4 @@ The version follows the Rust crate of the repository. Releases stay at `0.x` whi
 
 ## License
 
-The package is distributed under `BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib`. The Project Chrono license (BSD-3-Clause) covers the port. Parts adapt libccd (BSD-3-Clause), SEA-Stack and tinyobjloader (MIT), Bullet, the Stan Melax convex hull and the ODE box-box test (zlib), and Eigen sparse QR with COLAMD (MPL-2.0). `LICENSE` holds every notice and the full source of the MPL-2.0 file.
+The package is distributed under `Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib`. The Project Chrono license (BSD-3-Clause) covers the port. Parts adapt libccd and V-HACD (BSD-3-Clause), SEA-Stack, tinyobjloader, HACDv2, RapidXml and stb (MIT), Bullet, the Stan Melax convex hull, the ODE box-box test and the Newton Game Dynamics mesh code (zlib), FlatBuffers (Apache-2.0), and Eigen sparse QR with COLAMD (MPL-2.0). `LICENSE` holds every notice and the full source of the MPL-2.0 file.

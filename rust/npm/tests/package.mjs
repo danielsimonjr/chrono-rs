@@ -17,7 +17,7 @@ const pkg = JSON.parse(readFileSync(manifestPath, "utf8"));
 assert.equal(pkg.version, crateVersion, "package.json and rust/Cargo.toml name different versions");
 assert.equal(pkg.name, "@danielsimonjr/chronojs");
 assert.equal(pkg.type, "module");
-assert.equal(pkg.license, "BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib");
+assert.equal(pkg.license, "Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib");
 assert.deepEqual(pkg.publishConfig, { access: "public" });
 assert.equal(pkg.repository?.type, "git");
 assert.equal(pkg.repository?.url, "git+https://github.com/danielsimonjr/chrono-rs.git");

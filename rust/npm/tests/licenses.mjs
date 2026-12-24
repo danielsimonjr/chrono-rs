@@ -37,12 +37,13 @@ for (const file of files) {
 }
 const expression = new Set(pkg.license.split(" AND "));
 assert.deepEqual([...expression].sort(), [...ids].sort(), "package.json license and the packed sources differ");
-for (const id of ids) assert.match(id, /^(BSD-3-Clause|MIT|Zlib|MPL-2\.0)$/, `${id} is not a known permissive or file-level license`);
+for (const id of ids) assert.match(id, /^(Apache-2\.0|BSD-3-Clause|MIT|Zlib|MPL-2\.0)$/, `${id} is not a known permissive or file-level license`);
 
 const notices = readFileSync(join(dir, "LICENSE"), "utf8");
 for (const text of ["Copyright (c) 2016, Project Chrono Development Team", "Daniel Fiser", "Simocean Ltd.",
     "Syoyo Fujita", "Erwin Coumans", "Stan Melax", "Russell L. Smith", "Ricardo Padrela", "Christer Ericson",
-    "Mozilla Public License Version 2.0", "1998-2003 by the University of Florida"]) {
+    "Khaled Mamou", "John W. Ratcliff", "Julio Jerez, Newton Game Dynamics", "Marcin Kalicinski", "Sean Barrett",
+    "FlatBuffers", "Apache License", "Mozilla Public License Version 2.0", "1998-2003 by the University of Florida"]) {
     assert.ok(notices.includes(text), `LICENSE lacks the notice of ${text}`);
 }
 

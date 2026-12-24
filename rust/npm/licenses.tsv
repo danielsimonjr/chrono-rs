@@ -7,8 +7,14 @@ chrono_rs.wasm	rust/src/geometry/intersection.rs: libccd (rust/libccd-LICENSE)	B
 chrono_rs.wasm	rust/src/tdpf.rs and rust/src/tdpf: SEA-Stack (rust/seastack-LICENSE)	MIT
 chrono_rs.wasm	rust/src/surface/import.rs: tinyobjloader (rust/tinyobjloader-LICENSE)	MIT
 chrono_rs.wasm	rust/src/geometry: Bullet, Stan Melax convex hull, ODE box-box (rust/zlib-NOTICES)	Zlib
+chrono_rs.wasm	rust/src/collision/vhacd.rs and vhacd/: V-HACD (rust/thirdparty-NOTICES)	BSD-3-Clause
+chrono_rs.wasm	rust/src/collision/hacd.rs and hacd/: HACDv2 (rust/thirdparty-NOTICES)	MIT
+chrono_rs.wasm	rust/src/collision/vhacd and hacd: Newton Game Dynamics mesh code (rust/thirdparty-NOTICES)	Zlib
+chrono_rs.wasm	rust/src/chrono_serialization/rapidxml.rs: RapidXml, MIT alternative (rust/thirdparty-NOTICES)	MIT
+chrono_rs.wasm	rust/src/sensor/save.rs: stb_image_write, MIT alternative (rust/thirdparty-NOTICES)	MIT
+chrono_rs.wasm	rust/src/synchrono/fb.rs: FlatBuffers (rust/thirdparty-NOTICES, rust/Apache-2.0.txt)	Apache-2.0
 chrono_rs.wasm	rust/src/linear/ordered.rs: Eigen sparse QR and COLAMD (rust/MPL-2.0.txt, source in LICENSE)	MPL-2.0
-LICENSE	LICENSE, rust/libccd-LICENSE, rust/seastack-LICENSE, rust/tinyobjloader-LICENSE, rust/zlib-NOTICES, rust/MPL-2.0.txt, rust/src/linear/ordered.rs	BSD-3-Clause AND MIT AND Zlib AND MPL-2.0
+LICENSE	LICENSE, rust/libccd-LICENSE, rust/seastack-LICENSE, rust/tinyobjloader-LICENSE, rust/zlib-NOTICES, rust/thirdparty-NOTICES, rust/Apache-2.0.txt, rust/MPL-2.0.txt, rust/src/linear/ordered.rs	Apache-2.0 AND BSD-3-Clause AND MIT AND Zlib AND MPL-2.0
 *-shader.mjs	rust/web: WGSL kernels of rust/gpu/shaders	BSD-3-Clause
 *.mjs	rust/web and rust/npm: JavaScript of the port	BSD-3-Clause
 *.d.ts	rust/npm/types.mjs from rust/web, rust/npm/load.d.ts	BSD-3-Clause

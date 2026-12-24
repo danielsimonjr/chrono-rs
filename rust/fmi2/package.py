@@ -93,6 +93,8 @@ with TemporaryDirectory() as tmp:
         archive.write(here.parent / "seastack-LICENSE", "documentation/seastack-LICENSE")
         archive.write(here.parent / "zlib-NOTICES", "documentation/zlib-NOTICES")
         archive.write(here.parent / "tinyobjloader-LICENSE", "documentation/tinyobjloader-LICENSE")
+        archive.write(here.parent / "thirdparty-NOTICES", "documentation/thirdparty-NOTICES")
+        archive.write(here.parent / "Apache-2.0.txt", "documentation/Apache-2.0.txt")
         archive.write(here.parent / "MPL-2.0.txt", "documentation/MPL-2.0.txt")
         archive.write(here.parent / "src/linear/ordered.rs", "documentation/ordered.rs")
         archive.write(here / "README.md", "documentation/README.md")
