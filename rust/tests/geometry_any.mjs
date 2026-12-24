@@ -213,4 +213,21 @@ for (const [name, bytes, call, refused] of [
     const memory = wasm.memory.buffer.byteLength / 2 ** 20;
     assert.ok(memory < 96, `${memory} MiB`);
 }
+// What the C++ readers and setters take, through JavaScript.
+{
+    const shapes = Object.fromEntries(collision);
+    assert.equal((await createCollisionShape(module, {type: "sphere", radius: 0})).state().radius, 0);
+    const arc = shapes["arc2d-empty"].replace('"radius": 1,', '"radius": 0,');
+    assert.ok((await createCollisionShape(module, {archive: arc})).archive().includes('"radius":0,'));
+    const segment = (await createGeometry(module, {className: "ChLineSegment"})).archive()
+        .replace('"closed":false', '"closed":true');
+    assert.equal((await createGeometry(module, {archive: segment})).state().isClosed, true);
+    assert.ok((await createGeometry(module, {className: "ChLineArc"})).archive().includes('"e0":0,'));
+    const empty = await createCam(module, {type: "translatingFlat", empty: true});
+    const law = '{"function":{"_type":"ChFunctionConst","_object_ID":1000000001,"_version_ChFunctionConst":0,' +
+        '"_version_N6chrono10ChFunctionE":0,"m_constant":0}}';
+    assert.equal((await createCam(module, {archive: empty.archive(law)})).state().baseRadius, 0);
+    empty.set({complexity: -3});
+    assert.equal(empty.state().complexity, -3);
+}
 console.log(`geometry-any: ${count} geometries, ${archives.length + collision.length} archives, 5 cams, ${bases} surface bases, largest error ${worst}`);
