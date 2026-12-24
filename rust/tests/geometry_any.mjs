@@ -190,6 +190,14 @@ for (const [name, bytes, call, refused] of [
     assert.equal(call(wasm), refused, name);
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${name}: ${wasm.memory.buffer.byteLength / 2 ** 20} MiB`);
 }
+// A refused surface basis leaves its input in mesh_values for the next call.
+{
+    const wasm = (await WebAssembly.instantiate(module, imports)).exports;
+    const offset = wasm.mesh_values(8) >>> 0;
+    new Float64Array(wasm.memory.buffer, offset, 8).set([0, 0, 1, 1, 0, 0, 1, 1]);
+    assert.equal(wasm.bspline_surface_basis(1, 3, 1, 2, 0, 0.5, 0.5, 0), 0);
+    assert.equal(wasm.bspline_surface_basis(1, 2, 1, 2, 0, 0.5, 0.5, 0), 2 + 4);
+}
 // A document near the 2 MiB limit is read within the same memory.
 {
     const wasm = (await WebAssembly.instantiate(module, imports)).exports;
