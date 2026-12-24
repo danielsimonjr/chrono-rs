@@ -9567,6 +9567,137 @@ export async function createKirchhoffMaterials(source) {
     };
 }
 
+// ChElementShellBST elements on xyz nodes, with Kirchhoff materials (elasticity kinds and values as in
+// createKirchhoffMaterials, density in kg/m³). setNodes(main, neighbours) takes three node handles and the far
+// vertices across the edges 1-2, 2-0 and 0-1 (null when missing). Vectors list the used nodes, main ones first, three
+// coordinates each; matrices are rows. Units: m, N, kg, s.
+export async function createShellBst(source) {
+    const wasm = await instantiate(source);
+    const kinds = ["isotropic", "orthotropic", "orthotropicIsotropic", "generic"];
+    const run = (fn, values, ...args) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        const n = fn(...args);
+        check(n > 0);
+        return Array.from(geometryResult(wasm, n));
+    };
+    const make = (fn, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        const handle = fn();
+        check(handle >= 0);
+        return handle;
+    };
+    const v3 = o => [o[0], o[1], o[2]];
+    const rows = (flat, n) => Array.from({ length: n }, (_, i) => flat.slice(n * i, n * i + n));
+    const chunks = (flat, k) => Array.from({ length: flat.length / k }, (_, i) => flat.slice(k * i, k * i + k));
+    function node(position) {
+        const handle = make(wasm.bst_node, vector(position));
+        const op = (code, args = []) => run(wasm.bst_node_op, args, handle, code);
+        const state = () => op(4);
+        return {
+            handle,
+            setPos: p => (op(0, vector(p)), undefined),
+            setPosDt: v => (op(1, vector(v)), undefined),
+            setOffsetVelLevel: w => (op(2, [w]), undefined),
+            setFixed: f => (op(3, [f ? 1 : 0]), undefined),
+            pos: () => state().slice(0, 3),
+            posDt: () => state().slice(3, 6),
+            x0: () => state().slice(6, 9),
+            offsetVelLevel: () => state()[9],
+            isFixed: () => state()[10] === 1,
+        };
+    }
+    function material(kind, values, density) {
+        check(kinds.includes(kind) && Array.isArray(values) && Number.isFinite(density));
+        return { handle: make(wasm.bst_material, [kinds.indexOf(kind), ...values.flat(), density]), kind, density };
+    }
+    function element() {
+        const handle = make(wasm.bst_element, []);
+        const op = (code, args = []) => run(wasm.bst_element_op, args, handle, code);
+        const done = (code, args) => (op(code, args), undefined);
+        const size = () => op(7)[1];
+        const forces = o => {
+            const n = o.length - 15;
+            return { forces: o.slice(0, n), e: o.slice(n, n + 3), k: o.slice(n + 3, n + 6), n: o.slice(n + 6, n + 9),
+                m: o.slice(n + 9, n + 12), phi: o.slice(n + 12) };
+        };
+        const el = {
+            handle,
+            setNodes: (main, neighbours = [null, null, null]) =>
+                done(0, [...main.map(n => n.handle), ...neighbours.map(n => (n ? n.handle : -1))]),
+            addLayer: (thickness, theta, mat) => done(1, [thickness, theta, mat.handle]),
+            setLayerZreferenceCentered: () => done(2),
+            setLayerZreference: z => done(3, [z]),
+            // SetupInitial: SetAsNeutral, then the reference geometry.
+            setupInitial: () => done(4),
+            setAsNeutral: () => done(5),
+            // area, l0, cM, cI, rI, phi0, Jux, GetThickness, m_layers_z and GetDensity after the set-up.
+            setup() {
+                const o = op(6);
+                const nz = o.length - 34;
+                return { area: o[0], l0: o.slice(1, 4), cM: rows(o.slice(4, 13), 3), cI: rows(o.slice(13, 22), 3),
+                    rI: o.slice(22, 25), phi0: o.slice(25, 28), Jux: rows(o.slice(28, 32), 2), thickness: o[32],
+                    layersZ: o.slice(33, 33 + nz), density: o[33 + nz] };
+            },
+            counts() {
+                const c = op(7);
+                const names = ["numNodes", "numCoordsPosLevel", "nodeNumCoordsPosLevel", "loadableNumCoordsPosLevel",
+                    "loadableNumCoordsVelLevel", "numFieldCoords", "numSubBlocks", "numLayers", "isTriangleShell",
+                    "isTriangleIntegrationNeeded", "isTrianglePrismIntegrationNeeded"];
+                return Object.fromEntries(names.map((n, i) => [n, c[i]]));
+            },
+            getStateBlock: () => op(8).slice(0, size()),
+            loadableGetStateBlockPosLevel: () => { const n = size(); return op(8).slice(n, 2 * n); },
+            loadableGetStateBlockVelLevel: () => { const n = size(); return op(8).slice(2 * n); },
+            // The internal forces and the strains e, curvatures k, forces n, moments m and edge angles phi.
+            computeInternalForces: () => forces(op(9)),
+            computeInternalForcesImpl: (x, w) => forces(op(19, [...x, ...w])),
+            computeKRMmatricesGlobal: (kFactor, rFactor = 0, mFactor = 0) => rows(op(10, [kFactor, rFactor, mFactor]), size()),
+            eleIntLoadLumpedMassMd(md, error, c) {
+                const o = op(11, [c, error, ...md]);
+                return { md: o.slice(0, md.length), error: o[md.length] };
+            },
+            evaluateSectionPoint: (u, v) => op(12, [u, v, 0, 0, 0]).slice(0, 3),
+            evaluateSectionDisplacement: (u, v) => { const o = op(12, [u, v, 0, 0, 0]); return { displ: o.slice(3, 6), rotaz: o.slice(6, 9) }; },
+            evaluateSectionFrame: (u, v) => { const o = op(12, [u, v, 0, 0, 0]); return { point: o.slice(9, 12), rot: o.slice(12, 16) }; },
+            // EvaluateSectionVelNorm; with the compiled quirks the velocity is added to `result`, as in C++.
+            evaluateSectionVelNorm: (u, v, result = [0, 0, 0]) => op(12, [u, v, ...vector(result)]).slice(16, 19),
+            computeNormal: (u, v) => op(12, [u, v, 0, 0, 0]).slice(19, 22),
+            computeNF(u, v, f) {
+                const o = op(13, [u, v, 0, ...v3(f)]);
+                const n = size();
+                return { qi: o.slice(0, n), detJ: o[n] };
+            },
+            computeNFVolume(u, v, w, f) {
+                const o = op(13, [u, v, w, ...v3(f)]);
+                const n = size();
+                return { qi: o.slice(n + 1, 2 * n + 1), detJ: o[2 * n + 1] };
+            },
+            loadableStateIncrement: (x, dv) => op(14, [...x, ...dv]),
+            // Per used node: velocity offset, size and whether it is free.
+            subBlocks: () => chunks(op(15), 3).map(([offset, size, active]) => ({ offset, size, active: active === 1 })),
+            setCompiledQuirks: on => done(16, [on ? 1 : 0]),
+            // GetNode for each used node, GetNodeMainTriangle, GetNodeNeighbour and LoadableGetVariables, as node handles.
+            nodes() {
+                const o = op(17);
+                const n = op(7)[0];
+                const h = x => (x < 0 ? null : x);
+                return { used: o.slice(0, n), main: o.slice(n, n + 3).map(h), neighbours: o.slice(n + 3, n + 6).map(h),
+                    variables: o.slice(n + 6) };
+            },
+            // GetLayer for each layer: thickness, fiber angle and material density.
+            layers: () => chunks(op(18), 3).map(([thickness, fiberAngle, density]) => ({ thickness, fiberAngle, density })),
+            update: () => done(20),
+            // ShapeFunctions, ...DerivativeU, ...DerivativeV, ...DerivativeX and ...DerivativeY (with Jux).
+            shapeFunctions(u, v) {
+                const o = op(21, [u, v]);
+                return { N: o.slice(0, 3), Nu: o.slice(3, 6), Nv: o.slice(6, 9), Nx: o.slice(9, 12), Ny: o.slice(12) };
+            },
+        };
+        return el;
+    }
+    return { node, material, element, clear: () => wasm.bst_clear(), memoryBytes: () => wasm.memory.buffer.byteLength };
+}
+
 export async function createShell(source, gravity = [0, 0, 0]) {
     return shellApi(await instantiate(source), gravity);
 }

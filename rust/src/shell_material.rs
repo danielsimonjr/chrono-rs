@@ -617,6 +617,7 @@ impl KirchhoffPlasticity {
 
 /// `ChMaterialShellKirchhoff`: an elasticity with an optional plasticity and an optional Rayleigh damping.
 pub struct KirchhoffMaterial {
+    density: f64,
     elasticity: KirchhoffElasticity,
     plasticity: Option<KirchhoffPlasticity>,
     damping: Option<KirchhoffRayleigh>,
@@ -630,10 +631,19 @@ impl KirchhoffMaterial {
         damping: Option<KirchhoffRayleigh>,
     ) -> Self {
         Self {
+            density: 0.,
             elasticity,
             plasticity,
             damping,
         }
+    }
+    /// `ChMaterialFEA::GetDensity` (kg/m³). Zero until set; the compiled class leaves it unset.
+    pub fn density(&self) -> f64 {
+        self.density
+    }
+    /// `ChMaterialFEA::SetDensity`. Refused when negative or not finite.
+    pub fn set_density(&mut self, density: f64) -> Option<()> {
+        (density.is_finite() && density >= 0.).then(|| self.density = density)
     }
     /// `GetElasticity`.
     pub fn elasticity(&self) -> &KirchhoffElasticity {

@@ -28,7 +28,7 @@ item or a test that never names the item.
 | src/chrono/collision/bullet | 3 | 109 | 29 | 40 | 40 | 58.0% |
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
-| src/chrono/fea | 88 | 3229 | 1306 | 47 | 1876 | 59.0% |
+| src/chrono/fea | 88 | 3229 | 1232 | 49 | 1948 | 61.3% |
 | src/chrono/fea/multiphysics | 38 | 937 | 553 | 0 | 384 | 41.0% |
 | src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 8642 | 3240 | 18983 | 68.7% |
+| **All folders** | 1528 | 30865 | 8568 | 3242 | 19055 | 69.0% |
 
 ## Entries by header
 
@@ -332,7 +332,7 @@ item or a test that never names the item.
 | [ChElementShellANCF_3423.h](ChElementShellANCF_3423.h.tsv) | 72 | 20 | 0 | 52 | 20 / 0 / 52 | 20 / 0 / 52 | 20 / 0 / 52 | 72.2% | 72.2% | 72.2% |
 | [ChElementShellANCF_3443.h](ChElementShellANCF_3443.h.tsv) | 82 | 12 | 0 | 70 | 12 / 0 / 70 | 12 / 0 / 70 | 12 / 0 / 70 | 85.4% | 85.4% | 85.4% |
 | [ChElementShellANCF_3833.h](ChElementShellANCF_3833.h.tsv) | 86 | 15 | 0 | 71 | 15 / 0 / 71 | 15 / 0 / 71 | 15 / 0 / 71 | 82.6% | 82.6% | 82.6% |
-| [ChElementShellBST.h](ChElementShellBST.h.tsv) | 71 | 71 | 0 | 0 | 53 / 0 / 18 | 71 / 0 / 0 | 68 / 0 / 3 | 25.4% | 0.0% | 4.2% |
+| [ChElementShellBST.h](ChElementShellBST.h.tsv) | 71 | 0 | 2 | 69 | 0 / 2 / 69 | 0 / 2 / 69 | 0 / 2 / 69 | 100.0% | 100.0% | 100.0% |
 | [ChElementShellReissner4.h](ChElementShellReissner4.h.tsv) | 62 | 14 | 0 | 48 | 14 / 0 / 48 | 14 / 0 / 48 | 14 / 0 / 48 | 77.4% | 77.4% | 77.4% |
 | [ChElementSpring.h](ChElementSpring.h.tsv) | 16 | 3 | 0 | 13 | 3 / 0 / 13 | 3 / 0 / 13 | 3 / 0 / 13 | 81.3% | 81.3% | 81.3% |
 | [ChElementTetraCorot_10.h](ChElementTetraCorot_10.h.tsv) | 43 | 13 | 0 | 30 | 11 / 0 / 32 | 13 / 0 / 30 | 12 / 0 / 31 | 74.4% | 69.8% | 72.1% |
@@ -359,7 +359,7 @@ item or a test that never names the item.
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 0 | 11 | 8 / 0 / 11 | 8 / 0 / 11 | 8 / 0 / 11 | 57.9% | 57.9% | 57.9% |
 | [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 106 | 55 | 0 | 51 | 7 / 0 / 99 | 41 / 0 / 65 | 48 / 0 / 58 | 93.4% | 61.3% | 54.7% |
 | [ChMaterialBeamANCF.h](ChMaterialBeamANCF.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChMaterialFEA.h](ChMaterialFEA.h.tsv) | 3 | 3 | 0 | 0 | 1 / 0 / 2 | 2 / 0 / 1 | 2 / 0 / 1 | 66.7% | 33.3% | 33.3% |
+| [ChMaterialFEA.h](ChMaterialFEA.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChMaterialShellKirchhoff.h](ChMaterialShellKirchhoff.h.tsv) | 65 | 0 | 8 | 57 | 0 / 8 / 57 | 0 / 8 / 57 | 0 / 8 / 57 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 8642 | 3240 | 18983 | 6849 / 3245 / 20771 | 7843 / 3257 / 19765 | 7998 / 3295 / 19572 | 75.2% | 71.6% | 71.0% |
+| **All reviewed declarations** | 30865 | 8568 | 3242 | 19055 | 6795 / 3247 / 20823 | 7770 / 3259 / 19836 | 7928 / 3297 / 19640 | 75.4% | 71.9% | 71.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

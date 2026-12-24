@@ -18,7 +18,7 @@ thread_local! {
 
 /// An elasticity from `[kind, values...]`: 0 isotropic (E, nu), 1 orthotropic (E_x, E_y, nu_xy, G_xy), 2 the
 /// orthotropic (E, nu) constructor, 3 generic (36 values, row major). Returns it and the rest of the input.
-fn elasticity(input: &[f64]) -> Option<(KirchhoffElasticity, &[f64])> {
+pub(super) fn elasticity(input: &[f64]) -> Option<(KirchhoffElasticity, &[f64])> {
     let (&kind, rest) = input.split_first()?;
     let count = [2, 4, 2, 36].get(index(kind)?)?;
     let (v, rest) = rest.split_at_checked(*count)?;

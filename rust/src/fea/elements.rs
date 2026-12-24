@@ -6,5 +6,7 @@
 
 pub mod node;
 pub mod node_rot;
+pub mod shell_bst;
 pub use node::{FeaNode, NodeKind};
 pub use node_rot::FeaFrameNode;
+pub use shell_bst::ShellBst;

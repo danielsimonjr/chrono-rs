@@ -378,6 +378,7 @@ fea-lu.csv	fea-lu		fea-lu.csv
 fea-nodes.csv	fea-nodes		cpp.csv
 fea-node-rot.csv	fea-node-rot		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
+fea-shell-bst.csv	fea-shell-bst		cpp.csv
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv
 fea-ffrf-rotation.txt	fea-ffrf-rotation		fea-ffrf-rotation.txt
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv

@@ -473,6 +473,7 @@ mod precice;
 mod projected;
 mod semi;
 mod shell;
+mod shell_bst;
 mod thermal;
 mod three;
 mod torque_functors;
