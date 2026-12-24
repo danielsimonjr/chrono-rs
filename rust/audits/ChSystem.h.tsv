@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ChSystem(const std::string& name = "")	69	rust/src/physics.rs System::new	createSystem	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Gravity is the argument (m/s²); zero in JS by default, as the C++ default. No system name.
-ChSystem(const ChSystem& other)	72	rust/src/physics.rs System::clone	missing	missing — System derives Clone and keeps every field, contact history included. No test compares a copy.
-~ChSystem()	75	missing	missing	missing — Value lifetime. Not needed in Rust.
-Clone() const = 0	79	rust/src/physics.rs System::clone	missing	missing — Copy by value. No test compares a copy.
+ChSystem(const ChSystem& other)	72	rust/src/physics.rs System::clone	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.
+~ChSystem()	75	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+Clone() const = 0	79	rust/src/physics.rs System::clone	missing — n/a: copy of a value type; System derives Clone.	missing — n/a: copy of a value type; System derives Clone.
 Create(ChContactMethod contact_method)	81	rust/src/physics.rs System::new then System::set_nsc or System::set_smc	createSystem then world.setNsc or world.setSmc	rust/tests/bushing_contact.rs (not named) — No factory: the contact method is chosen after creation.
 SetName(const std::string& name)	84	missing	missing	missing — No system name.
 GetName() const	87	missing	missing	missing — No system name.

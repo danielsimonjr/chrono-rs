@@ -5,8 +5,8 @@ NONE = 0	41	missing — No staged initialization; constructors validate and Syst
 STRUCTURE = 1	42	missing — No staged initialization; constructors validate and System::add_body inserts at once.	missing	missing — No staged initialization; constructors validate and System::add_body inserts at once.
 STATE = 2	43	missing — No staged initialization; constructors validate and System::add_body inserts at once.	missing	missing — No staged initialization; constructors validate and System::add_body inserts at once.
 ChPhysicsItem()	46	missing — No base object; see System.	missing	missing — No base object.
-ChPhysicsItem(const ChPhysicsItem& other)	47	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
-~ChPhysicsItem()	48	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+ChPhysicsItem(const ChPhysicsItem& other)	47	missing — n/a: copy of a value type; System and Body derives Clone.	missing — n/a: copy of a value type; System and Body derives Clone.	missing — n/a: copy of a value type; System and Body derives Clone.
+~ChPhysicsItem()	48	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 Clone() const	51	rust/src/physics/distance/link.rs System::clone_distance_link	world.cloneDistanceLink	rust/tests/distance_links.rs + rust/tests/distance_links.mjs — Distance links only; an unknown id is rejected. Body derives Clone.
 GetSystem() const	54	missing — Items are values owned by one System and addressed by index.	missing	missing — No back pointer.
 SetSystem(ChSystem* m_system)	58	rust/src/physics.rs System::add_body	world.addBody	rust/tests/core_inertia.rs — add_body returns the index used by later queries and steps.

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChContactContainer : public ChPhysicsItem	34	rust/src/physics.rs System (contact lists held by the system)	contactReports, contactLoad, contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Contacts are owned by System; no replaceable container object.
 ChContactContainer() : add_contact_callback(nullptr)	36	missing	missing	missing — No standalone container.
-ChContactContainer(const ChContactContainer& other)	37	missing	missing	missing — No standalone container.
+ChContactContainer(const ChContactContainer& other)	37	missing — n/a: copy of a value type; System, which holds the contacts, derives Clone.	missing — n/a: copy of a value type; System, which holds the contacts, derives Clone.	missing — n/a: copy of a value type; System, which holds the contacts, derives Clone.
 virtual ~ChContactContainer()	38	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
 GetNumContacts() const = 0	41	rust/src/physics.rs System::contact_reports (len)	contactReports().length	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Report count of each step compared with C++.
 RemoveAllContacts() = 0	44	missing	missing	missing — Lists are rebuilt each step; no public clear.

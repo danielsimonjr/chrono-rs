@@ -4,7 +4,7 @@ CalculateForceTorque(	45	rust/src/physics/smc.rs surface_force	setSmc, step	rust
 class ChApi ChContactSMC : public ChContact	65	rust/src/physics.rs System::apply_contacts + rust/src/physics/smc.rs force	setSmc	rust/tests/smc.rs + rust/tests/smc.mjs — One penalty force per contact at both witnesses.
 ChContactSMC()	67	missing	missing	missing — Contacts are rebuilt each step.
 ChContactSMC(ChContactContainer* contact_container,	69	rust/src/physics.rs System::apply_contacts	missing	rust/tests/smc.rs (not named) + rust/tests/smc.mjs — Force computed from the step-start velocities.
-~ChContactSMC()	76	missing	missing	missing — No explicit destruction.
+~ChContactSMC()	76	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 GetContactForce() const override	79	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World axes rather than contact-plane components.
 GetContactTorque() const override	82	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Zero for the default law.
 GetContactPenetration() const	85	rust/src/geometry.rs Contact.depth (negated)	contactReports depth	rust/tests/smc.rs (not named) + rust/tests/smc.mjs (not named) — Overlap is -depth.

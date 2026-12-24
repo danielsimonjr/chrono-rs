@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ChBody()	54	rust/src/physics.rs Body::new	createSystem world.addBody	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Rust requires the mass and COM position (kg, m); C++ starts at mass 1 and unit inertia, which Body::new also uses. JS addBody defaults mass to 1.
-ChBody(const ChBody& other)	55	rust/src/physics.rs Body::clone	missing	missing — The copy starts without force accumulators, as the copy constructor of ChBodyFrame. No test compares a copied body.
-~ChBody()	57	missing	missing	missing — Value lifetime. Not needed in Rust.
-Clone() const	60	rust/src/physics.rs Body::clone	missing	missing — Copy by value. No test compares a copied body.
+ChBody(const ChBody& other)	55	rust/src/physics.rs Body::clone	missing — n/a: copy of a value type; Body derives Clone.	missing — n/a: copy of a value type; Body derives Clone.
+~ChBody()	57	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+Clone() const	60	rust/src/physics.rs Body::clone	missing — n/a: copy of a value type; Body derives Clone.	missing — n/a: copy of a value type; Body derives Clone.
 SetFixed(bool state)	66	rust/src/physics.rs Body::fixed	world.setFixed	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Pose and stored velocities kept while fixed; TSDA damping and SMC contacts read the stored velocity (conveyor), the NSC solver does not; released body continues with it.
 IsFixed() const	69	rust/src/physics.rs Body::fixed	createSystem world.setFixed	rust/tests/distance_constraints.rs + rust/tests/distance_constraints.mjs — Read the public field. JS has no getter.
 EnableCollision(bool state)	72	rust/src/physics.rs System::set_collision_enabled	setCollisionEnabled	rust/tests/core_collision_switch.rs + rust/tests/core_collision_switch.mjs — A new Body is enabled, a new ChBody is not.
