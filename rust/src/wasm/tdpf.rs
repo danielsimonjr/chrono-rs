@@ -470,6 +470,52 @@ pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
     })
 }
 
+/// Largest kernel length of [tdpf_fit_kernel] (samples).
+const MAX_FIT_SAMPLES: usize = 100_000;
+/// Largest number of evaluation times of [tdpf_fit_kernel].
+const MAX_FIT_TIMES: usize = 1000;
+
+/// Input: the `samples` values of one radiation kernel (spacing `dt` s), then up to
+/// [MAX_FIT_TIMES] times (s). `RadiationStateSpaceFitter::FitKernel` with `max_order` (at
+/// most `MAX_ORDER`), `max_hankel` and `r2_samples`, within `MAX_KERNEL_FIT_WORK`. Output:
+/// order, R², then the fitted kernel `C exp(A t) B` at each time. Returns the output length,
+/// 2 (order 0, R² 0) when no order fits, or 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn tdpf_fit_kernel(
+    samples: usize,
+    dt: f64,
+    max_order: usize,
+    max_hankel: usize,
+    r2_samples: usize,
+) -> usize {
+    use crate::tdpf::state_space::{fit_kernel, fit_work, MAX_KERNEL_FIT_WORK, MAX_ORDER};
+    DATA.with_borrow_mut(|data| {
+        if !(1..=MAX_FIT_SAMPLES).contains(&samples)
+            || data.len() < samples
+            || data.len() - samples > MAX_FIT_TIMES
+            || max_order == 0
+            || max_order > MAX_ORDER as usize
+            || max_hankel == 0
+            || r2_samples == 0
+            || !(dt > 0. && dt.is_finite())
+            || data.iter().any(|v| !v.is_finite())
+            || fit_work(samples, max_order, max_hankel, r2_samples) > MAX_KERNEL_FIT_WORK
+        {
+            return 0;
+        }
+        let (kernel, times) = data.split_at(samples);
+        let mut out = vec![0., 0.];
+        if let Some(fit) = fit_kernel(kernel, dt, max_order, max_hankel, r2_samples) {
+            out = vec![fit.order as f64, fit.r2];
+            for &t in times {
+                out.push(fit.kernel(t).unwrap_or(f64::NAN));
+            }
+        }
+        *data = out;
+        data.len()
+    })
+}
+
 /// Input: per body of the model of `tdpf_hydro_init` the mass, 9 inertia values (row
 /// major), position, quaternion, velocity and angular velocity in body axes (23 values),
 /// then gravity and `refs` reference points (0 or one per body, body axes). Moves the

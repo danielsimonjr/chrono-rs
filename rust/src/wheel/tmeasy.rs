@@ -219,6 +219,24 @@ impl TMeasyTire {
 impl TMeasyModel {
     // Wheel-state queries use dt=0 and discard the trial bristles. Their
     // wrench is evaluated at the incoming state, exactly as for a step.
+    /// Steady-state force `[Fx, Fy]` in N at the slips (`sx`, `sy`) under the
+    /// load `fz` in N, on a road with the friction of the parameters. The load
+    /// is limited to the maximum load.
+    pub fn steady_force(&self, sx: f64, sy: f64, fz: f64) -> [f64; 2] {
+        self.response(sx, sy, fz.min(self.vertical().maximum_load), 1.)
+            .0
+    }
+
+    fn response(&self, sx: f64, sy: f64, load: f64, scale: f64) -> ([f64; 2], f64) {
+        let tire = &self.design;
+        let (pattern, normalized_by) = match &self.parameters {
+            Some(full) => (&full.pattern, None),
+            None if tire.passenger => (&PASSENGER, Some(tire.nominal_load)),
+            None => (&TRUCK, Some(tire.nominal_load)),
+        };
+        pattern.response(sx, sy, load / tire.nominal_load, normalized_by, scale)
+    }
+
     pub(super) fn contact(
         &self,
         state: &mut WheelState,
@@ -262,13 +280,7 @@ impl TMeasyModel {
         let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / tire.friction;
         let load = fz.min(vertical.maximum_load);
         let (slow, next) = bristles(old, velocity, load * scale, dt)?;
-        let q = load / tire.nominal_load;
-        let (pattern, normalized_by) = match &self.parameters {
-            Some(full) => (&full.pattern, None),
-            None if tire.passenger => (&PASSENGER, Some(tire.nominal_load)),
-            None => (&TRUCK, Some(tire.nominal_load)),
-        };
-        let (fast, trail) = pattern.response(sx, sy, q, normalized_by, scale);
+        let (fast, trail) = self.response(sx, sy, load, scale);
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;
@@ -326,7 +338,7 @@ fn bristles(old: [f64; 2], slip: [f64; 2], limit: f64, dt: f64) -> Option<([f64;
                 / (2. * limit + dt * K * v.abs());
         }
     }
-    let length = force[0].hypot(force[1]);
+    let length = crate::math::hypot(force[0], force[1]);
     if !length.is_finite() || !next.into_iter().all(f64::is_finite) {
         return None;
     }
@@ -401,7 +413,7 @@ impl Pattern {
         normalized_by: Option<f64>,
         scale: f64,
     ) -> ([f64; 2], f64) {
-        let s = sx.hypot(sy);
+        let s = crate::math::hypot(sx, sy);
         if s == 0. {
             return ([0.; 2], 0.);
         }
@@ -411,7 +423,7 @@ impl Pattern {
             q * (2. * x - 0.5 * y - (x - 0.5 * y) * q)
         };
         let (c, d) = (sx / s, sy / s);
-        let along = |x: f64, y: f64| (x * c).hypot(y * d);
+        let along = |x: f64, y: f64| crate::math::hypot(x * c, y * d);
         let (x, y) = (&self.x, &self.y);
         let force = combined(
             s,

@@ -10,12 +10,15 @@
 //!
 //! [model] is the name-value model of `ChArchive.h` with the traversal of
 //! `ChArchiveOut`; [ascii], [explorer] and [utils] are archive heads over it, and
-//! [archive_in] reads a `ChArchiveOutJSON` document into it as `ChArchiveIn` does.
+//! [archive_in] reads a `ChArchiveOutJSON` or `ChArchiveOutXML` document into it as
+//! `ChArchiveIn` does. [rapidxml] and [number_text] are the C++ parsers of the XML reader.
 pub mod archive_in;
 pub mod ascii;
 pub mod binary;
 pub mod explorer;
 pub mod model;
 pub mod model_json;
+pub mod number_text;
+pub mod rapidxml;
 pub mod utils;
 pub mod xml;

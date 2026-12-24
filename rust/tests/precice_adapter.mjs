@@ -1,7 +1,7 @@
 // Replay of precice-adapter.csv (src/tests/rust/precice-adapter.sh) through Wasm.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { tracePreciceAdapter } from "../web/chrono.mjs";
+import { readPrecicePoints, tracePreciceAdapter } from "../web/chrono.mjs";
 
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -64,4 +64,17 @@ assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byte
 put();
 assert.equal(raw.precice_trace(0.1, 0.2, 1, 0.0001, 5, 6, 0, 0, 0, 0, 0), 0);
 assert.equal(raw.precice_trace(0.1, 0.20001, 1, 0.0001, 4, 6, 0, 0, 0, 0, 0), 0);
+// ReadPoints and SetVerticesToData (rows 13 of the generator: 2D, 3D, points.txt).
+const helpers = rows.filter(r => r[0] === 13);
+assert.deepEqual(await readPrecicePoints(wasm, "2\n1 2 0\n-3 4.5 0\n", { dimensions: 2 }), helpers[0].slice(2));
+assert.deepEqual(await readPrecicePoints(wasm, "2\n1 2 3\n-4 5 6.5\n"), helpers[1].slice(2));
+assert.deepEqual(await readPrecicePoints(wasm, await file("points.txt")), helpers[2].slice(2));
+// The last line has no line end: the C++ stream throws at end of file (row 99).
+const unterminated = await file("points-unterminated.txt");
+assert.equal(helpers[3][1], 99);
+await assert.rejects(readPrecicePoints(wasm, unterminated, { compiledQuirks: true }), RangeError);
+assert.equal((await readPrecicePoints(wasm, unterminated)).length, 6);
+for (const bad of ["2\n1 2 3\n7 8\n", "1\n1 nan 3\n", "1048576\n"]) await assert.rejects(readPrecicePoints(wasm, bad), RangeError);
+await assert.rejects(readPrecicePoints(wasm, "0\n", { dimensions: 4 }), RangeError);
+assert.deepEqual(await readPrecicePoints(wasm, "0\n"), []);
 console.log(`precice-adapter: ${cases.length} cases replayed`);

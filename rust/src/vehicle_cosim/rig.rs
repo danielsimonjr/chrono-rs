@@ -18,7 +18,7 @@
 //! the force of the previous exchange. The lever arm is taken from the
 //! spindle pose at that update.
 
-use super::dbp::{DbpRig, DbpRigKind, RampFunction, RampToConstant};
+use super::dbp::{DbpMechanism, DbpRig, RampToConstant};
 use super::nodes::WheeledMbs;
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::drive::Drive;
@@ -43,13 +43,10 @@ pub struct TestRig {
     pub toe_angle: f64,
     system: Option<System>,
     motor: usize,
-    lin_motor: Option<usize>,
     force_load: usize,
     torque_load: usize,
-    dbp_load: Option<usize>,
     rot_func: RampToConstant,
-    lin_func: Option<RampToConstant>,
-    force_func: Option<RampFunction>,
+    mechanism: Option<DbpMechanism>,
     // The force of the last exchange, applied at the update ending the next step.
     pending: Option<TerrainForce>,
 }
@@ -62,13 +59,10 @@ impl Default for TestRig {
             toe_angle: 0.,
             system: None,
             motor: 0,
-            lin_motor: None,
             force_load: 0,
             torque_load: 0,
-            dbp_load: None,
             rot_func: RampToConstant::new(0., 0., 1.),
-            lin_func: None,
-            force_func: None,
+            mechanism: None,
             pending: None,
         }
     }
@@ -126,8 +120,8 @@ impl TestRig {
 
     /// `ChLinkMotorLinearSpeed::GetMotorForce` of the imposed-slip rig, in N.
     pub fn linear_motor_force(&self) -> f64 {
-        match (&self.system, self.lin_motor) {
-            (Some(s), Some(m)) => s.drive_reaction(m).unwrap_or(0.),
+        match (&self.system, &self.mechanism) {
+            (Some(s), Some(m)) => m.linear_motor_force(s),
             _ => 0.,
         }
     }
@@ -185,10 +179,7 @@ impl WheeledMbs for TestRig {
         self.system = Some(sys);
         // A new system has no drawbar-pull mechanism and a resting spindle motor.
         self.pending = None;
-        self.lin_motor = None;
-        self.lin_func = None;
-        self.dbp_load = None;
-        self.force_func = None;
+        self.mechanism = None;
         self.rot_func = RampToConstant::new(0., 0., 1.);
         Ok(1)
     }
@@ -234,13 +225,8 @@ impl WheeledMbs for TestRig {
         if let Some(Joint::Drive(d)) = sys.joints.get_mut(self.motor) {
             d.set_speed(self.rot_func.value(t));
         }
-        if let (Some(m), Some(f)) = (self.lin_motor, self.lin_func) {
-            if let Joint::Drive(d) = &mut sys.joints[m] {
-                d.set_speed(f.value(t));
-            }
-        }
-        if let (Some(l), Some(f)) = (self.dbp_load, self.force_func) {
-            sys.loads[l].vector = Vec3::new(-f.value(t), 0., 0.);
+        if let Some(m) = &self.mechanism {
+            m.prepare(sys);
         }
         sys.step(h).map_err(invalid)?;
         // The update at the end of the step evaluates the loads set at the last exchange.
@@ -253,11 +239,9 @@ impl WheeledMbs for TestRig {
     }
 
     fn dbp_inputs(&self) -> (f64, f64) {
-        let v = self.body_state(RigBody::Carrier).lin_vel.x;
-        match (self.force_func, &self.system) {
-            // `GetForce` of the resistive load, scaled at the update ending the step.
-            (Some(f), Some(s)) => (v, f.value(s.time())),
-            _ => (v, -self.linear_motor_force()),
+        match (&self.system, &self.mechanism) {
+            (Some(s), Some(m)) => m.inputs(s),
+            _ => (0., 0.),
         }
     }
 
@@ -271,56 +255,10 @@ impl WheeledMbs for TestRig {
         if current.bodies().len() != GROUND {
             return Err(CosimError::Phase("drawbar-pull rig already attached"));
         }
-        // Build on a copy, so that a refused joint leaves the rig as it was.
         let mut next = current.clone();
-        let sys = &mut next;
-        let chassis = sys.bodies()[CHASSIS].position;
-        let mut ground = body(1., Vec3::ZERO, 1.)?;
-        ground.fixed = true;
-        sys.add_body(ground);
-        sys.add_body(body(10., chassis, 1.)?);
-        sys.joints.push(
-            Joint::prismatic(CARRIER, CHASSIS, chassis, Vec3::Z, sys.bodies())
-                .ok_or(CosimError::Invalid("rig vertical joint"))?,
-        );
-        match rig.kind() {
-            DbpRigKind::ImposedSlip { .. } => {
-                if let Some(carrier) = sys.body_mut(CARRIER) {
-                    carrier.velocity = Vec3::new(rig.initial_carrier_speed(), 0., 0.);
-                }
-                let guide = Joint::prismatic(GROUND, CARRIER, chassis, Vec3::X, sys.bodies())
-                    .ok_or(CosimError::Invalid("rig carrier joint"))?;
-                let motor =
-                    Drive::linear_tracked(GROUND, CARRIER, chassis, Vec3::X, 0., 0.6, sys.bodies())
-                        .ok_or(CosimError::Invalid("rig carrier motor"))?;
-                sys.joints.push(guide);
-                sys.joints.push(Joint::Drive(motor));
-                self.lin_motor = Some(sys.joints.len() - 1);
-                self.lin_func = rig.linear_motor_function();
-                self.dbp_load = None;
-                self.force_func = None;
-            }
-            DbpRigKind::ImposedAngVel { .. } => {
-                let guide = Joint::prismatic(CARRIER, GROUND, chassis, Vec3::X, sys.bodies())
-                    .ok_or(CosimError::Invalid("rig carrier joint"))?;
-                sys.joints.push(guide);
-                // Direction (-1, 0, 0) and point VNULL, both in the carrier frame.
-                let load = BodyLoad {
-                    body: CARRIER,
-                    vector: Vec3::ZERO,
-                    local: true,
-                    point: Some(Vec3::ZERO),
-                    point_local: true,
-                    reaction: None,
-                    modulation: Modulation::Constant(1.),
-                    compiled_frame: None,
-                };
-                self.dbp_load = Some(sys.add_load(load).ok_or(CosimError::Invalid("rig load"))?);
-                self.force_func = rig.force_function();
-                self.lin_motor = None;
-                self.lin_func = None;
-            }
-        }
+        let mechanism = DbpMechanism::attach(&mut next, CHASSIS, rig)?;
+        debug_assert_eq!((mechanism.ground(), mechanism.carrier()), (GROUND, CARRIER));
+        self.mechanism = Some(mechanism);
         self.rot_func = rig.motor_function();
         self.system = Some(next);
         Ok(())

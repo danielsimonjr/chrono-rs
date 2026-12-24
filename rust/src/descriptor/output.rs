@@ -27,10 +27,15 @@ pub enum Diagnostic {
 
 // Classic ostream scientific notation always includes an exponent sign
 // and at least two exponent digits, including for signed zero.
-fn number(out: &mut String, x: f64) {
+pub(crate) fn scientific(out: &mut String, x: f64) {
     let raw = format!("{x:.12e}");
     let (value, exponent) = raw.split_once('e').unwrap();
-    writeln!(out, "{value}e{:+03}", exponent.parse::<i32>().unwrap()).unwrap();
+    write!(out, "{value}e{:+03}", exponent.parse::<i32>().unwrap()).unwrap();
+}
+
+pub(crate) fn number(out: &mut String, x: f64) {
+    scientific(out, x);
+    out.push('\n');
 }
 
 fn vector(values: Vec<f64>) -> String {

@@ -1,9 +1,9 @@
-//! ChArchiveIn and ChArchiveInJSON over the archive model against
+//! ChArchiveIn, ChArchiveInJSON and ChArchiveInXML over the archive model against
 //! src/tests/rust/archive-in.sh: each document read into the default-constructed object
 //! of archive-in.json gives the ChArchiveOutASCII lines, the rejection text and the
 //! reader state of the compiled classes. Exact: every line and message is text.
 
-use chrono_rs::chrono_serialization::archive_in::ArchiveIn;
+use chrono_rs::chrono_serialization::archive_in::{ArchiveIn, MAX_DOCUMENT};
 use chrono_rs::chrono_serialization::ascii::ArchiveOutAscii;
 use chrono_rs::chrono_serialization::model::*;
 use chrono_rs::chrono_serialization::model_json::archive_from_value;
@@ -11,6 +11,7 @@ use chrono_rs::json::Value as Json;
 use std::collections::HashMap;
 
 const CSV: &str = include_str!("archive-in.csv");
+const XML: &str = include_str!("archive-in-xml.csv");
 const MODEL: &str = include_str!("archive-in.json");
 
 /// The cases of the reference, in order.
@@ -27,10 +28,77 @@ struct Case {
     state: Vec<String>,
 }
 
+/// A document text of archive-in-xml.csv: `\\` is a backslash, `\n` a line feed, `\r` a
+/// carriage return and `\0` a NUL.
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('0') => '\0',
+                _ => '\\',
+            },
+            c => c,
+        });
+    }
+    out
+}
+
+/// The cases of archive-in-xml.csv: changes of the base document and of its lines.
+fn xml_cases() -> Vec<Case> {
+    let mut base = String::new();
+    let mut csv = String::new();
+    let mut docs = Vec::new();
+    let mut lines: HashMap<&str, usize> = HashMap::new();
+    for line in XML.lines() {
+        let (kind, rest) = line.split_once(',').unwrap();
+        let (name, value) = rest.split_once(',').unwrap_or((rest, ""));
+        match kind {
+            "base" => base = unescape(rest),
+            "lines" => {
+                lines.insert(name, value.parse().unwrap());
+            }
+            "doc" => {
+                let f: Vec<&str> = value.splitn(3, ',').collect();
+                let (at, count): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
+                let mut doc = base.clone();
+                doc.replace_range(at..at + count, &unescape(f[2]));
+                docs.push(doc);
+                csv.push_str(&format!("doc,{name},\n"));
+            }
+            "result" => {}
+            _ => csv.push_str(&format!("{line}\n")),
+        }
+    }
+    let mut out = parse(&csv);
+    let mut changed: HashMap<&str, HashMap<usize, &str>> = HashMap::new();
+    for line in XML.lines().filter_map(|l| l.strip_prefix("result,")) {
+        let f: Vec<&str> = line.splitn(3, ',').collect();
+        let row = changed.entry(f[0]).or_default();
+        row.insert(f[1].parse().unwrap(), f[2]);
+    }
+    let none = HashMap::new();
+    for (c, doc) in out.iter_mut().zip(docs) {
+        c.doc = doc;
+        let own = changed.get(c.name.as_str()).unwrap_or(&none);
+        c.result = (0..lines.get(c.name.as_str()).copied().unwrap_or(0))
+            .map(|k| (*own.get(&k).unwrap_or_else(|| &changed["base"][&k])).to_owned())
+            .collect();
+    }
+    out
+}
+
 fn cases() -> Vec<Case> {
+    parse(CSV)
+}
+
+fn parse(csv: &str) -> Vec<Case> {
     let mut out: Vec<Case> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
-    for line in CSV.lines() {
+    for line in csv.lines() {
         let (kind, rest) = line.split_once(',').unwrap();
         if kind == "binary" {
             continue;
@@ -83,9 +151,12 @@ fn cases() -> Vec<Case> {
 /// The model, its root, and a reader with the templates and the external objects of
 /// the case.
 fn setup(c: &Case) -> (Archive, usize, ArchiveIn) {
+    setup_reader(c, ArchiveIn::json())
+}
+
+fn setup_reader(c: &Case, mut reader: ArchiveIn) -> (Archive, usize, ArchiveIn) {
     let j = Json::parse(MODEL).unwrap();
     let (archive, root) = archive_from_value(&j).unwrap();
-    let mut reader = ArchiveIn::json();
     reader.templates = j
         .get("templates")
         .and_then(Json::as_array)
@@ -117,11 +188,29 @@ fn dump(archive: &Archive, root: usize) -> Vec<String> {
 fn documents_read_as_the_compiled_chachivein_json_reads_them() {
     let all = cases();
     assert_eq!(all.len(), 120);
+    let counts = compare(&all, ArchiveIn::json, ArchiveIn::read_json);
+    assert_eq!(counts, (59, 61));
+}
+
+/// ChArchiveInXML: the texts that each scalar type takes, the markup of rapidxml, the
+/// attributes of pointers, and the messages of every refusal.
+#[test]
+fn documents_read_as_the_compiled_charchivein_xml_reads_them() {
+    let all = xml_cases();
+    assert_eq!(all.len(), 552);
+    let counts = compare(&all, ArchiveIn::xml, ArchiveIn::read_xml);
+    assert_eq!(counts, (290, 262));
+}
+
+type Read = fn(&mut ArchiveIn, &mut Archive, &mut NameValue, &str) -> Result<bool, String>;
+
+/// Read every case; the counts of documents read and refused.
+fn compare(all: &[Case], new: fn() -> ArchiveIn, read: Read) -> (usize, usize) {
     let (mut reads, mut rejects) = (0, 0);
-    for c in &all {
-        let (mut archive, root, mut reader) = setup(c);
+    for c in all {
+        let (mut archive, root, mut reader) = setup_reader(c, new());
         let mut value = NameValue::new("root", Value::Object(root));
-        let result = reader.read_json(&mut archive, &mut value, &c.doc);
+        let result = read(&mut reader, &mut archive, &mut value, &c.doc);
         match (&c.reject, result) {
             (None, Ok(_)) => {
                 reads += 1;
@@ -163,7 +252,7 @@ fn documents_read_as_the_compiled_chachivein_json_reads_them() {
                 // The syntax error of the compiled reader quotes the text and names the
                 // RapidJSON error code.
                 if c.name != "syntax" {
-                    assert_eq!(&e, message, "{}", c.name);
+                    assert_eq!(&e.replace('\n', " "), message, "{}", c.name);
                 }
                 // A refused read leaves the model and the reader as they were.
                 let (fresh, _, _) = setup(c);
@@ -174,7 +263,78 @@ fn documents_read_as_the_compiled_chachivein_json_reads_them() {
             (expected, got) => panic!("{}: expected {expected:?}, got {got:?}", c.name),
         }
     }
-    assert_eq!((reads, rejects), (59, 61));
+    (reads, rejects)
+}
+
+/// The limits of an XML document, and the string that a model cannot hold.
+#[test]
+fn xml_documents_have_limits() {
+    let read = |doc: &str| {
+        let mut archive = Archive::default();
+        let list = Value::list("v", vec![]);
+        let root = archive.add(ClassObject::new(
+            "E",
+            vec![
+                NameValue::new("s", Value::Text("old".into())),
+                NameValue::new("v", list),
+            ],
+        ));
+        if let Value::Container(c) = &mut archive.objects[root].members[1].value {
+            c.item = Some(Box::new(Value::Int(0)));
+        }
+        let mut value = NameValue::new("e", Value::Object(root));
+        let mut reader = ArchiveIn::xml();
+        reader.try_tolerate_missing_tokens(true);
+        reader
+            .read_xml(&mut archive, &mut value, doc)
+            .map(|_| archive.objects[root].members.clone())
+    };
+    let refused = Err("Invalid string after 's'".into());
+    assert_eq!(read("<e><s>&#xD800;</s></e>"), refused);
+    let padded = |n: usize| format!("<e/>{}", " ".repeat(n - 4));
+    assert!(read(&padded(MAX_DOCUMENT)).is_ok());
+    assert_eq!(
+        read(&padded(MAX_DOCUMENT + 1)),
+        Err("the document is over 1 MiB".into())
+    );
+    // The items of a long container are found by name in linear time, in any order.
+    let n = 50_000;
+    let items: String = (0..n).rev().map(|k| format!("<{k}>{k}</{k}>")).collect();
+    let members = read(&format!("<e><v>{items}</v></e>")).unwrap();
+    let Value::Container(c) = &members[1].value else {
+        panic!("not a container")
+    };
+    assert!(c.items.iter().cloned().eq((0..n).map(Value::Int)));
+    assert_eq!(c.items.len(), n as usize);
+}
+
+/// The first of repeated names counts in a large level too, and a tolerated missing item
+/// is an empty container also when the item before the read stands for it.
+#[test]
+fn large_levels_and_missing_items() {
+    let mut archive = Archive::default();
+    let inner = Value::list("v", vec![Value::Int(4)]);
+    let list = NameValue::new("v", Value::list("w", vec![inner]));
+    let root = archive.add(ClassObject::new(
+        "E",
+        vec![NameValue::new("n", Value::Int(0)), list],
+    ));
+    let mut value = NameValue::new("e", Value::Object(root));
+    let filler: String = (0..40).map(|k| format!("\"k{k}\":0,")).collect();
+    let doc = format!("{{\"e\":{{{filler}\"n\":1,\"n\":2,\"v\":[]}}}}");
+    let mut json = ArchiveIn::json();
+    let mut copy = archive.clone();
+    assert_eq!(json.read_json(&mut copy, &mut value, &doc), Ok(true));
+    assert_eq!(copy.objects[root].members[0].value, Value::Int(1));
+    let mut xml = ArchiveIn::xml();
+    xml.try_tolerate_missing_tokens(true);
+    let doc = "<e><v><x/></v></e>";
+    assert_eq!(xml.read_xml(&mut archive, &mut value, doc), Ok(true));
+    let empty = Value::list("v", vec![]);
+    assert_eq!(
+        archive.objects[root].members[1].value,
+        Value::list("w", vec![empty])
+    );
 }
 
 #[test]

@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 Balancer(const std::string& filename)	36	rust/src/wheeled/balancer.rs BalancerSpec::from_json	placeBalancer balancerJson	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — MTV_Balancer.json and a skewed file with an offset COM, an offset pin and a pin direction.
 Balancer(const rapidjson::Document& d)	37	rust/src/wheeled/balancer.rs BalancerSpec::from_json	placeBalancer balancerJson	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Same reader from text.
-~Balancer()	38	rust/src/wheeled/balancer.rs BalancerSpec drop	placeBalancer	missing — Rust drop; nothing to compare.
+~Balancer()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetBalancerBeamMass() const override	40	rust/src/wheeled/balancer.rs BalancerSpec::mass	placeBalancer()[side].mass	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Beam Mass.
 GetBalancerBeamInertia() const override	41	rust/src/wheeled/balancer.rs BalancerSpec::inertia	placeBalancer()[side].inertia	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Beam Inertia.
 GetBalancerMaxPitch() const override	42	rust/src/wheeled/balancer.rs BalancerSpec::maximum_pitch	placeBalancer()[side].pitchLimits	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Maximum Pitch.
 GetBalancerBeamDimensions() const override	43	rust/src/wheeled/balancer.rs BalancerSpec::size	placeBalancer	rust/tests/vehicle_balancer.rs (not named) + rust/tests/vehicle_balancer.mjs — Beam Size.
-GetBushingData() const override	45	missing: Bushing Data is rejected	missing	missing: Compliant pins are not ported.
+GetBushingData() const override	45	rust/src/wheeled/balancer.rs BalancerSpec::bushing	createShaftCoupledSystem system.addBalancer	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — a Balancer with Bushing Data swings for 60 steps, 2.8e-11 m and 2.6e-8 rad/s
 GetLocation(PointId which) override	48	rust/src/wheeled/balancer.rs BalancerSpec::com and pin	placeBalancer	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — COM and Pin Location.
 GetDirection() override	49	rust/src/wheeled/balancer.rs BalancerSpec::direction	placeBalancer()[side].hingeAxis	rust/tests/vehicle_balancer.rs (not named) + rust/tests/vehicle_balancer.mjs — Pin Direction, +Y when absent.
 Create(const rapidjson::Document& d) override	51	rust/src/wheeled/balancer.rs BalancerSpec::from_json	placeBalancer	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Unknown keys are rejected.
@@ -16,4 +16,4 @@ m_beam_max_pitch	55	rust/src/wheeled/balancer.rs BalancerSpec::maximum_pitch	pla
 m_beam_mass	56	rust/src/wheeled/balancer.rs BalancerSpec::mass	placeBalancer	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — See GetBalancerBeamMass.
 m_beam_inertia	57	rust/src/wheeled/balancer.rs BalancerSpec::inertia	placeBalancer	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — See GetBalancerBeamInertia.
 m_beam_dimensions	58	rust/src/wheeled/balancer.rs BalancerSpec::size	placeBalancer	rust/tests/vehicle_balancer.rs (not named) + rust/tests/vehicle_balancer.mjs — See GetBalancerBeamDimensions.
-m_bushingData	60	missing: Bushing Data is rejected	missing	missing: See GetBushingData.
+m_bushingData	60	rust/src/wheeled/balancer.rs BalancerSpec::bushing	createShaftCoupledSystem system.addBalancer	rust/tests/subsystem_reports.rs + rust/tests/subsystem_reports.mjs — a Balancer with Bushing Data swings for 60 steps, 2.8e-11 m and 2.6e-8 rad/s

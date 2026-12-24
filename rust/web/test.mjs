@@ -1665,13 +1665,16 @@ for (const manual of [false, true]) {
     assert.equal(selected().gear, 2);
     assert.equal(selected().automatic, false);
     const checkpoint = sim.checkpoint();
-    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1],
-                        manual ? [0.7, "auto"] : [0.7, 1, 0.5]]) {
+    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1]]) {
         assert.throws(() => control(...args), RangeError);
         assert.deepEqual(sim.checkpoint(), checkpoint);
     }
     if (manual) {
         assert.equal(power.converter, null);
+        // A manual gearbox keeps its gear without a shift command.
+        control(0.2, "auto");
+        assert.equal(selected().gear, 2);
+        assert.equal(selected().automatic, false);
         control(0.2, 0);
         sim.step(0.001);
         near(sim.train.reaction(power.clutch), 0);
@@ -1680,6 +1683,9 @@ for (const manual of [false, true]) {
     } else {
         assert.equal(power.clutch, null);
         assert.equal(sim.train.converterState(power.converter).torques.length, 3);
+        // A torque converter ignores the clutch pedal.
+        control(0.2, 2, 0.5);
+        assert.deepEqual(sim.checkpoint(), checkpoint);
         control(0.2, "auto");
         assert.equal(selected().gear, 2);
         assert.equal(selected().automatic, true);
@@ -2760,8 +2766,10 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
     // Isolate a rolling wall contact from a pair of touching spheres.
-    // Neither needs tangential sliding friction.
+    // Rolling resistance needs a friction mode; a coefficient without
+    // tangential stiffness or damping adds no sliding force.
     const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],
+        friction: { coefficient: 1, stiffness: 0, damping: 0 },
         min: [-5, -5, 0], max: [5, 5, 5],
         particles: [
             { position: [-3, 0, 0.75], angularVelocity: [0, 2, 0] },

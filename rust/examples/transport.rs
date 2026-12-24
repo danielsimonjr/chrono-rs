@@ -32,6 +32,7 @@ fn main() {
                     tolerance: 1e-11,
                     max_iterations: 4000,
                     precondition: true,
+                    ..Default::default()
                 };
                 let report = matrix.solve_krylov(&rhs, Some(&guess), options).unwrap();
                 assert!(report.relative_residual <= options.tolerance);

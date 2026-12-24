@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChChassisConnectorHitch(const std::string& name)	34	rust/src/chassis/connector.rs ConnectorSpec::Hitch	createShaftCoupledSystem().addTrailer	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — The name is not stored. The trailer files name ChassisConnectorHitch, read into ConnectorSpec::Hitch and replayed in trailer-hitch.csv. Reached through TrailerSpec::from_json.
-~ChChassisConnectorHitch()	35	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~ChChassisConnectorHitch()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	38	rust/src/chassis/connector.rs ConnectorSpec::from_json Template ChassisConnectorHitch	addRearChassis	rust/tests/connectors.rs — Another template is rejected.
 Initialize(std::shared_ptr<ChChassis> front, std::shared_ptr<ChChassisRear> rear)	43	rust/src/chassis/connector.rs ChassisSpec::attach	createShaftCoupledSystem().addTrailer	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Spherical joint at the front connector of the rear chassis; the hitch trailers of trailer-hitch.csv are compared within the declared tolerances (1e-9 in assembly, 1e-6 under load). Reached through TrailerSpec::install.
-PopulateComponentList()	48	missing: no component list output	missing	missing: Output of the joint in the vehicle JSON report.
+PopulateComponentList()	48	rust/src/vehicle_core/record.rs PartRecord::components	createPartRecord part.components	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The component lists of the record.
 m_joint	50	rust/src/chassis/connector.rs ConnectedChassis::joint	createShaftCoupledSystem().addTrailer	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Index of the spherical joint replayed in trailer-hitch.csv; the index itself is not compared. Reached through TrailerSpec::install.

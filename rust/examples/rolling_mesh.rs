@@ -32,6 +32,7 @@ const UP: Vec3 = Vec3::new(20. / 101., 0., 99. / 101.);
 
 fn scene() -> System {
     let mut world = System::new(-G * Vec3::Z);
+    world.set_spring_damper();
     // The closed form is the swept-layer contact of the analytic path.
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_friction(0.3, 0.01));

@@ -292,7 +292,9 @@ pub struct Interpolator {
     points: Vec<(f64, f64)>,
     extrapolate: bool,
     // Index of the C++ m_last_greater; points.len() stands for end().
-    cursor: std::cell::Cell<usize>,
+    // An atomic, so that a table behind an Arc can move to another thread. One thread reads a
+    // table at a time: the cursor decides the side of a derivative at a point of the table.
+    cursor: std::sync::atomic::AtomicUsize,
 }
 
 impl Clone for Interpolator {
@@ -300,7 +302,7 @@ impl Clone for Interpolator {
         Self {
             points: self.points.clone(),
             extrapolate: self.extrapolate,
-            cursor: std::cell::Cell::new(self.points.len()),
+            cursor: std::sync::atomic::AtomicUsize::new(self.points.len()),
         }
     }
 }
@@ -311,7 +313,7 @@ impl Default for Interpolator {
         Self {
             points: Vec::new(),
             extrapolate: false,
-            cursor: std::cell::Cell::new(0),
+            cursor: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }
@@ -333,7 +335,7 @@ impl Interpolator {
         Some(Self {
             points,
             extrapolate,
-            cursor: std::cell::Cell::new(end),
+            cursor: std::sync::atomic::AtomicUsize::new(end),
         })
     }
 
@@ -361,8 +363,11 @@ impl Interpolator {
             return None;
         }
         self.points.insert(i, (x, y));
-        if i <= self.cursor.get() {
-            self.cursor.set(self.cursor.get() + 1);
+        if i <= self.cursor.load(std::sync::atomic::Ordering::Relaxed) {
+            self.cursor.store(
+                self.cursor.load(std::sync::atomic::Ordering::Relaxed) + 1,
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
         Some(())
     }
@@ -370,7 +375,7 @@ impl Interpolator {
     /// Reset: remove every point and clear the cursor.
     pub fn reset(&mut self) {
         self.points.clear();
-        self.cursor.set(0);
+        self.cursor.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// GetTable: the points in increasing abscissa.
@@ -381,7 +386,7 @@ impl Interpolator {
     /// The cursor: the index of the point after the last interior lookup,
     /// or the point count when it is cleared.
     pub fn cursor(&self) -> usize {
-        self.cursor.get()
+        self.cursor.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// GetStart; None for an empty table, where C++ reads past the end.
@@ -422,7 +427,7 @@ impl Interpolator {
     // the GetVal test, which keeps a cursor whose segment ends at x.
     fn segment(&self, x: f64, left: bool) -> usize {
         let p = &self.points;
-        let mut c = self.cursor.get();
+        let mut c = self.cursor.load(std::sync::atomic::Ordering::Relaxed);
         if c >= p.len() {
             c = 1;
         }
@@ -434,7 +439,7 @@ impl Interpolator {
         if !valid {
             c = p.partition_point(|&(u, _)| u <= x);
         }
-        self.cursor.set(c);
+        self.cursor.store(c, std::sync::atomic::Ordering::Relaxed);
         c
     }
 

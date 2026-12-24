@@ -1,0 +1,47 @@
+# A ball flying free under a body load and a rotor held on the ground by a
+# SPEED rotation motor.
+chrono-version: 11.0
+model:
+  name: rotor_and_ball
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: ball
+      location: [0.5, 1, -0.25]
+      orientation: [10, 20, -30]
+      initial_linear_velocity: [0.2, -0.1, 0.05]
+      mass: 400
+      com:
+        location: [0.1, -0.2, 0.3]
+      inertia:
+        moments: [200, 250, 300]
+    - name: rotor
+      location: [1.5, 0.5, -0.3]
+      orientation: [0, 30, 0]
+      mass: 250
+      inertia:
+        moments: [150, 180, 120]
+  motors:
+    - name: spin
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: rotor
+      body2: ground
+      location: [1.4, 0.5, -0.3]
+      axis: [0, 0.6, 0.8]
+      actuation_type: SPEED
+      actuation_function:
+        type: SINE
+        amplitude: 0.5
+        frequency: 1.5
+        shift: 0.2
+  body_loads:
+    - name: push
+      type: FORCE
+      body: ball
+      load: [300, -200, 100]
+      local_load: false
+      point: [0.5, 1, 0]
+      local_point: false

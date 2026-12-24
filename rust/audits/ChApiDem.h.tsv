@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-CH_DEM_API ChApiEXPORT	26	missing: not needed	missing: not needed	missing — DLL export or import macro of the DEM module.
-CH_DEM_API ChApiIMPORT	28	missing: not needed	missing: not needed	missing — DLL export or import macro.
-CHRONO_ALIGN_16 __attribute__((aligned(16)))	33	missing: not needed	missing: not needed	missing — alignment of CUDA structures; Rust lays out the data of rust/src/dem itself and the WGSL buffers of rust/gpu follow their own alignment rules.
-WIN32_LEAN_AND_MEAN	42	missing: not needed	missing: not needed	missing — Windows header switch.
-ELPP_WINSOCK2	44	missing: not needed	missing: not needed	missing — logging library switch.
+CH_DEM_API ChApiEXPORT	26	missing — n/a: export macro	missing — n/a: export macro	missing — n/a: export macro
+CH_DEM_API ChApiIMPORT	28	missing — n/a: export macro	missing — n/a: export macro	missing — n/a: export macro
+CHRONO_ALIGN_16 __attribute__((aligned(16)))	33	missing — n/a: export macro: alignment attribute of the export header	missing — n/a: export macro: alignment attribute of the export header	missing — n/a: export macro: alignment attribute of the export header
+WIN32_LEAN_AND_MEAN	42	missing — n/a: export macro: Windows header switch of the export header	missing — n/a: export macro: Windows header switch of the export header	missing — n/a: export macro: Windows header switch of the export header
+ELPP_WINSOCK2	44	missing — n/a: export macro: logging switch of the export header	missing — n/a: export macro: logging switch of the export header	missing — n/a: export macro: logging switch of the export header
 namespace dem	73	rust/src/lib.rs dem	createDem, createDemUnits and resumeDem (the DEM exports of the web module)	rust/tests/dem_spheres.rs — chrono::dem maps to the module dem of the crate; the test imports its items from it.

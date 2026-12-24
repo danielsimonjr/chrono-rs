@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 TrackAssemblySinglePin(filename)	38	rust/src/driveline/track/description.rs TrackAssemblyDescription::from_json	trackAssembly()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the file text. File input is the caller's job. Compared with the real file constructor on every M113, M113_RS and Marder single-pin and double-pin assembly file.
 TrackAssemblySinglePin(document)	39	rust/src/driveline/track/description.rs TrackAssemblyDescription::load	trackAssembly()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the sprocket, brake, idler, suspensions, rollers and shoes with the file reader that the caller supplies.
-~TrackAssemblySinglePin()	40	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~TrackAssemblySinglePin()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetSprocketLocation()	42	rust/src/driveline/track/description.rs TrackAssemblyDescription::sprocket	trackAssembly().sprocket	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
 GetIdlerLocation()	43	rust/src/driveline/track/description.rs TrackAssemblyDescription::idler	trackAssembly().idler	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
 GetRoadWhelAssemblyLocation()	44	rust/src/driveline/track/description.rs TrackAssemblyDescription::suspensions	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.

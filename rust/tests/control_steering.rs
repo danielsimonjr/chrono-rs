@@ -210,7 +210,7 @@ fn controllers_match_cpp() {
             }
             Controller::Speed(c) => {
                 let out = c
-                    .advance(&frame, row[16], row[17], row[18], row[19], dt)
+                    .advance(&frame, row[16], row[17], row[18], row[19], row[4], dt)
                     .unwrap();
                 check(out, row[22], "output");
                 check(c.current_speed(), row[20], "speed");

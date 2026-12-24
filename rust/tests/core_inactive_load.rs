@@ -7,12 +7,10 @@
 //! Tolerances, declared before the comparison. The bushing is evaluated as the compiled class leaves it
 //! (`Bushing::compiled_quirks`), as the generator uses the real ChLoadBodyBodyBushingGeneric.
 //! - 1e-11 absolute on every value of the scenes without a stored angular velocity (measured: 1.2e-25 and 1.9e-13).
-//! - 1e-8 absolute with a stored angular velocity (measured: 2.6e-9 after 300 steps). An open gap of the port, not
-//!   rounding noise: the R loop of ChLoadCustomMultiple::ComputeJacobian (ChLoad.cpp:450-454) adds and then
-//!   subtracts 1e-8 on each velocity coordinate, and `1 + 1e-8 - 1e-8` is not 1. The spin of the fixed body (1 rad/s)
-//!   stays one rounding off for the later columns, so every velocity column of B in C++ carries 4.4e-8 more
-//!   (row 7 of R after step 1: C++ 4.44e-8, 4.0000000645, 4.44e-8, ..., Rust 0, 3.9999999757, 0, ...). The
-//!   bushing's compiled quirk does not reproduce that drift yet.
+//! - 1e-9 absolute with a stored angular velocity (measured: 3.8e-10 after 300 steps). The R loop of
+//!   ChLoadCustomMultiple::ComputeJacobian (ChLoad.cpp:449-457) leaves the spin of the fixed body one rounding off for
+//!   the later columns, which the quirk repeats; without that the error is 2.6e-9. The rest is the last bit of a 4 N
+//!   force divided by the step 1e-8: entries of K and R differ from C++ by up to 1.1e-7.
 use chrono_rs::{
     loads::Bushing,
     math::{Frame, Quat, Vec3},
@@ -20,7 +18,7 @@ use chrono_rs::{
 };
 
 const TOLERANCE: f64 = 1e-11;
-const SPIN_TOLERANCE: f64 = 1e-8;
+const SPIN_TOLERANCE: f64 = 1e-9;
 const DT: f64 = 1e-3;
 const TABLE: &str = include_str!("core-inactive-load.csv");
 

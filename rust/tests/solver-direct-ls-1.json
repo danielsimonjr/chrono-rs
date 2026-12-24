@@ -1,0 +1,13 @@
+{
+	"solver"	:
+	{
+		"_version_N6chrono16ChDirectSolverLSE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "SPARSE_QR",
+		"verbose"	: true,
+		"m_lock"	: true,
+		"m_use_learner"	: false,
+		"m_use_perm"	: true,
+		"m_use_rhs_sparsity"	: true
+	}
+}

@@ -107,4 +107,21 @@ for (const quirks of [false, true]) {
     f.initialize();
     assert.equal(f.states()[0], 1);
 }
+// The raw export refuses an input law other than 0 (std::function) and 1 (ChFunctionSine), and
+// a finite law whose parameters are not finite, before the name is looked up.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    assert.ok(raw.fmi_external_load(0, 0) >= 0);
+    const name = text => {
+        const bytes = new TextEncoder().encode(text);
+        const at = raw.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    };
+    for (const [kind, amplitude] of [[2, 1], [7, 1], [0, NaN]]) {
+        name("u");
+        assert.equal(raw.fmi_external_input(kind, amplitude, 1, 0, 0), 0, `law ${kind}`);
+    }
+    name("u");
+    assert.equal(raw.fmi_external_input(1, 1, 1, 0, 0), 1);
+}
 console.log(`fmi-external: ${count} samples, largest relative error ${worst.toExponential(1)}`);

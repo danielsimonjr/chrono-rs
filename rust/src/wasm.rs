@@ -303,26 +303,31 @@ mod composite;
 mod connected;
 mod constant_jerk;
 mod constrained_hht;
+mod constraint_rows;
 mod contact_material;
 mod contact_solver;
 mod controller;
 mod copter;
 mod coupled;
 mod coupling;
+mod crg_terrain;
 mod crm_terrain;
 mod cubic_spline;
 mod data_path;
 mod delaunay;
 mod descriptor;
+mod direct_complex;
 mod display;
 mod distribution;
 mod double;
 mod eigen3;
+mod eigen_solver;
 mod element_load;
 mod emitter;
 mod explicit;
 mod fea_lu;
 mod fea_step;
+mod fea_terrain;
 mod ffrf;
 mod field_heat;
 mod field_stress;
@@ -338,6 +343,7 @@ mod function_operator;
 mod gauss_rule;
 mod geometry;
 mod glyphs;
+mod granular_terrain;
 mod hdf5;
 mod hexa;
 mod hmmwv;
@@ -364,6 +370,7 @@ mod multicore_math;
 mod multicore_system;
 mod multicore_tools;
 mod net;
+mod newton;
 mod node_load;
 mod node_loads;
 mod numerical_arm;
@@ -388,6 +395,7 @@ mod robot_actuation;
 mod ros;
 mod ros_cdr;
 mod ros_handlers;
+mod ros_message;
 mod rotation;
 mod rotation_law;
 mod rotation_spline;
@@ -410,6 +418,7 @@ mod sph_boundary;
 mod sph_cfd;
 mod sph_crm;
 mod sph_dynamics;
+mod sph_fea;
 mod sph_gpu;
 mod sph_problem;
 mod sph_run;
@@ -427,11 +436,13 @@ mod terrain;
 mod tetra10_corot;
 mod triangle;
 mod turtlebot;
+mod user_system;
 mod vehicle_core;
 mod vehicle_cosim;
 mod vehicle_cosim_granular;
 mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
+mod vehicle_record;
 mod visual_material;
 mod visual_shape;
 pub(crate) use mesh::projection_limit;
@@ -597,6 +608,93 @@ pub extern "C" fn add_mesh_body_tensor(
     install_mesh_body(body, fixed != 0, nv, nt, sweep_radius)
 }
 
+/// A body with a full tensor and a primitive shape in its reference axes, centred at the COM: 0 none, 1 sphere (radius
+/// a), 2 box (sides a, b, c), 3 capsule and 4 cylinder (radius a, height b). Unused sizes are 0.
+#[no_mangle]
+pub extern "C" fn add_body_tensor(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: u32,
+    shape: u32,
+    a: f64,
+    b: f64,
+    c: f64,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+    xy: f64,
+    xz: f64,
+    yz: f64,
+) -> i32 {
+    let build = || {
+        let p = Vec3::new(x, y, z);
+        let unused: &[f64] = match shape {
+            0 => &[a, b, c],
+            1 => &[b, c],
+            2 => &[],
+            _ => &[c],
+        };
+        if fixed > 1
+            || unused.iter().any(|&v| v != 0.)
+            || (shape == 1 && a.partial_cmp(&0.)?.is_le())
+        {
+            return None;
+        }
+        let shaped = match shape {
+            0 | 1 => Body::new(mass, p),
+            2 => Body::cuboid(mass, p, Vec3::new(a, b, c)),
+            3 => Body::capsule(mass, p, a, b),
+            4 => Body::cylinder(mass, p, a, b),
+            _ => return None,
+        }
+        .ok()?;
+        let reference = crate::math::Frame::new(p, crate::math::Quat::IDENTITY);
+        let mut body = Body::from_local_inertia(
+            mass,
+            reference,
+            Vec3::new(ix, iy, iz),
+            Vec3::new(xy, xz, yz),
+        )
+        .ok()?;
+        body.fixed = fixed != 0;
+        body.radius = if shape == 1 { a } else { 0. };
+        body.cuboid = shaped.cuboid;
+        body.capsule = shaped.capsule;
+        body.cylinder = shaped.cylinder;
+        body.mesh_box_margin = shaped.mesh_box_margin;
+        body.mesh_cylinder_margin = shaped.mesh_cylinder_margin;
+        body.validate().ok()?;
+        Some(body)
+    };
+    build().map_or(-1, |body| {
+        WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+    })
+}
+
+/// Write ChBody::GetInertia and GetInvInertia (3 x 3) and ComputeQInertia (4 x 4), row by row: 34 values, or none for
+/// an unknown body.
+#[no_mangle]
+pub extern "C" fn body_inertia_tensors(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        geometry::DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(body.inertia_tensor().as_flattened());
+            out.extend(body.inverse_inertia_tensor().as_flattened());
+            out.extend(body.quaternion_inertia().as_flattened());
+            out.len()
+        })
+    })
+}
+
+/// ChBody::ForceToRest.
+#[no_mangle]
+pub extern "C" fn body_force_to_rest(id: usize) -> bool {
+    WORLD.with_borrow_mut(|world| world.body_mut(id).map(Body::force_to_rest).is_some())
+}
+
 fn install_mesh_body(mut body: Body, fixed: bool, nv: usize, nt: usize, sweep_radius: f64) -> i32 {
     let Some(mesh) = read_collision_mesh(nv, nt) else {
         return -1;
@@ -654,6 +752,7 @@ pub extern "C" fn mesh_self_contacts(nv: usize, nt: usize, sweep_radius: f64) ->
 
 mod dem;
 mod dem_units;
+mod dem_view;
 mod driveline;
 mod drivers;
 mod driving;
@@ -667,6 +766,8 @@ mod shaft_powertrain;
 mod shafts;
 mod slew;
 mod steering;
+mod subsystem;
+mod suspension;
 mod suspension_rig;
 mod timer;
 mod tire_fea;

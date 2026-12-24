@@ -32,6 +32,23 @@ fn near(actual: f64, expected: f64) {
 }
 
 #[test]
+fn a_disabled_body_does_not_reach_the_soil() {
+    // SCMLoader casts its rays through the collision system, which drops a body after ChBody::EnableCollision(false).
+    let mut world = System::default();
+    let id = world.add_body(skid());
+    let mut grid = grid();
+    grid.add_body(id, None, None).unwrap();
+    assert!(world.set_scm(Some(grid)));
+    assert!(world.set_collision_enabled(id, false));
+    world.step(0.01).unwrap();
+    assert_eq!(world.scm().unwrap().stats().hits, 0);
+    assert_eq!(world.body(id).unwrap().velocity, Vec3::ZERO);
+    assert!(world.set_collision_enabled(id, true));
+    world.step(0.01).unwrap();
+    assert_eq!(world.scm().unwrap().stats().hits, 9);
+}
+
+#[test]
 fn patch_width_damping_and_weighted_traction_drive_the_body() {
     for nsc in [false, true] {
         let mut world = System::default();
@@ -58,7 +75,9 @@ fn patch_width_damping_and_weighted_traction_drive_the_body() {
             Stats {
                 hits: 9,
                 patches: 1,
-                active: 9
+                active: 9,
+                // No active domain: every node is a candidate.
+                ray_casts: grid.dimensions()[0] * grid.dimensions()[1],
             }
         );
         let cell = grid.node(0, 0).unwrap();

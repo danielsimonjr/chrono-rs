@@ -23,6 +23,17 @@ thread_local! {
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Make `node` the node of this instance, compared with the recorded calls
+/// `want` of its rank.
+pub(super) fn open_node(node: RigReplayNode, want: Vec<Traffic>) {
+    NODE.with(|n| n.replace(Some((node, want))));
+}
+
+/// `f` of the node of this instance, None without one.
+pub(super) fn with_node<R>(f: impl FnOnce(&RigReplayNode) -> Option<R>) -> Option<R> {
+    NODE.with_borrow(|n| f(&n.as_ref()?.0))
+}
+
 fn status(r: Result<(), CosimError>) -> i32 {
     match r {
         Ok(()) => 0,
@@ -130,7 +141,7 @@ pub extern "C" fn cosim_replay_open(
         return false;
     };
     let want = trace.ranks.get(rank as usize).cloned().unwrap_or_default();
-    NODE.with(|n| n.replace(Some((node, want))));
+    open_node(node, want);
     true
 }
 
@@ -251,8 +262,8 @@ pub extern "C" fn cosim_use_scm_terrain(length: f64, width: f64, step_size: f64)
 }
 
 /// Give rank 1, before `cosim_initialize`, the physics of
-/// `ChVehicleCosimTerrainNodeGranularOMP` (SMC) from the specification text
-/// in INPUT (at most 64 KiB, at most 3840 particles), with the terrain step
+/// `ChVehicleCosimTerrainNodeGranularOMP` (SMC, or NSC with `nsc`) from the
+/// specification text in INPUT (at most 64 KiB, at most 3840 particles), with the terrain step
 /// size in s, settled for `settling_time` s; the path is the straight path
 /// of the patch length, as the C++ node gives it. False on another rank,
 /// after initialization or for an invalid specification or failed settling;
@@ -262,13 +273,21 @@ pub extern "C" fn cosim_use_granular_omp_terrain(
     step_size: f64,
     settling_time: f64,
     compiled_quirks: bool,
+    nsc: bool,
 ) -> bool {
     let Some(mut terrain) = INPUT.with_borrow(|b| {
         let text = std::str::from_utf8(b).ok()?;
-        GranularOmpTerrain::from_json(text, compiled_quirks).ok()
+        GranularOmpTerrain::from_json_with(
+            text,
+            super::vehicle_cosim_granular::contact_method(nsc),
+            compiled_quirks,
+        )
+        .ok()
     }) else {
         return false;
     };
+    // The instance also holds the trace.
+    terrain.set_limits(3840, if nsc { 6000 } else { 12_000 });
     terrain.step_size = step_size;
     terrain.settling_time = settling_time;
     NODE.with_borrow_mut(|n| {
@@ -626,6 +645,30 @@ pub extern "C" fn cosim_traffic_error(slot: u32) -> f64 {
     })
 }
 
+/// [cosim_traffic_error] over the calls the node has made so far: the
+/// recorded calls beyond them are not compared, so that a run that stops
+/// early (the tracked vehicle node after step 0) is measured; -(1 + k) when
+/// call k differs otherwise or the node made more calls than the trace.
+#[no_mangle]
+pub extern "C" fn cosim_traffic_error_so_far(slot: u32) -> f64 {
+    NODE.with_borrow(|n| {
+        let Some((node, want)) = n else {
+            return f64::NAN;
+        };
+        let got = node.traffic();
+        if slot > 3 {
+            return f64::NAN;
+        }
+        if got.len() > want.len() {
+            return -1. - want.len() as f64;
+        }
+        match traffic_error(got, &want[..got.len()]) {
+            Ok(e) => e[slot as usize],
+            Err(k) => -1. - k as f64,
+        }
+    })
+}
+
 /// Filtered slip and drawbar pull of the MBS node's rig, NaN on other ranks.
 #[no_mangle]
 pub extern "C" fn cosim_dbp_filtered(which: u32) -> f64 {
@@ -771,4 +814,35 @@ pub extern "C" fn dbp_rig_raw_dbp(motor_force: f64, time: f64) -> f64 {
 #[no_mangle]
 pub extern "C" fn dbp_rig_advance(lin_vel: f64, dbp: f64) -> bool {
     rig(|r| r.advance(lin_vel, dbp), false)
+}
+
+/// `OutputData` of the rigid tire node of this instance into INPUT, at its
+/// present state: `kind` 0 the lines of `results.dat`, 1 `mesh_info.dat`, 2
+/// the mesh state file, 3 the terrain force file. Returns the length plus
+/// one, or 0 on another rank, for a bypass tire, a non-finite state or
+/// another kind.
+#[no_mangle]
+pub extern "C" fn cosim_tire_output(kind: u32) -> usize {
+    let text = with_node(|node| match node {
+        RigReplayNode::Tire(r) => match &r.node.physics {
+            ReplayTire::Rigid(tire) => {
+                let files = tire.output()?;
+                match kind {
+                    0 => Some(files.results),
+                    1 => Some(files.mesh_info),
+                    2 => Some(files.mesh_state),
+                    3 => Some(files.terrain_force),
+                    _ => None,
+                }
+            }
+            ReplayTire::Bypass(_) => None,
+        },
+        _ => None,
+    });
+    let Some(text) = text else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n + 1
 }

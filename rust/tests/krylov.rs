@@ -73,6 +73,13 @@ fn check_solution(matrix_scale: f64, solution_scale: f64, options: KrylovOptions
         "reported {}, measured {residual}",
         result.relative_residual
     );
+    // The absolute residual ||b - A x|| of GetResidual (SphLinearSolver.h:67).
+    let absolute = residual * norm(rhs);
+    assert!(
+        (result.residual - absolute).abs() <= 1e-14 * norm(rhs),
+        "reported absolute {}, measured {absolute}",
+        result.residual
+    );
     result.iterations
 }
 
@@ -129,6 +136,7 @@ fn exact_initial_state_and_zero_rhs_take_no_iterations() {
         assert_eq!(exact.iterations, 0);
         assert_eq!(exact.x, EXACT);
         assert_eq!(exact.relative_residual, 0.);
+        assert_eq!(exact.residual, 0.);
         let zero = a.solve_krylov(&[0.; N], Some(&EXACT), options).unwrap();
         assert_eq!(zero.iterations, 0);
         assert_eq!(zero.x, [0.; N]);
@@ -277,5 +285,49 @@ fn diagonal_preconditioning_resolves_mixed_sign_pivots_in_one_iteration() {
             a.solve_krylov(&rhs, None, unscaled),
             Err(LinearError::NoConvergence)
         ));
+    }
+}
+
+/// `SetAbsRes` of SphLinearSolver (SphLinearSolver.h:79): the solve stops once `||b - A x||`
+/// is below the absolute tolerance even when the relative one is far from met
+/// (`nrmr < rel_res * nrmr0 || nrmr < abs_res`, SphLinearSolverBiCGStab.cpp:297). The default 0
+/// leaves only the relative test.
+#[test]
+fn an_absolute_tolerance_stops_the_solve_early() {
+    let a = operator(1.);
+    let rhs = apply(&EXACT);
+    let b = norm(rhs);
+    for method in [Gmres { restart: 30 }, Bicgstab] {
+        let strict = KrylovOptions {
+            method,
+            tolerance: 1e-14,
+            ..Default::default()
+        };
+        assert_eq!(strict.absolute_tolerance, 0.);
+        let full = a.solve_krylov(&rhs, None, strict).unwrap();
+        let loose = KrylovOptions {
+            absolute_tolerance: 1e-3 * b,
+            ..strict
+        };
+        let early = a.solve_krylov(&rhs, None, loose).unwrap();
+        assert!(early.residual <= 1e-3 * b, "{} {b}", early.residual);
+        assert!(early.relative_residual > 1e-14);
+        assert!(
+            early.iterations < full.iterations,
+            "{} {}",
+            early.iterations,
+            full.iterations
+        );
+        // A negative or non-finite absolute tolerance is refused.
+        for bad in [-1., f64::NAN, f64::INFINITY] {
+            let options = KrylovOptions {
+                absolute_tolerance: bad,
+                ..strict
+            };
+            assert!(matches!(
+                a.solve_krylov(&rhs, None, options),
+                Err(LinearError::InvalidInput)
+            ));
+        }
     }
 }

@@ -86,7 +86,7 @@ struct Side {
 }
 
 // ChJoint::REVOLUTE uses a separate rotational coefficient about local Z.
-fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
+pub(crate) fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
     let mut matrix = [[0.; 6]; 6];
     for (i, value) in [linear, linear, linear, rotational, rotational, axial]
         .into_iter()

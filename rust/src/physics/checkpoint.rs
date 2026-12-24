@@ -45,6 +45,8 @@ const SMC_TAG: [u8; 4] = *b"SM01";
 const SMC_FORCE_TAG: [u8; 4] = *b"SP01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
+// The bodies with collision switched off (ChBody::EnableCollision), before the mesh trees that read the switch.
+const COLLIDE_TAG: [u8; 4] = *b"CE01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
@@ -228,12 +230,17 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             Some(())
         }
         Response::Degressive {
-            coefficient,
+            coefficients: [closing, opening],
             compression,
             expansion,
         } => {
-            w.u8(3)?;
-            w.f64(*coefficient)?;
+            // Records with one coefficient for both strokes keep their form.
+            let split = closing != opening;
+            w.u8(if split { 5 } else { 3 })?;
+            w.f64(*closing)?;
+            if split {
+                w.f64(*opening)?;
+            }
             w.f64(*compression)?;
             w.f64(*expansion)
         }
@@ -303,11 +310,14 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
             }
             Some(Response::Map { deformation, rows })
         }
-        3 => Some(Response::Degressive {
-            coefficient: r.f64()?,
-            compression: r.f64()?,
-            expansion: r.f64()?,
-        }),
+        3 => {
+            let coefficient = r.f64()?;
+            Some(Response::Degressive {
+                coefficients: [coefficient; 2],
+                compression: r.f64()?,
+                expansion: r.f64()?,
+            })
+        }
         4 => {
             let mut v = [0.; 6];
             for x in &mut v {
@@ -317,6 +327,16 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
                 window: [v[0], v[1]],
                 midstroke: [v[2], v[3]],
                 bump: [v[4], v[5]],
+            })
+        }
+        5 => {
+            let coefficients = [r.f64()?, r.f64()?];
+            // Equal coefficients are written with tag 3.
+            (coefficients[0] != coefficients[1]).then_some(())?;
+            Some(Response::Degressive {
+                coefficients,
+                compression: r.f64()?,
+                expansion: r.f64()?,
             })
         }
         _ => None,
@@ -1785,7 +1805,7 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
         .iter()
         .map(|&id| {
             let b = &system.bodies[id];
-            (b.family, b.mask)
+            (b.family, b.partners())
         })
         .collect();
     system.sweep.mesh_tree = Some(tree);
@@ -2319,6 +2339,21 @@ impl System {
                 }
             }
         }
+        let disabled = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, b)| (!b.collide).then_some(id));
+        let count = disabled.clone().count();
+        if count != 0 {
+            for byte in COLLIDE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for id in disabled {
+                w.usize(id)?;
+            }
+        }
         // Omit bodies without slots. Within a body, zero loads still occupy
         // a slot so existing accumulator indices remain valid after restore.
         let populated = self
@@ -2609,6 +2644,7 @@ impl System {
             SMC_FORCE_TAG,
             MESH_MODE_TAG,
             MOTION_TAG,
+            COLLIDE_TAG,
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
@@ -2891,6 +2927,12 @@ impl System {
                 }
                 MOTION_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 1, Body::read_motion)?;
+                }
+                COLLIDE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 0, |_, body| {
+                        body.collide = false;
+                        Some(())
+                    })?;
                 }
                 ACCUMULATOR_TAG => {
                     // Each body has a slot count and at least one force/torque pair.
@@ -3746,7 +3788,12 @@ mod tests {
         let dampers = [
             damper_map(),
             Response::Degressive {
-                coefficient: 30.,
+                coefficients: [30.; 2],
+                compression: 0.5,
+                expansion: 0.25,
+            },
+            Response::Degressive {
+                coefficients: [30., 70.],
                 compression: 0.5,
                 expansion: 0.25,
             },
@@ -3801,7 +3848,7 @@ mod tests {
         };
         let zero = Response::Linear(0.);
         let degressive = Response::Degressive {
-            coefficient: 1.,
+            coefficients: [1.; 2],
             compression: 1.,
             expansion: 2.,
         };
@@ -3823,7 +3870,7 @@ mod tests {
             record(
                 zero,
                 Response::Degressive {
-                    coefficient: -1.,
+                    coefficients: [1., -1.],
                     compression: 1.,
                     expansion: 1.,
                 },

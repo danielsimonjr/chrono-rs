@@ -139,12 +139,17 @@ const assert = require("node:assert/strict");
             const overlap = options.radius - wallArm;
             const normalImpulse = 0.001 * options.stiffness * overlap * Math.sqrt(overlap / options.radius);
             let rollingError = 0;
-            for (const contact of [{}, { rollingResistance }, { rollingResistance, friction: sliding(0.5) }]) {
-                const name = !contact.rollingResistance ? "default rolling" :
-                    contact.friction ? "rolling and sliding" : "rolling only";
+            // computeRollingAngAcc of ChDemHelpers.cuh gives no resistance in the
+            // frictionless mode. A friction law without tangential stiffness and
+            // damping has rolling resistance and no sliding force.
+            const rolling = { rollingResistance, friction: { coefficient: 0.5, stiffness: 0, damping: 0 } };
+            for (const [name, contact] of [["default rolling", {}], ["frictionless rolling", { rollingResistance }],
+                ["rolling only", rolling], ["rolling and sliding", { rollingResistance, friction: sliding(0.5) }]]) {
                 const error = await frictionStep(name, rollers, contact, sim => {
-                    const pairLoss = (contact.rollingResistance?.pair ?? 0) * normalImpulse * pairArm / inertia;
-                    const wallLoss = (contact.rollingResistance?.wall ?? 0) * normalImpulse * wallArm / inertia;
+                    const active = contact.friction ? rollingResistance : { pair: 0, wall: 0 };
+                    const slides = contact.friction?.stiffness > 0;
+                    const pairLoss = active.pair * normalImpulse * pairArm / inertia;
+                    const wallLoss = active.wall * normalImpulse * wallArm / inertia;
                     // Sliding torque follows the measured tangential impulse.
                     // Rolling torque is opposite on the two spheres and leaves axial spin alone.
                     const pairSlip = sim.particle(0).velocity[1] * options.mass * pairArm / inertia;
@@ -152,7 +157,7 @@ const assert = require("node:assert/strict");
                     const slowSlip = -sim.particle(3).velocity[0] * options.mass * wallArm / inertia;
                     const [a, b, floor, slow] = rollers.map((_, i) => sim.angularVelocity(i));
                     const near = (v, expected) => Math.abs(v - expected) < 1e-5;
-                    return (contact.friction ? pairSlip < 0 && wallSlip < 0 : pairSlip === 0 && wallSlip === 0)
+                    return (slides ? pairSlip < 0 && wallSlip < 0 : pairSlip === 0 && wallSlip === 0)
                         && near(a[2], 2 + pairSlip - pairLoss) && near(b[2], 1 + pairSlip + pairLoss)
                         && near(floor[1], 2 + wallSlip - wallLoss) && near(slow[1], 1 / 1024 + slowSlip)
                         && near(a[0], 3) && near(floor[2], 3) && near(slow[2], 3);

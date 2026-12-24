@@ -16,6 +16,7 @@ mod description;
 mod double_pin;
 mod drive;
 mod idler;
+mod inertia;
 mod json;
 mod rig_dynamics;
 mod shoe;
@@ -23,9 +24,13 @@ mod simple;
 mod single_pin;
 mod sprocket;
 mod test_rig;
+mod visual;
 mod wheel;
-pub use assembly::SinglePinAssembly;
-pub use band::{BandBox, BandShoe, BendingSpring, ToothArc, ToothArcs};
+pub use assembly::{PinLink, ShockLink, TensionerLink, TrackAssembly};
+pub use band::{
+    BandBox, BandContacts, BandFeature, BandHit, BandLayout, BandShoe, BandSpec, BandWheel,
+    BendingSpring, ToothArc, ToothArcs,
+};
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
@@ -51,6 +56,7 @@ pub use drive::{
     ShoeState, TrackBelt, TrackState,
 };
 pub use idler::{CarrierPose, Idler, Tensioner};
+pub use inertia::PartInertia;
 pub use rig_dynamics::{RigDynamics, VEHICLE_BB_ITERATIONS};
 pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};
@@ -63,6 +69,7 @@ pub use test_rig::{
     RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
     TrackTestRig, MAX_TABLE_NUMBERS,
 };
+pub use visual::{Rgb, TrackVisuals, VisualLink, VisualPart, VisualSelection, VisualShape};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 
 /// Read the differential torque bias for [simple_split] from a Chrono

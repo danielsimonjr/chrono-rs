@@ -120,6 +120,14 @@ pub struct DamperLoads {
 }
 
 impl DamperSuspension {
+    /// `GetTemplateName` of ChTranslationalDamperSuspension and ChRotationalDamperSuspension.
+    pub fn template_name(&self) -> &'static str {
+        match self.shock {
+            Shock::Translational { .. } => "TranslationalDamperSuspension",
+            Shock::Rotational(_) => "RotationalDamperSuspension",
+        }
+    }
+
     pub fn valid(&self) -> bool {
         let points = [
             self.arm_com,

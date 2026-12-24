@@ -131,7 +131,7 @@ fn replay_table(text: &str, quirks: bool, scenes: &[f64]) -> (f64, f64, usize) {
 
 #[test]
 fn compiled_unit_matches_every_scene() {
-    let (load, point, n) = replay(true, &[0., 1., 2., 3., 4.]);
+    let (load, point, n) = replay(true, &[0., 1., 2., 3., 4., 5.]);
     assert_eq!(n, rows().len());
     println!("fmu-tire quirks: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
@@ -146,7 +146,7 @@ fn documented_unit_matches_where_both_agree() {
 fn documented_unit_matches_the_corrected_class() {
     // Every scene of the default against the real ChTMeasyTire with the contact plane at
     // terrain_height and the bristles integrated over each step, with the tolerances above.
-    let (load, point, n) = replay_table(PLANE, false, &[0., 1., 2., 3., 4.]);
+    let (load, point, n) = replay_table(PLANE, false, &[0., 1., 2., 3., 4., 5.]);
     assert_eq!(n, table(PLANE).len());
     println!("fmu-tire-plane default: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
@@ -342,4 +342,22 @@ fn degenerate_normals_give_finite_loads_or_a_refusal() {
             }
         }
     }
+}
+
+/// The FMU entry points: exitInitializationModeIMPL is `Model::initialize` (CreateTire: the
+/// tire file read at exit), doStepIMPL is `Model::advance`, whose `place` sets the spindle and
+/// the LocalTerrain before each step (SynchronizeTire). The FmuComponent table is
+/// `vehicle_units::force_element_tire`.
+#[test]
+fn model_hooks_are_the_fmu_entry_points() {
+    let mut m = ForceElementTire::new(vec![(TIRE_FILE.into(), TIRE.into())]).unwrap();
+    assert!(m.initialize().is_some());
+    // Without the spindle and terrain inputs that the replay sets before each step, the step
+    // is refused, directly and through the component.
+    let mut time = 0.;
+    assert!(m.advance(&mut time, 0., 1e-3).is_none());
+    assert!(unit(false, 1e-3).do_step(0., 1e-3).is_none());
+    let mut missing = ForceElementTire::new(Vec::new()).unwrap();
+    assert!(missing.initialize().is_none(), "no tire file");
+    assert!(chrono_rs::fmi2::vehicle_units::force_element_tire().is_ok());
 }

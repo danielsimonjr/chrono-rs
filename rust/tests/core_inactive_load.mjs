@@ -1,13 +1,13 @@
 // Replays rust/tests/core-inactive-load.csv (src/tests/rust/core-inactive-load.sh) through Wasm with the tolerances of
 // core_inactive_load.rs: a ChLoadBodyBodyBushingGeneric reads the stored velocity of a fixed body, while the step
-// keeps that body at rest. 1e-11 without a stored angular velocity; 1e-8 with one, an open gap that
-// core_inactive_load.rs describes (the drift of the velocity in the R loop of ChLoad.cpp:450-454).
+// keeps that body at rest. 1e-11 without a stored angular velocity; 1e-9 with one, for the rounding of the difference
+// quotients that core_inactive_load.rs describes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
 const tolerance = 1e-11;
-const spinTolerance = 1e-8;
+const spinTolerance = 1e-9;
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("core-inactive-load.csv", import.meta.url), "utf8");
