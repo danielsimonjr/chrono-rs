@@ -4,16 +4,21 @@
 //!
 //! The step is composed of the kernels of this module's siblings, each compared with its C++
 //! kernel on its own: the neighbor search of [super::grid] (ArrangeData and NeighborSearch), the
-//! Adami boundary of [super::boundary], the rates of [super::cfd] and [super::crm], the shifting
+//! Adami or Holmes boundary of [super::boundary], the rates of [super::cfd] and [super::crm], the shifting
 //! velocity of [super::shifting], the fluid step of [super::dynamics] and the stress step
 //! [super::crm::tau_euler_step]. One step:
 //!
-//! 1. sorts the markers by grid cell and lists the neighbors of each (every marker is active:
-//!    the active domains of the C++ are not used),
+//! 1. updates the activity of each marker (`UpdateActivityD`): with active boxes around the bodies
+//!    ([System::set_active_domain], after [System::set_free_flow_duration]) a particle outside
+//!    every box sleeps and loses its velocity, and a fluid particle outside the domain along a
+//!    non-periodic axis or a marker outside every box grown by 2 h_multiplier h takes no part in
+//!    the step; then it sorts the listed markers by grid cell and lists the neighbors of each,
+//!    the others keep their state,
 //! 2. for RK2 copies the sorted state (`y_tmp`), evaluates the forces on `y` (boundary state,
 //!    rates, shifting velocity), takes the half step `y_tmp += dt / 2 f(y)` (`EulerStep_D`),
 //!    evaluates the forces on `y_tmp` with the neighbor lists of the step start and takes the
-//!    full step `y += dt f(y_tmp)`; Euler evaluates once and steps once,
+//!    full step `y += dt f(y_tmp)`; Euler evaluates once and steps once; a sleeping particle
+//!    does not move (`EulerStep_D` skips activity 0),
 //! 3. writes the fluid and wall markers back in original order (`CopySortedToOriginal`).
 //!
 //! The full step moves a particle with its velocity at the step start plus the shifting velocity
@@ -29,8 +34,12 @@
 //! schedule ([Config::density_reinit_steps]). [Config::from_description] takes the settings of a
 //! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
 //! multibody system. [Integrator::Implicit] runs the implicit step of [super::isph] for the fluid
-//! problem. Upstream behaviour not ported: the variable time step, the active domains, inlet
-//! boundaries, the Holmes boundary and FEA solids.
+//! problem. [System::set_variable_time_step] gives `computeTimeStep` ([System::current_step_size])
+//! for the sub-steps of [crate::fsi::FsiSystem]. Not ported: FEA solids, and active
+//! domains with the implicit step or with a proximity search that skips steps. Two settings are
+//! refused because they have no compiled behaviour: `IntegrationScheme::VERLET`, for which
+//! `DoStepDynamics` has no case, and `BCType::INLET_OUTLET`, whose kernel launch is commented out
+//! (SphFluidDynamics.cu:1010).
 //!
 //! `SphForceWCSPH::ForceSPH` passes its evaluation counter, not zero, to `calcRho_kernel`, which
 //! writes the density only for zero (SphForceWCSPH.cu:644 and :655): the compiled
@@ -163,6 +172,13 @@ pub struct Config {
     /// multiple of this (at least 1, the default), and after a change of the markers or the domain;
     /// the steps between reuse the sorted order and the neighbor lists of the last search.
     pub proximity_search_steps: u32,
+    /// `use_variable_time_step`: [System::current_step_size] follows the flow. The caller of
+    /// [System::step] gives the step size; the coupling loop of `fsi::FsiSystem` asks for it.
+    pub variable_time_step: bool,
+    /// `boundary_method`: how the boundary markers take their state from the fluid in the explicit
+    /// step (Adami is the default of `ChFsiFluidSystemSPH`). The implicit step reads no method, as
+    /// `SphForceISPH`.
+    pub boundary_method: Method,
 }
 
 /// A marker state in the layout of the C++ marker arrays.
@@ -265,6 +281,8 @@ struct Body {
     /// Marker positions in the body frame (m).
     local: Vec<Vec3>,
     state: BodyState,
+    /// The active box of `SetActiveDomainBody` in the body frame (m), if set.
+    active_box: Option<(Vec3, Vec3)>,
 }
 
 /// Failure of a system call. A failed call leaves the system unchanged.
@@ -300,6 +318,53 @@ pub struct System {
     /// search, which the steps between searches reuse; None forces a search.
     frame: u64,
     neighbors: Option<grid::Neighbors>,
+    /// The markers that the last proximity search listed: the first entries of its order.
+    listed: usize,
+    /// The size of the default active box of `SetActiveDomain` (m), if set.
+    default_box: Option<Vec3>,
+    /// `free_flow_duration` (s): no particle sleeps before it.
+    free_flow_duration: f64,
+    /// The least Courant-viscous and acceleration time steps of the last step (s).
+    time_step_limits: (f64, f64),
+}
+
+// TransformAABB of SphDataManager.cu: the box of the body frame in absolute axes, from the rows
+// of the rotation matrix of the body quaternion and the products with each corner coordinate.
+fn transform_aabb(min: Vec3, max: Vec3, b: &BodyState) -> (Vec3, Vec3) {
+    let q = b.orientation;
+    let (e0, e1, e2, e3) = (q.w, q.x, q.y, q.z);
+    let row = |a: f64, b: f64, c: f64| [2. * a, 2. * b, 2. * c];
+    let r = [
+        row(
+            0.5 - e2 * e2 - e3 * e3,
+            e1 * e2 - e0 * e3,
+            e1 * e3 + e0 * e2,
+        ),
+        row(
+            e1 * e2 + e0 * e3,
+            0.5 - e1 * e1 - e3 * e3,
+            e2 * e3 - e0 * e1,
+        ),
+        row(
+            e1 * e3 - e0 * e2,
+            e2 * e3 + e0 * e1,
+            0.5 - e1 * e1 - e2 * e2,
+        ),
+    ];
+    let (lo, hi) = ([min.x, min.y, min.z], [max.x, max.y, max.z]);
+    let p = [b.position.x, b.position.y, b.position.z];
+    let (mut out_lo, mut out_hi) = (p, p);
+    for i in 0..3 {
+        for j in 0..3 {
+            let (a, c) = (r[i][j] * lo[j], r[i][j] * hi[j]);
+            out_lo[i] += if a < c { a } else { c };
+            out_hi[i] += if a < c { c } else { a };
+        }
+    }
+    (
+        Vec3::new(out_lo[0], out_lo[1], out_lo[2]),
+        Vec3::new(out_hi[0], out_hi[1], out_hi[2]),
+    )
 }
 
 fn h_multiplier(kernel: Kernel) -> f64 {
@@ -604,6 +669,10 @@ impl System {
             density_counter: 0,
             frame: 0,
             neighbors: None,
+            listed: 0,
+            default_box: None,
+            free_flow_duration: 0.,
+            time_step_limits: (f64::MAX, f64::MAX),
         })
     }
 
@@ -735,6 +804,7 @@ impl System {
         self.bodies.push(Body {
             local: local.to_vec(),
             state,
+            active_box: None,
         });
         self.loads.push((Vec3::ZERO, Vec3::ZERO));
         self.place_body(id);
@@ -778,6 +848,155 @@ impl System {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// `ChFsiFluidSystemSPH::SetGravitationalAcceleration` (m/s²): the gravity of the following
+    /// steps (the initial depth pressure keeps the gravity it was built with). False, unchanged,
+    /// for a non-finite vector.
+    pub fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        let ok = gravity.is_finite();
+        if ok {
+            self.config.gravity = gravity;
+        }
+        ok
+    }
+
+    /// `ChFsiFluidSystemSPH::SetBoundaryType`. Returns false once a step has run (unchanged): the
+    /// C++ takes the call only before `Initialize`.
+    pub fn set_boundary_method(&mut self, method: Method) -> bool {
+        if self.frame != 0 {
+            return false;
+        }
+        self.config.boundary_method = method;
+        true
+    }
+
+    /// `use_variable_time_step` of `ChFsiParamsSPH`: [Self::current_step_size] follows the flow.
+    pub fn set_variable_time_step(&mut self, on: bool) {
+        self.config.variable_time_step = on;
+    }
+
+    /// The least Courant-viscous and acceleration time steps of the fluid markers in the last
+    /// force evaluation of the last step (s), `h / (c + max |v_ij . r_ij| / |r_ij|)` and
+    /// `sqrt(h / |dv/dt|)`; the largest float before a step and for the implicit step.
+    pub fn time_step_limits(&self) -> (f64, f64) {
+        self.time_step_limits
+    }
+
+    /// `GetCurrentStepSize` with the variable time step: `computeTimeStep`, 0.3 times the smaller
+    /// of [Self::time_step_limits], from the second step on; None with the fixed step or before the
+    /// first step (the caller's fixed step applies).
+    pub fn current_step_size(&self) -> Option<f64> {
+        let (c, a) = self.time_step_limits;
+        (self.config.variable_time_step && self.frame != 0).then(|| 0.3 * c.min(a))
+    }
+
+    /// `ChFsiFluidSystemSPH::SetActiveDomain`: the active box of every body without its own box,
+    /// `box_dim` (m) centered on the body reference frame. False, unchanged, for a negative or
+    /// non-finite size.
+    pub fn set_active_domain(&mut self, box_dim: Vec3) -> bool {
+        let ok = box_dim.is_finite() && box_dim.x >= 0. && box_dim.y >= 0. && box_dim.z >= 0.;
+        if ok {
+            self.default_box = Some(box_dim);
+            self.neighbors = None;
+        }
+        ok
+    }
+
+    /// `ChFsiFluidSystemSPH::SetActiveDomainBody`: the active box of body `id` in its frame (m).
+    /// False, unchanged, for an unknown body or an inverted or non-finite box.
+    pub fn set_active_domain_body(&mut self, id: usize, min: Vec3, max: Vec3) -> bool {
+        let ok = min.is_finite()
+            && max.is_finite()
+            && min.x <= max.x
+            && min.y <= max.y
+            && min.z <= max.z;
+        match self.bodies.get_mut(id) {
+            Some(b) if ok => {
+                b.active_box = Some((min, max));
+                self.neighbors = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `ChFsiFluidSystemSPH::SetFreeFlowDuration` (s): every particle stays active before it.
+    /// False, unchanged, for a negative or non-finite duration.
+    pub fn set_free_flow_duration(&mut self, duration: f64) -> bool {
+        let ok = duration.is_finite() && duration >= 0.;
+        if ok {
+            self.free_flow_duration = duration;
+        }
+        ok
+    }
+
+    /// The active domains in absolute axes (`UpdateActiveDomains` with `TransformAABB`), one per
+    /// body, the extended box grown by 2 h_multiplier h; None without any active box.
+    pub fn active_domains(&self) -> Option<Vec<dynamics::ActiveDomain>> {
+        let local: Vec<Option<(Vec3, Vec3)>> = self
+            .bodies
+            .iter()
+            .map(|b| {
+                b.active_box
+                    .or(self.default_box.map(|d| (d * -0.5, d * 0.5)))
+            })
+            .collect();
+        if local.iter().all(Option::is_none) {
+            return None;
+        }
+        let envelope = Vec3::splat(2. * h_multiplier(self.config.kernel) * self.config.h);
+        Some(
+            self.bodies
+                .iter()
+                .zip(local)
+                .map(|(b, l)| match l {
+                    None => dynamics::ActiveDomain {
+                        inverted: true,
+                        ..Default::default()
+                    },
+                    Some((lo, hi)) => {
+                        let (active_min, active_max) = transform_aabb(lo, hi, &b.state);
+                        let (extended_min, extended_max) =
+                            transform_aabb(lo - envelope, hi + envelope, &b.state);
+                        dynamics::ActiveDomain {
+                            inverted: false,
+                            active_min,
+                            active_max,
+                            extended_min,
+                            extended_max,
+                        }
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// UpdateActivityD on `m` at the start of a step: the activity and extended activity of each
+    /// marker (1, 0 asleep, -1 outside the domain); sleeping and outside markers lose their
+    /// velocity.
+    fn update_activity(&self, m: &mut Arrays) -> Vec<(i32, i32)> {
+        let c = &self.config;
+        let domain = dynamics::Domain {
+            origin: c.domain_min,
+            dims: c.domain_max - c.domain_min,
+            periodic: c.periodic,
+            free_flow_duration: self.free_flow_duration,
+        };
+        let domains = self.active_domains();
+        (0..m.len())
+            .map(|i| {
+                let mut marker = dynamics::Marker {
+                    position: m.position[i],
+                    velocity: m.velocity[i],
+                    rho_pres_mu: m.rho_pres_mu[i],
+                };
+                let a =
+                    dynamics::update_activity(&mut marker, &domain, domains.as_deref(), self.time);
+                m.velocity[i] = marker.velocity;
+                a
+            })
+            .collect()
     }
 
     /// Integrate the Cam-Clay specific volume of the RK2 stages as compiled. `CrmCalcRHS_D`
@@ -847,11 +1066,25 @@ impl System {
             .iter()
             .map(|r| super::is_fluid(r[3]))
             .collect();
-        let active: Vec<u32> = (0..n as u32).collect();
+        // UpdateActivity: the activity of each marker; the proximity search lists the markers of
+        // extended activity 1 (fillActiveListD). A sleeping marker is a neighbor that does not
+        // move; a marker outside the extended boxes or the domain takes no part in the step.
+        let uses_domains = self.active_domains().is_some();
+        if uses_domains
+            && (c.proximity_search_steps != 1 || matches!(c.integrator, Integrator::Implicit(_)))
+        {
+            return Err(Error::InvalidInput);
+        }
+        let mut base = self.state.clone();
+        let activity = self.update_activity(&mut base);
+        let active: Vec<u32> = (0..n as u32)
+            .filter(|&i| activity[i as usize].1 == 1)
+            .collect();
         // ProximitySearch at every num_proximity_search_steps-th step (or when forced); the
         // steps between keep the sorted order and the lists. The sorted arrays that the C++ keeps
         // equal the original ones gathered in that order: CopySortedToOriginal copies every field
         // back and UpdateBodyMarkerState places the body markers in both.
+        let mut listed = self.listed;
         let nb = match &self.neighbors {
             Some(nb)
                 if !self
@@ -860,15 +1093,45 @@ impl System {
             {
                 nb.clone()
             }
-            _ => grid::neighbor_search(&search, &self.state.position, &fluid, &active)
-                .map_err(Error::Search)?,
+            _ => {
+                listed = active.len();
+                let mut nb = grid::neighbor_search(&search, &base.position, &fluid, &active)
+                    .map_err(Error::Search)?;
+                // The markers left out follow the listed ones, each with itself as its only
+                // neighbor; they are restored after the step, as the C++ never copies them back.
+                let mut listed = vec![false; n];
+                for &i in &nb.order {
+                    listed[i as usize] = true;
+                }
+                for i in (0..n as u32).filter(|&i| !listed[i as usize]) {
+                    nb.list.push(nb.order.len() as u32);
+                    nb.order.push(i);
+                    nb.start.push(nb.list.len() as u32);
+                }
+                nb
+            }
         };
         let order = &nb.order;
         let mut sorted_of = vec![0usize; n];
         for (k, &i) in order.iter().enumerate() {
             sorted_of[i as usize] = k;
         }
-        let mut y = self.state.gather(order);
+        if self
+            .bodies
+            .iter()
+            .enumerate()
+            .any(|(id, _)| self.body_range(id).any(|k| activity[k].1 != 1))
+        {
+            // CalcRigidForces_D would read the sorted slot of a body marker that is not listed.
+            return Err(Error::InvalidInput);
+        }
+        // EulerStep_D moves only the listed markers of activity 1 (activityIdentifierSortedD).
+        let moving: Vec<bool> = order
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| k < listed && activity[i as usize].0 == 1)
+            .collect();
+        let mut y = base.gather(order);
         // updateBCEAcc (CalcRigidBceAcceleration_D): the acceleration of each body marker, zero
         // for the others; the centripetal term first, then the tangential one.
         let mut acc = vec![Vec3::ZERO; n];
@@ -884,6 +1147,8 @@ impl System {
             }
         }
         let mut record = StepRecord::default();
+        // The time steps of the last force evaluation (none for the implicit step).
+        let mut last_steps = vec![(f64::MAX, f64::MAX); n];
         let mut counter = self.density_counter;
         let mut eval = |m: &mut Arrays, record: &mut StepRecord| -> Result<SortedRates, Error> {
             // ForceSPH: the re-initialisation passes the counter, not zero, to calcRho_kernel,
@@ -967,6 +1232,7 @@ impl System {
                     d_tau_off: vec![Vec3::ZERO; n],
                     free_surface: vec![false; n],
                     volumetric_rate: vec![None; n],
+                    time_steps: vec![(f64::MAX, f64::MAX); n],
                 };
                 record.rates.push(r.unsorted(&sorted_of));
                 // CalcRigidForces_D sums derivVelRho without the marker mass for ISPH.
@@ -988,24 +1254,26 @@ impl System {
             Integrator::Rk2 | Integrator::Symplectic => {
                 let mut half = y.clone();
                 let r1 = eval(&mut y, &mut record)?;
-                self.euler(&mut half, &r1, 0.5 * dt, dynamics::Step::Euler)?;
+                self.euler(&mut half, &r1, 0.5 * dt, dynamics::Step::Euler, &moving)?;
                 record.half_step = Some(half.gather(&sorted_of_u32(&sorted_of)));
                 let r2 = eval(&mut half, &mut record)?;
+                last_steps.clone_from(&r2.time_steps);
                 let last = if c.integrator == Integrator::Symplectic {
                     dynamics::Step::Midpoint
                 } else {
                     dynamics::Step::Euler
                 };
-                self.euler(&mut y, &r2, dt, last)?;
+                self.euler(&mut y, &r2, dt, last, &moving)?;
             }
             Integrator::Euler => {
                 let r1 = eval(&mut y, &mut record)?;
-                self.euler(&mut y, &r1, dt, dynamics::Step::Euler)?;
+                last_steps.clone_from(&r1.time_steps);
+                self.euler(&mut y, &r1, dt, dynamics::Step::Euler, &moving)?;
             }
         }
-        // CopySortedToOriginal(NON_SOLID).
-        let mut next = self.state.clone();
-        for (k, &i) in order.iter().enumerate() {
+        // CopySortedToOriginal(NON_SOLID) of the listed markers.
+        let mut next = base;
+        for (k, &i) in order.iter().enumerate().take(listed) {
             let i = i as usize;
             if y.rho_pres_mu[k][3] < 0.5 {
                 next.position[i] = y.position[k];
@@ -1029,7 +1297,14 @@ impl System {
         self.state = next;
         self.density_counter = counter;
         self.frame += 1;
-        self.neighbors = Some(nb);
+        // computeTimeStep over the listed markers: the least of each kind.
+        self.time_step_limits = last_steps[..listed]
+            .iter()
+            .fold((f64::MAX, f64::MAX), |(c, a), &(x, y)| (c.min(x), a.min(y)));
+        // The lists serve the steps up to the next search; with a search at every step they are
+        // never read again, so the system does not hold them.
+        self.neighbors = (c.proximity_search_steps > 1).then_some(nb);
+        self.listed = listed;
         for id in 0..self.bodies.len() {
             self.place_body(id);
         }
@@ -1111,7 +1386,7 @@ impl System {
         };
         let out = boundary::apply(
             &c.boundary(),
-            Method::Adami,
+            c.boundary_method,
             c.problem,
             &markers,
             start,
@@ -1134,6 +1409,7 @@ impl System {
             d_tau_off: vec![Vec3::ZERO; n],
             free_surface: vec![false; n],
             volumetric_rate: vec![None; n],
+            time_steps: vec![(f64::MAX, f64::MAX); n],
         };
         let mut divergence = vec![0.; n];
         match c.problem {
@@ -1146,6 +1422,9 @@ impl System {
                 };
                 for k in 0..n {
                     let rate = cfd::rhs(&p, &s, start, list, k).map_err(|_| Error::NotFinite)?;
+                    if super::is_fluid(m.rho_pres_mu[k][3]) {
+                        r.time_steps[k] = (rate.courant_dt, rate.acceleration_dt);
+                    }
                     r.deriv[k] = rate.deriv_vel_rho;
                     r.free_surface[k] = rate.free_surface;
                     divergence[k] = rate.nabla_r;
@@ -1166,6 +1445,9 @@ impl System {
                     for k in 0..n {
                         let rate =
                             crm::rhs(&p, &s, start, list, k).map_err(|_| Error::NotFinite)?;
+                        if super::is_fluid(m.rho_pres_mu[k][3]) {
+                            r.time_steps[k] = (rate.courant_dt, rate.acceleration_dt);
+                        }
                         r.deriv[k] = rate.deriv_vel_rho;
                         r.d_tau_diag[k] = rate.d_tau_diag;
                         r.d_tau_off[k] = rate.d_tau_off;
@@ -1205,6 +1487,7 @@ impl System {
         r: &SortedRates,
         dt: f64,
         kind: dynamics::Step,
+        moving: &[bool],
     ) -> Result<(), Error> {
         let c = &self.config;
         let eos = dynamics::State {
@@ -1215,7 +1498,7 @@ impl System {
         };
         let crm_params = c.crm(self.marker_mass);
         for k in 0..m.len() {
-            if is_bce(m.rho_pres_mu[k][3]) {
+            if is_bce(m.rho_pres_mu[k][3]) || !moving[k] {
                 continue;
             }
             let d = r.deriv[k];
@@ -1394,9 +1677,8 @@ impl Config {
     /// of a CRM problem and the gravity of the description, with the density, viscosity, sound
     /// speed and base pressure of `props` ([Problem::from_description]). The computational
     /// domain is left empty for [System::from_problem]. A setting that this driver does not
-    /// honour is refused: a boundary method other than Adami, the VERLET scheme (which has no
-    /// step), the variable time step and the consistent discretizations. A
-    /// `num_proximity_search_steps` below 1 is invalid.
+    /// honour is refused: the VERLET scheme (`DoStepDynamics` has no case for it) and the consistent discretizations. A `num_proximity_search_steps` below 1 is
+    /// invalid.
     ///
     /// [Problem::from_description]: super::problem::Problem::from_description
     pub fn from_description(
@@ -1418,10 +1700,7 @@ impl Config {
             }),
             _ => return Err(problem::Error::Unsupported),
         };
-        if sph.boundary_method != Method::Adami
-            || sph.use_variable_time_step
-            || sph.use_consistent_gradient_discretization
-            || sph.use_consistent_laplacian_discretization
+        if sph.use_consistent_gradient_discretization || sph.use_consistent_laplacian_discretization
         {
             return Err(problem::Error::Unsupported);
         }
@@ -1483,6 +1762,8 @@ impl Config {
                 .ok()
                 .filter(|&n| n >= 1)
                 .ok_or(problem::Error::InvalidInput)?,
+            variable_time_step: sph.use_variable_time_step,
+            boundary_method: sph.boundary_method,
         };
         if !config.valid() {
             return Err(problem::Error::InvalidInput);
@@ -1520,6 +1801,9 @@ struct SortedRates {
     free_surface: Vec<bool>,
     /// The volumetric strain rate of each MCC marker (`pcEvSv.y`).
     volumetric_rate: Vec<Option<f64>>,
+    /// The Courant-viscous and acceleration time steps of each fluid marker (s), the largest
+    /// float for the others (`courantViscousTimeStepD`, `accelerationTimeStepD`).
+    time_steps: Vec<(f64, f64)>,
 }
 
 impl SortedRates {
@@ -1578,6 +1862,8 @@ mod tests {
             periodic: [false; 3],
             density_reinit_steps: i32::MAX as u32,
             proximity_search_steps: 1,
+            variable_time_step: false,
+            boundary_method: Method::Adami,
         }
     }
 
@@ -1669,11 +1955,23 @@ mod tests {
             [t.config.rho0, 0., t.config.mu0]
         );
         assert_eq!(t.config.domain_min, lo + shift + shift);
-        // A particle far outside the domain fails the search; the system keeps its state.
-        s.state.position[0] = Vec3::new(1e3, 0., 0.);
-        let moved = s.clone();
+        // UpdateActivityD: a particle outside the domain is out of the step, however far; it keeps
+        // its place and density and loses its velocity (calcHashD never sees it).
+        let mut far = s.clone();
+        far.state.position[0] = Vec3::new(1e3, 0., 0.);
+        far.state.velocity[0] = Vec3::new(1., 2., 3.);
+        let before = far.state.clone();
+        far.step(1e-4).unwrap();
+        assert_eq!(far.state.position[0], before.position[0]);
+        assert_eq!(far.state.velocity[0], Vec3::ZERO);
+        assert_eq!(far.state.rho_pres_mu[0], before.rho_pres_mu[0]);
+        assert_ne!(far.state.velocity[1], before.velocity[1]);
+        // A position that is not finite passes UpdateActivityD and fails the search; the system
+        // keeps its state.
+        s.state.position[0] = Vec3::new(f64::NAN, 0., 0.);
+        let (time, velocity) = (s.time, s.state.velocity.clone());
         assert!(matches!(s.step(1e-4), Err(Error::Search(_))));
-        assert_eq!(s, moved);
+        assert_eq!((s.time, &s.state.velocity), (time, &velocity));
     }
 
     #[test]
@@ -1921,10 +2219,13 @@ mod tests {
             Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 2.9, 2.]))
         );
         assert_eq!(c.density_reinit_steps, 200_000_000);
-        let refused: [fn(&mut SphDescription); 5] = [
-            |d| d.sph.boundary_method = Method::Holmes,
+        assert_eq!(c.boundary_method, Method::Adami);
+        let mut e = d.clone();
+        e.sph.boundary_method = Method::Holmes;
+        let holmes = Config::from_description(&e, &props()).unwrap();
+        assert_eq!(holmes.boundary_method, Method::Holmes);
+        let refused: [fn(&mut SphDescription); 3] = [
             |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
-            |d| d.sph.use_variable_time_step = true,
             |d| d.sph.use_consistent_gradient_discretization = true,
             |d| d.sph.use_consistent_laplacian_discretization = true,
         ];
@@ -1950,6 +2251,19 @@ mod tests {
                 density_projection: true,
                 ..Implicit::default()
             })
+        );
+        // use_variable_time_step passes through.
+        assert!(
+            !Config::from_description(&d, &props())
+                .unwrap()
+                .variable_time_step
+        );
+        let mut e = d.clone();
+        e.sph.use_variable_time_step = true;
+        assert!(
+            Config::from_description(&e, &props())
+                .unwrap()
+                .variable_time_step
         );
         // num_proximity_search_steps: at least 1.
         let mut e = d.clone();

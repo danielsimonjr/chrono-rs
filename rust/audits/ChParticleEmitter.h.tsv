@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChParticleEmitter	42	rust/src/particle.rs Emitter	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs
-enum eChFlowMode	44	rust/src/particle/flow.rs Rate	createEmitter.rateMode	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs
+enum eChFlowMode	44	rust/src/particle/flow.rs Rate	createEmitter.rateMode	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs (not named)
 ChParticleEmitter()	49	rust/src/particle.rs Emitter::new	createEmitter	rust/tests/moving_emitter.rs + rust/tests/moving_emitter.mjs — Rust requires explicit configuration. JS defaults to a point source with no jitter and one particle per second. Select chronoFlow and assign every input for C++ mode.
 void EmitParticles(ChSystem& msystem, double mdt, ChFrameMoving<> pre_transform = ChFrameMoving<>())	74	rust/src/particle.rs Emitter::step_moving	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Mixed creators with eight births, tray impacts, staged removal and crossing events.
 void RegisterAddBodyCallback(std::shared_ptr<ChRandomShapeCreator::AddBodyCallback> callback)	174	missing	missing	missing — No arbitrary user callback. The C++ fixture sets the same material on each particle and registers its collision proxy here.

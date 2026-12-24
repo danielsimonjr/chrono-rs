@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
-Type	34	missing	missing	missing — No common numerical type enumeration. Concrete JSON functions preserve recognized C++ type names.
+Type	34	rust/src/function_law.rs FunctionType	createFunctionLaw types	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — All 21 values in the C++ order; ALL[i] has the C++ value i, checked against GetType of each class.
 ChFunction()	58	rust/src/functions.rs ScalarFunction	createFunctionLambda	rust/tests/core_function.rs + rust/tests/core_function.mjs — Abstract interface supplied by callbacks.
-ChFunction(const ChFunction& other)	60	missing	missing	missing — No abstract base copy constructor. Concrete types such as Integral derive Clone.
-~ChFunction()	62	missing	missing	missing — Owned Rust values and JS instance lifetimes.
-Clone()	65	missing	missing	missing — No polymorphic clone of arbitrary user callbacks.
-GetType()	68	missing	missing	missing — No common runtime type query. See concrete constructors and archive records.
+ChFunction(const ChFunction& other)	60	missing — n/a: copy of a value type; Clone of each function type of rust/src/function_law.rs and rust/src/functions.rs.	missing — n/a: copy of a value type; Clone of each function type of rust/src/function_law.rs and rust/src/functions.rs.	missing — n/a: copy of a value type; Clone of each function type of rust/src/function_law.rs and rust/src/functions.rs.
+~ChFunction()	62	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	65	missing — n/a: copy of a value type; Clone of each function type of rust/src/function_law.rs and rust/src/functions.rs.	missing — n/a: copy of a value type; Clone of each function type of rust/src/function_law.rs and rust/src/functions.rs.	missing — n/a: copy of a value type; Clone of each function type of rust/src/function_law.rs and rust/src/functions.rs.
+GetType()	68	rust/src/function_law.rs FunctionType::index	createFunctionLaw types	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	72	rust/src/functions.rs ScalarFunction::value	createFunctionLambda f(x)	rust/tests/core_function.rs + rust/tests/core_function.mjs — Evaluate a callback.
 GetDer(double x)	79	rust/src/functions.rs ScalarFunction::first	createFunctionLambda f.derivative(x,1)	rust/tests/core_function.rs + rust/tests/core_function.mjs — One-sided first derivative or analytic override.
 GetDer2(double x)	84	rust/src/functions.rs ScalarFunction::second	createFunctionLambda f.derivative(x,2)	rust/tests/core_function.rs + rust/tests/core_function.mjs — Difference a first derivative override or accept a supplied second derivative.

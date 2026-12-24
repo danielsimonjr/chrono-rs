@@ -1,0 +1,20 @@
+chrono-version: 11.0
+model:
+  name: tank
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  angle_degrees: true
+  fluid_properties:
+    density: 1000.0
+    viscosity: 1.0
+    characteristic_length: 1.0
+  initial_states:
+    depth_based_pressure: true
+    zero_height: 0
+  fluid_domain:
+    dimensions: [0.6, 0.6, 0.6]
+    box_origin: [0, 0, -0.6]
+    box_walls:
+      x: [true, true]
+      y: [true, true]
+      z: [true, false]

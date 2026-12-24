@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ChTrackAssemblyBand(	47	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
-~ChTrackAssemblyBand()	52	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
-GetSprocket()	55	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
-FindAssemblyPoints(	61	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
-FindCircleTangentPoints(	66	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
-CheckCircleCircle(	75	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
-CheckCircleLine(	85	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
+~ChTrackAssemblyBand()	52	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetSprocket()	55	rust/src/driveline/track/description.rs TrackAssemblyParts::sprocket	bandSprocketContacts()	rust/tests/track_band_sprocket.rs + rust/tests/track_band_sprocket.mjs — The band sprocket of the assembly file, whose profile makes the contacts.
+FindAssemblyPoints(	61	rust/src/driveline/track/band/chain.rs BandSpec::assemble	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The belt of 105 shoes: the bodies after Initialize, laid on the grown wrap of the wheels, to 2.8e-17 m.
+FindCircleTangentPoints(	66	rust/src/driveline/track/band/chain.rs BandSpec::assemble	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The outer tangents between the wheels of the belt path, through the laid belt.
+CheckCircleCircle(	75	rust/src/driveline/track/band/chain.rs BandSpec::assemble	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The next belt point on an arc, through the laid belt.
+CheckCircleLine(	85	rust/src/driveline/track/band/chain.rs BandSpec::assemble	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The next belt point on a straight run, through the laid belt.

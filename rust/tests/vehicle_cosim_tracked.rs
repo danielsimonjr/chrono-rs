@@ -10,10 +10,11 @@
 use chrono_rs::math::Vec3;
 use chrono_rs::vehicle_cosim::replay::{Trace, TraceTerrain, Traffic};
 use chrono_rs::vehicle_cosim::tracked_vehicle::{
-    InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel, TrackedVehicleNode,
+    tracked_frame_file, tracked_results_line, InitialTrackedVehicle, TrackedReplay,
+    TrackedVehicleModel, TrackedVehicleNode,
 };
 use chrono_rs::vehicle_cosim::{
-    serial, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainNode, TrackedMbsNode,
+    serial, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainNode, TrackedMbs, TrackedMbsNode,
 };
 
 const TABLE: &str = include_str!("vehicle-cosim-tracked.csv");
@@ -32,6 +33,20 @@ fn data(path: &str) -> Option<String> {
     .ok()
 }
 
+/// The message rows of the table.
+fn messages() -> String {
+    let rows = TABLE.lines().filter(|l| l.starts_with("M,"));
+    rows.map(|l| format!("{l}\n")).collect()
+}
+
+/// The fields of the single row of `kind`.
+fn fields(kind: &str) -> Vec<&'static str> {
+    let mut rows = TABLE.lines().filter_map(|l| l.strip_prefix(kind));
+    let row = rows.next().unwrap();
+    assert!(rows.next().is_none());
+    row.split(',').collect()
+}
+
 fn vehicle() -> InitialTrackedVehicle {
     let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
     InitialTrackedVehicle::from_files(&json, data).unwrap()
@@ -39,7 +54,7 @@ fn vehicle() -> InitialTrackedVehicle {
 
 #[test]
 fn initialization_and_step_zero_match_the_compiled_node() {
-    let trace = Trace::parse(TABLE).unwrap();
+    let trace = Trace::parse(&messages()).unwrap();
     let loc = Vec3::new(-5., 0., 0.5);
     // Three steps asked; step 0 exchanges, then the vehicle refuses to step.
     let run = TrackedReplay::run(&trace, vehicle(), loc, 0., 1e-3, 3).unwrap();
@@ -60,11 +75,18 @@ fn initialization_and_step_zero_match_the_compiled_node() {
     assert_eq!((v.num_shoes(0), v.num_shoes(1)), (63, 64));
     // No driver: throttle 0.5 reaches the vehicle before the refused step.
     assert_eq!(v.inputs().throttle, 0.5);
+    // GetNumTracks and GetNumTrackShoes: initialize_mbs returns the shoes of
+    // two tracks, 127 in all, as the census of the trace.
+    let mut node = TrackedVehicleNode::new(vehicle());
+    node.init_loc = loc;
+    let counts = node.initialize_mbs([10., 4.], 0., &[]).unwrap();
+    assert_eq!(counts, vec![63, 64]);
+    assert_eq!(counts.iter().sum::<usize>(), 127);
 }
 
 #[test]
 fn a_moved_vehicle_or_a_bad_trace_fails() {
-    let trace = Trace::parse(TABLE).unwrap();
+    let trace = Trace::parse(&messages()).unwrap();
     // The replay can fail: a vehicle 1 mm off sends other shoe locations.
     let loc = Vec3::new(-5.001, 0., 0.5);
     let run = TrackedReplay::run(&trace, vehicle(), loc, 0., 1e-3, 3).unwrap();
@@ -92,7 +114,7 @@ fn a_moved_vehicle_or_a_bad_trace_fails() {
 
 #[test]
 fn the_error_covers_both_ranks_and_extra_calls() {
-    let trace = Trace::parse(TABLE).unwrap();
+    let trace = Trace::parse(&messages()).unwrap();
     let run = TrackedReplay::run(&trace, vehicle(), Vec3::new(-5., 0., 0.5), 0., 1e-3, 3).unwrap();
     // A recorded shoe location of rank 0 alone moved by 1 mm.
     let mut moved = trace.clone();
@@ -135,4 +157,33 @@ fn the_vehicle_records_the_drive_and_a_rig_disconnects_it() {
     assert!(serial(&mut [&mut mbs, &mut terrain], 1, 1e-3).is_err());
     let (connected, speed) = mbs.physics.vehicle.sprocket_drive();
     assert!(!connected && speed.is_some());
+}
+
+/// The node after `OnOutputData(0)`: the line of `results.dat` up to its
+/// timers and the frame file, character for character.
+#[test]
+fn output_files_print_as_the_compiled_node() {
+    let mut node = TrackedVehicleNode::new(vehicle());
+    // Before the initialization the vehicle has no position to print.
+    assert_eq!(node.output([0.; 4]), None);
+    node.init_loc = Vec3::new(-5., 0., 0.5);
+    let state: Vec<f64> = fields("B,").iter().map(|x| x.parse().unwrap()).collect();
+    node.initialize_mbs([10., 4.], 0.05, &[]).unwrap();
+    // The reference frame, not the center of mass of the chassis body.
+    let p = node.vehicle.position().unwrap();
+    assert_eq!([p.x, p.y, p.z], state[1..4]);
+    assert_ne!(node.vehicle.chassis_position(), p);
+    let compiled = fields("R,").join("  ") + "  ";
+    let (results, frame) = node.output([1., 0.5, 0.25, 0.125]).unwrap();
+    let timers = "1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n";
+    assert_eq!(results, compiled + timers);
+    // The writer ends each number with its delimiter.
+    assert_eq!(frame, fields("F,").join(" ") + " \n");
+    // Every value is checked.
+    assert_eq!(node.output([0., f64::NAN, 0., 0.]), None);
+    assert_eq!(tracked_results_line(f64::INFINITY, p, [0.; 4]), None);
+    let nan = Vec3::new(0., 0., f64::NAN);
+    assert_eq!(tracked_results_line(0., nan, [0.; 4]), None);
+    assert_eq!(tracked_frame_file(f64::NAN), None);
+    assert_eq!(tracked_frame_file(0.125).unwrap(), "0.125 \n");
 }

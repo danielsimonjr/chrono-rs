@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="BodyRefs" dimensions="3" />
+  <mesh name="BodyPoints" dimensions="3" />
+  <mesh name="FluidMesh" dimensions="3" />
+  <mesh name="SolidMesh" dimensions="3" />
+  <participant name="Solid">
+    <provide-mesh name="SolidMesh" />
+  </participant>
+  <participant name="Fluid">
+    <provide-mesh name="BodyRefs" />
+    <provide-mesh name="FluidMesh" />
+    <read-data name="Position" mesh="BodyRefs" />
+    <read-data name="Rotation" mesh="BodyRefs" />
+    <read-data name="Velocity" mesh="BodyRefs" />
+    <read-data name="AngularVelocity" mesh="BodyRefs" />
+    <read-data name="Acceleration" mesh="BodyRefs" />
+    <read-data name="AngularAcceleration" mesh="BodyRefs" />
+    <write-data name="Force" mesh="BodyRefs" />
+    <write-data name="Torque" mesh="BodyRefs" />
+    <read-data name="Position" mesh="FluidMesh" />
+    <read-data name="Velocity" mesh="FluidMesh" />
+    <read-data name="Acceleration" mesh="FluidMesh" />
+    <read-data name="Rotation" mesh="FluidMesh" />
+    <write-data name="Force" mesh="FluidMesh" />
+    <write-data name="Torque" mesh="FluidMesh" />
+  </participant>
+  <participant name="Points">
+    <provide-mesh name="BodyPoints" />
+    <read-data name="Position" mesh="BodyPoints" />
+    <write-data name="Force" mesh="BodyPoints" />
+  </participant>
+  <coupling-scheme:serial-explicit>
+    <participants first="Solid" second="Fluid" />
+    <time-window-size value="0.1" />
+  </coupling-scheme:serial-explicit>
+</precice-configuration>

@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 class ChApi ChFunctionConstJerk	28	rust/src/constant_jerk.rs ConstantJerk	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Immutable seven-phase law.
-ChFunctionConstJerk()	31	missing	missing	missing — not needed: a profile is always built from inputs.
+ChFunctionConstJerk()	31	rust/src/constant_jerk.rs ConstantJerk::default	createFunctionLaw law.getBoundaryConditions	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The zero profile: duration, displacement, boundary values and samples 0.
 ChFunctionConstJerk(double q0, double q1, double v0, double v1, double T, double Ta, double Tj)	40	rust/src/constant_jerk.rs ConstantJerk::prescribed	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Prescribed times; rejects 2 tj > ta and 2 ta > T.
 ChFunctionConstJerk(double q0, double q1, double vmax, double amax, double jmax)	56	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Rest-to-rest limits: call limited with zero end speeds.
 ChFunctionConstJerk(bool& feasible, double q0, double q1, double v0, double v1, double vmax, double amax, double jmax)	72	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — None replaces feasible == false.
-ChFunctionConstJerk(const ChFunctionConstJerk& other)	82	rust/src/constant_jerk.rs ConstantJerk::clone	missing	missing — Derived Copy without a dedicated test.
-~ChFunctionConstJerk()	84	missing	missing	missing — not needed: automatic cleanup.
-Clone()	87	rust/src/constant_jerk.rs ConstantJerk::clone	missing	missing — Derived Copy without a dedicated test.
-GetType()	90	missing	missing	missing — No runtime ChFunction type discriminator.
+ChFunctionConstJerk(const ChFunctionConstJerk& other)	82	missing — n/a: copy of a value type; Clone of ConstantJerk (rust/src/constant_jerk.rs).	missing — n/a: copy of a value type; Clone of ConstantJerk (rust/src/constant_jerk.rs).	missing — n/a: copy of a value type; Clone of ConstantJerk (rust/src/constant_jerk.rs).
+~ChFunctionConstJerk()	84	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	87	missing — n/a: copy of a value type; Clone of ConstantJerk (rust/src/constant_jerk.rs).	missing — n/a: copy of a value type; Clone of ConstantJerk (rust/src/constant_jerk.rs).	missing — n/a: copy of a value type; Clone of ConstantJerk (rust/src/constant_jerk.rs).
+GetType()	90	rust/src/constant_jerk.rs ConstantJerk::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 Setup(double q0, double q1, double v0, double v1, double T, double Ta, double Tj)	93	rust/src/constant_jerk.rs ConstantJerk::prescribed	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Builds a new profile.
 Setup(double q0, double q1, double vmax, double amax, double jmax)	96	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Rest-to-rest limits.
 Setup(bool& feasible, double q0, double q1, double v0, double v1, double vmax, double amax, double jmax)	99	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — None replaces feasible == false.
@@ -15,9 +15,9 @@ GetVal(double x)	102	rust/src/constant_jerk.rs ConstantJerk::sample	createConsta
 GetDer(double x)	105	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 1.
 GetDer2(double x)	108	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 2.
 GetDer3(double x)	111	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 3.
-GetDisplacement()	114	missing	missing	missing — The caller holds q0 and q1.
+GetDisplacement()	114	rust/src/constant_jerk.rs ConstantJerk::displacement	createFunctionLaw law.getDisplacement	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — |q1 - q0| for a motion in the negative direction.
 GetDuration()	117	rust/src/constant_jerk.rs ConstantJerk::duration	createConstantJerk.duration	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Total time.
-GetBoundaryConditions(double& q0, double& q1, double& v0, double& v1)	120	missing	missing	missing — The boundary values are private.
+GetBoundaryConditions(double& q0, double& q1, double& v0, double& v1)	120	rust/src/constant_jerk.rs ConstantJerk::boundary_conditions	createFunctionLaw law.getBoundaryConditions	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Values times the travel sign, as the C++ class stores them.
 GetImposedLimits(double& vmax, double& amax, double& jmax)	123	rust/src/constant_jerk.rs ConstantJerk::limits	createConstantJerk.limits	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
 GetTimes(double& T, double& Ta, double& Tv, double& Td, double& Tj1, double& Tj2)	126	rust/src/constant_jerk.rs ConstantJerk::times	createConstantJerk.times	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
 GetReachedLimits(double& vlim, double& alim_a, double& alim_d)	129	rust/src/constant_jerk.rs ConstantJerk::reached	createConstantJerk.reached	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.

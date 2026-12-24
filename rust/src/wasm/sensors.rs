@@ -914,7 +914,38 @@ pub extern "C" fn dynamics_add(
     noise: u32,
     seed: u32,
 ) -> i32 {
-    let sensor = DATA.with_borrow(|d| {
+    let sensor = dynamic_sensor(
+        kind,
+        axis,
+        parent,
+        [rate, window, lag],
+        time,
+        quirks,
+        noise,
+        seed,
+        true,
+    );
+    sensor.map_or(-1, |s| {
+        DYNAMICS.with_borrow_mut(|m| m.add(s).map_or(-1, |i| i as i32))
+    })
+}
+
+/// The dynamic sensor of [dynamics_add] from its codes and DATA; without
+/// `access`, its list holds only the update filter, as the C++ constructor
+/// leaves it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dynamic_sensor(
+    kind: u32,
+    axis: u32,
+    parent: usize,
+    [rate, window, lag]: [f32; 3],
+    time: f64,
+    quirks: bool,
+    noise: u32,
+    seed: u32,
+    access: bool,
+) -> Option<DynamicSensor> {
+    DATA.with_borrow(|d| {
         let at = |i: usize| Vec3::new(d[i], d[i + 1], d[i + 2]);
         let model = noise_model(noise, seed, quirks, d.get(10..)?)?;
         let reference = at(7);
@@ -933,13 +964,14 @@ pub extern "C" fn dynamics_add(
             position: at(0),
             rotation,
         };
-        let mut s = DynamicSensor::new(kind, parent, rate, offset, model, time)?;
+        let mut s = if access {
+            DynamicSensor::new(kind, parent, rate, offset, model, time)?
+        } else {
+            DynamicSensor::without_access(kind, parent, rate, offset, model, time)?
+        };
         (s.set_collection_window(window) && s.set_lag(lag)).then_some(())?;
         s.set_compiled_quirks(quirks);
         Some(s)
-    });
-    sensor.map_or(-1, |s| {
-        DYNAMICS.with_borrow_mut(|m| m.add(s).map_or(-1, |i| i as i32))
     })
 }
 
@@ -1202,7 +1234,15 @@ const MAX_DYNAMIC_BODIES: usize = 1 << 15;
 /// acceleration, all in world axes; at most [MAX_DYNAMIC_BODIES] bodies.
 #[no_mangle]
 pub extern "C" fn dynamics_update(time: f64, gx: f64, gy: f64, gz: f64) -> bool {
-    let bodies = DATA.with_borrow(|d| {
+    let Some(bodies) = sensor_bodies() else {
+        return false;
+    };
+    DYNAMICS.with_borrow_mut(|m| m.update(time, Vec3::new(gx, gy, gz), &bodies).is_some())
+}
+
+/// The bodies of [dynamics_update] from DATA.
+pub(super) fn sensor_bodies() -> Option<Vec<crate::physics::Body>> {
+    DATA.with_borrow(|d| {
         if d.len() % 19 != 0 || d.len() / 19 > MAX_DYNAMIC_BODIES {
             return None;
         }
@@ -1220,9 +1260,7 @@ pub extern "C" fn dynamics_update(time: f64, gx: f64, gy: f64, gz: f64) -> bool 
                 Some(b)
             })
             .collect::<Option<Vec<_>>>()
-    });
-    let Some(bodies) = bodies else { return false };
-    DYNAMICS.with_borrow_mut(|m| m.update(time, Vec3::new(gx, gy, gz), &bodies).is_some())
+    })
 }
 
 /// `GetMostRecentBuffer` of a sensor at `time`: launch count, time stamp,

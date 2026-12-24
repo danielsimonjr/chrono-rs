@@ -80,6 +80,8 @@ fn main() {
         periodic: [false; 3],
         density_reinit_steps: i32::MAX as u32,
         proximity_search_steps: 1,
+        variable_time_step: false,
+        boundary_method: chrono_rs::sph::boundary::Method::Adami,
     };
     let props = ParticleProperties {
         density: rho0,

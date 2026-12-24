@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 enum class MixtureType	53	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 class ChApi ChMixtureIngredient	73	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 ChMixtureIngredient(ChGenerator* generator, MixtureType type, double ratio)	75	missing — ChGenerator and mixtures not ported	missing	missing — no reference
-~ChMixtureIngredient()	76	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+~ChMixtureIngredient()	76	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetDefaultMaterial(std::shared_ptr<ChContactMaterial> mat)	78	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 SetDefaultDensity(double density)	79	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 SetDefaultSize(const ChVector3d& size)	83	missing — ChGenerator and mixtures not ported	missing	missing — no reference
@@ -14,13 +14,13 @@ SetDistributionRestitution(float restitution_mean, float restitution_stddev, flo
 SetDistributionDensity(double density_mean, double density_stddev, double density_min, double density_max)	93	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 SetDistributionSize(double size_mean, double size_stddev, const ChVector3d& size_min, const ChVector3d& size_max)	99	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 class ChApi AddBodyCallback	106	missing — ChGenerator and mixtures not ported	missing	missing — no reference
-virtual ~AddBodyCallback()	108	missing — not needed: closures replace callback classes	missing	missing — not needed: automatic cleanup.
+virtual ~AddBodyCallback()	108	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 OnAddBody(std::shared_ptr<ChBody> body)	111	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 RegisterAddBodyCallback(std::shared_ptr<AddBodyCallback> callback)	116	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 class ChApi ChGenerator	167	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 typedef Types<double>::PointVector PointVector	169	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 ChGenerator(ChSystem* system)	171	missing — ChGenerator and mixtures not ported	missing	missing — no reference
-~ChGenerator()	172	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+~ChGenerator()	172	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 AddMixtureIngredient(MixtureType type, double ratio)	176	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 SetStartTag(int tag)	180	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 CreateObjectsBox(ChSampler<double>& sampler, const ChVector3d& pos, const ChVector3d& hdims, const ChVector3d& vel)	185	missing — ChGenerator and mixtures not ported	missing	missing — no reference
@@ -30,7 +30,7 @@ CreateObjectsCylinderY(ChSampler<double>& sampler, const ChVector3d& pos, float 
 CreateObjectsCylinderZ(ChSampler<double>& sampler, const ChVector3d& pos, float radius, float halfHeight, const ChVector3d& vel)	219	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 CreateObjectsSphere(ChSampler<double>& sampler, const ChVector3d& pos, float radius, const ChVector3d& vel)	228	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 class ChApi CreateObjectsCallback	234	missing — ChGenerator and mixtures not ported	missing	missing — no reference
-virtual ~CreateObjectsCallback()	236	missing — not needed: closures replace callback classes	missing	missing — not needed: automatic cleanup.
+virtual ~CreateObjectsCallback()	236	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 OnCreateObjects(const PointVectorD& points, std::vector<bool>& flags)	241	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 RegisterCreateObjectsCallback(std::shared_ptr<CreateObjectsCallback> callback)	250	missing — ChGenerator and mixtures not ported	missing	missing — no reference
 writeObjectInfo(const std::string& filename)	253	missing — ChGenerator and mixtures not ported	missing	missing — no reference

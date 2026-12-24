@@ -182,9 +182,10 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "fsi-sph-render" || name === "terrain-crg") {
             // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
-            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius, the NaN spacings given to EstimateFsiSphRenderCount and
+            // the NaN heights of OpenCRG roads with missing grid values.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
             continue;
@@ -294,6 +295,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
             continue;
         }
+        if (name === "precice-output" || name === "precice-mbs-yaml" || name === "precice-cable") {
+            // Case and code, then numbers, or for codes 50 and 51 one text line in hexadecimal.
+            assert.ok(/^\d$/.test(fields[0]) && (/^5[01]$/.test(fields[1]) ? fields.length === 3 && /^(?:[0-9a-f]{2})*$/.test(fields[2])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid preCICE output row");
+            continue;
+        }
         if (name === "parser-opensim-standin") {
             // A deck, a row kind and an index, then names, joint types and numbers.
             assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
@@ -342,6 +349,20 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
                 (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
+            continue;
+        }
+        if (name === "sensor-names") {
+            // Enum kind, ordinal and the text of the ChSensorUtils function.
+            assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
+                "Invalid enum name row");
+            continue;
+        }
+        if (name === "sensor-graph") {
+            // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
+            const [c, k, input, result, ...text] = fields;
+            assert.ok([c, k, input, result].every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (result === "-4" ? text.length === 1 && /^[A-Za-z ]+(\\n)?$/.test(text[0]) : text.length === 0),
+                "Invalid filter graph row");
             continue;
         }
         if (name.startsWith("optix-")) {

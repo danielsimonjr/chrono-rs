@@ -2,7 +2,7 @@
 //! independently using materialPropertyCombine, ChDemSMC.cuh and the
 //! material-based branch of ChDemHelpers.cuh. All quantities are in SI.
 use chrono_rs::{
-    dem::{Dem, Material},
+    dem::{restitution_beta, Dem, Material},
     math::Vec3,
 };
 
@@ -23,6 +23,15 @@ const DT: f64 = 0.01;
 fn system(coefficient: f64, gravity: Vec3) -> Dem {
     Dem::from_materials(1., 2., SPHERE, WALL, coefficient, gravity, MIN, MAX).unwrap()
 }
+// Damping scales with beta. The values below use the double formula
+// ln e / sqrt(ln² e + pi²); the C++ evaluates beta with float logarithms
+// (restitution_beta), which this ratio carries into each damping term.
+fn ratio(restitution: f64, boundary: bool) -> f64 {
+    let log = restitution.max(1e-7).ln();
+    restitution_beta(restitution, boundary)
+        / (log / (log * log + std::f64::consts::PI.powi(2)).sqrt())
+}
+
 fn near(actual: Vec3, expected: Vec3) {
     assert!(
         (actual - expected).norm() < 1e-10,
@@ -39,7 +48,13 @@ fn mixed_wall_contact_uses_minimum_restitution_and_full_mass() {
     let velocity = Vec3::new(0.4, 0., -0.3);
     let id = dem.add_particle(0.75 * Vec3::Z, velocity).unwrap();
     dem.step(DT).unwrap();
-    let reaction = Vec3::new(12.033872665590657, 0., -166.719951840041);
+    // Elastic 3.4909 N and 160 N plus the damping of the two directions.
+    let r = ratio(0.4, true);
+    let reaction = Vec3::new(
+        0.004 * 9600. / 11. + 0.4 * 21.35740893670391 * r,
+        0.,
+        -160. - 0.3 * 22.3998394668 * r,
+    );
     near(dem.wall_forces()[4], reaction);
     near(
         dem.particle(id).unwrap().velocity,
@@ -62,7 +77,12 @@ fn pair_contact_uses_sphere_properties_and_reduced_radius_and_mass() {
         .add_particle(Vec3::new(1.875, 0., 3.), Vec3::ZERO)
         .unwrap();
     dem.step(DT).unwrap();
-    let force = Vec3::new(34.10945948579365, 2.329499493971099, 0.);
+    let r = ratio(0.8, false);
+    let force = Vec3::new(
+        100. / 3. + (34.10945948579365 - 100. / 3.) * r,
+        9.6 / 7. + (2.329499493971099 - 9.6 / 7.) * r,
+        0.,
+    );
     near(dem.particle(a).unwrap().velocity, v - force * (DT / 2.));
     near(dem.particle(b).unwrap().velocity, force * (DT / 2.));
     for id in [a, b] {
@@ -78,9 +98,9 @@ fn corrected_shear_displacement_survives_until_the_next_step() {
     // Gravity balances the static 160 N normal reaction. Slip 0.4 m/s
     // contributes 3.4909 N elastic + 8.5430 N viscous. A cap of 8 N
     // leaves a negative spring force when the damping disappears.
-    let viscous = 0.4 * 21.35740893670391;
+    let viscous = 0.4 * 21.35740893670391 * ratio(0.4, true);
     for (mu, first, second) in [
-        (0.5, 12.033872665590657, 0.004 * 9600. / 11.),
+        (0.5, 0.004 * 9600. / 11. + viscous, 0.004 * 9600. / 11.),
         (0.05, 8., 8. - viscous),
         (0., 0., 0.),
     ] {
@@ -162,5 +182,9 @@ fn zero_restitution_uses_finite_logarithm_and_invalid_updates_are_atomic() {
     }
     dem.step(DT).unwrap();
     // beta evaluated at log(1e-7), yielding a damping magnitude of 78.52236.
-    near(dem.wall_forces()[4], -183.55670819110304 * Vec3::Z);
+    let damping = 183.55670819110304 - 160.;
+    near(
+        dem.wall_forces()[4],
+        -(160. + damping * ratio(0., true)) * Vec3::Z,
+    );
 }

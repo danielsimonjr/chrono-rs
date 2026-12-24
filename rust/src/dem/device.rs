@@ -71,6 +71,8 @@ pub enum DeviceError {
     /// More than [MAX_FIXED_PER_CELL](super::MAX_FIXED_PER_CELL) fixed grains
     /// share one broadphase cell. Each grain near them would scan them all.
     FixedCrowd,
+    /// The named setting has no device counterpart; the CPU solver runs it.
+    Unsupported(&'static str),
 }
 
 impl fmt::Display for DeviceError {
@@ -82,6 +84,7 @@ impl fmt::Display for DeviceError {
             Self::Step => f.write_str("Invalid DEM step count or duration"),
             Self::NonFinite => f.write_str("Nonfinite DEM result"),
             Self::Crowded => write!(f, "More than {MAX_PARTNERS} DEM grains touch one grain"),
+            Self::Unsupported(what) => write!(f, "The WebGPU DEM does not support {what}"),
             Self::FixedCrowd => write!(
                 f,
                 "More than {} fixed DEM grains share one cell",
@@ -219,6 +222,7 @@ impl Setup {
         if history > 32 << 20 {
             return Err(DeviceError::History);
         }
+        dem.device_support()?;
         let densest = dem.fixed_cells()?;
         dem.pack_parameters()?;
         dem.pack_state()?;
@@ -283,6 +287,7 @@ impl Batch {
             }
             time = next;
         }
+        dem.device_support()?;
         dem.fixed_cells()?;
         let mut parameters = dem.pack_parameters()?;
         parameters[7] = positive(dt).ok_or(DeviceError::Step)?;
@@ -396,13 +401,24 @@ impl Batch {
                 };
                 dem.spins[i] = wide(&p[8..]);
             }
+            // A fixed grain does not integrate: its Chung history stays zero.
             if let Some(previous) = dem.previous.get_mut(i) {
-                *previous = Acceleration {
-                    linear: wide(&p[12..]),
-                    angular: wide(&p[16..]),
+                *previous = if dem.fixed[i] {
+                    Acceleration::default()
+                } else {
+                    Acceleration {
+                        linear: wide(&p[12..]),
+                        angular: wide(&p[16..]),
+                    }
                 };
             }
         }
+        dem.accelerations.clear();
+        dem.accelerations
+            .extend(grains.iter().map(|p| wide(&p[12..])));
+        // The device keeps no partner lists or contact durations.
+        dem.contact_keys.clear();
+        dem.durations.clear();
         for (i, s) in spheres.iter().enumerate() {
             let sphere = &mut dem.spheres[i];
             if !sphere.fixed {
@@ -456,6 +472,51 @@ pub fn restore_history(dem: &mut Dem, data: &[f32]) -> Result<(), DeviceError> {
 }
 
 impl Dem {
+    // Settings that the kernels of dem.wgsl do not implement. A scene with
+    // one of them fails instead of running without it.
+    fn device_support(&self) -> Result<(), DeviceError> {
+        if self.boundaries.iter().any(|e| !e.active) {
+            return Err(DeviceError::Unsupported("disabled boundaries"));
+        }
+        if self.boundaries.iter().any(|e| !e.tracked) {
+            return Err(DeviceError::Unsupported(
+                "boundaries without force tracking",
+            ));
+        }
+        if self.boundaries.iter().any(|e| !e.offset.is_zero()) {
+            return Err(DeviceError::Unsupported("boundary position functions"));
+        }
+        if self.boundaries.iter().any(|e| e.rotation.is_some()) {
+            return Err(DeviceError::Unsupported("plane rotation about a centre"));
+        }
+        if self.box_velocity != Vec3::ZERO || (!self.box_fixed && !self.box_motion.is_zero()) {
+            return Err(DeviceError::Unsupported("box motion"));
+        }
+        if self.max_safe_velocity != f64::INFINITY {
+            return Err(DeviceError::Unsupported("a largest safe velocity"));
+        }
+        if self.recording {
+            return Err(DeviceError::Unsupported("contact recording"));
+        }
+        if self.materials.is_some() && self.rolling != [0.; 2] {
+            return Err(DeviceError::Unsupported(
+                "the rolling delay of the material-based law",
+            ));
+        }
+        if self.surfaces.is_some() {
+            return Err(DeviceError::Unsupported(
+                "coefficients set apart per surface",
+            ));
+        }
+        if !self.mesh_collision {
+            return Err(DeviceError::Unsupported("disabled mesh collision"));
+        }
+        if self.mesh_material.is_some() || self.mesh_adhesion.is_some() {
+            return Err(DeviceError::Unsupported("a mesh material or mesh adhesion"));
+        }
+        Ok(())
+    }
+
     // Slots of one grain: the partners, then the box faces and planes,
     // cylinders, cones (which have no friction), spheres and meshes.
     fn history_row(&self) -> usize {
@@ -624,6 +685,10 @@ impl Dem {
         };
         let (low, high) = bounds().ok_or(DeviceError::Range("box"))?;
         let rolling = || {
+            // The frictionless mode has no rolling resistance.
+            if self.friction_mode() == super::json::FrictionMode::Frictionless {
+                return Some([0.; 3]);
+            }
             let mesh = self.mesh_rolling.unwrap_or(self.rolling[1]);
             let [pair, wall] = self.rolling;
             Some([optional(pair)?, optional(wall)?, optional(mesh)?])

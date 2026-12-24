@@ -110,6 +110,7 @@ fn read_material(images: &[Arc<Texture>], v: &[f64; MATERIAL]) -> Option<Materia
             opacity: map(5)?,
             weight: map(6)?,
         },
+        ..Material::default()
     })
 }
 

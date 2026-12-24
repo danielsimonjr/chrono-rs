@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChFunctionIntegral()	32	rust/src/integral.rs Integral::default	createIntegral	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Default settings, Rust zero table. JS requires a supplied callback and computes Setup on creation.
-ChFunctionIntegral(const ChFunctionIntegral& other)	33	rust/src/integral.rs LinkedIntegral::clone	missing	rust/tests/core_calculus.rs — Clone includes operand and cached values when the operand is Clone.
-~ChFunctionIntegral()	34	missing	missing	missing — Owned values use normal lifetime management.
-Clone()	37	rust/src/integral.rs LinkedIntegral::clone	missing	rust/tests/core_calculus.rs — Derived copy compared with an independent Chrono nested clone. JS reconstructs the chain.
-GetType()	39	missing	missing	missing — No runtime ChFunction type discriminator.
+ChFunctionIntegral(const ChFunctionIntegral& other)	33	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).
+~ChFunctionIntegral()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	37	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).	missing — n/a: copy of a value type; Clone of Integral and LinkedIntegral (rust/src/integral.rs).
+GetType()	39	rust/src/integral.rs Integral::function_type	createFunctionLaw types	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	41	rust/src/integral.rs Integral::value	createIntegral.value	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Linear interpolation and zero outside the closed interval, following the implementation.
 Setup()	45	rust/src/integral.rs LinkedIntegral::setup	createIntegral.setup	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — One trapezoid pass from current settings and operand.
 SetOrder(int int_order)	48	rust/src/integral.rs Integral::set_order	createIntegral.setOrder	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Integer metadata only.
