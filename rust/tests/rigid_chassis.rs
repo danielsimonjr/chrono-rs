@@ -3,7 +3,10 @@
 //! tensor, driver frame and connector points that the C++ classes keep. The numbers are copied from the files; the
 //! inertia passes through the composite rule of the Rust reader, which measured 1.4e-13 relative against the
 //! tensor of the C++ class, so the tolerance is 1e-12 relative to max(1, |value|).
-use chrono_rs::chassis::ChassisSpec;
+use chrono_rs::{
+    chassis::{ChassisShapes, ChassisSpec},
+    vehicle_core::record::ShapeKind,
+};
 
 const TOLERANCE: f64 = 1e-12;
 /// The files in the order of the generator, which reads this list.
@@ -90,4 +93,83 @@ fn chassis_files_match_the_real_classes() {
         "rigid chassis: {} files, largest relative error {worst:.3e}",
         FILES.len()
     );
+}
+
+/// ChRigidChassis::SetVisualizationType on every file (chassis-shapes.sh):
+/// the three HasX queries, the shape counts and every shape.
+#[test]
+fn chassis_shapes_match_the_real_classes() {
+    let mut rows = include_str!("chassis-shapes.csv").lines().map(|line| {
+        line.split(',')
+            .map(|x| x.parse::<f64>().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let (mut shapes, mut read, mut worst) = (0, 0, 0_f64);
+    while let Some(head) = rows.next() {
+        let file = FILES[head[0] as usize];
+        let text = std::fs::read_to_string(format!(
+            "{}/../data/vehicle/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let found = ChassisShapes::from_json(&text).unwrap();
+        if head.len() == 1 {
+            continue;
+        }
+        read += 1;
+        let flags = [
+            found.has_collision(),
+            found.has_primitives(),
+            found.has_mesh(),
+        ];
+        assert_eq!(flags.map(|f| f64::from(u8::from(f))), head[1..4], "{file}");
+        assert_eq!(found.mesh_filename().is_some(), found.has_mesh());
+        let assets = found.assets();
+        let lists = [&assets.primitives, &assets.mesh, &assets.collision];
+        assert_eq!(lists.map(|l| l.len() as f64), head[4..7], "{file}");
+        for (t, list) in lists.into_iter().enumerate() {
+            for s in list {
+                let row = rows.next().unwrap();
+                let kind = match s.kind {
+                    ShapeKind::Sphere => 0.,
+                    ShapeKind::Box => 1.,
+                    ShapeKind::Cylinder => 2.,
+                    _ => 3.,
+                };
+                assert_eq!(row[..3], [head[0], t as f64 + 1., kind], "{file}");
+                let (p, q, l) = (s.frame.position, s.frame.rotation, s.lengths);
+                let numbers = [
+                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, s.radius, s.height, l.x, l.y, l.z,
+                ];
+                for (a, b) in numbers.into_iter().zip(&row[3..]) {
+                    worst = worst.max((a - b).abs());
+                    assert!((a - b).abs() <= TOLERANCE, "{file}: {numbers:?} {row:?}");
+                }
+                shapes += 1;
+            }
+        }
+    }
+    eprintln!("{shapes} shapes of {read} files, largest error {worst:e}");
+    let hmmwv = r#"{"Name":"c","Type":"Chassis","Template":"RigidChassis",
+        "Visualization":{"Mesh":"vehicle/a.b/body.obj"}}"#;
+    let found = ChassisShapes::from_json(hmmwv).unwrap();
+    assert_eq!(found.mesh_filename(), Some("vehicle/a.b/body.obj"));
+    assert_eq!(found.assets().mesh[0].name.as_deref(), Some("body"));
+    for (from, to) in [
+        ("RigidChassis", "Other"),
+        ("\"Chassis\"", "\"Wheel\""),
+        ("{\"Mesh\":\"vehicle/a.b/body.obj\"}", "7"),
+        ("\"vehicle/a.b/body.obj\"", "7"),
+        (
+            "\"Mesh\":\"vehicle/a.b/body.obj\"",
+            "\"Primitives\":[{\"Type\":\"SPHERE\",\"Location\":[0,0,0],\"Radius\":0}]",
+        ),
+    ] {
+        assert!(hmmwv.contains(from));
+        assert_eq!(
+            ChassisShapes::from_json(&hmmwv.replace(from, to)),
+            None,
+            "{to}"
+        );
+    }
 }

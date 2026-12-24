@@ -15,6 +15,7 @@ use crate::{
     powertrain::{DriveMode, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
+    wheel::Side,
     wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle},
 };
 use std::cell::{Cell, RefCell};
@@ -463,4 +464,66 @@ pub extern "C" fn wheeled_sync_state() -> usize {
         })
     })
     .unwrap_or(0)
+}
+
+/// State of the spindle of axle 0 (front) or 1 on the left (0) or right (1):
+/// DATA receives the position (m), the rotation (w, x, y, z), the velocity
+/// (m/s) and angular velocity (rad/s) in world axes, GetSpindleOmega (rad/s)
+/// and GetSteeringAngle (rad). Returns 15, or 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_spindle(axle: usize, right: u32) -> usize {
+    let side = match right {
+        0 => Side::Left,
+        1 => Side::Right,
+        _ => return 0,
+    };
+    with_vehicle(|car| {
+        let row = WORLD.with_borrow(|world| {
+            TRAIN.with_borrow(|train| {
+                let s = car.spindle(world, axle, side)?;
+                let omega = car.spindle_omegas(train)?[2 * axle + right as usize];
+                let angle = car.steering_angle(world, axle, side)?;
+                let (p, q) = (s.frame.position, s.frame.rotation);
+                let (v, w) = (s.velocity, s.angular_velocity);
+                Some(vec![
+                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z, omega, angle,
+                ])
+            })
+        });
+        row.map_or(0, |row| {
+            let size = row.len();
+            DATA.set(row);
+            size
+        })
+    })
+    .unwrap_or(0)
+}
+
+/// GetWheelbase (m), or a negative value without a vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_wheelbase() -> f64 {
+    with_vehicle(|car| car.wheelbase()).unwrap_or(-1.)
+}
+
+/// Switch a property of the vehicle on (1) or off (0): `what` 0 brake
+/// locking, 1 chassis contact, 2 contact of the chassis with the wheels, 3
+/// wheel contact. Returns false, with the scene unchanged, for invalid input.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
+    let on = match state {
+        0 => false,
+        1 => true,
+        _ => return false,
+    };
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| match what {
+            0 => car.enable_brake_locking(world, on),
+            1 => car.set_chassis_collide(world, on),
+            2 => car.set_chassis_vehicle_collide(world, on),
+            3 => car.set_wheel_collide(world, on),
+            _ => None,
+        })
+    })
+    .flatten()
+    .is_some()
 }

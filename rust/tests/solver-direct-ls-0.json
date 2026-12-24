@@ -1,0 +1,13 @@
+{
+	"solver"	:
+	{
+		"_version_N6chrono16ChDirectSolverLSE"	: 0,
+		"_version_N6chrono8ChSolverE"	: 0,
+		"solver_type"	: "SPARSE_LU",
+		"verbose"	: false,
+		"m_lock"	: false,
+		"m_use_learner"	: true,
+		"m_use_perm"	: false,
+		"m_use_rhs_sparsity"	: false
+	}
+}

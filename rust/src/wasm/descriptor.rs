@@ -1,4 +1,5 @@
 //! One descriptor snapshot per Wasm instance.
+mod direct;
 mod distance;
 use super::geometry::{index, DATA, INPUT};
 use crate::{

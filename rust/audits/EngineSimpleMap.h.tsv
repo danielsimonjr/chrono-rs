@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 EngineSimpleMap(const std::string& filename)	35	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Reads the file text.
 EngineSimpleMap(const rapidjson::Document& d)	36	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Parsed document form.
-~EngineSimpleMap()	37	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~EngineSimpleMap()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMaxEngineSpeed()	40	rust/src/powertrain/engine.rs EngineMap max_speed	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — Maximal Engine Speed RPM in rad/s; nonpositive values are rejected. Reached through ConfiguredPowertrain::from_json.
 SetEngineTorqueMaps(ChFunctionInterp& map0, ChFunctionInterp& mapF)	43	rust/src/powertrain/engine.rs curve	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — Map Zero Throttle and Map Full Throttle, RPM to rad/s. Reached through ConfiguredPowertrain::from_json.
 Create(const rapidjson::Document& d)	48	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Type Engine, Template EngineSimpleMap.

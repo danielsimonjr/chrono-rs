@@ -1,0 +1,12 @@
+{
+	"constraint"	:
+	{
+		"_version_N6chrono12ChConstraintE"	: 0,
+		"cfm_i"	: 0.01,
+		"valid"	: false,
+		"disabled"	: false,
+		"redundant"	: true,
+		"broken"	: true,
+		"mode"	: "UNILATERAL"
+	}
+}

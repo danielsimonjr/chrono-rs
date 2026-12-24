@@ -14,12 +14,11 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{Body, HertzMaterial, Material, SmcMaterial},
     surface::TriangleMesh,
+    vehicle_core::collision_family,
     vehicle_json::Object,
 };
 use std::f64::consts::FRAC_PI_2;
 
-/// Collision family of tires, VehicleCollisionFamily::TIRE_FAMILY.
-const TIRE_FAMILY: u8 = 1;
 /// A mesh moves only when the wheel offset exceeds this distance in metres.
 const MESH_OFFSET_THRESHOLD: f64 = 1e-3;
 
@@ -159,7 +158,7 @@ impl RigidTire {
         result.material = self.material;
         result.hertz_material = self.hertz;
         result.smc_material = self.smc;
-        result.family = TIRE_FAMILY;
+        result.family = collision_family::TIRE;
         result.validate().ok()?;
         *body = result;
         Some(())

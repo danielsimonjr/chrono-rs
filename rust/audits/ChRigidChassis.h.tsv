@@ -1,24 +1,24 @@
 name	line	rust	js	evidence
 ChRigidChassis(	41	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
-~ChRigidChassis(	45	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-GetTemplateName(	48	missing (a name)	missing	missing — Changes no number.
-HasCollision(	51	rust/src/chassis.rs ChassisSpec::has_contact	missing	rust/tests/chassis.rs — analytic: a chassis file with a Contact object sets the flag and then refuses install with contact unless the geometry is resolved; not compared with the compiled class.
-HasPrimitives(	54	missing — ChassisSpec::from_json_with_parts resolves one MESH shape only; primitive contact shapes are refused	missing	missing — No primitive chassis contact shapes.
-HasMesh(	57	rust/src/chassis.rs ChassisSpec::contact	missing	missing — Set by ChassisSpec::from_json_with_parts for one mesh; no test compares it with the compiled class.
-GetMeshFilename(	61	missing (visualization is out of scope)	missing	missing — Changes no number.
-SetCollisionGeometry(	66	rust/src/chassis/json.rs ChassisSpec::from_json_with_parts	missing	missing — One MESH shape with its material; primitives and nonzero contact radii are refused. No test compares it with the compiled class.
-OnInitialize(	69	rust/src/chassis.rs ChassisSpec::install	missing	missing — Creates the collision mesh at installation; contact of the installed chassis is not compared with the compiled class.
-EnableCollision(	78	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen once at installation (ChassisSpec::install or install_without_contact); no later switch.
-AddVisualizationAssets(	81	missing (visualization is out of scope)	missing	missing — Changes no number.
-RemoveVisualizationAssets(	84	missing (visualization is out of scope)	missing	missing — Changes no number.
+~ChRigidChassis(	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName(	48	rust/src/vehicle_core/record.rs PartRecord::template	createPartRecord part.template	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — RigidChassis and RigidChassisRear.
+HasCollision(	51	rust/src/chassis/visual.rs ChassisShapes::has_collision	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — 30 chassis files against the compiled classes.
+HasPrimitives(	54	rust/src/chassis/visual.rs ChassisShapes::has_primitives	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — 30 chassis files against the compiled classes.
+HasMesh(	57	rust/src/chassis/visual.rs ChassisShapes::has_mesh	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — 30 chassis files against the compiled classes.
+GetMeshFilename(	61	rust/src/chassis/visual.rs ChassisShapes::mesh_filename	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The file relative to the data directory; present where the compiled class has a mesh.
+SetCollisionGeometry(	66	rust/src/chassis/json.rs ChassisSpec::from_json_with_parts	createSystem world.addChassis	rust/tests/vehicle_files.mjs — One zero-margin mesh and its material; other layouts are rejected.
+OnInitialize(	69	rust/src/chassis.rs ChassisSpec::install	createSystem world.addChassis	rust/tests/chassis.rs + rust/tests/vehicle_files.mjs — The body with its contact mesh, family 0.
+EnableCollision(	78	rust/src/wheeled/sync.rs WheeledVehicle::set_chassis_collide	createShaftCoupledSystem car.setCollide	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The collision mask of the chassis bodies.
+AddVisualizationAssets(	81	rust/src/chassis/visual.rs ChassisShapes::assets	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The 51 shapes of 30 chassis files for PRIMITIVES, MESH and COLLISION equal the compiled ones; PartRecord::set_visualization shows them.
+RemoveVisualizationAssets(	84	rust/src/vehicle_core/record.rs PartRecord::remove_visualization_assets	createPartRecord part.removeVisualizationAssets	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The visual model stays, empty.
 ChRigidChassisRear(	96	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
-~ChRigidChassisRear(	98	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-GetTemplateName(	101	missing (a name)	missing	missing — Changes no number.
-HasCollision(	104	rust/src/chassis.rs ChassisSpec::has_contact	missing	rust/tests/chassis.rs — analytic: a chassis file with a Contact object sets the flag and then refuses install with contact unless the geometry is resolved; not compared with the compiled class.
-HasPrimitives(	107	missing — ChassisSpec::from_json_with_parts resolves one MESH shape only; primitive contact shapes are refused	missing	missing — No primitive chassis contact shapes.
-HasMesh(	110	rust/src/chassis.rs ChassisSpec::contact	missing	missing — Set by ChassisSpec::from_json_with_parts for one mesh; no test compares it with the compiled class.
-GetMeshFilename(	114	missing (visualization is out of scope)	missing	missing — Changes no number.
-EnableCollision(	118	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen once at installation (ChassisSpec::install or install_without_contact); no later switch.
-OnInitialize(	123	rust/src/chassis.rs ChassisSpec::install	missing	missing — Creates the collision mesh at installation; contact of the installed chassis is not compared with the compiled class.
-AddVisualizationAssets(	128	missing (visualization is out of scope)	missing	missing — Changes no number.
-RemoveVisualizationAssets(	131	missing (visualization is out of scope)	missing	missing — Changes no number.
+~ChRigidChassisRear(	98	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName(	101	rust/src/vehicle_core/record.rs PartRecord::template	createPartRecord part.template	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — RigidChassis and RigidChassisRear.
+HasCollision(	104	rust/src/chassis/visual.rs ChassisShapes::has_collision	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — 30 chassis files against the compiled classes.
+HasPrimitives(	107	rust/src/chassis/visual.rs ChassisShapes::has_primitives	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — 30 chassis files against the compiled classes.
+HasMesh(	110	rust/src/chassis/visual.rs ChassisShapes::has_mesh	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — 30 chassis files against the compiled classes.
+GetMeshFilename(	114	rust/src/chassis/visual.rs ChassisShapes::mesh_filename	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The file relative to the data directory; present where the compiled class has a mesh.
+EnableCollision(	118	rust/src/wheeled/sync.rs WheeledVehicle::set_chassis_collide	createShaftCoupledSystem car.setCollide	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The collision mask of the chassis bodies.
+OnInitialize(	123	rust/src/chassis.rs ChassisSpec::install	createSystem world.addChassis	rust/tests/chassis.rs + rust/tests/vehicle_files.mjs — The body with its contact mesh, family 0.
+AddVisualizationAssets(	128	rust/src/chassis/visual.rs ChassisShapes::assets	chassisShapes	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The 51 shapes of 30 chassis files for PRIMITIVES, MESH and COLLISION equal the compiled ones; PartRecord::set_visualization shows them.
+RemoveVisualizationAssets(	131	rust/src/vehicle_core/record.rs PartRecord::remove_visualization_assets	createPartRecord part.removeVisualizationAssets	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The visual model stays, empty.
