@@ -14,6 +14,7 @@ use crate::solver::{
 
 enum Method {
     Descriptor,
+    Refine(f64),
     PJacobi(PJacobi),
     ChronoPsor(ChronoPsor),
     PJacobiRecorded(PJacobi),
@@ -63,6 +64,16 @@ pub extern "C" fn descriptor_diagnostics(
     contacts: usize,
 ) -> i32 {
     run(n, rows, entries, contacts, 0, 0, Method::Descriptor)
+}
+
+/// Active-set correction of [crate::solver::refine] on scalar rows without friction. DATA holds the velocity and one impulse per
+/// row; -2 reports rows without a consistent active set (more than REFINE_MAX_ROWS rows, rows that contradict each other).
+#[no_mangle]
+pub extern "C" fn solve_refine(n: usize, rows: usize, entries: usize, tolerance: f64) -> i32 {
+    if !tolerance.is_finite() || tolerance < 0. || rows > crate::solver::REFINE_MAX_ROWS {
+        return -1;
+    }
+    run(n, rows, entries, 0, 0, 0, Method::Refine(tolerance))
 }
 
 /// ChSolver flags for ChSolverLumped (0) or ChSolverLumpedPSOR (1).
@@ -671,7 +682,7 @@ fn run(
 ) -> i32 {
     // APGD and BB matrix-free products also sweep the velocity vector each trial.
     let (iterations, extra) = match &method {
-        Method::Descriptor => (1, 0),
+        Method::Descriptor | Method::Refine(_) => (1, 0),
         Method::PJacobi(s) | Method::PJacobiRecorded(s) => (s.max_iterations, 0),
         Method::ChronoPsor(s)
         | Method::ChronoPsorRecorded(s)
@@ -774,6 +785,14 @@ fn solve(
     let result = match method {
         Method::Descriptor => evaluate_descriptor(&vector, &constraints, contacts)
             .map(|d| output(&[d.max_violation, d.max_feasibility], d.residuals, &[])),
+        Method::Refine(tolerance) => {
+            return Some(
+                match crate::solver::refine(&mass, &vector, &mut constraints, tolerance) {
+                    Some(velocity) => output(&[], velocity, &constraints),
+                    None => -2,
+                },
+            );
+        }
         Method::PJacobi(solver) => solver
             .solve_resistance(&mass, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),

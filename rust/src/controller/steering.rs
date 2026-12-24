@@ -63,6 +63,28 @@ impl PathSteering {
 
     /// Zero-based search interval. It starts at zero, reset seeds it from
     /// the nearest knot and each successful advance selects the target interval.
+    pub fn path(&self) -> &BezierCurve {
+        &self.path
+    }
+
+    /// `SetGains` in P, I, D order. Non-finite gains are rejected.
+    pub fn set_gains(&mut self, kp: f64, ki: f64, kd: f64) -> bool {
+        let gains = [kp, ki, kd];
+        let valid = gains.into_iter().all(f64::is_finite);
+        if valid {
+            self.gains = gains;
+        }
+        valid
+    }
+
+    /// `SetLookAheadDistance` in metres (signed).
+    pub fn set_look_ahead_distance(&mut self, distance: f64) -> bool {
+        if distance.is_finite() {
+            self.lookahead = distance;
+        }
+        distance.is_finite()
+    }
+
     pub fn tracked_segment(&self) -> usize {
         self.segment
     }

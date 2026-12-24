@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChSuspensionTestRigInteractiveDriver()	38	rust/src/wheeled/test_rig.rs SuspensionRigInteractiveDriver::new	suspensionRigInteractive()	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — Steps 1/100 and 1/250, axle 0 active; the axle count and delay are arguments (Initialize and the rig give them in Chrono).
-~ChSuspensionTestRigInteractiveDriver()	39	missing	missing	missing — C++ object lifetime; the Rust drivers are values.
+~ChSuspensionTestRigInteractiveDriver()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetActiveAxle()	42	rust/src/wheeled/test_rig.rs SuspensionRigInteractiveDriver::active_axle	suspensionRigInteractive()[i].activeAxle	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — After every run of the script with one and three axles.
 GetLeft()	45	rust/src/wheeled/test_rig.rs SuspensionRigInteractiveDriver::left	suspensionRigInteractive()[i].activeLeft	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — After every run.
 GetRight()	48	rust/src/wheeled/test_rig.rs SuspensionRigInteractiveDriver::right	suspensionRigInteractive()[i].activeRight	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — After every run.
