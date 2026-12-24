@@ -427,6 +427,8 @@ fn cyclic_plasticity() {
             assert_eq!(proposal, step);
             assert_eq!(step.state, state);
             let block = state.checkpoint();
+            // p_strain_acc of ChBeamMaterialInternalData, compared below with the C++ block.
+            assert_eq!(state.accumulated_flow(), block[0]);
             assert_eq!(PlasticState::from_checkpoint(block), Some(state));
             assert_eq!(state.accumulated()[1], 0.); // Chrono leaves shear Y elastic.
             assert!(block[0] >= previous.checkpoint()[0]);

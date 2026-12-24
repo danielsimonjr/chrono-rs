@@ -2701,6 +2701,25 @@ preview and `advance` to commit a successful correction. The 13 values
 from `checkpoint()` require the same section and law on restore.
 See the [section examples](tests/cosserat_section.mjs).
 
+`createCosseratSimple(module)` holds the inputs of
+`ChElasticityCosseratSimple` from the C++ defaults (E = 1e7 Pa, Poisson
+ratio 0.3, a 1 cm square); its shape setters fix the shear factors from
+the moduli at the time of the call, as in C++. Pass `law.values()` as
+`{simple}` to `createCosseratSection`, or `{generic: true}` for the unit
+law of the generic classes. A section reports its stored inputs in `law`,
+`axes` and `dampingLaw` (`GetBeta`). `createCosseratInertia` takes
+`{defaults: "uniform" | "advanced"}`, reports `uniform` getters, and
+`{principal, setInertiasPerUnitLength, compiledQuirks}` for a
+`ChInertiaCosseratMassref` whose compiled override keeps its cached
+principal moments. `createCosseratBeamSection(module, {easy} | {section,
+inertia, plasticity})` is `ChBeamSectionCosserat` with the Easy shapes and
+`stress`/`stiffness` about an optional plastic history.
+`createSectionShape(module, {radius, resolution} | {size} | {lines})` and
+`createBeamSection(module)` give the drawing profiles of
+`ChBeamSectionShape` and `ChBeamSection`. The polyline box takes the
+extremes of its points: the C++ base `GetAABB` increments the line index in
+its point loop. See the [replay](tests/fea_sections.mjs).
+
 ### Three-dimensional Euler beams
 
 Use `setMemberOptions(i, options)` on a beam to replace the four

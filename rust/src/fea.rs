@@ -12,6 +12,7 @@ pub mod node_load;
 pub mod polar;
 mod projection;
 pub mod rotutils;
+pub mod sections;
 pub mod step;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use projection::sum_triangle_reactions;

@@ -67,8 +67,8 @@ write([...zeros, ...zeros]);
 assert.equal(wasm.cosserat_resultants(), 0);
 const input = [...zeros, ...model.rigidities, 0];
 write(input);
-assert.equal(wasm.cosserat_section(2), 108);
-for (const [type, values] of [[4,input],[2,input.slice(1)],[2,[...input,1]],[2,[...zeros,...zeros,0]]]) {
+assert.equal(wasm.cosserat_section(2), 130);
+for (const [type, values] of [[6,input],[2,input.slice(1)],[2,[...input,1]],[2,[...zeros,...zeros,0]]]) {
     write(values);
     assert.equal(wasm.cosserat_section(type), 0);
 }
@@ -136,7 +136,7 @@ for (const extra of [{young: 2e7}, {rotation: 1}, {rigidities: strain}, {matrix}
 
 const packed = [10,2, ...single.vertices.flat(), ...single.triangles.flat(), 0];
 write(packed);
-assert.equal(wasm.cosserat_mesh(0,3,1,1), 108);
+assert.equal(wasm.cosserat_mesh(0,3,1,1), 130);
 for (const params of [[0,3,1,2], [0,3,0,1], [3,3,1,1], [0,2**32-1,1,1]]) {
     write(packed);
     assert.equal(wasm.cosserat_mesh(...params), 0);

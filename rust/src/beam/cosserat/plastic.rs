@@ -45,6 +45,12 @@ impl PlasticState {
         self.plastic
     }
 
+    /// Accumulated flow `p_strain_acc` of `ChBeamMaterialInternalData`:
+    /// the sum of the six accumulators, entry 0 of the checkpoint.
+    pub fn accumulated_flow(self) -> f64 {
+        self.accumulated.into_iter().sum()
+    }
+
     /// Accumulated absolute increments per component.
     pub fn accumulated(self) -> [f64; 6] {
         self.accumulated
@@ -54,7 +60,7 @@ impl PlasticState {
     /// total accumulated flow, six accumulators, six signed strains.
     pub fn checkpoint(self) -> [f64; 13] {
         let mut block = [0.; 13];
-        block[0] = self.accumulated.into_iter().sum();
+        block[0] = self.accumulated_flow();
         block[1..7].copy_from_slice(&self.accumulated);
         block[7..].copy_from_slice(&self.plastic);
         block
