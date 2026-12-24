@@ -162,10 +162,15 @@ impl GnuPlot {
     }
 
     /// `ChGnuPlot(filename)`: the script goes to `filename`. Rejects a name with a control
-    /// character or a double quote, which would end the quoted name of the shell command
-    /// (the C++ class writes it raw).
+    /// character or a double quote, which would end the quoted name of the shell command,
+    /// and a name with `$` or a backquote, which the shell expands inside double quotes
+    /// (the C++ class writes the name raw into the command).
     pub fn with_file(terminal: Terminal, filename: &str) -> Option<Self> {
-        if filename.is_empty() || filename.chars().any(|c| c.is_control() || c == '"') {
+        if filename.is_empty()
+            || filename
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '$' | '`'))
+        {
             return None;
         }
         let mut plot = Self::new(terminal);

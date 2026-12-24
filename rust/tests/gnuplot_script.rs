@@ -404,3 +404,22 @@ fn flush_and_execute() {
     assert!(run("legend\tleft\nfile\tlate.gpl\n").is_none());
     assert!(run("file\ta\"b\n").is_none());
 }
+
+/// The Unix command puts the file name inside double quotes, where the shell still
+/// expands `$` and backquotes: a name with either would run a command, so it is refused.
+/// A name with spaces, a backslash or a single quote stays inside the quotes.
+#[test]
+fn file_names_that_the_shell_expands_are_refused() {
+    for bad in ["$(touch x).gpl", "a$HOME.gpl", "`touch x`.gpl"] {
+        assert!(GnuPlot::with_file(Terminal::Wxt, bad).is_none(), "{bad:?}");
+        let program = format!("file\t{bad}\n");
+        assert!(chrono_rs::chrono_postprocess::gnuplot::run_from_program(&program).is_none());
+    }
+    for good in ["run plot.gpl", "dir\\plot.gpl", "it's.gpl"] {
+        let plot = GnuPlot::with_file(Terminal::Wxt, good).unwrap();
+        assert_eq!(
+            plot.execute().command,
+            format!("gnuplot \"{good}\" -persist &")
+        );
+    }
+}

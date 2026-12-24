@@ -106,7 +106,8 @@ for (const [i, ops] of scenes.entries()) {
     assert.equal(run.windowsCommand, "start /b " + run.command.slice(0, -2));
     assert.equal(await writeGnuPlot(module, ops), script);
 }
-for (const bad of [[["persist", 2]], [["legend", "left"], ["file", "x.gpl"]], [["file", 'a"b']]]) {
+for (const bad of [[["persist", 2]], [["legend", "left"], ["file", "x.gpl"]], [["file", 'a"b']],
+    [["file", "$(touch x).gpl"]], [["file", "`touch x`.gpl"]]]) {
     await assert.rejects(() => runGnuPlot(module, bad));
 }
 console.log(`gnuplot script: ${expected.length} lines identical to C++`);
