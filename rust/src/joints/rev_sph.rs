@@ -61,7 +61,11 @@ fn rows(joint: Joint, bodies: &[Body], compiled: bool) -> Option<[[f64; 13]; 2]>
         return None;
     };
     let (first, second) = pair(a, b, bodies)?;
-    if !length.is_normal() || !axis_a.is_finite() || axis_a.norm() < f64::MIN_POSITIVE {
+    if !length.is_normal()
+        || length < 0.0
+        || !axis_a.is_finite()
+        || axis_a.norm() < f64::MIN_POSITIVE
+    {
         return None;
     }
     let qa = first.frame().rotation;
@@ -230,5 +234,39 @@ mod tests {
         let joint = link(Vec3::Z, Vec3::X).unwrap();
         bodies[1].position = Vec3::ZERO;
         assert!(append(joint, &bodies, 0.01, false, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn rejects_a_negative_connector_length() {
+        let bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, Vec3::X).unwrap(),
+        ];
+        let Joint::RevoluteSpherical {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            ..
+        } = Joint::revolute_spherical(0, 1, Vec3::ZERO, Vec3::Z, Vec3::X, &bodies).unwrap()
+        else {
+            unreachable!()
+        };
+        // A joint written field by field: a negative length is no distance.
+        let joint = Joint::RevoluteSpherical {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            length: -1.0,
+        };
+        for compiled in [false, true] {
+            let mut rows = Vec::new();
+            assert!(append(joint, &bodies, 0.01, compiled, &mut rows).is_err());
+            assert!(rows.is_empty());
+            assert!(joint.revolute_spherical_rows(&bodies, compiled).is_none());
+        }
     }
 }
