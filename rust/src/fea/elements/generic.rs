@@ -10,7 +10,7 @@
 //! element and the vectors unchanged, when a node index or an offset is out of range or an input is not finite.
 
 use super::node::FeaNode;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 
 /// The state `ChElementGeneric` adds to an element: whether the internal forces are current, and the K, R, M block
 /// (`Kmatr`, row major).
@@ -325,4 +325,31 @@ pub fn gravity_forces_triangle_prism(
         *qi += mi * s;
     }
     q.iter().all(|v| v.is_finite()).then_some(q)
+}
+
+/// `ChElementShell`: the section queries of a shell element at the surface parameters `(u, v)`.
+pub trait ShellElement: FeaElement {
+    /// `EvaluateSectionDisplacement`: displacement (m) and rotation of the section.
+    fn evaluate_section_displacement(
+        &self,
+        nodes: &[FeaNode],
+        u: f64,
+        v: f64,
+    ) -> Option<(Vec3, Vec3)>;
+    /// `EvaluateSectionFrame`: point (m) and rotation of the section.
+    fn evaluate_section_frame(&self, nodes: &[FeaNode], u: f64, v: f64) -> Option<(Vec3, Quat)>;
+    /// `EvaluateSectionPoint` (m).
+    fn evaluate_section_point(&self, nodes: &[FeaNode], u: f64, v: f64) -> Option<Vec3>;
+    /// `EvaluateSectionVelNorm` (m/s); `result` is what the C++ call adds the velocity to.
+    fn evaluate_section_vel_norm(
+        &self,
+        nodes: &[FeaNode],
+        u: f64,
+        v: f64,
+        result: Vec3,
+    ) -> Option<Vec3>;
+    /// `IsTriangleShell`: false by default.
+    fn is_triangle_shell(&self) -> bool {
+        false
+    }
 }

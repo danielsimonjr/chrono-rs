@@ -8,7 +8,7 @@ pub mod generic;
 pub mod node;
 pub mod node_rot;
 pub mod shell_bst;
-pub use generic::{FeaElement, GenericState};
+pub use generic::{FeaElement, GenericState, ShellElement};
 pub use node::{FeaNode, NodeKind};
 pub use node_rot::FeaFrameNode;
 pub use shell_bst::ShellBst;

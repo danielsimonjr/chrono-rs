@@ -2,7 +2,7 @@
 //! one with its three neighbours and one without the second, set up, moved and
 //! asked for every output block of the generator (listed there).
 use chrono_rs::fea::elements::shell_bst::{BstLayer, ShapeVector, STIFFNESS_DELTA};
-use chrono_rs::fea::elements::{generic, FeaElement, FeaNode, ShellBst};
+use chrono_rs::fea::elements::{generic, FeaElement, FeaNode, ShellBst, ShellElement};
 use chrono_rs::math::Vec3;
 use chrono_rs::shell_material::{KirchhoffElasticity, KirchhoffMaterial};
 use std::rc::Rc;
@@ -500,6 +500,26 @@ fn generic_hooks_refuse_short_vectors_and_deprecated_calls() {
     el.compute_nodal_mass();
     assert_eq!(el.inject_krm_matrices(), vec![0, 1, 2, 3, 4, 5]);
     assert_eq!(FeaElement::node(&el, 3), Some(3));
+    // The ChElementShell interface answers as the element does.
+    let shell: &dyn ShellElement = &el;
+    assert!(shell.is_triangle_shell());
+    assert_eq!(
+        shell.evaluate_section_point(&nodes, 0.2, 0.3),
+        el.evaluate_section_point(&nodes, 0.2, 0.3)
+    );
+    assert_eq!(
+        shell.evaluate_section_frame(&nodes, 0.2, 0.3),
+        el.evaluate_section_frame(&nodes, 0.2, 0.3)
+    );
+    assert_eq!(
+        shell.evaluate_section_displacement(&nodes, 0.2, 0.3),
+        el.evaluate_section_displacement(&nodes, 0.2, 0.3)
+    );
+    let r = Vec3::new(1., 2., 3.);
+    assert_eq!(
+        shell.evaluate_section_vel_norm(&nodes, 0.2, 0.3, r),
+        el.evaluate_section_vel_norm(&nodes, 0.2, 0.3, r)
+    );
     assert_eq!(FeaElement::state_block(&el, &nodes), el.state_block(&nodes));
     // No gravity without density or acceleration.
     assert!(el

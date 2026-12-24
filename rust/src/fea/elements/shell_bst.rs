@@ -14,7 +14,7 @@
 //! shared pointers. A call returns `None`, with the element and the vectors unchanged, when a node index is out
 //! of range, a node is not an xyz node, a vector is too short or an input is not finite.
 
-use super::generic::{gravity_forces_triangle_prism, FeaElement, GenericState};
+use super::generic::{gravity_forces_triangle_prism, FeaElement, GenericState, ShellElement};
 use super::node::{FeaNode, NodeKind};
 use crate::math::{Quat, Vec3};
 use crate::shell_material::KirchhoffMaterial;
@@ -903,5 +903,34 @@ impl FeaElement for ShellBst {
     }
     fn inject_krm_matrices(&self) -> Vec<usize> {
         self.loadable_get_variables()
+    }
+}
+
+impl ShellElement for ShellBst {
+    fn evaluate_section_displacement(
+        &self,
+        nodes: &[FeaNode],
+        u: f64,
+        v: f64,
+    ) -> Option<(Vec3, Vec3)> {
+        ShellBst::evaluate_section_displacement(self, nodes, u, v)
+    }
+    fn evaluate_section_frame(&self, nodes: &[FeaNode], u: f64, v: f64) -> Option<(Vec3, Quat)> {
+        ShellBst::evaluate_section_frame(self, nodes, u, v)
+    }
+    fn evaluate_section_point(&self, nodes: &[FeaNode], u: f64, v: f64) -> Option<Vec3> {
+        ShellBst::evaluate_section_point(self, nodes, u, v)
+    }
+    fn evaluate_section_vel_norm(
+        &self,
+        nodes: &[FeaNode],
+        u: f64,
+        v: f64,
+        result: Vec3,
+    ) -> Option<Vec3> {
+        ShellBst::evaluate_section_vel_norm(self, nodes, u, v, result)
+    }
+    fn is_triangle_shell(&self) -> bool {
+        true
     }
 }
