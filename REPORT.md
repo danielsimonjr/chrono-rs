@@ -59,17 +59,29 @@ All seven compile the real C++ classes and link `libChrono_core`. One exception:
 - ChBasisToolsNurbs.h:310-313: the mixed derivative pairs `N_u' N_v` with `dW/du` and `N_u N_v'` with `dW/dv`. The compiled value is undefined anyway (out-of-bounds reads above), so there is no compiled number to reproduce and no quirk; the port uses the quotient rule. Tested by finite differences.
 - The author's list (GJK early exit cbtGjkPairDetector.cpp:870, ChCollisionModel.cpp:186 short family fields, ChCollisionShapeSegment.cpp:39 and ConnectedTriangle.cpp:65 dropped points, ChCollisionShape.cpp:27-44 enum mapper, ChProperty.h:77 SetSize, ChConvexDecomposition.h:150 hidden overload, uninitialized fields): I checked VHACD.h:7018 and the BasisEvaluateDeriv lines. I did not re-read the others.
 
-## Defects found and NOT fixed (left for budget; [probe] = confirmed by a scratch probe, [reasoned] = from the code and the C++ text only)
+## Defects found in the review and fixed in the second pass
 
-- [probe] rust/src/collision/archive.rs:525-530 and :242: a C++ archive in which one shape (or one trimesh) is shared writes `{"_type":…,"_reference_ID":N}` for the second use (ChArchiveJSON.cpp:209-245). `read_shape` needs `_object_ID` and returns None. Right result: the shared shape twice. The doc at :506-508 ("reads what C++ wrote") is false for this case.
-- [probe] rust/src/collision/shape.rs:339-354: Arc2D with radius 0 or -1 is built and archived, but `from_archive` refuses its own archive. C++ reads any radius.
-- [reasoned] rust/src/collision/shape.rs:362-422: `sphere(None, 0.)` and `cylinder(None, 1., 0.)` return None. C++ stores 0 (its default constructors make zero sizes). `capsule(None, 1., 0.)` is accepted, so the module is not even consistent.
-- [probe] rust/src/cam.rs:31-65, :273: `Cam::empty("TranslatingFlat" | "TranslatingInline" | "OscillatingRoller")` writes `"Rb":0`, and `Cam::from_archive` refuses it (`Cam::new` needs a positive base radius). C++ ChLineCam.cpp:76-85 reads it.
-- [probe] rust/src/geometry/any.rs:180, :484: a default ChLineArc writes `"rot":{"e0":1,...}`; C++ writes CSYSNULL `{"e0":0,...}` (ChLineArc.h:38). Documented in line_path.rs:125-127 only.
-- [reasoned] rust/src/cam.rs:275: an oscillating cam archive written with 6 significant digits (`ChArchiveOutJSON(stream,false)`) fails the 1e-12 check of the stored `Rb`; `complexityU` outside 1..=65536 is refused where C++ takes any int.
-- [reasoned] rust/src/geometry/any.rs:657, :693: a closed empty path, or a segment or arc with `SetClosed(true)`, is a valid C++ archive and is refused.
-- [reasoned] rust/src/wasm/bspline.rs:240: `bspline_surface_basis` takes the shared input buffer before it validates; on failure the input is gone (the JS wrapper always rewrites it).
-- [reasoned] rust/src/collision/pair.rs:49-50: finite inputs whose distance overflows (p2.x = 1e39 along +X) are refused; C++ stores inf. Minor.
+Each fix has a test that failed before it, except #8 (see the note). The C++ result comes from a generator where one exists. Defects 2 and 7 share one commit, and so do 4 and 6, because each pair changes the same function.
+
+| # | file:line (before) | input | wrong result | right result | commit |
+| --- | --- | --- | --- | --- | --- |
+| 1 | rust/src/collision/archive.rs:525-530, :242 | C++ model whose second use of a sphere, a trimesh and a path is `{"_reference_ID":N}` (generator: new `model-shared` document) | None | 6 shapes; the references resolve to the objects read before; a dangling reference is refused | `4d092cfd` |
+| 2 | rust/src/collision/shape.rs:339-354, geometry/any.rs arc reader | Arc2D shape with radius 0 or -1, own archive | refused | reads back, writes the same text | `3d856dff` |
+| 3 | rust/src/collision/shape.rs:362-422 | `sphere(None, 0.)`, `cylinder(None, 1., 0.)` and the other solids with a zero size | None | zero sizes kept (new `sized` constructors), negative refused; archives round trip | `bf60fff2` |
+| 3a | rust/src/collision/model.rs `add_cylinder` | coincident end points (follows from #3) | test expected a refusal | height 0 along X, as ChCollisionModel.cpp:171 does with ChLineSegment::GetFrame | `b8596384` |
+| 4 | rust/src/cam.rs:31-65, :273 | archive of `Cam::empty(kind)` for all five kinds | refused | reads back equal, same text; evaluates to None as the empty cam | `045b32ca` |
+| 5 | rust/src/geometry/any.rs:180, :484, line_path.rs:125-127 | default ChLineArc and default Arc2D shape (generator: new `arc-default` and `arc2d-empty` documents) | `"e0":1`; evaluate used the identity, the test multiplied by -1 | `"e0":0` field for field; evaluate maps p to -p as C++ (sign hack removed from core_line_pieces.rs and .mjs); `createLinePath` accepts rotation [0,0,0,0] | `44052e2f`, `3fd863b3`, `5de9fe58` |
+| 6 | rust/src/cam.rs:275, :140 | cam3 archive with `"Rb": 1.90981`; `complexityU` -3; `set_complexity(0)` | refused; refused; false | stored Rb kept (C++ oscillating evaluation does not read Rb); complexity is an int (Rust, Wasm, JS) | `045b32ca` |
+| 7 | rust/src/geometry/any.rs:657, :693 | segment, arc and empty path archived with `"closed": true` | refused | `AnyGeometry::Piece(Piece, bool)` and `Path(Option<LinePath>, bool)` keep the flag; read back and write the same text | `3d856dff` |
+| 8 | rust/src/wasm/bspline.rs:68-91 | knots for 2x2 controls, call with count_u 3, then with the right counts | first call empties mesh_values, second returns 0 | input put back on refusal; second call returns 6 | `0f850081` |
+| 9 | rust/src/collision/pair.rs:96-98 | p2 = 1e39 along X with normal ±X (generator: cases 8 and 9); ±1e308 with normal Y | refused | norm_dist +inf, -inf (compiled), NaN (0·inf) | `3823393e` |
+
+Notes:
+- #8: the failure before the fix is reasoned, not run: the old code returns 0 on the second call because the buffer is empty. Only the fixed module was built.
+- #4: the compiled default cams cannot be a reference. Every subclass default keeps type `TRANSLATING_INLINE` (ChLineCam.h:115) and writes uninitialized `Rr`, `b`, `d`, `beta0` (seen in one run: `6.95e-310`). The test is analytic: round trips of the five empty cams.
+- #6: two existing assertions pinned behaviour that C++ does not have, and they were inverted: `from_archive(cam3 with 1.90982)` returning None, and `set_complexity(0)` returning false. Grounds: ChLineCam.cpp:83 and ChLine.h:56.
+- #9: three existing assertions refused finite far-apart points (1e300). They were turned into acceptances, and check-parity allows `inf` only in columns 12 and 24 of pair cases 8 and 9.
+- API changes: `Cam::complexity() -> i32`, `Cam::set_complexity(i32)`, `AnyGeometry::complexity() -> Option<i64>`, the extra bool in `AnyGeometry::Piece`/`Path`, and the Wasm `cam_set` complexity is now i32. `Cam::evaluate` now refuses dimensions that `Cam::new` refuses, instead of testing `base_radius == 0`.
 
 ## Defects for other lanes
 
@@ -96,7 +108,9 @@ All 56 destructor rows, 6 back-end handle rows (ChCollisionModel `SyncPosition`,
 - "replays the compiled calls within 1e-14" for AnyGeometry box `evaluate`: the test multiplied the compiled value by 2 without a way to get the compiled value (fix #4).
 - "Several of my own new Wasm exports ... each has a test at its limit": `collision_model_add_shapes` and `collision_shape_new` still accepted invalid input (fixes #6, #8).
 - `collision_pair_state` "writes 16 values" (fix #10).
-- Shared-pointer archives "read what C++ wrote" (not fixed, listed above).
+- Shared-pointer archives "read what C++ wrote" (fixed in the second pass, #1).
+- The default arc archive is "field for field" (README:1024): no default arc was in the table, and the port wrote `"e0":1` (second pass #5).
+- `Cam::empty`, `initialize` and the setters "follow the C++ default constructor and members" (README:1020): C++ keeps type TRANSLATING_INLINE for every class and leaves the dimensions uninitialized; the README now says so (second pass #4).
 
 ## Not ported
 
@@ -129,3 +143,12 @@ All 56 destructor rows, 6 back-end handle rows (ChCollisionModel `SyncPosition`,
 - After `819cc8f4`: rustfmt check, both clippy gates, `cargo doc` and `check-parity` pass on the pushed tree; `origin/main` had not moved again.
 - Native errors seen with `--nocapture`: pair 0, info 0, shapes 0, model 4.44e-16, decomposition 0 (later calls 0, 4 of 6 differ from the first call), geometry-any 1.0e-15, mesh-viper-box 2.2e-16.
 - Not run: the GPU job and the other CI jobs outside "Prepare standalone package" and the runtime/checkpoint steps.
+
+## Gate results of the second pass (branch head `5de9fe58`)
+
+- rustfmt on the edited files, `cargo clippy --locked --all-targets -- -D warnings`, `cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`: clean.
+- Native tests, run per target: every test binary that names Piece, LinePath, AnyGeometry, Cam, CollisionPair, CollisionShape, CollisionModel or Arc2D (37 targets), plus core_cam, collision_pair and core_path. All pass after `3fd863b3`, which updated core_path.rs for the CSYSNULL arc. The full `cargo test --no-fail-fast` was not rerun.
+- Release Wasm build, then the Wasm replays: geometry_any 1.0e-15 (52 archives); collision_shapes 0; collision_model 4.44e-16; collision_pair 0 (10 cases); core_line_pieces passes; core_path passes; core_cam passes; core_edits, core_position, curve_distance, irrlicht_line rc 0; boundary_fuzz "0 defects".
+- Regenerated with /tmp/ref: geometry-any.csv byte-identical; geometry-archive.txt and collision-archive.txt each gain one document (`arc-default`, `arc2d-empty`) and keep every other line; collision-pair.csv keeps its 8 rows and gains 2.
+- `node rust/check-parity.mjs`: passes. 12097 open, 2451 not applicable, 15636 closed.
+- Not run in this pass: the package and runtime steps, `check-portable.sh`, and the GPU job.

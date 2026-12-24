@@ -6,14 +6,14 @@ This lane adds the ChCollisionShape classes, ChCollisionModel, ChCollisionPair, 
 
 | Classes | Table | Rows | Largest error, native | Largest error, Wasm |
 | --- | --- | ---: | ---: | ---: |
-| ChCollisionPair | collision-pair.csv | 8 | 0 | 0 |
+| ChCollisionPair | collision-pair.csv | 10 | 0 | 0 |
 | ChCollisionInfo, default curvature radius | collision-info.csv | 10 | 0 | 0 |
 | ChCollisionShape and its subclasses | collision-shapes.csv | 46 | 0 | 0 |
 | ChCollisionModel, ChCollisionShapeInstance | collision-model.csv | 11 | 4.4e-16 | 4.4e-16 |
-| Archives of the shapes and the model | collision-archive.txt | 24 documents | field for field | field for field |
+| Archives of the shapes and the model | collision-archive.txt | 26 documents | field for field; shared references resolved | field for field; shared references resolved |
 | ChConvexDecompositionVHACD | convex-decomposition.csv, .chulls, .obj | 25405 | 0 | 0 |
 | ChGeometry, ChVolume, ChSurface, ChLine calls; ChLineCam; ChPropertyT::SetSize; surface bases | geometry-any.csv | 77 | 1.0e-15 | 1.0e-15 |
-| Archives of the solids, lines, mesh, boxes and cams | geometry-archive.txt | 25 documents | field for field | field for field |
+| Archives of the solids, lines, mesh, boxes and cams | geometry-archive.txt | 26 documents | field for field | field for field |
 | Mesh triangle against box, Viper wheel | mesh-viper-box.csv | 8538 | 2.2e-16 | 2.2e-16 |
 
 A reference build of the same image gives every table byte for byte.
@@ -26,6 +26,7 @@ A reference build of the same image gives every table byte for byte.
 - The surface basis derivatives use the quotient rule. The compiled derivative calls read out of bounds, so only `R` has a compiled reference. A finite-difference test checks the derivatives.
 - Where a C++ archive loses data (the family group and mask, the segment and connected-triangle points), the default keeps it and `compiled_quirks` writes what C++ writes.
 - The V-HACD hull builder stays next to `surface::ConvexHull`. On the same cloud both give the same vertex set but another vertex order, and the replay compares the V-HACD order bit for bit. V-HACD also drops points within 1e-4 of the diagonal outside a face, caps the vertex count and takes more than 4096 points. The test `differs_from_surface_hull` shows each case.
+- The readers take what the C++ readers take: shared `_reference_ID` objects, zero sizes, any arc radius, the `closed` flag of segments, arcs and empty paths, the stored base radius and any complexity of a cam, and the CSYSNULL origin of the default arc, which maps p to -p as in C++. A collision pair of finite points far apart stores the infinite float distance.
 - Invalid input is refused with the state unchanged. This includes non-finite values in any input slot, frame products that overflow, and family numbers that an i32 would round or wrap. The Wasm exports bound each call below 96 MiB. The decomposition stops at 110 cells, 131072 triangles, 1024 parts before merging and 2^18 kept merge pairs.
 
 ## C++ defects
