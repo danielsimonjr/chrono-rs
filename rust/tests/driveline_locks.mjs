@@ -18,8 +18,8 @@ const lines = [await data("hmmwv/driveline/HMMWV_Driveline2WD.json"), await data
 
 async function bench(variant, compiledQuirks) {
     const system = await createShaftCoupledSystem(module, [0, 0, 0]);
-    // The converged solve that the bounds were measured with; a new system takes ChSolverPSOR with 50 sweeps.
-    system.world.setJointSolver("psor");
+    // The generator solves with ChSolverBB; the default of a new system is the PSOR sweep.
+    system.world.setJointSolver("chrono-bb");
     const chassis = system.world.addBody({ mass: 2000, position: [0, 0, 0.5], fixed: true });
     const axles = [];
     for (let i = 0; i <= variant; i++)
