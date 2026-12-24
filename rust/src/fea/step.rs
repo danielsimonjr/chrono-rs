@@ -8,6 +8,11 @@
 //!   of each solve, a lumped mass, and the gravity of `ChLoaderGravity` with one point (a quarter of the mass at each
 //!   node), as `ChMesh` applies it automatically;
 //! - [`Element::ShellAncf`] and [`Element::Solid`]: the ANCF elements, with their own gravity;
+//! - [`Element::Hexa`]: `ChElementHexaCorot_8` and `ChElementHexaCorot_20` with Rayleigh damping, the corotated
+//!   matrices of the positions of the last force evaluation, a lumped mass and the gravity of `ChLoaderGravity` with
+//!   one point per axis, as `ChMesh` applies it automatically;
+//! - [`Element::Bar`]: `ChElementBar`, the axial bar of [`crate::fea::Mesh`] with its viscous force, its geometric
+//!   stiffness and a lumped mass. It has no weight, as in Chrono, where it is no `ChLoadableUVW`;
 //! - [`Element::Reissner`]: the Reissner shell, whose nodes have the position and rotation (seven coordinates) and
 //!   the velocity and angular velocity in the node frame (six), with the gravity of
 //!   [`shell_reissner::Element::gravity_forces`]: its weight by default, twice its weight as compiled
@@ -15,6 +20,8 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, pascals.
 use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
+use crate::fea::{self, Bar, BarState};
+use crate::hexa;
 use crate::math::{Quat, Vec3};
 use crate::shell_reissner::{self, Matrices, Node};
 use crate::tetra::{Rayleigh, Tetra};
@@ -27,6 +34,10 @@ pub type Mesh = ancf_core::Mesh<Element>;
 pub enum Element {
     /// `ChElementTetraCorot_4` on four `ChNodeFEAxyz` nodes.
     Tetra(Box<CorotTetra>),
+    /// `ChElementHexaCorot_8` on eight or `ChElementHexaCorot_20` on twenty `ChNodeFEAxyz` nodes.
+    Hexa(Box<CorotHexa>),
+    /// `ChElementBar` on two `ChNodeFEAxyz` nodes.
+    Bar(Box<AxialBar>),
     /// `ChElementShellANCF_3423` on four `ChNodeFEAxyzD` nodes.
     ShellAncf(Box<crate::shell_ancf::Element>),
     /// An ANCF element of the solid kit (`ChElementShellANCF_3833` on eight `ChNodeFEAxyzDD` nodes and the others).
@@ -63,6 +74,110 @@ impl CorotTetra {
             damping,
             frozen: None,
         })
+    }
+}
+
+/// `ChElementHexaCorot_8` or `ChElementHexaCorot_20` with Rayleigh damping, as the mesh steps it: the positions of
+/// the last force evaluation give the corotated stiffness of the step.
+#[derive(Clone, Debug)]
+pub struct CorotHexa {
+    element: hexa::Element,
+    positions: Option<Vec<Vec3>>,
+}
+
+impl CorotHexa {
+    /// Wrap an element set up on the reference positions of its nodes.
+    pub fn new(element: hexa::Element) -> Self {
+        Self {
+            element,
+            positions: None,
+        }
+    }
+
+    /// The wrapped element.
+    pub fn element(&self) -> &hexa::Element {
+        &self.element
+    }
+}
+
+/// `ChElementBar` as the mesh steps it: the state of the last force evaluation gives the matrices of the step.
+#[derive(Clone, Debug)]
+pub struct AxialBar {
+    bar: Bar,
+    nodes: Option<[fea::Node; 2]>,
+}
+
+impl AxialBar {
+    /// A bar between the reference positions of its nodes (m) with a section area (m²), density (kg/m³), Young's
+    /// modulus (Pa) and the ratio of damping to stiffness (s, `SetRayleighDamping`, not negative).
+    pub fn new(
+        reference: [Vec3; 2],
+        area: f64,
+        density: f64,
+        young: f64,
+        damping: f64,
+    ) -> Result<Self, Error> {
+        let rest = fea::chrono_length(reference[1] - reference[0]);
+        if !rest.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        if rest == 0. {
+            return Err(Error::InvalidGeometry);
+        }
+        Ok(Self {
+            bar: Bar::new([0, 1], rest, area, density, young, damping).map_err(from_bar)?,
+            nodes: None,
+        })
+    }
+
+    /// Length, strain, stress, force and mass of the bar at the positions (m) and velocities (m/s) of its nodes.
+    pub fn state(&self, positions: [Vec3; 2], velocities: [Vec3; 2]) -> Result<BarState, Error> {
+        let nodes = bar_nodes(positions, velocities);
+        Ok(self.bar.evaluate(&nodes).map_err(from_bar)?.1)
+    }
+}
+
+/// The nodes of a bar as [`Bar`] reads them: only the position and the velocity enter.
+fn bar_nodes(positions: [Vec3; 2], velocities: [Vec3; 2]) -> [fea::Node; 2] {
+    std::array::from_fn(|i| fea::Node {
+        reference: positions[i],
+        position: positions[i],
+        velocity: velocities[i],
+        load: Vec3::ZERO,
+        fixed: false,
+        mass: 0.,
+    })
+}
+
+fn from_bar(e: fea::Error) -> Error {
+    match e {
+        fea::Error::InvalidBar => Error::InvalidMaterial,
+        fea::Error::DegenerateBar => Error::Degenerate,
+        _ => Error::NumericalFailure,
+    }
+}
+
+/// The error of the hexahedron as an error of the mesh.
+pub(crate) fn from_hexa(e: hexa::Error) -> Error {
+    match e {
+        hexa::Error::InvalidMaterial => Error::InvalidMaterial,
+        hexa::Error::InvalidGeometry => Error::InvalidGeometry,
+        hexa::Error::InvalidRule | hexa::Error::InvalidInput => Error::InvalidInput,
+        hexa::Error::Degenerate => Error::Degenerate,
+        hexa::Error::NumericalFailure => Error::NumericalFailure,
+        hexa::Error::SolveFailed => Error::SolveFailed,
+    }
+}
+
+/// The error of the mesh as an error of the hexahedron.
+pub(crate) fn to_hexa(e: Error) -> hexa::Error {
+    match e {
+        Error::InvalidMaterial => hexa::Error::InvalidMaterial,
+        Error::InvalidGeometry | Error::InvalidLayer => hexa::Error::InvalidGeometry,
+        Error::InvalidInput | Error::NotEvaluated => hexa::Error::InvalidInput,
+        Error::Degenerate => hexa::Error::Degenerate,
+        Error::NumericalFailure => hexa::Error::NumericalFailure,
+        Error::SolveFailed => hexa::Error::SolveFailed,
     }
 }
 
@@ -232,6 +347,8 @@ impl ancf_core::Element for Element {
     fn node_count(&self) -> usize {
         match self {
             Self::Tetra(_) | Self::Reissner(_) => 4,
+            Self::Hexa(h) => h.element.kind().nodes(),
+            Self::Bar(_) => 2,
             Self::ShellAncf(e) => MeshElement::node_count(&**e),
             Self::Solid(e) => MeshElement::node_count(&**e),
         }
@@ -239,7 +356,7 @@ impl ancf_core::Element for Element {
 
     fn node_dofs(&self) -> usize {
         match self {
-            Self::Tetra(_) => 3,
+            Self::Tetra(_) | Self::Hexa(_) | Self::Bar(_) => 3,
             Self::Reissner(_) => 7,
             Self::ShellAncf(e) => MeshElement::node_dofs(&**e),
             Self::Solid(e) => MeshElement::node_dofs(&**e),
@@ -278,6 +395,28 @@ impl ancf_core::Element for Element {
                     state.forces[i] + damping[i]
                 })))
             }
+            Self::Hexa(h) => {
+                let n = h.element.kind().dofs();
+                if x.len() != n || v.len() != n {
+                    return Err(Error::InvalidInput);
+                }
+                let (positions, velocities) = (point_list(x), point_list(v));
+                let state = h
+                    .element
+                    .corotated(&positions, &velocities)
+                    .map_err(from_hexa)?;
+                h.positions = Some(positions);
+                Ok(state.forces.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
+            }
+            Self::Bar(b) => {
+                if x.len() != 6 || v.len() != 6 {
+                    return Err(Error::InvalidInput);
+                }
+                let nodes = bar_nodes(vec3s(x), vec3s(v));
+                let (axis, state) = b.bar.evaluate(&nodes).map_err(from_bar)?;
+                b.nodes = Some(nodes);
+                Ok(flatten([axis * state.force, -axis * state.force]))
+            }
             Self::ShellAncf(e) => MeshElement::internal_forces(&mut **e, x, v),
             Self::Solid(e) => MeshElement::internal_forces(&mut **e, x, v),
             Self::Reissner(s) => {
@@ -311,6 +450,15 @@ impl ancf_core::Element for Element {
                     );
                 }
                 Ok(h)
+            }
+            Self::Hexa(h) => {
+                let positions = h.positions.as_ref().ok_or(Error::NotEvaluated)?;
+                h.element.krm(positions, k, r, m).map_err(from_hexa)
+            }
+            Self::Bar(b) => {
+                let nodes = b.nodes.as_ref().ok_or(Error::NotEvaluated)?;
+                let h = b.bar.krm(nodes, k, r, m).map_err(from_bar)?;
+                Ok(h.concat())
             }
             Self::ShellAncf(e) => MeshElement::krm(&**e, k, r, m),
             Self::Solid(e) => MeshElement::krm(&**e, k, r, m),
@@ -360,6 +508,19 @@ impl ancf_core::Element for Element {
         points: usize,
         compiled_quirks: bool,
     ) -> Result<Vec<f64>, Error> {
+        if let Self::Hexa(h) = self {
+            let positions = point_list(x);
+            let jacobian = if compiled_quirks {
+                hexa::Jacobian::Chrono
+            } else {
+                hexa::Jacobian::Exact
+            };
+            let q = h
+                .element
+                .face_pressure(face, &positions, pressure, points, jacobian)
+                .map_err(from_hexa)?;
+            return Ok(q.iter().flat_map(|f| [f.x, f.y, f.z]).collect());
+        }
         let Self::Tetra(_) = self else {
             return Err(Error::InvalidInput);
         };
@@ -412,6 +573,14 @@ impl ancf_core::Element for Element {
                 let w = Vec3::new(g[0], g[1], g[2]) * t.tetra.nodal_mass();
                 Ok(flatten([w; 4]))
             }
+            Self::Hexa(h) => {
+                let w = h
+                    .element
+                    .gravity_forces(Vec3::new(g[0], g[1], g[2]), 1)
+                    .map_err(from_hexa)?;
+                Ok(w.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
+            }
+            Self::Bar(_) => Ok(vec![0.; 6]),
             Self::ShellAncf(e) => MeshElement::gravity_forces(&**e, g),
             Self::Solid(e) => MeshElement::gravity_forces(&**e, g),
             Self::Reissner(s) => {
@@ -420,4 +589,13 @@ impl ancf_core::Element for Element {
             }
         }
     }
+}
+
+/// Points of a flat coordinate list, three values each.
+fn point_list(a: &[f64]) -> Vec<Vec3> {
+    a.as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[x, y, z]| Vec3::new(x, y, z))
+        .collect()
 }

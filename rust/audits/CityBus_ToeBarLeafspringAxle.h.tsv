@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 CityBus_ToeBarLeafspringAxle(const std::string& name)	35	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — The description holds the values of the constructed class.
-~CityBus_ToeBarLeafspringAxle()	36	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Automatic cleanup.
+~CityBus_ToeBarLeafspringAxle()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getLocation(PointId which)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read from the compiled class by models-leafsprings.sh and compared after the port reader.
 getAxleTubeMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read from the compiled class by models-leafsprings.sh and compared after the port reader.
 getSpindleMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read from the compiled class by models-leafsprings.sh and compared after the port reader.

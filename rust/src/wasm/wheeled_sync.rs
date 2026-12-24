@@ -200,57 +200,75 @@ pub extern "C" fn wheeled_sync_add(
     compiled_quirks: u32,
     create: u32,
 ) -> usize {
-    let source = super::world_source();
     if compiled_quirks > 1 || create > 3 {
-        return 0;
-    }
-    if with_vehicle(|_| ()).is_some() {
         return 0;
     }
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
     let omega = [omega_fl, omega_fr, omega_rl, omega_rr];
     let quirks = compiled_quirks == 1;
+    install(|world, train, couplings| {
+        let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
+        let systems = (&mut w, &mut t, &mut c);
+        let car = if create == 0 {
+            let (spec, power) = read_any_vehicle()?;
+            let (shafts, simple) = match power {
+                Some(Power::Shafts(spec)) => (Some(spec), None),
+                Some(Power::Simple(p)) => (None, Some(p)),
+                None => (None, None),
+            };
+            let mut car = WheeledVehicle::install_spinning(
+                &spec,
+                shafts.as_ref(),
+                systems,
+                frame,
+                speed,
+                omega,
+                quirks,
+            )?;
+            if let Some(p) = simple {
+                car.initialize_simple_powertrain(p)?;
+            }
+            car
+        } else {
+            INPUT.with_borrow(|bytes| {
+                let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+                let manifest = fields.next()?;
+                let power = [fields.next()?, fields.next()?];
+                if power.iter().any(|f| !f.is_empty()) {
+                    return None;
+                }
+                let parts = read_parts(fields)?;
+                let flags = (create & 1 == 1, create & 2 == 2);
+                WheeledVehicle::from_manifest_spinning(
+                    manifest, &parts, flags, systems, frame, speed, omega, quirks,
+                )
+            })?
+        };
+        (*world, *train, *couplings) = (w, t, c);
+        Some(car)
+    })
+}
+
+/// Install the vehicle that `build` adds to the shared world, train and
+/// couplings as the vehicle of these calls, and write DATA as
+/// [wheeled_sync_add] does. Returns the number of values, or 0 without
+/// calling `build` while the bodies of an installed vehicle are in the world,
+/// and 0 when `build` fails (it leaves the systems unchanged then).
+pub(super) fn install(
+    build: impl FnOnce(
+        &mut crate::physics::System,
+        &mut Train,
+        &mut crate::coupled::Couplings,
+    ) -> Option<WheeledVehicle>,
+) -> usize {
+    let source = super::world_source();
+    if with_vehicle(|_| ()).is_some() {
+        return 0;
+    }
     let installed = WORLD.with_borrow_mut(|world| {
         TRAIN.with_borrow_mut(|train| {
             COUPLINGS.with_borrow_mut(|couplings| {
-                let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
-                let systems = (&mut w, &mut t, &mut c);
-                let car = if create == 0 {
-                    let (spec, power) = read_any_vehicle()?;
-                    let (shafts, simple) = match power {
-                        Some(Power::Shafts(spec)) => (Some(spec), None),
-                        Some(Power::Simple(p)) => (None, Some(p)),
-                        None => (None, None),
-                    };
-                    let mut car = WheeledVehicle::install_spinning(
-                        &spec,
-                        shafts.as_ref(),
-                        systems,
-                        frame,
-                        speed,
-                        omega,
-                        quirks,
-                    )?;
-                    if let Some(p) = simple {
-                        car.initialize_simple_powertrain(p)?;
-                    }
-                    car
-                } else {
-                    INPUT.with_borrow(|bytes| {
-                        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
-                        let manifest = fields.next()?;
-                        let power = [fields.next()?, fields.next()?];
-                        if power.iter().any(|f| !f.is_empty()) {
-                            return None;
-                        }
-                        let parts = read_parts(fields)?;
-                        let flags = (create & 1 == 1, create & 2 == 2);
-                        WheeledVehicle::from_manifest_spinning(
-                            manifest, &parts, flags, systems, frame, speed, omega, quirks,
-                        )
-                    })?
-                };
-                (*world, *train, *couplings) = (w, t, c);
+                let car = build(world, train, couplings)?;
                 Some((car, world.bodies().len()))
             })
         })

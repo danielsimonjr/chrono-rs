@@ -17,7 +17,8 @@
 //! Gears are compared exactly.
 //!
 //! models-powertrain-shafts.csv: the EngineShafts and
-//! AutomaticTransmissionShafts classes of the Duro and FMTV, one row each
+//! AutomaticTransmissionShafts classes of the Duro, FMTV and Generic and
+//! Generic_ManualTransmissionShafts, one row each
 //! (see the generator), against the ShaftPowertrainSpec read from their
 //! descriptions; 1e-12 relative to max(1, |value|), for the same RPM
 //! conversion.
@@ -233,7 +234,7 @@ fn shaft_rows() -> Vec<Vec<f64>> {
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 8);
     for (i, row) in rows.iter().enumerate() {
         assert_eq!(row[0] as usize, i);
     }
@@ -334,5 +335,41 @@ fn model_shaft_powertrains_match_cpp() {
         &rows[3][1..],
         "FMTV compiled",
     ));
+    worst = worst.max(compare_shafts(
+        &json("Generic_EngineShafts"),
+        &json("Generic_AutomaticTransmissionShafts"),
+        &rows[5][1..],
+        &rows[6][1..],
+        "Generic",
+    ));
+    // Row 7, Generic_ManualTransmissionShafts: the inertias, gears and clutch
+    // torque limit in the Debug text of the spec with the Generic engine.
+    let manual = ShaftPowertrainSpec::from_json(
+        &json("Generic_EngineShafts"),
+        &json("Generic_ManualTransmissionShafts"),
+    )
+    .unwrap();
+    let t = &rows[7][1..];
+    let e = &rows[5][1..];
+    let forward = &t[6..6 + t[5] as usize];
+    let mut expected = vec![e[1], t[2], e[0], t[0], t[1], t[3]];
+    let mut at = 2;
+    expected.extend(points(e, &mut at));
+    expected.extend(points(e, &mut at));
+    expected.extend(forward);
+    expected.push(t[4]);
+    expected.push(t[6 + forward.len()]);
+    let text = format!("{manual:?}");
+    assert!(text.contains("Manual"), "{text}");
+    let actual: Vec<f64> = text
+        .split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    assert_eq!(actual.len(), expected.len(), "{text}");
+    for (i, (a, x)) in actual.iter().zip(&expected).enumerate() {
+        let err = (a - x).abs() / x.abs().max(1.);
+        worst = worst.max(err);
+        assert!(err < 1e-12, "Generic manual number {i}: {a} against {x}");
+    }
     eprintln!("shaft parameters, largest relative error {worst:e}");
 }

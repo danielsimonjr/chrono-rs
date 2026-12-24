@@ -1,4 +1,4 @@
-// FMTV_AntirollBarRSD and MTV_Balancer against the descriptions that createVehicleModels returns through Wasm:
+// FMTV_AntirollBarRSD, MTV_Balancer, Generic_AntirollBarRSD and FEDA_AntirollBarRSD against the descriptions that createVehicleModels returns through Wasm:
 // the same CSV as models_subsystems.rs. Generator: src/tests/rust/models-subsystems.sh.
 // The anti-roll bar is installed by addAntirollBar between two support bodies of a fixed chassis; its two arms,
 // with their centers at half the arm length on each side of the bar frame, give the composite of antirollInertia.
@@ -14,7 +14,7 @@ const module = await WebAssembly.compile(await readFile(
 const models = await createVehicleModels(module);
 const rows = (await readFile(new URL("models-subsystems.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 2);
+assert.equal(rows.length, 4);
 let worst = 0, count = 0;
 const close = (actual, expected, label) => {
     const error = Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
@@ -23,12 +23,13 @@ const close = (actual, expected, label) => {
     count++;
 };
 
-// Variant 0: arm mass, inertia, length, width, radius, droplink height, spring and damping coefficients.
-{
-    const [variant, kind, mass, ix, iy, iz, length] = rows[0];
-    assert.deepEqual([variant, kind], [0, 0]);
-    const json = models.json("FMTV_AntirollBarRSD"), d = JSON.parse(json);
-    rows[0].slice(2, 12).forEach((x, i) => close([d.Arm.Mass, ...d.Arm.Inertia, d.Arm.Length, d.Arm.Width,
+// Variants 0, 2 and 3 (FMTV, Generic, FEDA): arm mass, inertia, length, width, radius, droplink height, spring and
+// damping coefficients.
+for (const [row, name] of [[0, "FMTV_AntirollBarRSD"], [2, "Generic_AntirollBarRSD"], [3, "FEDA_AntirollBarRSD"]]) {
+    const [variant, kind, mass, ix, iy, iz, length] = rows[row];
+    assert.deepEqual([variant, kind], [row, 0]);
+    const json = models.json(name), d = JSON.parse(json);
+    rows[row].slice(2, 12).forEach((x, i) => close([d.Arm.Mass, ...d.Arm.Inertia, d.Arm.Length, d.Arm.Width,
         d.Arm.Radius, d.Droplink.Height, d.RSD["Spring Coefficient"], d.RSD["Damping Coefficient"]][i], x, `bar ${i}`));
     const world = await createSystem(module, [0, 0, 0]);
     const chassis = world.addBody({ fixed: true });

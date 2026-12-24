@@ -124,15 +124,18 @@ fn rejects_invalid_schedule_atomically() {
     }
     assert!(path.evaluate(f64::NAN).is_none());
     assert!(path.tangent(f64::INFINITY).is_none());
-    let bad = Piece::Arc {
+    let arc = |rotation| Piece::Arc {
         origin: Frame {
             position: Vec3::ZERO,
-            rotation: Quat::new(0., 0., 0., 0.),
+            rotation,
         },
         radius: 1.,
         angle1: 0.,
         angle2: 1.,
         counterclockwise: false,
     };
+    let bad = arc(Quat::new(f64::NAN, 0., 0., 0.));
     assert!(LinePath::new(vec![(bad, 1.)], false).is_none());
+    // CSYSNULL, the origin of the default ChLineArc, is a valid origin.
+    assert!(LinePath::new(vec![(arc(Quat::new(0., 0., 0., 0.)), 1.)], false).is_some());
 }

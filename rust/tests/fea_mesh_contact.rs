@@ -64,6 +64,7 @@ fn build_box(rows: &[Vec<f64>], contact: Option<bool>, free: bool) -> Mesh {
         material: shell_ancf::Material::isotropic(500., 2e6, 0.3).unwrap(),
     };
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     for row in rows.iter().filter(|r| r[0] == 1.) {
         mesh.add_node(&row[2..8], &row[8..14], false).unwrap();
     }
@@ -241,6 +242,7 @@ fn a_free_box_takes_the_opposite_force_and_torque() {
 fn contact_input_is_checked() {
     let rows = csv::rows(FIXTURE);
     let mut bare = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    bare.set_compiled_quirks(true);
     assert!(bare.add_node_cloud(&[0], 0.005, material()).is_err());
     assert!(bare.contacts().is_empty());
     let mut mesh = build(&rows);

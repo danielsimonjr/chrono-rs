@@ -39,6 +39,7 @@ fn v(x: f64, y: f64, z: f64) -> Vec3 {
 
 pub fn build(rows: &[Vec<f64>], stiff: [bool; 3]) -> Mesh {
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     for r in rows.iter().filter(|r| r[0] == 1.) {
         let (np, nv) = sizes(r[2]);
         let (x, w) = (&r[3..3 + np], &r[3 + np..3 + np + nv]);

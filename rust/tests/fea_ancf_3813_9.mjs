@@ -70,6 +70,7 @@ async function replayMesh() {
     const spec = { lengthX: 0.25, lengthY: 0.3, lengthZ: 0.2, young: 3.0e7, poisson: 0.3, density: 1500, alpha: 0.002 };
     const build = async () => {
         const mesh = (await createAncfHexa3813x9(wasm)).mesh([0, 0, -9.81]);
+        mesh.setCompiledQuirks(true);
         for (const r of all.filter(r => r[0] === 10)) mesh.addNode({ coordinates: r.slice(2, 5), force: r.slice(6, 9) }, r[5] === 1);
         for (const r of all.filter(r => r[0] === 9)) mesh.addNode({ coordinates: r.slice(2, 11) });
         for (const r of all.filter(r => r[0] === 11)) mesh.addElement(r.slice(2, 11), spec);
@@ -117,6 +118,7 @@ async function rejections() {
     assert.throws(() => e.state(x.map((v, i) => (i === 3 ? NaN : v))));
     assert.ok(e.state(x).forces.every(v => Math.abs(v) < 1e-3));
     const mesh = api.mesh();
+    mesh.setCompiledQuirks(true);
     assert.throws(() => mesh.addNode({ coordinates: [0, 0] }));
     assert.throws(() => mesh.addElement([0, 1, 2], spec));
     const corner = [0, 1, 2, 3, 4, 5, 6, 7].map(i => mesh.addNode({ coordinates: x.slice(3 * i, 3 * i + 3) }));

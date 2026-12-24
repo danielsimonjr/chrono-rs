@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Marder_TrackShoeSinglePin(const std::string& name)	39	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions Marder_TrackShoeSinglePin hold the parameters of the constructed class; read by TrackShoe::from_json.
-~Marder_TrackShoeSinglePin()	40	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
-GetType()	45	missing	missing	missing — Not read by the generators: the descriptions do not hold it.
+~Marder_TrackShoeSinglePin()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetType()	45	rust/src/vehicle_models/tracked.rs guide_pin_type	createVehicleModels trackedPart	rust/tests/models_tracked_visual.rs + rust/tests/models_tracked_visual.mjs — GetType of the compiled class (CENTRAL_PIN), exported by models-tracked-visual.sh.
 GetHeight()	47	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackShoe::from_json (force laws sampled at sign changes and zero rate).
 GetPitch()	50	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackShoe::from_json (force laws sampled at sign changes and zero rate).
 GetShoeMass()	53	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackShoe::from_json (force laws sampled at sign changes and zero rate).

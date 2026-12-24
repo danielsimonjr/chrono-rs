@@ -1,0 +1,56 @@
+generic	Generic_DoubleWishboneReducedFront	Name	s	Generic_DoubleWishboneReducedFront
+generic	Generic_DoubleWishboneReducedFront	Type	s	Suspension
+generic	Generic_DoubleWishboneReducedFront	Template	s	DoubleWishboneReduced
+generic	Generic_DoubleWishboneReducedFront	Camber Angle (deg)	n	0
+generic	Generic_DoubleWishboneReducedFront	Toe Angle (deg)	n	0
+generic	Generic_DoubleWishboneReducedFront	Spindle|Mass	n	15.875719999999999
+generic	Generic_DoubleWishboneReducedFront	Spindle|COM	v	-0.040385999999999998,0.90970099999999987,-0.026288999999999996
+generic	Generic_DoubleWishboneReducedFront	Spindle|Inertia	v	1,1,1
+generic	Generic_DoubleWishboneReducedFront	Spindle|Radius	n	0.14999999999999999
+generic	Generic_DoubleWishboneReducedFront	Spindle|Width	n	0.059999999999999998
+generic	Generic_DoubleWishboneReducedFront	Upright|Mass	n	27.215519999999998
+generic	Generic_DoubleWishboneReducedFront	Upright|COM	v	-0.040385999999999998,0.80797399999999997,-0.026288999999999996
+generic	Generic_DoubleWishboneReducedFront	Upright|Inertia	v	5,5,5
+generic	Generic_DoubleWishboneReducedFront	Upright|Radius	n	0.02
+generic	Generic_DoubleWishboneReducedFront	Upper Control Arm|Location Chassis Front	v	-0.048005999999999993,0.44577,0.24460200000000001
+generic	Generic_DoubleWishboneReducedFront	Upper Control Arm|Location Chassis Back	v	-0.26822400000000002,0.47777399999999992,0.195326
+generic	Generic_DoubleWishboneReducedFront	Upper Control Arm|Location Upright	v	-0.053085999999999994,0.71526400000000001,0.215392
+generic	Generic_DoubleWishboneReducedFront	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+generic	Generic_DoubleWishboneReducedFront	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+generic	Generic_DoubleWishboneReducedFront	Lower Control Arm|Location Upright	v	-0.035559999999999994,0.78638399999999997,-0.11811000000000001
+generic	Generic_DoubleWishboneReducedFront	Tierod|Location Chassis	v	-0.25031700000000001,0.44843700000000003,0.054228999999999992
+generic	Generic_DoubleWishboneReducedFront	Tierod|Location Upright	v	-0.1758188,0.82110579999999989,-0.016332199999999998
+generic	Generic_DoubleWishboneReducedFront	Shock|Location Chassis	v	0.10413999999999998,0.70764399999999994,0.32308799999999999
+generic	Generic_DoubleWishboneReducedFront	Shock|Location Upright	v	0.097281999999999993,0.78638399999999997,-0.038607999999999996
+generic	Generic_DoubleWishboneReducedFront	Shock|Free Length	n	0.33934399999999998
+generic	Generic_DoubleWishboneReducedFront	Shock|Spring Coefficient	n	167070.93857999999
+generic	Generic_DoubleWishboneReducedFront	Shock|Damping Coefficient	n	22460.0082525
+generic	Generic_DoubleWishboneReducedFront	Axle|Inertia	n	0.40000000000000002
+generic	Generic_DoubleWishboneReducedRear	Name	s	Generic_DoubleWishboneReducedRear
+generic	Generic_DoubleWishboneReducedRear	Type	s	Suspension
+generic	Generic_DoubleWishboneReducedRear	Template	s	DoubleWishboneReduced
+generic	Generic_DoubleWishboneReducedRear	Camber Angle (deg)	n	0
+generic	Generic_DoubleWishboneReducedRear	Toe Angle (deg)	n	0
+generic	Generic_DoubleWishboneReducedRear	Spindle|Mass	n	15.875719999999999
+generic	Generic_DoubleWishboneReducedRear	Spindle|COM	v	0.035559999999999994,0.90970099999999987,-0.026288999999999996
+generic	Generic_DoubleWishboneReducedRear	Spindle|Inertia	v	1,1,1
+generic	Generic_DoubleWishboneReducedRear	Spindle|Radius	n	0.14999999999999999
+generic	Generic_DoubleWishboneReducedRear	Spindle|Width	n	0.059999999999999998
+generic	Generic_DoubleWishboneReducedRear	Upright|Mass	n	27.215519999999998
+generic	Generic_DoubleWishboneReducedRear	Upright|COM	v	0.035559999999999994,0.80797399999999997,-0.026288999999999996
+generic	Generic_DoubleWishboneReducedRear	Upright|Inertia	v	5,5,5
+generic	Generic_DoubleWishboneReducedRear	Upright|Radius	n	0.02
+generic	Generic_DoubleWishboneReducedRear	Upper Control Arm|Location Chassis Front	v	0.35001199999999999,0.46202599999999999,0.225552
+generic	Generic_DoubleWishboneReducedRear	Upper Control Arm|Location Chassis Back	v	0.077977999999999992,0.46202599999999999,0.225552
+generic	Generic_DoubleWishboneReducedRear	Upper Control Arm|Location Upright	v	0.035559999999999994,0.71526400000000001,0.21589999999999998
+generic	Generic_DoubleWishboneReducedRear	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+generic	Generic_DoubleWishboneReducedRear	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+generic	Generic_DoubleWishboneReducedRear	Lower Control Arm|Location Upright	v	0.035559999999999994,0.78638399999999997,-0.11811000000000001
+generic	Generic_DoubleWishboneReducedRear	Tierod|Location Chassis	v	0.22326599999999996,0.41605199999999998,0.058673999999999997
+generic	Generic_DoubleWishboneReducedRear	Tierod|Location Upright	v	0.17028159999999998,0.82110579999999989,-0.0092709999999999997
+generic	Generic_DoubleWishboneReducedRear	Shock|Location Chassis	v	-0.10388599999999999,0.71602600000000005,0.32308799999999999
+generic	Generic_DoubleWishboneReducedRear	Shock|Location Upright	v	-0.10388599999999999,0.78638399999999997,-0.038353999999999999
+generic	Generic_DoubleWishboneReducedRear	Shock|Free Length	n	0.38176199999999999
+generic	Generic_DoubleWishboneReducedRear	Shock|Spring Coefficient	n	369167.23115999997
+generic	Generic_DoubleWishboneReducedRear	Shock|Damping Coefficient	n	35025.353999999999
+generic	Generic_DoubleWishboneReducedRear	Axle|Inertia	n	0.40000000000000002

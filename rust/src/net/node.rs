@@ -74,6 +74,14 @@ pub struct Config {
     pub max_message: usize,
     pub max_events: usize,
     pub max_peers: usize,
+    /// Bytes of frames that wait to be sent; a frame beyond it is dropped.
+    /// The sim-to-node capacity of ChROSBridge::SetChannelCapacity (default
+    /// 128 MiB).
+    pub out_capacity: usize,
+    /// Bytes of received topic samples that wait to be taken; the oldest
+    /// samples are dropped to make room. The node-to-sim capacity of
+    /// ChROSBridge::SetChannelCapacity (default 32 MiB).
+    pub in_capacity: usize,
 }
 
 impl Config {
@@ -88,6 +96,8 @@ impl Config {
             max_message: 1 << 20,
             max_events: 1024,
             max_peers: 256,
+            out_capacity: 128 << 20,
+            in_capacity: 32 << 20,
         }
     }
 }
@@ -187,6 +197,18 @@ pub struct Node {
     subs: BTreeMap<String, u16>,
     latched: BTreeMap<String, (String, Qos, Vec<u8>)>,
     dropped: u64,
+    /// Bytes of the frames in `out`.
+    out_bytes: usize,
+    /// Bytes of the topic samples in `events`.
+    in_bytes: usize,
+}
+
+/// The bytes of an event that count against [Config::in_capacity].
+fn sample_bytes(event: &Event) -> usize {
+    match event {
+        Event::Topic(s) => s.bytes.len(),
+        _ => 0,
+    }
 }
 
 fn is_topic_name(name: &str) -> bool {
@@ -233,6 +255,8 @@ impl Node {
             subs: BTreeMap::new(),
             latched: BTreeMap::new(),
             dropped: 0,
+            out_bytes: 0,
+            in_bytes: 0,
         })
     }
 
@@ -262,21 +286,73 @@ impl Node {
         all.into_iter().collect()
     }
 
-    /// Events dropped because the queue was full.
+    /// Events and frames dropped because a queue was full, and frames above
+    /// the message limit (ChROSBridge::GetDroppedOutboundCount).
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
 
+    /// ChROSBridge::SetChannelCapacity: the bytes of frames that may wait to
+    /// be sent (`sim_to_node`) and of topic samples that may wait to be taken
+    /// (`node_to_sim`). Unlike the shared-memory rings of C++, the limits may
+    /// change at any time. `Err(NetError::TooLarge)` and no change when a
+    /// limit is below one frame or below the bytes that wait now.
+    pub fn set_channel_capacity(
+        &mut self,
+        sim_to_node: usize,
+        node_to_sim: usize,
+    ) -> Result<(), NetError> {
+        if sim_to_node < self.cfg.max_frame
+            || node_to_sim < self.cfg.max_frame
+            || sim_to_node < self.out_bytes
+            || node_to_sim < self.in_bytes
+        {
+            return Err(NetError::TooLarge);
+        }
+        self.cfg.out_capacity = sim_to_node;
+        self.cfg.in_capacity = node_to_sim;
+        Ok(())
+    }
+
+    /// The limits of [Self::set_channel_capacity]: (sim to node, node to sim).
+    pub fn channel_capacity(&self) -> (usize, usize) {
+        (self.cfg.out_capacity, self.cfg.in_capacity)
+    }
+
+    fn remove_event(&mut self, index: usize) -> Option<Event> {
+        let event = self.events.remove(index)?;
+        self.in_bytes -= sample_bytes(&event);
+        Some(event)
+    }
+
     fn push_event(&mut self, event: Event) {
+        let size = sample_bytes(&event);
+        if size > self.cfg.in_capacity {
+            self.dropped += 1;
+            return;
+        }
+        // Room for the bytes of a sample: drop the oldest samples.
+        while self.in_bytes + size > self.cfg.in_capacity {
+            let Some(oldest) = self
+                .events
+                .iter()
+                .position(|e| matches!(e, Event::Topic(_)))
+            else {
+                break;
+            };
+            self.remove_event(oldest);
+            self.dropped += 1;
+        }
         if self.events.len() >= self.cfg.max_events {
             let oldest_topic = self
                 .events
                 .iter()
                 .position(|e| matches!(e, Event::Topic(_)))
                 .unwrap_or(0);
-            self.events.remove(oldest_topic);
+            self.remove_event(oldest_topic);
             self.dropped += 1;
         }
+        self.in_bytes += size;
         self.events.push_back(event);
     }
 
@@ -291,6 +367,14 @@ impl Node {
             return;
         }
         if let Some(parts) = self.splitter.split(frame, self.cfg.max_frame) {
+            // The outbound channel is full: drop the whole frame, as the C++
+            // bridge drops a message that its ring cannot take.
+            let size: usize = parts.iter().map(Vec::len).sum();
+            if self.out_bytes + size > self.cfg.out_capacity {
+                self.dropped += 1;
+                return;
+            }
+            self.out_bytes += size;
             for bytes in parts {
                 self.out.push_back(Transmit { to, channel, bytes });
             }
@@ -608,7 +692,7 @@ impl Node {
         let same = |e: &Event| matches!(e, Event::Topic(s) if s.topic == sample.topic);
         while self.events.iter().filter(|e| same(e)).count() >= usize::from(keep.max(1)) {
             if let Some(oldest) = self.events.iter().position(same) {
-                self.events.remove(oldest);
+                self.remove_event(oldest);
                 self.dropped += 1;
             }
         }
@@ -660,7 +744,9 @@ impl Node {
     }
 
     pub fn poll_transmit(&mut self) -> Option<Transmit> {
-        self.out.pop_front()
+        let t = self.out.pop_front()?;
+        self.out_bytes -= t.bytes.len();
+        Some(t)
     }
 
     /// A peer that the node removed (a timeout): the link should end its connection.
@@ -669,7 +755,7 @@ impl Node {
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        self.remove_event(0)
     }
 
     /// One reliable, ordered message to a connected peer.
@@ -809,7 +895,10 @@ impl Node {
         let mut kept = VecDeque::with_capacity(self.events.len());
         for event in self.events.drain(..) {
             match event {
-                Event::Topic(sample) if wanted(&sample.topic) => taken.push(sample),
+                Event::Topic(sample) if wanted(&sample.topic) => {
+                    self.in_bytes -= sample.bytes.len();
+                    taken.push(sample);
+                }
                 other => kept.push_back(other),
             }
         }

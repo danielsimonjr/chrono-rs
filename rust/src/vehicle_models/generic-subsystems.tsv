@@ -1,0 +1,11 @@
+generic	Generic_AntirollBarRSD	Name	s	Generic_AntirollBarRSD
+generic	Generic_AntirollBarRSD	Type	s	Antirollbar
+generic	Generic_AntirollBarRSD	Template	s	AntirollBarRSD
+generic	Generic_AntirollBarRSD	Arm|Mass	n	1
+generic	Generic_AntirollBarRSD	Arm|Inertia	v	1,1,1
+generic	Generic_AntirollBarRSD	Arm|Length	n	0.69999999999999996
+generic	Generic_AntirollBarRSD	Arm|Width	n	0.25
+generic	Generic_AntirollBarRSD	Arm|Radius	n	0.02
+generic	Generic_AntirollBarRSD	Droplink|Height	n	-0.20000000000000001
+generic	Generic_AntirollBarRSD	RSD|Spring Coefficient	n	100000
+generic	Generic_AntirollBarRSD	RSD|Damping Coefficient	n	20000

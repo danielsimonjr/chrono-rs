@@ -477,3 +477,40 @@ pub extern "C" fn surface_chrono_obj(load_normals: bool, load_uv: bool) -> usize
         data.len()
     })
 }
+
+/// `ChPropertyT::SetSize`: `count` items of property kind 0 scalar, 1 vector,
+/// 2 quaternion or 3 color from the flat values in mesh_values. Writes the
+/// new values and returns their number, or -1 for invalid input.
+#[no_mangle]
+pub extern "C" fn mesh_property_set_size(kind: u32, count: usize, compiled_quirks: bool) -> i32 {
+    use crate::surface::{MeshProperty, PropertyKind};
+    let kind = match kind {
+        0 => PropertyKind::Scalar,
+        1 => PropertyKind::Vector,
+        2 => PropertyKind::Quaternion,
+        3 => PropertyKind::Color,
+        _ => return -1,
+    };
+    DATA.with_borrow_mut(|data| {
+        // As many values as MeshProperty::set_size can hold.
+        if data.len() > 4 << 20
+            || data.len() % kind.width() != 0
+            || !data.iter().all(|x| x.is_finite())
+        {
+            return -1;
+        }
+        let mut property = MeshProperty {
+            name: String::new(),
+            kind,
+            min: 0.,
+            max: 1.,
+            data: std::mem::take(data),
+        };
+        let ok = property.set_size(count, compiled_quirks);
+        *data = property.data;
+        if !ok {
+            return -1;
+        }
+        data.len() as i32
+    })
+}
