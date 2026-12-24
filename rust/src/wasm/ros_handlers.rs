@@ -77,15 +77,144 @@ fn vec3(a: [f64; 3]) -> Vec3 {
     }
 }
 
+/// The filters without arguments that a sensor filter list may name, for
+/// the access-filter check of the sensor handlers.
+const NAMED_FILTERS: [crate::sensor::json::FilterKind; 14] = {
+    use crate::sensor::json::FilterKind as F;
+    [
+        F::Grayscale,
+        F::R8Access,
+        F::Rgba8Access,
+        F::XyziAccess,
+        F::DiAccess,
+        F::AccelAccess,
+        F::GyroAccess,
+        F::MagnetAccess,
+        F::GpsAccess,
+        F::PcFromDepth,
+        F::RadarXyzReturn,
+        F::RadarProcess,
+        F::RadarAccess,
+        F::RadarXyzAccess,
+    ]
+};
+
+/// `filters` of a sensor handler description: the C++ class names of the
+/// filters of its sensor. `Some(None)` without the key, `None` for an
+/// unknown name or a list above MAX_SENSOR_FILTERS.
+fn filters(config: &Value) -> Option<Option<Vec<crate::sensor::json::FilterKind>>> {
+    let Some(list) = config.get("filters") else {
+        return Some(None);
+    };
+    let list = list.as_array()?;
+    if list.len() > MAX_SENSOR_FILTERS {
+        return None;
+    }
+    let kinds = list.iter().map(|f| {
+        let name = f.as_str()?;
+        NAMED_FILTERS.iter().find(|k| k.name() == name).cloned()
+    });
+    Some(Some(kinds.collect::<Option<Vec<_>>>()?))
+}
+
+/// A frame `{position, rotation}` with the rotation as (e0, e1, e2, e3).
+fn frame_of(v: &Value) -> Option<crate::math::Frame> {
+    let p = triple(v, "position")?;
+    let q = quad(v, "rotation")?;
+    Some(crate::math::Frame {
+        position: vec3(p),
+        rotation: crate::math::Quat {
+            w: q[0],
+            x: q[1],
+            y: q[2],
+            z: q[3],
+        },
+    })
+}
+
+/// The transforms that a TF handler description registers: `bodyTransforms`
+/// [{parent, parentName, parentFrame, child, childName, childFrame}],
+/// `frameTransforms` [{parent, parentName, parentFrame, frame, childFrame}]
+/// and `urdf` with `urdfBodies` (the body of each link).
+fn tf_handler(rate: f64, config: &Value) -> Option<TfHandler> {
+    let mut h = TfHandler::new(rate).ok()?;
+    let index = |v: &Value, key: &str| {
+        let n = num(v, key)?;
+        (n >= 0. && n.fract() == 0. && n < u32::MAX as f64).then_some(n as usize)
+    };
+    let names = |v: &Value, key: &str| text(v, key).unwrap_or("").to_owned();
+    let empty: &[Value] = &[];
+    for t in config
+        .get("bodyTransforms")
+        .map_or(Some(empty), Value::as_array)?
+    {
+        let (parent, child) = (index(t, "parent")?, index(t, "child")?);
+        h.add_body_transform(
+            (parent, &names(t, "parentName")),
+            &names(t, "parentFrame"),
+            (child, &names(t, "childName")),
+            &names(t, "childFrame"),
+        )
+        .ok()?;
+    }
+    for t in config
+        .get("frameTransforms")
+        .map_or(Some(empty), Value::as_array)?
+    {
+        let parent = index(t, "parent")?;
+        h.add_frame_transform(
+            (parent, &names(t, "parentName")),
+            &names(t, "parentFrame"),
+            frame_of(t.get("frame")?)?,
+            &names(t, "childFrame"),
+        )
+        .ok()?;
+    }
+    if let Some(urdf) = text(config, "urdf") {
+        let robot = crate::urdf::Robot::parse(urdf).ok()?;
+        let bodies = config.get("urdfBodies")?.as_array()?;
+        let bodies: Vec<usize> = bodies
+            .iter()
+            .map(|b| {
+                let n = b.as_f64()?;
+                (n >= 0. && n.fract() == 0. && n < u32::MAX as f64).then_some(n as usize)
+            })
+            .collect::<Option<_>>()?;
+        h.add_urdf(&robot, &bodies).ok()?;
+    }
+    Some(h)
+}
+
 fn open(config: &Value) -> Option<Handler> {
     let rate = num(config, "rate").unwrap_or(0.);
     let topic = text(config, "topic").unwrap_or("");
     let frame = text(config, "frame").unwrap_or("");
     let size = |key: &str| num(config, key).map(|v| v as u32);
+    let sensor_filters = filters(config)?;
+    let mut handler = open_kind(config, rate, topic, frame, size)?;
+    if let Some(list) = sensor_filters {
+        match &mut handler {
+            Handler::Sensor(h) => h.set_sensor_filters(list).ok()?,
+            Handler::Gps(h) => h.set_sensor_filters(list).ok()?,
+            Handler::Camera(h) => h.set_sensor_filters(list).ok()?,
+            Handler::Lidar(h) => h.set_sensor_filters(list).ok()?,
+            _ => return None,
+        }
+    }
+    Some(handler)
+}
+
+fn open_kind(
+    config: &Value,
+    rate: f64,
+    topic: &str,
+    frame: &str,
+    size: impl Fn(&str) -> Option<u32>,
+) -> Option<Handler> {
     Some(match text(config, "kind")? {
         "clock" => Handler::Clock(ClockHandler::new(rate, topic).ok()?),
         "body" => Handler::Body(BodyHandler::new(rate, text(config, "name")?, topic).ok()?),
-        "tf" => Handler::Tf(TfHandler::new(rate).ok()?),
+        "tf" => Handler::Tf(tf_handler(rate, config)?),
         "sensor" => {
             let axis = match text(config, "axis")? {
                 "acceleration" => Axis3::Acceleration,
@@ -122,7 +251,19 @@ fn open(config: &Value) -> Option<Handler> {
                 .ok()?,
             )
         }
-        "robotModel" => Handler::Model(RobotModelHandler::new(text(config, "model")?, topic)),
+        "robotModel" => Handler::Model(match text(config, "urdf") {
+            Some(urdf) => RobotModelHandler::from_urdf(
+                urdf,
+                text(config, "directory").unwrap_or(""),
+                topic,
+                config
+                    .get("compiledQuirks")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            )
+            .ok()?,
+            None => RobotModelHandler::new(text(config, "model")?, topic),
+        }),
         "driverInputs" => Handler::Driver(DriverInputsHandler::new(rate, topic).ok()?),
         "viper" => Handler::Viper(ViperHandler::new(rate, topic).ok()?),
         _ => return None,
@@ -148,6 +289,44 @@ pub extern "C" fn ros_handler_open() -> u32 {
         handlers[slot] = Some(handler);
         slot as u32 + 1
     })
+}
+
+/// ChROSHandler::Initialize of the handler ID: INPUT holds the JSON
+/// `{endpoints: [{topic, type, reliable, latched, depth, subscribe}]}`, or
+/// `{error}` with the missing filter or "config". Returns its length, or 0
+/// for an unknown handler.
+#[no_mangle]
+pub extern "C" fn ros_handler_initialize(id: u32) -> usize {
+    let result = HANDLERS.with_borrow(|handlers| {
+        let h = handlers.get(id.checked_sub(1)? as usize)?.as_ref()?;
+        Some(h.initialize())
+    });
+    let json = match result {
+        None => return 0,
+        Some(Ok(endpoints)) => {
+            let list = endpoints.into_iter().map(|e| {
+                let mut fields = vec![
+                    ("topic", Value::Str(e.topic)),
+                    ("type", Value::Str(e.type_name.to_owned())),
+                    ("subscribe", Value::Bool(e.subscribe)),
+                ];
+                fields.extend(qos_json(e.qos));
+                Value::object(fields)
+            });
+            Value::object(vec![("endpoints", Value::Array(list.collect()))])
+        }
+        Some(Err(e)) => Value::object(vec![(
+            "error",
+            Value::Str(match e {
+                HandlerError::MissingFilter(name) => name.to_owned(),
+                _ => "config".to_owned(),
+            }),
+        )]),
+    };
+    let out = json.to_text().into_bytes();
+    let len = out.len();
+    INPUT.with(|slot| slot.replace(out));
+    len
 }
 
 #[no_mangle]
@@ -218,6 +397,20 @@ fn run(
                 angular_acceleration: triple(b, "angularAcceleration").ok_or(bad.clone())?,
             };
             (none, h.advance(time, dt, &state)?)
+        }
+        Handler::Tf(h) if call.get("bodies").is_some() => {
+            let bodies = call
+                .get("bodies")
+                .and_then(Value::as_array)
+                .ok_or(bad.clone())?
+                .iter()
+                .map(frame_of)
+                .collect::<Option<Vec<_>>>()
+                .ok_or(bad.clone())?;
+            (
+                none,
+                h.advance_bodies(time, dt, &bodies)?.into_iter().collect(),
+            )
         }
         Handler::Tf(h) => {
             let mut transforms = Vec::new();
@@ -376,6 +569,9 @@ impl RosHandler for Handler {
     }
     fn tick_count(&self) -> u64 {
         self.inner().tick_count()
+    }
+    fn initialize(&self) -> Result<Vec<Endpoint>, HandlerError> {
+        self.inner().initialize()
     }
     fn subscription(&self) -> Option<&str> {
         self.inner().subscription()

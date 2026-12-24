@@ -390,3 +390,52 @@ fn subscription_counts_and_waits_for_messages() {
     pump(&mut [&mut sim, &mut ros]);
     assert_eq!(ros.subscriber_count("/cmd"), 0);
 }
+
+// ChROSManager::Initialize and RegisterHandler call ChROSHandler::Initialize:
+// a handler that fails (a camera whose sensor lacks the RGBA8 access
+// filter) stops Initialize before any subscription ("handler i failed to
+// initialize"), and after Initialize it is not kept.
+#[test]
+fn a_handler_that_fails_to_initialize_changes_nothing() {
+    use chrono_rs::ros::{CameraHandler, HandlerError};
+    use chrono_rs::sensor::json::FilterKind;
+    let (mut sim, mut ros) = pair();
+    let mut manager: RosManager<Box<dyn RosHandler>> = RosManager::new("failing").unwrap();
+    manager
+        .register(
+            &mut sim,
+            Box::new(DriverInputsHandler::new(0., "/cmd").unwrap()),
+        )
+        .unwrap();
+    let mut camera = CameraHandler::new(0., "cam", "/cam", 2, 2).unwrap();
+    camera
+        .set_sensor_filters(vec![FilterKind::R8Access])
+        .unwrap();
+    manager
+        .register(&mut sim, Box::new(camera.clone()))
+        .unwrap();
+    assert_eq!(
+        manager.initialize(&mut sim),
+        Err(ManagerError::Handler(
+            1,
+            HandlerError::MissingFilter("ChFilterRGBA8Access")
+        ))
+    );
+    assert!(!manager.is_initialized());
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 0);
+    let mut good = RosManager::<Box<dyn RosHandler>>::new("good").unwrap();
+    good.initialize(&mut sim).unwrap();
+    assert_eq!(
+        good.register(&mut sim, Box::new(camera)).map_err(|_| ()),
+        Err(())
+    );
+    assert!(good.handlers().is_empty());
+    good.register(
+        &mut sim,
+        Box::new(DriverInputsHandler::new(0., "/cmd").unwrap()),
+    )
+    .unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 1);
+}

@@ -124,11 +124,11 @@ item or a test that never names the item.
 | src/chrono_ros | 9 | 101 | 0 | 13 | 88 | 100.0% |
 | src/chrono_ros/core | 6 | 162 | 0 | 17 | 145 | 100.0% |
 | src/chrono_ros/core/transport | 3 | 3 | 0 | 3 | 0 | — |
-| src/chrono_ros/handlers | 3 | 22 | 9 | 0 | 13 | 59.1% |
-| src/chrono_ros/handlers/robot | 1 | 5 | 2 | 0 | 3 | 60.0% |
-| src/chrono_ros/handlers/robot/viper | 1 | 5 | 1 | 0 | 4 | 80.0% |
-| src/chrono_ros/handlers/sensor | 8 | 49 | 12 | 0 | 37 | 75.5% |
-| src/chrono_ros/handlers/vehicle | 1 | 5 | 1 | 0 | 4 | 80.0% |
+| src/chrono_ros/handlers | 3 | 22 | 0 | 0 | 22 | 100.0% |
+| src/chrono_ros/handlers/robot | 1 | 5 | 0 | 0 | 5 | 100.0% |
+| src/chrono_ros/handlers/robot/viper | 1 | 5 | 0 | 0 | 5 | 100.0% |
+| src/chrono_ros/handlers/sensor | 8 | 49 | 0 | 0 | 49 | 100.0% |
+| src/chrono_ros/handlers/vehicle | 1 | 5 | 0 | 0 | 5 | 100.0% |
 | src/chrono_ros/node | 1 | 1 | 0 | 0 | 1 | 100.0% |
 | src/chrono_sensor | 5 | 88 | 59 | 0 | 29 | 33.0% |
 | src/chrono_sensor/cuda | 13 | 42 | 37 | 0 | 5 | 11.9% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13404 | 2010 | 14722 | 52.3% |
+| **All folders** | 1523 | 30136 | 13379 | 2010 | 14747 | 52.4% |
 
 ## Entries by header
 
@@ -1255,20 +1255,20 @@ item or a test that never names the item.
 | [ChROSChannel.h](ChROSChannel.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChROSRingBuffer.h](ChROSRingBuffer.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChROSSharedMemory.h](ChROSSharedMemory.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChROSBodyHandler.h](ChROSBodyHandler.h.tsv) | 7 | 1 | 0 | 6 | 1 / 0 / 6 | 1 / 0 / 6 | 1 / 0 / 6 | 85.7% | 85.7% | 85.7% |
-| [ChROSClockHandler.h](ChROSClockHandler.h.tsv) | 4 | 1 | 0 | 3 | 1 / 0 / 3 | 1 / 0 / 3 | 1 / 0 / 3 | 75.0% | 75.0% | 75.0% |
-| [ChROSTFHandler.h](ChROSTFHandler.h.tsv) | 11 | 7 | 0 | 4 | 7 / 0 / 4 | 7 / 0 / 4 | 7 / 0 / 4 | 36.4% | 36.4% | 36.4% |
-| [ChROSRobotModelHandler.h](ChROSRobotModelHandler.h.tsv) | 5 | 2 | 0 | 3 | 2 / 0 / 3 | 2 / 0 / 3 | 2 / 0 / 3 | 60.0% | 60.0% | 60.0% |
-| [ChROSViperDCMotorControlHandler.h](ChROSViperDCMotorControlHandler.h.tsv) | 5 | 1 | 0 | 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 80.0% | 80.0% | 80.0% |
-| [ChROSAccelerometerHandler.h](ChROSAccelerometerHandler.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
-| [ChROSCameraHandler.h](ChROSCameraHandler.h.tsv) | 5 | 1 | 0 | 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 80.0% | 80.0% | 80.0% |
-| [ChROSGPSHandler.h](ChROSGPSHandler.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
-| [ChROSGyroscopeHandler.h](ChROSGyroscopeHandler.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
-| [ChROSIMUHandler.h](ChROSIMUHandler.h.tsv) | 7 | 2 | 0 | 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 71.4% | 71.4% | 71.4% |
-| [ChROSLidarHandler.h](ChROSLidarHandler.h.tsv) | 10 | 3 | 0 | 7 | 3 / 0 / 7 | 3 / 0 / 7 | 3 / 0 / 7 | 70.0% | 70.0% | 70.0% |
-| [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
-| [ChROSSensorHandlerUtilities.h](ChROSSensorHandlerUtilities.h.tsv) | 3 | 2 | 0 | 1 | 1 / 0 / 2 | 1 / 0 / 2 | 2 / 0 / 1 | 66.7% | 66.7% | 33.3% |
-| [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 0 | 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 80.0% | 80.0% | 80.0% |
+| [ChROSBodyHandler.h](ChROSBodyHandler.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChROSClockHandler.h](ChROSClockHandler.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
+| [ChROSTFHandler.h](ChROSTFHandler.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChROSRobotModelHandler.h](ChROSRobotModelHandler.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChROSViperDCMotorControlHandler.h](ChROSViperDCMotorControlHandler.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChROSAccelerometerHandler.h](ChROSAccelerometerHandler.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChROSCameraHandler.h](ChROSCameraHandler.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChROSGPSHandler.h](ChROSGPSHandler.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChROSGyroscopeHandler.h](ChROSGyroscopeHandler.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChROSIMUHandler.h](ChROSIMUHandler.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChROSLidarHandler.h](ChROSLidarHandler.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
+| [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChROSSensorHandlerUtilities.h](ChROSSensorHandlerUtilities.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
+| [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChROSNodeTypeSupport.h](ChROSNodeTypeSupport.h.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 1 | 0 | 4 | 0 / 0 / 5 | 0 / 0 / 5 | 1 / 0 / 4 | 100.0% | 100.0% | 80.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13404 | 2010 | 14722 | 10466 / 2014 / 17656 | 12196 / 2015 / 15925 | 12337 / 2043 / 15756 | 62.8% | 56.6% | 56.1% |
+| **All reviewed declarations** | 30136 | 13379 | 2010 | 14747 | 10442 / 2014 / 17680 | 12172 / 2015 / 15949 | 12312 / 2043 / 15781 | 62.9% | 56.7% | 56.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

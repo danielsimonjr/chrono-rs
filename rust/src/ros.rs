@@ -21,10 +21,11 @@ mod subscription;
 mod vehicle;
 pub use cdr::{CdrError, CdrReader, CdrWriter};
 pub use handlers::{
-    driver_inputs_message, publish, viper_message, Axis3, BodyHandler, BodyState, CameraHandler,
-    ClockHandler, DriverInputsHandler, GpsFix, GpsHandler, HandlerError, LidarHandler,
-    LidarMessage, Publication, RobotModelHandler, SensorHandler, TfHandler, Transform,
-    ViperActions, ViperHandler, DRIVER_INPUTS, VIPER_DC_MOTOR_CONTROL, VIPER_WHEEL_UNDEFINED,
+    check_sensor_has_filter, driver_inputs_message, publish, viper_message, Axis3, BodyHandler,
+    BodyState, BodyTransform, CameraHandler, ClockHandler, DriverInputsHandler, Endpoint,
+    FrameTransform, GpsFix, GpsHandler, HandlerError, LidarHandler, LidarMessage, Publication,
+    RobotModelHandler, SensorHandler, TfChild, TfHandler, Transform, ViperActions, ViperHandler,
+    DRIVER_INPUTS, MAX_SENSOR_FILTERS, VIPER_DC_MOTOR_CONTROL, VIPER_WHEEL_UNDEFINED,
 };
 pub use manager::{ManagerError, RosHandler, RosManager};
 pub use message::{Decoded, Field, FieldError, Kind, MessageBuilder, Schema, Shape, TypeDef, Val};
@@ -103,25 +104,38 @@ impl Reading {
         for (m, x) in self.mean.iter_mut().zip(sample) {
             *m += (x - *m) / (previous + 1) as f64;
         }
-        let denominator = previous.saturating_sub(1).max(1) as f64;
-        let mut out = [0.; 9];
-        for (i, &x) in sample.iter().enumerate() {
-            for (j, &y) in sample.iter().enumerate() {
-                let covariance = (x - self.mean[i]) * (y - self.mean[j]) / denominator;
-                if !covariance.is_finite() {
-                    return Err(ImuError::Overflow);
-                }
-                out[3 * i + j] = covariance;
-            }
+        let out = calculate_covariance(sample, self.mean, previous.saturating_sub(1).max(1))
+            .ok_or(ImuError::Overflow)?;
+        if out.iter().any(|c| !c.is_finite()) {
+            return Err(ImuError::Overflow);
         }
         Ok(out)
     }
+}
+
+/// ChROSSensorHandlerUtilities::CalculateCovariance for three axes: the
+/// rolling pseudo-covariance `(data[i] - mean[i]) (data[j] - mean[j]) /
+/// count`, row-major. `None` for a count of zero, where the C++ divides by
+/// zero.
+pub fn calculate_covariance(data: [f64; 3], mean: [f64; 3], count: u64) -> Option<[f64; 9]> {
+    if count == 0 {
+        return None;
+    }
+    let mut out = [0.; 9];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[3 * i + j] = (data[i] - mean[i]) * (data[j] - mean[j]) / count as f64;
+        }
+    }
+    Some(out)
 }
 
 #[derive(Debug, Clone)]
 pub struct ImuHandler {
     frame_id: String,
     clock: Clock,
+    /// The rate of the magnetometer handler, once it is set.
+    magnetometer: Option<f64>,
     acceleration: Reading,
     gyro: Reading,
 }
@@ -136,6 +150,7 @@ impl ImuHandler {
         Some(Self {
             frame_id: frame_id.to_owned(),
             clock: Clock::new(rate)?,
+            magnetometer: None,
             acceleration: Reading::default(),
             gyro: Reading::default(),
         })
@@ -148,6 +163,40 @@ impl ImuHandler {
     /// ChROSHandler::GetUpdateRate: the rate in Hz, zero for every step.
     pub fn update_rate(&self) -> f64 {
         self.clock.rate
+    }
+
+    /// ChROSIMUHandler::Initialize: the Imu publisher on `topic`. The Rust
+    /// handler returns the message bytes, so the caller names the topic.
+    pub fn initialize(&self, topic: &str) -> Option<Vec<handlers::Endpoint>> {
+        (!topic.is_empty() && topic.len() <= 1024).then(|| {
+            vec![handlers::Endpoint {
+                topic: topic.to_owned(),
+                type_name: "sensor_msgs/msg/Imu",
+                qos: crate::net::Qos::DEFAULT,
+                subscribe: false,
+            }]
+        })
+    }
+
+    /// ChROSIMUHandler::SetMagnetometerHandler, by the update rate of the
+    /// magnetometer handler. As in C++ the handler publishes only once the
+    /// magnetometer is set (the Imu message has no magnetic field: its
+    /// presence is all that counts). The C++ asserts that the magnetometer
+    /// is at least as fast; here a slower rate is refused with no change,
+    /// where a rate of zero ticks on every step and so is the fastest.
+    pub fn set_magnetometer_handler(&mut self, rate: f64) -> bool {
+        let own = self.clock.rate;
+        let fast_enough = rate == 0. || (own != 0. && rate >= own);
+        if !rate.is_finite() || rate < 0. || !fast_enough {
+            return false;
+        }
+        self.magnetometer = Some(rate);
+        true
+    }
+
+    /// The rate of the magnetometer handler, `None` before it is set.
+    pub fn magnetometer_rate(&self) -> Option<f64> {
+        self.magnetometer
     }
 
     /// Supply simulation time and elapsed seconds, then sensor-frame
@@ -169,7 +218,9 @@ impl ImuHandler {
             return Err(ImuError::InvalidSample);
         }
         let mut clock = self.clock;
-        if !clock.advance(dt).ok_or(ImuError::Overflow)? {
+        if !clock.advance(dt).ok_or(ImuError::Overflow)? || self.magnetometer.is_none() {
+            // Without the magnetometer the C++ Tick prints an error and
+            // returns: the tick counts, nothing is published.
             self.clock = clock;
             return Ok(None);
         }

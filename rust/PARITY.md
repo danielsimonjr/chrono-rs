@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13404 | 2010 | 14722 | 52.3% |
-| Rust items | 10466 | 2014 | 17656 | 62.8% |
-| JavaScript items | 12196 | 2015 | 15925 | 56.6% |
-| Tests | 12337 | 2043 | 15756 | 56.1% |
+| Entries | 13379 | 2010 | 14747 | 52.4% |
+| Rust items | 10442 | 2014 | 17680 | 62.9% |
+| JavaScript items | 12172 | 2015 | 15949 | 56.7% |
+| Tests | 12312 | 2043 | 15781 | 56.2% |
 
 The audits of 1523 headers have 30136 entries.
 <!-- audits:end -->
@@ -666,6 +666,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [ros-cdr](tests/ros-cdr.csv) | 130 × 4/5/6/7 | core::CdrWriter and core::CdrReader compiled from their sources: a stream with every scalar type, a string, raw bytes, a blob and an alignment, with and without the encapsulation header, the values with Position and Remaining read back, Skip, every truncated stream, a wrong encapsulation and a string without its NUL | [Rust](tests/ros_cdr.rs) · [Wasm](tests/ros_cdr.mjs) | [Generator](../src/tests/rust/ros-cdr.sh) |
 | [ros-message](tests/ros-message.csv) | 989 × 3/4/5 | core::Schema, ChROSMessage and ChROSMessageView compiled from their sources: 6 schemas with their blobs and texts, 13 refused schemas, 268 blobs (every truncation and changed byte of a small one), 16 messages with every kind as a scalar, a fixed array, a bounded sequence and a sequence, the texts of 81 failed calls, and 512 getter calls on 28 messages, one of them cut at every length | [Rust](tests/ros_message.rs) · [Wasm](tests/ros_message.mjs) | [Generator](../src/tests/rust/ros-message.sh) |
 | [ros-handlers](tests/ros-handlers.csv) | 24 × 3 | Clock, body, TF, accelerometer, gyroscope, magnetometer, GPS, camera, lidar, robot model, driver input (with header and clutch) and Viper messages as CDR bytes of the chrono_ros core codec | [Rust](tests/ros_handlers.rs) · [Wasm](tests/ros_handlers.mjs) | [Generator](../src/tests/rust/ros-handlers.sh) |
+| [ros-tf](tests/ros-tf.csv) | 13 × 10 | The transform of ChROSTFHandler::Tick for two bodies, parent⁻¹ · child of the reference frames of five real ChBody objects, for eight pairs including a body with itself and positions up to 2000 m | [Rust](tests/ros_handlers.rs) · [Wasm](tests/ros_handlers.mjs) | [Generator](../src/tests/rust/ros-tf.sh) |
 | [mumps-ordered](tests/mumps-ordered.csv) | 8 × 79/93/100/114 | Two sparse patterns, symmetric indefinite and general solves, refactorization and transpose batches | [Rust](tests/direct_ordered.rs) · [Wasm](tests/direct_ordered.mjs) | [Generator](../src/tests/rust/mumps-ordered.sh) |
 | [pardiso-direct](tests/pardiso-direct.csv) | 12 × 34/94 | General, symmetric indefinite and wheel solves with fixed and fresh oneMKL symbolic analysis | [Rust](tests/direct_pardiso.rs) · [Wasm](tests/direct_pardiso.mjs) | [Generator](../src/tests/rust/pardiso-direct.sh) |
 | [nurbs-trim](tests/nurbs-trim.csv) | 529 × 9 | Weighted patch positions and normals at shared vertices and triangle centroids | [Rust](tests/nurbs_trim.rs) · [Wasm](tests/nurbs_trim.mjs) | [Generator](../src/tests/rust/nurbs-trim.sh) |

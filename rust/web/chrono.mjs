@@ -549,15 +549,21 @@ function sliderControl(wasm, name, decode, width, stiffness) {
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
-export async function createRosImu(source, { rate = 100, frameId = "imu" } = {}) {
+// ChROSIMUHandler. It publishes only with a magnetometer handler, set by its
+// rate: magnetometerRate (default the IMU rate) or setMagnetometerHandler(rate);
+// null leaves it unset.
+export async function createRosImu(source, { rate = 100, frameId = "imu", magnetometerRate = rate } = {}) {
     check(Number.isFinite(rate) && typeof frameId === "string" && frameId.length <= 4096);
     // TextEncoder would otherwise replace an unpaired surrogate with U+FFFD.
     check(!/[\uD800-\uDFFF]/u.test(frameId));
     const wasm = await instantiate(source);
     writeText(wasm, frameId);
     check(wasm.ros_imu_init(rate));
+    if (magnetometerRate !== null) check(wasm.ros_imu_magnetometer(magnetometerRate));
     return {
         get tickCount() { return wasm.ros_imu_ticks(); },
+        /** False with no change for a rate below the IMU rate. */
+        setMagnetometerHandler: magnetometer => wasm.ros_imu_magnetometer(magnetometer) === 1,
         advance(time, dt, acceleration, angularVelocity) {
             check(Number.isFinite(time) && Number.isFinite(dt));
             const n = wasm.ros_imu_advance(time, dt, ...vector(acceleration), ...vector(angularVelocity));
@@ -20778,6 +20784,14 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
     return run();
 }
+// A chrono_ros handler from a description { kind, rate, topic, frame, ... }: clock, body,
+// tf, sensor, gps, camera, lidar, robotModel, driverInputs or viper. Sensor, GPS, camera and
+// lidar handlers take `filters`, the class names of the filters of their sensor, which
+// initialize() checks for the access filter. A tf handler registers `bodyTransforms`
+// [{ parent, parentName, parentFrame, child, childName, childFrame }], `frameTransforms`
+// [{ parent, parentName, parentFrame, frame: { position, rotation }, childFrame }] and
+// `urdf` with `urdfBodies`, then takes `bodies` (frames) in advance. robotModel takes
+// `model`, or `urdf`, `directory` and `compiledQuirks` (RobotModelHandler::from_urdf).
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
     const call = (json, payload, run) => rosCall(wasm, json, payload, run);
@@ -20796,6 +20810,19 @@ export async function createRosHandler(source, description) {
                 at += p.length;
             }
             return result;
+        },
+        /**
+         * ChROSHandler::Initialize: the endpoints that the handler opens,
+         * [{ topic, type, subscribe, reliable, latched, depth }]. Throws a
+         * RangeError with the class name of the missing access filter (a
+         * sensor handler whose `filters` lack it) or "config".
+         */
+        initialize() {
+            const length = wasm.ros_handler_initialize(id);
+            check(length > 0);
+            const result = JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length)));
+            if (result.error) throw new RangeError(result.error);
+            return result.endpoints;
         },
         /** The CDR bytes of a sample of the subscribed topic (driver inputs, Viper commands). */
         receive(bytes) {

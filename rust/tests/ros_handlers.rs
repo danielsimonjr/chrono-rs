@@ -710,3 +710,393 @@ fn qos_profiles_equal_the_cpp_specs() {
         assert_eq!(qos, Qos::new(reliable, latched, depth));
     }
 }
+
+fn tf_rows(kind: &str) -> Vec<Vec<f64>> {
+    include_str!("ros-tf.csv")
+        .lines()
+        .filter_map(|l| l.strip_prefix(kind))
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+fn frame(r: &[f64]) -> chrono_rs::math::Frame {
+    chrono_rs::math::Frame {
+        position: v(r[0], r[1], r[2]),
+        rotation: chrono_rs::math::Quat {
+            w: r[3],
+            x: r[4],
+            y: r[5],
+            z: r[6],
+        },
+    }
+}
+
+// ChROSTFHandler::AddTransform of two bodies and Tick against ros-tf.csv: the
+// child reference frame in the parent frame, parent⁻¹ · child, as the real
+// ChBody gives it. Declared tolerance 1e-12 absolute (products of unit
+// quaternions and positions up to 2000 m).
+#[test]
+fn tf_body_transforms_equal_chbody_frames() {
+    let bodies: Vec<_> = tf_rows("0,").iter().map(|r| frame(&r[2..])).collect();
+    let rows = tf_rows("1,");
+    assert_eq!((bodies.len(), rows.len()), (5, 8));
+    let mut h = TfHandler::new(0.).unwrap();
+    for r in &rows {
+        let (p, c) = (r[0] as usize, r[1] as usize);
+        h.add_body_transform((p, &format!("body{p}")), "", (c, &format!("body{c}")), "")
+            .unwrap();
+    }
+    let publication = h.advance_bodies(0.5, 0.01, &bodies).unwrap().unwrap();
+    let m = Schema::standard()
+        .decode("tf2_msgs/msg/TFMessage", &publication.bytes)
+        .unwrap();
+    assert_eq!(m.count("transforms"), Some(rows.len()));
+    let mut worst = 0f64;
+    for (i, r) in rows.iter().enumerate() {
+        let t = m.message("transforms", i).unwrap();
+        // An empty frame id takes the body name, as GetName in C++.
+        assert_eq!(
+            t.string("header.frame_id"),
+            Some(format!("body{}", r[0]).as_str())
+        );
+        assert_eq!(
+            t.string("child_frame_id"),
+            Some(format!("body{}", r[1]).as_str())
+        );
+        let got = [
+            t.f64("transform.translation.x").unwrap(),
+            t.f64("transform.translation.y").unwrap(),
+            t.f64("transform.translation.z").unwrap(),
+            t.f64("transform.rotation.w").unwrap(),
+            t.f64("transform.rotation.x").unwrap(),
+            t.f64("transform.rotation.y").unwrap(),
+            t.f64("transform.rotation.z").unwrap(),
+        ];
+        for (g, want) in got.iter().zip(&r[2..]) {
+            worst = worst.max((g - want).abs());
+        }
+    }
+    assert!(worst <= 1e-12, "{worst}");
+    // A body outside the frames is refused before the clock moves.
+    let ticks = h.tick_count();
+    assert_eq!(
+        h.advance_bodies(0.6, 0.01, &bodies[..2]),
+        Err(HandlerError::InvalidSample)
+    );
+    assert_eq!(h.tick_count(), ticks);
+}
+
+// AddTransform with a fixed frame, AddSensor and AddURDF: the registered
+// list, the frame ids and the refusals that leave it unchanged.
+#[test]
+fn tf_registers_frames_sensors_and_urdf_links() {
+    let mut h = TfHandler::new(10.).unwrap();
+    let offset = frame(&[0.1, -0.2, 0.3, 0.5, 0.5, 0.5, 0.5]);
+    h.add_frame_transform((2, "chassis"), "", offset, "lidar")
+        .unwrap();
+    // The child frame id stays empty, as in C++.
+    h.add_frame_transform((2, "chassis"), "base", offset, "")
+        .unwrap();
+    for bad in ["a\0b", &"x".repeat(4097)] {
+        assert_eq!(
+            h.add_frame_transform((2, "chassis"), bad, offset, "c"),
+            Err(HandlerError::Config)
+        );
+        assert_eq!(
+            h.add_body_transform((0, "a"), "", (1, "b"), bad),
+            Err(HandlerError::Config)
+        );
+    }
+    let nan = frame(&[f64::NAN, 0., 0., 1., 0., 0., 0.]);
+    assert!(h.add_frame_transform((2, "chassis"), "", nan, "c").is_err());
+    use chrono_rs::sensor::dynamic::{DynamicSensor, Kind};
+    let sensor = DynamicSensor::new(Kind::Accelerometer, 3, 100., offset, None, 0.).unwrap();
+    h.add_sensor(&sensor, "rover", "", "imu").unwrap();
+    let list = h.transforms();
+    assert_eq!(list.len(), 3);
+    assert_eq!(
+        list[0].0,
+        BodyTransform {
+            body: 2,
+            frame_id: "chassis".into()
+        }
+    );
+    assert_eq!(
+        list[1].1,
+        TfChild::Frame(FrameTransform {
+            frame: offset,
+            frame_id: String::new()
+        })
+    );
+    assert_eq!(list[1].0.frame_id, "base");
+    assert_eq!(
+        list[2].0,
+        BodyTransform {
+            body: 3,
+            frame_id: "rover".into()
+        }
+    );
+    assert_eq!(
+        list[2].1,
+        TfChild::Frame(FrameTransform {
+            frame: offset,
+            frame_id: "imu".into()
+        })
+    );
+    // A fixed frame child publishes the frame itself.
+    let bodies = vec![chrono_rs::math::Frame::IDENTITY; 4];
+    let p = h.advance_bodies(0.1, 0.1, &bodies).unwrap().unwrap();
+    let m = Schema::standard()
+        .decode("tf2_msgs/msg/TFMessage", &p.bytes)
+        .unwrap();
+    let t = m.message("transforms", 0).unwrap();
+    assert_eq!(t.f64("transform.translation.y"), Some(-0.2));
+    assert_eq!(t.f64("transform.rotation.w"), Some(0.5));
+
+    // AddURDF: links in name order; each with a parent joint gives a body
+    // transform from the parent link to the child link.
+    let urdf = r#"<robot name="r">
+        <link name="wheel"/><link name="base"/><link name="arm"/>
+        <joint name="j2" type="continuous"><parent link="arm"/><child link="wheel"/><axis xyz="0 1 0"/></joint>
+        <joint name="j1" type="fixed"><parent link="base"/><child link="arm"/></joint>
+    </robot>"#;
+    let robot = chrono_rs::urdf::Robot::parse(urdf).unwrap();
+    let mut u = TfHandler::new(0.).unwrap();
+    assert_eq!(u.add_urdf(&robot, &[7, 8]), Err(HandlerError::Config));
+    assert!(u.transforms().is_empty());
+    u.add_urdf(&robot, &[7, 8, 9]).unwrap();
+    let ids: Vec<_> = u
+        .transforms()
+        .iter()
+        .map(|(p, c)| match c {
+            TfChild::Body(c) => (p.body, p.frame_id.as_str(), c.body, c.frame_id.as_str()),
+            TfChild::Frame(_) => panic!("body child"),
+        })
+        .collect();
+    assert_eq!(ids, [(8, "base", 9, "arm"), (9, "arm", 7, "wheel")]);
+}
+
+// ChROSHandler::Initialize of every handler: the topics, types and QoS of
+// the C++ CreatePublisher and CreateSubscription calls; CheckSensorHasFilter
+// fails a sensor handler whose sensor lacks the access filter.
+#[test]
+fn initialize_opens_the_cpp_endpoints() {
+    use chrono_rs::sensor::json::FilterKind as F;
+    let ends = |e: Vec<Endpoint>| -> Vec<(String, &'static str, Qos, bool)> {
+        e.into_iter()
+            .map(|e| (e.topic, e.type_name, e.qos, e.subscribe))
+            .collect()
+    };
+    let p = |t: &str, ty: &'static str, q: Qos| (t.to_owned(), ty, q, false);
+    let clock = ClockHandler::new(0., "/clock").unwrap();
+    assert_eq!(
+        ends(clock.initialize().unwrap()),
+        [p("/clock", "rosgraph_msgs/msg/Clock", Qos::CLOCK)]
+    );
+    let body = BodyHandler::new(0., "chassis", "/body").unwrap();
+    assert_eq!(
+        ends(body.initialize().unwrap()),
+        [
+            p("/body/pose", "geometry_msgs/msg/PoseStamped", Qos::DEFAULT),
+            p(
+                "/body/twist",
+                "geometry_msgs/msg/TwistStamped",
+                Qos::DEFAULT
+            ),
+            p(
+                "/body/accel",
+                "geometry_msgs/msg/AccelStamped",
+                Qos::DEFAULT
+            )
+        ]
+    );
+    let tf = TfHandler::new(0.).unwrap();
+    assert_eq!(
+        ends(tf.initialize().unwrap()),
+        [p("/tf", "tf2_msgs/msg/TFMessage", Qos::DEFAULT)]
+    );
+    let model = RobotModelHandler::new("<robot/>", "/robot_description");
+    assert_eq!(
+        ends(model.initialize().unwrap()),
+        [p("/robot_description", "std_msgs/msg/String", Qos::LATCHED)]
+    );
+    let driver = DriverInputsHandler::new(0., "/driver").unwrap();
+    assert_eq!(
+        ends(driver.initialize().unwrap()),
+        [("/driver".to_owned(), DRIVER_INPUTS, Qos::DEFAULT, true)]
+    );
+    let viper = ViperHandler::new(0., "/viper").unwrap();
+    assert_eq!(
+        ends(viper.initialize().unwrap()),
+        [(
+            "/viper".to_owned(),
+            VIPER_DC_MOTOR_CONTROL,
+            Qos::DEFAULT,
+            true
+        )]
+    );
+    // An empty topic is refused, as CreatePublisher throws.
+    assert_eq!(
+        ClockHandler::new(0., "").unwrap().initialize(),
+        Err(HandlerError::Config)
+    );
+    // Sensor handlers and their access filters.
+    let cases: [(Axis3, F, &str); 3] = [
+        (Axis3::Acceleration, F::AccelAccess, "sensor_msgs/msg/Imu"),
+        (Axis3::AngularVelocity, F::GyroAccess, "sensor_msgs/msg/Imu"),
+        (
+            Axis3::MagneticField,
+            F::MagnetAccess,
+            "sensor_msgs/msg/MagneticField",
+        ),
+    ];
+    for (axis, filter, ty) in cases {
+        let mut h = SensorHandler::new(axis, 0., "imu", "/imu").unwrap();
+        assert_eq!(ends(h.initialize().unwrap()), [p("/imu", ty, Qos::DEFAULT)]);
+        h.set_sensor_filters(vec![F::Grayscale, F::GpsAccess])
+            .unwrap();
+        assert_eq!(
+            h.initialize(),
+            Err(HandlerError::MissingFilter(filter.name()))
+        );
+        h.set_sensor_filters(vec![F::Grayscale, filter.clone()])
+            .unwrap();
+        assert_eq!(ends(h.initialize().unwrap()), [p("/imu", ty, Qos::DEFAULT)]);
+        assert_eq!(
+            h.set_sensor_filters(vec![F::Grayscale; MAX_SENSOR_FILTERS + 1]),
+            Err(HandlerError::Config)
+        );
+        assert!(h.initialize().is_ok());
+    }
+    let mut gps = GpsHandler::new(0., "gps", "/gps", v(0., 0., 0.)).unwrap();
+    gps.set_sensor_filters(vec![F::AccelAccess]).unwrap();
+    assert_eq!(
+        gps.initialize(),
+        Err(HandlerError::MissingFilter("ChFilterGPSAccess"))
+    );
+    gps.set_sensor_filters(vec![F::GpsAccess]).unwrap();
+    assert_eq!(
+        ends(gps.initialize().unwrap()),
+        [p("/gps", "sensor_msgs/msg/NavSatFix", Qos::DEFAULT)]
+    );
+    let mut camera = CameraHandler::new(0., "cam", "/cam", 2, 2).unwrap();
+    camera.set_sensor_filters(vec![F::R8Access]).unwrap();
+    assert_eq!(
+        camera.initialize(),
+        Err(HandlerError::MissingFilter("ChFilterRGBA8Access"))
+    );
+    camera.set_sensor_filters(vec![F::Rgba8Access]).unwrap();
+    assert_eq!(
+        ends(camera.initialize().unwrap()),
+        [p("/cam", "sensor_msgs/msg/Image", Qos::SENSOR_DATA)]
+    );
+    for (kind, filter, ty) in [
+        (
+            LidarMessage::PointCloud2,
+            F::XyziAccess,
+            "sensor_msgs/msg/PointCloud2",
+        ),
+        (
+            LidarMessage::LaserScan,
+            F::DiAccess,
+            "sensor_msgs/msg/LaserScan",
+        ),
+    ] {
+        let mut lidar = LidarHandler::new(kind, 0., 10., "lidar", "/lidar", 4, 1, 1., 50.).unwrap();
+        lidar.set_sensor_filters(vec![F::Rgba8Access]).unwrap();
+        assert_eq!(
+            lidar.initialize(),
+            Err(HandlerError::MissingFilter(filter.name()))
+        );
+        lidar.set_sensor_filters(vec![filter]).unwrap();
+        let want = [p("/lidar", ty, Qos::SENSOR_DATA)];
+        assert_eq!(ends(lidar.initialize().unwrap()), want);
+        let direct = match kind {
+            LidarMessage::PointCloud2 => lidar.init_point_cloud2(),
+            LidarMessage::LaserScan => lidar.init_laser_scan(),
+        };
+        assert_eq!(ends(direct.unwrap()), want);
+    }
+    // CheckSensorHasFilter looks for the type only, not the arguments.
+    let list = [
+        F::Visualize {
+            width: 1,
+            height: 2,
+        },
+        F::XyziAccess,
+    ];
+    assert!(check_sensor_has_filter(
+        &list,
+        &F::Visualize {
+            width: 9,
+            height: 9
+        }
+    ));
+    assert!(check_sensor_has_filter(&list, &F::XyziAccess));
+    assert!(!check_sensor_has_filter(&list, &F::DiAccess));
+    assert!(!check_sensor_has_filter(&[], &F::DiAccess));
+}
+
+// ChROSRobotModelHandler(ChParserURDF&): mesh and texture names become
+// file:// URIs; with compiled_quirks only the first visual and collision of
+// a link, as ChROSRobotModelHandler.cpp:46 and 55 walk the link's siblings.
+#[test]
+fn robot_model_from_urdf_resolves_file_names() {
+    let urdf = r#"<robot name="r"><link name="a">
+        <visual><geometry><mesh filename="meshes/a.stl"/></geometry>
+            <material name="m"><texture filename="tex/a.png"/></material></visual>
+        <visual><geometry><mesh filename="b.stl"/></geometry></visual>
+        <collision><geometry><mesh filename="package://p/c.stl"/></geometry></collision>
+        <collision><geometry><mesh filename="/abs/d.stl"/></geometry></collision>
+        <collision><geometry><box size="1 2 3"/></geometry></collision>
+    </link><link name="e"><visual><geometry/></visual>
+        <collision><geometry><mesh filename="e.stl"/></geometry></collision></link>
+        <joint name="j" type="fixed"><parent link="a"/><child link="e"/></joint></robot>"#;
+    let names = |model: &str| -> Vec<String> {
+        model
+            .split("filename=\"")
+            .skip(1)
+            .map(|s| s.split('"').next().unwrap().to_owned())
+            .collect()
+    };
+    let h =
+        RobotModelHandler::from_urdf(urdf, "/data/robot/", "/robot_description", false).unwrap();
+    assert_eq!(
+        names(h.model()),
+        [
+            "file:///data/robot/meshes/a.stl",
+            "file:///data/robot/tex/a.png",
+            "file:///data/robot/b.stl",
+            "package://p/c.stl",
+            "file:///abs/d.stl",
+            "file:///data/robot/e.stl"
+        ]
+    );
+    let q = RobotModelHandler::from_urdf(urdf, "/data/robot", "/robot_description", true).unwrap();
+    assert_eq!(
+        names(q.model()),
+        [
+            "file:///data/robot/meshes/a.stl",
+            "file:///data/robot/tex/a.png",
+            "b.stl",
+            "package://p/c.stl",
+            "/abs/d.stl",
+            "e.stl"
+        ]
+    );
+    // The written tree parses again with the same robot.
+    let robot = chrono_rs::urdf::Robot::parse(h.model()).unwrap();
+    assert_eq!(robot.links.len(), 2);
+    assert!(h
+        .model()
+        .starts_with("<robot name=\"r\">\n    <link name=\"a\">\n"));
+    assert!(RobotModelHandler::from_urdf("<robot", "/d", "/r", false).is_err());
+    // The model is published once, latched.
+    let mut h = h;
+    let p = h.advance().unwrap().unwrap();
+    assert_eq!(p.qos, Qos::LATCHED);
+    let m = Schema::standard()
+        .decode("std_msgs/msg/String", &p.bytes)
+        .unwrap();
+    assert_eq!(m.string("data"), Some(h.model()));
+}

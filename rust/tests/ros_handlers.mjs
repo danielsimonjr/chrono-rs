@@ -3,7 +3,7 @@
 // ros-handlers.hex and ros-handlers.csv come from src/tests/rust/ros-handlers.sh.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRosHandler } from "../web/chrono.mjs";
+import { createRosHandler, rosMessageRead, rosSchema } from "../web/chrono.mjs";
 
 const wasm = readFileSync(process.argv[2]);
 const folder = new URL("./", import.meta.url);
@@ -88,4 +88,80 @@ for (const [name, expected] of cpp) assert.deepEqual(got.get(name), expected, na
 // No subscriber: the camera builds nothing.
 const camera = await createRosHandler(wasm, { kind: "camera", rate: 0, frame: "camera", topic: "/camera", width: 2, height: 2 });
 assert.deepEqual(camera.advance({ time: 1, dt: 0.1, subscribers: 0 }, pixels).publications, []);
+// ChROSHandler::Initialize: the endpoints of the C++ CreatePublisher and
+// CreateSubscription calls; a sensor without its access filter fails.
+const init = async description => {
+    const h = await createRosHandler(wasm, description);
+    try {
+        return h.initialize();
+    } finally {
+        h.close();
+    }
+};
+const endpoint = (topic, type, reliable, latched, depth, subscribe = false) => ({ topic, type, subscribe, reliable, latched, depth });
+assert.deepEqual(await init({ kind: "clock", rate: 0, topic: "/clock" }), [endpoint("/clock", "rosgraph_msgs/msg/Clock", false, false, 1)]);
+assert.deepEqual((await init({ kind: "body", rate: 0, name: "chassis", topic: "/b" })).map(e => e.topic), ["/b/pose", "/b/twist", "/b/accel"]);
+assert.deepEqual(await init({ kind: "tf", rate: 0 }), [endpoint("/tf", "tf2_msgs/msg/TFMessage", true, false, 10)]);
+assert.deepEqual(await init({ kind: "robotModel", model: "<robot/>", topic: "/robot_description" }),
+    [endpoint("/robot_description", "std_msgs/msg/String", true, true, 1)]);
+assert.deepEqual(await init({ kind: "driverInputs", rate: 0, topic: "/cmd" }),
+    [endpoint("/cmd", "chrono_ros_interfaces/msg/DriverInputs", true, false, 10, true)]);
+assert.deepEqual(await init({ kind: "viper", rate: 0, topic: "/viper" }),
+    [endpoint("/viper", "chrono_ros_interfaces/msg/ViperDCMotorControl", true, false, 10, true)]);
+for (const [axis, filter, type] of [["acceleration", "ChFilterAccelAccess", "sensor_msgs/msg/Imu"],
+    ["angularVelocity", "ChFilterGyroAccess", "sensor_msgs/msg/Imu"], ["magneticField", "ChFilterMagnetAccess", "sensor_msgs/msg/MagneticField"]]) {
+    const description = { kind: "sensor", axis, rate: 0, frame: "imu", topic: "/imu" };
+    assert.deepEqual(await init(description), [endpoint("/imu", type, true, false, 10)]);
+    await assert.rejects(init({ ...description, filters: ["ChFilterGrayscale"] }), { message: filter });
+    assert.deepEqual(await init({ ...description, filters: ["ChFilterGrayscale", filter] }), [endpoint("/imu", type, true, false, 10)]);
+}
+await assert.rejects(createRosHandler(wasm, { kind: "sensor", axis: "acceleration", topic: "/imu", frame: "imu", filters: ["NoSuchFilter"] }));
+await assert.rejects(createRosHandler(wasm, { kind: "sensor", axis: "acceleration", topic: "/imu", frame: "imu",
+    filters: Array(257).fill("ChFilterGrayscale") }));
+await assert.rejects(createRosHandler(wasm, { kind: "clock", topic: "/clock", filters: [] }));
+await assert.rejects(init({ kind: "gps", rate: 0, frame: "gps", topic: "/gps", reference: [0, 0, 0], filters: [] }), { message: "ChFilterGPSAccess" });
+await assert.rejects(init({ kind: "camera", rate: 0, frame: "c", topic: "/c", width: 2, height: 2, filters: ["ChFilterR8Access"] }),
+    { message: "ChFilterRGBA8Access" });
+for (const [message, filter, type] of [["pointCloud2", "ChFilterXYZIAccess", "sensor_msgs/msg/PointCloud2"],
+    ["laserScan", "ChFilterDIAccess", "sensor_msgs/msg/LaserScan"]]) {
+    const description = { kind: "lidar", message, rate: 0, sensorRate: 10, frame: "l", topic: "/l", width: 4, height: 1, hfov: 1, maxDistance: 50 };
+    await assert.rejects(init({ ...description, filters: [] }), { message: filter });
+    assert.deepEqual(await init({ ...description, filters: [filter] }), [endpoint("/l", type, false, false, 5)]);
+}
+await assert.rejects(init({ kind: "clock", rate: 0, topic: "" }), { message: "config" });
+
+// ChROSTFHandler::AddTransform of two bodies against ros-tf.csv (1e-12).
+const tfRows = readFileSync(new URL("ros-tf.csv", folder), "utf8").trim().split(/\r?\n/).map(l => l.split(","));
+const bodyFrames = tfRows.filter(r => r[0] === "0").map(r => ({ position: r.slice(3, 6).map(Number), rotation: r.slice(6, 10).map(Number) }));
+const pairs = tfRows.filter(r => r[0] === "1");
+const tf = await createRosHandler(wasm, { kind: "tf", rate: 0, bodyTransforms: pairs.map(r => ({
+    parent: +r[1], parentName: `body${r[1]}`, child: +r[2], childName: `body${r[2]}` })) });
+const tfMessage = tf.advance({ time: 0.5, dt: 0.01, bodies: bodyFrames }).publications[0];
+assert.equal(tfMessage.type, "tf2_msgs/msg/TFMessage");
+const tfSchema = await rosSchema(wasm, { type: "tf2_msgs/msg/TFMessage" });
+const axes = ["translation.x", "translation.y", "translation.z", "rotation.w", "rotation.x", "rotation.y", "rotation.z"];
+const calls = pairs.flatMap((_, i) => [["message", "transforms", i], ["string", "header.frame_id"], ["string", "child_frame_id"],
+    ...axes.map(a => ["double", `transform.${a}`]), ["up"]]);
+const read = await rosMessageRead(wasm, tfSchema, hex(tfMessage.bytes), calls);
+let worst = 0;
+const values = read.filter(v => typeof v === "number" || typeof v === "string");
+pairs.forEach((r, i) => {
+    const got = values.slice(9 * i, 9 * i + 9);
+    assert.deepEqual(got.slice(0, 2), [`body${r[1]}`, `body${r[2]}`]);
+    got.slice(2).forEach((g, k) => { worst = Math.max(worst, Math.abs(g - Number(r[3 + k]))); });
+});
+assert.ok(worst <= 1e-12, `tf ${worst}`);
+assert.throws(() => tf.advance({ time: 0.6, dt: 0.01, bodies: bodyFrames.slice(0, 2) }));
+await assert.rejects(createRosHandler(wasm, { kind: "tf", bodyTransforms: [{ parent: -1, child: 0 }] }));
+await assert.rejects(createRosHandler(wasm, { kind: "tf", frameTransforms: [{ parent: 0, frame: { position: [0, 0], rotation: [1, 0, 0, 0] } }] }));
+const urdfTf = await createRosHandler(wasm, { kind: "tf", rate: 0, urdfBodies: [0, 1],
+    urdf: '<robot name="r"><link name="b"/><link name="a"/><joint name="j" type="fixed"><parent link="b"/><child link="a"/></joint></robot>' });
+assert.equal(urdfTf.advance({ time: 0, dt: 0, bodies: [bodyFrames[0], bodyFrames[1]] }).publications.length, 1);
+
+// ChROSRobotModelHandler(ChParserURDF&): file names become file:// URIs.
+const urdfModel = await createRosHandler(wasm, { kind: "robotModel", topic: "/robot_description", directory: "/d",
+    urdf: '<robot name="r"><link name="a"><visual><geometry><mesh filename="m.stl"/></geometry></visual></link></robot>' });
+const published = new TextDecoder().decode(urdfModel.advance({ time: 0, dt: 0 }).publications[0].bytes);
+assert.ok(published.includes('filename="file:///d/m.stl"'), published);
+await assert.rejects(createRosHandler(wasm, { kind: "robotModel", topic: "/r", urdf: "<robot" }));
 console.log(`ros handlers ok ${rows.length}`);
