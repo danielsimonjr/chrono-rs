@@ -383,8 +383,8 @@ pub extern "C" fn system_implicit_stepper() -> usize {
     })
 }
 
-/// Largest number of structural entries that [system_matrix] and [system_matrix_text] export: three numbers or one
-/// line of at most 64 bytes each keep one call below 24 MiB.
+/// Largest number of structural entries that [system_matrix] and [system_matrix_text] export: three numbers (24 MiB)
+/// or one line of at most 40 bytes each (40 MiB) besides the 24 MiB of the triplets keep one call below 96 MiB.
 const MAX_MATRIX_ENTRIES: usize = 1 << 20;
 
 fn matrix_kind(kind: u32) -> Option<crate::physics::MatrixKind> {

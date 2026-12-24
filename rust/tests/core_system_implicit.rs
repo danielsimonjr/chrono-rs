@@ -1,6 +1,6 @@
 //! The implicit types of ChSystem::SetTimestepperType on the rigid world, replayed against `core-system-implicit.csv`
 //! (src/tests/rust/core-system-implicit.sh): a free spinning body, a rod pendulum and a spring with steps of 0.01 s,
-//! and the rod pendulum with steps of 0.05 s and changed Newton settings, 20 steps for each type.
+//! and the rod pendulum with steps of 0.02 s and changed Newton settings, 20 steps for each type.
 use chrono_rs::{
     joints::{Joint, Mode, Solver},
     math::{Quat, Vec3},
