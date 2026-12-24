@@ -8892,8 +8892,9 @@ c Cqᵀ L and the constraint term c C (clamped on request), the reactions,
 the descriptor exchange and the four attachment setters. In JavaScript,
 `evaluate` of `createFieldFrameLink`. The [field-frame-link](PARITY.md)
 replay matches 8 rows of the compiled class within 1e-15, natively and
-through WebAssembly. As in the class, the rotational Jacobian of the body
-uses the node position rather than the attachment point.
+through WebAssembly. A test compares the three Jacobian blocks with
+central differences of the violation at a pose where the constraint does
+not hold.
 
 ### Natural frequencies and transient motion
 

@@ -214,3 +214,68 @@ fn frame_link_rejects_bad_input() {
         [true; 3]
     );
 }
+
+// The three Jacobian blocks against central differences of
+// constraint_violation, with the node away from its attachment point, so
+// that the constraint does not hold. The body rotation is perturbed in
+// body axes, as the rotation coordinates of the class. Tolerance, declared
+// before the comparison: 1e-8 (the truncation error of a step of 1e-6 is
+// about 1e-12 and the rounding error about 1e-10).
+#[test]
+fn jacobians_match_differences_of_the_violation_away_from_the_attachment() {
+    const TOL: f64 = 1e-8;
+    const H: f64 = 1e-6;
+    let node = Vec3::new(1.3, 2.1, 2.7);
+    let body = Frame::new(
+        Vec3::new(0.4, -0.2, 0.5),
+        q(0.7, Vec3::new(1., 2., -1.).normalized()),
+    );
+    let f = field(node);
+    let mut l = FieldFrameLink::new(&f, 0, body, Some(Vec3::new(0.9, 1.7, 2.2))).unwrap();
+    l.set_attach_reference_in_body_coords(Coordsys::new(
+        Vec3::new(0.3, -0.6, 0.8),
+        q(0.4, Vec3::new(0., 1., 1.).normalized()),
+    ))
+    .unwrap();
+    let c0 = l.constraint_violation(&f, body).unwrap();
+    assert!(
+        c0.iter().any(|c| c.abs() > 0.1),
+        "the constraint must not hold"
+    );
+    let (jxn, jxb, jrb) = l.load_constraint_jacobians(&f, body).unwrap();
+    let axis = |k: usize| {
+        [
+            Vec3::new(1., 0., 0.),
+            Vec3::new(0., 1., 0.),
+            Vec3::new(0., 0., 1.),
+        ][k]
+    };
+    let mut worst = 0f64;
+    for k in 0..3 {
+        let d = axis(k) * H;
+        let cn = |s: f64| l.constraint_violation(&field(node + d * s), body).unwrap();
+        let cb = |s: f64| {
+            l.constraint_violation(&f, Frame::new(body.position + d * s, body.rotation))
+                .unwrap()
+        };
+        let cr = |s: f64| {
+            let r = body.rotation * Quat::from_axis_angle(axis(k), s * H);
+            l.constraint_violation(&f, Frame::new(body.position, r))
+                .unwrap()
+        };
+        for (block, c) in [
+            (&jxn, &cn as &dyn Fn(f64) -> [f64; 3]),
+            (&jxb, &cb),
+            (&jrb, &cr),
+        ] {
+            let (p, m) = (c(1.), c(-1.));
+            for i in 0..3 {
+                let fd = (p[i] - m[i]) / (2. * H);
+                let e = (fd - block[i][k]).abs();
+                assert!(e <= TOL, "row {i} column {k}: {} vs {fd}", block[i][k]);
+                worst = worst.max(e);
+            }
+        }
+    }
+    println!("largest difference {worst:.1e}");
+}

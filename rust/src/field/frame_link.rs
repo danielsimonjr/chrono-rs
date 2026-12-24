@@ -10,9 +10,9 @@
 //! `off_node + 2` of a residual, the body `off_body` to `off_body + 5`
 //! (translation, then rotation in body axes).
 //!
-//! The Jacobian of the class uses the node position, not the attachment
-//! point, in the rotational part of the body; both agree where the
-//! constraint holds.
+//! The rotational block of the body Jacobian is Aroᵀ ã with a = Aowᵀ (x_node
+//! − x_body): the exact derivative of the violation for a rotation in body
+//! axes at every pose, also where the constraint does not hold.
 use super::node_field::{self, FieldKind, NodeField};
 use crate::math::{Coordsys, Frame, Quat, Vec3};
 use crate::mbd_matrix::{Matrix, Matrix33};
