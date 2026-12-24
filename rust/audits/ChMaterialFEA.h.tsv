@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
-ChMaterialFEA	27	missing — no shared material base; each element material carries its density, e.g. rust/src/shell_ancf.rs density and rust/src/beam/ancf.rs linear_density	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
-SetDensity()	30	rust/src/shell_ancf.rs Material::isotropic and rust/src/tetra.rs Tetra::new take the density (kg/m³) at construction, per element family	createMesh().addTetra and addBar take density	rust/tests/fea_ancf_shell.rs and rust/tests/fea_corotated.rs replay elements with the density of the material; rust/tests/fea_corotated.mjs
-GetDensity()	33	rust/src/shell_ancf.rs Material::density	missing — per element family	rust/tests/fea_ancf_shell.rs
+ChMaterialFEA	27	rust/src/shell_material.rs KirchhoffMaterial	createShellBst material	rust/tests/fea_shell_bst.rs and rust/tests/fea_shell_bst.mjs replay ChElementShellBST with the densities of its Kirchhoff materials (src/tests/rust/fea-shell-bst.sh)
+SetDensity()	30	rust/src/shell_material.rs KirchhoffMaterial::set_density	createShellBst material	rust/tests/fea_shell_bst.rs and rust/tests/fea_shell_bst.mjs replay ChElementShellBST with the densities of its Kirchhoff materials (src/tests/rust/fea-shell-bst.sh)
+GetDensity()	33	rust/src/shell_material.rs KirchhoffMaterial::density	createShellBst material	rust/tests/fea_shell_bst.rs and rust/tests/fea_shell_bst.mjs replay ChElementShellBST with the densities of its Kirchhoff materials (src/tests/rust/fea-shell-bst.sh)
