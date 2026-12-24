@@ -332,6 +332,11 @@ fn mixed_meshes_and_faces_have_normals() {
     assert!(fea::surface(&nodes, &mixed, &empty).is_none());
     assert!(fea::surface(&nodes[..3], &mixed, &settings).is_none());
     assert!(fea::polyline_section(&[vec![Vec3::Y]]).is_none());
+    // A zero chord divides by zero in C++: no normal along X.
+    assert!(fea::polyline_section(&[vec![Vec3::Y, Vec3::Y]]).is_none());
+    assert!(fea::polyline_section(&[vec![Vec3::Y, Vec3::Z, Vec3::Y]]).is_none());
+    let line = fea::polyline_section(&[vec![Vec3::Y, Vec3::Z, -Vec3::Y]]).unwrap();
+    assert_eq!(line[0].normals[1], Vec3::new(0., 0., -1.));
 }
 
 #[test]
