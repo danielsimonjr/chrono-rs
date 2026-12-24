@@ -110,6 +110,7 @@ pub fn joints(world: &System) -> Vec<Summary> {
                 local_b,
                 axis_a,
                 length,
+                ..
             } => (
                 12,
                 world_point(&bodies[a], local_a),

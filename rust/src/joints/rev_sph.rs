@@ -37,8 +37,33 @@ impl Joint {
                 local_b,
                 axis_a,
                 length,
+                compiled_jacobian: false,
             },
         )
+    }
+
+    /// Choose the angular Jacobian on A of the plane row of a
+    /// revolute-spherical joint. The plane row keeps `C = z · d` at zero,
+    /// with `z` the axis on A and `d` the connector from the pivot `p` to
+    /// the ball. Its exact derivative gives A the lever `z × (d + p)`
+    /// (world offsets from A), which is the default.
+    /// ChLinkRevoluteSpherical::Update (ChLinkRevoluteSpherical.cpp:225)
+    /// builds `z × p − u × p` instead, with `u = d / |d|`, a term taken
+    /// from the distance row. With `on`, the row uses that lever, so the
+    /// joint follows the compiled one: when A rotates about an axis that
+    /// is not `z`, the ball then leaves the plane until the position
+    /// correction pulls it back. Returns false, changing nothing, for any
+    /// other joint.
+    pub fn set_compiled_jacobian(&mut self, on: bool) -> bool {
+        match self {
+            Self::RevoluteSpherical {
+                compiled_jacobian, ..
+            } => {
+                *compiled_jacobian = on;
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -55,6 +80,7 @@ pub(super) fn append(
         local_b,
         axis_a,
         length,
+        compiled_jacobian,
     } = joint
     else {
         return Err(());
@@ -82,12 +108,18 @@ pub(super) fn append(
     // For distance, A's reaction acts at the pivot. For the plane row,
     // differentiating axis·delta includes (omega_A × axis)·delta, moving
     // the effective reaction arm from A's pivot to B's ball.
-    for (n, arm_a, error) in [
-        (delta / distance, ra, distance - length),
-        (axis, span + rb, axis.dot(delta)),
+    let unit = delta / distance;
+    let plane = if compiled_jacobian {
+        axis.cross(ra) - unit.cross(ra)
+    } else {
+        axis.cross(span + rb)
+    };
+    for (n, lever_a, error) in [
+        (unit, unit.cross(ra), distance - length),
+        (axis, plane, axis.dot(delta)),
     ] {
         let mut jac = row(a, -n);
-        jac.extend(components(6 * a + 3, qa.conjugate().rotate(n.cross(arm_a))));
+        jac.extend(components(6 * a + 3, qa.conjugate().rotate(lever_a)));
         jac.extend(row(b, n));
         jac.extend(components(6 * b + 3, qb.conjugate().rotate(rb.cross(n))));
         constraints.push(Constraint::bilateral(jac, error / dt));
@@ -150,6 +182,45 @@ mod tests {
         let connector = system.bodies()[1].position - moving.transform_point(Vec3::X);
         assert!((connector.norm() - 1.0).abs() < 5e-6);
         assert!(connector.dot(moving.rotation.rotate(Vec3::Z)).abs() < 5e-6);
+    }
+
+    #[test]
+    fn compiled_plane_jacobian_lets_a_pitching_pivot_lose_the_ball() {
+        // A spins about Y and is too heavy to feel the joint; the pivot is
+        // one unit from its center and the ball one unit further out.
+        // Following the plane needs the ball at -2 Z; the lever of
+        // ChLinkRevoluteSpherical.cpp:225 (z × p − u × p = Y, not
+        // z × (d + p) = 2Y) asks for -1 Z only.
+        for (compiled, expected) in [(false, -2.0), (true, -1.0)] {
+            let mut system = System::new(Vec3::ZERO);
+            let mut first = Body::new(1e12, Vec3::ZERO).unwrap();
+            first.inertia = Vec3::new(1e12, 1e12, 1e12);
+            first.angular_velocity = Vec3::Y;
+            system.add_body(first);
+            system.add_body(Body::new(1.0, 2.0 * Vec3::X).unwrap());
+            let mut link =
+                Joint::revolute_spherical(0, 1, Vec3::X, Vec3::Z, Vec3::X * 2.0, system.bodies())
+                    .unwrap();
+            assert!(link.set_compiled_jacobian(compiled));
+            system.joints.push(link);
+            system.step(0.001).unwrap();
+            let velocity = system.bodies()[1].velocity;
+            assert!(
+                (velocity - expected * Vec3::Z).norm() < 1e-9,
+                "{compiled}: {velocity:?}"
+            );
+        }
+        assert!(!Joint::spherical(
+            0,
+            1,
+            Vec3::X,
+            &[
+                Body::new(1.0, Vec3::ZERO).unwrap(),
+                Body::new(1.0, Vec3::X).unwrap()
+            ]
+        )
+        .unwrap()
+        .set_compiled_jacobian(true));
     }
 
     #[test]
