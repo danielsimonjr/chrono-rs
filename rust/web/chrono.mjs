@@ -9507,7 +9507,7 @@ export async function createKirchhoffMaterials(source) {
             elasticity: el,
             beta: () => op(3)[0],
             setBeta: b => (op(4, [b]), undefined),
-            // Keep the matrix of the first layer for every later layer (ChMaterialShellKirchhoff.cpp:387).
+            // Refuse computeDampingMatrix before the first computeStress, where the compiled class reads an unset matrix.
             setCompiledQuirks: on => (op(5, [on ? 1 : 0]), undefined),
             computeStress: (deps, dkur, zInf, zSup, angle) => pair(op(0, layer(deps, dkur, zInf, zSup, angle))),
             computeDampingMatrix: (deps, dkur, zInf, zSup, angle) => rows(op(1, layer(deps, dkur, zInf, zSup, angle))),

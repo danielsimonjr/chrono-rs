@@ -9963,7 +9963,7 @@ const material = k.material(steel, k.plasticity(myReturnMapping), damping);
 
 - The isotropic and orthotropic layers integrate with the BST layer stiffness and agree with the C++ formulas to a few ulps; `finiteDifferenceStiffness`, `finiteDifferenceDamping` and `finiteDifferenceTangent(law, strain, step)` are the forward differences of the C++ base classes, each strain raised and lowered in place in the C++ order.
 - Chrono has no concrete Kirchhoff plasticity: a plasticity is a `returnMapping(elasticity, eps, kur, data, zInf, zSup, angle)` function in JavaScript or a `KirchhoffReturnMapping` in Rust; its elastoplastic tangent is the forward difference of step 1e-6, computed in Wasm.
-- The compiled ChDampingKirchhoffRayleigh fills its matrix at the first `ComputeStress` and keeps it for every later layer (ChMaterialShellKirchhoff.cpp:387); by default the matrix follows each layer, and `setCompiledQuirks(true)` reproduces the compiled class, with `computeDampingMatrix` refused before the first stress.
+- ChDampingKirchhoffRayleigh fills its matrix at the first `ComputeStress` and keeps it for every later layer, as its header documents ("fetched just once for all", ChMaterialShellKirchhoff.h:342). Before the first stress the compiled `ComputeDampingMatrix` reads an unset matrix: the port then uses the matrix of the layer of the call, and `setCompiledQuirks(true)` refuses the call.
 - `fea-kirchhoff.csv` replays 124 calls natively and in Wasm: closed forms within 3.4e-16 of the largest entry, forward differences within 3.8e-8. One instance holds at most 4096 dampings.
 
 #### BST shell elements
