@@ -606,7 +606,9 @@ pub extern "C" fn wheeled_sync_wheelbase() -> f64 {
 
 /// Switch a property of the vehicle on (1) or off (0): `what` 0 brake
 /// locking, 1 chassis contact, 2 contact of the chassis with the wheels, 3
-/// wheel contact. Returns false, with the scene unchanged, for invalid input.
+/// wheel contact, 4 brake locking with the compiled quirks
+/// ([WheeledVehicle::enable_brake_locking_with]). Returns false, with the
+/// scene unchanged, for invalid input.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
     let on = match state {
@@ -620,6 +622,7 @@ pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
             1 => car.set_chassis_collide(world, on),
             2 => car.set_chassis_vehicle_collide(world, on),
             3 => car.set_wheel_collide(world, on),
+            4 => car.enable_brake_locking_with(world, on, true),
             _ => None,
         })
     })

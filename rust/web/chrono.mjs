@@ -11396,9 +11396,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     check(length >= 0);
                     return length;
                 },
-                // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs.
-                enableBrakeLocking(lock) {
-                    check(typeof lock === "boolean" && wasm.wheeled_sync_switch(0, lock ? 1 : 0));
+                // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs. Disabling it
+                // releases a locked hub; with compiledQuirks a locked hub stays locked, as in ChBrakeSimple, until
+                // locking is enabled again and a braking input of at most 0.99 releases it.
+                enableBrakeLocking(lock, { compiledQuirks = false } = {}) {
+                    check(typeof lock === "boolean" && typeof compiledQuirks === "boolean" &&
+                        wasm.wheeled_sync_switch(compiledQuirks ? 4 : 0, lock ? 1 : 0));
                 },
                 // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
                 // chassis with the wheels and tires) or "wheels" (SetWheelCollide).

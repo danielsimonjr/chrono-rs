@@ -11,7 +11,9 @@ use crate::{
 mod json;
 mod simple;
 pub use crate::drive::BrakeState;
-pub use simple::{brake_speed, brake_state, set_brake_locking, set_braking, SimpleBrakeSpec};
+pub use simple::{
+    brake_speed, brake_state, set_brake_locking, set_brake_locking_with, set_braking, SimpleBrakeSpec,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrakeSpec {

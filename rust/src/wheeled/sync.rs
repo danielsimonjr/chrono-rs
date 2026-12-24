@@ -14,7 +14,7 @@
 use super::{Axle, Vehicle, VehicleSpec};
 use crate::{
     archive::{Reader, Writer},
-    brake::{set_brake_locking, set_braking},
+    brake::{set_brake_locking_with, set_braking},
     coupled::Couplings,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
@@ -742,16 +742,29 @@ impl WheeledVehicle {
     }
 
     /// `ChWheeledVehicle::EnableBrakeLocking`: with `lock`, a braking input
-    /// above 0.99 locks the hub of every wheel. A brake that is locked when
-    /// locking is disabled releases its hub; the C++ brake keeps it locked
-    /// until locking is enabled again (`ChBrakeSimple.cpp:62`). None, with
-    /// the world unchanged, when a brake no longer matches the world.
+    /// above 0.99 locks the hub of every wheel and one of at most 0.99
+    /// releases it. A brake that is locked when locking is disabled releases
+    /// its hub at once. None, with the world unchanged, when a brake no
+    /// longer matches the world.
     pub fn enable_brake_locking(&self, world: &mut System, lock: bool) -> Option<()> {
+        self.enable_brake_locking_with(world, lock, false)
+    }
+
+    /// [Self::enable_brake_locking] with `compiled_quirks`: a brake that is
+    /// locked when locking is disabled keeps its hub locked whatever the
+    /// braking input, until locking is enabled again and an input of at most
+    /// 0.99 releases it, as ChBrakeSimple does ([set_brake_locking_with]).
+    pub fn enable_brake_locking_with(
+        &self,
+        world: &mut System,
+        lock: bool,
+        compiled_quirks: bool,
+    ) -> Option<()> {
         let mut scene = world.clone();
         self.car
             .brakes
             .iter()
-            .all(|&id| set_brake_locking(&mut scene, id, lock))
+            .all(|&id| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
             .then(|| *world = scene)
     }
 
