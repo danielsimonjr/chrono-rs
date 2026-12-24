@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6585 | 3726 | 20554 | 75.7% |
-| Rust items | 5277 | 3731 | 21857 | 80.6% |
-| JavaScript items | 5909 | 3755 | 21201 | 78.2% |
-| Tests | 6153 | 3772 | 20940 | 77.3% |
+| Entries | 6508 | 3792 | 20565 | 76.0% |
+| Rust items | 5204 | 3797 | 21864 | 80.8% |
+| JavaScript items | 5836 | 3821 | 21208 | 78.4% |
+| Tests | 6076 | 3838 | 20951 | 77.5% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1048,6 +1048,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [joint-clearance](tests/joint-clearance.csv) | 306 × 44/56 | ChLinkLockClearance: a pin that falls from the center of a fixed hole, two free bodies that strike the wall, a start outside the wall with a tilted axis, and the impact steps from the C++ state | [Rust](tests/joint_clearance.rs) · [Wasm](tests/joint_clearance.mjs) | [Generator](../src/tests/rust/joint-clearance.sh) |
 | [motor-rotation-driveline](tests/motor-rotation-driveline.csv) | 243 × 37 | ChLinkMotorRotationDriveline with a planetary and an outer shaft: 1.7 turns on a fixed base, two free bodies with a start error, an Oldham spindle | [Rust](tests/motor_driveline.rs) · [Wasm](tests/motor_driveline.mjs) | [Generator](../src/tests/rust/motor-driveline.sh) |
 | [motor-linear-driveline](tests/motor-linear-driveline.csv) | 243 × 40 | ChLinkMotorLinearDriveline with a rack and pinion: a fixed guide, two free bodies with a start error, a spherical guide | [Rust](tests/motor_driveline.rs) · [Wasm](tests/motor_driveline.mjs) | [Generator](../src/tests/rust/motor-driveline.sh) |
+| [motor-driveline-queries](tests/motor-driveline-queries.csv) | 7 × 8 | GetNumCoordsPosLevel, GetNumConstraints, GetNumConstraintsBilateral and GetInnerShaft2RotDirection of both driveline motors for every spindle and guide | [Rust](tests/motor_driveline.rs) · [Wasm](tests/motor_driveline.mjs) | [Generator](../src/tests/rust/motor-driveline.sh) |
 | [joint-marker-lines](tests/joint-marker-lines.csv) | 306 × 43/44 | ChLinkLockTrajectory (ramp with start error, sine with a free body, wrapped ramp) and ChLinkLockPointSpline (sloped fixed line, two free bodies, start beyond the end) on segment lines | [Rust](tests/joint_marker_lines.rs) · [Wasm](tests/joint_marker_lines.mjs) | [Generator](../src/tests/rust/joint-marker-lines.sh) |
 | [link-force](tests/link-force.csv) | 1836 × 9/18 | ChLinkForce terms and the ChLinkLimit cushion, violation and conical force over a grid, with setter-order clamping | [Rust](tests/link_force.rs) · [Wasm](tests/link_force.mjs) | [Generator](../src/tests/rust/link-force.sh) |
 | [link-force-prismatic](tests/link-force-prismatic.csv) | 96 × 31 | ForceZ and LimitZ cushions on a prismatic guide: fixed and moving guide, with and without hard stops | [Rust](tests/link_force_prismatic.rs) · [Wasm](tests/link_force_prismatic.mjs) | [Generator](../src/tests/rust/link-force-prismatic.sh) |

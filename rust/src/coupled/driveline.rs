@@ -143,6 +143,16 @@ impl Spindle {
             Self::Oldham => [false, false, false, true, true, false],
         }
     }
+
+    /// ChLinkMotorRotationDriveline::GetNumConstraints (and GetNumConstraintsBilateral, every row being bilateral): the rows of
+    /// the spindle and one row for each of the two inner shafts.
+    pub fn driveline_constraints(self) -> usize {
+        rows(self.mask()) + 2
+    }
+}
+
+fn rows(mask: [bool; 6]) -> usize {
+    mask.into_iter().filter(|&held| held).count()
 }
 
 /// Bodies held by a linear motor, as ChLinkMotorLinear::GuideConstraint. The motor moves body A along Z of frame B.
@@ -162,6 +172,15 @@ impl Guide {
             Self::Spherical => [true, true, false, false, false, false],
         }
     }
+
+    /// Every guide, in the order of the C++ enumeration and of the Wasm codes.
+    pub const ALL: [Self; 3] = [Self::Free, Self::Prismatic, Self::Spherical];
+
+    /// ChLinkMotorLinearDriveline::GetNumConstraints (and GetNumConstraintsBilateral): the rows of the guide and one row for
+    /// each of the three inner shafts.
+    pub fn driveline_constraints(self) -> usize {
+        rows(self.mask()) + 3
+    }
 }
 
 /// Handles of a driveline motor: the joint that holds the bodies, the inner shafts in the train, and their couplings. Connect
@@ -172,6 +191,20 @@ pub struct Driveline {
     pub joint: usize,
     pub shafts: Vec<usize>,
     pub couplings: Vec<usize>,
+    /// GetNumConstraints: the rows of the joint and of the inner shafts.
+    pub constraints: usize,
+}
+
+impl Driveline {
+    /// GetNumCoordsPosLevel: one position coordinate for each inner shaft, 2 for the rotation motor and 3 for the linear one.
+    pub fn num_coords_pos_level(&self) -> usize {
+        self.shafts.len()
+    }
+
+    /// GetNumConstraints and GetNumConstraintsBilateral, which agree because every row is bilateral.
+    pub fn num_constraints(&self) -> usize {
+        self.constraints
+    }
 }
 
 impl Couplings {
@@ -191,7 +224,7 @@ impl Couplings {
         let kinds = [InnerShaft::RotationA { other }, InnerShaft::RotationB];
         self.add_driveline(
             (bodies, frames),
-            spindle.mask(),
+            (spindle.mask(), spindle.driveline_constraints()),
             (&inertia, &kinds),
             world,
             train,
@@ -220,7 +253,7 @@ impl Couplings {
         ];
         self.add_driveline(
             (bodies, frames),
-            guide.mask(),
+            (guide.mask(), guide.driveline_constraints()),
             (&inertia, &kinds),
             world,
             train,
@@ -230,7 +263,7 @@ impl Couplings {
     fn add_driveline(
         &mut self,
         ([a, b], frames): ([usize; 2], [Frame; 2]),
-        mask: [bool; 6],
+        (mask, constraints): ([bool; 6], usize),
         (inertia, kinds): (&[f64], &[InnerShaft]),
         world: &mut System,
         train: &mut Train,
@@ -275,13 +308,173 @@ impl Couplings {
             joint: world.joints.len() - 1,
             shafts: (first..first + kinds.len()).collect(),
             couplings: (start..start + kinds.len()).collect(),
+            constraints,
         })
+    }
+
+    /// ChLinkMotorLinearDriveline::GetInnerShaft2RotDirection: the axis of the rotational shaft 2 in frame B, as it was given
+    /// (not normalized). `coupling` is any coupling of the motor. None for another coupling.
+    pub fn inner_shaft2_rot_direction(&self, coupling: usize) -> Option<Vec3> {
+        // The three couplings of a linear motor are consecutive: linear shaft 1, linear shaft 2, rotational shaft 2.
+        let ahead = match *self.links.get(coupling)? {
+            Coupling::Driveline(DrivelineShaft { kind, .. }) => match kind {
+                InnerShaft::LinearA => 2,
+                InnerShaft::LinearB => 1,
+                InnerShaft::LinearSpinB { .. } => 0,
+                InnerShaft::RotationA { .. } | InnerShaft::RotationB => return None,
+            },
+            _ => return None,
+        };
+        match *self.links.get(coupling + ahead)? {
+            Coupling::Driveline(DrivelineShaft {
+                kind: InnerShaft::LinearSpinB { direction },
+                ..
+            }) => Some(direction),
+            _ => None,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pair() -> Vec<Body> {
+        let mut a = Body::new(2., Vec3::new(0.1, 0.2, 0.3)).unwrap();
+        a.orientation = Quat::from_axis_angle(Vec3::new(1., 2., 0.).normalized(), 0.5);
+        let mut b = Body::new(5., Vec3::new(-0.4, 0.1, 0.2)).unwrap();
+        b.orientation = Quat::from_axis_angle(Vec3::new(0., 1., 1.).normalized(), -0.7);
+        vec![a, b]
+    }
+
+    fn inner(kind: InnerShaft) -> DrivelineShaft {
+        let tilt = Quat::from_axis_angle(Vec3::new(0., 0., 1.), 0.3);
+        DrivelineShaft {
+            shaft: 0,
+            bodies: [0, 1],
+            frames: [
+                Frame::new(Vec3::new(0.02, 0., 0.1), tilt),
+                Frame::new(Vec3::new(0., 0.05, 0.), Quat::from_axis_angle(Vec3::X, 0.4)),
+            ],
+            kind,
+        }
+    }
+
+    // ChLinkMotorRotationDriveline::Update and ChLinkMotorLinearDriveline::Update: every inner shaft turns or slides about the Z
+    // axis of frame B (the spin of the linear motor about its own direction), expressed in the axes of its body.
+    #[test]
+    fn resolve_puts_each_inner_shaft_on_frame_b() {
+        let bodies = pair();
+        let hub = bodies[1].frame().rotation * Quat::from_axis_angle(Vec3::X, 0.4);
+        let origin = bodies[1].point_to_world(Vec3::new(0., 0.05, 0.));
+        let spin = Vec3::new(0.3, -0.4, 1.2);
+        let cases = [
+            (InnerShaft::RotationA { other: 1 }, 0, Vec3::Z, false),
+            (InnerShaft::RotationB, 1, Vec3::Z, false),
+            (InnerShaft::LinearA, 0, Vec3::Z, true),
+            (InnerShaft::LinearB, 1, Vec3::Z, true),
+            (InnerShaft::LinearSpinB { direction: spin }, 1, spin, false),
+        ];
+        for (kind, body, local, linear) in cases {
+            let world = hub.rotate(local);
+            let expected = bodies[body].direction_to_local(world);
+            match (inner(kind).resolve(&bodies).unwrap(), linear) {
+                (
+                    Coupling::Rotation {
+                        shaft,
+                        body: id,
+                        axis,
+                    },
+                    false,
+                ) => {
+                    assert_eq!((shaft, id), (0, body));
+                    assert!((axis - expected).norm() < 1e-15, "{kind:?}");
+                }
+                (
+                    Coupling::Translation {
+                        shaft,
+                        body: id,
+                        axis,
+                        point,
+                    },
+                    true,
+                ) => {
+                    assert_eq!((shaft, id), (0, body));
+                    assert!((axis - expected).norm() < 1e-15, "{kind:?}");
+                    assert!((bodies[body].point_to_world(point) - origin).norm() < 1e-15);
+                }
+                (other, _) => panic!("{kind:?} gave {other:?}"),
+            }
+        }
+        let mut same = inner(InnerShaft::RotationB);
+        same.bodies = [1, 1];
+        assert!(same.resolve(&bodies).is_none());
+        same.bodies = [0, 2];
+        assert!(same.resolve(&bodies).is_none());
+    }
+
+    // IntLoadConstraint_C of the driveline motors: the motor position minus the position of inner shaft 1 for the linear motor,
+    // the motor angle minus the difference of the two shaft angles for the rotation motor, and minus the position of the
+    // shafts of body B that have no reference. Divided by the step and clamped to the recovery speed.
+    #[test]
+    fn bias_is_the_clamped_position_error_over_the_step() {
+        let bodies = pair();
+        let [first, second] = inner(InnerShaft::LinearA).world_frames(&bodies).unwrap();
+        let gap = second
+            .rotation
+            .conjugate()
+            .rotate(first.position - second.position)
+            .z;
+        let angle = motor_angle(second.rotation.conjugate() * first.rotation, 0.);
+        let shaft = |angle| Shaft {
+            inertia: 1.,
+            angle,
+            speed: 0.,
+            torque: 0.,
+            fixed: false,
+        };
+        let shafts = [shaft(0.25), shaft(-0.5)];
+        let (dt, wide, tight) = (1e-2, 1e3, 0.5);
+        let cases = [
+            (InnerShaft::LinearA, gap - 0.25),
+            (InnerShaft::LinearB, -0.25),
+            (InnerShaft::LinearSpinB { direction: Vec3::X }, -0.25),
+            (InnerShaft::RotationA { other: 1 }, angle - 0.75),
+            (InnerShaft::RotationB, 0.),
+        ];
+        for (kind, error) in cases {
+            let link = inner(kind);
+            let free = link.bias(&bodies, &shafts, dt, wide).unwrap();
+            assert!(
+                (free + error / dt).abs() < 1e-12,
+                "{kind:?}: {free} against {}",
+                -error / dt
+            );
+            let clamped = link.bias(&bodies, &shafts, dt, tight).unwrap();
+            let expected = if error == 0. {
+                0.
+            } else {
+                -tight * error.signum()
+            };
+            assert_eq!(clamped, expected, "{kind:?}");
+        }
+        let missing = inner(InnerShaft::RotationA { other: 5 });
+        assert!(missing.bias(&bodies, &shafts, dt, wide).is_none());
+    }
+
+    #[test]
+    fn constraint_counts_add_the_inner_shafts_to_the_held_rows() {
+        let spindles: Vec<usize> = Spindle::ALL
+            .iter()
+            .map(|s| s.driveline_constraints())
+            .collect();
+        assert_eq!(spindles, [2, 7, 6, 4]);
+        let guides: Vec<usize> = Guide::ALL
+            .iter()
+            .map(|g| g.driveline_constraints())
+            .collect();
+        assert_eq!(guides, [3, 8, 5]);
+    }
 
     #[test]
     fn motor_angle_follows_the_nearest_turn() {

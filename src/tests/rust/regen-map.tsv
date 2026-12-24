@@ -634,6 +634,9 @@ models-wishbones.csv	models-wishbones		wishbones.csv
 models-trucks-wishbones.csv	models-wishbones	trucks	wishbones.csv
 models-trucks-wishbones-forces.csv	models-wishbones	trucks	wishbones-forces.csv
 motor-linear.csv	motor-linear		cpp.csv
+motor-driveline-queries.csv	motor-driveline		motor-driveline-queries.csv
+motor-linear-driveline.csv	motor-driveline		motor-linear-driveline.csv
+motor-rotation-driveline.csv	motor-driveline		motor-rotation-driveline.csv
 motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv

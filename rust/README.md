@@ -12540,6 +12540,11 @@ positions do not follow a guide that moves. The motor angle takes the turn neare
 two agree while the error is below half a turn. In Rust, use `Couplings::add_rotation_driveline` and
 `Couplings::add_linear_driveline`. The [replay](tests/motor_driveline.rs) covers three scenes per motor.
 
+The handle also gives `numCoordsPosLevel` (`Driveline::num_coords_pos_level`: 2 or 3 inner shafts) and `numConstraints`
+(`Driveline::num_constraints`: the held rows plus one per inner shaft, all bilateral), and
+`system.innerShaft2RotDirection(coupling)` (`Couplings::inner_shaft2_rot_direction`) returns the spin axis of the linear motor
+as it was given. `motor-driveline-queries.csv` checks the three counts for every spindle and guide and the direction exactly.
+
 ### Pulley link
 
 `world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an

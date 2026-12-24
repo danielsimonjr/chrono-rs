@@ -11348,7 +11348,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(coupling >= 0);
         refreshTrain();
         const range = start => Array.from({ length: n }, (_, i) => start + i);
-        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling) };
+        // GetNumCoordsPosLevel and GetNumConstraints (every row is bilateral).
+        const numConstraints = wasm.driveline_constraints(linear, hold);
+        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling),
+            numCoordsPosLevel: n, numConstraints };
     }
     function refreshTrain() {
         counts.shafts = wasm.shaft_count();
@@ -12673,6 +12676,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const hold = ["free", "prismatic", "spherical"].indexOf(guide);
             check(inertia?.length === 3 && Object.keys(other).length === 0);
             return drivelineMotor(1, a, b, frameA, frameB, hold, direction, inertia);
+        },
+        // ChLinkMotorLinearDriveline::GetInnerShaft2RotDirection of the motor that holds the coupling, as it was given.
+        innerShaft2RotDirection(coupling) {
+            const id = index(coupling, 2 ** 31);
+            const direction = [0, 1, 2].map(axis => wasm.driveline_direction(id, axis));
+            check(direction.every(Number.isFinite));
+            return direction;
         },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
