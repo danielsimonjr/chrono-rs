@@ -375,6 +375,7 @@ loads-body-torque.csv	loads-body-torque		cpp.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
 fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
 fea-lu.csv	fea-lu		fea-lu.csv
+fea-nodes.csv	fea-nodes		cpp.csv
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv
 fea-ffrf-rotation.txt	fea-ffrf-rotation		fea-ffrf-rotation.txt
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv

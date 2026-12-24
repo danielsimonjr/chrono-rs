@@ -16217,6 +16217,147 @@ export async function createElementLoads(source) {
     };
 }
 
+// The node objects of src/chrono/fea (ChNodeFEAxyz, ChNodeFEAxyzD, ChNodeFEAxyzDD, ChNodeFEAxyzDDD, ChNodeFEAxyzP
+// and ChNodeFEAcurv) in one instance. node(kind, vectors) adds a node of kind "xyz", "xyzD", "xyzDD", "xyzDDD",
+// "xyzP" or "curv" from its constructor vectors (one [x, y, z] per block; the position for "xyzP"). Block k is the
+// position (k = 0) or slope k, or the curvature xx, yy, zz. The state and solver hooks take and return plain arrays
+// with the offsets of the C++ calls; a hook that would reach past an array throws and changes nothing. Units: m,
+// m/s, kg, N; slopes are dimensionless.
+export async function createFeaNodes(source) {
+    const wasm = await instantiate(source);
+    const kinds = ["xyz", "xyzD", "xyzDD", "xyzDDD", "xyzP", "curv"];
+    const seq = v => {
+        check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= 4096);
+        return [v.length, ...v];
+    };
+    const int = i => (check(Number.isInteger(i) && i >= 0 && i <= 0x7fffffff), i);
+    const num = x => (check(Number.isFinite(x)), x);
+    return {
+        node(kind, vectors) {
+            check(kinds.includes(kind) && Array.isArray(vectors));
+            writeVectors(wasm, wasm.mesh_values, vectors.flatMap(v => vector(v)));
+            const handle = wasm.fea_node_create(kinds.indexOf(kind));
+            check(handle >= 0);
+            const op = (code, args = []) => {
+                writeVectors(wasm, wasm.mesh_values, args);
+                const n = wasm.fea_node_op(handle, code);
+                check(n > 0);
+                return Array.from(geometryResult(wasm, n));
+            };
+            const done = (code, args) => (op(code, args), undefined);
+            return {
+                kind,
+                handle,
+                // The state of every block, its proxy, the reference position, force, fixed flag and active count.
+                state: () => op(0),
+                nodeIntStateGather(offX, x, offV, v) {
+                    const o = op(1, [int(offX), ...seq(x), int(offV), ...seq(v)]);
+                    return { x: o.slice(0, x.length), v: o.slice(x.length) };
+                },
+                nodeIntStateScatter: (offX, x, offV, v) => done(2, [int(offX), ...seq(x), int(offV), ...seq(v)]),
+                nodeIntStateGatherAcceleration: (off, a) => op(3, [int(off), ...seq(a)]),
+                nodeIntStateScatterAcceleration: (off, a) => done(4, [int(off), ...seq(a)]),
+                nodeIntStateIncrement: (offX, xNew, x, offV, dv) =>
+                    op(5, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                nodeIntStateGetIncrement: (offX, xNew, x, offV, dv) =>
+                    op(6, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                loadableStateIncrement: (offX, xNew, x, offV, dv) =>
+                    op(34, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                nodeIntLoadResidualF: (off, r, c) => op(7, [int(off), ...seq(r), num(c)]),
+                nodeIntLoadResidualFApplied: (off, r, c) => op(8, [int(off), ...seq(r), num(c)]),
+                nodeIntLoadResidualMv: (off, r, w, c) => op(9, [int(off), ...seq(r), ...seq(w), num(c)]),
+                nodeIntLoadLumpedMassMd(off, md, error, c) {
+                    const o = op(10, [int(off), ...seq(md), num(error), num(c)]);
+                    return { md: o.slice(0, md.length), error: o[md.length] };
+                },
+                nodeIntToDescriptor: (off, v, r) => done(11, [int(off), ...seq(v), ...seq(r)]),
+                nodeIntFromDescriptor: (off, v) => op(12, [int(off), ...seq(v)]),
+                variablesFbReset: () => done(13),
+                variablesFbLoadForces: (factor = 1) => done(14, [num(factor)]),
+                variablesQbLoadSpeed: () => done(15),
+                variablesQbSetSpeed: (step = 0) => done(16, [num(step)]),
+                variablesFbIncrementMq: () => done(17),
+                variablesQbIncrementPosition: step => done(18, [num(step)]),
+                setFixed: fixed => done(19, [fixed ? 1 : 0]),
+                isFixed: () => op(58)[0] === 1,
+                setBlockFixed: (k, fixed) => done(20, [int(k), fixed ? 1 : 0]),
+                isBlockFixed: k => op(59, [int(k)])[0] === 1,
+                setValue: (k, v) => done(21, [int(k), ...vector(v)]),
+                value: k => op(48, [int(k)]),
+                setRate: (k, v) => done(22, [int(k), ...vector(v)]),
+                rate: k => op(49, [int(k)]),
+                setAcceleration: (k, v) => done(23, [int(k), ...vector(v)]),
+                acceleration: k => op(50, [int(k)]),
+                setFieldValue: p => done(45, [num(p)]),
+                fieldValue: () => op(56)[0],
+                setFieldRate: p => done(46, [num(p)]),
+                fieldRate: () => op(57)[0],
+                setLoad: f => done(44, [num(f)]),
+                load: () => op(55)[0],
+                setMass: m => done(24, [num(m)]),
+                mass: () => op(51)[0],
+                setBlockMass: (k, m) => done(25, [int(k), ...vector(m)]),
+                blockMass: k => op(52, [int(k)]),
+                setX0: v => done(26, vector(v)),
+                x0: () => op(53),
+                setForce: f => done(27, vector(f)),
+                force: () => op(54),
+                appliedForce: () => op(65),
+                relax: () => done(28),
+                forceToRest: () => done(29),
+                setupInitial: () => done(30),
+                // UpdateActiveCoords: returns the active coordinates (m_dof_actual).
+                updateActiveCoords: () => op(67)[0],
+                // GetNumCoordsPosLevel, ...VelLevel, ...PosLevelActive, ...VelLevelActive, GetLoadableNumCoordsPosLevel,
+                // ...VelLevel, GetNumFieldCoords, GetNumSubBlocks, GetSubBlockOffset, GetSubBlockSize,
+                // IsSubBlockActive, GetDensity, IsFixed and IsAllCoordsActive.
+                counts() {
+                    const c = op(31);
+                    const names = ["numCoordsPosLevel", "numCoordsVelLevel", "numCoordsPosLevelActive",
+                        "numCoordsVelLevelActive", "loadableNumCoordsPosLevel", "loadableNumCoordsVelLevel",
+                        "numFieldCoords", "numSubBlocks", "subBlockOffset", "subBlockSize", "isSubBlockActive",
+                        "density", "fixed", "isAllCoordsActive"];
+                    return Object.fromEntries(names.map((n, i) => [n, c[i]]));
+                },
+                loadableGetStateBlockPosLevel: (off, s) => op(32, [int(off), ...seq(s)]),
+                loadableGetStateBlockVelLevel: (off, s) => op(33, [int(off), ...seq(s)]),
+                computeNF(point, qi, f) {
+                    const o = op(35, [...vector(point), ...seq(qi), ...seq(f)]);
+                    return { qi: o.slice(0, qi.length), detJ: o[qi.length] };
+                },
+                addAccumulator: () => op(36)[0],
+                accumulateForce: (idx, f) => done(37, [int(idx), ...vector(f)]),
+                emptyAccumulator: idx => done(38, [int(idx)]),
+                accumulatedForce: idx => op(39, [int(idx)]),
+                numAccumulators: () => op(66)[0],
+                setIndex: i => done(40, [int(i)]),
+                index: () => op(47)[0],
+                setOffsets: (offX, offW) => done(43, [int(offX), int(offW)]),
+                offsets: () => op(62),
+                setTotalMass: m => done(61, [num(m)]),
+                totalMass: () => op(60)[0],
+                // The degrees of freedom of each proxy that InjectVariables or LoadableGetVariables hands over.
+                injectVariables: () => op(42).slice(1),
+                loadableGetVariables: () => op(41).slice(1),
+                // The proxy of block k: { dof, disabled, state, force, mass }.
+                variables(k) {
+                    const o = op(63, [int(k)]);
+                    const n = o[0];
+                    return { dof: n, disabled: o[1] === 1, state: o.slice(2, 2 + n), force: o.slice(2 + n, 2 + 2 * n),
+                        mass: o.slice(2 + 2 * n) };
+                },
+                setCompiledQuirks: on => done(64, [on ? 1 : 0]),
+                supportsCheckpoint: () => op(68)[0] === 1,
+                // SaveInternalState and LoadInternalState: the values beyond the state vectors.
+                saveInternalState: () => op(69).slice(1),
+                loadInternalState: values => done(70, seq(values)),
+            };
+        },
+        clear: () => wasm.fea_node_clear(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // Loads of ChLoadsNodeXYZRot.h on ChNodeFEAxyzrot nodes. A node is { position, rotation: [w, x, y, z], velocity,
 // spin } with the angular velocity `spin` in node axes. Q holds per node the world force, then the torque in the
 // axes of that node or body. forceAbs is ChLoadNodeXYZRotForceAbs after Update(time); its modulation is

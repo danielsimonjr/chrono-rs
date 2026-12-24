@@ -169,6 +169,22 @@ node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoad
 - Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
 - The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
 
+### FEA node objects
+
+`createFeaNodes(source)` holds the node classes of `src/chrono/fea` as objects with the C++ queries and solver hooks: `node("xyz" | "xyzD" | "xyzDD" | "xyzDDD" | "xyzP" | "curv", vectors)` takes one `[x, y, z]` per block (position, then slopes; the three curvatures; the position of a field node). In Rust use `fea::elements::FeaNode`.
+
+```js
+const set = await createFeaNodes(source);
+const node = set.node("xyzDD", [[0, 0, 0], [1, 0, 0], [0, 1, 0]]);
+node.setBlockFixed(1, true);                                   // SetSlope1Fixed
+node.counts().numCoordsPosLevelActive;                          // 3, as m_dof_actual
+node.nodeIntStateGather(2, Array(11).fill(0), 1, Array(10).fill(0)); // position at 2, the free slope 2 at 8
+```
+
+- The hooks of a slope act only while that slope is free and always at the offset of its block, so a fixed first slope leaves a hole in the vectors until `setupInitial` frees it; the replay of `fea-nodes.csv` checks this against the compiled classes natively and in Wasm with no difference.
+- `setCompiledQuirks(true)` keeps the one inconsistency of the C++: `ChNodeFEAxyzDDD::NodeIntStateScatterAcceleration` writes the acceleration of a fixed third slope.
+- A hook that would reach past an array throws and leaves the node unchanged. One instance holds at most 4096 nodes, a vector at most 4096 entries and a node at most 64 force accumulators.
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.

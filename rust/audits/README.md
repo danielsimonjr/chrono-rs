@@ -28,7 +28,7 @@ item or a test that never names the item.
 | src/chrono/collision/bullet | 3 | 109 | 29 | 40 | 40 | 58.0% |
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
-| src/chrono/fea | 88 | 3229 | 1702 | 18 | 1509 | 47.0% |
+| src/chrono/fea | 88 | 3229 | 1440 | 36 | 1753 | 54.9% |
 | src/chrono/fea/multiphysics | 38 | 937 | 553 | 0 | 384 | 41.0% |
 | src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 9038 | 3211 | 18616 | 67.3% |
+| **All folders** | 1528 | 30865 | 8776 | 3229 | 18860 | 68.2% |
 
 ## Entries by header
 
@@ -369,13 +369,13 @@ item or a test that never names the item.
 | [ChMeshExporter.h](ChMeshExporter.h.tsv) | 3 | 3 | 0 | 0 | 0 / 0 / 3 | 0 / 0 / 3 | 3 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [ChMeshFileLoader.h](ChMeshFileLoader.h.tsv) | 5 | 2 | 0 | 3 | 1 / 0 / 4 | 1 / 0 / 4 | 2 / 0 / 3 | 80.0% | 80.0% | 60.0% |
 | [ChMeshSurface.h](ChMeshSurface.h.tsv) | 9 | 5 | 0 | 4 | 5 / 0 / 4 | 5 / 0 / 4 | 5 / 0 / 4 | 44.4% | 44.4% | 44.4% |
-| [ChNodeFEAbase.h](ChNodeFEAbase.h.tsv) | 14 | 9 | 0 | 5 | 9 / 0 / 5 | 9 / 0 / 5 | 9 / 0 / 5 | 35.7% | 35.7% | 35.7% |
-| [ChNodeFEAcurv.h](ChNodeFEAcurv.h.tsv) | 47 | 47 | 0 | 0 | 46 / 0 / 1 | 47 / 0 / 0 | 46 / 0 / 1 | 2.1% | 0.0% | 2.1% |
-| [ChNodeFEAxyz.h](ChNodeFEAxyz.h.tsv) | 43 | 34 | 0 | 9 | 32 / 0 / 11 | 33 / 0 / 10 | 33 / 0 / 10 | 25.6% | 23.3% | 23.3% |
-| [ChNodeFEAxyzD.h](ChNodeFEAxyzD.h.tsv) | 52 | 46 | 0 | 6 | 45 / 0 / 7 | 46 / 0 / 6 | 45 / 0 / 7 | 13.5% | 11.5% | 13.5% |
-| [ChNodeFEAxyzDD.h](ChNodeFEAxyzDD.h.tsv) | 51 | 51 | 0 | 0 | 45 / 0 / 6 | 51 / 0 / 0 | 51 / 0 / 0 | 11.8% | 0.0% | 0.0% |
-| [ChNodeFEAxyzDDD.h](ChNodeFEAxyzDDD.h.tsv) | 52 | 52 | 0 | 0 | 46 / 0 / 6 | 52 / 0 / 0 | 52 / 0 / 0 | 11.5% | 0.0% | 0.0% |
-| [ChNodeFEAxyzP.h](ChNodeFEAxyzP.h.tsv) | 40 | 35 | 0 | 5 | 30 / 0 / 10 | 35 / 0 / 5 | 30 / 0 / 10 | 25.0% | 12.5% | 25.0% |
+| [ChNodeFEAbase.h](ChNodeFEAbase.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChNodeFEAcurv.h](ChNodeFEAcurv.h.tsv) | 47 | 2 | 3 | 42 | 2 / 3 / 42 | 2 / 3 / 42 | 2 / 3 / 42 | 95.5% | 95.5% | 95.5% |
+| [ChNodeFEAxyz.h](ChNodeFEAxyz.h.tsv) | 43 | 2 | 3 | 38 | 2 / 3 / 38 | 2 / 3 / 38 | 2 / 3 / 38 | 95.0% | 95.0% | 95.0% |
+| [ChNodeFEAxyzD.h](ChNodeFEAxyzD.h.tsv) | 52 | 2 | 3 | 47 | 2 / 3 / 47 | 2 / 3 / 47 | 2 / 3 / 47 | 95.9% | 95.9% | 95.9% |
+| [ChNodeFEAxyzDD.h](ChNodeFEAxyzDD.h.tsv) | 51 | 2 | 3 | 46 | 2 / 3 / 46 | 2 / 3 / 46 | 2 / 3 / 46 | 95.8% | 95.8% | 95.8% |
+| [ChNodeFEAxyzDDD.h](ChNodeFEAxyzDDD.h.tsv) | 52 | 2 | 3 | 47 | 2 / 3 / 47 | 2 / 3 / 47 | 2 / 3 / 47 | 95.9% | 95.9% | 95.9% |
+| [ChNodeFEAxyzP.h](ChNodeFEAxyzP.h.tsv) | 40 | 2 | 3 | 35 | 2 / 3 / 35 | 2 / 3 / 35 | 2 / 3 / 35 | 94.6% | 94.6% | 94.6% |
 | [ChNodeFEAxyzrot.h](ChNodeFEAxyzrot.h.tsv) | 60 | 57 | 0 | 3 | 51 / 0 / 9 | 54 / 0 / 6 | 55 / 0 / 5 | 15.0% | 10.0% | 8.3% |
 | [ChPolarDecomposition.h](ChPolarDecomposition.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChRotUtils.h](ChRotUtils.h.tsv) | 27 | 3 | 0 | 24 | 0 / 0 / 27 | 3 / 0 / 24 | 2 / 0 / 25 | 100.0% | 88.9% | 92.6% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 9038 | 3211 | 18616 | 7194 / 3216 / 20455 | 8235 / 3228 / 19402 | 8384 / 3266 / 19215 | 74.0% | 70.2% | 69.6% |
+| **All reviewed declarations** | 30865 | 8776 | 3229 | 18860 | 6953 / 3234 / 20678 | 7974 / 3246 / 19645 | 8130 / 3284 / 19451 | 74.8% | 71.1% | 70.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

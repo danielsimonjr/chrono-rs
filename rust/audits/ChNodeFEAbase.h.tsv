@@ -1,15 +1,15 @@
 name	line	rust	js	evidence
-ChNodeFEAbase	35	missing — no shared node base; each mesh keeps its node type, e.g. rust/src/fea.rs Node and rust/src/beam/euler.rs State	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
-ChNodeFEAbase()	37	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChNodeFEAbase	35	rust/src/fea/elements/node.rs FeaNode::new	createFeaNodes	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+ChNodeFEAbase()	37	rust/src/fea/elements/node.rs FeaNode::new	createFeaNodes	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 Relax()	40	rust/src/fea.rs Mesh::relax makes the current positions the reference of the xyz nodes	createMesh().relax	rust/tests/fea_relax.rs, rust/tests/fea_relax.mjs and rust/tests/fea_tetra_relax.rs replay ChMesh relaxation
 ForceToRest()	43	rust/src/fea.rs Mesh::force_to_rest zeroes the node velocities	createMesh().forceToRest	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
 SetFixed()	47	rust/src/fea.rs Mesh::set_fixed (and set_fixed_preserving_velocity)	createMesh().setFixed	rust/tests/fea_pin.rs and rust/tests/fea_pin.mjs
 IsFixed()	50	rust/src/fea.rs Node::fixed	createMesh().isFixed	rust/tests/fea_pin.rs
-SetIndex()	53	missing — Rust nodes are addressed by their position in the mesh vector	missing — a storage interface	missing — a storage interface
-GetIndex()	56	missing — Rust nodes are addressed by their position in the mesh vector	missing — a storage interface	missing — a storage interface
-SetupInitial()	60	missing — the meshes set up their nodes when they are built	missing — no separate setup	missing — no separate setup
-UpdateActiveCoords()	65	missing — the Rust solvers count fixed nodes from Node::fixed directly	missing — no coordinate offsets	missing — no coordinate offsets
-SupportsCheckpoint()	69	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
-SaveInternalState()	73	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
-LoadInternalState()	76	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
+SetIndex()	53	rust/src/fea/elements/node.rs FeaNode::set_index	createFeaNodes node. setIndex	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+GetIndex()	56	rust/src/fea/elements/node.rs FeaNode::index	createFeaNodes node. index	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+SetupInitial()	60	rust/src/fea/elements/node.rs FeaNode::setup_initial	createFeaNodes node. setupInitial	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+UpdateActiveCoords()	65	rust/src/fea/elements/node.rs FeaNode::update_active_coords	createFeaNodes node. updateActiveCoords	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+SupportsCheckpoint()	69	rust/src/fea/elements/node.rs FeaNode::supports_checkpoint	createFeaNodes node. supportsCheckpoint	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+SaveInternalState()	73	rust/src/fea/elements/node.rs FeaNode::save_internal_state	createFeaNodes node. saveInternalState	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+LoadInternalState()	76	rust/src/fea/elements/node.rs FeaNode::load_internal_state	createFeaNodes node. loadInternalState	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 m_TotalMass	78	rust/src/fea.rs Node::mass: the point mass plus the lumped mass of attached bars and tetrahedra	createMesh().node(i).mass	rust/tests/fea_point_mass.rs and rust/tests/fea_point_mass.mjs

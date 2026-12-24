@@ -1,41 +1,41 @@
 name	line	rust	js	evidence
 ChNodeFEAxyzP	30	rust/src/thermal.rs ThermalMesh nodes: position, scalar field (temperature) and its rate, fixed flag, load	createThermalMesh nodes	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
 ChNodeFEAxyzP()	32	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh().addNode	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-ChNodeFEAxyzP()	33	missing — a copy constructor	missing — a copy constructor	missing — a copy constructor
-~ChNodeFEAxyzP()	34	missing — a destructor	missing — a destructor	missing — a destructor
-operator=()	36	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-Variables()	38	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-Relax()	40	missing — a scalar field has no reference to relax	missing — not ported	missing — not ported
-ForceToRest()	43	missing — the field rate follows from each thermal step	missing — not ported	missing — not ported
+ChNodeFEAxyzP()	33	missing — n/a: a copy constructor of a value type; FeaNode is Clone	missing — n/a: a copy constructor of a value type; FeaNode is Clone	missing — n/a: a copy constructor of a value type; FeaNode is Clone
+~ChNodeFEAxyzP()	34	missing — n/a: a destructor; FeaNode owns its proxies	missing — n/a: a destructor; FeaNode owns its proxies	missing — n/a: a destructor; FeaNode owns its proxies
+operator=()	36	missing — n/a: an assignment of a value type; FeaNode is Clone	missing — n/a: an assignment of a value type; FeaNode is Clone	missing — n/a: an assignment of a value type; FeaNode is Clone
+Variables()	38	rust/src/fea/elements/node.rs FeaNode::variables	createFeaNodes node. variables	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+Relax()	40	rust/src/fea/elements/node.rs FeaNode::relax	createFeaNodes node. relax	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+ForceToRest()	43	rust/src/fea/elements/node.rs FeaNode::force_to_rest	createFeaNodes node. forceToRest	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 SetFixed()	47	rust/src/thermal.rs ThermalMesh::set_fixed	createThermalMesh().setFixed	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-IsFixed()	50	rust/src/thermal.rs ThermalMesh::set_fixed keeps the flag	missing — not returned	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-GetPos()	53	rust/src/thermal.rs ThermalMesh node positions, fixed at add_node	missing — set at addNode	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-SetPos()	56	missing — positions are fixed at add_node	missing — set at addNode	missing — not ported
+IsFixed()	50	rust/src/fea/elements/node.rs FeaNode::is_fixed	createFeaNodes node. isFixed	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+GetPos()	53	rust/src/fea/elements/node.rs FeaNode::x0	createFeaNodes node. x0	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+SetPos()	56	rust/src/fea/elements/node.rs FeaNode::set_x0	createFeaNodes node. setX0	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 SetFieldVal()	59	rust/src/thermal.rs ThermalMesh::add_node temperature and the fixed temperatures	createThermalMesh().addNode	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
 GetFieldVal()	62	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperatures	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-SetFieldValDt()	65	missing — the rate follows from each step	missing — not ported	missing — not ported
-GetFieldValDt()	68	rust/src/thermal.rs ThermalMesh keeps the rates of the last step, as GetFieldValDt	missing — not returned	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-SetLoad()	71	rust/src/thermal.rs ThermalMesh nodal sources (W)	missing — through the mesh API	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-GetLoad()	74	rust/src/thermal.rs ThermalMesh nodal sources (W)	missing — not returned	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
-SetMass()	79	missing — the thermal capacity comes from the elements	missing — not ported	missing — not ported
-GetMass()	84	missing — the thermal capacity comes from the elements	missing — not ported	missing — not ported
-GetNumCoordsPosLevel()	87	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+SetFieldValDt()	65	rust/src/fea/elements/node.rs FeaNode::set_field_rate	createFeaNodes node. setFieldRate	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+GetFieldValDt()	68	rust/src/fea/elements/node.rs FeaNode::field_rate	createFeaNodes node. fieldRate	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+SetLoad()	71	rust/src/fea/elements/node.rs FeaNode::set_load	createFeaNodes node. setLoad	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+GetLoad()	74	rust/src/fea/elements/node.rs FeaNode::load	createFeaNodes node. load	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+SetMass()	79	rust/src/fea/elements/node.rs FeaNode::set_mass	createFeaNodes node. setMass	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+GetMass()	84	rust/src/fea/elements/node.rs FeaNode::mass	createFeaNodes node. mass	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+GetNumCoordsPosLevel()	87	rust/src/fea/elements/node.rs FeaNode::num_coords_pos_level	createFeaNodes node. counts	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 ArchiveOut()	90	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 ArchiveIn()	93	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntStateGather()	98	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntStateScatter()	103	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntStateGatherAcceleration()	108	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntStateScatterAcceleration()	109	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntLoadResidual_F()	110	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntLoadResidual_F_applied()	111	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntLoadResidual_Mv()	112	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntLoadLumpedMass_Md()	116	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntToDescriptor()	120	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-NodeIntFromDescriptor()	123	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-InjectVariables()	127	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-VariablesFbReset()	129	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-VariablesFbLoadForces()	131	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-VariablesQbLoadSpeed()	132	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-VariablesQbSetSpeed()	133	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-VariablesFbIncrementMq()	134	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-VariablesQbIncrementPosition()	135	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGather()	98	rust/src/fea/elements/node.rs FeaNode::node_int_state_gather	createFeaNodes node. nodeIntStateGather	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntStateScatter()	103	rust/src/fea/elements/node.rs FeaNode::node_int_state_scatter	createFeaNodes node. nodeIntStateScatter	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntStateGatherAcceleration()	108	rust/src/fea/elements/node.rs FeaNode::node_int_state_gather_acceleration	createFeaNodes node. nodeIntStateGatherAcceleration	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntStateScatterAcceleration()	109	rust/src/fea/elements/node.rs FeaNode::node_int_state_scatter_acceleration	createFeaNodes node. nodeIntStateScatterAcceleration	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntLoadResidual_F()	110	rust/src/fea/elements/node.rs FeaNode::node_int_load_residual_f	createFeaNodes node. nodeIntLoadResidualF	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntLoadResidual_F_applied()	111	rust/src/fea/elements/node.rs FeaNode::node_int_load_residual_f_applied	createFeaNodes node. nodeIntLoadResidualFApplied	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntLoadResidual_Mv()	112	rust/src/fea/elements/node.rs FeaNode::node_int_load_residual_mv	createFeaNodes node. nodeIntLoadResidualMv	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntLoadLumpedMass_Md()	116	rust/src/fea/elements/node.rs FeaNode::node_int_load_lumped_mass_md	createFeaNodes node. nodeIntLoadLumpedMassMd	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntToDescriptor()	120	rust/src/fea/elements/node.rs FeaNode::node_int_to_descriptor	createFeaNodes node. nodeIntToDescriptor	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+NodeIntFromDescriptor()	123	rust/src/fea/elements/node.rs FeaNode::node_int_from_descriptor	createFeaNodes node. nodeIntFromDescriptor	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+InjectVariables()	127	rust/src/fea/elements/node.rs FeaNode::inject_variables	createFeaNodes node. injectVariables	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+VariablesFbReset()	129	rust/src/fea/elements/node.rs FeaNode::variables_fb_reset	createFeaNodes node. variablesFbReset	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+VariablesFbLoadForces()	131	rust/src/fea/elements/node.rs FeaNode::variables_fb_load_forces	createFeaNodes node. variablesFbLoadForces	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+VariablesQbLoadSpeed()	132	rust/src/fea/elements/node.rs FeaNode::variables_qb_load_speed	createFeaNodes node. variablesQbLoadSpeed	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+VariablesQbSetSpeed()	133	rust/src/fea/elements/node.rs FeaNode::variables_qb_set_speed	createFeaNodes node. variablesQbSetSpeed	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+VariablesFbIncrementMq()	134	rust/src/fea/elements/node.rs FeaNode::variables_fb_increment_mq	createFeaNodes node. variablesFbIncrementMq	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
+VariablesQbIncrementPosition()	135	rust/src/fea/elements/node.rs FeaNode::variables_qb_increment_position	createFeaNodes node. variablesQbIncrementPosition	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
