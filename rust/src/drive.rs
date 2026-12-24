@@ -320,38 +320,6 @@ impl Drive {
         true
     }
 
-    /// Replace the state of the ChFunctionSetpoint of a [Self::angular_steering] drive (radians) or of a
-    /// [Self::linear_position] drive with a [MotorFunction::Setpoint] (metres), as a restart from the state of another
-    /// program needs: held value and rate, the summed time of the drive and of its last command, and the value of the
-    /// last Update. An angle beyond the travel is refused; the input of an angle drive becomes the value over the
-    /// travel. Returns false, with the drive unchanged, for another drive or a state that is not valid.
-    pub fn set_setpoint(&mut self, state: SetpointState) -> bool {
-        if !state.valid() {
-            return false;
-        }
-        match &mut self.kind {
-            Kind::AngularSteering {
-                input,
-                travel,
-                setpoint: Some(setpoint),
-                ..
-            } => {
-                let limit = travel.abs();
-                if state.value.abs() > limit || state.updated.is_some_and(|u| u.abs() > limit) {
-                    return false;
-                }
-                *setpoint = state;
-                *input = state.value / *travel;
-            }
-            Kind::PositionLinear {
-                law: MotorFunction::Setpoint(setpoint),
-                ..
-            } => *setpoint = state,
-            _ => return false,
-        }
-        true
-    }
-
     /// Whether the drive loads the residual of the last Update.
     pub fn stale_residual(&self) -> bool {
         self.stale
@@ -1181,66 +1149,6 @@ mod tests {
         }
         let mut rack = Drive::steering(0, 1, Vec3::Y, 0.1, bodies).unwrap();
         assert!(!rack.set_setpoint_time(0.5));
-    }
-
-    /// A restart replaces the whole state of the function; the next command takes its rate over the summed times.
-    #[test]
-    fn a_setpoint_state_is_replaced_whole_or_not_at_all() {
-        let system = setup();
-        let bodies = system.bodies();
-        let law = MotorFunction::Setpoint(SetpointState::default());
-        let linear = Drive::linear_position(0, 1, Vec3::ZERO, Vec3::Z, law, 0.6, bodies).unwrap();
-        let angular = Drive::angular_steering(0, 1, Vec3::Z, -0.5, bodies).unwrap();
-        let state = SetpointState {
-            value: 0.25,
-            rate: -1.5,
-            clock: 0.9,
-            last_x: 0.899,
-            updated: Some(0.25),
-        };
-        for mut drive in [linear, angular] {
-            let before = drive;
-            for bad in [
-                SetpointState {
-                    rate: f64::NAN,
-                    ..state
-                },
-                SetpointState {
-                    last_x: 1.,
-                    ..state
-                },
-                SetpointState {
-                    clock: -1.,
-                    last_x: -1.,
-                    ..state
-                },
-                SetpointState {
-                    updated: Some(0.1),
-                    ..state
-                },
-            ] {
-                assert!(!drive.set_setpoint(bad));
-                assert_eq!(drive, before);
-            }
-            assert!(drive.set_setpoint(state));
-            assert_eq!(drive.setpoint(), Some(state));
-            let commanded = drive.set_position_setpoint(0.3) || drive.set_angle_setpoint(0.3);
-            assert!(commanded);
-            assert_eq!(drive.setpoint().unwrap().rate, (0.3 - 0.25) / (0.9 - 0.899));
-        }
-        let mut arm = angular;
-        assert!(arm.set_setpoint(state));
-        assert_eq!(arm.steering_state(bodies).unwrap().input, 0.25 / -0.5);
-        // An angle beyond the travel, and a drive without a setpoint, are refused.
-        let before = arm;
-        assert!(!arm.set_setpoint(SetpointState {
-            value: 0.6,
-            updated: Some(0.6),
-            ..state
-        }));
-        assert_eq!(arm, before);
-        let mut rack = Drive::steering(0, 1, Vec3::Y, 0.1, bodies).unwrap();
-        assert!(!rack.set_setpoint(state));
     }
 
     #[test]
