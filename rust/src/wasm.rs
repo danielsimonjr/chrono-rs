@@ -362,6 +362,7 @@ mod industrial_arm;
 mod integral;
 mod joint_links;
 mod joint_trajectory;
+mod kirchhoff;
 mod line_path;
 mod linear;
 mod links;

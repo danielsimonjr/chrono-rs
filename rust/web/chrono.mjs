@@ -9436,6 +9436,137 @@ export async function createCoupledSystem(source, options) {
     };
 }
 
+// The Kirchhoff shell materials of ChMaterialShellKirchhoff.h, the material of the BST shell. elasticity(kind,
+// values) is "isotropic" [E, nu], "orthotropic" [E_x, E_y, nu_xy, G_xy], "orthotropicIsotropic" [E, nu] or "generic"
+// [36 values, row major, the identity by default]. A layer is z_inf, z_sup (m) and angle (rad); strains and
+// curvatures are [11, 22, 12]; forces are N/m, moments N m/m and matrices 6x6 rows. rayleigh(elasticity, beta) is
+// ChDampingKirchhoffRayleigh. A plasticity is a JavaScript returnMapping(elasticity, eps, kur, data, zInf, zSup,
+// angle) giving { n, m, data: { pStrainAcc }, plastic }, as ChPlasticityKirchhoff::ComputeStressWithReturnMapping;
+// finiteDifferenceTangent(law, strain, step) differentiates such a law (strain [6] to stress [6]) with the forward
+// difference of the C++ base classes, computed in Wasm.
+export async function createKirchhoffMaterials(source) {
+    const wasm = await instantiate(source);
+    const STIFFNESS_STEP = 1e-9;
+    const ELASTOPLASTIC_STEP = 1e-6;
+    const kinds = { isotropic: 2, orthotropic: 4, orthotropicIsotropic: 2, generic: 36 };
+    const run = (fn, values, ...args) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        const n = fn(...args);
+        check(n > 0);
+        return Array.from(geometryResult(wasm, n));
+    };
+    const rows = flat => [0, 1, 2, 3, 4, 5].map(i => flat.slice(6 * i, 6 * i + 6));
+    const six = v => (check(Array.isArray(v) && v.length === 6), v);
+    const layer = (eps, kur, zInf, zSup, angle) => [zInf, zSup, angle, ...vector(eps), ...vector(kur)];
+    const pair = o => ({ n: o.slice(0, 3), m: o.slice(3) });
+    const finiteDifferenceTangent = (law, strain, step = STIFFNESS_STEP) => {
+        const s0 = six(law(six(strain)));
+        const points = rows(run(wasm.kirchhoff_tangent_points, [step, ...strain]));
+        return rows(run(wasm.kirchhoff_tangent_columns, [step, ...s0, ...points.flatMap(p => six(law(p)))]));
+    };
+    function elasticity(kind, values = kind === "generic" ? [0, 1, 2, 3, 4, 5].flatMap(i => fill6(i)) : undefined) {
+        check(kind in kinds && Array.isArray(values));
+        const spec = [Object.keys(kinds).indexOf(kind), ...values.flat()];
+        check(spec.length === 1 + kinds[kind]);
+        run(wasm.kirchhoff_elasticity_op, [...spec, 0, 1, 0, 0, 0, 0, 0, 0, 0], 0);
+        const op = (code, args) => run(wasm.kirchhoff_elasticity_op, [...spec, ...args], code);
+        const getters = () => op(3, []);
+        return {
+            kind,
+            spec,
+            computeStress: (eps, kur, zInf, zSup, angle) => pair(op(0, layer(eps, kur, zInf, zSup, angle))),
+            computeStiffnessMatrix: (eps, kur, zInf, zSup, angle) => rows(op(1, layer(eps, kur, zInf, zSup, angle))),
+            // The base ChElasticityKirchhoff::ComputeStiffnessMatrix: the forward difference of computeStress.
+            finiteDifferenceStiffness: (eps, kur, zInf, zSup, angle) => rows(op(2, layer(eps, kur, zInf, zSup, angle))),
+            youngModulus: () => (check(kind === "isotropic"), getters()[0]),
+            poissonRatio: () => (check(kind === "isotropic"), getters()[1]),
+            youngModulusX: () => (check(kind.startsWith("orthotropic")), getters()[0]),
+            youngModulusY: () => (check(kind.startsWith("orthotropic")), getters()[1]),
+            poissonRatioXY: () => (check(kind.startsWith("orthotropic")), getters()[2]),
+            poissonRatioYX: () => (check(kind.startsWith("orthotropic")), getters()[3]),
+            shearModulusXY: () => (check(kind.startsWith("orthotropic")), getters()[4]),
+            ematrix: () => (check(kind === "generic"), rows(getters())),
+        };
+    }
+    function fill6(i) {
+        return [0, 1, 2, 3, 4, 5].map(j => (i === j ? 1 : 0));
+    }
+    function rayleigh(el, beta = 0) {
+        writeVectors(wasm, wasm.mesh_values, [...el.spec, beta]);
+        const handle = wasm.kirchhoff_rayleigh_create();
+        check(handle >= 0);
+        const op = (code, args = []) => run(wasm.kirchhoff_rayleigh_op, args, handle, code);
+        return {
+            handle,
+            elasticity: el,
+            beta: () => op(3)[0],
+            setBeta: b => (op(4, [b]), undefined),
+            // Keep the matrix of the first layer for every later layer (ChMaterialShellKirchhoff.cpp:387).
+            setCompiledQuirks: on => (op(5, [on ? 1 : 0]), undefined),
+            computeStress: (deps, dkur, zInf, zSup, angle) => pair(op(0, layer(deps, dkur, zInf, zSup, angle))),
+            computeDampingMatrix: (deps, dkur, zInf, zSup, angle) => rows(op(1, layer(deps, dkur, zInf, zSup, angle))),
+            // The base ChDampingKirchhoff::ComputeDampingMatrix: the forward difference of computeStress.
+            finiteDifferenceDamping: (deps, dkur, zInf, zSup, angle) => rows(op(2, layer(deps, dkur, zInf, zSup, angle))),
+        };
+    }
+    function plasticity(returnMapping) {
+        check(typeof returnMapping === "function");
+        const p = {
+            nrYieldTolerance: 1e-7,
+            nrYieldMaxiters: 5,
+            computeStressWithReturnMapping(el, eps, kur, data, zInf, zSup, angle) {
+                check(data && Number.isFinite(data.pStrainAcc));
+                const r = returnMapping(el, vector(eps), vector(kur), data, zInf, zSup, angle);
+                check(r && [...vector(r.n), ...vector(r.m), r.data.pStrainAcc].every(Number.isFinite));
+                return { n: r.n, m: r.m, data: { pStrainAcc: r.data.pStrainAcc }, plastic: !!r.plastic };
+            },
+            // The elastic matrix without a return mapping, else the forward difference of the mapped stress.
+            computeStiffnessMatrixElastoplastic(el, eps, kur, data, zInf, zSup, angle) {
+                if (!p.computeStressWithReturnMapping(el, eps, kur, data, zInf, zSup, angle).plastic) {
+                    return el.computeStiffnessMatrix(eps, kur, zInf, zSup, angle);
+                }
+                const law = s => {
+                    const r = p.computeStressWithReturnMapping(el, s.slice(0, 3), s.slice(3), data, zInf, zSup, angle);
+                    return [...r.n, ...r.m];
+                };
+                return finiteDifferenceTangent(law, [...eps, ...kur], ELASTOPLASTIC_STEP);
+            },
+            createPlasticityData: (count = 1) => {
+                check(Number.isInteger(count) && count >= 0 && count <= 1 << 20);
+                return Array.from({ length: count }, () => ({ pStrainAcc: 0 }));
+            },
+        };
+        return p;
+    }
+    // ChMaterialShellKirchhoff(elasticity, plasticity, damping).
+    function material(el, plast = null, damp = null) {
+        const mat = {
+            elasticity: () => el,
+            setElasticity: e => { el = e; },
+            plasticity: () => plast,
+            setPlasticity: p => { plast = p; },
+            damping: () => damp,
+            setDamping: d => { damp = d; },
+            // The elastic stress without plasticity or data, else the return-mapped stress and the new data.
+            computeStress(eps, kur, zInf, zSup, angle, data = null) {
+                if (!plast || !data) return { ...el.computeStress(eps, kur, zInf, zSup, angle), data: null };
+                const r = plast.computeStressWithReturnMapping(el, eps, kur, data, zInf, zSup, angle);
+                return { n: r.n, m: r.m, data: r.data };
+            },
+            computeStiffnessMatrix(eps, kur, zInf, zSup, angle, data = null) {
+                if (!plast || !data) return el.computeStiffnessMatrix(eps, kur, zInf, zSup, angle);
+                return plast.computeStiffnessMatrixElastoplastic(el, eps, kur, data, zInf, zSup, angle);
+            },
+        };
+        return mat;
+    }
+    return {
+        elasticity, rayleigh, plasticity, material, finiteDifferenceTangent, STIFFNESS_STEP, ELASTOPLASTIC_STEP,
+        clear: () => wasm.kirchhoff_rayleigh_clear(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 export async function createShell(source, gravity = [0, 0, 0]) {
     return shellApi(await instantiate(source), gravity);
 }

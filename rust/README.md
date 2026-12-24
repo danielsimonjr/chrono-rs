@@ -9918,6 +9918,23 @@ forces and triangle state queries without resetting positions or velocities.
 
 Free edges have zero moment. The explicit solver requires small steps and does not model plasticity.
 
+#### Kirchhoff shell materials
+
+`createKirchhoffMaterials(source)` holds the classes of ChMaterialShellKirchhoff.h, the material of the BST shell; in Rust they are `shell_material::{KirchhoffElasticity, KirchhoffRayleigh, KirchhoffPlasticity, KirchhoffMaterial}`.
+
+```js
+const k = await createKirchhoffMaterials(source);
+const steel = k.elasticity("isotropic", [210e9, 0.3]);            // or "orthotropic", "orthotropicIsotropic", "generic"
+const { n, m } = steel.computeStress([1e-4, 0, 0], [0, 0.01, 0], -0.005, 0.005, 0); // N/m and N m/m of one layer
+const damping = k.rayleigh(steel, 0.001);                          // beta in s
+const material = k.material(steel, k.plasticity(myReturnMapping), damping);
+```
+
+- The isotropic and orthotropic layers integrate with the BST layer stiffness and agree with the C++ formulas to a few ulps; `finiteDifferenceStiffness`, `finiteDifferenceDamping` and `finiteDifferenceTangent(law, strain, step)` are the forward differences of the C++ base classes, each strain raised and lowered in place in the C++ order.
+- Chrono has no concrete Kirchhoff plasticity: a plasticity is a `returnMapping(elasticity, eps, kur, data, zInf, zSup, angle)` function in JavaScript or a `KirchhoffReturnMapping` in Rust; its elastoplastic tangent is the forward difference of step 1e-6, computed in Wasm.
+- The compiled ChDampingKirchhoffRayleigh fills its matrix at the first `ComputeStress` and keeps it for every later layer (ChMaterialShellKirchhoff.cpp:387); by default the matrix follows each layer, and `setCompiledQuirks(true)` reproduces the compiled class, with `computeDampingMatrix` refused before the first stress.
+- `fea-kirchhoff.csv` replays 124 calls natively and in Wasm: closed forms within 3.4e-16 of the largest entry, forward differences within 3.8e-8. One instance holds at most 4096 dampings.
+
 #### Contact forces on a shell
 
 Use `shell.contactVelocity(face, point)` to sample motion at a world
