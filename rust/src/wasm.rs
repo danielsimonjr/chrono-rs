@@ -128,14 +128,16 @@ pub extern "C" fn system_set_gravity(x: f64, y: f64, z: f64) -> bool {
     true
 }
 
-/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`. Other bits are refused.
+/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 is
+/// `CompiledQuirks::revolute_spherical_jacobian`. Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 1 {
+    if bits > 3 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
         cached_weight: bits & 1 != 0,
+        revolute_spherical_jacobian: bits & 2 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true

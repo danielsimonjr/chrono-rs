@@ -403,6 +403,28 @@ pub extern "C" fn compound_joint(
     })
 }
 
+/// `GetConstraintViolation` and the Jacobian of the ChLinkRevoluteSpherical joint `id` at the present pose
+/// ([Joint::revolute_spherical_rows]): 26 values, the violation and 12 entries of the length row, then of the plane
+/// row; a nonzero `compiled` gives the compiled plane row. Returns the count of values in the geometry buffer, or 0
+/// for another joint.
+#[no_mangle]
+pub extern "C" fn revolute_spherical_rows(id: usize, compiled: u32) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(rows) = world
+            .joints
+            .get(id)
+            .and_then(|j| j.revolute_spherical_rows(world.bodies(), compiled != 0))
+        else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(rows.iter().flatten());
+            out.len()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn friction(coefficient: f64, speed: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.set_friction(coefficient, speed))

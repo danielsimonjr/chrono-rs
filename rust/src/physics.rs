@@ -1065,6 +1065,13 @@ pub struct CompiledQuirks {
     /// the default applies the current gravity and mass in each step. Only the EULER_IMPLICIT_LINEARIZED step reads
     /// this switch.
     pub cached_weight: bool,
+    /// Load the plane row of ChLinkRevoluteSpherical ([crate::joints::Joint::RevoluteSpherical]) with the rotation
+    /// part of body A that ChLinkRevoluteSpherical::Update compiles (ChLinkRevoluteSpherical.cpp:225:
+    /// `Vcross(m_dir1, m_pos1) - Vcross(u12_loc1, m_pos1)`). The constraint it documents (ChLinkRevoluteSpherical.cpp
+    /// :222, `dot(dir1_abs, pos2_abs - pos1_abs) = 0`) has the derivative `Vcross(m_dir1, d12_loc1 + m_pos1)`, the
+    /// default. The compiled row is not the derivative of that constraint, so it prescribes other velocities while
+    /// body A turns, and the position term of the row pulls the drift back.
+    pub revolute_spherical_jacobian: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -2390,6 +2397,7 @@ impl System {
     /// Select behaviour of the compiled ChSystem (see [CompiledQuirks]). A change marks the system out of date.
     pub fn set_compiled_quirks(&mut self, quirks: CompiledQuirks) {
         self.compiled_quirks = quirks;
+        self.solver_settings.compiled_revolute_spherical = quirks.revolute_spherical_jacobian;
         self.weight_cache = WeightCache::default();
     }
 

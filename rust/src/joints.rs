@@ -450,6 +450,8 @@ pub(crate) struct SolverSettings {
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
     pub apgd: crate::solver::Apgd,
+    /// [crate::physics::CompiledQuirks::revolute_spherical_jacobian].
+    pub compiled_revolute_spherical: bool,
 }
 
 impl Solver {
@@ -916,7 +918,9 @@ pub(crate) fn project_stiff(
                 slide::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
             }
             Joint::RevoluteSpherical { .. } => {
-                rev_sph::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
+                let compiled = settings.compiled_revolute_spherical;
+                rev_sph::append(joint, previous, dt, compiled, &mut constraints)
+                    .map_err(|()| fail)?
             }
             Joint::MotionImposed(link) => {
                 motion_imposed::append(

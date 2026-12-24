@@ -2988,12 +2988,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setGravity(g) {
             check(wasm.system_set_gravity(...vector(g)));
         },
-        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update.
+        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update;
+        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
-            const { cachedWeight = false, ...unknown } = options;
-            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean");
-            check(wasm.system_set_compiled_quirks(cachedWeight ? 1 : 0));
+            const { cachedWeight = false, revoluteSphericalJacobian = false, ...unknown } = options;
+            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean"
+                && typeof revoluteSphericalJacobian === "boolean");
+            check(wasm.system_set_compiled_quirks((cachedWeight ? 1 : 0) | (revoluteSphericalJacobian ? 2 : 0)));
         },
         forceUpdate() { wasm.system_force_update(); },
         // ChSystem::SetSleepingAllowed: slow bodies fall asleep; links and contacts wake them.
@@ -4007,6 +4009,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         addRevoluteSpherical(a, b, pivot, axis, ball) {
             check(wasm.compound_joint(1, id(a), id(b), ...vector(pivot), ...vector(axis), ...vector(ball)));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkRevoluteSpherical::GetConstraintViolation and its Jacobian at the present pose: for the length row
+        // and the plane row, the violation (m) and 12 entries (translation of A, rotation of A in A's axes,
+        // translation of B, rotation of B in B's axes); compiled gives the plane row of the compiled class.
+        revoluteSphericalRows(handle, compiled = false) {
+            check(typeof compiled === "boolean");
+            const count = wasm.revolute_spherical_rows(index(handle, wasm.joint_count()), compiled ? 1 : 0);
+            check(count === 26);
+            const values = Array.from(geometryResult(wasm, count));
+            return [values.slice(0, 13), values.slice(13, 26)];
         },
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
