@@ -92,11 +92,13 @@ impl Cone {
             .unwrap_or_default()
     }
 
+    /// Read the class archive. None for dimensions that `new` refuses, such
+    /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChCone")? {
-            // The archive keeps zero sizes for collision shapes; the solid
-            // requires positive ones, as Cone::new does.
-            AnyGeometry::Cone(solid) => solid.and_then(|s| Self::new(s.radius(), s.height())),
+            AnyGeometry::Cone(solid) => {
+                solid.filter(|s| Self::new(s.radius(), s.height()).is_some())
+            }
             _ => None,
         }
     }
@@ -158,9 +160,11 @@ impl Ellipsoid {
             .unwrap_or_default()
     }
 
+    /// Read the class archive. None for dimensions that `new` refuses, such
+    /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChEllipsoid")? {
-            AnyGeometry::Ellipsoid(solid) => solid.and_then(|s| Self::new(s.axes())),
+            AnyGeometry::Ellipsoid(solid) => solid.filter(|s| Self::new(s.axes()).is_some()),
             _ => None,
         }
     }
