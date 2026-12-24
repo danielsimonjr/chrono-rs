@@ -46,7 +46,7 @@ use crate::{
     coupled::Couplings,
     driveline::track::{
         DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline, TrackShoe,
-        TrackedVehicleDescription, TrackedVehicleParts, VisualSelection,
+        TrackedVehicleDescription, TrackedVehicleParts, VisualSelection, VEHICLE_BB_ITERATIONS,
     },
     joints::Solver,
     math::{Frame, Quat, Vec3},
@@ -579,7 +579,7 @@ impl TrackedModel {
         }));
         world.joint_solver = Solver::ChronoBb;
         let settings = BbContactSettings {
-            max_iterations: 150,
+            max_iterations: VEHICLE_BB_ITERATIONS,
             record_violation: false,
         };
         if !world.set_bb_contact_settings(settings)
