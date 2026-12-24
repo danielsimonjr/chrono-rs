@@ -84,6 +84,7 @@ fn replay(mesh: &mut Mesh, rows: &[Vec<f64>], width: usize) -> (f64, f64) {
 fn the_built_beam_steps_as_compiled() {
     let rows = csv::rows(FIXTURE);
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     let built = build(&mut mesh, Method::ContInt).unwrap();
     assert_eq!(built.nodes, [0, 1, 2, 3, 4]);
     assert_eq!(built.elements, [0, 1, 2, 3]);
@@ -102,6 +103,7 @@ fn the_built_beam_steps_as_compiled() {
 fn the_built_3333_beam_steps_as_compiled() {
     let rows = csv::rows(FIXTURE_3333);
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     let gradients = [Vec3::new(-0.2, 1., 0.), Vec3::new(0., 0., 1.)];
     let built = beam_ancf_3333::build_beam(
         &mut mesh,
@@ -130,6 +132,7 @@ fn the_built_3333_beam_steps_as_compiled() {
 fn the_section_reaches_the_elements() {
     let rows = csv::rows(FIXTURE);
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     build_beam(
         &mut mesh,
         &material(),
@@ -152,6 +155,7 @@ fn the_section_reaches_the_elements() {
 #[test]
 fn invalid_builds_are_refused() {
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     let a = Vec3::new(0., 0., 0.);
     let b = Vec3::new(1., 0.2, 0.);
     let nan = Vec3::new(f64::NAN, 0., 0.);

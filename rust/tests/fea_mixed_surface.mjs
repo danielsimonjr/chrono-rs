@@ -14,6 +14,7 @@ const rows = (await readFile(new URL("fea-mixed-surface.csv", import.meta.url), 
 
 async function build(compiledQuirks = true) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, 0] });
+    mesh.setCompiledQuirks(true);
     for (const r of rows.filter(r => r[0] === 1)) {
         const [kind, np, nv] = r[2] === 1 ? ["xyzD", 6, 6] : ["xyzrot", 7, 6];
         assert.equal(mesh.addNode(kind, { x: r.slice(3, 3 + np), v: r.slice(3 + np, 3 + np + nv) }, [0, 3, 4, 7].includes(r[1])), r[1]);

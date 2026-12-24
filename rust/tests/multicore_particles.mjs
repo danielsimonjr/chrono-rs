@@ -64,7 +64,9 @@ for (let k = 0; k < 4; ++k) {
     for (let step = 1; step <= (k === 3 ? 3 : 40); ++step) {
         const out = sim.step(dt);
         const row = rows[index++];
-        assert.deepEqual(row.slice(0, 4), [k, step, 0, out.contacts]);
+        const { rigidContacts, pairs } = sim.container();
+        assert.deepEqual(row.slice(0, 7), [k, step, 0, out.contacts, rigidContacts, pairs, out.iterations]);
+        worst = Math.max(worst, compare([out.residual], row.slice(7, 8), TOL, `scene ${k} step ${step} residual`));
         worst = Math.max(worst, compare(state(sim, out), row.slice(8), TOL, `scene ${k} step ${step}`));
         const impulses = rows[index++];
         assert.deepEqual(impulses.slice(0, 3), [k, step, 1]);
@@ -123,4 +125,32 @@ for (const [mu, fluid, accepted] of [[0, undefined, true], [.3, undefined, false
     assert(mib < 96, `${mib} MiB`);
     denseMib = Math.max(denseMib, mib);
 }
-console.log(`multicore particles: ${index} rows, largest error ${worst}; 4096 particles in ${(bytes / 2 ** 20).toFixed(1)} MiB; dense lattice in ${denseMib.toFixed(1)} MiB`);
+
+// At MAX_ROW_ENTRIES (786432): 1953 particles of that lattice with friction
+// have 43686 pairs of 18 entries, and one particle more is refused. With
+// 1700 boxes on a floor (6800 contacts of 36 entries) the rows of the boxes
+// count too: 1953 particles are refused and 1400 accepted. A system keeps
+// its last rows while it builds the next ones, so the memory is that of
+// repeated steps.
+const boxes = count => [{ fixed: true, shapes: [{ type: "box", size: [60, 60, .1], position: [0, 0, -.1] }] },
+    ...Array.from({ length: count }, (_, i) => ({
+        inertia: [.01, .01, .01], position: [(i % 64) * .5 - 16, Math.floor(i / 64) * .5 - 16, .1],
+        shapes: [{ type: "box", size: [.1, .1, .1] }],
+    }))];
+let limitMib = 0;
+for (const [count, n, contacts] of [[0, 1953, 0], [0, 1954, -1], [1700, 1953, -1], [1700, 1400, 6800]]) {
+    const at = dense.slice(0, n).map(([x, y, z]) => [x, y, z + 4]);
+    const d = await createMulticoreSystem(wasm, { envelope: .005, bins: [64, 64, 1], iterations: { sliding: 4 },
+        bodies: count ? boxes(count) : anchor, particles: { positions: at, kernelRadius: .024, mu: .3, mass: .001 } });
+    if (contacts < 0) {
+        assert.throws(() => d.step(1e-5), RangeError);
+        assert.deepEqual(d.particles()[n - 1].position, at[n - 1]);
+        continue;
+    }
+    for (let k = 0; k < 6; ++k) assert.equal(d.step(1e-5).contacts, contacts);
+    if (!count) assert.equal(d.container().pairs, 43686);
+    const mib = d.memory() / 2 ** 20;
+    assert(mib < 96, `${count} boxes, ${n} particles: ${mib} MiB`);
+    limitMib = Math.max(limitMib, mib);
+}
+console.log(`multicore particles: ${index} rows, largest error ${worst}; 4096 particles in ${(bytes / 2 ** 20).toFixed(1)} MiB; dense lattice in ${denseMib.toFixed(1)} MiB, six steps at the entry limit in ${limitMib.toFixed(1)} MiB`);

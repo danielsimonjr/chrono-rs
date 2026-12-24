@@ -58,8 +58,8 @@ pub fn pac02_file(pressure: f64) -> Option<usize> {
 /// The 70 psi file (65 to 82.5 psi) ends its `[DEFLECTION_LOAD_CURVE]` with a
 /// blank line, which `ChPac02Tire::LoadVerticalTable` passes to `std::stod`
 /// (ChPac02Tire.cpp:1451-1478): the compiled class throws
-/// `std::invalid_argument` in `Initialize`. The port reader refuses the file
-/// as well, so the description of such a pressure does not build a tire.
+/// `std::invalid_argument` in `Initialize`. The port reader skips the blank
+/// line, and refuses the file with `compiled_quirks` as the class does.
 pub fn pac02_json(pressure: f64) -> Option<String> {
     let file = PAC02_TIR[pac02_file(pressure)?];
     super::render("FEDA_Pac02Tire", false, |r| {

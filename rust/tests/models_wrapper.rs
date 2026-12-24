@@ -5,15 +5,15 @@
 //! steers from 0.4 s, 1.5 s in steps of 1 ms.
 //!
 //! The vehicle is the one of tests/wheeled_sync.rs built from the descriptions
-//! of the model classes, and the tolerances are those of that test, declared
-//! per phase:
-//! - until 0.4 s: position and rotation 1e-4, speed 1e-3 m/s, spindle omegas
-//!   and engine speed 1e-2 rad/s (measured: 1.3e-5, 1.8e-5, 2.5e-4, 1.2e-3,
+//! of the model classes. The tolerances are about twice the largest error
+//! measured natively and in Wasm, declared per phase:
+//! - until 0.4 s: position and rotation 4e-5, speed 5e-4 m/s, spindle omegas
+//!   2.5e-3 rad/s and engine speed 2e-3 rad/s (measured: 1.3e-5, 1.8e-5, 2.5e-4, 1.2e-3,
 //!   8.9e-4; the compiled wrapper with 150 and with 2000 solver iterations,
 //!   variant 1, differs by up to 5.1e-7, 2.4e-7, 2.1e-4, 4.6e-4, 1.1e-6);
-//! - over the whole run: x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed
-//!   0.04 m/s, spindle omegas 1.5 rad/s, engine speed 0.5 rad/s (measured:
-//!   9.6e-3, 4.0e-4, 1.3e-3, 0.017, 0.26, 0.095; variant 1 differs by up to
+//! - over the whole run: x and y 0.02 m, z 8e-4 m, rotation 2.7e-3, speed
+//!   0.035 m/s, spindle omegas 0.55 rad/s, engine speed 0.2 rad/s (measured:
+//!   9.6e-3, 4.0e-4, 1.3e-3, 0.017, 0.27 in Wasm, 0.095; variant 1 differs by up to
 //!   1.1e-4, 1.1e-4, 3.5e-5, 1.7e-3, 0.28, 6.4e-3);
 //! - the gear on every row, the vehicle mass to 1e-12 relative and the tire
 //!   mass exactly.
@@ -21,18 +21,18 @@
 //! `hmmwv::HMMWV_Reduced` (variants 2 and 3: rack-pinion steering, reduced
 //! double wishbones, no revolute-spherical joint) follows closer, with these
 //! declared tolerances:
-//! - until 0.4 s: position 1e-6 m, rotation 2e-6, speed 1e-5 m/s, spindle omegas
-//!   1e-4 rad/s, engine speed 2e-3 rad/s (measured: 2.2e-7, 1.1e-6, 1.6e-6,
+//! - until 0.4 s: position 5e-7 m, rotation 2e-6, speed 4e-6 m/s, spindle omegas
+//!   1e-5 rad/s, engine speed 1.5e-3 rad/s (measured: 2.2e-7, 1.1e-6, 1.6e-6,
 //!   4.0e-6, 6.9e-4; variant 3 differs by up to 2.7e-9, 2.7e-10, 1.1e-6,
 //!   1.5e-6, 2.9e-9);
-//! - over the whole run: x and y 2e-3 m, z 1e-4 m, rotation 5e-4, speed
-//!   5e-3 m/s, spindle omegas 0.05 rad/s, engine speed 0.02 rad/s (measured:
+//! - over the whole run: x and y 1.5e-3 m, z 3e-5 m, rotation 3.5e-4, speed
+//!   2.5e-3 m/s, spindle omegas 0.03 rad/s, engine speed 0.012 rad/s (measured:
 //!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
 use chrono_rs::{
     coupled::Couplings,
     json::Value,
     math::{Frame, Quat, Vec3},
-    physics::{contact_material::ContactMethod, System},
+    physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
     terrain::Terrain,
     vehicle_core::DriverCommands,
@@ -43,6 +43,7 @@ use chrono_rs::{
             SteeringKind, TireKind, TransmissionKind, VehicleModel,
         },
     },
+    wheel::{HandlingModel, Side, WheelSpec},
 };
 
 const TIME_STEP: f64 = 1e-3;
@@ -124,15 +125,16 @@ fn run(name: &str) -> Vec<Vec<f64>> {
 /// Tolerance of each column after step and time, for the start or the whole run.
 fn tolerance(column: usize, start: bool) -> f64 {
     match (column, start) {
-        (2..=8, true) => 1e-4,
-        (2 | 3, false) => 0.03,
-        (4, false) => 1e-3,
-        (5..=8, false) => 4e-3,
-        (9, true) => 1e-3,
-        (9, false) => 0.04,
-        (10..=13 | 15, true) => 1e-2,
-        (10..=13, false) => 1.5,
-        (15, false) => 0.5,
+        (2..=8, true) => 4e-5,
+        (2 | 3, false) => 0.02,
+        (4, false) => 8e-4,
+        (5..=8, false) => 2.7e-3,
+        (9, true) => 5e-4,
+        (9, false) => 0.035,
+        (10..=13, true) => 2.5e-3,
+        (15, true) => 2e-3,
+        (10..=13, false) => 0.55,
+        (15, false) => 0.2,
         _ => unreachable!(),
     }
 }
@@ -141,17 +143,17 @@ fn tolerance(column: usize, start: bool) -> f64 {
 /// the start or the whole run.
 fn reduced_tolerance(column: usize, start: bool) -> f64 {
     match (column, start) {
-        (2..=4, true) => 1e-6,
+        (2..=4, true) => 5e-7,
         (5..=8, true) => 2e-6,
-        (2 | 3, false) => 2e-3,
-        (4, false) => 1e-4,
-        (5..=8, false) => 5e-4,
-        (9, true) => 1e-5,
-        (9, false) => 5e-3,
-        (10..=13, true) => 1e-4,
-        (10..=13, false) => 0.05,
-        (15, true) => 2e-3,
-        (15, false) => 0.02,
+        (2 | 3, false) => 1.5e-3,
+        (4, false) => 3e-5,
+        (5..=8, false) => 3.5e-4,
+        (9, true) => 4e-6,
+        (9, false) => 2.5e-3,
+        (10..=13, true) => 1e-5,
+        (10..=13, false) => 0.03,
+        (15, true) => 1.5e-3,
+        (15, false) => 0.012,
         _ => unreachable!(),
     }
 }
@@ -295,4 +297,103 @@ fn options_reach_the_vehicle() {
     m.synchronize(&DriverCommands::default()).unwrap();
     m.advance(TIME_STEP).unwrap();
     assert_eq!(m.ref_frame().unwrap().frame.position, Vec3::new(0., 0., 1.));
+}
+
+/// The wrapper's own system is configured as ChVehicle configures it: a
+/// contact recovery speed of 0.6 m/s (ChSystemNSC default) and the
+/// Barzilai-Borwein solver with 150 iterations.
+#[test]
+fn own_system_is_configured_as_chvehicle() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let m = model.initialize().unwrap();
+    assert_eq!(m.world.max_penetration_recovery_speed(), Some(0.6));
+    assert_eq!(m.world.bb_contact_settings().max_iterations, 150);
+}
+
+/// The tires of the left wheels (front left, rear left) are mounted as left
+/// tires and those of the right wheels as right tires: the handling model
+/// of each wheel equals the model of a single wheel fitted on that side.
+#[test]
+fn tires_are_mounted_on_their_side() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::Pac02);
+    let m = model.initialize().unwrap();
+    let text = vehicle_models::json("HMMWV_Pac02Tire").unwrap();
+    let tir = |file: &str| vehicle_models::tir(file).map(str::to_owned);
+    let single = |side| {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let id = world.add_body(Body::new(10., Vec3::Z).unwrap());
+        let tire = HandlingModel::from_json_with(&text, false, tir).unwrap();
+        let rim = WheelSpec {
+            mass: 1.,
+            inertia: Vec3::new(1., 1., 1.),
+            radius: 0.,
+            width: 0.,
+        };
+        let wheel = world.add_handling_wheel(id, rim, 0., tire, side).unwrap();
+        world.handling_model(wheel).unwrap().clone()
+    };
+    let (left, right) = (single(Side::Left), single(Side::Right));
+    assert_ne!(
+        left, right,
+        "the Pac02 tire must differ by side for this test"
+    );
+    let wheels = &m.vehicle.car.wheels;
+    for (i, &wheel) in wheels.iter().enumerate() {
+        let expected = if i % 2 == 0 { &left } else { &right };
+        assert_eq!(m.world.handling_model(wheel), Some(expected), "wheel {i}");
+    }
+}
+
+/// `SetAerodynamicDrag` reaches the chassis: at 20 m/s the drag slows the
+/// free vehicle in one step more than the same vehicle without drag.
+#[test]
+fn aerodynamic_drag_slows_the_vehicle() {
+    let speed_after_step = |drag: bool| {
+        let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+        model.set_tire_type(TireKind::TMeasy);
+        assert!(model.set_init_fwd_vel(20.));
+        if drag {
+            assert!(model.set_aerodynamic_drag(0.5, 5., 1.2));
+        }
+        let mut m = model.initialize().unwrap();
+        m.synchronize(&DriverCommands::default()).unwrap();
+        m.advance(TIME_STEP).unwrap();
+        m.ref_frame().unwrap().velocity.x
+    };
+    let (with, without) = (speed_after_step(true), speed_after_step(false));
+    // ½ cd A rho v² = 600 N on 2.5 t for 1 ms: about 2.4e-4 m/s.
+    assert!(without - with > 1e-4, "{with} {without}");
+}
+
+/// `LockAxleDifferential` and `LockCentralDifferential` engage (modulation
+/// 1) and release (0) the locking clutches of the driveline.
+#[test]
+fn differential_locks_reach_the_clutches() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let mut m = model.initialize().unwrap();
+    let modulation = |m: &ModelVehicle, clutches: &[usize]| -> Vec<f64> {
+        clutches
+            .iter()
+            .map(|&c| m.train.clutch_state(c).unwrap().modulation)
+            .collect()
+    };
+    let central = m.vehicle.car.line.central_locks(None).unwrap();
+    let rear = m
+        .vehicle
+        .car
+        .line
+        .axle_locks(&m.vehicle.car.driven, Some(1))
+        .unwrap();
+    assert!(!central.is_empty() && !rear.is_empty());
+    m.lock_central_differential(true).unwrap();
+    assert!(modulation(&m, &central).iter().all(|&x| x == 1.));
+    m.lock_central_differential(false).unwrap();
+    assert!(modulation(&m, &central).iter().all(|&x| x == 0.));
+    m.lock_axle_differential(Some(1), true).unwrap();
+    assert!(modulation(&m, &rear).iter().all(|&x| x == 1.));
+    m.lock_axle_differential(None, false).unwrap();
+    assert!(modulation(&m, &rear).iter().all(|&x| x == 0.));
 }

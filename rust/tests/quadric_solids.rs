@@ -93,6 +93,7 @@ fn shape_roundtrips_and_rejected_inputs() {
     assert_eq!(Cone::from_archive(&c.to_archive()), Some(c));
     assert_eq!(Ellipsoid::from_archive(&e.to_archive()), Some(e));
     assert!(Cone::from_archive(ellipsoid).is_none());
+    assert!(Cone::from_archive(&cone.replace("solid", "wrong")).is_none());
     assert!(Ellipsoid::from_archive(cone).is_none());
     assert!(Cone::from_archive(&cone.replace("0.375", "-1")).is_none());
     assert!(Ellipsoid::from_archive(&ellipsoid.replace("rad", "axes")).is_none());

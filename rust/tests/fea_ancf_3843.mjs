@@ -36,6 +36,7 @@ async function replayMesh() {
     const fixed = new Set(all.filter(r => r[0] === 10 && r[14] === 1).map(r => r[1]));
     const build = async method => {
         const mesh = (await createAncfHexa3843(wasm)).mesh([0, 0, -9.81]);
+        mesh.setCompiledQuirks(true);
         for (const r of all.filter(r => r[0] === 10)) mesh.addNode({ coordinates: r.slice(2, 14), force: r.slice(15, 18) }, r[14] === 1);
         for (const r of all.filter(r => r[0] === 11)) mesh.addElement(r.slice(2, 10), { lengthX: 0.25, lengthY: 0.3, lengthZ: 0.2, alpha: 0.01, method, material });
         return mesh;

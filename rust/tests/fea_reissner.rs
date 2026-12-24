@@ -311,6 +311,7 @@ fn replay_mesh(csv: &str) -> Report {
     }
     let build = || {
         let mut m = Mesh::new();
+        m.set_compiled_quirks(true);
         for row in all.iter().filter(|r| r[0] as usize == 10) {
             let node = Node::new(
                 Vec3::new(row[2], row[3], row[4]),
@@ -585,6 +586,7 @@ fn invalid_input_is_rejected_with_state_unchanged() {
 #[test]
 fn mesh_rejects_invalid_input() {
     let mut mesh = Mesh::new();
+    mesh.set_compiled_quirks(true);
     let q = Quat::IDENTITY;
     let a = mesh.add_node(Node::new(Vec3::ZERO, q), true).unwrap();
     assert!(mesh

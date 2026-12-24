@@ -14,6 +14,7 @@ const rows = (await readFile(new URL("fea-mixed-face.csv", import.meta.url), "ut
 
 async function build(compiledQuirks = true, loads = true) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     for (const r of rows.filter(r => r[0] === 1)) {
         assert.equal(mesh.addNode("xyz", { x: r.slice(2, 5), v: r.slice(5, 8) }, r[1] < 3), r[1]);
     }

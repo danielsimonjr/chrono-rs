@@ -447,7 +447,7 @@ fn static_and_transient_beam_solves_are_consistent() {
         }
         let before = mesh.position(*tip.last().unwrap()).unwrap();
         let mut stat = mesh.clone();
-        stat.solve_static_linear(1e-12, 10000).unwrap();
+        stat.solve_static_linear().unwrap();
         let after = stat.position(*tip.last().unwrap()).unwrap();
         assert!(after.z < before.z, "{kind:?} the tip sinks");
         // Equilibrium residual of the linear step is second order in the displacement.
@@ -457,8 +457,17 @@ fn static_and_transient_beam_solves_are_consistent() {
             .map(|i| residual[i].norm())
             .fold(0., f64::max);
         assert!(free < 5e-3, "{kind:?} residual {free}");
+        // Fixed nodes carry the reaction: internal forces balance, so all the forces sum to the loads and weight.
+        let sum = residual.iter().fold(Vec3::ZERO, |s, &f| s + f);
+        let mass: f64 = stat.node_masses().iter().sum();
+        let applied =
+            Vec3::new(0., 0.01, -0.02) * tip.len() as f64 + Vec3::new(0., 0., -9.81) * mass;
+        assert!(
+            (sum - applied).norm() < 1e-9 * applied.norm(),
+            "{kind:?} {sum:?} {applied:?}"
+        );
         for _ in 0..4 {
-            mesh.step_chrono_implicit(0.01, 1e-12, 10000).unwrap();
+            mesh.step_chrono_implicit(0.01).unwrap();
         }
         assert!((mesh.time() - 0.04).abs() < 1e-15);
         let moved = mesh.position(*tip.last().unwrap()).unwrap();
@@ -492,12 +501,76 @@ fn mesh_rejections_leave_the_mesh_unchanged() {
     mesh.add_element(Kind::Hexa8, &ids, m, None).unwrap();
     assert!(mesh.set_load(8, Vec3::X).is_err());
     assert!(mesh.set_load(0, Vec3::new(f64::NAN, 0., 0.)).is_err());
-    assert!(mesh.step_chrono_implicit(0., 1e-12, 10).is_err());
+    assert!(mesh.step_chrono_implicit(0.).is_err());
     assert!(Mesh::new(Vec3::new(f64::NAN, 0., 0.)).is_err());
-    // A mesh with no constraint has rigid modes, so an unbalanced load cannot be solved.
-    mesh.set_load(0, Vec3::X).unwrap();
+    // A free mesh under an unbalanced load moves rigidly in a transient step: the momentum grows by F dt.
+    for i in 0..8 {
+        mesh.set_load(i, Vec3::X).unwrap();
+    }
+    let mut free = mesh.clone();
+    free.step_chrono_implicit(0.01).unwrap();
+    let mass = free.node_masses();
+    let momentum: f64 = (0..8).map(|i| mass[i] * free.velocity(i).unwrap().x).sum();
+    assert!((momentum - 8. * 0.01).abs() < 1e-12, "{momentum}");
+    // Its static solve has no equilibrium: the rigid modes leave a residual of the order of the load.
+    let before = mesh.clone();
+    assert_eq!(mesh.solve_static_linear().unwrap_err(), Error::SolveFailed);
+    assert_eq!(mesh.position(0), before.position(0));
+    // A self-balanced load has equilibria, and the solve returns one of them.
+    let mut balanced = mesh.clone();
+    for i in 0..8 {
+        balanced
+            .set_load(i, Vec3::X * if i % 2 == 0 { 1. } else { -1. })
+            .unwrap();
+    }
+    assert!(balanced.solve_static_linear().is_ok());
+    // A mesh without a free node has nothing to solve.
+    let mut fixed = Mesh::new(Vec3::ZERO).unwrap();
+    fixed.add_node(Vec3::ZERO, true).unwrap();
     assert_eq!(
-        mesh.clone().solve_static_linear(1e-12, 50).unwrap_err(),
-        Error::SolveFailed
+        fixed.solve_static_linear().unwrap_err(),
+        Error::InvalidInput
     );
+    assert_eq!(
+        fixed.step_chrono_implicit(0.01).unwrap_err(),
+        Error::InvalidInput
+    );
+}
+
+#[test]
+fn slender_static_solves_are_not_taken_for_mechanisms() {
+    // A cantilever of cubes with a tip force: the rounding of one solve grows with (L / h)^3 and passes the residual
+    // limit of the static solve at 1,000 cubes, though the solution is good. The deflection keeps the L^3 of 400.
+    let tip = |n: usize, supported: bool| {
+        let mut m = Mesh::new(Vec3::ZERO).unwrap();
+        for i in 0..=n {
+            for (y, z) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                m.add_node(Vec3::new(i as f64, y, z), supported && i == 0)
+                    .unwrap();
+            }
+        }
+        for i in 0..n {
+            let (a, b) = (4 * i, 4 * i + 4);
+            let ids = [a, b, b + 1, a + 1, a + 3, b + 3, b + 2, a + 2];
+            m.add_element(
+                Kind::Hexa8,
+                &ids,
+                Material::new(2e11, 0.3, 7800.).unwrap(),
+                None,
+            )
+            .unwrap();
+        }
+        for k in 0..4 {
+            m.set_load(4 * n + k, Vec3::new(0., 0., 1e-6)).unwrap();
+        }
+        m.solve_static_linear()?;
+        Ok(m.position(4 * n).unwrap().z)
+    };
+    let (short, long) = (tip(400, true).unwrap(), tip(1000, true).unwrap());
+    let ratio = long / short / 2.5f64.powi(3);
+    assert!((ratio - 1.).abs() < 2e-3, "{short:e} {long:e} {ratio}");
+    // A free bar under a net force has no equilibrium.
+    for n in [1, 2, 7, 50, 1000] {
+        assert_eq!(tip(n, false), Err(Error::SolveFailed), "{n}");
+    }
 }

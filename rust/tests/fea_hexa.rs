@@ -5,8 +5,8 @@
 //! Tolerances, declared before comparing. Closed-form element values (shape
 //! data, stiffness, forces, loads) use `|a - b| <= 1e-11 (1 + |b|)`: the
 //! values are O(1) to O(1e3) and only the summation order differs. The mesh
-//! solves compare a conjugate-gradient solution at relative residual 1e-12
-//! with Chrono's sparse QR solution, so they use 1e-9.
+//! solves compare the sparse LU solution of the mixed mesh with Chrono's
+//! sparse QR solution; the matrices differ in pivot order, so they use 1e-9.
 use chrono_rs::{
     hexa::{
         face_determinant, face_normal, pressure_forces, shape_derivatives, shape_functions,
@@ -275,6 +275,7 @@ fn replay_mesh(kind: Kind, csv: &str) -> Report {
     let steel = material(2.0e4, 0.3, 1., 0.1, 0.002);
     let build = || {
         let mut mesh = Mesh::new(Vec3::new(0., 0., -9.81)).unwrap();
+        mesh.set_compiled_quirks(true);
         for &(position, fixed, _) in &nodes {
             mesh.add_node(position, fixed).unwrap();
         }
@@ -289,7 +290,7 @@ fn replay_mesh(kind: Kind, csv: &str) -> Report {
         mesh
     };
     let mut stat = build();
-    stat.solve_static_linear(1e-12, 10000).unwrap();
+    stat.solve_static_linear().unwrap();
     for (id, expected) in solution.iter().enumerate() {
         let p = stat.position(id).unwrap();
         report.all(
@@ -301,7 +302,7 @@ fn replay_mesh(kind: Kind, csv: &str) -> Report {
     }
     let mut mesh = build();
     for (step, row) in history.iter().enumerate() {
-        mesh.step_chrono_implicit(0.01, 1e-12, 10000).unwrap();
+        mesh.step_chrono_implicit(0.01).unwrap();
         assert_eq!(row[1] as usize, step + 1);
         report.check("time", mesh.time(), row[2], 1e-14);
         for id in 0..nodes.len() {

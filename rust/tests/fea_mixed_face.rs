@@ -39,6 +39,7 @@ fn build_with(rows: &[Vec<f64>], stiff: bool, compiled_quirks: bool) -> Mesh {
 /// The two tetrahedra without loads.
 fn bare(rows: &[Vec<f64>]) -> Mesh {
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     for r in rows.iter().filter(|r| r[0] == 1.) {
         mesh.add_node(&r[2..5], &r[5..8], r[1] < 3.).unwrap();
     }
