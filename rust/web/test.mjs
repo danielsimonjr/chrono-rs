@@ -710,8 +710,9 @@ for (const model of ["hmmwv", "mrole"]) {
         assert.deepEqual(replay.drivelineSpindleTorques(drive), torques);
         sim.restore(sim.checkpoint());
         assert.deepEqual(sim.drivelineSpindleTorques(drive), torques);
-        // IDs that are not those of a driveline are refused.
+        // IDs that are not those of a driveline are refused; copies of the same IDs share one handle.
         assert.throws(() => replay.drivelineSpindleTorques({ ...drive, locks: drive.differentials }), RangeError);
+        for (let i = 0; i < 20; i++) assert.deepEqual(replay.drivelineSpindleTorques({ ...drive }), torques);
         for (const system of [sim, replay]) {
             for (const lock of drive.locks) system.train.setModulation(lock, 1);
             system.step(0.01);

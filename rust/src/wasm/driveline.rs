@@ -97,9 +97,19 @@ pub extern "C" fn driveline_handle() -> i32 {
 pub extern "C" fn driveline_attach() -> i32 {
     let input = super::geometry::Input::take();
     let line = attached(&input).filter(|line| TRAIN.with_borrow(|train| line.matches(train)));
-    match line {
-        Some(line) => register(Some(&line)),
-        None => -1,
+    let Some(line) = line else {
+        return -1;
+    };
+    // The same IDs take the same handle, so that repeated calls do not fill the table.
+    let source = world_source();
+    let known =
+        LINES.with_borrow(|(table, _)| table.iter().position(|(s, l)| *s == source && *l == line));
+    match known {
+        Some(handle) => {
+            LINES.with_borrow_mut(|(_, last)| *last = handle as i32);
+            handle as i32
+        }
+        None => register(Some(&line)),
     }
 }
 
