@@ -11,7 +11,7 @@ assert.deepEqual((await readdir(dir)).sort(), [
     "rays-shader.mjs", "render-glsl.mjs", "render-gpu.mjs", "render-shader.mjs", "render.mjs",
     "scm-gpu.mjs", "scm-shader.mjs", "sph-gpu.mjs", "sph-shader.mjs",
     // The npm package files of rust/npm.
-    "index.mjs", "load.mjs", "package.json", "load.d.ts", "index.d.ts", "chrono-net.d.ts", "render.d.ts",
+    "index.mjs", "load.mjs", "package.json", "README.md", "CHANGELOG.md", "load.d.ts", "index.d.ts", "chrono-net.d.ts", "render.d.ts",
     "render-gpu.d.ts", "controls.d.ts", "ray-tracer.d.ts", "sph-gpu.d.ts", "scm-gpu.d.ts",
 ].sort());
 const notices = await readFile(join(dir, "LICENSE"), "utf8");
