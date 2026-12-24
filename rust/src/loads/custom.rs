@@ -555,6 +555,7 @@ pub struct LoadCustom {
     model: Box<dyn LoadModel>,
     q: Vec<f64>,
     jacobians: Option<LoadJacobians>,
+    compiled_quirks: bool,
 }
 
 impl LoadCustom {
@@ -569,7 +570,21 @@ impl LoadCustom {
             model,
             q: vec![0.; n],
             jacobians: None,
+            compiled_quirks: false,
         })
+    }
+
+    /// Off (the default): a finite-difference [Self::compute_jacobian] leaves `Q` at `Q(x, w)`, the load at the
+    /// state, as `ChLoadBase::Update` intends. On: `Q` keeps the value of the last perturbation, `Q(x, w + δ e_n)`,
+    /// as the compiled `ChLoadCustom::ComputeJacobian` (ChLoad.cpp:238-277) and `ChLoadCustomMultiple::ComputeJacobian`
+    /// leave `load_Q`.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// Whether [Self::set_compiled_quirks] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// The loadables (`ChLoadCustom::loadable`, `ChLoadCustomMultiple::loadables`).
@@ -674,8 +689,8 @@ impl LoadCustom {
 
     /// `ChLoadBase::ComputeJacobian` at `x` and `w`: the analytic Jacobians of the model, else the backward
     /// differences of `ChLoadCustom::ComputeJacobian` (step [LOAD_FD_DELTA]; `w` is perturbed in place and restored
-    /// by subtraction, as there). Creates the matrices when missing. `Q` ends at `Q(x, w)`. A refused evaluation
-    /// leaves the load unchanged.
+    /// by subtraction, as there). Creates the matrices when missing. `Q` ends at `Q(x, w)`, or with
+    /// [Self::set_compiled_quirks] at the last perturbed value. A refused evaluation leaves the load unchanged.
     pub fn compute_jacobian(&mut self, x: &[f64], w: &[f64]) -> Option<()> {
         self.sizes(x, w)?;
         let n = self.num_coords_vel_level();
@@ -709,6 +724,9 @@ impl LoadCustom {
                 for row in 0..n {
                     jacobians.r[row * n + i] = (q1[row] - q0[row]) * scale;
                 }
+            }
+            if self.compiled_quirks {
+                q0 = q1;
             }
         } else {
             self.model.compute_q(&self.loadables, x, w, &mut q0)?;
@@ -823,18 +841,38 @@ impl LoadCustom {
 #[derive(Debug, Clone, Default)]
 pub struct LoadContainer {
     loads: Vec<LoadCustom>,
+    compiled_quirks: bool,
 }
 
 impl LoadContainer {
     /// Largest number of loads.
     pub const MAX_LOADS: usize = 4096;
+    /// Largest sum over the loads of the squared velocity size: each of the K, R and M matrices of the container
+    /// then holds at most 2²⁰ entries (8 MiB).
+    pub const MAX_JACOBIAN_ENTRIES: usize = 1 << 20;
 
-    /// `ChLoadContainer::Add`. Returns the load index, or None when full.
+    /// `ChLoadContainer::Add`. Returns the load index, or None (with the container unchanged) when it holds
+    /// [Self::MAX_LOADS] loads or the Jacobians of the loads would exceed [Self::MAX_JACOBIAN_ENTRIES].
     pub fn add(&mut self, load: LoadCustom) -> Option<usize> {
-        (self.loads.len() < Self::MAX_LOADS).then(|| {
+        let square = |l: &LoadCustom| l.num_coords_vel_level().pow(2);
+        let entries: usize = self.loads.iter().map(square).sum::<usize>() + square(&load);
+        (self.loads.len() < Self::MAX_LOADS && entries <= Self::MAX_JACOBIAN_ENTRIES).then(|| {
             self.loads.push(load);
             self.loads.len() - 1
         })
+    }
+
+    /// Off (the default): [Self::load_lumped_mass] returns the sum of the lumping errors of the loads, as the `err`
+    /// argument of `ChPhysicsItem::IntLoadLumpedMass_Md` documents. On: the error of the last load with Jacobians,
+    /// as the compiled `ChLoadCustom::LoadIntLoadLumpedMass_Md` (ChLoad.cpp:338) assigns `err` in place of adding to
+    /// it, so `ChLoadContainer::IntLoadLumpedMass_Md` keeps the last one.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// Whether [Self::set_compiled_quirks] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// `ChLoadContainer::GetLoadList`.
@@ -876,9 +914,19 @@ impl LoadContainer {
             .try_for_each(|l| l.load_residual_mv(r, w, c))
     }
 
-    /// `ChLoadContainer::IntLoadLumpedMass_Md`: the lumped masses and the sum of the lumping errors of the loads.
+    /// `ChLoadContainer::IntLoadLumpedMass_Md`: the lumped masses and the sum of the lumping errors of the loads (see
+    /// [Self::set_compiled_quirks]).
     pub fn load_lumped_mass(&self, md: &mut [f64], c: f64) -> Option<f64> {
         self.loads.iter().try_for_each(|l| l.fits(md.len()))?;
-        self.loads.iter().map(|l| l.load_lumped_mass(md, c)).sum()
+        let mut total = 0.;
+        let mut last = 0.;
+        for l in &self.loads {
+            let err = l.load_lumped_mass(md, c)?;
+            total += err;
+            if l.jacobians().is_some() {
+                last = err;
+            }
+        }
+        Some(if self.compiled_quirks { last } else { total })
     }
 }

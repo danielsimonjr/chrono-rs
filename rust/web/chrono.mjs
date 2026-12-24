@@ -827,11 +827,11 @@ function rigidStateApi(wasm, counts) {
         // damping, rotationalStiffness, rotationalDamping } or { kind: "pairSpring", bodies: [a, b], rest, stiffness,
         // damping }. Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
         // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ.
-        loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1] }) {
+        loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1], compiledQuirks = false }) {
             const record = loadRecord(load);
-            check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6);
+            check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6 && typeof compiledQuirks === "boolean");
             writeVectors(wasm, wasm.mesh_values, record.slice(1), w, dw, factors);
-            const d = geometryResult(wasm, wasm.load_custom_hooks(record[0], w.length));
+            const d = geometryResult(wasm, wasm.load_custom_hooks(record[0], w.length, +compiledQuirks));
             let at = 0;
             const take = k => Array.from(d.slice(at, (at += k)));
             const [nx, nw, field, stiff] = take(4);
@@ -840,15 +840,17 @@ function rigidStateApi(wasm, counts) {
                 q: take(nw), k: take(nw * nw), r: take(nw * nw), m: take(nw * nw), residualF: take(w.length),
                 residualMv: take(w.length), lumpedMass: take(w.length) };
             [out.lumpingError] = take(1);
-            Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw) });
+            Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw), qAfterJacobian: take(nw) });
             return out;
         },
         // ChLoadContainer of loads (as loadCustomHooks takes them) in a system of w.length coordinates: the summed
-        // residual, Mv, Md and lumping error, each load at the state of its loadables.
-        loadContainerHooks(loads, { w, factors = [1, 1, 1] }) {
-            check(Array.isArray(loads) && loads.length <= 4096 && Array.isArray(w) && factors?.length === 3);
+        // residual, Mv, Md and lumping error (summed; with compiledQuirks that of the last load, as the compiled C++),
+        // each load at the state of its loadables.
+        loadContainerHooks(loads, { w, factors = [1, 1, 1], compiledQuirks = false }) {
+            check(Array.isArray(loads) && loads.length <= 4096 && Array.isArray(w) && factors?.length === 3 &&
+                typeof compiledQuirks === "boolean");
             writeVectors(wasm, wasm.mesh_values, ...loads.map(loadRecord), w, factors);
-            const d = geometryResult(wasm, wasm.load_container_hooks(loads.length, w.length));
+            const d = geometryResult(wasm, wasm.load_container_hooks(loads.length, w.length, +compiledQuirks));
             const n = w.length;
             return { residualF: Array.from(d.slice(0, n)), residualMv: Array.from(d.slice(n, 2 * n)),
                 lumpedMass: Array.from(d.slice(2 * n, 3 * n)), lumpingError: d[3 * n] };

@@ -99,11 +99,12 @@ fn reply(out: Vec<f64>) -> i32 {
 /// buffer holds the record, then `w` (size), `dw` (velocity size of the load) and the factors c of the residual,
 /// c of Mv, c of Md, Kfactor, Rfactor, Mfactor. Writes the position, velocity and field coordinates and the stiff
 /// flag, Q, K, R, M, the residual, Mv, Md, the lumping error, the KRM block, the incremented state and the states x
-/// and w, after ComputeJacobian and ComputeQ at the state of the loadables. Returns the length, or -1.
+/// and w, after ComputeJacobian and ComputeQ at the state of the loadables, then Q after ComputeJacobian alone
+/// (`LoadCustom::set_compiled_quirks` with `quirks` 1). Returns the length, or -1.
 #[no_mangle]
-pub extern "C" fn load_custom_hooks(kind: f64, size: u32) -> i32 {
+pub extern "C" fn load_custom_hooks(kind: f64, size: u32, quirks: u32) -> i32 {
     let size = size as usize;
-    if size > MAX_SYSTEM {
+    if size > MAX_SYSTEM || quirks > 1 {
         return -1;
     }
     let Some(out) = DATA.with_borrow(|d| {
@@ -116,8 +117,10 @@ pub extern "C" fn load_custom_hooks(kind: f64, size: u32) -> i32 {
         let (w, rest) = rest.split_at(size);
         let (dw, f) = rest.split_at(nw);
         let (x, v) = (load.state_block_x(), load.state_block_w());
+        load.set_compiled_quirks(quirks == 1);
         load.create_jacobian_matrices();
         load.compute_jacobian(&x, &v)?;
+        let q_jacobian = load.q().to_vec();
         load.compute_q(&x, &v)?;
         let mut out = vec![
             x.len() as f64,
@@ -139,6 +142,7 @@ pub extern "C" fn load_custom_hooks(kind: f64, size: u32) -> i32 {
         out.extend(load.load_krm(f[3], f[4], f[5])?);
         out.extend(load.state_increment(&x, dw)?);
         out.extend(x.iter().chain(&v));
+        out.extend(q_jacobian);
         Some(out)
     }) else {
         return -1;
@@ -149,15 +153,17 @@ pub extern "C" fn load_custom_hooks(kind: f64, size: u32) -> i32 {
 /// A ChLoadContainer of `count` loads in a system of `size` velocity coordinates: the values buffer holds, for each
 /// load, its kind and record (see `record`), then `w` (size) and the factors of the residual, Mv and Md. Each load
 /// computes Q and its Jacobians at the state of its loadables. Writes the residual, Mv, Md and the summed lumping
-/// error, and returns the length, or -1.
+/// error (with `quirks` 1, that of the last load: `LoadContainer::set_compiled_quirks`), and returns the length, or
+/// -1.
 #[no_mangle]
-pub extern "C" fn load_container_hooks(count: u32, size: u32) -> i32 {
+pub extern "C" fn load_container_hooks(count: u32, size: u32, quirks: u32) -> i32 {
     let size = size as usize;
-    if size > MAX_SYSTEM || count as usize > LoadContainer::MAX_LOADS {
+    if size > MAX_SYSTEM || count as usize > LoadContainer::MAX_LOADS || quirks > 1 {
         return -1;
     }
     let Some(out) = DATA.with_borrow(|d| {
         let mut container = LoadContainer::default();
+        container.set_compiled_quirks(quirks == 1);
         let mut at = 0;
         for _ in 0..count {
             let (mut load, used) = record(*d.get(at)?, d.get(at + 1..)?)?;

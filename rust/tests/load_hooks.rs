@@ -301,3 +301,67 @@ fn load_hooks_refuse_bad_inputs_without_change() {
     let model: Box<dyn LoadModel> = Box::new(pair());
     assert!(model.clone().is_stiff());
 }
+
+// The Jacobians of a container hold at most LoadContainer::MAX_JACOBIAN_ENTRIES entries per matrix (the sum of the
+// squared velocity sizes of its loads), so one container stays below 3 × 8 × 2²⁰ bytes = 24 MiB of Jacobians.
+#[test]
+fn load_container_bounds_its_jacobian_entries() {
+    let wide = || LoadCustom::new(vec![body(1); 16], Box::new(spring())).unwrap();
+    let n = wide().num_coords_vel_level();
+    assert_eq!(n, 96);
+    let fit = LoadContainer::MAX_JACOBIAN_ENTRIES / (n * n);
+    let mut container = LoadContainer::default();
+    for i in 0..fit {
+        assert_eq!(container.add(wide()), Some(i));
+    }
+    let before = format!("{container:?}");
+    assert!(container.add(wide()).is_none());
+    assert_eq!(before, format!("{container:?}"));
+    assert_eq!(container.num_loads(), fit);
+    // Small loads still fill the container up to MAX_LOADS.
+    let mut small = LoadContainer::default();
+    for _ in 0..LoadContainer::MAX_LOADS {
+        small.add(loads().remove(2)).unwrap();
+    }
+    assert!(small.add(loads().remove(2)).is_none());
+}
+
+// C++ defect, ChLoad.cpp:238-277: ChLoadCustom::ComputeJacobian leaves load_Q at the last perturbed state. The
+// default keeps Q(x, w); compiled_quirks keeps the compiled value, hook 10 of the table.
+#[test]
+fn compiled_quirks_keep_the_perturbed_q_of_the_finite_differences() {
+    for quirks in [false, true] {
+        let mut load = loads().remove(2);
+        load.set_compiled_quirks(quirks);
+        assert_eq!(load.compiled_quirks(), quirks);
+        let (x, w) = (load.state_block_x(), load.state_block_w());
+        load.compute_jacobian(&x, &w).unwrap();
+        let want = row(2, if quirks { 10 } else { 1 });
+        close(load.q(), &want, TOL, "Q after the Jacobian");
+        // Analytically: only the last component moves, by the damping slope times δ.
+        let fresh = row(2, 1);
+        let shift = if quirks { -0.2 * LOAD_FD_DELTA } else { 0. };
+        assert!((load.q()[5] - fresh[5] - shift).abs() < 1e-15);
+    }
+}
+
+// C++ defect, ChLoad.cpp:338: ChLoadCustom::LoadIntLoadLumpedMass_Md assigns err, so ChLoadContainer reports the error
+// of its last load with Jacobians. The default sums the errors; compiled_quirks gives the compiled value.
+#[test]
+fn compiled_quirks_report_the_lumping_error_of_the_last_load() {
+    let mut container = LoadContainer::default();
+    for mut l in loads().into_iter().rev() {
+        let (x, w) = (l.state_block_x(), l.state_block_w());
+        l.compute_jacobian(&x, &w).unwrap();
+        container.add(l).unwrap();
+    }
+    let errors: Vec<f64> = (0..4).map(|id| row(id, 7)[12]).collect();
+    let mut md = vec![0.; 12];
+    let sum = container.load_lumped_mass(&mut md, 0.5).unwrap();
+    assert!((sum - errors.iter().sum::<f64>()).abs() < 1e-15);
+    container.set_compiled_quirks(true);
+    assert!(container.compiled_quirks());
+    let last = container.load_lumped_mass(&mut md, 0.5).unwrap();
+    // The last load added is load 0, the inertia load with off-diagonal mass terms.
+    assert!(errors[0] != 0. && (last - errors[0]).abs() < 1e-15);
+}

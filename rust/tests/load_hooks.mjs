@@ -58,6 +58,12 @@ close(c.residualMv, row(9, 6), TOL, "container Mv");
 close(c.lumpedMass, row(9, 7).slice(0, 12), TOL, "container Md");
 // The sum of the lumping errors of the loads; the C++ container keeps the last one (0).
 assert.ok(Math.abs(c.lumpingError - [0, 1, 2, 3].reduce((s, id) => s + row(id, 7)[12], 0)) < 1e-15);
+// C++ defects, ChLoad.cpp:238-277 and :338: compiledQuirks keeps the perturbed Q of the finite differences (hook 10)
+// and the lumping error of the last load.
+close(world.loadCustomHooks(loads[2], { w, dw: Array(6).fill(0), factors: [1, 1, 1, 1, 1, 1] }).qAfterJacobian, row(2, 1), TOL, "Q");
+close(world.loadCustomHooks(loads[2], { w, dw: Array(6).fill(0), compiledQuirks: true }).qAfterJacobian, row(2, 10), TOL, "quirk Q");
+const last = world.loadContainerHooks([...loads].reverse(), { w, factors: [0.7, 0.3, 0.5], compiledQuirks: true });
+assert.ok(row(0, 7)[12] !== 0 && Math.abs(last.lumpingError - row(0, 7)[12]) < 1e-15);
 console.log(`load hooks: ${worst}`);
 
 // Rejections: bad records, sizes and states.
@@ -72,4 +78,11 @@ assert.throws(() => world.loadCustomHooks(loads[0], { w, dw: [0, 0, 0] }));
 assert.throws(() => world.loadCustomHooks(loads[2], { w: [0, 0, 0], dw: ok.dw }));
 assert.throws(() => world.loadContainerHooks(loads, { w: [0, 0, 0] }));
 assert.throws(() => world.loadCustomHooks({ ...loads[0], unknown: 1 }, ok));
+assert.throws(() => world.loadCustomHooks(loads[0], { ...ok, compiledQuirks: 1 }));
+// A container holds at most 2^20 Jacobian entries per matrix: 113 loads of 16 bodies (96² entries each) fit, 114
+// are refused, so one call holds at most 24 MiB of Jacobians.
+const wide = { ...loads[2], bodies: Array(16).fill(body(1)) };
+const fit = world.loadContainerHooks(Array(113).fill(wide), { w, factors: [1, 1, 1] });
+assert.equal(fit.residualF.length, 12);
+assert.throws(() => world.loadContainerHooks(Array(114).fill(wide), { w, factors: [1, 1, 1] }));
 console.log("load_hooks: ok");

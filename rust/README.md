@@ -1307,6 +1307,8 @@ console.log(world.conveyorState(belt).beltVelocity);
 
 `loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; the rigid step of `physics::System` takes its loads through `BodyLoad` and `Bushing`. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.
 
+`LoadContainer` holds at most 2²⁰ Jacobian entries per matrix. `LoadCustom::set_compiled_quirks` keeps `Q` at the last finite-difference perturbation and `LoadContainer::set_compiled_quirks` reports the lumping error of the last load, as the compiled C++ does (option `compiledQuirks` of `loadCustomHooks` and `loadContainerHooks`); the defaults keep `Q(x, w)` and sum the errors.
+
 ```js
 const hooks = world.loadCustomHooks({ kind: "inertia", bodies: [{ x: [0, 0, 0, 1, 0, 0, 0], w: [0, 0, 0, 1, 2, 3], offset: 0 }],
     offset: [0.05, 0, 0], mass: 0.7, inertiaXX: [0.02, 0.03, 0.04] }, { w: [0, 0, 0, 0, 0, 0], dw: [0, 0, 0, 0, 0, 0] });
