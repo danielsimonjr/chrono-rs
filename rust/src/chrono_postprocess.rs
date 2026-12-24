@@ -131,6 +131,17 @@ impl OutputNames {
         format!("{}/{}{:05}", self.out_path, self.data, self.frame_number)
     }
 
+    /// The path of the ChBlender assets script: `<script>.assets.py` in the base path.
+    pub fn blender_assets(&self) -> String {
+        self.file_name(&format!("{}.assets.py", self.script))
+    }
+
+    /// The path of the ChBlender frame script of `ExportData()`: the frame name with
+    /// `.py` in the base path (the `.dat` file has the same stem).
+    pub fn blender_frame(&self) -> String {
+        format!("{}.py", self.file_name(&self.frame_name()))
+    }
+
     /// The picture path of the ini file of ChPovRay, `anim/<picture>`.
     pub fn picture_path(&self) -> String {
         format!("{}/{}", self.pic_path, self.picture())
@@ -153,4 +164,75 @@ impl OutputNames {
 /// A file name or path that a file list with one name per line can carry.
 pub fn valid_name(name: &str) -> bool {
     !name.contains(['\n', '\r', '\0'])
+}
+
+/// Most bytes of a program of [names_from_program].
+pub const MAX_NAMES_PROGRAM_BYTES: usize = 1 << 20;
+
+/// Run the file naming of ChPovRay or ChBlender from a program, for hosts that cannot
+/// hold an [`OutputNames`] value, such as the Wasm module. One instruction per line,
+/// fields separated by commas: `class,povray|blender` (first line; the default script
+/// name), `set,base_path|script_file|picture_file|data_file,name`, `set,frame,number`,
+/// `set,quirks,0|1`, `dir,path` (the working directory of the render path), `script`
+/// (`ExportScript()`) and `data` (`ExportData()`). Each `script` writes the line
+/// `script,<path>` (`ChPovRay`: the main script; `ChBlender`: the assets script) and
+/// `picture,<anim/picture>` (the ini picture of ChPovRay) or `render,<path>` (the render
+/// path of ChBlender); each `data` writes `data,<path>` (without the extension for
+/// ChPovRay, the `.py` script for ChBlender) and advances the frame number. Returns
+/// `None` for a malformed line or more than [`MAX_NAMES_PROGRAM_BYTES`] bytes.
+pub fn names_from_program(program: &str) -> Option<String> {
+    use std::fmt::Write;
+    if program.len() > MAX_NAMES_PROGRAM_BYTES {
+        return None;
+    }
+    let mut blender = false;
+    let mut names = OutputNames::new("render_frames.pov");
+    let mut dir = String::new();
+    let mut out = String::new();
+    for (i, line) in program.lines().enumerate() {
+        let f: Vec<&str> = line.split(',').collect();
+        let text = |rest: &[&str]| -> Option<String> {
+            let t = rest.join(",");
+            valid_name(&t).then_some(t)
+        };
+        match f.as_slice() {
+            ["class", "povray"] if i == 0 => {}
+            ["class", "blender"] if i == 0 => {
+                blender = true;
+                names = OutputNames::new("exported");
+            }
+            ["set", "base_path", rest @ ..] => names.set_base_path(&text(rest)?)?,
+            ["set", "script_file", rest @ ..] => names.script = text(rest)?,
+            ["set", "picture_file", rest @ ..] => names.picture = Some(text(rest)?),
+            ["set", "data_file", rest @ ..] => names.data = text(rest)?,
+            ["set", "frame", n] => names.frame_number = n.parse().ok()?,
+            ["set", "quirks", "0"] => names.compiled_quirks = false,
+            ["set", "quirks", "1"] => names.compiled_quirks = true,
+            ["dir", rest @ ..] => dir = text(rest)?,
+            ["script"] => {
+                names.begin_script();
+                if blender {
+                    let _ = writeln!(out, "script,{}", names.blender_assets());
+                    let _ = writeln!(out, "render,{}", names.render_path(&dir));
+                } else {
+                    let _ = writeln!(out, "script,{}", names.file_name(&names.script));
+                    let _ = writeln!(out, "picture,{}", names.picture_path());
+                }
+            }
+            ["data"] => {
+                let path = if blender {
+                    names.blender_frame()
+                } else {
+                    names.file_name(&names.frame_name())
+                };
+                let _ = writeln!(out, "data,{path}");
+                names.frame_number = names.frame_number.checked_add(1)?;
+            }
+            _ => return None,
+        }
+        if out.len() > MAX_NAMES_PROGRAM_BYTES * 4 {
+            return None;
+        }
+    }
+    Some(out)
 }

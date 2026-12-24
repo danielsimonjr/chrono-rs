@@ -2975,6 +2975,14 @@ is the RGB world colour, white by default. The compiled ChBlender never
 writes it although its header says so; `compiledQuirks: true` leaves it
 out as the C++ does. Each text holds at most 1 MiB and all texts 4 MiB.
 
+The file names of ChBlender and ChPovRay (`SetBasePath`, `SetOutputScriptFile`,
+`SetPictureFilebase`, `SetFramenumber`) come from
+`chrono_postprocess::OutputNames`, compared with the compiled class in
+`blender_names.rs`; `BlenderScene::render_path` writes the render path line
+of the assets script. `BlenderScene::set_show_cogs` and the `cogs` scene
+option store `SetShowCOGs` as the compiled class does: neither writes a COG
+symbol, and the importer has none. In JavaScript use `postProcessNames`.
+
 Pass `frameContacts` containing `world.contactReports()` from each frame.
 Set `contactStyle.type` to `"arrow"`, `"bar"` or `"sphere"`. Use lengths
 in metres or `{perNewton: factor}`. Contact force glyphs omit pure couples.

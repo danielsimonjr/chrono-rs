@@ -288,6 +288,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
             continue;
         }
+        if (name === "blender-names") {
+            // Scene, kind and a path in hexadecimal; or "3,show,size" and "4,equal".
+            assert.ok((fields.length === 3 && /^[01]$/.test(fields[0]) && /^[012]$/.test(fields[1]) && /^(?:[0-9a-f]{2})+$/.test(fields[2])) ||
+                (fields[0] === "3" && fields.length === 3 && fields.slice(1).every(x => Number.isFinite(Number(x)))) ||
+                (fields[0] === "4" && fields.length === 2 && /^[01]$/.test(fields[1])), "Invalid Blender name row");
+            continue;
+        }
         if (name === "gnuplot-run") {
             // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
             assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),

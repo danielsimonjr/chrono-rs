@@ -119,6 +119,13 @@ pub extern "C" fn exchange_gnuplot_run() -> usize {
     with_text(|text| gnuplot::run_from_program(text).map(String::into_bytes))
 }
 
+/// Input: a file naming program of ChPovRay or ChBlender (see
+/// `chrono_postprocess::names_from_program`). Output: one `kind,path` line per file.
+#[no_mangle]
+pub extern "C" fn exchange_postprocess_names() -> usize {
+    with_text(|text| crate::chrono_postprocess::names_from_program(text).map(String::into_bytes))
+}
+
 /// Input: a ChPovRay program (see `exchange_povray::povray_from_program`). Output: the
 /// script, ini, asset and frame files, each after a line `// file: <name>`.
 #[no_mangle]

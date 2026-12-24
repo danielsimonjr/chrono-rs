@@ -18455,6 +18455,21 @@ async function gnuPlotInput(source, operations) {
 // exchange-povray-program.csv: set rows, items with shapes, materials, meshes, cameras and
 // commands, contacts, then script and data rows). Returns { name: text } for the script,
 // ini, asset and frame files.
+// The file names of ChPovRay or ChBlender (SetBasePath, SetOutputScriptFile,
+// SetPictureFilebase, SetOutputDataFilebase, SetFramenumber) from a program of
+// chrono_postprocess::names_from_program: returns [kind, path] pairs, kind "script",
+// "picture", "render" or "data".
+export async function postProcessNames(source, program) {
+    check(typeof program === "string" && program.length > 0 && program.length <= 1 << 20 &&
+        !/[\0\uD800-\uDFFF]/u.test(program));
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_postprocess_names === "function");
+    return exchangeText(wasm, wasm.exchange_postprocess_names()).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        return [line.slice(0, comma), line.slice(comma + 1)];
+    });
+}
+
 // A "get" line of the program adds the settings of ChPovRay (SetBasePath,
 // SetOutputScriptFile, SetPictureFilebase, SetOutputDataFilebase, GetWireframeThickness,
 // GetCustomPOVcommandsScript, GetCustomPOVcommandsData and the frame number of
@@ -19336,15 +19351,19 @@ export async function createVisualModel(source) {
     function blenderScene(scene) {
         const object = (value, keys) => check(value && typeof value === "object" &&
             !Array.isArray(value) && !ArrayBuffer.isView(value) && Object.keys(value).every(k => keys.includes(k)));
-        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights"]);
-        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [] } = scene;
+        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights", "cogs"]);
+        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [],
+            cogs = { show: false, size: 0.04 } } = scene;
+        // SetShowCOGs: stored as the C++ class stores it; neither writes a COG symbol.
+        object(cogs, ["show", "size"]);
+        check(typeof cogs.show === "boolean" && Number.isFinite(cogs.size ?? 0.04));
         for (const list of [cameras, lights]) check(Array.isArray(list) && list.length <= 1024);
         if (resolution !== undefined) check(Array.isArray(resolution) && resolution.length === 2 &&
             resolution.every(x => Number.isInteger(x) && x >= 4 && x <= 65536));
         for (const size of [itemAxes, assetAxes, wireframeThickness])
             check(size === undefined || (Number.isFinite(size) && size > 0));
         const values = [...(resolution ?? [0, 0]), wireframeThickness, itemAxes ?? 0, assetAxes ?? 0,
-            Number(frame !== undefined), cameras.length, lights.length];
+            Number(frame !== undefined), cameras.length, lights.length, Number(cogs.show), cogs.size ?? 0.04];
         if (frame !== undefined) {
             object(frame, ["position", "rotation"]);
             values.push(...vector(frame.position ?? [0, 0, 0]), ...vehicleRotation(frame.rotation ?? [1, 0, 0, 0]));

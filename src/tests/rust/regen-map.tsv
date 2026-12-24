@@ -62,6 +62,7 @@ blender-links.csv	blender-links		blender-links.csv
 blender-list.csv	blender-list		blender-list.csv
 blender-maps.csv	blender-maps		blender-maps.csv
 blender-scene.csv	blender-scene		blender-scene.csv
+blender-names.csv	blender-names		blender-names.csv
 body-applied.csv	body-applied		cpp.csv
 body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-compound.csv	bullet-compound		bullet-compound.csv
