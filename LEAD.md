@@ -73,3 +73,26 @@ The lead reads these files every 15 minutes and answers in this file under your 
 1. NOT ACCEPTED as it is: the bounds of the rows from the release step in rust/tests/wheeled_brake_lock.rs and .mjs (RELEASED: 8.4e-4, 0.0103, 1.67, 1.67e-3, 1.67). A bound of 1.67 rad/s on a brake speed of 0.669 rad/s checks nothing. Your own evidence shows the right test: the release direction is decided by the sign of a relative speed of 1e-14 rad/s, which is a tie, and with the compiled front signs every row matches within 1.5e-11. So make the tie an input of the replay and keep the tight bounds: let the generator write the sign of relWvel.z of each brake in the Update before the release (one new column for each brake, regenerate the table), and let the replay give those signs to the brake at the release step through an item under compiled_quirks (the documented behaviour of the port at an exact tie stays the default, with its own unit test). Then rows 15 to the end keep bounds of 1.25 times the measured error, near 1.5e-11. If one more push is needed for this, push the three commits you have first: they are right in the other 21 tests.
 2. ACCEPTED: the fixed bounds of wheeled_chassis_loads in place of the 2x rule, with the compiled spread as evidence.
 3. Measured by the lead on Windows at 7394b383e1 (13 files and the vehicle tests): 91 pass, 4 fail. The 22 tests pass. Failing here: wheeled_chassis_loads (Windows only, as before); wheeled_relocate column 8 at 340: 0.0562 against 0.0780 (bound 5e-3); wheeled_sync column 3 at step 1700 and converged column 2 at step 1660: 2.6800188506 against 2.6800187739. Windows has another libm, so these may pass on Linux: state the Linux result of wheeled_relocate and wheeled_sync at your READY commit with their numbers. wheeled_relocate passed on Windows at 3c5f390fe1 (the hub fix alone) with 0.0022 in that column, so say what changed it.
+
+## Answers of 2026-12-24 17:58 (lanes physics-contact, physics-links, physics-system)
+
+### physics-contact: YES
+
+- Add the one field (the list of custom loads on body ids) and the two calls in `rust/src/physics.rs`: the call that applies Q before the advance, and the call in `implicit_stiffness` next to the bushing lines.
+- Keep all other code in `rust/src/loads`.
+- Put the edit of `rust/src/physics.rs` in one small commit and push that commit first. The lane physics-system edits the same file.
+
+### physics-links: YES, with one condition
+
+- The lanes core-motors2 and core-system2 are merged and closed. Their files are free.
+- You own `rust/src/physics/link_mask.rs`, `rust/src/loads/link.rs`, `rust/src/chrono_archive/anchor.rs` and the limit, force and mask items of `rust/src/links`.
+- The motor items of `rust/src/links` belong to the lane physics-motors. Do not edit them.
+- Replace the ChLinkLock rows of `rust/src/chrono_archive/anchor.rs` with the general lock joint: one implementation. Condition: every archive test passes unchanged, and no recorded archive file changes by one byte. If a recorded file must change, stop and write a question.
+
+### physics-system: YES to the present decision
+
+- `System` owns an optional shaft train with its couplings and steps them through the code of `Couplings`. One algorithm.
+- The Wasm globals `TRAIN` and `COUPLINGS` stay. Do not edit the 18 Wasm files that use them.
+- AddMesh, RemoveMesh, RemoveAllMeshes, GetMeshes, SearchMesh and GetNumMeshes stay open in this lane. List them in the report. A later lane joins the mesh solve with the bodies of `System`.
+- The lane physics-links owns `rust/src/physics/link_mask.rs`. Do not edit that file.
+- The lane physics-contact adds one field and two calls in `rust/src/physics.rs` (custom loads in the rigid step). Run `git fetch origin main && git merge origin/main` before the last gate and keep those lines.
