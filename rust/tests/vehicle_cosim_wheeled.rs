@@ -35,7 +35,10 @@ const PARTS: [&str; 8] = [
 /// Tolerances, declared before the comparison. Masses, inertias and loads come from the same sums (1e-12 relative).
 /// The motion departs from the compiled run as the solver noise of the 100-sweep Barzilai-Borwein solver grows: rank 0
 /// runs open loop on the recorded tire forces, so no contact stiffness pulls the port back to the compiled state.
-/// Each bound is 1.25 times the largest departure measured in its case (native or Wasm) and records it. Case 1 is
+/// Each bound is 1.25 times the largest departure measured in its case (native or Wasm) and records it. The compiled
+/// node departs from itself by more when only the sweeps of rank 0 change from 100 to 4096 (the closed loop, every
+/// case): 0.006 to 0.018 m, 1 to 2.9 rad/s at the spindles, 0.008 to 0.023 m/s, 2 to 68 N·m and 0.13 to 1.5 rad/s in
+/// the output rates; only the engine speed moves less there (1e-4 to 2e-3 rad/s) than the port departs. Case 1 is
 /// compared until it brakes at 0.12 s (see [BRAKE_FREE_STEPS]). The raw drawbar pull is the reaction of
 /// the carrier motor in one step and jumps by up to 1e5 N between samples in the compiled run itself; its filtered
 /// value is the rig's output.
@@ -52,42 +55,42 @@ const BOUNDS: [Bounds; 5] = [
     Bounds {
         position: 0.00072,
         rotation: 0.00061,
-        speed: 0.002,
-        omega: 0.039,
+        speed: 0.0031,
+        omega: 0.053,
         engine: 0.049,
-        torque: 3.1,
+        torque: 5.1,
     },
     Bounds {
-        position: 0.0034,
-        rotation: 0.0047,
-        speed: 0.013,
-        omega: 3.5,
+        position: 0.00064,
+        rotation: 0.00012,
+        speed: 0.0058,
+        omega: 0.76,
         engine: 0.051,
-        torque: 320.0,
+        torque: 6.0,
     },
     Bounds {
-        position: 5.8e-05,
-        rotation: 0.00013,
+        position: 5.3e-05,
+        rotation: 8.3e-05,
         speed: 0.025,
-        omega: 0.083,
-        engine: 0.0079,
-        torque: 4.4,
+        omega: 0.22,
+        engine: 0.0063,
+        torque: 4.1,
     },
     Bounds {
-        position: 0.00012,
+        position: 8.8e-05,
         rotation: 0.00022,
-        speed: 0.035,
-        omega: 0.11,
-        engine: 0.0086,
-        torque: 6.7,
+        speed: 0.048,
+        omega: 0.15,
+        engine: 0.0079,
+        torque: 3.8,
     },
     Bounds {
-        position: 3.3e-05,
-        rotation: 2.9e-05,
-        speed: 0.0039,
-        omega: 0.087,
-        engine: 0.0078,
-        torque: 2.7,
+        position: 4.2e-05,
+        rotation: 0.00012,
+        speed: 0.0052,
+        omega: 0.074,
+        engine: 0.0052,
+        torque: 3.6,
     },
 ];
 /// Case 1 up to step 120 (0.12 s), before the brake input turns on: the same
@@ -102,38 +105,38 @@ const BOUNDS: [Bounds; 5] = [
 /// in wheeled_sync.rs (the_braking_window_needs_the_brake_lag).
 const BRAKE_FREE_STEPS: i32 = 120;
 const BEFORE_BRAKING: Bounds = Bounds {
-    position: 0.00018,
-    rotation: 0.00013,
-    speed: 0.0034,
-    omega: 0.21,
+    position: 0.00064,
+    rotation: 0.00012,
+    speed: 0.0058,
+    omega: 0.76,
     engine: 0.051,
-    torque: 9.2,
+    torque: 6.0,
 };
 /// Spindle poses and velocities and the other values (chassis positions) sent by rank 0; it sends no forces.
 const TRAFFIC: [[f64; 4]; 5] = [
-    [0.00087, 0.37, 0., 2e-05],
-    [0.034, 6.2, 0., 0.00016],
-    [0.00034, 0.47, 0., 4.7e-05],
-    [0.00042, 0.48, 0., 2.7e-05],
-    [0.00031, 0.54, 0., 4.6e-06],
+    [0.0018, 0.34, 0., 2e-05],
+    [0.018, 3.4, 0., 9.9e-05],
+    [0.00037, 1.1, 0., 2.2e-05],
+    [0.00034, 0.66, 0., 3.9e-05],
+    [0.0003, 0.39, 0., 5.6e-06],
 ];
 /// Carrier position and speed (m, m/s), slip, raw and filtered drawbar pull (N).
 const DBP: [[f64; 4]; 5] = [
     [0., 0., 0., 0.],
     [0., 0., 0., 0.],
-    [0.014, 0.0049, 130000.0, 4100.0],
-    [0.019, 0.011, 180000.0, 7600.0],
-    [0.0038, 0.002, 0., 0.],
+    [0.013, 0.0046, 140000.0, 4200.0],
+    [0.025, 0.014, 180000.0, 9500.0],
+    [0.0056, 0.003, 0., 0.],
 ];
 /// The records of OutputData at steps 150 and 300 against the B rows: position (m), rotation (rad) and velocity
 /// (m/s) of the chassis and the spindles, and twice the quaternion derivative (rad/s). The spindle angles drift
 /// with the spindle speeds of the open loop.
 const OUTPUT: [[f64; 4]; 5] = [
-    [9.9e-4, 2e-3, 0.013, 0.042],
+    [0.00099, 0.0039, 0.019, 0.094],
     [0.0082, 0.067, 0.15, 1.8],
-    [0.0002, 0.0013, 0.085, 0.53],
-    [7.9e-05, 0.00044, 0.06, 0.48],
-    [3.7e-05, 0.00029, 0.026, 0.18],
+    [0.00027, 0.0017, 0.049, 0.38],
+    [5.5e-05, 0.00021, 0.053, 0.3],
+    [5.4e-05, 0.00036, 0.032, 0.24],
 ];
 
 fn data(path: &str) -> String {

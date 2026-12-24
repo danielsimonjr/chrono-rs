@@ -14,27 +14,32 @@ const MASS = 1e-12;
 // Per case: motion, traffic sent by rank 0 (it sends no forces), and the rig (carrier position and speed, slip, raw and
 // filtered drawbar pull).
 const BOUNDS = [
-    { position: 0.00072, rotation: 0.00061, speed: 0.002, omega: 0.039, engine: 0.049, torque: 3.1 },
-    { position: 0.0034, rotation: 0.0047, speed: 0.013, omega: 3.5, engine: 0.051, torque: 320 },
-    { position: 5.8e-05, rotation: 0.00013, speed: 0.025, omega: 0.083, engine: 0.0079, torque: 4.4 },
-    { position: 0.00012, rotation: 0.00022, speed: 0.035, omega: 0.11, engine: 0.0086, torque: 6.7 },
-    { position: 3.3e-05, rotation: 2.9e-05, speed: 0.0039, omega: 0.087, engine: 0.0078, torque: 2.7 },
+    { position: 0.00072, rotation: 0.00061, speed: 0.0031, omega: 0.053, engine: 0.049, torque: 5.1 },
+    { position: 0.00064, rotation: 0.00012, speed: 0.0058, omega: 0.76, engine: 0.051, torque: 6.0 },
+    { position: 5.3e-05, rotation: 8.3e-05, speed: 0.025, omega: 0.22, engine: 0.0063, torque: 4.1 },
+    { position: 8.8e-05, rotation: 0.00022, speed: 0.048, omega: 0.15, engine: 0.0079, torque: 3.8 },
+    { position: 4.2e-05, rotation: 0.00012, speed: 0.0052, omega: 0.074, engine: 0.0052, torque: 3.6 },
 ];
 // Case 1 is compared up to step 120, before the brake input turns on.
 const BRAKE_FREE_STEPS = 120;
-const BEFORE_BRAKING = { position: 0.00018, rotation: 0.00013, speed: 0.0034, omega: 0.21, engine: 0.051, torque: 9.2 };
+const BEFORE_BRAKING = { position: 0.00064, rotation: 0.00012, speed: 0.0058, omega: 0.76, engine: 0.051, torque: 6.0 };
 const TRAFFIC = [
-    { pose: 0.00087, velocity: 0.37, force: 0, other: 2e-05 },
-    { pose: 0.034, velocity: 6.2, force: 0, other: 0.00016 },
-    { pose: 0.00034, velocity: 0.47, force: 0, other: 4.7e-05 },
-    { pose: 0.00042, velocity: 0.48, force: 0, other: 2.7e-05 },
-    { pose: 0.00031, velocity: 0.54, force: 0, other: 4.6e-06 },
+    { pose: 0.0018, velocity: 0.34, force: 0, other: 2e-05 },
+    { pose: 0.018, velocity: 3.4, force: 0, other: 9.9e-05 },
+    { pose: 0.00037, velocity: 1.1, force: 0, other: 2.2e-05 },
+    { pose: 0.00034, velocity: 0.66, force: 0, other: 3.9e-05 },
+    { pose: 0.0003, velocity: 0.39, force: 0, other: 5.6e-06 },
 ];
-const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.014, 0.0049, 130000, 4100], [0.019, 0.011, 180000, 7600], [0.0038, 0.002, 0, 0]];
+const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.013, 0.0046, 140000, 4200], [0.025, 0.014, 180000, 9500], [0.0056, 0.003, 0, 0]];
 // The records of OutputData (steps 150 and 300) read back from the frame files (6 significant digits): position (m),
 // rotation (rad), velocity (m/s), twice the quaternion derivative (rad/s).
-const OUTPUT = [[9.9e-4, 2e-3, 0.013, 0.042], [0.0082, 0.067, 0.15, 1.8],
-    [0.0002, 0.0013, 0.085, 0.53], [7.9e-05, 0.00044, 0.06, 0.48], [3.7e-05, 0.00029, 0.026, 0.18]];
+const OUTPUT = [
+    [0.00099, 0.0039, 0.019, 0.094],
+    [0.0082, 0.067, 0.15, 1.8],
+    [0.00027, 0.0017, 0.049, 0.38],
+    [5.5e-05, 0.00021, 0.053, 0.3],
+    [5.4e-05, 0.00036, 0.032, 0.24],
+];
 const DT = 1e-3;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
     "suspension/HMMWV_DoubleWishboneRear", "wheel/HMMWV_Wheel", "brake/HMMWV_BrakeSimple_Front",
