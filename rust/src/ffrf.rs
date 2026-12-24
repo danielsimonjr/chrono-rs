@@ -2,6 +2,8 @@
 //! ChFfrfBody::Evaluate and ChFfrfRotation.h (Project Chrono, BSD-3-Clause).
 //! All matrices are row-major. The offline reduction and time integrator
 //! are separate from this instantaneous mass, force and constraint map.
+pub mod component;
+pub mod dtoa;
 pub mod nastran;
 pub mod reduction;
 pub mod surface;
@@ -43,6 +45,10 @@ pub struct Evaluation {
     pub constraint: [f64; 6],
     pub constraint_rate: [f64; 6],
     pub jacobian: Vec<f64>,
+    /// `B`: the (6 + n) square map from solver speeds to `z`, row-major, and `z` = B speed (frame-basis translation
+    /// and angular velocity, then the elastic rates).
+    pub map: Vec<f64>,
+    pub z: Vec<f64>,
 }
 
 fn vec3(x: &[f64]) -> Vec3 {
@@ -454,6 +460,8 @@ impl Model<'_> {
             constraint,
             constraint_rate,
             jacobian,
+            map: b,
+            z,
         })
     }
 }

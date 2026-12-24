@@ -4,9 +4,10 @@
 use super::super::geometry::{index, pose, Input, INPUT};
 use crate::{
     ffrf::reduction::{
-        Reduction, ReductionError, ReductionResult, Tetrahedron, Triplets, MAX_FULL_COORDINATES,
+        RecoveredBeam, Reduction, ReductionError, ReductionResult, Tetrahedron, Triplets,
+        MAX_FULL_COORDINATES,
     },
-    math::Vec3,
+    math::{Quat, Vec3, Wrench},
 };
 use std::cell::RefCell;
 
@@ -133,7 +134,10 @@ pub extern "C" fn ffrf_reduction_build(
 /// result or for an unknown field. Fields: 0 Psi, 1 Mbar, 2 Kbar, 3 Rbar, 4 Gamma, 5 M0, 6 C, 7 H, 8 reference_center,
 /// 9 reference_positions, 10 fixed_interface_eigenvalues, 11 the counts (requested, dynamic and gravity modes, nq,
 /// FE rows), 12 boundary_reference, 13 surface, 14 the solid stress operators (6 x 12 each), 15 boundary_indices,
-/// 16 node_dof_offsets, 17 boundary_rotations (wxyz), 18 reference_rotations (wxyz), 19 M, 20 K.
+/// 16 node_dof_offsets, 17 boundary_rotations (wxyz), 18 reference_rotations (wxyz), 19 M, 20 K, 21 the beam
+/// recovery data (element index, node a, node b, reference rotation wxyz, then the 144 stiffness values per beam),
+/// 22 the section shapes (per beam: line count, then per line its point count and its y, z pairs), 23 the solid
+/// recovery elements (element index, four nodes per tetrahedron).
 #[no_mangle]
 pub extern "C" fn ffrf_reduction_get(field: usize) -> usize {
     let values = RESULT.with_borrow(|r| {
@@ -178,6 +182,42 @@ pub extern "C" fn ffrf_reduction_get(field: usize) -> usize {
             18 => quats(&r.reference_rotations),
             19 => r.m.clone(),
             20 => r.k.clone(),
+            21 => r
+                .beam_recovery
+                .iter()
+                .flat_map(|b| {
+                    let q = b.reference_rotation;
+                    [
+                        f64::from(b.element_index),
+                        f64::from(b.node_a),
+                        f64::from(b.node_b),
+                        q.w,
+                        q.x,
+                        q.y,
+                        q.z,
+                    ]
+                    .into_iter()
+                    .chain(b.stiffness.as_flattened().iter().copied())
+                })
+                .collect(),
+            22 => r
+                .beam_recovery
+                .iter()
+                .flat_map(|b| {
+                    std::iter::once(b.section_shape.len() as f64).chain(
+                        b.section_shape.iter().flat_map(|line| {
+                            std::iter::once(line.len() as f64).chain(line.iter().flatten().copied())
+                        }),
+                    )
+                })
+                .collect(),
+            23 => r
+                .solid_recovery
+                .iter()
+                .flat_map(|s| {
+                    std::iter::once(f64::from(s.element_index)).chain(s.nodes.map(f64::from))
+                })
+                .collect(),
             _ => return None,
         })
     });
@@ -216,7 +256,8 @@ pub extern "C" fn ffrf_reduction_damping(kind: u32, a: f64, b: f64) -> bool {
 }
 
 /// `ChFfrfReductionResult::Recover`. DATA holds the frame (position, wxyz) and the `nq` elastic coordinates. Returns
-/// the node frames (position, wxyz each) then the solid stresses (6 each), or 0 with DATA unchanged.
+/// the node frames (position, wxyz each), the recovered beams (20 values each, as [ffrf_beam_recover]) then the solid
+/// stresses (6 each), or 0 with DATA unchanged.
 #[no_mangle]
 pub extern "C" fn ffrf_reduction_recover() -> usize {
     let input = Input::take();
@@ -235,12 +276,167 @@ pub extern "C" fn ffrf_reduction_recover() -> usize {
             .iter()
             .flat_map(|f| super::super::geometry::fields(*f))
             .collect();
+        out.extend(state.beams.iter().flat_map(beam_fields));
         out.extend(state.solids.iter().flatten());
         Some(out)
     });
     match out {
-        Some(out) => input.publish_within(out, 7 * MAX_FULL_COORDINATES + 6 * MAX_TETRAHEDRA),
+        Some(out) => input.publish_within(out, MAX_RECOVERED_VALUES),
         None => 0,
+    }
+}
+
+/// Largest number of values of one recovered state: a component document of [crate::ffrf::component::MAX_COMPONENT_BYTES] holds fewer than
+/// 2^18 nodes, 2^14 beams and 2^15 tetrahedra.
+const MAX_RECOVERED_VALUES: usize = 3 << 20;
+
+fn beam_fields(b: &RecoveredBeam) -> [f64; 20] {
+    let mut out = [0.; 20];
+    let v = |w: Vec3| [w.x, w.y, w.z];
+    let q = |r: Quat| [r.w, r.x, r.y, r.z];
+    for (k, part) in [
+        v(b.end_a.force),
+        v(b.end_a.torque),
+        v(b.end_b.force),
+        v(b.end_b.torque),
+    ]
+    .iter()
+    .enumerate()
+    {
+        out[3 * k..3 * k + 3].copy_from_slice(part);
+    }
+    out[12..16].copy_from_slice(&q(b.rotation_a));
+    out[16..20].copy_from_slice(&q(b.rotation_b));
+    out
+}
+
+/// `ChFfrfBeamRecovery::Recover` of the beam `index` of the held result. DATA holds the frame (position, wxyz) and
+/// the end vector `u` (12). Returns the 20 values of a recovered beam (end_a force, torque, end_b force, torque,
+/// rotation_a, rotation_b in wxyz), or 0 with DATA unchanged.
+#[no_mangle]
+pub extern "C" fn ffrf_beam_recover(index: usize) -> usize {
+    let input = Input::take();
+    let out = RESULT.with_borrow(|r| {
+        let beam = r.as_ref()?.beam_recovery.get(index)?;
+        let (frame, u) = input.split_first_chunk::<7>()?;
+        let u: &[f64; 12] = u.try_into().ok()?;
+        match beam.recover(&pose(*frame), u) {
+            Ok(b) => Some(beam_fields(&b).to_vec()),
+            Err(e) => {
+                ERROR.set(e.0);
+                None
+            }
+        }
+    });
+    out.map_or(0, |out| input.publish_within(out, 20))
+}
+
+/// `ChFfrfRecoveredBeam::Section` and `SectionRotation` at `eta`. DATA holds the 20 values of a recovered beam;
+/// returns the section force, torque and rotation (wxyz), 10 values, or 0 with DATA unchanged.
+#[no_mangle]
+pub extern "C" fn ffrf_beam_section(eta: f64) -> usize {
+    let input = Input::take();
+    let Ok(&v) = <&[f64; 20]>::try_from(&input[..]) else {
+        ERROR.set("FFRF recovered beam needs 20 values".into());
+        return 0;
+    };
+    let vec = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
+    let quat = |k: usize| Quat::new(v[k], v[k + 1], v[k + 2], v[k + 3]);
+    let beam = RecoveredBeam {
+        end_a: Wrench {
+            force: vec(0),
+            torque: vec(3),
+        },
+        end_b: Wrench {
+            force: vec(6),
+            torque: vec(9),
+        },
+        rotation_a: quat(12),
+        rotation_b: quat(16),
+    };
+    match beam
+        .section(eta)
+        .and_then(|w| Ok((w, beam.section_rotation(eta)?)))
+    {
+        Ok((w, r)) => input.publish_within(
+            vec![
+                w.force.x, w.force.y, w.force.z, w.torque.x, w.torque.y, w.torque.z, r.w, r.x, r.y,
+                r.z,
+            ],
+            10,
+        ),
+        Err(e) => {
+            ERROR.set(e.0);
+            0
+        }
+    }
+}
+
+/// `ChFfrfReductionResult::WriteVTK` of the held result as text in the byte buffer of `surface_bytes`. DATA holds the
+/// frame (position, wxyz) and the `nq` elastic coordinates; returns the text length, or 0 with the message for
+/// [ffrf_reduction_error].
+#[no_mangle]
+pub extern "C" fn ffrf_reduction_vtk() -> usize {
+    let input = Input::take();
+    let text = RESULT.with_borrow(|r| {
+        let r = r
+            .as_ref()
+            .ok_or_else(|| ReductionError("FFRF reduction result is missing".into()))?;
+        let (frame, q) = input
+            .split_first_chunk::<7>()
+            .ok_or_else(|| ReductionError("FFRF recovery q is nonfinite or incomplete".into()))?;
+        r.write_vtk(&pose(*frame), q)
+    });
+    drop(input);
+    publish_text(text)
+}
+
+fn publish_text(text: Result<String, ReductionError>) -> usize {
+    match text {
+        Ok(text) => {
+            let size = text.len();
+            INPUT.set(text.into_bytes());
+            size
+        }
+        Err(e) => rejected(e),
+    }
+}
+
+/// `ChFfrfReductionResult::WriteFile` of the held result: the component document in the byte buffer of
+/// `surface_bytes`. Returns its length, or 0 with the message for [ffrf_reduction_error].
+#[no_mangle]
+pub extern "C" fn ffrf_component_write() -> usize {
+    let text = RESULT.with_borrow(|r| match r.as_ref() {
+        Some(r) => r.write_file(),
+        None => Err(ReductionError("FFRF reduction result is missing".into())),
+    });
+    publish_text(text)
+}
+
+/// `ChFfrfReductionResult::ReadFile`. The byte buffer of `input_buffer` holds the file name (at most 4096 bytes, used
+/// in the messages) and the document, of the given lengths; the document is limited to [crate::ffrf::component::MAX_COMPONENT_BYTES]. Keeps
+/// the result and returns its node count, or 0 with the previous result kept and the message for
+/// [ffrf_reduction_error].
+#[no_mangle]
+pub extern "C" fn ffrf_component_read(name: usize, text: usize) -> usize {
+    let result = INPUT.with_borrow(|bytes| {
+        if name > 4096 || name.checked_add(text) != Some(bytes.len()) {
+            return Err(ReductionError(
+                "FFRF component input has invalid lengths".into(),
+            ));
+        }
+        let (file, text) = bytes.split_at(name);
+        let file = std::str::from_utf8(file)
+            .map_err(|_| ReductionError("FFRF component file name is not UTF-8".into()))?;
+        ReductionResult::read_file(file, text)
+    });
+    match result {
+        Ok(result) => {
+            let n = result.reference_positions.len();
+            RESULT.set(Some(result));
+            n
+        }
+        Err(e) => rejected(e),
     }
 }
 

@@ -14,7 +14,7 @@ use crate::{
     cms::matrix::Mat,
     dense::Cholesky,
     ffrf::measured_limit,
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec3, Wrench},
 };
 use std::fmt;
 
@@ -51,7 +51,7 @@ impl fmt::Display for ReductionError {
 
 impl std::error::Error for ReductionError {}
 
-fn fail<T>(text: impl Into<String>) -> Result<T, ReductionError> {
+pub(super) fn fail<T>(text: impl Into<String>) -> Result<T, ReductionError> {
     Err(ReductionError(text.into()))
 }
 
@@ -123,11 +123,138 @@ pub struct SolidRecovery {
     pub stress: [[f64; 12]; 6],
 }
 
+/// `ChFfrfBeamRecovery`: the linear end loads of an Euler beam as a function of its end displacements and elastic
+/// rotation vectors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BeamRecovery {
+    /// `element_index`: source element index in the mesh.
+    pub element_index: u32,
+    /// `node_a`, `node_b`: node-table indices of the two ends (both 6-DOF nodes).
+    pub node_a: u32,
+    pub node_b: u32,
+    /// `reference_rotation`: element axes (x along the beam) in the frame basis.
+    pub reference_rotation: Quat,
+    /// `stiffness`: 12 x 12 element stiffness in element axes, end a then end b, each translation then rotation.
+    pub stiffness: [[f64; 12]; 12],
+    /// `section_shape`: the section outline for display as polylines of (y, z) points in section axes (the
+    /// `ChBeamSectionShape` of the C++, held by its points); empty without a shape.
+    pub section_shape: Vec<Vec<[f64; 2]>>,
+}
+
+/// `ChFfrfRecoveredBeam`: the end loads and the current section axes of one beam.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RecoveredBeam {
+    /// `end_a`, `end_b`: force and moment that the element applies to each end node, in that end's current section
+    /// axes (forces in the units of the model, moments in force times length).
+    pub end_a: Wrench,
+    pub end_b: Wrench,
+    /// `rotation_a`, `rotation_b`: absolute orientation of the section axes at each end.
+    pub rotation_a: Quat,
+    pub rotation_b: Quat,
+}
+
+fn section_eta(eta: f64) -> Result<(), ReductionError> {
+    if !(-1.0..=1.0).contains(&eta) {
+        return fail(format!(
+            "FFRF section coordinate eta={} is outside the element",
+            crate::cxx_text::fixed_point(eta, 6)
+        ));
+    }
+    Ok(())
+}
+
+impl RecoveredBeam {
+    /// `Section`: the section load at the element coordinate `eta` in [-1, 1], linear between the positive section
+    /// faces of the two ends, so that -1 and 1 return `-end_a` and `end_b` exactly.
+    pub fn section(&self, eta: f64) -> Result<Wrench, ReductionError> {
+        section_eta(eta)?;
+        let (a, b) = (0.5 * (1. - eta), 0.5 * (1. + eta));
+        Ok(Wrench {
+            force: -self.end_a.force * a + self.end_b.force * b,
+            torque: -self.end_a.torque * a + self.end_b.torque * b,
+        })
+    }
+
+    /// `SectionRotation`: the normalized blend of the two end orientations at `eta`, on the hemisphere of `rotation_a`.
+    pub fn section_rotation(&self, eta: f64) -> Result<Quat, ReductionError> {
+        section_eta(eta)?;
+        let b = if self.rotation_a.dot(self.rotation_b) < 0. {
+            self.rotation_b * -1.
+        } else {
+            self.rotation_b
+        };
+        let (wa, wb) = (0.5 * (1. - eta), 0.5 * (1. + eta));
+        let a = self.rotation_a;
+        Ok(Quat {
+            w: a.w * wa + b.w * wb,
+            x: a.x * wa + b.x * wb,
+            y: a.y * wa + b.y * wb,
+            z: a.z * wa + b.z * wb,
+        }
+        .normalized())
+    }
+}
+
+impl BeamRecovery {
+    /// `Recover`: the end loads and section axes at the frame and the end vector `u` (displacement and elastic rotation
+    /// vector of end a, then of end b, in frame axes). The moment is `L(theta)` times the moment part of `K u` in the
+    /// current section axes, `L` the inverse left Jacobian ([crate::ffrf::inverse_left]).
+    pub fn recover(&self, frame: &Frame, u: &[f64; 12]) -> Result<RecoveredBeam, ReductionError> {
+        let r = self.reference_rotation;
+        let part = |k: usize| Vec3::new(u[k], u[k + 1], u[k + 2]);
+        let mut local = [0.; 12];
+        let mut theta = [Vec3::ZERO; 2];
+        for i in 0..2 {
+            theta[i] = part(6 * i + 3);
+            if exceeds(theta[i].norm(), std::f64::consts::PI - 1e-6) {
+                let node = [self.node_a, self.node_b][i];
+                return fail(format!("FFRF recovery: elastic rotation of node {node} reaches the principal chart cut"));
+            }
+            for (k, v) in [
+                r.conjugate().rotate(part(6 * i)),
+                r.conjugate().rotate(theta[i]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                local[6 * i + 3 * k..6 * i + 3 * k + 3].copy_from_slice(&[v.x, v.y, v.z]);
+            }
+        }
+        let gradient = self.stiffness.map(|row| crate::dense::dot(&row, &local));
+        let mut ends = [(Wrench::default(), Quat::IDENTITY); 2];
+        for (i, end) in ends.iter_mut().enumerate() {
+            let elastic = crate::rotation_spline::from_rot_vec(theta[i]);
+            let g = |k: usize| r.rotate(Vec3::new(gradient[k], gradient[k + 1], gradient[k + 2]));
+            let (force, moment) = (g(6 * i), g(6 * i + 3));
+            let l = crate::ffrf::inverse_left(theta[i])
+                .ok_or_else(|| ReductionError("FFRF recovery: nonfinite rotation".into()))?;
+            let lm = Vec3::new(
+                l[0][0] * moment.x + l[0][1] * moment.y + l[0][2] * moment.z,
+                l[1][0] * moment.x + l[1][1] * moment.y + l[1][2] * moment.z,
+                l[2][0] * moment.x + l[2][1] * moment.y + l[2][2] * moment.z,
+            );
+            end.0 = Wrench {
+                force: r.conjugate().rotate(elastic.conjugate().rotate(force)),
+                torque: r.conjugate().rotate(lm),
+            };
+            end.1 = frame.rotation * elastic * r;
+        }
+        Ok(RecoveredBeam {
+            end_a: ends[0].0,
+            end_b: ends[1].0,
+            rotation_a: ends[0].1,
+            rotation_b: ends[1].1,
+        })
+    }
+}
+
 /// `ChFfrfRecoveredState`: the deformed state recovered from a frame and the elastic coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecoveredState {
     /// `nodes`: absolute frames in source node order; orientation is meaningful only for xyzrot nodes.
     pub nodes: Vec<Frame>,
+    /// `beams`: loads and section axes per [BeamRecovery].
+    pub beams: Vec<RecoveredBeam>,
     /// `solids`: stress per [SolidRecovery], frame basis.
     pub solids: Vec<[f64; 6]>,
 }
@@ -161,6 +288,8 @@ pub struct ReductionResult {
     pub num_dynamic_modes: u32,
     /// `fixed_interface_eigenvalues`: the retained squared angular frequencies.
     pub fixed_interface_eigenvalues: Vec<f64>,
+    /// `beam_recovery`: Euler beams.
+    pub beam_recovery: Vec<BeamRecovery>,
     /// `solid_recovery`: linear tetrahedra.
     pub solid_recovery: Vec<SolidRecovery>,
     /// `surface`: the outer triangles of the solid elements ([SurfaceBuilder]).
@@ -985,6 +1114,15 @@ impl ReductionResult {
                 rotation,
             ));
         }
+        let mut beams = Vec::with_capacity(self.beam_recovery.len());
+        for beam in &self.beam_recovery {
+            let mut ends = [0.; 12];
+            for (i, node) in [beam.node_a, beam.node_b].into_iter().enumerate() {
+                let row = self.node_dof_offsets[node as usize] as usize;
+                ends[6 * i..6 * i + 6].copy_from_slice(&u[row..row + 6]);
+            }
+            beams.push(beam.recover(frame, &ends)?);
+        }
         let solids = self
             .solid_recovery
             .iter()
@@ -997,6 +1135,73 @@ impl ReductionResult {
                 s.stress.map(|r| crate::dense::dot(&r, &local))
             })
             .collect();
-        Ok(RecoveredState { nodes, solids })
+        Ok(RecoveredState {
+            nodes,
+            beams,
+            solids,
+        })
+    }
+
+    /// `WriteVTK`: the recovered state as a legacy ASCII VTK unstructured grid (points in absolute coordinates, beams
+    /// as lines and tetrahedra as cells; point displacements in frame axes; cell axial force, von Mises stress and
+    /// stress tensor in the frame basis), returned as text in place of the C++ file. Numbers use 17 significant digits.
+    pub fn write_vtk(&self, frame: &Frame, q: &[f64]) -> Result<String, ReductionError> {
+        use std::fmt::Write;
+        let state = self.recover(frame, q)?;
+        let u = self.displacements(q).unwrap_or_default();
+        let g = |x: f64| crate::cxx_text::general(x, 17);
+        let n = self.reference_positions.len();
+        let (nb, ns) = (self.beam_recovery.len(), self.solid_recovery.len());
+        let cells = nb + ns;
+        let mut out = format!("# vtk DataFile Version 3.0\nChFfrf recovered state\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS {n} double\n");
+        for node in &state.nodes {
+            let p = node.position;
+            let _ = writeln!(out, "{} {} {}", g(p.x), g(p.y), g(p.z));
+        }
+        let _ = writeln!(out, "CELLS {cells} {}", 3 * nb + 5 * ns);
+        for beam in &self.beam_recovery {
+            let _ = writeln!(out, "2 {} {}", beam.node_a, beam.node_b);
+        }
+        for solid in &self.solid_recovery {
+            let [a, b, c, d] = solid.nodes;
+            let _ = writeln!(out, "4 {a} {b} {c} {d}");
+        }
+        let _ = writeln!(out, "CELL_TYPES {cells}");
+        out.push_str(&"3\n".repeat(nb));
+        out.push_str(&"10\n".repeat(ns));
+        let _ = write!(out, "POINT_DATA {n}\nVECTORS displacement double\n");
+        for &row in &self.node_dof_offsets[..n] {
+            let row = row as usize;
+            let _ = writeln!(out, "{} {} {}", g(u[row]), g(u[row + 1]), g(u[row + 2]));
+        }
+        if cells == 0 {
+            return Ok(out);
+        }
+        let _ = write!(
+            out,
+            "CELL_DATA {cells}\nSCALARS beam_axial_force double 1\nLOOKUP_TABLE default\n"
+        );
+        for beam in &state.beams {
+            let _ = writeln!(out, "{}", g(beam.section(0.)?.force.x));
+        }
+        out.push_str(&"0\n".repeat(ns));
+        out.push_str("SCALARS von_mises_stress double 1\nLOOKUP_TABLE default\n");
+        out.push_str(&"0\n".repeat(nb));
+        for s in &state.solids {
+            let von_mises = (0.5
+                * ((s[0] - s[1]) * (s[0] - s[1])
+                    + (s[1] - s[2]) * (s[1] - s[2])
+                    + (s[2] - s[0]) * (s[2] - s[0]))
+                + 3. * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]))
+                .sqrt();
+            let _ = writeln!(out, "{}", g(von_mises));
+        }
+        out.push_str("TENSORS stress double\n");
+        out.push_str(&"0 0 0 0 0 0 0 0 0\n".repeat(nb));
+        for s in &state.solids {
+            let t = [s[0], s[3], s[5], s[3], s[1], s[4], s[5], s[4], s[2]].map(g);
+            let _ = writeln!(out, "{}", t.join(" "));
+        }
+        Ok(out)
     }
 }
