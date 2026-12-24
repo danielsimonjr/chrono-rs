@@ -129,16 +129,79 @@ impl WheeledVehicle {
     pub fn install(
         spec: &VehicleSpec,
         power: Option<&ShaftPowertrainSpec>,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+    ) -> Option<Self> {
+        Self::install_assembly(spec, power, systems, frame, speed, [0.; 4])
+    }
+
+    /// [Self::install] with initial wheel angular velocities in rad/s, front
+    /// left, front right, rear left, rear right: `SetInitWheelAngVel` of the
+    /// model vehicle classes before `Initialize`. Each suspension gives its
+    /// spindle the angular velocity `omega` about the spindle Y axis relative
+    /// to the chassis (ChDoubleWishbone::InitializeSide
+    /// `SetAngVelLocal(0, omega, 0)`) and its axle shaft the speed `-omega`.
+    /// Positive values roll the vehicle forward.
+    ///
+    /// With `compiled_quirks` false the vehicle starts consistent with its
+    /// joints, as documented for a vehicle that starts in motion: every body
+    /// takes the chassis motion at its center and the driveline and
+    /// powertrain shafts take the speeds that the axle shafts impose. With
+    /// `true` it starts in the state of the C++ Initialize: only the chassis
+    /// moves at `speed`, the other bodies start at rest apart from the
+    /// spindle spin, and every shaft but the axle shafts starts at rest, so
+    /// the first step takes up the axle speeds in the driveline (a rear
+    /// wheel set to 8 rad/s on the Sedan at rest turns at 1.1 rad/s after
+    /// it).
+    /// Invalid input, such as a value that is not finite, leaves the three
+    /// systems unchanged.
+    pub fn install_spinning(
+        spec: &VehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
         (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
         frame: Frame,
         speed: f64,
+        omega: [f64; 4],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let first = world.bodies().len();
+        let first_shaft = train.shafts.len();
+        let car =
+            Self::install_assembly(spec, power, (world, train, couplings), frame, speed, omega)?;
+        if compiled_quirks {
+            let chassis: Vec<usize> = std::iter::once(&car.car.chassis)
+                .chain(&car.car.rear_chassis)
+                .map(|c| c.body)
+                .collect();
+            for id in (first..world.bodies().len()).filter(|id| !chassis.contains(id)) {
+                world.body_mut(id)?.velocity = Vec3::ZERO;
+            }
+            let axles: Vec<usize> = [&car.car.front, &car.car.rear]
+                .into_iter()
+                .flat_map(|a| a.shafts())
+                .collect();
+            for id in (first_shaft..train.shafts.len()).filter(|id| !axles.contains(id)) {
+                train.shafts[id].speed = 0.;
+            }
+        }
+        Some(car)
+    }
+
+    fn install_assembly(
+        spec: &VehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: [f64; 4],
     ) -> Option<Self> {
         let first = world.bodies().len();
         spec.install_with(
             (world, train, couplings),
             frame,
             speed,
-            [0.; 4],
+            omega,
             |car, world, train, links| {
                 let steering_angle = match spec.steering_angle {
                     Some(angle) => Some(angle),

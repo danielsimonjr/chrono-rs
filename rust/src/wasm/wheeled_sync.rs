@@ -171,7 +171,9 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
 /// (ChEngineShafts and a shaft transmission) or simple files
 /// (ChEngineSimple or ChEngineSimpleMap with ChAutomaticTransmissionSimpleMap
 /// or ChAutomaticTransmissionSimpleCVT). The reference frame is placed at the pose, moving
-/// forward at `speed` m/s; the spindles start at rest. DATA receives the
+/// forward at `speed` m/s, with the wheel angular velocities `omega_*` in
+/// rad/s and `compiled_quirks` 0 or 1 ([WheeledVehicle::install_spinning]:
+/// `SetInitWheelAngVel`). DATA receives the
 /// body count, the chassis body, the four wheels (front left to rear right),
 /// the four hub brakes, the steering actuator, 1 with a powertrain or 0 and
 /// the driveshaft of the driveline.
@@ -187,8 +189,16 @@ pub extern "C" fn wheeled_sync_add(
     qy: f64,
     qz: f64,
     speed: f64,
+    omega_fl: f64,
+    omega_fr: f64,
+    omega_rl: f64,
+    omega_rr: f64,
+    compiled_quirks: u32,
 ) -> usize {
     let source = super::world_source();
+    if compiled_quirks > 1 {
+        return 0;
+    }
     if with_vehicle(|_| ()).is_some() {
         return 0;
     }
@@ -205,12 +215,14 @@ pub extern "C" fn wheeled_sync_add(
         TRAIN.with_borrow_mut(|train| {
             COUPLINGS.with_borrow_mut(|couplings| {
                 let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
-                let mut car = WheeledVehicle::install(
+                let mut car = WheeledVehicle::install_spinning(
                     &spec,
                     shafts.as_ref(),
                     (&mut w, &mut t, &mut c),
                     frame,
                     speed,
+                    [omega_fl, omega_fr, omega_rl, omega_rr],
+                    compiled_quirks == 1,
                 )?;
                 if let Some(p) = simple {
                     car.initialize_simple_powertrain(p)?;

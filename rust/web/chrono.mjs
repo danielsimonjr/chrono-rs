@@ -11265,13 +11265,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // driveline and hub brakes, and optionally the texts of an engine and a transmission file for a
         // ChPowertrainAssembly: EngineShafts with a shafts transmission, or EngineSimple or EngineSimpleMap with
         // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
-        // restore of a checkpoint without the vehicle removes the first. checkpoint() saves the drive mode, the
+        // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
+        // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the
+        // chassis moves and the driveline shafts start at rest) set the start. checkpoint() saves the drive mode, the
         // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");
-            const { engine, transmission, ...pose } = options;
+            const { engine, transmission, spin = [0, 0, 0, 0], compiledQuirks = false, ...pose } = options;
             check((engine === undefined) === (transmission === undefined));
+            check(Array.isArray(spin) && spin.length === 4 && spin.every(Number.isFinite) &&
+                typeof compiledQuirks === "boolean");
             const power = engine === undefined ? ["", ""] : [engine, transmission];
             check(power.every(t => typeof t === "string" && !t.includes("\0")));
             const motion = vehiclePose(pose);
@@ -11283,10 +11287,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 fields.push(name, text);
             }
             writeText(wasm, fields.join("\0"));
-            const size = wasm.wheeled_sync_add(...motion);
+            const size = wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0);
             check(size === 13);
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];
+            refreshTrain();
             return {
                 chassis: data[1],
                 wheels: data.slice(2, 6),
