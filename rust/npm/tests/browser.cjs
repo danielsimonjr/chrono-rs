@@ -1,11 +1,12 @@
 // node rust/npm/tests/browser.cjs APP_DIR, where APP_DIR/node_modules holds the installed package (tarball.sh
 // leaves one in WORK_DIR/app). Serves APP_DIR over HTTP and runs, in Chromium without a GPU, the browser example
-// of the packed README on a page and the loader in a module worker. Set CHROMIUM_PATH to use a system Chromium.
+// of the packed README on a page and the loader in a module worker. Set CHROMIUM_PATH to use a system Chromium,
+// and BROWSER=firefox or BROWSER=webkit for the other Playwright engines (after npx playwright install ENGINE).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { chromium } = require("playwright");
+const playwright = require("playwright");
 
 const TYPES = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm" };
 
@@ -41,10 +42,12 @@ async function main(app) {
     });
     await new Promise(done => server.listen(0, "127.0.0.1", done));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const browser = await chromium.launch({
+    const engine = process.env.BROWSER ?? "chromium";
+    assert.ok(["chromium", "firefox", "webkit"].includes(engine), `Unknown BROWSER ${engine}`);
+    const browser = await playwright[engine].launch(engine === "chromium" ? {
         headless: true, executablePath: process.env.CHROMIUM_PATH,
         args: ["--disable-gpu", "--disable-features=WebGPU,WebGPUService"],
-    });
+    } : { headless: true });
     try {
         const page = await browser.newPage();
         const errors = [];
@@ -74,7 +77,7 @@ async function main(app) {
         await browser.close();
         server.close();
     }
-    console.log("Browser page and module worker loaded the installed package.");
+    console.log(`${engine}: the browser page and a module worker loaded the installed package.`);
 }
 
 main(...process.argv.slice(2)).catch(error => {
