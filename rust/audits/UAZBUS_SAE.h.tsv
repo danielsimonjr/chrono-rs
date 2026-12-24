@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 UAZBUS_SAE()	46	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
 UAZBUS_SAE(ChSystem* system)	47	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
-~UAZBUS_SAE()	49	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+~UAZBUS_SAE()	49	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	51	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	52	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
 SetChassisFixed(bool val)	54	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
