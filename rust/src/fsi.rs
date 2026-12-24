@@ -15,7 +15,8 @@ use crate::{
     physics::{self, Body, System},
     sph::run::{self, BodyState},
 };
-use std::collections::BTreeMap;
+use crate::{functions::ScalarFunction, timer::Timer};
+use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -58,11 +59,22 @@ pub trait FluidPhase: Clone {
     /// `OnExchangeSolidForces` and `StoreSolidForces` for body `i`: the force (N) and the
     /// torque about the body position (N m), both in absolute axes.
     fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)>;
+    /// `SetGravitationalAcceleration` (m/s²); false, unchanged, for a refused vector.
+    fn set_gravity(&mut self, gravity: Vec3) -> bool;
+    /// `GetCurrentStepSize`: the step size (s) that the fluid asks for, None for the fixed step
+    /// of the coupling (`GetStepSize`).
+    fn current_step_size(&self) -> Option<f64> {
+        None
+    }
 }
 
 impl FluidPhase for run::System {
     fn num_bodies(&self) -> usize {
         run::System::num_bodies(self)
+    }
+
+    fn current_step_size(&self) -> Option<f64> {
+        run::System::current_step_size(self)
     }
 
     fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool {
@@ -75,6 +87,10 @@ impl FluidPhase for run::System {
 
     fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
         self.body_load(i)
+    }
+
+    fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        run::System::set_gravity(self, gravity)
     }
 }
 
@@ -94,6 +110,7 @@ pub struct SpringFluid {
     axis: Vec3,
     time: f64,
     frames: usize,
+    gravity: Vec3,
 }
 
 impl SpringFluid {
@@ -113,12 +130,18 @@ impl SpringFluid {
             axis,
             time: 0.,
             frames: 0,
+            gravity: Vec3::ZERO,
         })
     }
 
     /// The fluid clock (s) and the number of fluid steps.
     pub fn clock(&self) -> (f64, usize) {
         (self.time, self.frames)
+    }
+
+    /// The gravity that the coupling last handed to the stub (m/s²); the stub load ignores it.
+    pub fn gravity(&self) -> Vec3 {
+        self.gravity
     }
 }
 
@@ -159,15 +182,104 @@ impl FluidPhase for SpringFluid {
     fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
         self.loads.get(i).copied()
     }
+
+    fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        let ok = gravity.is_finite();
+        if ok {
+            self.gravity = gravity;
+        }
+        ok
+    }
+}
+
+/// `ChFsiSystem::SetFrameAcceleration`: the unit direction and the acceleration `a(t)` (m/s²) of
+/// a non-inertial frame. Before each coupling step at time `t` the coupling hands both systems the
+/// gravity `g - a(t) direction` (`ApplyFrameAcceleration`), where `g` is the gravity set with
+/// [FsiSystem::set_gravity] or else the multibody gravity at the first step.
+#[derive(Clone)]
+pub struct FrameAcceleration {
+    direction: Vec3,
+    acceleration: Rc<dyn ScalarFunction>,
+}
+
+impl FrameAcceleration {
+    /// None for a zero or non-finite direction (the C++ asserts a positive length).
+    pub fn new(direction: Vec3, acceleration: Rc<dyn ScalarFunction>) -> Option<Self> {
+        let length = direction.norm();
+        (direction.is_finite() && length > 0.).then(|| Self {
+            direction: direction * (1. / length),
+            acceleration,
+        })
+    }
+
+    /// The unit direction.
+    pub fn direction(&self) -> Vec3 {
+        self.direction
+    }
+
+    /// The frame acceleration at time `t` (s), m/s².
+    pub fn value(&self, t: f64) -> f64 {
+        self.acceleration.value(t)
+    }
+}
+
+impl std::fmt::Debug for FrameAcceleration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameAcceleration")
+            .field("direction", &self.direction)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for FrameAcceleration {
+    fn eq(&self, other: &Self) -> bool {
+        self.direction == other.direction && Rc::ptr_eq(&self.acceleration, &other.acceleration)
+    }
+}
+
+/// `ChFsiSystem::MBDCallback`: `Advance(step, threshold)` replaces the multibody phase of a
+/// coupling step (`AdvanceMBS`), for a multibody system that another solver advances. It gets
+/// the multibody system, the coupling step and the threshold `1e-6` times the multibody step
+/// (s); an error refuses the coupling step with both systems unchanged.
+pub type MbdAdvance = dyn Fn(&mut System, f64, f64) -> Result<(), Error>;
+
+/// The wall-clock measurements of the last coupling step (s), all zero unless
+/// [FsiSystem::set_clock] gave a clock. `step` (`GetTimerStep`) spans both phases, and with
+/// SEQUENTIAL also the exchanges; `cfd` and `mbd` (`GetTimerCFD`, `GetTimerMBD`, the
+/// `GetTimerStep` of each system) span the last sub-step of that phase, or with an
+/// [MbdAdvance] the whole callback; `fsi` (`GetTimerFSI`) sums the exchanges.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Timers {
+    pub step: f64,
+    pub cfd: f64,
+    pub mbd: f64,
+    pub fsi: f64,
 }
 
 /// `ChFsiSystemSPH`: a fluid phase, by default the explicit SPH step, and the multibody bodies
 /// that it couples. Body `i` of the fluid (in the order of [run::System::add_body]) is the body
 /// `bodies[i]` of the [physics::System], whose markers sit in its center-of-mass frame. Units
 /// are SI.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct FsiSystem<F: FluidPhase = run::System> {
     fluid: F,
+    verbose: bool,
+    /// `m_gravity` once set (`m_gravity_set`).
+    gravity: Option<Vec3>,
+    frame: Option<FrameAcceleration>,
+    mbd: Option<Rc<MbdAdvance>>,
+    clock: Option<fn() -> u64>,
+    timers: Timers,
+    rtf: f64,
+    ratio_mbd: f64,
+    /// The RTF of the last fluid and multibody sub-steps (`GetRtfCFD`, `GetRtfMBD`).
+    phase_rtf: (f64, f64),
+    /// `compiled_quirks`: the first multibody sub-step of a coupling step takes the gravity of
+    /// the previous coupling step, as the compiled ChFsiSystem does.
+    compiled_quirks: bool,
+    /// The gravity of the last multibody sub-step (m/s²): the force that `ChBody::UpdateForces`
+    /// caches at the `ChSystem::Update` that ends each step; None before the first step.
+    cached_gravity: Option<Vec3>,
     /// Index of each FSI body in the multibody system and of its force accumulator
     /// (`fsi_accumulator`).
     bodies: Vec<(usize, usize)>,
@@ -176,6 +288,49 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     step_mbd: f64,
     time: f64,
     loads: Vec<(Vec3, Vec3)>,
+}
+
+impl<F: FluidPhase + std::fmt::Debug> std::fmt::Debug for FsiSystem<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FsiSystem")
+            .field("fluid", &self.fluid)
+            .field("bodies", &self.bodies)
+            .field("scheme", &self.scheme)
+            .field("step_cfd", &self.step_cfd)
+            .field("step_mbd", &self.step_mbd)
+            .field("time", &self.time)
+            .field("frame", &self.frame)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
+    /// Equal states; a callback compares by identity.
+    fn eq(&self, o: &Self) -> bool {
+        let same_mbd = match (&self.mbd, &o.mbd) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        };
+        self.fluid == o.fluid
+            && self.bodies == o.bodies
+            && self.scheme == o.scheme
+            && self.step_cfd == o.step_cfd
+            && self.step_mbd == o.step_mbd
+            && self.time == o.time
+            && self.loads == o.loads
+            && self.verbose == o.verbose
+            && self.gravity == o.gravity
+            && self.frame == o.frame
+            && same_mbd
+            && self.clock.is_some() == o.clock.is_some()
+            && self.timers == o.timers
+            && self.rtf.to_bits() == o.rtf.to_bits()
+            && self.ratio_mbd.to_bits() == o.ratio_mbd.to_bits()
+            && self.phase_rtf == o.phase_rtf
+            && self.compiled_quirks == o.compiled_quirks
+            && self.cached_gravity == o.cached_gravity
+    }
 }
 
 /// `ChFsiInterface::StoreSolidStates` and `ChFsiFluidSystemSPH::LoadSolidStates`: the center of
@@ -232,6 +387,17 @@ impl<F: FluidPhase> FsiSystem<F> {
         *system = work;
         Ok(Self {
             fluid,
+            verbose: true,
+            gravity: None,
+            frame: None,
+            mbd: None,
+            clock: None,
+            timers: Timers::default(),
+            rtf: -1.,
+            ratio_mbd: -1.,
+            phase_rtf: (0., 0.),
+            compiled_quirks: false,
+            cached_gravity: None,
             loads: vec![(Vec3::ZERO, Vec3::ZERO); list.len()],
             bodies: list,
             scheme: CouplingScheme::Concurrent,
@@ -250,6 +416,17 @@ impl<F: FluidPhase> FsiSystem<F> {
         self.scheme
     }
 
+    /// `SetStepSizeCFD` after construction (s): the fixed fluid step of the following coupling
+    /// steps (the variable step of the fluid, if on, still takes precedence). False, with the step
+    /// unchanged, for a step that is not positive.
+    pub fn set_step_size_cfd(&mut self, step: f64) -> bool {
+        let ok = step.is_finite() && step > 0.;
+        if ok {
+            self.step_cfd = step;
+        }
+        ok
+    }
+
     /// `SetStepsizeMBD` (s). False, with the step unchanged, for a step that is not positive.
     pub fn set_step_size_mbd(&mut self, step: f64) -> bool {
         let ok = step.is_finite() && step > 0.;
@@ -266,6 +443,168 @@ impl<F: FluidPhase> FsiSystem<F> {
 
     pub fn fluid(&self) -> &F {
         &self.fluid
+    }
+
+    /// `GetFluidSystem` for changes between coupling steps.
+    pub fn fluid_mut(&mut self) -> &mut F {
+        &mut self.fluid
+    }
+
+    /// `AttachFluidSystem`: replace the fluid phase, which must hold the same number of FSI
+    /// bodies; it takes the current body states. False, unchanged, otherwise.
+    pub fn attach_fluid_system(&mut self, mut fluid: F, system: &System) -> bool {
+        if fluid.num_bodies() != self.bodies.len() {
+            return false;
+        }
+        for (i, &(id, _)) in self.bodies.iter().enumerate() {
+            match system.body(id) {
+                Some(b) if fluid.load_solid_state(i, solid_state(b)) => {}
+                _ => return false,
+            }
+        }
+        self.fluid = fluid;
+        true
+    }
+
+    /// `AttachMultibodySystem`: couple the fluid with the bodies `bodies` of another multibody
+    /// system from the next step on, one per FSI body and in their order. Each gets the force
+    /// accumulator of its fluid loads and the fluid takes its state; the step sizes, the gravity
+    /// of the new system and the time stay. The caller hands this system to [Self::step]. False,
+    /// both unchanged, for another body count, an unknown or repeated body or one without a free
+    /// accumulator slot.
+    pub fn attach_multibody_system(&mut self, system: &mut System, bodies: &[usize]) -> bool {
+        let repeated = (1..bodies.len()).any(|i| bodies[..i].contains(&bodies[i]));
+        let fluid = self.fluid.clone();
+        let Ok(new) = (if repeated {
+            Err(Error::InvalidInput)
+        } else {
+            Self::new(fluid, system, bodies, self.step_cfd)
+        }) else {
+            return false;
+        };
+        self.fluid = new.fluid;
+        self.bodies = new.bodies;
+        self.loads = new.loads;
+        self.cached_gravity = None;
+        true
+    }
+
+    /// `compiled_quirks` (default false). The documented coupling hands every multibody sub-step
+    /// of a coupling step the gravity of that step (`ApplyFrameAcceleration`,
+    /// `SetGravitationalAcceleration`). The compiled C++ gives the first sub-step of each
+    /// coupling step after the first the gravity of the previous one: `ChBody::UpdateForces`
+    /// caches the gravity force at the `ChSystem::Update` that ends every `DoStepDynamics`
+    /// (ChBody.cpp:550), and `ChSystem::SetGravitationalAcceleration` does not refresh it. With
+    /// the quirk the built-in sub-steps reproduce that delay; an [MbdAdvance] callback steps the
+    /// system itself and is not affected.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
+    /// `SetVerbose` (default true). The port prints nothing; the flag is kept for the caller.
+    pub fn set_verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
+
+    pub fn verbose(&self) -> bool {
+        self.verbose
+    }
+
+    /// `SetGravitationalAcceleration` (m/s²): the gravity of both the fluid and the multibody
+    /// system, and the base gravity of a frame acceleration. False, both unchanged, for a vector
+    /// that either refuses.
+    pub fn set_gravity(&mut self, system: &mut System, gravity: Vec3) -> bool {
+        let mut fluid = self.fluid.clone();
+        if !(gravity.is_finite() && fluid.set_gravity(gravity)) {
+            return false;
+        }
+        self.fluid = fluid;
+        system.gravity = gravity;
+        self.gravity = Some(gravity);
+        true
+    }
+
+    /// The base gravity once set (m/s²), by [Self::set_gravity] or at the first step with a frame
+    /// acceleration.
+    pub fn gravity(&self) -> Option<Vec3> {
+        self.gravity
+    }
+
+    /// `SetFrameAcceleration`, or none.
+    pub fn set_frame_acceleration(&mut self, frame: Option<FrameAcceleration>) {
+        self.frame = frame;
+    }
+
+    pub fn frame_acceleration(&self) -> Option<&FrameAcceleration> {
+        self.frame.as_ref()
+    }
+
+    /// `RegisterMBDCallback`, or none to step the multibody system itself.
+    pub fn set_mbd_callback(&mut self, advance: Option<Rc<MbdAdvance>>) {
+        self.mbd = advance;
+    }
+
+    /// The wall clock of the timers in nanoseconds (`ChTimer`), or none: then the timers stay
+    /// zero and the real-time factors keep their values.
+    pub fn set_clock(&mut self, clock: Option<fn() -> u64>) {
+        self.clock = clock;
+    }
+
+    /// The timers of the last coupling step.
+    pub fn timers(&self) -> Timers {
+        self.timers
+    }
+
+    /// `GetRtf`: the step timer over the step, -1 before the first timed step.
+    pub fn rtf(&self) -> f64 {
+        self.rtf
+    }
+
+    /// `SetRtf`.
+    pub fn set_rtf(&mut self, rtf: f64) {
+        self.rtf = rtf;
+    }
+
+    /// `GetRatioMBD`: the multibody timer over the fluid timer, -1 before a timed step.
+    pub fn ratio_mbd(&self) -> f64 {
+        self.ratio_mbd
+    }
+
+    /// `GetRtfCFD` and `GetRtfMBD`: the RTF that each system computes for its last sub-step,
+    /// its timer over that sub-step (with an [MbdAdvance], the callback over the coupling step);
+    /// 0 before a timed step.
+    pub fn rtf_phases(&self) -> (f64, f64) {
+        self.phase_rtf
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.map_or(0, |c| c())
+    }
+
+    fn elapsed(&self, start: u64) -> f64 {
+        let mut t = Timer::default();
+        t.start_at(start, true);
+        let end = self.now().max(start);
+        t.stop_at(end);
+        t.read_at(end).map_or(0., |r| r.seconds)
+    }
+
+    // ApplyFrameAcceleration: the base gravity minus the frame acceleration at `time`.
+    fn apply_frame_acceleration(&mut self, system: &mut System, time: f64) -> Result<(), Error> {
+        let Some(frame) = &self.frame else {
+            return Ok(());
+        };
+        let base = *self.gravity.get_or_insert(system.gravity);
+        let gravity = base - frame.direction * frame.value(time);
+        if !(gravity.is_finite() && self.fluid.set_gravity(gravity)) {
+            return Err(Error::InvalidInput);
+        }
+        system.gravity = gravity;
+        Ok(())
     }
 
     /// The multibody index of each FSI body.
@@ -289,6 +628,16 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// step size remains (`AdvanceCFD`, `AdvanceMBS`). A step of more than [MAX_SUBSTEPS] steps
     /// of either phase is refused. On error both systems are unchanged.
     pub fn step(&mut self, system: &mut System, step: f64) -> Result<(), Error> {
+        let mut staged = self.begin_step(system, step)?;
+        while staged.advance()? {}
+        staged.finish(self, system);
+        Ok(())
+    }
+
+    /// Start [Self::step] as a [StagedStep], which runs one sub-step or exchange at a time: a
+    /// caller whose clock cannot be read during a call reads it between the stages. This system
+    /// and `system` stay as they are until [StagedStep::finish].
+    pub fn begin_step(&self, system: &System, step: f64) -> Result<StagedStep<F>, Error> {
         let most = MAX_SUBSTEPS as f64;
         if !(step.is_finite()
             && step > 0.
@@ -298,54 +647,32 @@ impl<F: FluidPhase> FsiSystem<F> {
             return Err(Error::InvalidInput);
         }
         let mut work = self.clone();
-        let mut sys = system.clone();
-        match work.scheme {
-            CouplingScheme::Concurrent => {
-                work.advance_mbs(&mut sys, step)?;
-                work.advance_cfd(step)?;
-                work.exchange_forces(&mut sys)?;
-                work.exchange_states(&sys)?;
-            }
-            CouplingScheme::Sequential => {
-                work.exchange_states(&sys)?;
-                work.advance_cfd(step)?;
-                work.exchange_forces(&mut sys)?;
-                work.advance_mbs(&mut sys, step)?;
-            }
-        }
-        work.time += step;
-        *self = work;
-        *system = sys;
-        Ok(())
-    }
-
-    fn advance_cfd(&mut self, step: f64) -> Result<(), Error> {
-        const MIN_STEP: f64 = 1e-6;
-        let threshold = 1e-6 * self.step_cfd;
-        let mut t = 0.;
-        while t < step {
-            let h = self.step_cfd.max(MIN_STEP).min(step - t);
-            if h <= threshold {
-                break;
-            }
-            self.fluid.do_step(h)?;
-            t += h;
-        }
-        Ok(())
-    }
-
-    fn advance_mbs(&self, system: &mut System, step: f64) -> Result<(), Error> {
-        let threshold = 1e-6 * self.step_mbd;
-        let mut t = 0.;
-        while t < step {
-            let h = self.step_mbd.min(step - t);
-            if h <= threshold {
-                break;
-            }
-            system.step(h).map_err(Error::Rigid)?;
-            t += h;
-        }
-        Ok(())
+        let mut system = system.clone();
+        work.apply_frame_acceleration(&mut system, self.time)?;
+        Ok(StagedStep {
+            start: work.now(),
+            stages: match work.scheme {
+                CouplingScheme::Concurrent => {
+                    &[Stage::Mbs, Stage::Cfd, Stage::StopTimer, Stage::Exchange]
+                }
+                CouplingScheme::Sequential => &[
+                    Stage::States,
+                    Stage::Cfd,
+                    Stage::Forces,
+                    Stage::Mbs,
+                    Stage::StopTimer,
+                ],
+            },
+            work,
+            system,
+            step,
+            t: 0.,
+            substeps: 0,
+            open: None,
+            timers: Timers::default(),
+            cfd: (0., 0.),
+            mbd: (0., 0.),
+        })
     }
 
     // OnExchangeSolidForces and ChFsiInterface::LoadSolidForces: the accumulator of each body
@@ -375,6 +702,155 @@ impl<F: FluidPhase> FsiSystem<F> {
             }
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    Mbs,
+    Cfd,
+    States,
+    Forces,
+    /// Both exchanges of the CONCURRENT scheme, under one timer.
+    Exchange,
+    StopTimer,
+}
+
+/// A coupling step of [FsiSystem::begin_step] in progress. [Self::advance] runs its next fluid
+/// sub-step, multibody sub-step or exchange; the clock of the system is read at both ends of each,
+/// the end only at the next call.
+#[derive(Clone)]
+pub struct StagedStep<F: FluidPhase> {
+    work: FsiSystem<F>,
+    system: System,
+    step: f64,
+    start: u64,
+    /// The stages left.
+    stages: &'static [Stage],
+    /// The time (s) and the number of sub-steps of the running phase.
+    t: f64,
+    substeps: usize,
+    /// The stage that runs, its clock reading and its length (s).
+    open: Option<(Stage, u64, f64)>,
+    timers: Timers,
+    /// The timer (s) and the length of the last sub-step of each phase.
+    cfd: (f64, f64),
+    mbd: (f64, f64),
+}
+
+impl<F: FluidPhase> StagedStep<F> {
+    /// Run the next sub-step or exchange. False once the coupling step is complete. An error ends
+    /// the step; drop it, the systems of [FsiSystem::begin_step] are unchanged.
+    pub fn advance(&mut self) -> Result<bool, Error> {
+        if let Some((stage, start, h)) = self.open.take() {
+            let seconds = self.work.elapsed(start);
+            match stage {
+                Stage::Cfd => self.cfd = (seconds, h),
+                Stage::Mbs => self.mbd = (seconds, h),
+                _ => self.timers.fsi += seconds,
+            }
+        }
+        while let Some((&stage, rest)) = self.stages.split_first() {
+            let start = match stage {
+                Stage::Cfd | Stage::Mbs => {
+                    if let Some(open) = self.substep(stage)? {
+                        self.open = Some(open);
+                        return Ok(true);
+                    }
+                    (self.t, self.substeps) = (0., 0);
+                    self.stages = rest;
+                    continue;
+                }
+                Stage::StopTimer => {
+                    self.timers.step = self.work.elapsed(self.start);
+                    self.stages = rest;
+                    continue;
+                }
+                _ => self.work.now(),
+            };
+            if stage != Stage::States {
+                self.work.exchange_forces(&mut self.system)?;
+            }
+            if stage != Stage::Forces {
+                self.work.exchange_states(&self.system)?;
+            }
+            self.stages = rest;
+            self.open = Some((stage, start, 0.));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    // One pass of the loop of AdvanceCFD or AdvanceMBS, or the callback of AdvanceMBS; None at the
+    // end of the phase.
+    fn substep(&mut self, stage: Stage) -> Result<Option<(Stage, u64, f64)>, Error> {
+        const MIN_STEP: f64 = 1e-6;
+        let work = &mut self.work;
+        if self.t >= self.step {
+            return Ok(None);
+        }
+        if let (Stage::Mbs, Some(advance)) = (stage, &work.mbd) {
+            let start = work.now();
+            advance(&mut self.system, self.step, 1e-6 * work.step_mbd)?;
+            self.t = self.step;
+            return Ok(Some((stage, start, self.step)));
+        }
+        let (size, fixed) = if stage == Stage::Cfd {
+            // The variable time step of the fluid (GetCurrentStepSize) or the fixed one.
+            let current = work.fluid.current_step_size().unwrap_or(work.step_cfd);
+            (current.max(MIN_STEP), work.step_cfd)
+        } else {
+            (work.step_mbd, work.step_mbd)
+        };
+        let h = size.min(self.step - self.t);
+        if h <= 1e-6 * fixed {
+            return Ok(None);
+        }
+        self.substeps += 1;
+        if !h.is_finite() || self.substeps > MAX_SUBSTEPS {
+            return Err(Error::InvalidInput);
+        }
+        let start;
+        if stage == Stage::Cfd {
+            start = work.now();
+            work.fluid.do_step(h)?;
+        } else {
+            // compiled_quirks: the first sub-step keeps the gravity cached by the last step.
+            let gravity = self.system.gravity;
+            if let (true, true, Some(g)) = (work.compiled_quirks, self.t == 0., work.cached_gravity)
+            {
+                self.system.gravity = g;
+            }
+            start = work.now();
+            self.system.step(h).map_err(Error::Rigid)?;
+            self.system.gravity = gravity;
+            work.cached_gravity = Some(gravity);
+        }
+        self.t += h;
+        Ok(Some((stage, start, h)))
+    }
+
+    /// Hand the completed step to the systems of [FsiSystem::begin_step]. False, both unchanged,
+    /// before [Self::advance] has returned false.
+    pub fn finish(mut self, fsi: &mut FsiSystem<F>, system: &mut System) -> bool {
+        if !self.stages.is_empty() || self.open.is_some() {
+            return false;
+        }
+        let work = &mut self.work;
+        if work.clock.is_some() {
+            let rtf = |(timer, h): (f64, f64)| if h > 0. { timer / h } else { 0. };
+            (self.timers.cfd, self.timers.mbd) = (self.cfd.0, self.mbd.0);
+            work.timers = self.timers;
+            work.phase_rtf = (rtf(self.cfd), rtf(self.mbd));
+            work.rtf = self.timers.step / self.step;
+            if self.timers.cfd > 0. {
+                work.ratio_mbd = self.timers.mbd / self.timers.cfd;
+            }
+        }
+        work.time += self.step;
+        *fsi = self.work;
+        *system = self.system;
+        true
     }
 }
 

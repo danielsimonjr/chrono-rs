@@ -124,7 +124,9 @@ fn inclined_contact_projects_sinkage_damping_and_blended_shear() {
         Stats {
             hits: 1,
             patches: 1,
-            active: 1
+            active: 1,
+            // No active domain: every node is a candidate.
+            ray_casts: grid.dimensions()[0] * grid.dimensions()[1],
         }
     );
     let cell = grid.node(1, 1).unwrap();

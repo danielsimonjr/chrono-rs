@@ -15,6 +15,14 @@
 #      recorded node after the last step)
 #   4, scene, step, i, j, level (scenes 4 and 6: every modified node without load)
 #   5, scene, step, erosion nodes (scenes 4 and 6)
+#   6, scene, step, GetNumRayCasts, GetNumDeformedNodes (scenes 0 to 7)
+#   7, scene, vertex, xyz, normal xyz, rgb, uv (scene 7: every vertex of
+#      the visualization mesh after the last step)
+#   8, scene, WriteMesh bytes, FNV-1a 48-bit hash of the file (scene 7)
+#   9, scene, GetTestHeight, GetColormapType, GetCoefficientFriction at
+#      (0.5, 0.25, 0) without and with a friction functor (scene 7)
+#  10, scene, step, GetNumRayCasts, recorded nodes outside the boundary
+#      (scene 8)
 # In scenes 4 and 6 the rows of kinds 1 and 2 hold only the nodes with sigma > 0.
 # Scene 0: a 20-sided wheel pressed, unloaded, lifted clear and pressed again.
 # Scene 1: a box with SCMContactableData and the wheel on a softer soil with
@@ -38,6 +46,14 @@
 #          differs only in that loop, which visits the same nodes sorted by
 #          row, then column, in scene 6 and in the set order otherwise. Rows
 #          of kinds 2 and 4 are written every tenth step.
+# Scene 7: scene 0 with a visualization mesh, a 6 cm test height and a
+#          boundary that the reference ray cast ignores (compiled quirk). The
+#          plot type cycles through all fourteen values, one per step, over
+#          -0.01 to 0.06 with the viridis map, then inferno from step 25.
+#          Before step 30 SetModifiedNodes sets four entries (one node twice);
+#          from step 45 the terrain runs in co-simulation mode.
+# Scene 8: scene 0 through the Bullet ray cast with a boundary box: only the
+#          ray counts are compared (Bullet rays are single precision).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -65,10 +81,14 @@ awk -v sweep="$sweep" '$0 == sweep { print "            for (const auto& ij : Er
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
+#include <string>
 #include <stdexcept>
 #include <vector>
+#include "chrono/core/ChDataPath.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
@@ -232,7 +252,7 @@ void Scene(int scene) {
     ChSystemSMC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration(VNULL);
-    SCMTerrain terrain(&sys, false);
+    SCMTerrain terrain(&sys, scene == 7);
     ChFrame<> scm;
     if (scene == 2) {
         scm = ChFrame<>(ChVector3d(1, -2, 0.5), QuatFromAngleZ(0.5) * QuatFromAngleX(0.2));
@@ -242,7 +262,14 @@ void Scene(int scene) {
         terrain.SetSoilParameters(3e5, 5e4, 0.8, 800, 25, 0.02, 2e7, 2e4);
     else
         terrain.SetSoilParameters(2e5, 0, 1.1, 0, 30, 0.01, 4e7, 3e4);
-    terrain.EnableRaycastGpuReference(true);
+    terrain.EnableRaycastGpuReference(scene != 8);
+    if (scene == 7) {
+        terrain.SetTestHeight(0.06);
+        terrain.SetColormap(ChColormap::Type::VIRIDIS);
+        terrain.SetBoundary(ChAABB(ChVector3d(-0.3, -0.2, -1), ChVector3d(0.6, 0.4, 1)));
+    }
+    if (scene == 8)
+        terrain.SetBoundary(ChAABB(ChVector3d(-0.5, -0.3, -1), ChVector3d(0.3, 0.25, 1)));
 
     std::vector<std::shared_ptr<ChBody>> bodies;
     if (scene == 5) {
@@ -261,7 +288,7 @@ void Scene(int scene) {
         bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
         terrain.AddActiveDomain(bodies[1], ChVector3d(0.05, 0, 0), ChVector3d(0.2, 0.06, 0.3));
         terrain.AddActiveDomain(bodies[1], ChVector3d(0, 0, -0.6), ChVector3d(0.4, 0.3, 0.2));
-    } else if (scene < 4) {
+    } else if (scene < 4 || scene >= 7) {
         terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.8, 0.5, 0.8));
     }
     if (scene == 1) {
@@ -282,7 +309,27 @@ void Scene(int scene) {
             Impose(bodies[1], scm, BoxPose(k));
         if (scene == 3)
             Impose(bodies[1], scm, GuestPose(k));
+        if (scene == 7) {
+            terrain.SetPlotType(SCMTerrain::DataPlotType(k % 14), -0.01, 0.06);
+            if (k == 25)
+                terrain.SetColormap(ChColormap::Type::INFERNO);
+            if (k == 30)
+                terrain.SetModifiedNodes({{ChVector2i(-6, 1), -0.01}, {ChVector2i(-3, 4), 0.015}, {ChVector2i(10, -5), 0.0},
+                                          {ChVector2i(-6, 1), -0.02}});
+            if (k == 45)
+                terrain.SetCosimulationMode(true);
+        }
         sys.DoStepDynamics(kDt);
+        if (scene == 8) {
+            int outside = 0;
+            for (auto& n : terrain.GetModifiedNodes(true)) {
+                double x = n.first.x() * kDelta, y = n.first.y() * kDelta;
+                outside += x < -0.5 || x > 0.3 || y < -0.3 || y > 0.25;
+            }
+            out << 10 << ',' << scene << ',' << k << ',' << terrain.GetNumRayCasts() << ',' << outside << '\n';
+            continue;
+        }
+        out << 6 << ',' << scene << ',' << k << ',' << terrain.GetNumRayCasts() << ',' << terrain.GetNumDeformedNodes() << '\n';
         for (size_t b = 0; b < bodies.size(); b++) {
             ChVector3d f(0), t(0);
             terrain.GetContactForceBody(bodies[b], f, t);
@@ -323,6 +370,44 @@ void Scene(int scene) {
                 << ni.sigma_yield << ',' << ni.kshear << ',' << ni.tau << '\n';
         }
     }
+    if (scene == 8)
+        return;
+    if (scene == 7) {
+        // Solid mesh: SetModifiedNodes now updates the normal of each listed
+        // vertex (SCMTerrain.cpp:2219). The two nodes are not neighbours, so
+        // every face around each one has its current coordinates.
+        terrain.SetMeshWireframe(false);
+        terrain.SetModifiedNodes({{ChVector2i(-6, 1), -0.03}, {ChVector2i(2, -2), 0.01}});
+    }
+    if (scene == 7) {
+        auto mesh = terrain.GetMesh()->GetMesh();
+        auto& v = mesh->GetCoordsVertices();
+        auto& n = mesh->GetCoordsNormals();
+        auto& c = mesh->GetCoordsColors();
+        auto& uv = mesh->GetCoordsUV();
+        for (size_t i = 0; i < v.size(); i++)
+            out << 7 << ',' << scene << ',' << i << ',' << v[i].x() << ',' << v[i].y() << ',' << v[i].z() << ',' << n[i].x() << ','
+                << n[i].y() << ',' << n[i].z() << ',' << c[i].R << ',' << c[i].G << ',' << c[i].B << ',' << uv[i].x() << ','
+                << uv[i].y() << '\n';
+        std::string obj = std::string(std::getenv("SCM_TMP")) + "/scm.obj";
+        terrain.WriteMesh(obj);
+        std::ifstream in(obj, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        uint64_t hash = 0xcbf29ce484222325ull;
+        for (unsigned char ch : text) {
+            hash ^= ch;
+            hash *= 0x100000001b3ull;
+        }
+        out << 8 << ',' << scene << ',' << text.size() << ',' << (hash & ((1ull << 48) - 1)) << '\n';
+        struct Friction : public ChTerrain::FrictionFunctor {
+            float operator()(const ChVector3d& loc) override { return float(0.5 + 0.1 * loc.x() - 0.2 * loc.y()); }
+        };
+        ChVector3d loc(0.5, 0.25, 0);
+        float plain = terrain.GetCoefficientFriction(loc);
+        terrain.RegisterFrictionFunctor(chrono_types::make_shared<Friction>());
+        out << 9 << ',' << scene << ',' << terrain.GetTestHeight() << ',' << int(terrain.GetColormapType()) << ',' << plain << ','
+            << terrain.GetCoefficientFriction(loc) << '\n';
+    }
     auto all = terrain.GetModifiedNodes(true);
     std::sort(all.begin(), all.end(), [](const SCMTerrain::NodeLevel& a, const SCMTerrain::NodeLevel& b) {
         return a.first.y() != b.first.y() ? a.first.y() < b.first.y() : a.first.x() < b.first.x();
@@ -340,7 +425,8 @@ int main(int argc, char** argv) {
         throw std::runtime_error("usage: reference OUT");
     out.open(argv[1]);
     out << std::setprecision(17);
-    for (int scene = 0; scene < 7; scene++)
+    SetChronoDataPath(std::string(std::getenv("SCM_DATA")) + "/");
+    for (int scene = 0; scene < 9; scene++)
         Scene(scene);
     if (!out)
         throw std::runtime_error("cannot write the table");
@@ -350,4 +436,4 @@ CPP
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$tmp" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out/terrain-scm.csv"
+SCM_TMP="$tmp" SCM_DATA="$root/data" "$tmp/reference" "$out/terrain-scm.csv"

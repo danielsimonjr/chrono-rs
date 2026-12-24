@@ -16,12 +16,11 @@ impl PitmanPart {
 
 impl PitmanSpec {
     /// Read a Chrono PitmanArm steering with the moments and products of
-    /// inertia of each body in the steering frame. The revolute joint limit is stored in radians.
+    /// inertia of each body in the steering frame,
+    /// or in chassis axes with Vehicle-Frame Inertia true. The revolute joint limit is stored in radians.
     pub fn from_json(text: &str) -> Option<Self> {
         let part = Object::parse_suspension(text)?;
-        if part.part()? != ("Steering", "PitmanArm")
-            || (part.contains("Vehicle-Frame Inertia") && part.boolean("Vehicle-Frame Inertia")?)
-        {
+        if part.part()? != ("Steering", "PitmanArm") {
             return None;
         }
         let pivot = part.object("Revolute Joint")?;
@@ -44,6 +43,8 @@ impl PitmanSpec {
                 tierods.vector("Pitman Side")?,
                 tierods.vector("Idler Side")?,
             ],
+            vehicle_frame_inertia: part.contains("Vehicle-Frame Inertia")
+                && part.boolean("Vehicle-Frame Inertia")?,
         };
         spec.valid().then_some(spec)
     }
@@ -103,14 +104,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_inertia_and_bad_joint_data() {
+    fn rejects_a_bad_flag_and_bad_joint_data() {
         for invalid in [
             HMMWV.replace("PitmanArm", "RackPinion"),
             HMMWV.replace(r#""Steering""#, r#""Suspension""#),
-            HMMWV.replace("false", "true"),
             HMMWV.replace("false", "0"),
-            // Products on the Pitman arm.
-            HMMWV.replace("[0, 0, 0]", "[0, 0.0001, 0]"),
             HMMWV.replace("Products of Inertia", "Products"),
             HMMWV.replace("1.605", "-1"),
             HMMWV.replace("Idler Side", "Other Side"),

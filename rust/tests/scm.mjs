@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSoilNode, createSystem } from "../web/chrono.mjs";
+// The ray-cast and recorded-node counters are checked by terrain_scm.mjs.
+const contactCounts = ({ hits, patches, active }) => ({ hits, patches, active });
 
 const module = await WebAssembly.compile(await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-10, x + " != " + y);
@@ -29,7 +31,7 @@ const unconfigured = () => {
 };
 unconfigured();
 world.setScm(config);
-assert.deepEqual(world.scmStats(), zeroStats);
+assert.deepEqual(contactCounts(world.scmStats()), zeroStats);
 assert.deepEqual(world.scmLoad(shoe), zeroLoad);
 const virgin = { level: 0, plasticSinkage: 0, yieldPressure: 0, shearDisplacement: 0, ...inactive };
 assert.deepEqual(world.scmNode(1, 2), virgin);
@@ -38,7 +40,7 @@ world.step(dt);
 
 // The fixed plate spans a 3 by 3 patch. A disconnected mesh covers one
 // more node. The sphere between them was never selected for soil contact.
-assert.deepEqual(world.scmStats(), { hits: 10, patches: 2, active: 10 });
+assert.deepEqual(contactCounts(world.scmStats()), { hits: 10, patches: 2, active: 10 });
 assert.deepEqual(world.scmLoad(other), zeroLoad);
 assert.deepEqual(world.scmNode(3, 1), virgin);
 const patch = world.scmNode(1, 2);
@@ -115,7 +117,7 @@ const replay = await createSystem(module);
 replay.restore(saved);
 assert.deepEqual(replay.checkpoint(), saved);
 assert.deepEqual(replay.scmNode(4, 1), { ...cell, ...inactive });
-assert.deepEqual(replay.scmStats(), zeroStats);
+assert.deepEqual(contactCounts(replay.scmStats()), zeroStats);
 assert.deepEqual(replay.scmLoad(shoe), zeroLoad);
 for (let i = 0; i < 5; ++i) {
     world.step(dt);
@@ -129,7 +131,7 @@ world.setVelocity(shoe, [0, 0, 50]);
 world.step(dt);
 const rut = world.scmNode(4, 1);
 world.step(dt);
-assert.deepEqual(world.scmStats(), { hits: 9, patches: 1, active: 9 });
+assert.deepEqual(contactCounts(world.scmStats()), { hits: 9, patches: 1, active: 9 });
 assert.deepEqual(world.scmNode(4, 1), { ...rut, ...inactive });
 assert.deepEqual(world.scmLoad(shoe), zeroLoad);
 world.setScm(null);

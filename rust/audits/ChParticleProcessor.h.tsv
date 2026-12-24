@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChParticleProcessor	39	rust/src/particle.rs BoxProcessor	createEmitter.remover	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs
 ChParticleProcessor()	41	rust/src/particle.rs Config.trigger	createEmitter.trigger	rust/tests/moving_emitter.rs + rust/tests/moving_emitter.mjs — Omitted trigger disables events.
-virtual ~ChParticleProcessor()	48	missing	missing	missing — C++ destructor. Rust owns processor state.
+virtual ~ChParticleProcessor()	48	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 virtual int ProcessParticles(ChSystem& msystem)	53	rust/src/particle.rs BoxProcessor::process	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Current particles only. Collector excluded. Counters are cumulative.
 void SetEventTrigger(std::shared_ptr<ChParticleEventTrigger> mtrigger)	73	rust/src/particle.rs Config.trigger	createEmitter.trigger	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Built-in triggers only.
 void SetParticleEventProcessor(std::shared_ptr<ChParticleProcessEvent> mproc)	76	rust/src/particle.rs Emitter::set_box_remover	createEmitter.remover	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Box removal followed by rectangle mass and count only.

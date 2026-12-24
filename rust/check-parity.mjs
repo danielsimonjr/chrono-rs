@@ -182,11 +182,54 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "fsi-sph-render" || name === "terrain-crg") {
             // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
-            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius, the NaN spacings given to EstimateFsiSphRenderCount and
+            // the NaN heights of OpenCRG roads with missing grid values.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
+            continue;
+        }
+        if (name === "suspension-queries") {
+            // Case, row kind, then numbers; kind 0 names the template, kind 2 a spring-damper and kind 5 a hardpoint.
+            const [, kind] = fields;
+            const label = { 0: 2, 2: 4, 5: 2 }[kind];
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-5]$/.test(kind) && fields.every((x, i) =>
+                i === label ? /^[A-Za-z0-9_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension query row");
+            continue;
+        }
+        if (name === "driveline-sync" || name === "driveline-simple") {
+            // Variant and GetTemplateName, then the numeric rows of the variant.
+            assert.ok(/^\d+$/.test(fields[0]) && (fields.length === 2 ? /^(ShaftsDriveline[2468]WD|SimpleDriveline(XWD)?)$/.test(fields[1])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid driveline row");
+            continue;
+        }
+        if (name === "generic-suspension") {
+            // Case and kind, then the template, element names and joint types among numbers.
+            const labels = { 0: [2], 1: [2], 3: [3], 4: [3], 12: [3, 4] }[fields[1]] ?? [];
+            assert.ok(/^\d+$/.test(fields[0]) && /^\d+$/.test(fields[1]) && fields.every((x, i) =>
+                labels.includes(i) ? /^[A-Za-z ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid generic suspension row");
+            continue;
+        }
+        if (name === "subsystem-reports") {
+            // Case and kind, then the joint label (kind 6) in column 3 among numbers.
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-7]$/.test(fields[1]) && fields.every((x, i) => i === 2 && fields[1] === "6"
+                ? /^[A-Za-z ()-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid subsystem report row");
+            continue;
+        }
+        if (name === "suspension-logs") {
+            // Case and kind, then the joint label (kind 0) or hardpoint name (kind 1) in column 4 among numbers.
+            const label = fields[1] === "0" || fields[1] === "1" ? 3 : -1;
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-5]$/.test(fields[1]) && fields.every((x, i) =>
+                i === label ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension log row");
+            continue;
+        }
+        if (name === "suspension-getters") {
+            // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
+            const [index, getter, ...values] = fields;
+            assert.ok(/^\d+$/.test(index) && /^(get|Use)[A-Za-z]+$/.test(getter) && values.length &&
+                (values.join() === "none" || values.every(x => x.trim() && Number.isFinite(Number(x)))),
+                "Invalid suspension getter row");
             continue;
         }
         if (name === "ros-cdr") {
@@ -252,6 +295,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
             continue;
         }
+        if (name === "precice-output" || name === "precice-mbs-yaml" || name === "precice-cable") {
+            // Case and code, then numbers, or for codes 50 and 51 one text line in hexadecimal.
+            assert.ok(/^\d$/.test(fields[0]) && (/^5[01]$/.test(fields[1]) ? fields.length === 3 && /^(?:[0-9a-f]{2})*$/.test(fields[2])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid preCICE output row");
+            continue;
+        }
         if (name === "parser-opensim-standin") {
             // A deck, a row kind and an index, then names, joint types and numbers.
             assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
@@ -300,6 +349,20 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
                 (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
+            continue;
+        }
+        if (name === "sensor-names") {
+            // Enum kind, ordinal and the text of the ChSensorUtils function.
+            assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
+                "Invalid enum name row");
+            continue;
+        }
+        if (name === "sensor-graph") {
+            // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
+            const [c, k, input, result, ...text] = fields;
+            assert.ok([c, k, input, result].every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (result === "-4" ? text.length === 1 && /^[A-Za-z ]+(\\n)?$/.test(text[0]) : text.length === 0),
+                "Invalid filter graph row");
             continue;
         }
         if (name.startsWith("optix-")) {

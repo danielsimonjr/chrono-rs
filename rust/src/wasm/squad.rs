@@ -58,3 +58,36 @@ pub extern "C" fn squad_sample(s: f64, before: f64, after: f64, rates: u32) -> u
         })
     })
 }
+
+/// ComputeKnotUfromU (0) and ComputeUfromKnotU (1) of `u`; GetOrder,
+/// GetClosed and the rotation and knot counts (2); Knots (3); Rotations as
+/// WXYZ (4). Returns the value count, 0 without a curve or a finite result.
+#[no_mangle]
+pub extern "C" fn squad_info(kind: u32, u: f64) -> usize {
+    let values: Option<Vec<f64>> = CURVE.with_borrow(|slot| {
+        let curve = slot.as_ref()?;
+        Some(match kind {
+            0 => vec![curve.knot_u_from_u(u)?],
+            1 => vec![curve.u_from_knot_u(u)?],
+            2 => vec![
+                curve.order() as f64,
+                curve.closed() as u8 as f64,
+                curve.rotations().len() as f64,
+                curve.knots().len() as f64,
+            ],
+            3 => curve.knots().to_vec(),
+            4 => curve
+                .rotations()
+                .iter()
+                .flat_map(|q| [q.w, q.x, q.y, q.z])
+                .collect(),
+            _ => return None,
+        })
+    });
+    let Some(values) = values else { return 0 };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(values);
+        out.len()
+    })
+}

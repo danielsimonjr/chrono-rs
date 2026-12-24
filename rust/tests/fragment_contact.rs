@@ -45,7 +45,7 @@ fn near(a: Vec3, b: Vec3) {
 }
 
 #[test]
-fn explicit_sliding_impulse_obeys_restitution_and_coulomb_disk() {
+fn explicit_sliding_impulse_obeys_restitution_and_the_friction_cone() {
     let initial = Vec3::new(-2., 3., 4.);
     let nodes = vec![node(0., Vec3::ZERO, false), node(0.875, initial, false)];
     let mut model = System::new(nodes, MATERIAL, 0.5, Vec3::ZERO).unwrap();
@@ -60,9 +60,13 @@ fn explicit_sliding_impulse_obeys_restitution_and_coulomb_disk() {
     assert_eq!((impact.a, impact.b), (0, 1));
     near(impact.normal, Vec3::X);
     assert_eq!(impact.penetration, 0.125);
-    // Relative normal speed changes from -2 to +1 with two unit masses.
-    // The tangential impulse has magnitude 0.2 * 1.5 and opposes (3,4).
-    let impulse = Vec3::new(1.5, -0.18, -0.24);
+    // Restitution asks for a normal impulse n = 1.5 N s (relative normal
+    // speed from -2 to +1 with two unit masses) and stopping the slip for
+    // t = 2.5 N s against (3,4). The cone projection of
+    // ChConstraintContactNormal::Project (equal diagonals) gives the normal
+    // impulse (0.2 t + n) / (1 + 0.2^2) and 0.2 times that against (3,4).
+    let normal = (0.2 * 2.5 + 1.5) / (1. + 0.2 * 0.2);
+    let impulse = Vec3::new(normal, -0.2 * normal * 0.6, -0.2 * normal * 0.8);
     near(impact.impulse, impulse);
     near(model.nodes()[0].velocity, -impulse);
     near(model.nodes()[1].velocity, initial + impulse);
@@ -111,10 +115,12 @@ fn touching_fragment_and_intact_bond_share_one_implicit_solve() {
 
 #[test]
 fn failed_coupled_solve_retains_last_successful_impacts() {
-    // First only an isolated pair collides. The next step needs more than
-    // one sweep when the incoming fragment reaches the supported node.
+    // First only an isolated pair collides, which two sweeps solve (the
+    // second sweep measures no incoming violation, as ChSolverPSOR does).
+    // The next step needs more when the incoming fragment reaches the
+    // supported node.
     let extra = vec![node(10., Vec3::ZERO, true), node(11.25, -Vec3::X, false)];
-    let mut model = coupled(2.5, 1, extra);
+    let mut model = coupled(2.5, 2, extra);
     model.step(DT, &[]).unwrap();
     assert_eq!(model.impacts().len(), 1);
     near(model.impacts()[0].impulse, Vec3::X);

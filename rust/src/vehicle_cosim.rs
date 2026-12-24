@@ -23,6 +23,7 @@ pub mod geometry;
 pub mod granular;
 pub mod granular_dem;
 pub mod granular_omp;
+pub mod granular_system;
 pub mod message;
 pub mod nodes;
 pub mod replay;
@@ -33,28 +34,34 @@ pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
+pub mod tire_output;
 pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
 
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
-    imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
-    RampToConstant,
+    dbp_output_line, imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind,
+    ImposedSlipActuation, RampFunction, RampToConstant,
 };
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
 pub use granular_dem::{DemFriction, GranularDemTerrain};
 pub use granular_omp::{GranularOmpTerrain, Sampling, SettleStats};
+pub use granular_system::GranularSystem;
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{
-    straight_path, substeps, BypassTire, OtherNode, Terrain, TerrainNode, TerrainSetup, Tire,
-    TireNode, TrackedMbs, TrackedMbsNode, WheeledMbs, WheeledMbsNode,
+    straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain, TerrainNode,
+    TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver, WheeledMbs,
+    WheeledMbsNode,
 };
 pub use rig::{RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
 pub use rover::{RoverKind, RoverNode};
 pub use scm_terrain::ScmTerrain;
-pub use wheeled_vehicle::WheeledVehicleNode;
+pub use tire_output::{tire_results, TireFiles};
+pub use wheeled_vehicle::{
+    frame_file, frame_filename, results_frame, BodyRecord, OutputRecords, WheeledVehicleNode,
+};
 
 use crate::math::{Quat, Vec3};
 use std::collections::VecDeque;

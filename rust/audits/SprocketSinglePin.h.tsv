@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 SprocketSinglePin(filename)	37	rust/src/driveline/track/sprocket.rs TrackSprocket::from_json	trackSprocket()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the file text. File input is the caller's job. Compared with the real file constructor.
 SprocketSinglePin(document)	38	rust/src/driveline/track/sprocket.rs TrackSprocket::from_json	trackSprocket()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the inertia, profile and contact material sections. The visualisation mesh is not read.
-~SprocketSinglePin()	39	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~SprocketSinglePin()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumTeeth()	42	rust/src/driveline/track/sprocket.rs TrackSprocket::teeth	trackSprocket().teeth	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
 GetAssemblyRadius()	46	rust/src/driveline/track/sprocket.rs TrackSprocket::assembly_radius	trackSprocket().assemblyRadius	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the Profile section.
 GetAddendumRadius()	50	rust/src/driveline/track/sprocket.rs SprocketProfile	createSystem().trackSprocket, numbers	rust/tests/track_parts.rs (not named) + rust/tests/track_parts.mjs — Read from the Profile section. The sprocket files are compared with the real file constructors. Reached through TrackSprocket::from_json.
@@ -15,4 +15,4 @@ GetArcCentersRadius()	66	rust/src/driveline/track/sprocket.rs SprocketProfile::S
 GetLateralBacklash()	69	rust/src/driveline/track/sprocket.rs TrackSprocket::backlash	trackSprocket().backlash	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
 Create()	72	rust/src/driveline/track/sprocket.rs TrackSprocket::from_json	trackSprocket()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Rejects a wrong template, a missing section, a tooth count that is not a positive integer, nonpositive radii, mass or inertia and a negative backlash.
 CreateContactMaterial()	75	rust/src/driveline/track/sprocket.rs TrackSprocket::material	trackSprocket().numbers	rust/tests/track_parts.rs (not named) + rust/tests/track_parts.mjs — The material data of the file, as Chrono floats. The NSC or SMC material object is not built.
-AddVisualizationAssets()	78	missing	missing	missing — Visualisation has no Rust counterpart.
+AddVisualizationAssets()	78	rust/src/driveline/track/visual.rs TrackSprocket::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — PRIMITIVES: the outlines of the base class. The mesh file of MESH stays with the caller.

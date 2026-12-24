@@ -75,7 +75,9 @@ fn patch_width_damping_and_weighted_traction_drive_the_body() {
             Stats {
                 hits: 9,
                 patches: 1,
-                active: 9
+                active: 9,
+                // No active domain: every node is a candidate.
+                ray_casts: grid.dimensions()[0] * grid.dimensions()[1],
             }
         );
         let cell = grid.node(0, 0).unwrap();

@@ -1,5 +1,8 @@
 //! Read GenericWheeledSuspension and expand each array in file order.
-use super::{primaxx, Component, Connection, GenericSpec, Kind, Spindle, Spring, Target, Torsion};
+use super::{
+    primaxx, Component, Connection, GenericSpec, Kind, LinkShape, Pivot, PivotSpec, Primitive,
+    Spindle, Spring, Target, Torsion,
+};
 use crate::{
     composite::MassProperties,
     math::{Frame, Quat, Vec3},
@@ -16,6 +19,25 @@ enum Side {
 }
 
 impl Side {
+    /// 0 left, 1 right, 2 unmirrored.
+    fn index(self) -> usize {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+            Self::Shared => 2,
+        }
+    }
+
+    // Reflect X and Z basis vectors across the XZ plane, then rebuild
+    // Y as Z cross X. This is S R S with S = diag(1, -1, 1).
+    fn rotation(self, [w, x, y, z]: [f64; 4]) -> Quat {
+        if self == Self::Right {
+            Quat::new(w, -x, y, -z)
+        } else {
+            Quat::new(w, x, y, z)
+        }
+    }
+
     fn point(self, mut p: Vec3) -> Vec3 {
         if self == Self::Right {
             p.y = -p.y;
@@ -28,13 +50,7 @@ impl Side {
         let &[w, x, y, z] = part.numbers("Rotation")? else {
             return None;
         };
-        // Reflect X and Z basis vectors across the XZ plane, then rebuild
-        // Y as Z cross X. This is S R S with S = diag(1, -1, 1).
-        let q = if self == Self::Right {
-            Quat::new(w, -x, y, -z)
-        } else {
-            Quat::new(w, x, y, z)
-        };
+        let q = self.rotation([w, x, y, z]);
         (q.norm() >= f64::MIN_POSITIVE).then(|| Frame::new(position, q))
     }
 }
@@ -88,7 +104,8 @@ fn target(names: &Names, part: &Object, key: &str, side: Side) -> Option<Target>
     match name {
         "Chassis" => Some(Target::Chassis),
         "Steering" => Some(Target::Steering),
-        "Subchassis" => None,
+        // ChGenericWheeledSuspension takes the left beam for side 0 and the right one for every other side.
+        "Subchassis" => Some(Target::Subchassis(usize::from(side != Side::Left))),
         _ => {
             // Unqualified references prefer a shared part. An explicit
             // side can connect an unmirrored tie rod to either knuckle.
@@ -117,6 +134,7 @@ fn connections<T>(
             return None;
         }
         Some(Connection {
+            key: (part.string("Name")?.to_string(), side.index()),
             ends: [a, b],
             element: read(part, side)?,
         })
@@ -142,6 +160,11 @@ fn component(part: &Object, side: Side) -> Option<Component> {
     // SetInertiaXY uses signed XY, XZ and YZ entries in the body frame.
     // Chrono keeps that tensor unchanged on the right side.
     let mass = part.number("Mass")?;
+    let shapes = if part.contains("Visualization") {
+        primitives(part.object("Visualization")?, side)?
+    } else {
+        Vec::new()
+    };
     let principal = MassProperties {
         mass,
         com: Vec3::ZERO,
@@ -149,18 +172,113 @@ fn component(part: &Object, side: Side) -> Option<Component> {
     }
     .principal_body()?;
     frame.rotation = frame.rotation * principal.orientation;
+    let turn = principal.orientation.conjugate();
     Some(Component {
+        key: (part.string("Name")?.to_string(), side.index()),
+        shapes: shapes.into_iter().map(|s| turned(s, turn)).collect(),
         mass,
         frame,
         inertia: principal.inertia,
     })
 }
 
-fn joint(part: &Object, side: Side) -> Option<(Kind, Frame)> {
-    // A joint with Bushing Data is a force element in Chrono. Never
-    // silently substitute a kinematic joint for that compliant connection.
+/// The Primitives of ReadBodyGeometryJSON, reflected as TransformVehicleGeometry does for a right part. A Mesh is
+/// another visualization type and is left out.
+fn primitives(vis: &Object, side: Side) -> Option<Vec<Primitive>> {
+    if !vis.only_keys(&["Mesh", "Primitives"]) {
+        return None;
+    }
+    if !vis.contains("Primitives") {
+        return Some(Vec::new());
+    }
+    let positive = |v: f64| (v.is_finite() && v > 0.).then_some(v);
+    vis.objects("Primitives")?
+        .iter()
+        .map(|shape| {
+            let center = side.point(shape.vector("Location")?);
+            Some(match shape.string("Type")? {
+                "SPHERE" => Primitive::Sphere {
+                    center,
+                    radius: positive(shape.number("Radius")?)?,
+                },
+                "BOX" => {
+                    let &[w, x, y, z] = shape.numbers("Orientation")? else {
+                        return None;
+                    };
+                    let q = side.rotation([w, x, y, z]);
+                    let size = shape.vector("Dimensions")?;
+                    let valid = q.norm().is_normal() && super::positive(&[size.x, size.y, size.z]);
+                    valid.then(|| Primitive::Box {
+                        frame: Frame::new(center, q),
+                        size,
+                    })?
+                }
+                "CYLINDER" => {
+                    let axis = side.point(shape.vector("Axis")?);
+                    axis.norm().is_normal().then_some(())?;
+                    let half = 0.5 * positive(shape.number("Length")?)? * axis.normalized();
+                    Primitive::Cylinder {
+                        ends: [center - half, center + half],
+                        radius: positive(shape.number("Radius")?)?,
+                    }
+                }
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+/// The same primitive in axes that `q` turns it to.
+fn turned(shape: Primitive, q: Quat) -> Primitive {
+    match shape {
+        Primitive::Sphere { center, radius } => Primitive::Sphere {
+            center: q.rotate(center),
+            radius,
+        },
+        Primitive::Box { frame, size } => Primitive::Box {
+            frame: Frame::new(q.rotate(frame.position), q * frame.rotation),
+            size,
+        },
+        Primitive::Cylinder { ends, radius } => Primitive::Cylinder {
+            ends: ends.map(|p| q.rotate(p)),
+            radius,
+        },
+    }
+}
+
+/// ReadTSDAGeometryJSON: a spring with the defaults of the C++ reader, or a segment.
+fn link_shape(part: &Object) -> Option<Option<LinkShape>> {
+    if !part.contains("Visualization") {
+        return Some(None);
+    }
+    let vis = part.object("Visualization")?;
+    match vis.string("Type")? {
+        "SEGMENT" => Some(Some(LinkShape::Segment)),
+        "SPRING" => {
+            let radius = vis.number_or("Radius", 0.05)?;
+            let resolution = vis.number_or("Resolution", 65.)?;
+            let turns = vis.number_or("Turns", 5.)?;
+            let whole = resolution.fract() == 0. && (1. ..=1e6).contains(&resolution);
+            (whole && radius > 0. && turns > 0.).then_some(Some(LinkShape::Spring {
+                radius,
+                resolution: resolution as usize,
+                turns,
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn joint(part: &Object, side: Side) -> Option<Pivot> {
     if !part.only_keys(&[
-        "Name", "Type", "Mirrored", "Body1", "Body2", "Position", "Rotation",
+        "Name",
+        "Type",
+        "Mirrored",
+        "Body1",
+        "Body2",
+        "Position",
+        "Rotation",
+        "Bushing Data",
     ]) {
         return None;
     }
@@ -175,7 +293,18 @@ fn joint(part: &Object, side: Side) -> Option<(Kind, Frame)> {
         "Point Plane" => Kind::PointPlane,
         _ => return None,
     };
-    Some((kind, side.frame(part)?))
+    let bushing = if part.contains("Bushing Data") {
+        let data = PivotSpec::from_object(part.object("Bushing Data")?)?;
+        kind.bushing([0.; 3])?;
+        Some(data.valid().then_some(data)?)
+    } else {
+        None
+    };
+    Some(Pivot {
+        kind,
+        frame: side.frame(part)?,
+        bushing,
+    })
 }
 
 fn anchors(part: &Object, side: Side) -> Option<[Vec3; 2]> {
@@ -217,9 +346,12 @@ fn spring(part: &Object, side: Side) -> Option<Spring> {
     }
     // The replica UAZ uses overlapping bump and rebound stops.
     Some(Spring {
+        name: part.string("Name")?.to_string(),
+        side: side.index(),
         points: anchors(part, side)?,
         law: ForceLaw::from_object_allowing_overlap(part)?,
         auto_length: false,
+        shape: link_shape(part)?,
     })
 }
 
@@ -281,7 +413,7 @@ impl GenericSpec {
     /// constraints, translational force laws and linear rotational elements.
     /// Also accepts HendricksonPRIMAXX with massless tie rods. Chrono leaves
     /// its transverse beam free and attaches both shock types to the housing.
-    /// Subchassis mounts, contact geometry and bushings are unsupported.
+    /// A joint with Bushing Data becomes a bushing. Contact geometry is unsupported.
     pub fn from_json(text: &str) -> Option<Self> {
         Self::from_object(&Object::parse_suspension(text)?)
     }
@@ -341,7 +473,10 @@ impl GenericSpec {
             target(&names, spindle, "Attachment Body", Side::Left)?,
             target(&names, spindle, "Attachment Body", Side::Right)?,
         ];
-        if attachments.contains(&Target::Steering) {
+        if attachments
+            .iter()
+            .any(|t| matches!(t, Target::Steering | Target::Subchassis(_)))
+        {
             return None;
         }
         let independent = root.boolean("Independent")?;
@@ -361,6 +496,7 @@ impl GenericSpec {
             Some([left, right])
         };
         let spec = Self {
+            template: super::super::Template::GenericWheeledSuspension,
             spindle: Spindle::from_object(spindle)?,
             axle_inertia: axle.number("Inertia")?,
             steerable: root.boolean("Steerable")?,
@@ -374,6 +510,8 @@ impl GenericSpec {
             distances: connections(root, "Distance Constraints", &names, distance)?,
             springs: connections(root, "TSDAs", &names, spring)?,
             torsions: connections(root, "RSDAs", &names, torsion)?,
+            parts: Vec::new(),
+            primaxx: None,
         };
         spec.valid().then_some(spec)
     }

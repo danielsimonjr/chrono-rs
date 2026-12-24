@@ -4,7 +4,7 @@
 // threshold, the rejections and the memory of the largest fit.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createTdpfHydro } from "../web/chrono.mjs";
+import { createTdpfHydro, fitTdpfKernel } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -20,6 +20,7 @@ const scenes = [
     [sphere, 1, { seaState: { type: "regular", amplitude: 1.5, omega: 2 * Math.PI / 5 },
         radiation: { method: "state_space", maxOrder: 6, maxHankelSize: 120, r2NumSamples: 30 } }],
     [oswec, 2, { radiation: { method: "state_space" } }],
+    [sphere, 1, { radiation: { method: "state_space", maxHankelSize: 500, r2NumSamples: 800 } }],
 ];
 const withQuirks = (o, quirks) => ({ ...o, compiledQuirks: quirks });
 
@@ -42,7 +43,7 @@ let worstR2 = 0, worstLoad = 0, fits = 0, loads = 0, memory = 0;
 for (const [index, [bytes, bodies, options]] of scenes.entries()) {
     const m = await createTdpfHydro(module, bytes, bodies, withQuirks(options, true));
     memory = Math.max(memory, m.memoryBytes());
-    const mine = rows.filter(r => r[1] === index);
+    const mine = rows.filter(r => r[0] !== 2 && r[1] === index);
     const fitted = mine.filter(r => r[0] === 0);
     const pairs = m.stateSpacePairs();
     assert.equal(pairs.length, fitted.length, `scene ${index} pairs`);
@@ -76,6 +77,68 @@ for (const [index, [bytes, bodies, options]] of scenes.entries()) {
     // The default keeps every fit too: r2Threshold drops no pair, as compiled.
     const documented = await createTdpfHydro(module, bytes, bodies, withQuirks(options, false));
     assert.equal(documented.stateSpacePairs().length, fitted.length, `scene ${index} default pairs`);
+}
+
+// The synthetic kernels of the generator (event 2): the singular-value cutoff, a Hankel size above
+// the sample count, R² subsamples above the 301 samples and a coarse subsampling.
+let worstKernel = 0;
+const synthetic = rows.filter(r => r[0] === 2);
+assert.equal(synthetic.length, 9);
+for (const r of synthetic) {
+    const kind = Math.floor(r[1] / 3);
+    const kernel = Array.from({ length: 301 }, (_, i) => {
+        const t = i * 0.05;
+        return kind === 0 ? 3 * Math.exp(-0.8 * t)
+            : kind === 1 ? Math.exp(-0.3 * t) * Math.cos(1.7 * t)
+            : Math.exp(-0.5 * t) * (Math.cos(2.3 * t) + 0.4 * Math.sin(2.3 * t)) + 0.7 * Math.exp(-0.2 * t) * Math.cos(0.6 * t) - 0.2 * Math.exp(-2 * t);
+    });
+    const [maxHankelSize, r2NumSamples] = [[120, 50], [500, 1000], [40, 7]][r[1] % 3];
+    const fit = await fitTdpfKernel(module, kernel, 0.05, { maxOrder: 10, maxHankelSize, r2NumSamples }, [0, 0.3, 1, 2.5, 6]);
+    assert.equal(fit.order, r[2], `case ${r[1]} order`);
+    assert.ok(Math.abs(fit.r2 - r[3]) <= R2, `case ${r[1]}: r2 ${fit.r2} vs ${r[3]}`);
+    worstR2 = Math.max(worstR2, Math.abs(fit.r2 - r[3]));
+    const scale = kernel.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+    fit.values.forEach((v, k) => {
+        worstKernel = Math.max(worstKernel, Math.abs(v - r[4 + k]) / scale);
+        assert.ok(Math.abs(v - r[4 + k]) <= 1e-10 * scale, `case ${r[1]} time ${k}: ${v} vs ${r[4 + k]}`);
+    });
+    fits++;
+}
+// The fitter refuses invalid input and a fit above the work bound of one kernel.
+const ramp = Array.from({ length: 301 }, (_, i) => Math.exp(-0.05 * i));
+for (const [kernel, dt, options, times] of [[[], 0.05, {}, []], [ramp, 0, {}, []], [ramp, 0.05, { maxOrder: 0 }, []],
+    [ramp, 0.05, { maxOrder: 33 }, []], [ramp, 0.05, { maxHankelSize: 0 }, []], [ramp, 0.05, { r2NumSamples: 0 }, []],
+    [[...ramp.slice(0, 300), NaN], 0.05, {}, []], [ramp, 0.05, {}, new Array(1001).fill(0)],
+    [Array.from({ length: 2001 }, (_, i) => Math.exp(-0.01 * i)), 0.01, { maxHankelSize: 2000 }, []]]) {
+    await assert.rejects(fitTdpfKernel(module, kernel, dt, options, times));
+}
+const none = await fitTdpfKernel(module, [0, 0, 0, 0, 0], 0.1, {}, [1]);
+assert.deepEqual([none.order, none.r2, none.values], [0, 0, []]);
+assert.equal((await fitTdpfKernel(module, ramp, 0.05, {}, new Array(1000).fill(1))).values.length, 1000);
+// The largest accepted call: 100000 samples, a Hankel matrix of 860 (at the work bound of one kernel)
+// and 1000 times; one sample more, or a Hankel matrix of 880, is refused.
+{
+    const long = Array.from({ length: 100000 }, (_, i) => Math.exp(-0.002 * i) * Math.cos(0.01 * i));
+    const big = await fitTdpfKernel(module, long, 0.01, { maxOrder: 10, maxHankelSize: 860 }, new Array(1000).fill(0.5));
+    assert.ok(big.order > 0 && big.values.length === 1000);
+    assert.ok(big.memoryBytes < 96 * 2 ** 20, `memory ${big.memoryBytes}`);
+    memory = Math.max(memory, big.memoryBytes);
+    await assert.rejects(fitTdpfKernel(module, [...long, 0], 0.01, { maxOrder: 10, maxHankelSize: 860 }, []));
+    await assert.rejects(fitTdpfKernel(module, long, 0.01, { maxOrder: 10, maxHankelSize: 880 }, []));
+}
+
+// A Hankel matrix of 700 is within the bound of one kernel but not for all 144 OSWEC kernels.
+await assert.rejects(createTdpfHydro(module, oswec, 2, { radiation: { method: "state_space", maxHankelSize: 700 } }));
+
+// max_hankel_size 500, as the SEA-Stack guide suggests, on the hundred OSWEC kernels: each kernel is
+// within the bound of one fit, so the model is built (the time is printed).
+{
+    const start = performance.now();
+    const big = await createTdpfHydro(module, oswec, 2, { radiation: { method: "state_space", maxHankelSize: 500 } });
+    const pairs = big.stateSpacePairs().length;
+    assert.equal(pairs, rows.filter(r => r[0] === 0 && r[1] === 2).length);
+    memory = Math.max(memory, big.memoryBytes());
+    console.log(`OSWEC with max_hankel_size 500: ${pairs} fits in ${((performance.now() - start) / 1000).toFixed(1)} s`);
 }
 
 // A threshold of 0.997 or 1 drops no pair; RIRF models have no pairs.
@@ -130,4 +193,4 @@ m.evaluate(s, 0.1);
 assert.deepEqual(m.evaluate(s, 0.2), third);
 assert.ok(memory < 96 * 2 ** 20, `memory ${memory}`);
 
-console.log(`tdpf_state_space: ${fits} fits (R² ${worstR2.toExponential(1)}), ${loads} load samples (${worstLoad.toExponential(1)}), memory ${(memory / 2 ** 20).toFixed(0)} MiB`);
+console.log(`tdpf_state_space: ${fits} fits (R² ${worstR2.toExponential(1)}, synthetic kernel ${worstKernel.toExponential(1)}), ${loads} load samples (${worstLoad.toExponential(1)}), memory ${(memory / 2 ** 20).toFixed(0)} MiB`);

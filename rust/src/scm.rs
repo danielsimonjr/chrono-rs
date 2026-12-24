@@ -16,17 +16,21 @@ mod elevation;
 mod mesh;
 mod patch;
 mod primitive;
+mod settings;
 mod terrain;
+mod visual;
 
 use crate::{
-    math::{Frame, Vec3},
+    math::{Coordsys, Frame, Vec3},
     physics::{Body, ContactLoad},
     soil::{Contact, Node, Soil, Stress},
 };
 pub use bulldozing::{Bulldozing, SoilMovement};
 pub use elevation::{HeightMap, Surface, TerrainQuery, WorldSurface};
 pub use mesh::Mesh;
+pub use settings::{DEFAULT_FRICTION, DEFAULT_TEST_HEIGHT, MAX_NODE_LEVELS, RAY_LENGTH};
 use std::{collections::BTreeMap, ops::Range};
+pub use visual::{PlotType, VisualSettings, MAX_MESH_ELEMENTS};
 
 const MAX_NODES: usize = 1 << 18;
 const MAX_TESTS: usize = 1 << 24;
@@ -101,7 +105,8 @@ impl Material {
 /// Oriented box carried by a body that limits ray casting to the nodes
 /// below it, as `SCMTerrain::AddActiveDomain` in SCMTerrain.cpp. A node is
 /// cast when it lies inside the projection of the box onto the grid plane
-/// and its upward ray from 0.4 m below the surface meets the box. Rays at
+/// and its upward ray (from 0.4 m below the surface with the default test
+/// height, see [Grid::set_test_height]) meets the box. Rays at
 /// selected nodes still hit every selected body. Without domains every node
 /// below a selected body is cast.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,6 +145,13 @@ pub struct Stats {
     pub patches: usize,
     /// Nodes passing the unilateral contact test.
     pub active: usize,
+    /// Rays cast (SCMTerrain::GetNumRayCasts): with active domains, the
+    /// nodes of each domain's projected range that pass the boundary and the
+    /// slab test, counted once per domain as in C++; without, every grid
+    /// node within the boundary (the C++ default domain is the projected
+    /// bounding box of the whole collision system, which the grid does not
+    /// see).
+    pub ray_casts: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +173,8 @@ struct State {
     active: Vec<usize>,
     loads: Vec<ContactLoad>,
     stats: Stats,
+    // Nodes changed by the last step, in grid order.
+    modified: Vec<usize>,
 }
 
 /// A soil law over the hit nodes of one step: for `soil`, a step of `dt`
@@ -195,8 +209,13 @@ struct Pending {
 
 // Contact history is sparse. Only the optional bulldozing pass needs a
 // second set of levels, because it can move soil outside the footprint.
+#[derive(Default)]
 pub(crate) struct Trial {
     updates: Vec<(usize, Cell)>,
+    // Total sinkage and soil-only shear stress of each update.
+    plot: Vec<(f64, f64)>,
+    // Nodes with a ray hit.
+    hit_nodes: Vec<usize>,
     erosion: Option<bulldozing::Erosion>,
     loads: Vec<ContactLoad>,
     stats: Stats,
@@ -225,6 +244,15 @@ pub struct Grid {
     compiled_quirks: bool,
     vertices: usize,
     triangles: usize,
+    test_height: f64,
+    boundary: Option<[Vec3; 2]>,
+    cosimulation: bool,
+    friction: settings::Friction,
+    // Nodes of the sparse SCMLoader map: hit, set or bulldozed at least once.
+    recorded: Vec<bool>,
+    // Sinkage reference levels that SetModifiedNodes set without bulldozing.
+    references: BTreeMap<usize, f64>,
+    visual: Option<Box<visual::Visual>>,
     state: State,
 }
 
@@ -282,6 +310,13 @@ impl Grid {
             compiled_quirks: false,
             vertices: 0,
             triangles: 0,
+            test_height: DEFAULT_TEST_HEIGHT,
+            boundary: None,
+            cosimulation: false,
+            friction: settings::Friction::default(),
+            recorded: vec![false; n],
+            references: BTreeMap::new(),
+            visual: None,
             state: State {
                 cells,
                 ..State::default()
@@ -312,12 +347,7 @@ impl Grid {
                     }
                 }
             }
-            self.commit(Trial {
-                updates: Vec::new(),
-                erosion: None,
-                loads: Vec::new(),
-                stats: Stats::default(),
-            });
+            self.commit(Trial::default());
         }
         Some(self)
     }
@@ -538,50 +568,77 @@ impl Grid {
     // Nodes that SCMLoader casts with user domains: the index range of the
     // projected box corners (UpdateActiveDomain), then the slab test of the
     // ray from its lower end along the grid normal (RayOBBtest).
-    fn domain_nodes(&self, bodies: &[Body], remaining: &mut usize) -> Option<Option<Vec<bool>>> {
+    fn domain_nodes(
+        &self,
+        bodies: &[Body],
+        remaining: &mut usize,
+        casts: &mut usize,
+    ) -> Option<Option<Vec<bool>>> {
         if self.domains.is_empty() {
             return Some(None);
         }
         let mut selected = vec![false; self.state.cells.len()];
+        // UpdateActiveDomain and RayOBBtest go through the world frame with
+        // ChFrame rotation matrices; Coordsys rounds the same way, which
+        // decides rays that graze a box face.
+        let scm = Coordsys::new(self.reference.position, self.reference.rotation);
+        let axis = scm.transform_direction(Vec3::Z);
+        let lattice = self.lattice_offset();
         for d in &self.domains {
-            let pose = self.local_pose(bodies.get(d.body)?.collision_frame());
+            let body = Coordsys::from(bodies.get(d.body)?.collision_frame());
             let half = d.dimensions * 0.5;
             let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
             for j in 0..8 {
                 let sign = |bit: usize| if j & bit == 0 { -1. } else { 1. };
                 let corner =
                     d.center + Vec3::new(sign(1) * half.x, sign(2) * half.y, sign(4) * half.z);
-                let p = pose.transform_point(corner);
+                let p = scm.inverse_transform_point(body.transform_point(corner));
                 lo = lo.min(p);
                 hi = hi.max(p);
             }
             if !lo.is_finite() || !hi.is_finite() {
                 return None;
             }
-            let span = |lo: f64, hi: f64, base: f64, n: usize| {
-                let first = ((lo - base) / self.spacing).ceil().max(0.);
-                let last = ((hi - base) / self.spacing).floor().min((n - 1) as f64);
+            // Lattice indices ceil(min / δ) to floor(max / δ), as C++.
+            let span = |lo: f64, hi: f64, base: f64, offset: Option<i64>, n: usize| {
+                let (first, last) = match offset {
+                    Some(k) => (
+                        (lo / self.spacing).ceil() - k as f64,
+                        (hi / self.spacing).floor() - k as f64,
+                    ),
+                    None => (
+                        ((lo - base) / self.spacing).ceil(),
+                        ((hi - base) / self.spacing).floor(),
+                    ),
+                };
+                let (first, last) = (first.max(0.), last.min((n - 1) as f64));
                 if first <= last {
                     first as usize..last as usize + 1
                 } else {
                     0..0
                 }
             };
-            let xs = span(lo.x, hi.x, self.origin.x, self.columns);
-            let ys = span(lo.y, hi.y, self.origin.y, self.rows);
+            let xs = span(
+                lo.x,
+                hi.x,
+                self.origin.x,
+                lattice.map(|l| l[0]),
+                self.columns,
+            );
+            let ys = span(lo.y, hi.y, self.origin.y, lattice.map(|l| l[1]), self.rows);
             *remaining = remaining.checked_sub(xs.len().checked_mul(ys.len())?)?;
-            let inverse = pose.rotation.conjugate();
-            let dir = inverse.rotate(Vec3::Z);
+            let dir = body.inverse_transform_direction(axis);
             let over = |c: f64| if c == 0. { 1e10 } else { 1. / c };
             let over = Vec3::new(over(dir.x), over(dir.y), over(dir.z));
             for row in ys {
                 for column in xs.clone() {
                     let index = row * self.columns + column;
-                    let from = Vec3 {
-                        z: self.state.cells[index].level + 0.1 - 0.5,
+                    let vertex = scm.transform_point(Vec3 {
+                        z: self.state.cells[index].level,
                         ..self.point(index)
-                    };
-                    let o = pose.inverse_transform_point(from) - d.center;
+                    });
+                    let from = (vertex + axis * self.test_height) - axis * RAY_LENGTH;
+                    let o = body.inverse_transform_point(from) - d.center;
                     let slab = |h: f64, o: f64, k: f64| {
                         let (a, b) = ((-h - o) * k, (h - o) * k);
                         (a.min(b), a.max(b))
@@ -591,8 +648,10 @@ impl Grid {
                     let (z0, z1) = slab(half.z, o.z, over.z);
                     let enter = x0.max(y0).max(z0);
                     let exit = x1.min(y1).min(z1);
-                    if exit >= 0. && enter <= exit {
+                    // C++ casts once per domain, so overlaps count twice.
+                    if exit >= 0. && enter <= exit && self.inside_boundary(index) {
                         selected[index] = true;
+                        *casts += 1;
                     }
                 }
             }
@@ -600,12 +659,21 @@ impl Grid {
         Some(Some(selected))
     }
 
-    fn hits(&self, bodies: &[Body]) -> Option<Vec<Option<Hit>>> {
+    fn hits(&self, bodies: &[Body]) -> Option<(Vec<Option<Hit>>, usize)> {
         let n = self.state.cells.len();
         let mut hits = vec![None; n];
         let mut nearest = vec![f64::INFINITY; n];
         let mut remaining = MAX_TESTS;
-        let selected = self.domain_nodes(bodies, &mut remaining)?;
+        let mut casts = 0;
+        let mut selected = self.domain_nodes(bodies, &mut remaining, &mut casts)?;
+        if selected.is_none() && self.boundary.is_some() {
+            selected = Some((0..n).map(|i| self.inside_boundary(i)).collect());
+        }
+        if self.domains.is_empty() {
+            casts = selected
+                .as_ref()
+                .map_or(n, |s| s.iter().filter(|&&x| x).count());
+        }
         // Sorted IDs and strict comparisons give ties to the lowest body ID.
         for (&id, collider) in &self.colliders {
             let body = bodies.get(id)?;
@@ -617,11 +685,11 @@ impl Grid {
                 if selected.as_ref().is_some_and(|s| !s[index]) {
                     return;
                 }
-                // SCMLoader's default half-metre ray ends 10 cm above
-                // the current surface. Apply mesh margins after choosing
-                // the first intersection along the ray.
-                let top = self.state.cells[index].level + 0.1;
-                if raw >= top - 0.5 && raw <= top && raw < nearest[index] {
+                // SCMLoader's half-metre ray ends at the test height (10 cm
+                // by default) above the current surface. Apply mesh margins
+                // after choosing the first intersection along the ray.
+                let top = self.state.cells[index].level + self.test_height;
+                if raw >= top - RAY_LENGTH && raw <= top && raw < nearest[index] {
                     nearest[index] = raw;
                     hits[index] = Some(Hit {
                         body: id,
@@ -651,7 +719,7 @@ impl Grid {
                 primitive::rasterize(body, self, &mut remaining, |i, z| consider(i, z, z))?;
             }
         }
-        Some(hits)
+        Some((hits, casts))
     }
 
     pub(crate) fn trial(&self, bodies: &mut [Body], dt: f64) -> Option<Trial> {
@@ -698,14 +766,17 @@ impl Grid {
         if !self.valid_for(bodies) {
             return None;
         }
-        let mut hits = self.hits(bodies)?;
+        let (mut hits, ray_casts) = self.hits(bodies)?;
         let patches = patch::cluster(&mut hits, self.columns, self.spacing)?;
+        let hit_nodes = (0..hits.len()).filter(|&i| hits[i].is_some()).collect();
         let mut stats = Stats {
             patches: patches.len(),
+            ray_casts,
             ..Stats::default()
         };
         let mut loads = vec![ContactLoad::default(); bodies.len()];
         let mut updates = Vec::new();
+        let mut plot = Vec::new();
         let mut pending = Vec::new();
         let placement = self.placement();
         for (i, hit) in hits.iter().enumerate() {
@@ -774,8 +845,9 @@ impl Grid {
                 normal,
                 tangent,
                 arm,
-                ..
+                contact,
             } = p;
+            plot.push((contact.sinkage, stress.shear));
             cell.history = history;
             if let Some(m) = self.colliders[&body].material {
                 stress.shear = m.blend(stress, cell.history.shear_displacement);
@@ -796,8 +868,10 @@ impl Grid {
             if !load.force.is_finite() || !load.torque.is_finite() {
                 return None;
             }
-            bodies[id].apply_force(load.force);
-            bodies[id].apply_torque(load.torque);
+            if !self.cosimulation {
+                bodies[id].apply_force(load.force);
+                bodies[id].apply_torque(load.torque);
+            }
         }
         stats.active = updates.len();
         // Even with no load, lifting a collider can release stored material.
@@ -813,6 +887,8 @@ impl Grid {
         };
         Some(Trial {
             updates,
+            plot,
+            hit_nodes,
             erosion,
             loads,
             stats,
@@ -866,11 +942,40 @@ impl Grid {
             cell.stress = Stress::default();
             cell.body = None;
         }
-        for (i, cell) in trial.updates {
+        // SCMLoader recolours the last step's nodes after this reset.
+        let previous = std::mem::take(&mut self.state.modified);
+        for &i in &previous {
+            self.refresh_vertex(i, false);
+        }
+        for &i in &trial.hit_nodes {
+            self.recorded[i] = true;
+        }
+        let mut modified = Vec::with_capacity(trial.updates.len());
+        for ((i, cell), (sinkage, tau)) in trial.updates.into_iter().zip(trial.plot) {
             self.state.cells[i] = cell;
             self.state.active.push(i);
+            modified.push(i);
+            if let Some(visual) = &mut self.visual {
+                visual.sinkage[i] = sinkage;
+                visual.tau[i] = tau;
+            }
         }
-        self.erosion_nodes = trial.erosion.map_or(0, |erosion| erosion.commit(self));
+        let mut domain = Vec::new();
+        self.erosion_nodes = trial.erosion.map_or(0, |erosion| {
+            domain = erosion.front.clone();
+            erosion.commit(self)
+        });
+        for &i in &domain {
+            self.recorded[i] = true;
+        }
+        modified.extend(&domain);
+        modified.sort_unstable();
+        modified.dedup();
+        domain.sort_unstable();
+        for &i in &modified {
+            self.refresh_vertex(i, domain.binary_search(&i).is_ok());
+        }
+        self.state.modified = modified;
         self.state.loads = trial.loads;
         self.state.stats = trial.stats;
     }

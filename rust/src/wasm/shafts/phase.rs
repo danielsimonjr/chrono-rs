@@ -1,8 +1,11 @@
-use super::{super::geometry::DATA, TRAIN};
+use super::{super::geometry::DATA, has_room, TRAIN};
 use crate::shaft::GearMode;
 
 #[no_mangle]
 pub extern "C" fn phased_gear_add(a: usize, b: usize, ratio: f64) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|train| {
         let Ok(id) = i32::try_from(train.links.len()) else {
             return -1;
@@ -20,6 +23,9 @@ pub extern "C" fn phased_planetary_add(
     y: f64,
     z: f64,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|train| {
         let Ok(id) = i32::try_from(train.links.len()) else {
             return -1;

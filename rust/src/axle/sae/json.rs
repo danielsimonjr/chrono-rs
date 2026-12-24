@@ -1,6 +1,10 @@
 use super::{SaeBody, SaeSpec};
 use crate::{axle::LeafSpec, vehicle_json::Object};
 
+/// Port keys of the rotational damping factors in s; the C++ templates fix 0.01.
+const DAMPING: &str = "Rotational Damping Factor";
+const REAR_LATERAL: &str = "Rear Lateral Damping Factor";
+
 impl SaeBody {
     fn read(part: &Object) -> Option<Self> {
         if !part.only_keys(&["Mass", "Inertia"]) {
@@ -40,6 +44,8 @@ impl SaeSpec {
                 "Vertical Preload Force",
                 "Lateral Stiffness",
                 "Stiffness Bias",
+                DAMPING,
+                REAR_LATERAL,
                 "Frontleaf",
                 "Rearleaf",
                 "Half Clamp",
@@ -61,6 +67,12 @@ impl SaeSpec {
             vertical_preload: leaf.number("Vertical Preload Force")?,
             lateral_stiffness: leaf.number("Lateral Stiffness")?,
             bias: leaf.number("Stiffness Bias")?,
+            damping_factor: leaf.number_or(DAMPING, Self::DAMPING_FACTOR)?,
+            rear_lateral_damping_factor: if leaf.contains(REAR_LATERAL) {
+                Some(leaf.number(REAR_LATERAL)?)
+            } else {
+                None
+            },
             leaves: [
                 SaeBody::read(leaf.object("Frontleaf")?)?,
                 SaeBody::read(leaf.object("Rearleaf")?)?,

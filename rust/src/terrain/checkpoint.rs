@@ -11,9 +11,10 @@ impl Terrain {
         w.f64(self.height)?;
         w.f64(self.friction)?;
         w.usize(self.patches.len())?;
-        for (surface, friction) in &self.patches {
-            w.f64(*friction)?;
-            match surface {
+        for (index, patch) in self.patches.iter().enumerate() {
+            w.f64(patch.friction)?;
+            patch.write_record(w, index)?;
+            match &patch.surface {
                 Surface::Plane { point, normal } => {
                     w.u8(0)?;
                     w.vec3(*point)?;
@@ -68,7 +69,14 @@ impl Terrain {
             if !valid_friction(friction) {
                 return None;
             }
-            let tag = r.u8()?;
+            let mut tag = r.u8()?;
+            let record = if tag == super::patches::RECORD_TAG {
+                let record = super::patches::Record::read(r)?;
+                tag = r.u8()?;
+                Some(record)
+            } else {
+                None
+            };
             let position = r.vec3()?;
             // Stored normals and rotations are already normalized. Validate
             // without rounding their components a second time during replay.
@@ -110,14 +118,17 @@ impl Terrain {
                         heights.push(r.f64()?);
                     }
                     terrain.add_heightfield(position, length, width, cols, heights, friction)?;
+                    terrain.restore_record(record)?;
                     continue;
                 }
                 3 => {
                     terrain.add_obstacle(position, r.f64()?, r.f64()?, r.f64()?, friction)?;
+                    terrain.restore_record(record)?;
                     continue;
                 }
                 4 => {
                     super::MeshPatch::read(&mut terrain, r, position, friction)?;
+                    terrain.restore_record(record)?;
                     continue;
                 }
                 _ => return None,
@@ -125,7 +136,9 @@ impl Terrain {
             if !terrain.has_room(0) {
                 return None;
             }
-            terrain.patches.push((surface, friction));
+            let kind = super::patches::default_kind(&surface);
+            terrain.push(surface, friction, kind);
+            terrain.restore_record(record)?;
         }
         Some(terrain)
     }
@@ -183,6 +196,52 @@ mod tests {
         for (x, y) in [(-2., 0.), (4., 0.), (0.1, 5.5)] {
             assert_eq!(restored.sample(x, y), terrain.sample(x, y));
         }
+    }
+
+    #[test]
+    fn patch_records_survive_a_checkpoint() {
+        use crate::color::Color;
+        let mut terrain = Terrain::flat(0., 0.8).unwrap();
+        let a = terrain
+            .add_box_patch(
+                Frame::new(Vec3::ZERO, Quat::IDENTITY),
+                4.,
+                3.,
+                0.4,
+                Some(1.1),
+                0.5,
+            )
+            .unwrap();
+        terrain
+            .add_patch(Frame::new(Vec3::X * 9., Quat::IDENTITY), 2., 2., 0.7)
+            .unwrap();
+        let p = terrain.patch_mut(a).unwrap();
+        p.set_color(Color::new(0.1, 0.2, 0.3));
+        assert!(p.set_texture("grass.png", 2., 0.5));
+        p.set_visualization(false);
+        let bytes = save(&terrain);
+        let restored = load(&bytes).unwrap();
+        assert_eq!(save(&restored), bytes);
+        let (p, q) = (restored.patch(a).unwrap(), terrain.patch(a).unwrap());
+        assert_eq!(
+            (p.color(), p.texture(), p.visualize()),
+            (q.color(), q.texture(), q.visualize())
+        );
+        assert_eq!(
+            (p.tiles(), p.thickness(), p.name()),
+            (q.tiles(), q.thickness(), q.name())
+        );
+        assert_eq!(
+            restored.patch(1).unwrap().kind(),
+            Some(super::super::PatchType::Box)
+        );
+        // A plane keeps no record.
+        let mut plane = Terrain::flat(0., 0.8).unwrap();
+        plane.add_plane(Vec3::ZERO, Vec3::Z, 0.5).unwrap();
+        let mut w = Writer::new(*b"TERR");
+        plane.write(&mut w).unwrap();
+        let good = w.finish();
+        assert!(load(&good).is_some());
     }
 
     #[test]

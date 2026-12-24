@@ -16,11 +16,31 @@ use crate::math::Vec3;
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use std::collections::BTreeMap;
 
+mod fea;
+mod hydro_load;
 mod mbs;
+mod mbs_yaml;
 mod partner;
+mod report;
+mod sph;
+mod sph_fluid;
+mod sph_script;
+mod sph_yaml;
 mod tdpf;
-pub use mbs::{Mbs, StepCallback};
-pub use partner::{Probe, ProbeOptions, Script, ScriptedPartner, Trace};
+mod tdpf_yaml;
+pub use crate::chrono_io::output::{OutputFormat, OutputMode};
+pub use crate::mbs_yaml::utils::{FileHandler, OutputSettings, VisualSettings};
+pub use crate::tdpf::added_mass::{AddedMass, AddedMassFrame};
+pub use mbs::{Clock, Mbs, StepCallback};
+pub use mbs_yaml::YamlFiles;
+pub use partner::{OutputProbe, Probe, ProbeOptions, Script, ScriptedPartner, Trace};
+pub use report::{
+    reset_compiled_frame_counters, OutputDb, RenderFrame, MAX_MESSAGES, MAX_PATH, MAX_RENDER_BYTES,
+    MAX_RENDER_FRAMES, OUTPUT_STEM,
+};
+pub use sph::{BodyMarkers, BodyMotion, CableMesh, NodeMotion, Sph, SphFluid};
+pub use sph_fluid::SphProblem;
+pub use sph_script::ScriptedFluid;
 pub use tdpf::Tdpf;
 
 /// Longest mesh, data or participant name in bytes.
@@ -67,6 +87,9 @@ pub enum Error {
     /// The solver failed inside a coupling pass (a failed step or a
     /// checkpoint of another time); the adapter accepts no further pass.
     Solver,
+    /// A YAML model that cannot be read or built, or one that lacks a file or
+    /// a coupling body.
+    Model,
 }
 
 /// CouplingMeshType: vertex semantics of a coupling mesh.
@@ -181,6 +204,10 @@ pub struct Configuration {
     pub added_mass: bool,
     /// Some participant provides an added-mass mesh.
     pub dynamic_added_mass: bool,
+    /// The lines ParseXML prints in verbose mode after its first line, in
+    /// document order: meshes and data, participants and their provided
+    /// meshes, coupling schemes and the added-mass use.
+    pub summary: Vec<String>,
 }
 
 fn name(value: Option<&str>) -> Result<String, Error> {
@@ -199,20 +226,29 @@ impl Configuration {
             return Err(Error::Configuration);
         }
         let mut config = Self::default();
+        let mut summary = vec!["  Meshes and data".to_owned()];
         for node in root.children.iter().filter(|n| n.name == "mesh") {
             let mesh = name(node.attr("name"))?;
+            let mut line = format!("    mesh: '{mesh}' | data: ");
             let data = config.meshes.entry(mesh.clone()).or_default();
             for d in node.children.iter().filter(|n| n.name == "use-data") {
-                data.push(name(d.attr("name"))?);
+                let d = name(d.attr("name"))?;
+                line += &format!("'{d}' ");
+                data.push(d);
             }
+            summary.push(line);
             config.added_mass |= added_mass_mesh(&mesh);
         }
+        summary.push("  Participants".to_owned());
         for node in root.children.iter().filter(|n| n.name == "participant") {
             let participant = name(node.attr("name"))?;
+            let mut line = format!("    participant: '{participant}' | provides meshes: ");
             for m in node.children.iter().filter(|n| n.name == "provide-mesh") {
                 let mesh = name(m.attr("name"))?;
+                line += &format!("'{mesh}' ");
                 config.dynamic_added_mass |= config.added_mass && added_mass_mesh(&mesh);
             }
+            summary.push(line);
             let mut provided = BTreeMap::<String, Vec<String>>::new();
             for d in node
                 .children
@@ -252,6 +288,28 @@ impl Configuration {
             }
             config.schemes.push(scheme);
         }
+        summary.push("  Coupling schemes".to_owned());
+        if config.schemes.is_empty() {
+            summary.push("    none declared".to_owned());
+        }
+        for scheme in &config.schemes {
+            let mut line = format!("    {} | ", scheme.kind);
+            if scheme.first.is_empty() {
+                line += "participants: ";
+                for p in &scheme.participants {
+                    line += &format!("'{p}' ");
+                }
+            } else {
+                line += &format!("first: '{}' | second: '{}'", scheme.first, scheme.second);
+            }
+            summary.push(line);
+        }
+        summary.push(match (config.added_mass, config.dynamic_added_mass) {
+            (false, _) => "  Use added mass: NO".to_owned(),
+            (true, true) => "  Use added mass: YES (dynamic)".to_owned(),
+            (true, false) => "  Use added mass: YES (static)".to_owned(),
+        });
+        config.summary = summary;
         Ok(config)
     }
 
@@ -285,6 +343,13 @@ pub trait Participant {
     fn data_dimensions(&self, mesh: &str, data: &str) -> usize;
     /// Fill `ids` with one vertex ID per position of `positions`.
     fn set_mesh_vertices(&mut self, mesh: &str, positions: &[f64], ids: &mut [i32]);
+    /// `requiresMeshConnectivityFor`: whether a mapping of `mesh` needs its
+    /// edges.
+    fn requires_mesh_connectivity(&self, _mesh: &str) -> bool {
+        false
+    }
+    /// `setMeshEdges`: the two vertex IDs of each edge, one after the other.
+    fn set_mesh_edges(&mut self, _mesh: &str, _ids: &[i32]) {}
     fn requires_initial_data(&mut self) -> bool;
     fn initialize(&mut self);
     fn max_time_step_size(&self) -> f64;
@@ -348,6 +413,16 @@ pub trait Solver<P: Participant> {
     fn on_read_added_mass(&mut self, _blocks: &[Block]) {}
     /// OnWriteDataAM: `blocks` arrive zeroed.
     fn on_write_added_mass(&mut self, _blocks: &mut [Block]) {}
+    /// OnWriteOutput: write the frame `frame` at `time` (s) to the output
+    /// database of the adapter. An error ends the run.
+    fn on_write_output(
+        &mut self,
+        _frame: usize,
+        _time: f64,
+        _db: &mut OutputDb,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 /// CouplingDataInfo.
@@ -415,6 +490,13 @@ pub struct Adapter<P> {
     am_bodies: usize,
     am_read: Vec<Channel>,
     am_write: Vec<Channel>,
+    /// Messages, output database and render schedule.
+    report: report::Reporting,
+    /// `m_use_degrees`: angles of the YAML file are in degrees.
+    use_degrees: bool,
+    /// `m_file_handler`: the data paths of the YAML file.
+    files: FileHandler,
+    config_file: String,
 }
 
 fn check_name(name: &str) -> Result<(), Error> {
@@ -450,9 +532,42 @@ impl<P: Participant> Adapter<P> {
             am_bodies: 0,
             am_read: Vec::new(),
             am_write: Vec::new(),
+            report: report::Reporting::default(),
+            use_degrees: true,
+            files: FileHandler::default(),
+            config_file: String::new(),
         })
     }
 
+    /// The constructor of ChPreciceAdapter with `verbose = true`: as
+    /// [Adapter::new], and the messages of ParseXML, which name the
+    /// configuration file `file_name` (at most [MAX_PATH] bytes).
+    pub fn new_verbose(
+        precice_xml: &str,
+        model_name: &str,
+        file_name: &str,
+    ) -> Result<Self, Error> {
+        if file_name.len() > MAX_PATH {
+            return Err(Error::InvalidInput);
+        }
+        let mut adapter = Self::new(precice_xml, model_name)?;
+        adapter.report.verbose = true;
+        adapter.config_file = file_name.to_owned();
+        adapter.report.say(
+            true,
+            &format!("Parse preCICE XML configuration file `{file_name}'"),
+        );
+        for line in adapter.config.summary.clone() {
+            adapter.report.say(true, &line);
+        }
+        Ok(adapter)
+    }
+
+    /// The name of the configuration file that [Adapter::new_verbose] was
+    /// given (m_precice_config_filename), empty for [Adapter::new].
+    pub fn config_file(&self) -> &str {
+        &self.config_file
+    }
     pub fn configuration(&self) -> &Configuration {
         &self.config
     }
@@ -559,7 +674,7 @@ impl<P: Participant> Adapter<P> {
         if self.initialized || !self.meshes.is_empty() {
             return Err(Error::State);
         }
-        let (participant, read_time, interfaces) = parse_yaml(yaml)?;
+        let (participant, read_time, interfaces, use_degrees, files) = parse_yaml(yaml)?;
         let mut next = Self {
             config: Configuration::default(),
             model_name: String::new(),
@@ -582,6 +697,10 @@ impl<P: Participant> Adapter<P> {
             am_bodies: 0,
             am_read: Vec::new(),
             am_write: Vec::new(),
+            report: report::Reporting::default(),
+            use_degrees,
+            files: files.clone(),
+            config_file: String::new(),
         };
         for interface in interfaces {
             next.add_interface(interface).map_err(|_| Error::Yaml)?;
@@ -591,7 +710,182 @@ impl<P: Participant> Adapter<P> {
         self.meshes = next.meshes;
         self.read = next.read;
         self.write = next.write;
+        self.use_degrees = use_degrees;
+        self.files = files;
         Ok(())
+    }
+
+    /// `m_use_degrees`: whether the angles of the YAML file are in degrees
+    /// (`angle_degrees`, true by default).
+    pub fn use_degrees(&self) -> bool {
+        self.use_degrees
+    }
+    /// `m_file_handler`: the `data_path` of the YAML file.
+    pub fn files(&self) -> &FileHandler {
+        &self.files
+    }
+
+    /// SetVerbose: collect the terminal messages of the C++ ([Self::messages]).
+    pub fn set_verbose(&mut self, verbose: bool) {
+        self.report.verbose = verbose;
+    }
+    pub fn verbose(&self) -> bool {
+        self.report.verbose
+    }
+    /// The terminal messages so far, one per line, at most [MAX_MESSAGES].
+    pub fn messages(&self) -> &[String] {
+        self.report.messages()
+    }
+    /// Message lines beyond [MAX_MESSAGES], counted and dropped.
+    pub fn dropped_messages(&self) -> usize {
+        self.report.dropped()
+    }
+
+    /// EnableOutput. Initialization turns output off again when the format
+    /// is `NONE`.
+    pub fn enable_output(&mut self, output: bool) {
+        self.report.output = output;
+    }
+    pub fn output_enabled(&self) -> bool {
+        self.report.output
+    }
+    /// SetOutputDir: the directory of the output file and of the images
+    /// (`.` by default). The path is only a name: the database stays in
+    /// memory. An empty name, one above [MAX_PATH] bytes or with a NUL byte
+    /// is refused with the directory unchanged.
+    pub fn set_output_dir(&mut self, dir: &str) -> Result<(), Error> {
+        self.report.set_output_dir(dir)
+    }
+    pub fn output_dir(&self) -> &str {
+        &self.report.output_dir
+    }
+    /// SetOutputSettings(settings): `NONE`, `ASCII` or `HDF5`, `FRAMES` or
+    /// `SERIES`, a positive finite frequency (Hz); refused otherwise with the
+    /// settings unchanged.
+    pub fn set_output_settings(&mut self, settings: &OutputSettings) -> Result<(), Error> {
+        self.report.set_output_settings(settings)
+    }
+    /// SetOutputSettings(format, mode, output_fps).
+    pub fn set_output(
+        &mut self,
+        format: OutputFormat,
+        mode: OutputMode,
+        fps: f64,
+    ) -> Result<(), Error> {
+        self.report.set_output(format, mode, fps)
+    }
+    pub fn output_settings(&self) -> &OutputSettings {
+        &self.report.output_settings
+    }
+    /// The name and the bytes of the output file (`<dir>/mbs_results.<MODE>.txt`
+    /// or `.h5`), once the database exists.
+    pub fn output_file(&self) -> Option<Result<(String, Vec<u8>), Error>> {
+        let db = self.report.db.as_ref()?;
+        let name = self.report.output_file_name()?;
+        Some(
+            db.finish()
+                .map(|bytes| (name, bytes))
+                .map_err(|_| Error::Solver),
+        )
+    }
+
+    /// EnableVisualization. Initialization turns it off again when the
+    /// settings do not render.
+    pub fn enable_visualization(&mut self, visualize: bool) {
+        self.report.visualize = visualize;
+    }
+    pub fn visualization_enabled(&self) -> bool {
+        self.report.visualize
+    }
+    /// SetVisualizationSettings(settings): a positive finite render frequency
+    /// (Hz), a vertical camera axis `Y` or `Z` and finite camera points.
+    pub fn set_visualization_settings(&mut self, settings: &VisualSettings) -> Result<(), Error> {
+        self.report.set_visualization_settings(settings)
+    }
+    /// SetVisualizationSettings(render_fps, camera_vertical, camera_location,
+    /// camera_target, enable_shadows, write_images, image_dir, image_type):
+    /// also turns rendering on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_visualization(
+        &mut self,
+        render_fps: f64,
+        camera_vertical: char,
+        camera_location: Vec3,
+        camera_target: Vec3,
+        enable_shadows: bool,
+        write_images: bool,
+        image_dir: &str,
+        image_type: &str,
+    ) -> Result<(), Error> {
+        self.report.set_visualization(
+            render_fps,
+            camera_vertical,
+            camera_location,
+            camera_target,
+            enable_shadows,
+            write_images,
+            image_dir,
+            image_type,
+        )
+    }
+    pub fn visualization_settings(&self) -> &VisualSettings {
+        &self.report.vis
+    }
+    /// The directory of the images (`<output dir>/images` after
+    /// initialization when images are written).
+    pub fn image_dir(&self) -> &str {
+        &self.report.image_dir
+    }
+    /// The render schedule: the frames that the run-time visualization draws
+    /// (at most [MAX_RENDER_FRAMES] frames and [MAX_RENDER_BYTES] bytes).
+    pub fn render_frames(&self) -> &[RenderFrame] {
+        &self.report.frames
+    }
+
+    /// WriteOutput: creates the output database on first use, then lets the
+    /// solver write frame `frame` at `time` (s). Without a format nothing is
+    /// written and [Error::State] is returned (the C++ derived adapters
+    /// dereference the null database, ChPreciceAdapterMbs.cpp:1218).
+    pub fn write_output<S: Solver<P>>(
+        &mut self,
+        solver: &mut S,
+        frame: usize,
+        time: f64,
+    ) -> Result<(), Error> {
+        if !time.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        if !self.report.prepare_output() {
+            return Err(Error::State);
+        }
+        let db = self.report.db.as_mut().ok_or(Error::State)?;
+        solver.on_write_output(frame, time, db)
+    }
+
+    /// Output(time): writes the output frame due at `time` (s), when output is
+    /// on and `time` ≥ frame / fps (WriteOutput); otherwise nothing. The
+    /// frame counter belongs to the adapter, or with compiled quirks to the
+    /// thread, as the function-static counter of the C++; a refused write
+    /// leaves it unchanged.
+    pub fn output<S: Solver<P>>(&mut self, solver: &mut S, time: f64) -> Result<(), Error> {
+        if !time.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        let Some(frame) = self.report.output_due(time, self.compiled_quirks) else {
+            return Ok(());
+        };
+        self.write_output(solver, frame, time)?;
+        self.report.commit_output(frame, self.compiled_quirks);
+        Ok(())
+    }
+
+    /// Render(time): schedules the render frame due at `time` (s) in
+    /// [Adapter::render_frames] when visualization renders; a non-finite
+    /// time is ignored.
+    pub fn render(&mut self, time: f64) {
+        if time.is_finite() {
+            self.report.render(time, self.compiled_quirks);
+        }
     }
 
     /// SetCouplingReadTime, before initialization.
@@ -643,12 +937,36 @@ impl<P: Participant> Adapter<P> {
         if self.frame.is_some() && !solver.supports_gravity() {
             return Err(Error::Gravity);
         }
+        // A refused initialization keeps its messages, as printed, and
+        // restores the switches that it turned off.
+        let (output, visualize, image_dir) = (
+            self.report.output,
+            self.report.visualize,
+            self.report.image_dir.clone(),
+        );
+        let result = self.initialize_checked(participant, solver);
+        if result.is_err() {
+            self.report.output = output;
+            self.report.visualize = visualize;
+            self.report.image_dir = image_dir;
+        }
+        result
+    }
+
+    fn initialize_checked<S: Solver<P>>(
+        &mut self,
+        participant: P,
+        solver: &mut S,
+    ) -> Result<(), Error> {
+        self.report.initialize(&self.participant_name.clone());
+        self.report.say(true, "Initialization");
         // ProcessXML on copies, committed once every check passes.
-        let provided = self
-            .config
-            .participants
-            .get(&self.participant_name)
-            .ok_or(Error::UnknownParticipant)?;
+        self.report
+            .say(true, "Check consistency with preCICE XML file ... ");
+        let Some(provided) = self.config.participants.get(&self.participant_name) else {
+            self.report.append("FAILED");
+            return Err(Error::UnknownParticipant);
+        };
         let mut meshes = self.meshes.clone();
         let mut am_meshes = Vec::new();
         let (mut am_read, mut am_write) = (Vec::new(), Vec::new());
@@ -669,7 +987,10 @@ impl<P: Participant> Adapter<P> {
                 }
                 continue;
             }
-            let info = meshes.get_mut(mesh).ok_or(Error::MissingMesh)?;
+            let Some(info) = meshes.get_mut(mesh) else {
+                self.report.append("FAILED");
+                return Err(Error::MissingMesh);
+            };
             for data in names {
                 if let Some(block) = info.data.get_mut(data) {
                     block.used = true;
@@ -677,11 +998,49 @@ impl<P: Participant> Adapter<P> {
             }
         }
         if (!am_read.is_empty() && !am_write.is_empty()) || am_write.len() > 1 {
+            self.report.append("FAILED");
             return Err(Error::AddedMass);
+        }
+        self.report.append("OK");
+        if self.report.verbose {
+            self.report.say(true, "Coupling meshes and data");
+            for (name, info) in &meshes {
+                self.report.say(false, &format!("mesh: '{name}'"));
+                for (data, block) in &info.data {
+                    self.report.say(false, &format!("  data: '{data}'"));
+                    self.report
+                        .say(false, &format!("    type: {}", block.kind.as_str()));
+                    self.report
+                        .say(false, &format!("    used: {}", u8::from(block.used)));
+                }
+            }
+            if self.config.dynamic_added_mass {
+                self.report.say(true, "Dynamic added mass");
+                if am_read.is_empty() && am_write.is_empty() {
+                    self.report
+                        .say(false, "  not exchanged by this participant");
+                }
+                for (label, list) in [("read: ", &am_read), ("write:", &am_write)] {
+                    for c in list {
+                        let mesh = &am_meshes[c.mesh].0;
+                        self.report
+                            .say(false, &format!("  {label} '{}' on mesh '{mesh}'", c.data));
+                    }
+                }
+            }
         }
         let lagging = self
             .config
             .validate_read_time(&self.participant_name, self.read_time)?;
+        if lagging {
+            self.report.say(
+                true,
+                "WARNING: this participant is 'second' in all its serial coupling schemes but reads \
+                 data at the start of the time window, so the data it consumes lags the other \
+                 participants by one window. Set 'read_data_time: WINDOW_END' to consume data \
+                 produced in the current window instead.",
+            );
+        }
         let bodies = solver.fsi_bodies();
         if !am_meshes.is_empty() && !(1..=MAX_BODIES).contains(&bodies) {
             return Err(Error::InvalidInput);
@@ -772,6 +1131,25 @@ impl<P: Participant> Adapter<P> {
         self.register_mesh_flat(mesh, &flat)
     }
 
+    /// Hands the edges of a registered mesh to the library, if a mapping
+    /// needs them: pairs of vertex numbers in the order of registration.
+    /// Returns whether they were needed. An unknown vertex is rejected.
+    pub fn register_edges(&mut self, mesh: &str, edges: &[[usize; 2]]) -> Result<bool, Error> {
+        let library = self.participant.as_mut().ok_or(Error::State)?;
+        let info = self.meshes.get(mesh).ok_or(Error::InvalidInput)?;
+        let ids = edges
+            .iter()
+            .flatten()
+            .map(|&v| info.vertex_ids.get(v).copied())
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::InvalidInput)?;
+        if !library.requires_mesh_connectivity(mesh) {
+            return Ok(false);
+        }
+        library.set_mesh_edges(mesh, &ids);
+        Ok(true)
+    }
+
     /// RegisterMesh with flattened coordinates (x0, y0, z0 for a 3D mesh, x1, ...).
     /// Resizes every used data block to vertices times data dimension.
     pub fn register_mesh_flat(&mut self, mesh: &str, positions: &[f64]) -> Result<(), Error> {
@@ -801,6 +1179,30 @@ impl<P: Participant> Adapter<P> {
         library.set_mesh_vertices(mesh, positions, &mut info.vertex_ids);
         for (data, size) in sizes {
             info.data.get_mut(&data).expect("listed").values = vec![0.; size];
+        }
+        if self.report.verbose {
+            let kind = info.kind.as_str();
+            let list = |names: &[String]| -> String {
+                let mut text = String::new();
+                for data in names {
+                    let Some(block) = info.data.get(data).filter(|b| b.used) else {
+                        continue;
+                    };
+                    let d = library.data_dimensions(mesh, data);
+                    text += &format!("'{data}' ({d},{})  ", block.kind.as_str());
+                }
+                text
+            };
+            let reads = list(self.read.get(mesh).map_or(&[], Vec::as_slice));
+            let writes = list(self.write.get(mesh).map_or(&[], Vec::as_slice));
+            self.report.say(true, &format!("Register mesh '{mesh}'"));
+            self.report.say(false, &format!("dimension:        {dim}"));
+            self.report.say(false, &format!("num. vertices:    {n}"));
+            self.report.say(false, &format!("mesh type:        {kind}"));
+            self.report
+                .say(false, &format!("read interfaces:  {reads}"));
+            self.report
+                .say(false, &format!("write interfaces: {writes}"));
         }
         Ok(())
     }
@@ -925,21 +1327,35 @@ impl<P: Participant> Adapter<P> {
 
     /// WriteData: OnWriteData, then send every used write block.
     pub fn write_data<S: Solver<P>>(&mut self, solver: &mut S) -> Result<(), Error> {
+        self.report.say(true, "Prepare write data");
         solver.on_write_data(self)?;
         let Self {
             participant,
             meshes,
             write,
+            report,
+            compiled_quirks,
             ..
         } = self;
         let library = participant.as_mut().ok_or(Error::State)?;
+        let mut lines = Vec::new();
         for (mesh, info) in meshes.iter() {
             for data in write.get(mesh).into_iter().flatten() {
                 let block = &info.data[data];
                 if block.used {
+                    let d = library.data_dimensions(mesh, data);
+                    lines.push(format!("{mesh}:{data} ({d},{})", block.kind.as_str()));
                     library.write_data(mesh, data, &info.vertex_ids, &block.values);
                 }
             }
+            if *compiled_quirks {
+                report.say(true, "Write data");
+                lines.iter().for_each(|l| report.say(false, l));
+            }
+        }
+        if !*compiled_quirks && !meshes.is_empty() {
+            report.say(true, "Write data");
+            lines.iter().for_each(|l| report.say(false, l));
         }
         Ok(())
     }
@@ -961,17 +1377,31 @@ impl<P: Participant> Adapter<P> {
             participant,
             meshes,
             read,
+            report,
+            compiled_quirks,
             ..
         } = self;
         let library = participant.as_mut().ok_or(Error::State)?;
+        let mut lines = Vec::new();
         for (mesh, info) in meshes.iter_mut() {
             for data in read.get(mesh).into_iter().flatten() {
                 let block = info.data.get_mut(data).expect("interface data");
                 if block.used {
+                    let d = library.data_dimensions(mesh, data);
+                    lines.push(format!("{mesh}:{data} ({d},{})", block.kind.as_str()));
                     library.read_data(mesh, data, &info.vertex_ids, offset, &mut block.values);
                 }
             }
+            if *compiled_quirks {
+                report.say(true, "Read data");
+                lines.iter().for_each(|l| report.say(false, l));
+            }
         }
+        if !*compiled_quirks && !meshes.is_empty() {
+            report.say(true, "Read data");
+            lines.iter().for_each(|l| report.say(false, l));
+        }
+        self.report.say(true, "Process read data");
         solver.on_read_data(self);
         Ok(())
     }
@@ -980,6 +1410,7 @@ impl<P: Participant> Adapter<P> {
     /// count is the one of initialization (the C++ asks GetNumFsiBodies
     /// again and indexes the registered channel with it).
     fn read_added_mass<S: Solver<P>>(&mut self, solver: &mut S) {
+        self.report.say(true, "Read AM data");
         let offset = self.read_offset();
         let bodies = self.am_bodies;
         let mut blocks = vec![[[0.; 6]; 6]; bodies];
@@ -987,12 +1418,14 @@ impl<P: Participant> Adapter<P> {
             participant,
             am_meshes,
             am_read,
+            report,
             ..
         } = self;
         let library = participant.as_mut().expect("initialized");
         for channel in am_read.iter_mut() {
             let (mesh, ids) = &am_meshes[channel.mesh];
             library.read_data(mesh, &channel.data, ids, offset, &mut channel.values);
+            report.say(false, &format!("data: '{}' on mesh '{mesh}'", channel.data));
             for (i, v) in channel.values.iter().enumerate().take(36 * bodies) {
                 blocks[i / 36][(i / 6) % 6][i % 6] += v;
             }
@@ -1002,6 +1435,7 @@ impl<P: Participant> Adapter<P> {
 
     /// WriteDataAM.
     fn write_added_mass<S: Solver<P>>(&mut self, solver: &mut S) {
+        self.report.say(true, "Write AM data");
         let mut blocks = vec![[[0.; 6]; 6]; self.am_bodies];
         solver.on_write_added_mass(&mut blocks);
         let Self {
@@ -1036,6 +1470,9 @@ impl<P: Participant> Adapter<P> {
         if !library.requires_writing_checkpoint() {
             return Ok(false);
         }
+        let t = crate::cxx_text::stream(time);
+        self.report
+            .say(true, &format!("Write checkpoint at time = {t}"));
         solver.on_write_checkpoint(time)?;
         Ok(true)
     }
@@ -1053,6 +1490,9 @@ impl<P: Participant> Adapter<P> {
         if !library.requires_reading_checkpoint() {
             return Ok(false);
         }
+        let t = crate::cxx_text::stream(time);
+        self.report
+            .say(true, &format!("Read checkpoint for time = {t}"));
         solver.on_read_checkpoint(time)?;
         Ok(true)
     }
@@ -1090,6 +1530,18 @@ impl<P: Participant> Adapter<P> {
             let g = *self.gravity.get_or_insert_with(|| solver.gravity());
             solver.set_gravity(g - frame.direction * frame.magnitude.value(self.time));
         }
+        let (t, h) = (
+            crate::cxx_text::stream(self.time),
+            crate::cxx_text::stream(dt),
+        );
+        self.report.say(true, &format!("Advance from {t} by {h}"));
+        // AdvanceParticipant of every C++ participant starts with Output(time)
+        // and Render(time).
+        if let Err(error) = self.output(solver, self.time) {
+            self.failed = true;
+            return Err(error);
+        }
+        self.render(self.time);
         if let Err(error) = solver.advance(self.time, dt) {
             self.failed = true;
             return Err(error);
@@ -1129,6 +1581,7 @@ impl<P: Participant> Adapter<P> {
         if !self.initialized || self.finalized {
             return Err(Error::State);
         }
+        self.report.say(true, "Shutdown");
         solver.finalize();
         self.library().finalize();
         self.finalized = true;
@@ -1136,7 +1589,7 @@ impl<P: Participant> Adapter<P> {
     }
 }
 
-type YamlConfig = (String, Option<ReadTime>, Vec<Interface>);
+type YamlConfig = (String, Option<ReadTime>, Vec<Interface>, bool, FileHandler);
 
 fn parse_yaml(text: &str) -> Result<YamlConfig, Error> {
     let root = tree(text).ok_or(Error::Yaml)?;
@@ -1206,7 +1659,13 @@ fn parse_yaml(text: &str) -> Result<YamlConfig, Error> {
             read: data("read_data")?,
         });
     }
-    Ok((participant, read_time, interfaces))
+    // ChYamlFileHandler::Read, then angle_degrees (true by default).
+    let files = FileHandler::read(&config).map_err(|_| Error::Yaml)?;
+    let use_degrees = match config.opt("angle_degrees") {
+        Some(v) => v.bool().map_err(|_| Error::Yaml)?,
+        None => true,
+    };
+    Ok((participant, read_time, interfaces, use_degrees, files))
 }
 
 fn participant_name(config: &At<'_>) -> Result<String, Error> {
@@ -1244,13 +1703,19 @@ pub fn vertices_to_data(vertices: &[Vec3]) -> Vec<f64> {
 /// number is ignored. A line
 /// with fewer than three numbers is rejected (the C++ then reads an
 /// uninitialized value). With `compiled_quirks` a last line without a line
-/// end is rejected as in C++, whose stream throws at end of file.
+/// end, the count line of zero points included, is rejected as in C++, whose
+/// stream throws at end of file.
 pub fn read_points(text: &str, compiled_quirks: bool) -> Result<Vec<Vec3>, Error> {
     if text.len() > 64 << 20 {
         return Err(Error::InvalidInput);
     }
     let mut lines = text.split_inclusive('\n');
     let first = lines.next().ok_or(Error::InvalidInput)?;
+    // With compiled quirks every getline, the count line included, throws at the end of
+    // the file (ChPreciceAdapter.cpp:1112 and :1120).
+    if compiled_quirks && !first.ends_with('\n') {
+        return Err(Error::InvalidInput);
+    }
     let count: usize = first
         .split_whitespace()
         .next()
