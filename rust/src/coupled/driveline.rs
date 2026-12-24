@@ -131,6 +131,9 @@ pub enum Spindle {
 }
 
 impl Spindle {
+    /// Every spindle, in the order of the C++ enumeration and of the Wasm codes.
+    pub(crate) const ALL: [Self; 4] = [Self::Free, Self::Revolute, Self::Cylindrical, Self::Oldham];
+
     /// Rows x, y, z, rx, ry, rz of the spindle; the motor adds its own rz row.
     pub(crate) fn mask(self) -> [bool; 6] {
         match self {

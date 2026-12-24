@@ -8,6 +8,7 @@ use super::{
     AngleMotor, Link, SystemSolver,
 };
 use crate::{
+    coupled::Spindle,
     drive::Drive,
     joints::Joint,
     kinematics::MovingFrame,
@@ -27,12 +28,12 @@ struct SaveState {
     angles: Vec<f64>,
 }
 
-/// ChLinkMotorRotationTorque with its five-row revolute spindle.
+/// ChLinkMotorRotationTorque, whose spindle holds five rows or fewer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TorqueMotorState {
-    /// Angle of marker 1 relative to marker 2, in radians.
+    /// Angle of marker 1 relative to marker 2, in radians. For a free spindle, the Z component of the rotation vector.
     pub angle: f64,
-    /// Relative angular speed in rad/s.
+    /// Relative angular speed about the Z axis of marker 1, in rad/s.
     pub speed: f64,
     /// Current torque command on body 1, in N m.
     pub torque: f64,
@@ -167,7 +168,9 @@ impl Simulation {
             }
             // Check saved quaternion derivatives against each marker's
             // spin axis, including the unconstrained speed of a passive mate.
-            for (id, marker) in [m.first, m.second].into_iter().zip(m.local) {
+            // The markers of a free spindle share no axis.
+            let spinning = [m.first, m.second].into_iter().zip(m.local);
+            for (id, marker) in spinning.filter(|_| !m.tilting()) {
                 let body = &bodies[id];
                 let axis = (body.orientation * marker.rotation).rotate(Vec3::Z);
                 let w = body.angular_velocity;
@@ -190,6 +193,15 @@ impl Simulation {
                 if (w1 - w2).norm() > 1e-10 * w1.norm().max(w2.norm()).max(1.) {
                     return None;
                 }
+            }
+            if m.spindle != Spindle::Revolute {
+                // Only a motor has another spindle.
+                let value = values.next()?;
+                let mut motor = Anchor::new(*m, SystemSolver::Psor(Default::default()));
+                motor.phase = Link::twist(m.relative(bodies), 0.) - dt * value;
+                let command = motor.command(value, &mut targets, dt)?;
+                m.check_rows(bodies, command, dt, recovery_speed)?;
+                continue;
             }
             if m.slider() || Link::displaced(&m.local) {
                 m.check_orbit(bodies, dt, recovery_speed)?;
@@ -276,6 +288,7 @@ impl Simulation {
             || links.iter().any(|m| {
                 m.function.is_none()
                     || m.torque_drive
+                    || m.spindle != Spindle::Revolute
                     || Link::displaced(&m.local)
                     || m.local
                         .iter()
@@ -388,7 +401,7 @@ impl Simulation {
             // corrected offset is the saved signed turn count. An angle
             // motor always gets its target from its own command instead.
             for (anchor, &angle) in anchors.iter_mut().filter(|a| a.driven()).zip(&angles) {
-                anchor.phase = angle;
+                anchor.restore(angle, self.system.bodies());
             }
         }
         self.archive = Some(SaveState {
@@ -591,6 +604,13 @@ impl Simulation {
             for (angle, speed) in save.angles.iter_mut().zip(speeds) {
                 *angle += dt * speed;
             }
+            // The speed about a tilting axis is not the rate of the angle.
+            let motors = self.anchors.iter().flatten().filter(|a| a.driven());
+            for (angle, motor) in save.angles.iter_mut().zip(motors) {
+                if motor.tilting() {
+                    *angle = motor.angle;
+                }
+            }
             save.steps = save.steps.saturating_add(1);
             save.last_dt = Some(dt);
         }
@@ -680,7 +700,7 @@ impl Simulation {
         let motor = self.anchors.as_ref()?.get(*self.motor_slots.get(index)?)?;
         Some(TorqueMotorState {
             torque: motor.applied_torque?,
-            angle: motor.phase,
+            angle: motor.motor_angle(),
             speed: motor.relative_speed(self.bodies()),
             reaction: motor.reaction,
         })
@@ -736,6 +756,7 @@ mod tests {
                 function: Some(3),
                 angle: None,
                 torque_drive: false,
+                spindle: Spindle::Revolute,
             },
             Link {
                 formulation: crate::chrono_archive::Formulation::Mate,
@@ -747,6 +768,7 @@ mod tests {
                 function: Some(4),
                 angle: None,
                 torque_drive: false,
+                spindle: Spindle::Revolute,
             },
         ];
         (vec![ground, rotor, tilted], motors)

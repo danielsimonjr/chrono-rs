@@ -119,6 +119,22 @@ impl Joint {
         }
     }
 
+    /// `SetSpindleConstraint` between two steps. The frames, the speed and the angle stay, so a row that becomes active
+    /// starts from the present gap of the markers and recovers it. The next step assembles the new rows, as C++ does
+    /// after `ChSystem::Update`; without that Update the C++ step reads constraints that have no bodies. The reaction
+    /// of the last step has other rows, so [Joint::rotation_speed_reaction] gives None until the next step. Returns
+    /// false, changing nothing, for another joint.
+    pub fn set_rotation_spindle(&mut self, spindle: Spindle) -> bool {
+        match self {
+            Self::RotationSpeed(link) => {
+                link.spindle = spindle;
+                link.mate.mask = link.position_mask();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The angle `aux_dt + rot_offset` in radians that a ChLinkMotorRotationSpeed holds, or None for another joint.
     pub fn rotation_speed_target(&self) -> Option<f64> {
         match self {
