@@ -80,9 +80,22 @@ for (let id = 0; id < 2; ++id) {
     assert.throws(() => w.configureConveyor(c, { position: [0, 0] }));
     assert.throws(() => w.configureConveyor(c, { materialSurface: { friction: 0.5, kn: -1, kt: 1, gn: 1, gt: 1 } }));
     assert.throws(() => w.configureConveyor(c, { belt: 1 }));
+    assert.throws(() => w.configureConveyor(c, { compiledQuirks: 1 }));
     assert.throws(() => w.conveyorState(3));
     assert.equal(JSON.stringify(w.conveyorState(c)), before);
     const s = w.conveyorState(c);
     assert.ok(Math.abs(s.beltVelocity[0] - 0.5 * Math.cos(0.3)) < 1e-15 && Math.abs(s.beltVelocity[1] - 0.5 * Math.sin(0.3)) < 1e-15);
+}
+// C++ defect, ChConveyor.cpp:281: compiledQuirks adds the truss position to the belt velocity, as the compiled code.
+{
+    const { w, c } = await scene(0);
+    const position = [0.1, -0.2, -0.05], along = [0.5 * Math.cos(0.3), 0.5 * Math.sin(0.3), 0];
+    w.configureConveyor(c, { position, speed: 0.5 });
+    const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-15);
+    assert.ok(near(w.conveyorState(c).beltVelocity, along) && !w.conveyorState(c).compiledQuirks);
+    w.configureConveyor(c, { compiledQuirks: true });
+    assert.ok(near(w.conveyorState(c).beltVelocity, along.map((v, i) => v + position[i])) && w.conveyorState(c).compiledQuirks);
+    w.configureConveyor(c, { compiledQuirks: false });
+    assert.ok(near(w.conveyorState(c).beltVelocity, along));
 }
 console.log("conveyor: ok");

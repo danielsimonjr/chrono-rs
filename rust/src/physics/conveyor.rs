@@ -27,6 +27,7 @@ pub struct Conveyor {
     plate: usize,
     identifiers: [u32; 2],
     speed: f64,
+    compiled_quirks: bool,
 }
 
 impl Conveyor {
@@ -58,6 +59,7 @@ impl Conveyor {
             plate,
             identifiers,
             speed: 1.,
+            compiled_quirks: false,
         };
         conveyor.place(world, Frame::IDENTITY)?;
         Ok(conveyor)
@@ -92,12 +94,14 @@ impl Conveyor {
     }
 
     fn write_speed(&self, world: &mut System) -> Result<(), Error> {
-        let rotation = world
-            .body(self.truss)
-            .ok_or(Error::InvalidBody)?
-            .orientation;
+        let truss = world.body(self.truss).ok_or(Error::InvalidBody)?;
+        let (rotation, position) = (truss.orientation, truss.position);
+        let mut belt = rotation.rotate(Vec3::new(self.speed, 0., 0.));
+        if self.compiled_quirks {
+            belt += position;
+        }
         let plate = world.body_mut(self.plate).ok_or(Error::InvalidBody)?;
-        plate.velocity = rotation.rotate(Vec3::new(self.speed, 0., 0.));
+        plate.velocity = belt;
         plate.angular_velocity = Vec3::ZERO;
         Ok(())
     }
@@ -111,6 +115,23 @@ impl Conveyor {
         }
         self.speed = speed;
         self.write_speed(world)
+    }
+
+    /// Off (the default): the plate moves with the belt speed along the truss X axis, as the comment of
+    /// `ChConveyor::Update` states. On: the plate velocity is `(speed, 0, 0) >> truss`, the point transform that the
+    /// compiled `ChConveyor::Update` (ChConveyor.cpp:281) uses, which adds the truss position (m) to the velocity
+    /// (m/s). The plate takes the new velocity at once.
+    pub fn set_compiled_quirks(&mut self, world: &mut System, on: bool) -> Result<(), Error> {
+        self.check(world)?;
+        let previous = self.compiled_quirks;
+        self.compiled_quirks = on;
+        self.write_speed(world)
+            .inspect_err(|_| self.compiled_quirks = previous)
+    }
+
+    /// Whether [Self::set_compiled_quirks] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// `ChConveyor::GetConveyorSpeed`, in m/s.

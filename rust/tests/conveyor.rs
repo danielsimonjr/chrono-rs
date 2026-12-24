@@ -264,3 +264,51 @@ fn conveyor_belt_velocity_follows_the_truss_axis_away_from_the_origin() {
     world.step(1e-3).unwrap();
     assert!((world.body(conveyor.plate()).unwrap().velocity - expected).norm() < 1e-15);
 }
+
+// C++ defect, ChConveyor.cpp:281: the plate velocity is (speed, 0, 0) >> truss, a point transform that adds the
+// truss position. The default moves the plate along the truss X axis; compiled_quirks gives the compiled velocity.
+#[test]
+fn compiled_quirks_add_the_truss_position_to_the_belt_velocity() {
+    let mut world = System::new(Vec3::ZERO);
+    let mut conveyor = Conveyor::new(&mut world, 2., 0.1, 0.5).unwrap();
+    let pose = Frame::new(
+        Vec3::new(0.1, -0.2, -0.05),
+        Quat::from_axis_angle(Vec3::Z, 0.3),
+    );
+    conveyor.set_coordsys(&mut world, pose).unwrap();
+    conveyor.set_conveyor_speed(&mut world, 0.5).unwrap();
+    let along = Vec3::new(0.5 * 0.3f64.cos(), 0.5 * 0.3f64.sin(), 0.);
+    let plate = conveyor.plate();
+    let belt = |w: &System| w.body(plate).unwrap().velocity;
+    assert!((belt(&world) - along).norm() < 1e-15 && !conveyor.compiled_quirks());
+    conveyor.set_compiled_quirks(&mut world, true).unwrap();
+    let compiled = along + pose.position;
+    assert!((belt(&world) - compiled).norm() < 1e-15 && conveyor.compiled_quirks());
+    // The quirk stays through the setters; off restores the documented velocity.
+    conveyor.set_conveyor_speed(&mut world, 0.5).unwrap();
+    assert!((belt(&world) - compiled).norm() < 1e-15);
+    conveyor.set_compiled_quirks(&mut world, false).unwrap();
+    assert!((belt(&world) - along).norm() < 1e-15);
+    // A conveyor of another world is refused with no change.
+    let mut other = System::new(Vec3::ZERO);
+    assert!(conveyor.set_compiled_quirks(&mut other, true).is_err());
+    assert!(!conveyor.compiled_quirks());
+}
+
+// SetPos moves truss and plate and keeps the rotation; SetRot keeps the position.
+#[test]
+fn conveyor_set_pos_and_set_rot_keep_the_other_part() {
+    let mut world = System::new(Vec3::ZERO);
+    let conveyor = Conveyor::new(&mut world, 2., 0.1, 0.5).unwrap();
+    let turn = Quat::from_axis_angle(Vec3::Z, 0.3);
+    conveyor.set_rot(&mut world, turn).unwrap();
+    conveyor
+        .set_pos(&mut world, Vec3::new(0.4, -0.3, 0.2))
+        .unwrap();
+    assert_eq!(conveyor.pos(&world), Some(Vec3::new(0.4, -0.3, 0.2)));
+    assert!((conveyor.rot(&world).unwrap().w - turn.w).abs() < 1e-15);
+    let plate = world.body(conveyor.plate()).unwrap();
+    assert_eq!(plate.position, Vec3::new(0.4, -0.3, 0.2));
+    conveyor.set_rot(&mut world, Quat::IDENTITY).unwrap();
+    assert_eq!(conveyor.pos(&world), Some(Vec3::new(0.4, -0.3, 0.2)));
+}

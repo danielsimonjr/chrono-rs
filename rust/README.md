@@ -1296,6 +1296,8 @@ console.log(world.particleCloudState(cloud).particles.map(p => p.position));
 
 `physics::Conveyor` (ChConveyor) is a fixed truss body and a fixed plate body with a box shape whose stored velocity is the belt speed along the truss X axis, which the smooth contacts read. A free truss is refused, as it needs the moving lock of ChLinkLockLock. The [conveyor](tests/conveyor.csv) table compares two scenes with the compiled conveyor.
 
+`Conveyor::set_compiled_quirks` (`configureConveyor({ compiledQuirks: true })`) gives the plate velocity of the compiled `ChConveyor::Update`, which adds the truss position to the belt velocity; the default follows the comment of the C++.
+
 ```js
 const belt = world.addConveyor({ length: 2, thickness: 0.1, width: 0.5 });
 world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], speed: 0.5,

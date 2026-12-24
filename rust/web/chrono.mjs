@@ -3290,17 +3290,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return id;
         },
         // Settings of a conveyor, in this order: coordsys { position, rotation }, position, rotation, speed (m/s),
-        // fixed (true only), materialSurface { friction, kn, kt, gn, gt }. A refused setting throws.
+        // fixed (true only), materialSurface { friction, kn, kt, gn, gt }, compiledQuirks (true: the plate velocity
+        // of the compiled ChConveyor::Update, which adds the truss position). A refused setting throws.
         configureConveyor(handle, settings) {
             check(isArchiveRecord(settings));
             const c = index(handle, 64);
-            const known = ["coordsys", "position", "rotation", "speed", "fixed", "materialSurface"];
+            const known = ["coordsys", "position", "rotation", "speed", "fixed", "materialSurface", "compiledQuirks"];
             check(Object.keys(settings).every(k => known.includes(k)));
             const apply = (op, value = 0, data = [0]) => {
                 writeVectors(wasm, wasm.mesh_values, data);
                 check(wasm.conveyor_set(c, op, value) === 0);
             };
-            const { coordsys, position, rotation, speed, fixed, materialSurface } = settings;
+            const { coordsys, position, rotation, speed, fixed, materialSurface, compiledQuirks } = settings;
             if (coordsys !== undefined) {
                 check(coordsys?.position?.length === 3 && coordsys.rotation?.length === 4);
                 apply(2, 0, [...coordsys.position, ...coordsys.rotation]);
@@ -3314,6 +3315,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 check(!Object.keys(unknown).length);
                 apply(5, 0, [friction, kn, kt, gn, gt]);
             }
+            if (compiledQuirks !== undefined) { check(typeof compiledQuirks === "boolean"); apply(6, +compiledQuirks); }
         },
         // The conveyor: speed, fixed, sizes of its state, truss and plate bodies, pose, plate materials and belt
         // velocity.
@@ -3323,7 +3325,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 numConstraintsBilateral: d[4], collide: d[5] === 1, truss: d[6], plate: d[7],
                 position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)),
                 materialSurface: { friction: d[15], kn: d[16], kt: d[17], gn: d[18], gt: d[19] },
-                beltVelocity: Array.from(d.slice(20, 23)) };
+                beltVelocity: Array.from(d.slice(20, 23)), compiledQuirks: d[23] === 1 };
         },
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and

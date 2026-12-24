@@ -77,6 +77,14 @@ pub extern "C" fn conveyor_set(id: usize, op: u32, value: f64) -> i32 {
             };
             c.set_material_surface(w, material, smc).ok()
         }
+        6 => {
+            let on = match value {
+                0. => false,
+                1. => true,
+                _ => return None,
+            };
+            c.set_compiled_quirks(w, on).ok()
+        }
         _ => None,
     })
     .map_or(-1, |()| 0)
@@ -122,6 +130,7 @@ pub extern "C" fn conveyor_state(id: usize) -> i32 {
             belt.x,
             belt.y,
             belt.z,
+            f64::from(u8::from(c.compiled_quirks())),
         ]);
         Some(out)
     }) else {
