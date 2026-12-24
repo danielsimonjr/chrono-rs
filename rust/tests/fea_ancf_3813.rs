@@ -207,6 +207,7 @@ fn mesh_matches_chrono() {
     let build = |law: f64| {
         let (m, l) = spec(law);
         let mut mesh = Mesh::new(3, [0., 0., -9.81]).unwrap();
+        mesh.set_compiled_quirks(true);
         for (_, r) in rows.iter().filter(|(c, _)| *c == 10) {
             let id = mesh.add_node(&r[1..4], &[0.; 3], r[4] == 1.).unwrap();
             mesh.set_force(id, [r[5], r[6], r[7]]).unwrap();

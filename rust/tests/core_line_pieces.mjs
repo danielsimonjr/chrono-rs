@@ -12,7 +12,8 @@ const near = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) < tol, `${a} vs ${
 const kind = k => rows.filter(r => r[0] === k);
 
 const arcs = [
-    { type: "arc" },
+    // ChLineArc() keeps CSYSNULL, whose zero quaternion negates the local point.
+    { type: "arc", rotation: [0, 0, 0, 0] },
     { type: "arc", center: [1, 2, 3], rotation: [0.8, 0.6, 0, 0], radius: 2,
         angle1: Math.PI / 2, angle2: 0, counterclockwise: true },
     { type: "arc", center: [-1, 0.5, 0], rotation: [0.6, 0, 0, 0.8], radius: 1.5,
@@ -25,13 +26,11 @@ for (const [c, piece] of arcs.entries()) {
     const raw = await createLinePath(module, { pieces: [piece], compiledQuirks: true });
     const arc = await createLinePath(module, { pieces: [piece] });
     near(arc.length(), swept[c]);
-    // ChLineArc() keeps CSYSNULL, whose zero quaternion negates the local point.
-    const sign = c === 0 ? -1 : 1;
     for (const r of kind(0).filter(r => r[1] === c)) {
-        arc.evaluate(r[2]).forEach((x, j) => near(sign * x, r[3 + j]));
-        arc.tangent(r[2]).forEach((x, j) => near(sign * x, r[6 + j], 1e-6));
+        arc.evaluate(r[2]).forEach((x, j) => near(x, r[3 + j]));
+        arc.tangent(r[2]).forEach((x, j) => near(x, r[6 + j], 1e-6));
         near(raw.length(), r[9]);
-        if (r[2] === 0 || r[2] === 1) arc.endPoints()[r[2]].forEach((x, j) => near(sign * x, r[3 + j]));
+        if (r[2] === 0 || r[2] === 1) arc.endPoints()[r[2]].forEach((x, j) => near(x, r[3 + j]));
     }
 }
 

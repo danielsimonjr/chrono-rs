@@ -89,6 +89,7 @@ async function replayMesh() {
     // Records 10: code, id, x[3], fixed, force[3]; 11: code, id, nodes[8].
     const build = async law => {
         const mesh = (await createAncfHexa3813(wasm)).mesh([0, 0, -9.81]);
+        mesh.setCompiledQuirks(true);
         for (const r of all.filter(r => r[0] === 10)) mesh.addNode({ coordinates: r.slice(2, 5), force: r.slice(6, 9) }, r[5] === 1);
         for (const r of all.filter(r => r[0] === 11)) mesh.addElement(r.slice(2, 10), spec(law));
         return mesh;

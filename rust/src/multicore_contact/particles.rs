@@ -39,11 +39,13 @@ pub const MAX_PARTICLES: usize = 4096;
 pub const MAX_NEIGHBORS: usize = 64;
 /// Most cells of the particle grid (`ff_bin_starts` of C++).
 pub const MAX_PARTICLE_CELLS: i64 = i32::MAX as i64;
-/// Most entries of the rows of one container in one step (nine per
+/// Most entries of the rows of a step with a container: nine per
 /// rigid-particle row, six per particle-particle row, three per neighbour
 /// in a density row and nine per neighbour in the three viscous rows of a
-/// particle), counted before the rows are built so that one step of the
-/// largest accepted container stays below 96 MiB in Wasm.
+/// particle, counted before these rows are built, and with them the entries
+/// of the contact, bilateral and shaft rows. A system keeps the rows of its
+/// last step while it builds the next, and at this limit repeated steps stay
+/// below 96 MiB in Wasm.
 pub const MAX_ROW_ENTRIES: usize = 3 << 18;
 
 /// The public fields of `Ch3DOFContainer` and `ChParticleContainer`, with
@@ -181,6 +183,69 @@ impl FluidSettings {
     }
 }
 
+/// The fields of `ChFluidContainer` and `ChParticleContainer` for an
+/// elastoplastic material. Both constructors set them alike and no step
+/// reads them: they are stored for the caller, one value apart from the
+/// other (changing `youngs_modulus` or `nu` leaves the Lamé parameters).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElasticSettings {
+    /// Yield stress, Pa. Neither constructor sets it, so the compiled value
+    /// is indeterminate; it starts at 0 here.
+    pub yield_stress: f64,
+    /// Poisson ratio (0.2).
+    pub nu: f64,
+    /// Young's modulus, Pa (1.4e5).
+    pub youngs_modulus: f64,
+    /// Hardening coefficient (10).
+    pub hardening_coefficient: f64,
+    /// First Lamé parameter, Pa (E ν / ((1 + ν) (1 − 2 ν)) of the defaults).
+    pub lame_lambda: f64,
+    /// Second Lamé parameter, Pa (E / (2 (1 + ν)) of the defaults).
+    pub lame_mu: f64,
+    /// Critical stretch (7.5e-3).
+    pub theta_s: f64,
+    /// Critical compression (2.5e-2).
+    pub theta_c: f64,
+    /// Share of the FLIP velocity update (0.95).
+    pub alpha_flip: f64,
+}
+
+impl Default for ElasticSettings {
+    fn default() -> Self {
+        let (nu, e) = (0.2, 1.4e5);
+        Self {
+            yield_stress: 0.,
+            nu,
+            youngs_modulus: e,
+            hardening_coefficient: 10.,
+            lame_lambda: e * nu / ((1. + nu) * (1. - 2. * nu)),
+            lame_mu: e / (2. * (1. + nu)),
+            theta_s: 7.5e-3,
+            theta_c: 2.5e-2,
+            alpha_flip: 0.95,
+        }
+    }
+}
+
+impl ElasticSettings {
+    /// Every value finite.
+    pub fn valid(&self) -> bool {
+        [
+            self.yield_stress,
+            self.nu,
+            self.youngs_modulus,
+            self.hardening_coefficient,
+            self.lame_lambda,
+            self.lame_mu,
+            self.theta_s,
+            self.theta_c,
+            self.alpha_flip,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    }
+}
+
 /// `Ch3DOFContainer` of one system, with the rows of `ChParticleContainer`
 /// or, given [`FluidSettings`], of `ChFluidContainer`: settings, positions
 /// (m) and velocities (m/s) in insertion order (`pos_3dof`, `vel_3dof`),
@@ -194,6 +259,10 @@ pub struct ParticleContainer {
     velocities: Vec<Vec3>,
     gamma_old: Vec<f64>,
     density: Vec<f64>,
+    elastic: ElasticSettings,
+    shear_tensor: Vec<[[f64; 3]; 3]>,
+    shear_trace: Vec<f64>,
+    start_row: u32,
 }
 
 /// Result of [`particle_neighbors`]: `particle_indices_3dof` (insertion
@@ -433,6 +502,7 @@ fn fluid_rows(
     let put = |row: &mut Vec<(usize, f64)>, values: &[(usize, Vec3)]| {
         let mut values = values.to_vec();
         values.sort_by_key(|e| e.0);
+        row.reserve_exact(3 * values.len());
         for (b, v) in values {
             let col = offset + 3 * b;
             row.extend([(col, v.x), (col + 1, v.y), (col + 2, v.z)]);
@@ -589,6 +659,81 @@ impl ParticleContainer {
         true
     }
 
+    /// The elastoplastic fields.
+    pub fn elastic(&self) -> &ElasticSettings {
+        &self.elastic
+    }
+
+    /// Replace the elastoplastic fields; false, with nothing changed, for a
+    /// value that is not finite.
+    pub fn set_elastic(&mut self, elastic: ElasticSettings) -> bool {
+        let ok = elastic.valid();
+        if ok {
+            self.elastic = elastic;
+        }
+        ok
+    }
+
+    /// `shear_tensor` of `ChFluidContainer`, row by row: empty until set.
+    /// No step reads or sizes it.
+    pub fn shear_tensor(&self) -> &[[[f64; 3]; 3]] {
+        &self.shear_tensor
+    }
+
+    /// Replace `shear_tensor` by one tensor per particle, or by none.
+    /// False, with nothing changed, for another count, a value that is not
+    /// finite or tensors on a particle container, which has no such field.
+    pub fn set_shear_tensor(&mut self, tensors: &[[[f64; 3]; 3]]) -> bool {
+        let ok = self.shear_count(tensors.len())
+            && tensors.iter().flatten().flatten().all(|v| v.is_finite());
+        if ok {
+            self.shear_tensor = tensors.to_vec();
+        }
+        ok
+    }
+
+    /// `shear_trace` of `ChFluidContainer`: empty until set. No step reads
+    /// or sizes it.
+    pub fn shear_trace(&self) -> &[f64] {
+        &self.shear_trace
+    }
+
+    /// Replace `shear_trace` by one value per particle, or by none; refused
+    /// as [`Self::set_shear_tensor`].
+    pub fn set_shear_trace(&mut self, traces: &[f64]) -> bool {
+        let ok = self.shear_count(traces.len()) && traces.iter().all(|v| v.is_finite());
+        if ok {
+            self.shear_trace = traces.to_vec();
+        }
+        ok
+    }
+
+    fn shear_count(&self, count: usize) -> bool {
+        count == 0 || (self.fluid.is_some() && count == self.len())
+    }
+
+    /// `start_row`: the first row of the container in the constraints of
+    /// the last step, after the contact and bilateral rows (`Setup3DOF`).
+    /// 0 before the first step, where the compiled value is indeterminate.
+    pub fn start_row(&self) -> u32 {
+        self.start_row
+    }
+
+    /// Set `start_row`. No row depends on it: the next step replaces it.
+    pub fn set_start_row(&mut self, row: u32) {
+        self.start_row = row;
+    }
+
+    /// `ComputeDOF`: empty in `Ch3DOFContainer`, overridden by neither
+    /// container and called by no step. Changes nothing.
+    pub fn compute_dof(&mut self) {}
+
+    /// `InnerSolve`: empty, as [`Self::compute_dof`].
+    pub fn inner_solve(&mut self) {}
+
+    /// `UpdateRhs`: empty, as [`Self::compute_dof`].
+    pub fn update_rhs(&mut self) {}
+
     /// Positions in insertion order, m.
     pub fn positions(&self) -> &[Vec3] {
         &self.positions
@@ -672,17 +817,21 @@ impl ParticleContainer {
 
     /// The rows of one step (`Build_D`, `Build_b`, `Build_E` and the data
     /// of `Project` of `ChParticleContainer`), with the body velocity
-    /// columns first (six per body). `friction[k]` is the sliding friction
+    /// columns first (six per body), then `extra_columns` shaft and motor
+    /// columns, then the particle columns (`body_offset`,
+    /// ChParticleContainer.cpp:188). `friction[k]` is the sliding friction
     /// and cohesion of the first shape of body k
     /// (`UpdateMaterialSurfaceData`, zero without shapes). `None` for a
     /// body or particle index out of range, a non-finite value or more than
     /// [`MAX_ROW_ENTRIES`] entries (counted before any row is built).
+    #[allow(clippy::too_many_arguments)]
     pub fn rows(
         &self,
         neighbors: &ParticleNeighbors,
         contacts: &[ParticleContact],
         bodies: &[Body],
         friction: &[(f32, f32)],
+        extra_columns: usize,
         dt: f64,
         compiled_quirks: bool,
     ) -> Option<ParticleRows> {
@@ -691,7 +840,7 @@ impl ParticleContainer {
         if np != self.len() || friction.len() != bodies.len() || !(dt.is_finite() && dt > 0.) {
             return None;
         }
-        let offset = 6 * bodies.len();
+        let offset = 6 * bodies.len() + extra_columns;
         let fluid = self.fluid;
         let pairs = if fluid.is_some() {
             Vec::new()
@@ -741,6 +890,7 @@ impl ParticleContainer {
             let rigid = 6 * c.body;
             let particle = offset + 3 * c.particle;
             let mut set = |row: usize, d: Vec3, t: Vec3| {
+                rows[row].reserve_exact(9);
                 put(&mut rows[row], rigid, neg(d));
                 put(&mut rows[row], rigid + 3, t);
                 put(&mut rows[row], particle, d);
@@ -767,11 +917,14 @@ impl ParticleContainer {
             let len = length(xij);
             let u = neg(Vec3::new(xij.x / len, xij.y / len, xij.z / len));
             let row = nb_rows + i;
+            rows[row].reserve_exact(6);
             put(&mut rows[row], offset + 3 * a, neg(u));
             put(&mut rows[row], offset + 3 * b, u);
             if pair_friction {
                 let (v, w) = orthogonalize(u);
                 let t = nb_rows + npp + 2 * i;
+                rows[t].reserve_exact(6);
+                rows[t + 1].reserve_exact(6);
                 put(&mut rows[t], offset + 3 * a, neg(v));
                 put(&mut rows[t], offset + 3 * b, v);
                 put(&mut rows[t + 1], offset + 3 * a, neg(w));

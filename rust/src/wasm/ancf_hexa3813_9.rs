@@ -296,6 +296,18 @@ pub extern "C" fn ancf_hexa9_mesh_static() -> bool {
     advance(Mesh::solve_static_linear)
 }
 
+/// Replay the compiled linearized implicit Euler step (`set_compiled_quirks`), which damps a force with a damping
+/// Jacobian twice: 1 on, 0 off (the default adds `dt R v`). False for another value or without a mesh, which keep
+/// the setting.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_mesh_compiled_quirks(on: u32) -> bool {
+    on <= 1
+        && advance(|m| {
+            m.set_compiled_quirks(on == 1);
+            Ok(())
+        })
+}
+
 /// One step of the linearized implicit Euler integrator. A failure leaves the mesh unchanged.
 #[no_mangle]
 pub extern "C" fn ancf_hexa9_mesh_step(dt: f64) -> bool {

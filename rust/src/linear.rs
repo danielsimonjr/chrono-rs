@@ -20,7 +20,7 @@ pub use iterative_ls::{
 };
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::{
-    minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu,
+    minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu, DEFERRED_DOMINANCE,
     ORDERED_PIVOT_THRESHOLD,
 };
 pub use ordered::{solve_ordered_qr, OrderedSolution, ORDERED_QR_LIMIT};
@@ -114,6 +114,11 @@ impl CsrMatrix {
         })
     }
 
+    /// Number of stored entries, explicit zeros of [Self::from_sorted_parts] included.
+    pub fn stored_values(&self) -> usize {
+        self.values.len()
+    }
+
     fn entry(&self, row: usize, col: usize) -> f64 {
         let start = self.offsets[row];
         self.columns[start..self.offsets[row + 1]]
@@ -121,7 +126,8 @@ impl CsrMatrix {
             .map_or(0.0, |i| self.values[start + i])
     }
 
-    fn multiply(&self, x: &[f64], out: &mut [f64]) {
+    /// `A x`; `x` and `out` have one value per row.
+    pub(crate) fn multiply(&self, x: &[f64], out: &mut [f64]) {
         for (i, result) in out.iter_mut().enumerate() {
             *result = (self.offsets[i]..self.offsets[i + 1])
                 .map(|k| self.values[k] * x[self.columns[k]])

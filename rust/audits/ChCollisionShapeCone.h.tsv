@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeCone	28	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Narrowphase input only. A body cannot carry a cone.
-ChCollisionShapeCone()	30	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeCone()	30	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeCone(material, radius, height)	31	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Base radius and half-height. No material.
-ChCollisionShapeCone(material, cone)	32	missing	missing	missing — No conversion from rust/src/geometry/quadric.rs Cone.
-~ChCollisionShapeCone()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetGeometry	37	missing	missing	missing — The variant holds dimensions, not a solid object.
+ChCollisionShapeCone(material, cone)	32	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeCone()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
 GetRadius	40	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex radius	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field radius.
 GetHeight	43	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex halfHeight	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field half_height is half the height.
 GetBoundingBox	46	rust/src/geometry/quadric.rs Cone::properties().bounds	coneProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Solid type only. Local frame.
-ArchiveOut	49	missing	missing	missing — No collision shape archive output.
-ArchiveIn	52	missing	missing	missing — No collision shape archive input.
+ArchiveOut	49	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	52	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

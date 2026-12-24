@@ -101,6 +101,7 @@ async function replayMesh() {
     ];
     const build = async () => {
         const mesh = (await createAncfShell(wasm)).mesh([0, 0, -9.81]);
+        mesh.setCompiledQuirks(true);
         for (const r of all.filter(r => r[0] === 10)) mesh.addNode({ coordinates: r.slice(2, 8), force: r.slice(9, 12) }, r[8] === 1);
         for (const r of all.filter(r => r[0] === 11)) mesh.addElement([r[2], r[3], r[4], r[5]], { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, layers });
         return mesh;

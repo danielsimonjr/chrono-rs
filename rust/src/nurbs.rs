@@ -74,6 +74,11 @@ impl Nurbs {
         })
     }
 
+    /// Chrono's order: 1 is linear.
+    pub fn degree(&self) -> usize {
+        self.basis.degree()
+    }
+
     /// Knot vector in knot coordinates.
     pub fn knots(&self) -> &[f64] {
         self.basis.knots()

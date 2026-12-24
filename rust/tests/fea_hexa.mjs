@@ -1,11 +1,23 @@
 // ChElementHexaCorot_8 and _20, the hexahedron face loader and two mesh
 // problems, replayed through WebAssembly from the CSV files of fea_hexa.rs.
 // Tolerances match the native test: 1e-11 scaled by (1 + |expected|) for
-// element values and 1e-9 for the mesh solves.
+// element values and 1e-9 for the mesh solves. Blocks of twenty-node
+// hexahedra stay below 96 MiB: an 8 x 6 x 6 block (the densest accepted
+// block measured, 73 MiB)
+// solves, and a 16 x 8 x 8 cube at the 1,024-element limit exceeds the
+// sparse matrix limit of the mixed mesh and is refused.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createHexahedra } from "../web/chrono.mjs";
 
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
+const LIMIT = 96 << 20;
 const wasm = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const ELEMENT_TOLERANCE = 1e-11;
 const MESH_TOLERANCE = 1e-9;
@@ -134,17 +146,18 @@ async function mesh(name, csv) {
     async function build() {
         const hexa = await createHexahedra(wasm);
         const m = hexa.mesh([0, 0, -9.81]);
+        m.setCompiledQuirks(true);
         nodes.forEach(node => m.addNode(node.position, node.fixed));
         elements.forEach(ids => m.addElement(name, ids, steel));
         nodes.forEach((node, id) => node.loaded && m.setLoad(id, [0, 0.2, -0.5]));
         return m;
     }
     const statics = await build();
-    statics.solveStatic(1e-12, 10000);
+    statics.solveStatic();
     statics.state().nodes.forEach((node, id) => all("static", node.position, solution[id], MESH_TOLERANCE));
     const transient = await build();
     history.forEach((row, step) => {
-        transient.step(0.01, 1e-12, 10000);
+        transient.step(0.01);
         const state = transient.state();
         assert.equal(row[1], step + 1);
         close("time", state.time, row[2], 1e-14);
@@ -189,8 +202,49 @@ assert.throws(() => good.state(unit.slice(1), unit));
 assert.throws(() => good.face(6, 2, 1));
 assert.throws(() => good.gravity(0, [0, 0, -9.81]));
 const m = hexa.mesh([0, 0, 0]);
+m.setCompiledQuirks(true);
 assert.throws(() => m.addNode([0, NaN, 0]));
 assert.throws(() => m.addElement("hexa8", [0, 1, 2, 3, 4, 5, 6, 7], base));
 assert.throws(() => m.setLoad(0, [0, 0, 1]));
 assert.throws(() => m.solveStatic());
+// Twenty-node hexahedra of 0.1 m on an a x b x c block, the x = 0 face fixed.
+async function block20(a, b, c) {
+    const hexa = await createHexahedra(wasm);
+    const m = hexa.mesh([0, 0, -9.81]);
+    m.setCompiledQuirks(true);
+    const ids = new Map();
+    const node = (x, y, z) => {
+        const key = `${x},${y},${z}`;
+        if (!ids.has(key)) ids.set(key, m.addNode([0.05 * x, 0.05 * y, 0.05 * z], x === 0));
+        return ids.get(key);
+    };
+    const corners = [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0], [0, 0, 2], [2, 0, 2], [2, 2, 2], [0, 2, 2]];
+    const edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+    for (let i = 0; i < a; i++) for (let j = 0; j < b; j++) for (let k = 0; k < c; k++) {
+        const p = corners.map(([x, y, z]) => [2 * i + x, 2 * j + y, 2 * k + z]);
+        const mid = edges.map(([u, v]) => p[u].map((q, d) => (q + p[v][d]) / 2));
+        m.addElement("hexa20", [...p, ...mid].map(q => node(...q)), base);
+    }
+    return m;
+}
+const beam = await block20(8, 6, 6);
+beam.solveStatic();
+beam.step(0.01);
+assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
+// The other order, with the damping matrix of the documented step, and a block whose matrix fits but whose factors
+// exceed the budget late in the elimination: the static solve keeps no copy of its matrix.
+for (const [a, refused] of [[8, false], [10, true]]) {
+    const block = await block20(a, 6, 6);
+    block.setCompiledQuirks(false);
+    for (const run of [() => block.step(0.01), () => block.solveStatic()]) {
+        if (refused) assert.throws(run);
+        else run();
+    }
+    assert.ok(memory.buffer.byteLength < LIMIT, `${a}: ${memory.buffer.byteLength >> 20} MiB`);
+    console.log(`${a} x 6 x 6 blocks of twenty-node hexahedra: ${memory.buffer.byteLength >> 20} MiB`);
+}
+const cube = await block20(16, 8, 8);
+assert.throws(() => cube.solveStatic());
+assert.throws(() => cube.step(0.01));
+assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`${stats.compared} values compared through WebAssembly, largest scaled error ${stats.worst.toExponential(2)}`);

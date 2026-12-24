@@ -17,8 +17,9 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, radians.
 use super::{solve_dense, Error};
+use crate::functions::Interpolator;
 use crate::linear::CsrMatrix;
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
@@ -85,6 +86,7 @@ pub const MAX_DENSE: usize = 1536;
 /// The matrix of one step: dense row-major with `stride` columns, or compressed rows on the pattern of the mesh.
 /// Both add the contributions of each entry in the same order, from zero. A sparse system that was given an entry
 /// outside its pattern (`missed`) refuses to solve.
+#[derive(Clone)]
 enum System {
     Dense {
         h: Vec<f64>,
@@ -147,21 +149,118 @@ impl System {
         }
     }
 
-    fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
+    /// The largest magnitude on the diagonal of the first `n` rows.
+    fn largest_diagonal(&self, n: usize) -> f64 {
         match self {
-            Self::Dense { h, stride } => solve_dense(h, rhs, stride),
-            Self::Sparse { missed: true, .. } => Err(Error::NumericalFailure),
+            Self::Dense { h, stride } => {
+                (0..n).fold(0., |m: f64, i| m.max(h[i * stride + i].abs()))
+            }
             Self::Sparse {
                 offsets,
                 columns,
                 values,
                 ..
-            } => CsrMatrix::from_sorted_parts(offsets, columns, values)
-                .and_then(|a| a.factor_lu_ordered(MAX_FACTOR_ENTRIES))
+            } => (0..n).fold(0., |m: f64, i| {
+                (offsets[i]..offsets[i + 1])
+                    .filter(|&k| columns[k] == i)
+                    .fold(m, |m, k| m.max(values[k].abs()))
+            }),
+        }
+    }
+
+    fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::Dense { h, stride } => solve_dense(h, rhs, stride),
+            sparse => sparse
+                .into_csr()?
+                .factor_lu_ordered(MAX_FACTOR_ENTRIES)
                 .and_then(|lu| lu.solve(&rhs))
                 .map_err(|_| Error::SolveFailed),
         }
     }
+
+    /// The solution `x` of `A x = rhs`, checked by [`refine`] with `accept` on `A x`. A sparse system keeps one copy
+    /// of its matrix, next to the factors.
+    fn solve_accepted(
+        self,
+        rhs: Vec<f64>,
+        size: usize,
+        accept: impl Fn(&[f64]) -> bool,
+    ) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::Dense { h, stride } => {
+                let matrix = Self::Dense { h, stride };
+                let product = |x: &[f64]| matrix.product(x);
+                let solve = |b: Vec<f64>| match &matrix {
+                    Self::Dense { h, .. } => solve_dense(h.clone(), b, stride),
+                    Self::Sparse { .. } => Err(Error::NumericalFailure),
+                };
+                refine(rhs, size, solve, product, accept)
+            }
+            sparse => {
+                let matrix = sparse.into_csr()?;
+                let lu = matrix
+                    .factor_lu_ordered(MAX_FACTOR_ENTRIES)
+                    .map_err(|_| Error::SolveFailed)?;
+                let product = |x: &[f64]| {
+                    let mut y = vec![0.; x.len()];
+                    matrix.multiply(x, &mut y);
+                    y
+                };
+                let solve = |b: Vec<f64>| lu.solve(&b).map_err(|_| Error::SolveFailed);
+                refine(rhs, size, solve, product, accept)
+            }
+        }
+    }
+
+    fn into_csr(self) -> Result<CsrMatrix, Error> {
+        match self {
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+                missed: false,
+            } => CsrMatrix::from_sorted_parts(offsets, columns, values)
+                .map_err(|_| Error::SolveFailed),
+            _ => Err(Error::NumericalFailure),
+        }
+    }
+}
+
+/// Largest correction, relative to the solution, that one step of iterative refinement may make to a static solution
+/// whose residual exceeds [`STATIC_RESIDUAL_LIMIT`]. The correction estimates the relative error of the solution: it
+/// is small where only rounding remains (a slender mesh) and as large as the solution where the load excites a
+/// mechanism.
+pub const STATIC_CORRECTION_LIMIT: f64 = 1e-3;
+
+/// A solution that passes `accept` with its product, or that one step of refinement changes by at most
+/// [`STATIC_CORRECTION_LIMIT`] over its first `size` entries.
+fn refine(
+    rhs: Vec<f64>,
+    size: usize,
+    solve: impl Fn(Vec<f64>) -> Result<Vec<f64>, Error>,
+    product: impl Fn(&[f64]) -> Vec<f64>,
+    accept: impl Fn(&[f64]) -> bool,
+) -> Result<Vec<f64>, Error> {
+    let mut x = solve(rhs.clone())?;
+    if !x.iter().all(|a| a.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    let ax = product(&x);
+    if accept(&ax) {
+        return Ok(x);
+    }
+    let correction = solve(rhs.iter().zip(&ax).map(|(b, a)| b - a).collect())?;
+    let largest = |v: &[f64]| v[..size].iter().fold(0f64, |m, a| m.max(a.abs()));
+    // A correction that is not finite fails the comparison through the sum.
+    let sum: f64 = correction.iter().map(|a| a.abs()).sum();
+    if !sum.is_finite() || largest(&correction) > STATIC_CORRECTION_LIMIT * largest(&x) {
+        return Err(Error::SolveFailed);
+    }
+    for (x, d) in x.iter_mut().zip(correction) {
+        *x += d;
+    }
+    Ok(x)
 }
 
 /// Largest number of elements of one mesh (an element keeps up to some 20 kB of matrices and integration data).
@@ -170,6 +269,14 @@ pub const MAX_ELEMENTS: usize = 65536;
 /// Largest number of elements of one mesh (an element keeps up to some 20 kB of matrices and integration data).
 #[cfg(target_arch = "wasm32")]
 pub const MAX_ELEMENTS: usize = 1024;
+
+/// Largest relative residual `|K dx - F| / |F|` of a static solve, with the link rows weighted by the largest
+/// stiffness on the diagonal so that every row compares in newtons. A mesh with rigid or mechanism modes that the
+/// load excites has no equilibrium, and the LU, which refuses only an exact zero pivot, returns a solution whose
+/// residual is of the order of the load (48 for a free hexahedron under a net force); the static replays stay below
+/// 2e-11, as does a steel tetrahedron that closes a link gap without load. The rounding of a slender
+/// mesh can exceed the limit (1,000 cubes in a row: 2e-5): [`STATIC_CORRECTION_LIMIT`] decides then.
+pub const STATIC_RESIDUAL_LIMIT: f64 = 1e-6;
 
 /// Largest recovery speed of a link row in a linearized implicit step, `ChSystem::max_penetration_recovery_speed`
 /// (m/s), which `ChSystem::Advance` hands to `ChTimestepperEulerImplicitLinearized` as `Qc_clamping`.
@@ -220,10 +327,11 @@ pub trait Element {
     ) -> Result<Vec<f64>, Error> {
         Err(Error::InvalidInput)
     }
-    /// Generalized load of `ChLoaderPressure` on face `face` of a solid element (a `ChTetrahedronFace`, pressure in
-    /// Pa, `points` the order of the triangle rule) at the element coordinates `x`, in velocity coordinates;
-    /// `compiled_quirks` takes the face normal in node order as the compiled `ComputeNormal`. Elements without
-    /// loadable faces refuse it.
+    /// Generalized load of `ChLoaderPressure` on face `face` of a solid element (pressure in Pa) at the element
+    /// coordinates `x`, in velocity coordinates: a `ChTetrahedronFace` with a triangle rule of order `points`, where
+    /// `compiled_quirks` takes the face normal in node order as the compiled `ComputeNormal`, or a `ChHexahedronFace`
+    /// with `points` Gauss points per direction, where `compiled_quirks` takes the constant determinant of the
+    /// compiled `ComputeNF` (four times the load). Elements without loadable faces refuse it.
     fn face_pressure_forces(
         &self,
         _x: &[f64],
@@ -346,6 +454,7 @@ pub struct Mesh<E: Element> {
     gravity: [f64; 3],
     time: f64,
     solver: LinearSolver,
+    compiled_quirks: bool,
     contact: Option<contact::Contacts>,
     body_loads: Vec<loads::BodyLoad>,
     face_pressures: Vec<loads::FacePressure>,
@@ -418,6 +527,7 @@ impl<E: Element> Mesh<E> {
             gravity,
             time: 0.,
             solver: LinearSolver::Automatic,
+            compiled_quirks: false,
             contact: None,
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
@@ -433,6 +543,22 @@ impl<E: Element> Mesh<E> {
     /// The direct solver of the steps.
     pub fn linear_solver(&self) -> LinearSolver {
         self.solver
+    }
+
+    /// Step as compiled. `ChTimestepperEulerImplicitLinearized` documents the first Newton iteration of implicit
+    /// Euler, and its derivation linearizes about `v₁ = 0` (ChTimestepperImplicit.cpp:555-563), but the class solves
+    /// `[M + dt R + dt² K] v₁ = M v₀ + dt f(x₀, v₀)` (ChTimestepperImplicit.cpp:565-583): `f` already holds the
+    /// damping force `-R v₀`, and `dt R` in the matrix damps again, so a force with a damping Jacobian (Rayleigh
+    /// damping of the elements, the stiff loads) takes twice its momentum at any step size. Off (the default), the
+    /// step adds `dt R v₀` to the right-hand side, the Newton iteration that the class documents, and converges to
+    /// implicit Euler as `dt` falls. On, it replays the compiled step.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// Whether [`Mesh::set_compiled_quirks`] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// Add a `ChLoadNodeXYZBodySpring` between the additive node `node` (an xyz node, or one with slopes) and body
@@ -467,6 +593,38 @@ impl<E: Element> Mesh<E> {
         Ok(self.body_loads.len() - 1)
     }
 
+    /// Add a `ChLoadNodeXYZBodyBushing` between the additive node `node` (an xyz node, or one with slopes) and body
+    /// `body` (a rotation node): the force on the node in the axes of `application` (a frame in body coordinates; by
+    /// default at the node, with world axes, as the constructor sets it) is `forces[i](x_i) - damping[i] v_i` on each
+    /// axis, with the relative position `x` and speed `v` in those axes; a missing function gives 0 N. `stiff` adds
+    /// the backward-difference Jacobians (`SetStiff`). The body takes the opposite force and its torque; rows of a
+    /// node with slopes as in [`Self::add_node_body_spring`]. Returns the load id; a refusal leaves the mesh
+    /// unchanged.
+    pub fn add_node_xyz_body_bushing(
+        &mut self,
+        node: usize,
+        body: usize,
+        application: Option<Frame>,
+        forces: [Option<Interpolator>; 3],
+        damping: [f64; 3],
+        stiff: bool,
+    ) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load = loads::BodyLoad::xyz_bushing(
+            &self.nodes,
+            node,
+            body,
+            application,
+            forces,
+            damping,
+            stiff,
+        )?;
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
     /// Add a `ChLoadNodeXYZRotBodyBushingSpherical`, `Mate` or `Generic` between rotation node `node` and body
     /// `body` at the world application frame `frame`; always stiff. The plastic law, whose history moves at each
     /// evaluation of the Jacobian in Chrono, is refused. Returns the load id; a refusal leaves the mesh unchanged.
@@ -492,11 +650,39 @@ impl<E: Element> Mesh<E> {
         Some(([f.x, f.y, f.z], [t.x, t.y, t.z]))
     }
 
-    /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element (a `ChTetrahedronFace` of a
-    /// `ChElementTetraCorot_4`, faces 0 to 3) with a triangle rule of order `points` (1 to 5); `stiff` adds the
-    /// backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step (`SetStiff`). `compiled_quirks` gives the
-    /// compiled load: the normal in node order (`element_load::Pressure::compiled_quirks`) and no Jacobian, as the
-    /// compiled face ignores the differenced state. Returns the load id; a refusal leaves the mesh unchanged.
+    /// `ChLoadNodeXYZBodyBushing::GetDamping` of load `id` (N s/m on each axis of its application frame); `None` for
+    /// another load or an unknown id.
+    pub fn xyz_bushing_damping(&self, id: usize) -> Option<[f64; 3]> {
+        self.body_loads.get(id)?.xyz_bushing_damping()
+    }
+
+    /// `ChLoadNodeXYZBodySpring::GetStiffness`, `GetDamping` and `GetRestLength` of load `id`: `[stiffness (N/m),
+    /// damping (N s/m), rest length (m)]`; `None` for another load or an unknown id.
+    pub fn body_spring_law(&self, id: usize) -> Option<[f64; 3]> {
+        self.body_loads.get(id)?.spring_law()
+    }
+
+    /// `Clone` of the node-to-body load `id` (`ChLoadNodeXYZBodySpring`, `ChLoadNodeXYZBodyBushing`,
+    /// `ChLoadNodeXYZRotBodyBushing*`), added to the mesh as a new load on the same node and body with the same
+    /// parameters, stiffness setting and last output. Returns the id of the copy; an unknown id or a full load list
+    /// ([`MAX_BODY_LOADS`]) is refused with the mesh unchanged.
+    pub fn copy_body_load(&mut self, id: usize) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load = self.body_loads.get(id).ok_or(Error::InvalidInput)?.clone();
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
+    /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element: a `ChTetrahedronFace` of a
+    /// `ChElementTetraCorot_4` (faces 0 to 3) with a triangle rule of order `points` (1 to 5), or a `ChHexahedronFace`
+    /// of a `ChElementHexaCorot_8` or `_20` (faces 0 to 5, on the corner nodes) with `points` Gauss points per
+    /// direction (1 to 64); `stiff` adds the backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step
+    /// (`SetStiff`). `compiled_quirks` gives the compiled load and no Jacobian, as both compiled faces ignore the
+    /// differenced state: on a tetrahedron the normal in node order (`element_load::Pressure::compiled_quirks`), on a
+    /// hexahedron the constant determinant of `ChHexahedronFace::ComputeNF`, four times the load
+    /// (`hexa::Jacobian::Chrono`). Returns the load id; a refusal leaves the mesh unchanged.
     pub fn add_face_pressure(
         &mut self,
         element: usize,
@@ -735,6 +921,21 @@ impl<E: Element> Mesh<E> {
     /// Position-level and velocity-level coordinates of a node.
     pub fn node(&self, id: usize) -> Option<(&[f64], &[f64])> {
         self.nodes.get(id).map(|n| (n.x.as_slice(), n.v.as_slice()))
+    }
+
+    /// Whether node `id` is fixed.
+    pub fn node_fixed(&self, id: usize) -> Option<bool> {
+        self.nodes.get(id).map(|n| n.fixed)
+    }
+
+    /// The external force on node `id` (N), as `set_force` gave it.
+    pub fn force(&self, id: usize) -> Option<[f64; 3]> {
+        self.nodes.get(id).map(|n| n.force)
+    }
+
+    /// The gravity of the mesh (m/s²).
+    pub fn gravity(&self) -> [f64; 3] {
+        self.gravity
     }
 
     /// The element `id` and its nodes.
@@ -1618,15 +1819,15 @@ impl<E: Element + Clone> Mesh<E> {
     }
 
     /// One linear static step `K dx = F` from the current state, as `ChSystem::DoStaticLinear`, with the link rows
-    /// `Cq dx = -C`. A failure leaves the mesh, the internal state of its elements included, unchanged.
+    /// `Cq dx = -C`. A failure leaves the mesh, the internal state of its elements included, unchanged. A mesh with a mechanism that the load excites fails with `SolveFailed` ([`STATIC_RESIDUAL_LIMIT`], [`STATIC_CORRECTION_LIMIT`]).
     pub fn solve_static_linear(&mut self) -> Result<(), Error> {
         let (offsets, size) = self.check_steppable()?;
         self.keep_on_failure(|m| m.static_step(&offsets, size))
     }
 
     /// One step of `ChTimestepperEulerImplicitLinearized`:
-    /// `(M + dt R + dt^2 K) v1 + Cq^T (-dt l) = M v0 + dt F`, `Cq v1 = -clamp(C / dt)`, then the nodes move by
-    /// `dt v1`. A failure leaves the mesh, the internal state of its elements included, unchanged.
+    /// `(M + dt R + dt^2 K) v1 + Cq^T (-dt l) = M v0 + dt F + dt R v0`, `Cq v1 = -clamp(C / dt)`, then the nodes move
+    /// by `dt v1`; [`Mesh::set_compiled_quirks`] drops `dt R v0` as compiled. A failure leaves the mesh, the internal state of its elements included, unchanged.
     pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), Error> {
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidInput);
@@ -1653,10 +1854,27 @@ impl<E: Element> Mesh<E> {
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
-        let dx = k.solve(rhs)?;
-        if !dx.iter().all(|a| a.is_finite()) {
-            return Err(Error::NumericalFailure);
-        }
+        // Link rows (m) are weighted by the largest stiffness on the diagonal, so that every row compares in newtons.
+        let stiffness = k.largest_diagonal(size);
+        let weight = |i: usize| {
+            if i < size || stiffness == 0. {
+                1.
+            } else {
+                stiffness
+            }
+        };
+        let b = rhs.clone();
+        let accept = |product: &[f64]| {
+            let (residual, load) = product.iter().zip(&b).enumerate().fold(
+                (0., 0.),
+                |(r, l): (f64, f64), (i, (x, y))| {
+                    let w = weight(i);
+                    (r + (w * (x - y)).powi(2), l + (w * y).powi(2))
+                },
+            );
+            residual <= STATIC_RESIDUAL_LIMIT * STATIC_RESIDUAL_LIMIT * load
+        };
+        let dx = k.solve_accepted(rhs, size, accept)?;
         for (node, offset) in self.nodes.iter_mut().zip(offsets) {
             if let Some(o) = offset {
                 let len = node.v.len();
@@ -1709,6 +1927,14 @@ impl<E: Element> Mesh<E> {
             .map(|(m, f)| m + dt * f)
             .collect();
         drop(mass);
+        if !self.compiled_quirks {
+            let mut damping = self.system(offsets, size, &[], sparse)?;
+            self.assemble(offsets, [0., dt, 0.], &mut damping)?;
+            self.add_load_jacobians(offsets, &evaluations, [0., dt, 0.], &mut damping);
+            for (r, d) in rhs.iter_mut().zip(damping.product(&v0)) {
+                *r += d;
+            }
+        }
         rhs.resize(stride, 0.);
         let mut h = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;

@@ -214,6 +214,108 @@ impl Basis {
     }
 }
 
+/// Tensor-product basis functions of a surface at one point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceBasis {
+    /// First active control along U and along V.
+    pub first: [usize; 2],
+    /// Active controls along U and along V, each degree plus one.
+    pub size: [usize; 2],
+    /// `R`, then `dR/du`, `dR/dv` for one derivative and `d2R/du2`,
+    /// `d2R/dv2`, `d2R/dudv` for two, in knot coordinates. Each row runs over
+    /// the U controls, with the V controls varying fastest.
+    pub rows: Vec<Vec<f64>>,
+}
+
+/// `BasisEvaluate` and both `BasisEvaluateDeriv` overloads of
+/// ChBasisToolsBSplineSurfaces (`weights` None) and ChBasisToolsNurbsSurfaces,
+/// for `derivatives` up to 2. `weights` holds one positive weight per control
+/// of the whole grid, with V varying fastest.
+///
+/// The compiled derivative overloads fill one-row vectors and read rows 1 and
+/// 2 of them (ChBasisToolsBSpline.h:273 and :310, ChBasisToolsNurbs.h:215 and
+/// :270), so there is no compiled result to match: these are the exact
+/// derivatives of `R`. They follow the C++ formulas except the mixed NURBS
+/// term, where ChBasisToolsNurbs.h:310-313 multiplies `N_u' N_v` by `dW/du`
+/// and `N_u N_v'` by `dW/dv`; the derivative of the quotient pairs each with
+/// the other weight derivative, as here.
+pub fn surface_basis(
+    [bu, bv]: [&Basis; 2],
+    [u, v]: [f64; 2],
+    weights: Option<&[f64]>,
+    derivatives: usize,
+) -> Option<SurfaceBasis> {
+    let count = |b: &Basis| b.knots.len() - b.degree - 1;
+    let columns = count(bv);
+    if derivatives > 2
+        || weights.is_some_and(|w| {
+            Some(w.len()) != count(bu).checked_mul(columns)
+                || !w.iter().all(|&w| w.is_finite() && w > 0.)
+        })
+    {
+        return None;
+    }
+    let (first_u, nu) = bu.evaluate(u, derivatives)?;
+    let (first_v, nv) = bv.evaluate(v, derivatives)?;
+    let weight =
+        |i: usize, j: usize| weights.map_or(1., |w| w[(first_u + i) * columns + first_v + j]);
+    Some(SurfaceBasis {
+        first: [first_u, first_v],
+        size: [bu.degree + 1, bv.degree + 1],
+        rows: tensor_rows(&nu, &nv, weight)?,
+    })
+}
+
+/// The rows of [SurfaceBasis] from the curve basis tables along U and V, for
+/// as many derivatives as they hold, and the positive weight of each active
+/// control. Dividing the weights by their largest active value keeps extreme
+/// weights in range and does not change the quotients.
+pub(crate) fn tensor_rows(
+    nu: &[Vec<f64>],
+    nv: &[Vec<f64>],
+    weight: impl Fn(usize, usize) -> f64,
+) -> Option<Vec<Vec<f64>>> {
+    // Derivative orders along U and V of each output row.
+    const ORDERS: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [0, 2], [1, 1]];
+    let orders = &ORDERS[..[1, 3, 6][nu.len() - 1]];
+    let (rows_u, columns) = (nu[0].len(), nv[0].len());
+    let count = rows_u * columns;
+    let active: Vec<f64> = (0..count)
+        .map(|k| weight(k / columns, k % columns))
+        .collect();
+    let scale = (0..count)
+        .filter(|k| nu[0][k / columns] != 0. && nv[0][k % columns] != 0.)
+        .fold(0_f64, |scale, k| scale.max(active[k]));
+    let mut rows = vec![Vec::with_capacity(count); orders.len()];
+    let mut sums = [0.; 6];
+    for (k, w) in active.into_iter().enumerate() {
+        for (slot, &[a, b]) in orders.iter().enumerate() {
+            let basis = nu[a][k / columns] * nv[b][k % columns];
+            // A zero basis value drops a weight that overflows the scale.
+            let value = if basis == 0. { 0. } else { basis * (w / scale) };
+            sums[slot] += value;
+            rows[slot].push(value);
+        }
+    }
+    // Quotient rule on the weighted products A = N w: R = A / W.
+    let [w, wu, wv, wuu, wvv, wuv] = sums;
+    for i in 0..count {
+        let a: [f64; 6] = std::array::from_fn(|slot| rows.get(slot).map_or(0., |row| row[i]));
+        let r = a[0] / w;
+        rows[0][i] = r;
+        if orders.len() > 1 {
+            let (ru, rv) = ((a[1] - r * wu) / w, (a[2] - r * wv) / w);
+            (rows[1][i], rows[2][i]) = (ru, rv);
+            if orders.len() > 3 {
+                rows[3][i] = (a[3] - 2. * ru * wu - r * wuu) / w;
+                rows[4][i] = (a[4] - 2. * rv * wv - r * wvv) / w;
+                rows[5][i] = (a[5] - ru * wv - rv * wu - r * wuv) / w;
+            }
+        }
+    }
+    rows.iter().flatten().all(|x| x.is_finite()).then_some(rows)
+}
+
 impl Basis {
     /// Construct the common control layout of ChLineBSpline and
     /// ChFunctionRotationBSpline. Closing replaces any original knot spacing
@@ -266,7 +368,43 @@ impl Basis {
 
 #[cfg(test)]
 mod tests {
-    use super::Basis;
+    use super::{surface_basis, Basis};
+
+    /// The first and second derivatives of a rational surface basis against
+    /// central differences of `R` and of the first derivatives. This checks
+    /// the mixed term, where the C++ text pairs the weight derivatives the
+    /// other way (ChBasisToolsNurbs.h:310-313).
+    #[test]
+    fn surface_derivatives_match_finite_differences() {
+        let b = Basis::new(2, 4, None).unwrap();
+        let weights: Vec<f64> = (0..16).map(|k| 0.5 + f64::from(k * 7 % 5) * 0.4).collect();
+        let at = |u: f64, v: f64, d| surface_basis([&b, &b], [u, v], Some(&weights), d).unwrap();
+        let (u, v, h) = (0.3, 0.7, 1e-5);
+        let exact = at(u, v, 2);
+        let central = |row: usize, du: f64, dv: f64| -> Vec<f64> {
+            let (p, m) = (at(u + du, v + dv, 1), at(u - du, v - dv, 1));
+            p.rows[row]
+                .iter()
+                .zip(&m.rows[row])
+                .map(|(a, b)| (a - b) / (2. * h))
+                .collect()
+        };
+        let cases = [
+            (1, central(0, h, 0.)),
+            (2, central(0, 0., h)),
+            (3, central(1, h, 0.)),
+            (4, central(2, 0., h)),
+            (5, central(1, 0., h)),
+            (5, central(2, h, 0.)),
+        ];
+        let mut worst = 0_f64;
+        for (row, want) in cases {
+            for (a, b) in exact.rows[row].iter().zip(&want) {
+                worst = worst.max((a - b).abs());
+            }
+        }
+        assert!(worst < 1e-6, "{worst:e}");
+    }
 
     #[test]
     fn cubic_bernstein_and_higher_derivatives() {

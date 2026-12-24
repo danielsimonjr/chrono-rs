@@ -11,6 +11,13 @@ pub struct Cylinder {
 }
 
 impl Cylinder {
+    /// A cylinder that may have a zero radius or height, as a collision shape
+    /// stores it.
+    pub(crate) fn sized(radius: f64, height: f64) -> Option<Self> {
+        Sphere::sized(radius)?;
+        (height.is_finite() && height >= 0.).then_some(Self { radius, height })
+    }
+
     pub fn new(radius: f64, height: f64) -> Option<Self> {
         Sphere::new(radius)?;
         (height.is_finite() && height > 0.).then_some(Self { radius, height })

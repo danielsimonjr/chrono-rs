@@ -28,7 +28,7 @@ const cases = [
     [{ kind: "neohookean", young: 1e7, poisson: 0.3, density: 800 },
         { ...common, gravity: { acceleration: [0.3, -9.81, 0.5], points: 1 }, statics: 3 }, 1e7],
     [{ kind: "parallel", a: { kind: "neohookean", young: 1e7, poisson: 0.3 }, b: { kind: "visconewton", volumetric: 20, deviatoric: 8 } },
-        { ...common, gravity: { acceleration: [0, -9.81, 0], points: 2 }, density: 900, steps: 50, dt: 5e-3 }, 1e7],
+        { ...common, gravity: { acceleration: [0, -9.81, 0], points: 2 }, density: 900, steps: 50, dt: 5e-3, compiledQuirks: true }, 1e7],
     [{ kind: "stvenant", young: 2e7, poisson: 0.25, density: 7800 },
         { ...common, gravity: { acceleration: [0, -9.81, 0], points: 1 }, steps: 50, dt: 5e-3, compiledQuirks: true }, 2e7],
 ];

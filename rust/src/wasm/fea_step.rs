@@ -17,7 +17,7 @@ use super::geometry::{DATA, INPUT};
 use crate::{
     ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
     beam_ancf, beam_ancf_3243, beam_ancf_3333,
-    fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
+    fea::step::{AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
     math::{Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
     shell_ancf, shell_ancf_3833, shell_reissner,
@@ -36,6 +36,9 @@ const MAX_TOTAL_LAYERS: usize = 1024;
 thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
     static LAYERS: Cell<usize> = const { Cell::new(0) };
+    static TABLE_POINTS: Cell<usize> = const { Cell::new(0) };
+    /// The table points of each `ChLoadNodeXYZBodyBushing` by load id, for the budget of its copies.
+    static LOAD_POINTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Add the element built by `add` if its `count` layers fit in the budget of the mesh.
@@ -131,6 +134,8 @@ pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
         Ok(mesh) => {
             MESH.with_borrow_mut(|slot| *slot = Some(mesh));
             LAYERS.set(0);
+            TABLE_POINTS.set(0);
+            LOAD_POINTS.with_borrow_mut(Vec::clear);
             true
         }
         Err(_) => false,
@@ -232,6 +237,29 @@ pub extern "C" fn fea_step_tetra(
         let reference = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
         let tetra = CorotTetra::new(reference, density, young, poisson, Rayleigh { alpha, beta })?;
         mesh.add_element(&ids, Element::Tetra(Box::new(tetra)))
+    }))
+}
+
+/// A `ChElementBar` between two xyz nodes (area m², density kg/m³, Young's modulus Pa, damping ratio s), set up on
+/// their current positions.
+#[no_mangle]
+pub extern "C" fn fea_step_bar(
+    a: u32,
+    b: u32,
+    area: f64,
+    density: f64,
+    young: f64,
+    damping: f64,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        let ids = [a, b].map(index);
+        let x = mesh.gather(&ids)?;
+        if x.len() != 6 {
+            return Err(Error::InvalidInput);
+        }
+        let reference = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
+        let bar = AxialBar::new(reference, area, density, young, damping)?;
+        mesh.add_element(&ids, Element::Bar(Box::new(bar)))
     }))
 }
 
@@ -468,6 +496,79 @@ pub extern "C" fn fea_step_body_spring(
     }))
 }
 
+/// The most points of one force table of a `ChLoadNodeXYZBodyBushing`.
+const MAX_TABLE_POINTS: usize = 4096;
+/// The most force-table points of all the bushings of one mesh (16 bytes each: 4 MiB).
+const MAX_TOTAL_TABLE_POINTS: usize = 1 << 18;
+
+/// A `ChLoadNodeXYZBodyBushing` between an additive node and a body (`Mesh::add_node_xyz_body_bushing`), `stiff` 1
+/// to add its Jacobians. The input holds 0, or 1 and the application frame in body axes (position, quaternion w x y
+/// z); the damping vector; then for each axis the number of points `n` of its `ChFunctionInterp` force table (0 for
+/// none), its extrapolation flag (0 or 1) and the `n` points as abscissa, value pairs. The tables of one mesh hold
+/// at most 262,144 points.
+#[no_mangle]
+pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) -> i32 {
+    use crate::functions::Interpolator;
+    use crate::math::{Frame, Quat, Vec3};
+    let v = input();
+    id_result(with_mesh(|mesh| {
+        let bad = Error::InvalidInput;
+        if stiff > 1 || v.is_empty() {
+            return Err(bad);
+        }
+        let (frame, mut at) = match v[0] {
+            0. => (None, 1),
+            1. if v.len() >= 8 => (
+                Some(Frame {
+                    position: Vec3::new(v[1], v[2], v[3]),
+                    rotation: Quat::new(v[4], v[5], v[6], v[7]),
+                }),
+                8,
+            ),
+            _ => return Err(bad),
+        };
+        let damping: [f64; 3] = v.get(at..at + 3).ok_or(bad)?.try_into().map_err(|_| bad)?;
+        at += 3;
+        let at_points = at + 6;
+        let mut forces = [None, None, None];
+        for force in &mut forces {
+            let (&n, &extrapolate) = (v.get(at).ok_or(bad)?, v.get(at + 1).ok_or(bad)?);
+            if !(n >= 0. && n.fract() == 0. && n <= MAX_TABLE_POINTS as f64)
+                || !(extrapolate == 0. || extrapolate == 1.)
+            {
+                return Err(bad);
+            }
+            let n = n as usize;
+            let points = v.get(at + 2..at + 2 + 2 * n).ok_or(bad)?;
+            at += 2 + 2 * n;
+            if n > 0 {
+                let pairs = points
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[x, y]| (x, y))
+                    .collect();
+                *force = Some(Interpolator::new(pairs, extrapolate == 1.).ok_or(bad)?);
+            }
+        }
+        let points = (v.len() - at_points) / 2;
+        if at != v.len() || TABLE_POINTS.get() + points > MAX_TOTAL_TABLE_POINTS {
+            return Err(bad);
+        }
+        let id = mesh.add_node_xyz_body_bushing(
+            index(node),
+            index(body),
+            frame,
+            forces,
+            damping,
+            stiff == 1,
+        )?;
+        TABLE_POINTS.set(TABLE_POINTS.get() + points);
+        LOAD_POINTS.with_borrow_mut(|l| l.push((id, points)));
+        Ok(id)
+    }))
+}
+
 /// A `ChLoadNodeXYZRotBodyBushing*` between a rotation node and a body. The input holds the world application frame
 /// (position, quaternion w x y z), then for `kind` 0 (spherical) the stiffness and damping vectors, 1 (mate) those
 /// and the rotational stiffness and damping vectors, 2 (generic) the 6 x 6 stiffness and damping matrices, rows
@@ -516,6 +617,53 @@ pub extern "C" fn fea_step_body_load_output(load: u32) -> usize {
         Ok(publish(f.into_iter().chain(t)))
     })
     .unwrap_or(0)
+}
+
+/// `GetDamping` of a `ChLoadNodeXYZBodyBushing`: the three damping coefficients (N s/m), or nothing for another load.
+#[no_mangle]
+pub extern "C" fn fea_step_xyz_bushing_damping(load: u32) -> usize {
+    with_mesh(|mesh| {
+        let d = mesh
+            .xyz_bushing_damping(index(load))
+            .ok_or(Error::InvalidInput)?;
+        Ok(publish(d))
+    })
+    .unwrap_or(0)
+}
+
+/// `GetStiffness`, `GetDamping` and `GetRestLength` of a `ChLoadNodeXYZBodySpring`, or nothing for another load.
+#[no_mangle]
+pub extern "C" fn fea_step_body_spring_law(load: u32) -> usize {
+    with_mesh(|mesh| {
+        let law = mesh
+            .body_spring_law(index(load))
+            .ok_or(Error::InvalidInput)?;
+        Ok(publish(law))
+    })
+    .unwrap_or(0)
+}
+
+/// `Clone` of a node-to-body load, added to the mesh; the tables of a copied bushing count against the table budget
+/// of the mesh. Returns the id of the copy, or a negative error code.
+#[no_mangle]
+pub extern "C" fn fea_step_copy_body_load(load: u32) -> i32 {
+    let source = index(load);
+    let points = LOAD_POINTS.with_borrow(|l| {
+        l.iter()
+            .find(|&&(id, _)| id == source)
+            .map_or(0, |&(_, p)| p)
+    });
+    id_result(with_mesh(|mesh| {
+        if TABLE_POINTS.get() + points > MAX_TOTAL_TABLE_POINTS {
+            return Err(Error::InvalidInput);
+        }
+        let id = mesh.copy_body_load(source)?;
+        TABLE_POINTS.set(TABLE_POINTS.get() + points);
+        if points > 0 {
+            LOAD_POINTS.with_borrow_mut(|l| l.push((id, points)));
+        }
+        Ok(id)
+    }))
 }
 
 /// A contact material from friction, restitution, Young's modulus (Pa) and Poisson ratio.
@@ -661,6 +809,21 @@ pub extern "C" fn fea_step_solver(kind: u32) -> bool {
     };
     with_mesh(|mesh| {
         mesh.set_linear_solver(solver);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// `Mesh::set_compiled_quirks`: 1 replays the compiled step, which damps a force with a damping Jacobian twice; 0
+/// (the default) adds `dt R v` to the right-hand side, the documented first Newton iteration. False for another
+/// value or without a mesh, which keep the setting.
+#[no_mangle]
+pub extern "C" fn fea_step_compiled_quirks(on: u32) -> bool {
+    if on > 1 {
+        return false;
+    }
+    with_mesh(|mesh| {
+        mesh.set_compiled_quirks(on == 1);
         Ok(true)
     })
     .unwrap_or(false)
