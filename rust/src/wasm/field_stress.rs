@@ -71,9 +71,13 @@ pub(super) fn parse(
             StressMaterial::parallel(a, b).ok()?
         }
         7. => {
-            let p = take(4)?;
+            let p = take(5)?;
             let e = Elastic::new(p[0], p[1], p[2]).ok()?;
-            StressMaterial::Plastic(VonMisesPlastic::new(e, p[3]).ok()?)
+            if p[4] != 0. && p[4] != 1. {
+                return None;
+            }
+            let law = VonMisesPlastic::new(e, p[3]).ok()?;
+            StressMaterial::Plastic(law.with_elastic_tangent(p[4] == 1.))
         }
         _ => return None,
     })

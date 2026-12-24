@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 UAZBUS_TMeasyTireFront(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~UAZBUS_TMeasyTireFront()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~UAZBUS_TMeasyTireFront()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetVisualizationWidth()	40	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
 SetTMeasyParams()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
 GetTireMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
@@ -9,7 +9,7 @@ AddVisualizationAssets(VisualizationType vis)	46	missing — visualization only	
 RemoveVisualizationAssets()	47	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
 GenerateCharacteristicPlots(const std::string& dirname)	49	missing — output only	missing	missing — Diagnostic output of the C++ class; the port writes no plots or logs.
 UAZBUS_TMeasyTireRear(const std::string& name)	64	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~UAZBUS_TMeasyTireRear()	65	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~UAZBUS_TMeasyTireRear()	65	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetVisualizationWidth()	67	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
 SetTMeasyParams()	69	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.
 GetTireMass()	70	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the compiled class by models-tires.sh and compared after the port reader.

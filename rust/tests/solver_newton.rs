@@ -190,7 +190,12 @@ fn newton_raphson_on_a_singular_jacobian_takes_the_basic_solution_of_chrono() {
     let cases: [(usize, usize, f64, &[f64]); 4] = [
         (0, 1, 4., &[2., 0.]),
         (0, 6, 0., &[2., 0.]),
-        (1, 1, 4., &[0., -0.3571428571428571, 0.571_428_571_428_571_3]),
+        (
+            1,
+            1,
+            4.,
+            &[0., -0.3571428571428571, 0.571_428_571_428_571_3],
+        ),
         (1, 6, 0., &[0., -0.25, 0.5]),
     ];
     for (p, iterations, residual, expected) in cases {

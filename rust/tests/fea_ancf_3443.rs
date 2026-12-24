@@ -122,6 +122,7 @@ fn mesh_matches_chrono() {
     ];
     let build = |m: f64| {
         let mut mesh = Mesh::new(12, [0., 0., -9.81]).unwrap();
+        mesh.set_compiled_quirks(true);
         for (_, r) in rows.iter().filter(|(c, _)| *c == 10) {
             let id = mesh.add_node(&r[1..13], &[0.; 12], r[13] == 1.).unwrap();
             mesh.set_force(id, [r[14], r[15], r[16]]).unwrap();

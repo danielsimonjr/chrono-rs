@@ -9,6 +9,11 @@ use std::cell::RefCell;
 
 const MAX_NODES: usize = 64;
 
+/// Largest channel capacity of a node in Wasm, in each direction, and its
+/// default: the waiting frames and samples stay inside the Wasm memory, and
+/// a poll copies them once more.
+pub const WASM_CAPACITY: usize = 24 << 20;
+
 thread_local! {
     static NODES: RefCell<Vec<Option<Node>>> = const { RefCell::new(Vec::new()) };
 }
@@ -54,6 +59,8 @@ pub extern "C" fn net_open(rank: u32, keepalive_ms: u32, timeout_ms: u32, max_fr
             .collect()
     });
     let mut config = Config::new(rank, founders);
+    config.out_capacity = WASM_CAPACITY;
+    config.in_capacity = WASM_CAPACITY;
     if keepalive_ms > 0 {
         config.keepalive_ms = keepalive_ms.into();
     }
@@ -311,4 +318,30 @@ pub extern "C" fn net_list(id: u32, kind: u32) -> usize {
 #[no_mangle]
 pub extern "C" fn net_dropped(id: u32) -> f64 {
     with(id, |n| n.dropped() as f64).unwrap_or(-1.)
+}
+
+/// Node::set_channel_capacity (ChROSBridge::SetChannelCapacity) in bytes,
+/// each at most [WASM_CAPACITY]. Returns 0, or the negative error code with
+/// the limits unchanged.
+#[no_mangle]
+pub extern "C" fn net_set_capacity(id: u32, sim_to_node: f64, node_to_sim: f64) -> i32 {
+    let limit = |v: f64| (v >= 0. && v <= WASM_CAPACITY as f64).then_some(v as usize);
+    let (Some(out), Some(inbound)) = (limit(sim_to_node), limit(node_to_sim)) else {
+        return code(NetError::TooLarge);
+    };
+    match with(id, |n| n.set_channel_capacity(out, inbound)) {
+        Some(Ok(())) => 0,
+        Some(Err(e)) => code(e),
+        None => code(NetError::Closed),
+    }
+}
+
+/// Node::channel_capacity: sim to node (which 0) or node to sim (1), or -1.
+#[no_mangle]
+pub extern "C" fn net_capacity(id: u32, which: u32) -> f64 {
+    with(id, |n| {
+        let (out, inbound) = n.channel_capacity();
+        (if which == 0 { out } else { inbound }) as f64
+    })
+    .unwrap_or(-1.)
 }

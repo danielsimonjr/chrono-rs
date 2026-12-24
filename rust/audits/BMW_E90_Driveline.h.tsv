@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 BMW_E90_Driveline(const std::string& name)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The description holds the values of the constructed class.
-~BMW_E90_Driveline()	40	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~BMW_E90_Driveline()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetDriveshaftInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
 GetDifferentialBoxInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
 GetConicalGearRatio()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.

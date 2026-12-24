@@ -77,6 +77,11 @@ fn gps_tools_match_the_cpp_class() {
                 }
             }
             "count" => assert_eq!(curves[f[0] as usize].knots().len(), f[1] as usize, "{row}"),
+            // GPScoord::lat_rad and lon_rad: the same product, exactly.
+            "radians" => {
+                let g = GpsCoord::new(f[0], f[1], 0.);
+                assert_eq!([g.lat_rad(), g.lon_rad()], [f[2], f[3]], "{row}");
+            }
             "curve" => {
                 let [p, a, b] = curves[f[0] as usize].knots()[f[1] as usize];
                 for (x, y) in [p, a, b].iter().flat_map(|v| [v.x, v.y, v.z]).zip(&f[2..]) {
@@ -89,7 +94,7 @@ fn gps_tools_match_the_cpp_class() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 42);
+    assert_eq!(rows, 50);
     println!("synchrono-gps: {rows} rows, largest point error {point_err:e} (relative), curve error {curve_err:e} m");
 }
 

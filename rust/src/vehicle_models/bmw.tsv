@@ -1,0 +1,67 @@
+bmw	BMW_E90_AntiRollBarFront	Name	s	BMW_E90_AntiRollBarFront
+bmw	BMW_E90_AntiRollBarFront	Type	s	Antirollbar
+bmw	BMW_E90_AntiRollBarFront	Template	s	AntirollBarRSD
+bmw	BMW_E90_AntiRollBarFront	Arm|Mass	n	5
+bmw	BMW_E90_AntiRollBarFront	Arm|Inertia	v	0.49443183800000001,0.010999093,0.49443183800000001
+bmw	BMW_E90_AntiRollBarFront	Arm|Length	n	0.5
+bmw	BMW_E90_AntiRollBarFront	Arm|Width	n	0.33000000000000002
+bmw	BMW_E90_AntiRollBarFront	Arm|Radius	n	0.01
+bmw	BMW_E90_AntiRollBarFront	Droplink|Height	n	-0.17043
+bmw	BMW_E90_AntiRollBarFront	RSD|Spring Coefficient	n	8970
+bmw	BMW_E90_AntiRollBarFront	RSD|Damping Coefficient	n	448.5
+bmw	BMW_E90_AntiRollBarRear	Name	s	BMW_E90_AntiRollBarRear
+bmw	BMW_E90_AntiRollBarRear	Type	s	Antirollbar
+bmw	BMW_E90_AntiRollBarRear	Template	s	AntirollBarRSD
+bmw	BMW_E90_AntiRollBarRear	Arm|Mass	n	5
+bmw	BMW_E90_AntiRollBarRear	Arm|Inertia	v	0.49443183800000001,0.010999093,0.49443183800000001
+bmw	BMW_E90_AntiRollBarRear	Arm|Length	n	0.55000000000000004
+bmw	BMW_E90_AntiRollBarRear	Arm|Width	n	-0.29999999999999999
+bmw	BMW_E90_AntiRollBarRear	Arm|Radius	n	0.01
+bmw	BMW_E90_AntiRollBarRear	Droplink|Height	n	-0.27043
+bmw	BMW_E90_AntiRollBarRear	RSD|Spring Coefficient	n	4030
+bmw	BMW_E90_AntiRollBarRear	RSD|Damping Coefficient	n	201.5
+bmw	BMW_E90_MacPhersonStrut	Name	s	BMW_E90_MacPhersonStrut
+bmw	BMW_E90_MacPhersonStrut	Type	s	Suspension
+bmw	BMW_E90_MacPhersonStrut	Template	s	MacPhersonStrut
+bmw	BMW_E90_MacPhersonStrut	Camber Angle (deg)	n	-2
+bmw	BMW_E90_MacPhersonStrut	Toe Angle (deg)	n	0
+bmw	BMW_E90_MacPhersonStrut	Spindle|Mass	n	9.9624775539999995
+bmw	BMW_E90_MacPhersonStrut	Spindle|COM	v	0,0.75006200000000001,0
+bmw	BMW_E90_MacPhersonStrut	Spindle|Inertia	v	0.00047800000000000002,0.00049600000000000002,0.00047800000000000002
+bmw	BMW_E90_MacPhersonStrut	Spindle|Radius	n	0.10000000000000001
+bmw	BMW_E90_MacPhersonStrut	Spindle|Width	n	0.050000000000000003
+bmw	BMW_E90_MacPhersonStrut	Upright|Mass	n	13.51
+bmw	BMW_E90_MacPhersonStrut	Upright|COM	v	0,0.65006200000000003,0
+bmw	BMW_E90_MacPhersonStrut	Upright|Inertia	v	0.0138,0.0146,0.0028300000000000001
+bmw	BMW_E90_MacPhersonStrut	Upright|Radius	n	0.029999999999999999
+bmw	BMW_E90_MacPhersonStrut	Control Arm|Mass	n	2.7200000000000002
+bmw	BMW_E90_MacPhersonStrut	Control Arm|COM	v	0.070802500000000004,0.51117500000000005,-0.098424999999999999
+bmw	BMW_E90_MacPhersonStrut	Control Arm|Inertia	v	0.015100000000000001,0.0207,0.035499999999999997
+bmw	BMW_E90_MacPhersonStrut	Control Arm|Radius	n	0.025000000000000001
+bmw	BMW_E90_MacPhersonStrut	Control Arm|Location Chassis Front	v	0.27050999999999997,0.34544000000000002,-0.05969
+bmw	BMW_E90_MacPhersonStrut	Control Arm|Location Chassis Back	v	-0.043180000000000003,0.37337999999999999,-0.12573000000000001
+bmw	BMW_E90_MacPhersonStrut	Control Arm|Location Upright	v	0.02794,0.66293999999999997,-0.10414
+bmw	BMW_E90_MacPhersonStrut	Strut|Mass	n	13.5
+bmw	BMW_E90_MacPhersonStrut	Strut|Inertia	v	0.00047800000000000002,0.00049600000000000002,0.00047800000000000002
+bmw	BMW_E90_MacPhersonStrut	Strut|Radius	n	0.028000000000000001
+bmw	BMW_E90_MacPhersonStrut	Tierod|Mass	n	1.1299999999999999
+bmw	BMW_E90_MacPhersonStrut	Tierod|Radius	n	0
+bmw	BMW_E90_MacPhersonStrut	Tierod|Inertia	v	0.01,0.001,0.01
+bmw	BMW_E90_MacPhersonStrut	Tierod|Location Chassis	v	-0.20000000000000001,0.20000000000000001,-0.050000000000000003
+bmw	BMW_E90_MacPhersonStrut	Tierod|Location Upright	v	-0.20000000000000001,0.57480375900000003,-0.0012700000000000001
+bmw	BMW_E90_MacPhersonStrut	Spring|Location Chassis	v	-0.083820000000000006,0.54101999999999995,0.46862999999999999
+bmw	BMW_E90_MacPhersonStrut	Spring|Location Upright	v	-0.0050800000000000003,0.61975999999999998,-0.0012700000000000001
+bmw	BMW_E90_MacPhersonStrut	Spring|Free Length	n	0.48291405599999998
+bmw	BMW_E90_MacPhersonStrut	Spring|Spring Coefficient	n	29770
+bmw	BMW_E90_MacPhersonStrut	Spring|Preload	n	5600
+bmw	BMW_E90_MacPhersonStrut	Spring|Minimum Length	n	0.43291405599999999
+bmw	BMW_E90_MacPhersonStrut	Spring|Maximum Length	n	0.53291405599999997
+bmw	BMW_E90_MacPhersonStrut	Spring|Bump Stop Curve Data	t	0,0,0.002,119.08,0.0040000000000000001,238.16,0.0060000000000000001,357.24000000000001,0.0080000000000000002,476.31999999999999,0.01,595.39999999999998,0.02,1190.8,0.029999999999999999,1786.2,0.040000000000000001,2381.5999999999999,0.050000000000000003,2977,0.059999999999999998,3572.4000000000001
+bmw	BMW_E90_MacPhersonStrut	Spring|Rebound Stop Curve Data	t	0,0,0.002,119.08,0.0040000000000000001,238.16,0.0060000000000000001,357.24000000000001,0.0080000000000000002,476.31999999999999,0.01,595.39999999999998,0.02,1190.8,0.029999999999999999,1786.2,0.040000000000000001,2381.5999999999999,0.050000000000000003,2977,0.059999999999999998,3572.4000000000001
+bmw	BMW_E90_MacPhersonStrut	Shock|Location Chassis	v	-0.083820000000000006,0.54101999999999995,0.46862999999999999
+bmw	BMW_E90_MacPhersonStrut	Shock|Location Upright	v	-0.0050800000000000003,0.61975999999999998,-0.0012700000000000001
+bmw	BMW_E90_MacPhersonStrut	Shock|Damping Coefficient Compression	n	4352.4869570000001
+bmw	BMW_E90_MacPhersonStrut	Shock|Damping Coefficient Expansion	n	4352.4869570000001
+bmw	BMW_E90_MacPhersonStrut	Shock|Degressivity Compression	n	1.3
+bmw	BMW_E90_MacPhersonStrut	Shock|Degressivity Expansion	n	1.3
+bmw	BMW_E90_MacPhersonStrut	Axle|Inertia	n	0.40000000000000002

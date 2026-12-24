@@ -1,0 +1,86 @@
+artcar	ARTcar_DoubleWishboneFront	Name	s	ARTcar_DoubleWishboneFront
+artcar	ARTcar_DoubleWishboneFront	Type	s	Suspension
+artcar	ARTcar_DoubleWishboneFront	Template	s	DoubleWishbone
+artcar	ARTcar_DoubleWishboneFront	Vehicle-Frame Inertia	b	false
+artcar	ARTcar_DoubleWishboneFront	Camber Angle (deg)	n	0
+artcar	ARTcar_DoubleWishboneFront	Toe Angle (deg)	n	0
+artcar	ARTcar_DoubleWishboneFront	Spindle|Mass	n	0.0137509
+artcar	ARTcar_DoubleWishboneFront	Spindle|COM	v	0.1426,0.16599,-0.037249999999999998
+artcar	ARTcar_DoubleWishboneFront	Spindle|Inertia	v	1.84e-06,3.2000000000000001e-07,1.84e-06
+artcar	ARTcar_DoubleWishboneFront	Spindle|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneFront	Spindle|Width	n	0.01
+artcar	ARTcar_DoubleWishboneFront	Upright|Mass	n	0.086661710000000003
+artcar	ARTcar_DoubleWishboneFront	Upright|COM	v	0.1426,0.16200000000000001,-0.037249999999999998
+artcar	ARTcar_DoubleWishboneFront	Upright|Moments of Inertia	v	1.6909999999999999e-05,1.433e-05,1.402e-05
+artcar	ARTcar_DoubleWishboneFront	Upright|Products of Inertia	v	-3.9000000000000002e-07,-8.0000000000000002e-08,-8.9999999999999996e-07
+artcar	ARTcar_DoubleWishboneFront	Upright|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Mass	n	0.015831149999999999
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|COM	v	0.14283999999999999,0.083059999999999995,-0.0053600000000000002
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Moments of Inertia	v	2.2079999999999999e-05,2.5799999999999999e-06,2.3519999999999998e-05
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Products of Inertia	v	2.1600000000000001e-06,3.3000000000000002e-07,3.2399999999999999e-06
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Location Chassis Front	v	0.17133999999999999,0.0235,0
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Location Chassis Back	v	0.12334000000000001,0.0235,0
+artcar	ARTcar_DoubleWishboneFront	Upper Control Arm|Location Upright	v	0.14424000000000001,0.15348000000000001,-0.011690000000000001
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Mass	n	0.086294330000000002
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|COM	v	0.14318,0.077740000000000004,-0.040439999999999997
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Moments of Inertia	v	0.00012784999999999999,2.1970000000000001e-05,0.00014179000000000001
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Products of Inertia	v	-8.8599999999999999e-06,-6.4000000000000001e-07,1.8410000000000002e-05
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Location Chassis Front	v	0.16547000000000001,0.019980000000000001,-0.039
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Location Chassis Back	v	0.10947999999999999,0.019980000000000001,-0.039
+artcar	ARTcar_DoubleWishboneFront	Lower Control Arm|Location Upright	v	0.14224000000000001,0.15744,-0.055989999999999998
+artcar	ARTcar_DoubleWishboneFront	Tierod|Location Chassis	v	0.11550000000000001,0.033000000000000002,-0.027
+artcar	ARTcar_DoubleWishboneFront	Tierod|Location Upright	v	0.11716,0.14677000000000001,-0.041000000000000002
+artcar	ARTcar_DoubleWishboneFront	Spring|Location Chassis	v	0.1421,0.03108,0.071569999999999995
+artcar	ARTcar_DoubleWishboneFront	Spring|Location Arm	v	0.15318000000000001,0.098000000000000004,-0.042999999999999997
+artcar	ARTcar_DoubleWishboneFront	Spring|Free Length	n	0.1363
+artcar	ARTcar_DoubleWishboneFront	Spring|Spring Coefficient	n	8000
+artcar	ARTcar_DoubleWishboneFront	Spring|Preload	n	0
+artcar	ARTcar_DoubleWishboneFront	Shock|Location Chassis	v	0.1421,0.03108,0.071569999999999995
+artcar	ARTcar_DoubleWishboneFront	Shock|Location Arm	v	0.15318000000000001,0.098000000000000004,-0.042999999999999997
+artcar	ARTcar_DoubleWishboneFront	Shock|Damping Coefficient	n	450
+artcar	ARTcar_DoubleWishboneFront	Axle|Inertia	n	1.6e-07
+artcar	ARTcar_DoubleWishboneRear	Name	s	ARTcar_DoubleWishboneRear
+artcar	ARTcar_DoubleWishboneRear	Type	s	Suspension
+artcar	ARTcar_DoubleWishboneRear	Template	s	DoubleWishbone
+artcar	ARTcar_DoubleWishboneRear	Vehicle-Frame Inertia	b	false
+artcar	ARTcar_DoubleWishboneRear	Camber Angle (deg)	n	0
+artcar	ARTcar_DoubleWishboneRear	Toe Angle (deg)	n	0
+artcar	ARTcar_DoubleWishboneRear	Spindle|Mass	n	0.0137509
+artcar	ARTcar_DoubleWishboneRear	Spindle|COM	v	-0.32263999999999998,0.16599,-0.037249999999999998
+artcar	ARTcar_DoubleWishboneRear	Spindle|Inertia	v	1.84e-06,3.2000000000000001e-07,1.84e-06
+artcar	ARTcar_DoubleWishboneRear	Spindle|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneRear	Spindle|Width	n	0.01
+artcar	ARTcar_DoubleWishboneRear	Upright|Mass	n	0.071372110000000002
+artcar	ARTcar_DoubleWishboneRear	Upright|COM	v	-0.32263999999999998,0.16200000000000001,-0.037249999999999998
+artcar	ARTcar_DoubleWishboneRear	Upright|Moments of Inertia	v	1.507e-05,1.253e-05,1.1409999999999999e-05
+artcar	ARTcar_DoubleWishboneRear	Upright|Products of Inertia	v	0,0,-1.17e-06
+artcar	ARTcar_DoubleWishboneRear	Upright|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Mass	n	0.015831149999999999
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|COM	v	-0.32240000000000002,0.083059999999999995,-0.0053600000000000002
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Moments of Inertia	v	2.2079999999999999e-05,2.52e-06,2.3580000000000001e-05
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Products of Inertia	v	-2.17e-06,-3.1e-07,3.05e-06
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Location Chassis Front	v	-0.29389999999999999,0.0235,0
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Location Chassis Back	v	-0.34189999999999998,0.0235,0
+artcar	ARTcar_DoubleWishboneRear	Upper Control Arm|Location Upright	v	-0.32099999999999995,0.15348000000000001,-0.011690000000000001
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Mass	n	0.086226079999999997
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|COM	v	-0.32206000000000001,0.077740000000000004,-0.040439999999999997
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Moments of Inertia	v	0.00012731,2.1630000000000001e-05,0.00014159
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Products of Inertia	v	8.9299999999999992e-06,5.7000000000000005e-07,2.1630000000000001e-05
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Radius	n	0.0050000000000000001
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Location Chassis Front	v	-0.29976999999999998,0.019980000000000001,-0.039
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Location Chassis Back	v	-0.35575999999999997,0.019980000000000001,-0.039
+artcar	ARTcar_DoubleWishboneRear	Lower Control Arm|Location Upright	v	-0.32299999999999995,0.15744,-0.055989999999999998
+artcar	ARTcar_DoubleWishboneRear	Tierod|Location Chassis	v	-0.34974,0.033000000000000002,-0.027
+artcar	ARTcar_DoubleWishboneRear	Tierod|Location Upright	v	-0.34808,0.14677000000000001,-0.041000000000000002
+artcar	ARTcar_DoubleWishboneRear	Spring|Location Chassis	v	-0.32313999999999998,0.03108,0.071569999999999995
+artcar	ARTcar_DoubleWishboneRear	Spring|Location Arm	v	-0.31206,0.098000000000000004,-0.042999999999999997
+artcar	ARTcar_DoubleWishboneRear	Spring|Free Length	n	0.1363
+artcar	ARTcar_DoubleWishboneRear	Spring|Spring Coefficient	n	8000
+artcar	ARTcar_DoubleWishboneRear	Spring|Preload	n	0
+artcar	ARTcar_DoubleWishboneRear	Shock|Location Chassis	v	-0.32313999999999998,0.03108,0.071569999999999995
+artcar	ARTcar_DoubleWishboneRear	Shock|Location Arm	v	-0.31206,0.098000000000000004,-0.042999999999999997
+artcar	ARTcar_DoubleWishboneRear	Shock|Damping Coefficient	n	450
+artcar	ARTcar_DoubleWishboneRear	Axle|Inertia	n	1.6e-07

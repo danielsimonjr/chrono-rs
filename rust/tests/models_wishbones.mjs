@@ -1,4 +1,4 @@
-// The double wishbone classes of the BMW E90, Generic, HMMWV and Sedan models against the
+// The double wishbone classes of the BMW E90, Generic, HMMWV, Sedan and ARTcar models against the
 // descriptions that createVehicleModels returns through Wasm: the same CSVs as
 // models_wishbones.rs. Generator: src/tests/rust/models-wishbones.sh.
 // Geometry: addDoubleWishbone on a fixed chassis puts the spindles, uprights
@@ -11,7 +11,11 @@
 // of the class (column 5), with the port keys for the stop curves of
 // Sedan_DoubleWishbone and for HMMWV_ShockForce. Column 6, the force of the
 // C++ template, is not compared.
-// Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
+// Bodies: the mass, COM and inertia tensor of the whole system after addDoubleWishbone (massProperties)
+// against the sum of the bodies of models-wishbones-bodies.csv and the chassis, by the parallel axis
+// theorem; the products of inertia of the ARTcar arms and uprights reach it through the body rotations.
+// Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|); the inertia tensor
+// 1e-12 relative to its largest diagonal term.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../web/chrono.mjs";
@@ -21,10 +25,22 @@ const module = await WebAssembly.compile(await readFile(
 const models = await createVehicleModels(module);
 const classes = ["BMW_E90_DoubleWishbone",
     "Generic_DoubleWishbone", "Generic_DoubleWishboneFront", "Generic_DoubleWishboneRear", "HMMWV_DoubleWishboneFront",
-    "HMMWV_DoubleWishboneRear", "Sedan_DoubleWishbone"];
+    "HMMWV_DoubleWishboneRear", "Sedan_DoubleWishbone", "ARTcar_DoubleWishboneFront", "ARTcar_DoubleWishboneRear"];
 const read = name => readFile(new URL(name, import.meta.url), "utf8")
     .then(text => text.trim().split("\n").map(line => line.split(",").map(Number)));
 const rows = await read("models-wishbones.csv"), forces = await read("models-wishbones-forces.csv");
+const bodies = await read("models-wishbones-bodies.csv");
+// Mass, center and world inertia tensor (3x3) about the center of a list of [mass, center, tensor] parts.
+const combine = parts => {
+    const mass = parts.reduce((m, p) => m + p[0], 0);
+    const center = [0, 1, 2].map(k => parts.reduce((s, p) => s + p[0] * p[1][k], 0) / mass);
+    const tensor = [0, 1, 2].map(i => [0, 1, 2].map(j => parts.reduce((s, [m, c, t]) => {
+        const r = c.map((x, k) => x - center[k]);
+        const r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        return s + t[i][j] + m * ((i === j ? r2 : 0) - r[i] * r[j]);
+    }, 0)));
+    return { mass, center, tensor };
+};
 assert.equal(rows.length, classes.length);
 const tolerance = 1e-12;
 let worst = 0, count = 0;
@@ -42,8 +58,23 @@ for (const [n, row] of rows.entries()) {
     const system = await createShaftCoupledSystem(module, [0, 0, 0]);
     const { world } = system;
     const chassis = world.addBody({ fixed: true });
-    const bare = world.massProperties().mass;
+    const before = world.massProperties();
+    const bare = before.mass;
     const axle = system.addDoubleWishbone(chassis, models.json(name));
+    {
+        const parts = [[before.mass, before.center, before.inertia]];
+        for (const b of bodies.filter(b => b[0] === row[0])) {
+            const [xx, yy, zz, xy, xz, yz] = b.slice(5);
+            parts.push([b[1], b.slice(2, 5), [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]]]);
+        }
+        const expected = combine(parts), after = world.massProperties();
+        close(after.mass, expected.mass, `${name} system mass`);
+        after.center.forEach((x, k) => close(x, expected.center[k], `${name} system center ${k}`));
+        const scale = Math.max(...[0, 1, 2].map(k => Math.abs(expected.tensor[k][k])));
+        for (let i = 0; i < 3; i++)
+            for (let j = 0; j < 3; j++)
+                close(after.inertia[i][j] / scale, expected.tensor[i][j] / scale, `${name} system inertia ${i}${j}`);
+    }
     // Offsets of mass and COM: spindle 0 and 1, upright 9 and 10, upper arm 20 and 21, lower arm 40 and 41.
     const parts = [[axle.spindles, 0], [axle.uprights, 9], [axle.upper, 20], [axle.lower, 40]];
     let mass = 0;
@@ -81,7 +112,8 @@ for (const [variant, element, length, velocity, cls, template] of forces) {
     close(state.force, cls, `${classes[variant]} element ${element} at ${length} m, ${velocity} m/s`);
     if (Math.abs(cls - template) > tolerance * Math.max(1, Math.abs(cls))) gaps++;
 }
-assert.equal(forces.length, 590);
+assert.equal(forces.length, 698);
+assert.equal(bodies.length, 74);
 // The port keys are rejected when incomplete, mixed or out of order.
 {
     const world = await createSystem(module, [0, 0, 0]);

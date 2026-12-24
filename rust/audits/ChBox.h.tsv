@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 class ChApi ChBox	28	rust/src/geometry.rs Cuboid	solidProperties({type: "box"})	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
-ChBox()	30	missing — Zero lengths are rejected	missing — Zero lengths are rejected	missing — The C++ default has zero half-lengths and no valid mass properties.
+ChBox()	30	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero size.
 ChBox(lengths)	31	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Full side lengths; non-positive rejected.
 ChBox(length_x,length_y,length_z)	32	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 ChBox(source)	33	rust/src/geometry.rs Cuboid::Copy	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Value copy.
 Clone	36	rust/src/geometry.rs Cuboid::Clone	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
-GetType	39	missing — Static type	missing — type string	missing — Not needed: the Rust type names the shape.
+GetType	39	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 GetVolume	42	rust/src/geometry.rs Cuboid::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 GetGyration	45	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Diagonal; the replay checks the zero off-diagonal sum.
 GetGyrationXX	48	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
@@ -16,8 +16,8 @@ Evaluate	60	rust/src/geometry.rs Cuboid::evaluate	solidProperties.point	rust/tes
 GetHalflengths	63	rust/src/geometry.rs Cuboid::lengths	solidProperties.bounds.max	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Half of the lengths, the bounds maximum.
 GetLengths	66	rust/src/geometry.rs Cuboid::lengths	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 SetLengths	69	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Immutable values; set by constructing.
-ArchiveOut	72	missing — No box archive	missing — No box archive	missing — Rebuilt from its lengths.
-ArchiveIn	75	missing — No box archive	missing — No box archive	missing — Rebuilt from its lengths.
+ArchiveOut	72	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	75	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.
 CalcVolume	78	rust/src/geometry.rs Cuboid::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 CalcGyration	81	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 CalcGyrationXX	84	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs

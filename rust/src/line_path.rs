@@ -13,7 +13,9 @@ pub enum Piece {
         start: Vec3,
         end: Vec3,
     },
-    /// Angles in radians, in the local XY plane of the origin frame.
+    /// Angles in radians, in the local XY plane of the origin frame. The
+    /// rotation is a unit quaternion or, as CSYSNULL, exactly zero, whose
+    /// rotation matrix is minus the identity in C++.
     Arc {
         origin: Frame,
         radius: f64,
@@ -34,8 +36,9 @@ impl Piece {
                 angle2,
                 counterclockwise,
             } => {
+                let null = origin.rotation == Quat::new(0., 0., 0., 0.);
                 if !origin.position.is_finite()
-                    || !origin.rotation.norm().is_normal()
+                    || !(null || origin.rotation.norm().is_normal())
                     || !radius.is_finite()
                     || radius <= 0.
                     || !angle1.is_finite()
@@ -44,7 +47,11 @@ impl Piece {
                     return None;
                 }
                 Some(Self::Arc {
-                    origin: Frame::new(origin.position, origin.rotation),
+                    origin: if null {
+                        origin
+                    } else {
+                        Frame::new(origin.position, origin.rotation)
+                    },
                     radius,
                     angle1,
                     angle2,
@@ -70,7 +77,13 @@ impl Piece {
                     angle2 -= TAU;
                 }
                 let angle = angle1 * (1. - t) + angle2 * t;
-                origin.transform_point(Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.))
+                let local = Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.);
+                if origin.rotation == Quat::new(0., 0., 0., 0.) {
+                    // The C++ rotation matrix of the zero quaternion is -I.
+                    origin.position - local
+                } else {
+                    origin.transform_point(local)
+                }
             }
         }
     }
@@ -122,11 +135,14 @@ impl Piece {
         .checked()
     }
 
-    /// ChLineArc() defaults: radius 1, from 2 pi to 0, clockwise. The C++
+    /// ChLineArc() defaults: radius 1, from 2 pi to 0, clockwise. The
     /// origin is CSYSNULL, whose zero quaternion maps a local point `p` to
-    /// `-p`. A zero quaternion is rejected here, so the origin is the identity.
+    /// `-p`, as in C++.
     pub const DEFAULT_ARC: Self = Self::Arc {
-        origin: Frame::IDENTITY,
+        origin: Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::new(0., 0., 0., 0.),
+        },
         radius: 1.,
         angle1: TAU,
         angle2: 0.,

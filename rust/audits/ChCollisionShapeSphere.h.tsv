@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeSphere	27	rust/src/physics.rs Body.radius	createSystem.addBody radius	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Sphere centered on the reference frame. Also rust/src/collision/prims.rs ConvexShape::Sphere.
-ChCollisionShapeSphere()	29	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeSphere()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeSphere(material, radius)	30	rust/src/physics.rs Body.radius	createSystem.addBody radius	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Zero disables the sphere. Material is set per body.
-ChCollisionShapeSphere(material, sphere)	31	missing	missing	missing — The body holds a radius, not a sphere object.
-~ChCollisionShapeSphere()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetGeometry	36	missing	missing	missing — The body holds a radius, not a sphere object.
-GetRadius	39	rust/src/physics.rs Body.radius	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Public field.
+ChCollisionShapeSphere(material, sphere)	31	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeSphere()	33	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	36	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
+GetRadius	39	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
 GetBoundingBox	42	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
-ArchiveOut	45	missing	missing	missing — No collision shape archive output.
-ArchiveIn	48	missing	missing	missing — No collision shape archive input.
+ArchiveOut	45	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	48	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

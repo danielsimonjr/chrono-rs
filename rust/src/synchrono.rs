@@ -8,6 +8,7 @@ pub mod environment;
 mod fb;
 pub mod gps;
 pub mod lanes;
+pub mod log;
 pub mod manager;
 pub mod messages;
 mod messages_json;

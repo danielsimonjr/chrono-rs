@@ -219,7 +219,8 @@ impl ScalarPair {
                 point_b: hit.point_b,
                 normal: n * n.norm_squared().sqrt().recip(),
                 depth: hit.distance,
-                effective_radius: 0.1,
+                effective_radius:
+                    crate::collision::CollisionInfo::default_effective_curvature_radius(),
             });
         }
         Some(())
@@ -286,7 +287,7 @@ impl Contacts {
             point_b: b - normal * self.other_radius,
             depth: distance - (self.radius + self.other_radius),
             // Default radius of ChCollisionInfo in the Bullet backend.
-            effective_radius: 0.1,
+            effective_radius: crate::collision::CollisionInfo::default_effective_curvature_radius(),
         };
         if !new.point_a.is_finite() || !new.point_b.is_finite() || !new.depth.is_finite() {
             return None;

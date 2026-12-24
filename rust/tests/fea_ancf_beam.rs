@@ -340,6 +340,7 @@ fn replay_mesh(text: &str, class: &Class, make: &Make<'_>) {
     let d = class.dofs;
     let build = |m: f64| {
         let mut mesh = chrono_rs::ancf_core::solid::Mesh::new(d, [0., 0., -9.81]).unwrap();
+        mesh.set_compiled_quirks(true);
         for (_, r) in rows.iter().filter(|(c, _)| *c == 10) {
             let id = mesh
                 .add_node(&r[1..1 + d], &vec![0.; d], r[1 + d] == 1.)

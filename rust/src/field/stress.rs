@@ -756,8 +756,23 @@ impl StressMaterial {
 
     /// ComputeTangentModulus: the tangents C (dS = C dE) and D (dS = D dĖ),
     /// in Pa and Pa s. D is zero for hyperelastic materials and C is zero for
-    /// the viscous ones.
+    /// the viscous ones. A material with point data starts from an empty
+    /// history.
     pub fn tangent(&self, f: &Matrix3, l: Option<&Matrix3>) -> Result<(Modulus, Modulus), Error> {
+        self.tangent_at(f, l, &vec![0.; self.point_width()])
+    }
+
+    /// [Self::tangent] with the committed point data of one integration
+    /// point, as [Self::stress_at] takes them.
+    pub fn tangent_at(
+        &self,
+        f: &Matrix3,
+        l: Option<&Matrix3>,
+        committed: &[f64],
+    ) -> Result<(Modulus, Modulus), Error> {
+        if committed.len() != self.point_width() {
+            return Err(Error::InvalidParameter);
+        }
         check_gradient(f)?;
         let zero = [[0.; 6]; 6];
         match self {
@@ -769,9 +784,10 @@ impl StressMaterial {
                 self.velocity(l)?;
                 Ok((zero, v.newton_tangent(f)?))
             }
-            Self::Plastic(p) => Ok((p.tangent(), zero)),
+            Self::Plastic(p) => Ok((p.tangent(&mul(&transpose(f), f), committed)?, zero)),
             Self::Parallel(a, b, _) => {
-                let ((ca, da), (cb, db)) = (a.tangent(f, l)?, b.tangent(f, l)?);
+                let (ha, hb) = committed.split_at(a.point_width());
+                let ((ca, da), (cb, db)) = (a.tangent_at(f, l, ha)?, b.tangent_at(f, l, hb)?);
                 let sum = |x: Modulus, y: Modulus| {
                     std::array::from_fn(|i| std::array::from_fn(|j| x[i][j] + y[i][j]))
                 };

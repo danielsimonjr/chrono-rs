@@ -112,7 +112,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
-            assert.ok(/^(point|count|curve)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+            assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
                 "Invalid SynGPSTools row");
             continue;
         }
@@ -261,6 +261,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&
                 traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
+            continue;
+        }
+        if (name === "collision-pair") {
+            // Cases 8 and 9 store the infinite float distance of finite points far apart (columns 12 and 24).
+            assert.ok(fields.every((x, k) => (x.trim() && Number.isFinite(Number(x))) ||
+                (["8", "9"].includes(fields[0]) && [12, 24].includes(k) && /^-?inf$/.test(x))), "Invalid collision pair row");
             continue;
         }
         if (name === "sensor-formulas") {
@@ -1059,6 +1065,11 @@ for (const path of [
     "src/chrono_multicore/solver/ChSolverMulticore.h",
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
+    "src/chrono_multicore/ChApiMulticore.h",
+    "src/chrono_multicore/ChDataManager.h",
+    "src/chrono_multicore/ChMulticoreDefines.h",
+    "src/chrono_multicore/ChTimerMulticore.h",
+    "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
     "src/chrono_multicore/physics/ChFluidKernels.h",
     "src/chrono_multicore/physics/Ch3DOFContainer.h",
     "src/chrono_multicore/constraints/ChConstraintBilateral.h",
@@ -2103,11 +2114,6 @@ const unauditedHeaders = new Set([
     "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
     "src/chrono_models/robot/robosimian/RoboSimianURDF.h",
     "src/chrono_models/vehicle/ChVehicleModelDefs.h",
-    "src/chrono_multicore/ChApiMulticore.h",
-    "src/chrono_multicore/ChDataManager.h",
-    "src/chrono_multicore/ChMulticoreDefines.h",
-    "src/chrono_multicore/ChTimerMulticore.h",
-    "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
     "src/chrono_ros/tests_dev/ChROSTestUtils.h",
     "src/chrono_synchrono/SynChronoManager.h",
     "src/chrono_synchrono/agent/SynWheeledVehicleAgent.h",

@@ -324,14 +324,20 @@ fn read_array<const N: usize>(v: &Value) -> Option<[f64; N]> {
     Some(out)
 }
 
+/// A pose; the derivatives may be left out together, which gives
+/// SynPose(position, quaternion) with zero derivatives ([Pose::new]).
 fn read_pose(v: &Value) -> Option<Pose> {
+    let pose = Pose::new(read_array(v.get("pos")?)?, read_array(v.get("rot")?)?);
+    let rates = ["pos_dt", "rot_dt", "pos_dt2", "rot_dt2"];
+    if rates.iter().all(|k| v.get(k).is_none()) {
+        return Some(pose);
+    }
     Some(Pose {
-        pos: read_array(v.get("pos")?)?,
-        rot: read_array(v.get("rot")?)?,
         pos_dt: read_array(v.get("pos_dt")?)?,
         rot_dt: read_array(v.get("rot_dt")?)?,
         pos_dt2: read_array(v.get("pos_dt2")?)?,
         rot_dt2: read_array(v.get("rot_dt2")?)?,
+        ..pose
     })
 }
 

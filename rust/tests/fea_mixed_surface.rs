@@ -27,6 +27,7 @@ fn sizes(kind: f64) -> (usize, usize) {
 
 fn build(rows: &[Vec<f64>], compiled_quirks: bool, loads: bool) -> Mesh {
     let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    mesh.set_compiled_quirks(true);
     for r in rows.iter().filter(|r| r[0] == 1.) {
         let (np, nv) = sizes(r[2]);
         let (x, w) = (&r[3..3 + np], &r[3 + np..3 + np + nv]);

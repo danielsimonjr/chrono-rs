@@ -1,0 +1,96 @@
+mrole	mrole_DoubleWishboneFront	Name	s	mrole_DoubleWishboneFront
+mrole	mrole_DoubleWishboneFront	Type	s	Suspension
+mrole	mrole_DoubleWishboneFront	Template	s	DoubleWishbone
+mrole	mrole_DoubleWishboneFront	Vehicle-Frame Inertia	b	false
+mrole	mrole_DoubleWishboneFront	Camber Angle (deg)	n	0
+mrole	mrole_DoubleWishboneFront	Toe Angle (deg)	n	0
+mrole	mrole_DoubleWishboneFront	Spindle|Mass	n	40
+mrole	mrole_DoubleWishboneFront	Spindle|COM	v	0,1.29,0
+mrole	mrole_DoubleWishboneFront	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+mrole	mrole_DoubleWishboneFront	Spindle|Radius	n	0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Spindle|Width	n	0.059999999999999998
+mrole	mrole_DoubleWishboneFront	Upright|Mass	n	145
+mrole	mrole_DoubleWishboneFront	Upright|COM	v	0,1.0900000000000001,0
+mrole	mrole_DoubleWishboneFront	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+mrole	mrole_DoubleWishboneFront	Upright|Products of Inertia	v	0,0,0
+mrole	mrole_DoubleWishboneFront	Upright|Radius	n	0.040000000000000001
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Mass	n	150
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|COM	v	0,0.69999999999999996,0.245
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Products of Inertia	v	0,0,0
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Radius	n	0.02
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Location Chassis Front	v	0.10000000000000001,0.40000000000000002,0.245
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Location Chassis Back	v	-0.10000000000000001,0.40000000000000002,0.245
+mrole	mrole_DoubleWishboneFront	Upper Control Arm|Location Upright	v	0,1,0.245
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Mass	n	150
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|COM	v	0,0.80000000000000004,-0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Products of Inertia	v	0,0,0
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Radius	n	0.029999999999999999
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Location Chassis Front	v	0.10000000000000001,0.40000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Location Chassis Back	v	-0.10000000000000001,0.40000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Lower Control Arm|Location Upright	v	0,1.1000000000000001,-0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Tierod|Location Chassis	v	-0.45000000000000001,0.5,0
+mrole	mrole_DoubleWishboneFront	Tierod|Location Upright	v	-0.45000000000000001,0.93852071000000004,0
+mrole	mrole_DoubleWishboneFront	Spring|Location Chassis	v	0,0.80000000000000004,0.40000000000000002
+mrole	mrole_DoubleWishboneFront	Spring|Location Arm	v	0,0.90000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Spring|Free Length	n	0.62
+mrole	mrole_DoubleWishboneFront	Spring|Spring Coefficient	n	455359.85999999999
+mrole	mrole_DoubleWishboneFront	Spring|Preload	n	0
+mrole	mrole_DoubleWishboneFront	Spring|Minimum Length	n	0.35955056200000002
+mrole	mrole_DoubleWishboneFront	Spring|Maximum Length	n	0.64044943799999998
+mrole	mrole_DoubleWishboneFront	Shock|Location Chassis	v	0,0.80000000000000004,0.40000000000000002
+mrole	mrole_DoubleWishboneFront	Shock|Location Arm	v	0,0.90000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneFront	Shock|Damping Coefficient Compression	n	91217.860379999998
+mrole	mrole_DoubleWishboneFront	Shock|Damping Coefficient Expansion	n	152029.76730000001
+mrole	mrole_DoubleWishboneFront	Shock|Degressivity Compression	n	4
+mrole	mrole_DoubleWishboneFront	Shock|Degressivity Expansion	n	4
+mrole	mrole_DoubleWishboneFront	Axle|Inertia	n	0.40000000000000002
+mrole	mrole_DoubleWishboneRear	Name	s	mrole_DoubleWishboneRear
+mrole	mrole_DoubleWishboneRear	Type	s	Suspension
+mrole	mrole_DoubleWishboneRear	Template	s	DoubleWishbone
+mrole	mrole_DoubleWishboneRear	Vehicle-Frame Inertia	b	false
+mrole	mrole_DoubleWishboneRear	Camber Angle (deg)	n	0
+mrole	mrole_DoubleWishboneRear	Toe Angle (deg)	n	0
+mrole	mrole_DoubleWishboneRear	Spindle|Mass	n	40
+mrole	mrole_DoubleWishboneRear	Spindle|COM	v	0,1.29,0
+mrole	mrole_DoubleWishboneRear	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+mrole	mrole_DoubleWishboneRear	Spindle|Radius	n	0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Spindle|Width	n	0.059999999999999998
+mrole	mrole_DoubleWishboneRear	Upright|Mass	n	145
+mrole	mrole_DoubleWishboneRear	Upright|COM	v	0,1.0900000000000001,0
+mrole	mrole_DoubleWishboneRear	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+mrole	mrole_DoubleWishboneRear	Upright|Products of Inertia	v	0,0,0
+mrole	mrole_DoubleWishboneRear	Upright|Radius	n	0.040000000000000001
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Mass	n	150
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|COM	v	0,0.69999999999999996,0.245
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Products of Inertia	v	0,0,0
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Radius	n	0.02
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Location Chassis Front	v	0.10000000000000001,0.40000000000000002,0.245
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Location Chassis Back	v	-0.10000000000000001,0.40000000000000002,0.245
+mrole	mrole_DoubleWishboneRear	Upper Control Arm|Location Upright	v	0,1,0.245
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Mass	n	150
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|COM	v	0,0.80000000000000004,-0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Products of Inertia	v	0,0,0
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Radius	n	0.029999999999999999
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Location Chassis Front	v	0.10000000000000001,0.40000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Location Chassis Back	v	-0.10000000000000001,0.40000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Lower Control Arm|Location Upright	v	0,1.1000000000000001,-0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Tierod|Location Chassis	v	-0.45000000000000001,0.5,0
+mrole	mrole_DoubleWishboneRear	Tierod|Location Upright	v	-0.45000000000000001,0.93852071000000004,0
+mrole	mrole_DoubleWishboneRear	Spring|Location Chassis	v	0,0.80000000000000004,0.40000000000000002
+mrole	mrole_DoubleWishboneRear	Spring|Location Arm	v	0,0.90000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Spring|Free Length	n	0.62
+mrole	mrole_DoubleWishboneRear	Spring|Spring Coefficient	n	455359.85999999999
+mrole	mrole_DoubleWishboneRear	Spring|Preload	n	0
+mrole	mrole_DoubleWishboneRear	Spring|Minimum Length	n	0.35955056200000002
+mrole	mrole_DoubleWishboneRear	Spring|Maximum Length	n	0.64044943799999998
+mrole	mrole_DoubleWishboneRear	Shock|Location Chassis	v	0,0.80000000000000004,0.40000000000000002
+mrole	mrole_DoubleWishboneRear	Shock|Location Arm	v	0,0.90000000000000002,-0.10000000000000001
+mrole	mrole_DoubleWishboneRear	Shock|Damping Coefficient Compression	n	91217.860379999998
+mrole	mrole_DoubleWishboneRear	Shock|Damping Coefficient Expansion	n	152029.76730000001
+mrole	mrole_DoubleWishboneRear	Shock|Degressivity Compression	n	4
+mrole	mrole_DoubleWishboneRear	Shock|Degressivity Expansion	n	4
+mrole	mrole_DoubleWishboneRear	Axle|Inertia	n	0.40000000000000002

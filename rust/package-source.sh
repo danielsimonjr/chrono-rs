@@ -22,6 +22,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
     data/vehicle/sedan/tire/Sedan_Pac02Tire.tir data/vehicle/citybus/tire/CityBus_Pac02Tire.tir \
     data/vehicle/generic/tire/Generic_Pac02Tire.tir data/vehicle/uaz/tire/UAZBUS_Pac02Tire.tir \
+    'data/vehicle/feda/tires/*.tir' \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/cosim/tire/tire_coarse.obj \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \

@@ -31,6 +31,16 @@ impl GpsCoord {
         Self { lat, lon, alt }
     }
 
+    /// GPScoord::lat_rad: the latitude in radians.
+    pub fn lat_rad(&self) -> f64 {
+        self.lat * DEG_TO_RAD
+    }
+
+    /// GPScoord::lon_rad: the longitude in radians.
+    pub fn lon_rad(&self) -> f64 {
+        self.lon * DEG_TO_RAD
+    }
+
     fn is_finite(&self) -> bool {
         self.lat.is_finite() && self.lon.is_finite() && self.alt.is_finite()
     }
@@ -51,11 +61,11 @@ impl GpsTools {
         if !origin.is_finite() {
             return None;
         }
-        let lat_origin = origin.lat * DEG_TO_RAD;
+        let lat_origin = origin.lat_rad();
         Some(Self {
             origin,
             lat_origin,
-            lon_origin: origin.lon * DEG_TO_RAD,
+            lon_origin: origin.lon_rad(),
             cos_origin: lat_origin.cos(),
         })
     }
@@ -74,8 +84,8 @@ impl GpsTools {
         if !gps.is_finite() || !height.is_finite() {
             return None;
         }
-        let x = EARTH_RADIUS * (gps.lon * DEG_TO_RAD - self.lon_origin) * self.cos_origin;
-        let y = EARTH_RADIUS * (gps.lat * DEG_TO_RAD - self.lat_origin);
+        let x = EARTH_RADIUS * (gps.lon_rad() - self.lon_origin) * self.cos_origin;
+        let y = EARTH_RADIUS * (gps.lat_rad() - self.lat_origin);
         let z = terrain(Vec3::new(x, y, 0.)) + height;
         let p = Vec3::new(x, y, z);
         p.is_finite().then_some(p)

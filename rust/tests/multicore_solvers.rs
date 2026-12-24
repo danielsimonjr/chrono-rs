@@ -501,7 +501,7 @@ fn contact_rows_match_build_d_and_the_mass_terms() {
         let vel = built.velocity(&m_invk, &a).unwrap();
         let mut expect = m_invk.clone();
         let mut sums = vec![0.; m_invk.len()];
-        for &(j, k, v) in built.m_inv_d() {
+        for &(j, k, v) in &built.m_inv_d() {
             sums[j] += v * a[k];
         }
         for (e, s) in expect.iter_mut().zip(&sums) {
