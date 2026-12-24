@@ -479,3 +479,32 @@ fn forces_the_body_to_rest() {
         );
     }
 }
+
+/// `HistoryWriter::write_within` refuses a row that would make the text longer than the given byte count and keeps the
+/// text as it was, so that repeated rows through WebAssembly stay bounded (the C++ writes to a file).
+#[test]
+fn bounds_the_history_text() {
+    let rows = rows();
+    let mut body = initialized(1, &rows);
+    let mut free = HistoryWriter::new(&body);
+    free.write(&mut body, 0.).unwrap();
+    let full = free.close();
+    let mut history = HistoryWriter::new(&body);
+    let header = history.text_len();
+    assert!(header > 0 && full.len() > header);
+    // One byte short of header plus row: refused, the text unchanged.
+    let error = history
+        .write_within(&mut body, 0., full.len() - 1)
+        .unwrap_err();
+    assert_eq!(
+        error.0,
+        format!(
+            "FFRF history text would exceed {} bytes, the limit of this port",
+            full.len() - 1
+        )
+    );
+    assert_eq!(history.text_len(), header);
+    // Exactly header plus row: accepted.
+    history.write_within(&mut body, 0., full.len()).unwrap();
+    assert_eq!(history.close(), full);
+}

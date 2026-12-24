@@ -132,4 +132,22 @@ await edited("mean_axis_rank", m => { m.Gamma.data = m.Gamma.data.map((x, i, d) 
 await edited("mass", (m, n) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.M0.data[i * n + j] *= -1; });
 await edited("gyration", (m, n) => { for (let i = 3; i < 6; i++) for (let j = 3; j < 6; j++) m.M0.data[i * n + j] = 0; });
 await edited("rbar_symmetry", m => { m.Rbar.data[1] += 1e-3 * Math.hypot(...m.Rbar.data); });
+// The history text is bounded at 16 MiB (MAX_HISTORY_BYTES): rows are added until one would pass the limit; that
+// row is refused with the text kept, and the instance stays below 96 MiB.
+{
+    const historyLimit = 16 << 20;
+    assert.equal(wasm.ffrf_history(0, 0), 1);
+    let rows = 0;
+    while (wasm.ffrf_history(1, rows * 1e-3) === 1) rows++;
+    assert.equal(rawError(), `FFRF history text would exceed ${historyLimit} bytes, the limit of this port`);
+    const size = wasm.ffrf_history(2, 0);
+    const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, size));
+    const lines = text.split("\n");
+    assert.equal(lines.length, rows + 2);
+    // Rows differ by a few digits, so the refused row is compared with twice the longest row (the exact boundary is
+    // tested natively in fea_ffrf_body.rs, bounds_the_history_text).
+    const longest = lines.reduce((m, l) => Math.max(m, l.length + 1), 0);
+    assert.ok(size <= historyLimit && size + 2 * longest > historyLimit, `${size} bytes, ${rows} rows`);
+    assert.ok(wasm.memory.buffer.byteLength < 96 << 20, `memory ${wasm.memory.buffer.byteLength}`);
+}
 console.log(`fea_ffrf_body: 2 models, 40 steps, largest relative error ${worst.toExponential(2)}`);

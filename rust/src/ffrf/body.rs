@@ -1076,6 +1076,9 @@ impl Body {
     }
 }
 
+/// Largest history text of the WebAssembly export, in bytes (16 MiB).
+pub const MAX_HISTORY_BYTES: usize = 16 << 20;
+
 /// `ChFfrfHistoryWriter`: the history of a body as CSV text, one row per [HistoryWriter::write] (the C++ writes the
 /// file as it goes; here the text is kept and returned by [HistoryWriter::close]).
 #[derive(Clone, Debug)]
@@ -1141,6 +1144,30 @@ impl HistoryWriter {
         self.text.push_str(&row.join(","));
         self.text.push('\n');
         Ok(())
+    }
+
+    /// [Self::write] when the text stays within `max_bytes`; otherwise refused with the text unchanged. The C++ writes
+    /// to a file; a text in memory needs this bound (the WebAssembly export uses [MAX_HISTORY_BYTES]).
+    pub fn write_within(
+        &mut self,
+        body: &mut Body,
+        time: f64,
+        max_bytes: usize,
+    ) -> Result<(), BodyError> {
+        let before = self.text.len();
+        self.write(body, time)?;
+        if self.text.len() > max_bytes {
+            self.text.truncate(before);
+            return fail(format!(
+                "FFRF history text would exceed {max_bytes} bytes, the limit of this port"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The length of the history text in bytes.
+    pub fn text_len(&self) -> usize {
+        self.text.len()
     }
 
     /// `Close`: the text of the history.

@@ -3,7 +3,7 @@
 //! the message for `ffrf_reduction_error`.
 use super::super::geometry::{pose, Input, INPUT};
 use super::reduction::{ERROR, RESULT};
-use crate::ffrf::body::{Body, BodyError, HistoryWriter};
+use crate::ffrf::body::{Body, BodyError, HistoryWriter, MAX_HISTORY_BYTES};
 use crate::math::Vec3;
 use crate::timestepper::{Integrable, Timestepper, TimestepperKind};
 use std::cell::RefCell;
@@ -267,7 +267,7 @@ pub extern "C" fn ffrf_body_action(kind: u32) -> bool {
 }
 
 /// `ChFfrfHistoryWriter`: `kind` 0 starts the history of the held body (its header row), 1 writes the row of the
-/// current state at `time`, 2 closes it and returns its text in the byte buffer of `surface_bytes` with its length.
+/// current state at `time` (refused, with the text kept, when the text would exceed [MAX_HISTORY_BYTES]), 2 closes it and returns its text in the byte buffer of `surface_bytes` with its length.
 /// Returns 1 for 0 and 1, the text length for 2, or 0 with the message.
 #[no_mangle]
 pub extern "C" fn ffrf_history(kind: u32, time: f64) -> usize {
@@ -277,7 +277,7 @@ pub extern "C" fn ffrf_history(kind: u32, time: f64) -> usize {
             Ok(1)
         }),
         1 => HISTORY.with_borrow_mut(|h| match h.as_mut() {
-            Some(h) => with_body(|b| h.write(b, time).map(|()| 1)),
+            Some(h) => with_body(|b| h.write_within(b, time, MAX_HISTORY_BYTES).map(|()| 1)),
             None => Err(BodyError("FFRF history is not started".into())),
         }),
         2 => match HISTORY.take() {
