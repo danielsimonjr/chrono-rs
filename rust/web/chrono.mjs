@@ -22476,6 +22476,21 @@ export async function createFmiForceElementTire(source, tire, { compiledQuirks =
 
 function fmiUnit(wasm, kind, compiledQuirks) {
     check(wasm.fmi_unit_new(kind, compiledQuirks));
+    const familyName = name => {
+        check(typeof name === "string" && name.length > 0 && name.length <= 256 && !/[\t\n\0\uD800-\uDFFF]/u.test(name));
+        return name;
+    };
+    const family = (kind, name) => {
+        writeText(wasm, familyName(name));
+        const n = wasm.fmi_unit_get_family(kind);
+        check(n > 0);
+        return Array.from(geometryResult(wasm, n));
+    };
+    const setFamily = (kind, name, values) => {
+        check(Array.isArray(values) && values.length === [3, 4, 7, 14][kind] && values.every(Number.isFinite));
+        writeText(wasm, [familyName(name), ...values.map(v => Object.is(v, -0) ? "-0" : String(v))].join("\t"));
+        check(wasm.fmi_unit_set_family(kind));
+    };
     const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
     const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
     const reference = name => {
@@ -22492,6 +22507,21 @@ function fmiUnit(wasm, kind, compiledQuirks) {
             check(!Number.isNaN(value));
             return value;
         },
+        // FmuChronoUnit family accessors: Vec { x, y, z } as [x, y, z], Quat as [e0, e1, e2, e3],
+        // Coordsys and Frame as { pos, rot }, FrameMoving as { pos, rot, posDt, rotDt }.
+        getVecVariable(name) { return family(0, name); },
+        setVecVariable(name, v) { setFamily(0, name, v); },
+        getQuatVariable(name) { return family(1, name); },
+        setQuatVariable(name, q) { setFamily(1, name, q); },
+        getCoordsysVariable(name) { const v = family(2, name); return { pos: v.slice(0, 3), rot: v.slice(3) }; },
+        setCoordsysVariable(name, { pos, rot }) { setFamily(2, name, [...pos, ...rot]); },
+        getFrameVariable(name) { return this.getCoordsysVariable(name); },
+        setFrameVariable(name, frame) { this.setCoordsysVariable(name, frame); },
+        getFrameMovingVariable(name) {
+            const v = family(3, name);
+            return { pos: v.slice(0, 3), rot: v.slice(3, 7), posDt: v.slice(7, 10), rotDt: v.slice(10) };
+        },
+        setFrameMovingVariable(name, { pos, rot, posDt, rotDt }) { setFamily(3, name, [...pos, ...rot, ...posDt, ...rotDt]); },
         doStep(current, interval) { check(wasm.fmi_unit_step(current, interval)); },
         time() { return wasm.fmi_unit_time(); },
         setTime(time) { check(wasm.fmi_unit_set_time(time)); },

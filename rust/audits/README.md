@@ -47,8 +47,8 @@ item or a test that never names the item.
 | src/chrono_dem/utils | 3 | 9 | 3 | 0 | 6 | 66.7% |
 | src/chrono_dem/visualization | 1 | 41 | 41 | 0 | 0 | 0.0% |
 | src/chrono_fmi | 2 | 30 | 8 | 2 | 20 | 71.4% |
-| src/chrono_fmi/fmi2 | 2 | 49 | 16 | 2 | 31 | 66.0% |
-| src/chrono_fmi/fmi3 | 2 | 25 | 13 | 1 | 11 | 45.8% |
+| src/chrono_fmi/fmi2 | 2 | 49 | 5 | 2 | 42 | 89.4% |
+| src/chrono_fmi/fmi3 | 2 | 25 | 3 | 1 | 21 | 87.5% |
 | src/chrono_fsi | 6 | 128 | 107 | 0 | 21 | 16.4% |
 | src/chrono_fsi/sph | 9 | 196 | 108 | 0 | 88 | 44.9% |
 | src/chrono_fsi/sph/math | 4 | 18 | 14 | 0 | 4 | 22.2% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13444 | 1981 | 14711 | 52.3% |
+| **All folders** | 1523 | 30136 | 13423 | 1981 | 14732 | 52.3% |
 
 ## Entries by header
 
@@ -721,10 +721,10 @@ item or a test that never names the item.
 | [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 41 | 0 | 0 | 41 / 0 / 0 | 41 / 0 / 0 | 41 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChExternalFmu.h](ChExternalFmu.h.tsv) | 28 | 8 | 0 | 20 | 3 / 0 / 25 | 7 / 0 / 21 | 4 / 0 / 24 | 89.3% | 75.0% | 85.7% |
-| [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 37 | 6 | 2 | 29 | 0 / 2 / 35 | 3 / 2 / 32 | 3 / 2 / 32 | 100.0% | 91.4% | 91.4% |
-| [ChFmuForgeImport.h](fmi2.ChFmuForgeImport.h.tsv) | 12 | 10 | 0 | 2 | 0 / 0 / 12 | 10 / 0 / 2 | 0 / 0 / 12 | 100.0% | 16.7% | 100.0% |
+| [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 37 | 5 | 2 | 30 | 0 / 2 / 35 | 3 / 2 / 32 | 2 / 2 / 33 | 100.0% | 91.4% | 94.3% |
+| [ChFmuForgeImport.h](fmi2.ChFmuForgeImport.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChFmuForgeExport.h](fmi3.ChFmuForgeExport.h.tsv) | 13 | 3 | 1 | 9 | 0 / 1 / 12 | 3 / 1 / 9 | 0 / 1 / 12 | 100.0% | 75.0% | 100.0% |
-| [ChFmuForgeImport.h](fmi3.ChFmuForgeImport.h.tsv) | 12 | 10 | 0 | 2 | 0 / 0 / 12 | 10 / 0 / 2 | 0 / 0 / 12 | 100.0% | 16.7% | 100.0% |
+| [ChFmuForgeImport.h](fmi3.ChFmuForgeImport.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChApiFsi.h](ChApiFsi.h.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChFsiBenchmark.h](ChFsiBenchmark.h.tsv) | 15 | 15 | 0 | 0 | 15 / 0 / 0 | 15 / 0 / 0 | 15 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChFsiDefinitions.h](ChFsiDefinitions.h.tsv) | 8 | 3 | 0 | 5 | 3 / 0 / 5 | 3 / 0 / 5 | 3 / 0 / 5 | 62.5% | 62.5% | 62.5% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13444 | 1981 | 14711 | 10483 / 1985 / 17668 | 12224 / 1986 / 15926 | 12348 / 2035 / 15753 | 62.8% | 56.6% | 56.1% |
+| **All reviewed declarations** | 30136 | 13423 | 1981 | 14732 | 10483 / 1985 / 17668 | 12204 / 1986 / 15946 | 12347 / 2035 / 15754 | 62.8% | 56.6% | 56.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
