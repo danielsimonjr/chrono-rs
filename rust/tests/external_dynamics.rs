@@ -816,3 +816,34 @@ fn external_items_are_bounded_at_the_total_state_count() {
     world.add_external_ode(linear(1)).unwrap();
     assert!(world.add_external_ode(linear(1)).is_none());
 }
+
+// The hydraulic steps advance the bodies and their circuits only: with an external item they would leave it behind
+// while time moves on, so they refuse the system unchanged.
+#[test]
+fn hydraulic_steps_refuse_external_items() {
+    use chrono_rs::hydraulic::{Actuator, State};
+    let mut world = System::default();
+    let mut support = Body::new(1., Vec3::ZERO).unwrap();
+    support.fixed = true;
+    world.add_body(support);
+    let id = world.add_body(Body::new(500., Vec3::X).unwrap());
+    let state = State {
+        spool: 0.,
+        pressure: [0.; 3],
+    };
+    world
+        .add_hydraulic(0, id, Vec3::ZERO, Vec3::ZERO, Actuator::default(), state)
+        .unwrap();
+    let mut probe = world.clone();
+    assert!(probe.step_implicit_hydraulics(1e-3, 50, 1e-8).is_ok());
+    world
+        .add_external_ode(ExternalOde::new(Box::new(vdp(1.5, false, false))).unwrap())
+        .unwrap();
+    let before = world.external_ode(0).unwrap().states().to_vec();
+    assert_eq!(
+        world.step_implicit_hydraulics(1e-3, 50, 1e-8),
+        Err(Error::InvalidEnvironment)
+    );
+    assert_eq!(world.time(), 0.);
+    assert_eq!(world.external_ode(0).unwrap().states(), before.as_slice());
+}
