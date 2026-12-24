@@ -7,6 +7,8 @@ the following components carry additional or separate terms.
   includes work derived from [libccd](libccd-LICENSE).
 * The vertical potential-flow implementation incorporates work under the
   [SEA-Stack license](seastack-LICENSE).
+* The connected mesh import in [import.rs](src/surface/import.rs) adapts
+  tinyobjloader under the [MIT license](tinyobjloader-LICENSE).
 * The collision geometry in [src/geometry](src/geometry) adapts parts of Bullet,
   the Stan Melax convex hull and the Open Dynamics Engine box-box test under the
   zlib license, with the credit for Real-Time Collision Detection by Christer

@@ -21,6 +21,8 @@ printf "\nlibccd (scalar intersection test)\n\n" >> "$out/LICENSE"
 cat rust/libccd-LICENSE >> "$out/LICENSE"
 printf "\nSEA-Stack (vertical potential-flow calculations)\n\n" >> "$out/LICENSE"
 cat rust/seastack-LICENSE >> "$out/LICENSE"
+printf "\ntinyobjloader (connected OBJ import, rust/src/surface/import.rs)\n\n" >> "$out/LICENSE"
+cat rust/tinyobjloader-LICENSE >> "$out/LICENSE"
 printf "\nBullet, Stan Melax convex hull and ODE box-box (collision geometry, zlib license)\n\n" >> "$out/LICENSE"
 cat rust/zlib-NOTICES >> "$out/LICENSE"
 # Keep the exact covered source available even for offline distributions.

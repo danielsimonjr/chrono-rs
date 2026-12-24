@@ -18,6 +18,7 @@ const notices = await readFile(join(dir, "LICENSE"), "utf8");
 assert.match(notices, /Project Chrono Development Team/);
 assert.match(notices, /libccd/);
 assert.match(notices, /Copyright \(c\) 2026 Simocean Ltd\. and The National Laboratory of the Rockies \(NLR\)/);
+assert.match(notices, /Copyright \(c\) 2012-2018 Syoyo Fujita and many contributors/);
 assert.match(notices, /Bullet Continuous Collision Detection and Physics Library/);
 assert.match(notices, /Stan Melax Convex Hull Computation/);
 assert.match(notices, /Open Dynamics Engine, Copyright \(C\) 2001,2002 Russell L\. Smith/);
