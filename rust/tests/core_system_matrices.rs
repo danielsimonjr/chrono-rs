@@ -207,3 +207,25 @@ fn named_getters_match_the_kinds() {
     assert_eq!(mass.entries.len(), 12);
     assert!(mass.entries.iter().all(|e| e.0 == e.1 && e.2 > 0.));
 }
+
+#[test]
+fn stream_out_closes_a_matrix_whose_last_column_is_empty() {
+    // StreamOut of a sparse matrix (ChMatrix.h:255-273) writes the last entry with a zero when the last row or the
+    // last column holds no structural entry: here the last row has one and the last column none.
+    let m = SystemMatrix {
+        rows: 2,
+        cols: 2,
+        entries: vec![(1, 0, 2.)],
+    };
+    assert_eq!(
+        m.stream_out(true),
+        "2 1 2.000000000000e+00\n2 2 0.000000000000e+00\n"
+    );
+    // Both visited: no closing entry.
+    let full = SystemMatrix {
+        rows: 2,
+        cols: 2,
+        entries: vec![(1, 1, 0.), (0, 0, 3.)],
+    };
+    assert_eq!(full.stream_out(false), "0 0 3.000000000000e+00\n");
+}

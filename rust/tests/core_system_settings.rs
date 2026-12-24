@@ -133,3 +133,29 @@ fn refused_settings_change_nothing() {
     }
     assert_eq!(sys.time(), 1.5);
 }
+
+#[test]
+fn name_limit_and_compiled_shaft_count() {
+    // The largest accepted name and one byte above it.
+    let mut sys = System::default();
+    assert!(sys.set_name(&"x".repeat(MAX_NAME)));
+    assert_eq!(sys.name().len(), MAX_NAME);
+    assert!(!sys.set_name(&"y".repeat(MAX_NAME + 1)));
+    assert_eq!(sys.name().len(), MAX_NAME);
+    // ChSystem::GetNumShaftsSleeping returns assembly.GetNumBodiesSleeping() (ChSystem.h:496): one sleeping body
+    // beside two active ones and a fixed one gives 1.
+    sys.set_compiled_quirks(CompiledQuirks {
+        shaft_sleep_counts_bodies: true,
+        ..Default::default()
+    });
+    sys.set_sleeping_allowed(true);
+    let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
+    fixed.fixed = true;
+    sys.add_body(fixed);
+    let asleep = sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    sys.add_body(Body::new(1., Vec3::X).unwrap());
+    sys.add_body(Body::new(1., Vec3::Y).unwrap());
+    sys.body_mut(asleep).unwrap().sleep.asleep = true;
+    assert_eq!(sys.shaft_counts().sleeping, 1);
+    assert_eq!(sys.body_counts().active, 2);
+}

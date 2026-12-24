@@ -259,3 +259,20 @@ fn a_removed_link_does_not_wake_a_body() {
         }
     }
 }
+
+#[test]
+fn a_fixed_sleeping_body_counts_as_fixed() {
+    // ChAssembly::Setup (ChAssembly.cpp:690-696) tests IsFixed before IsSleeping.
+    let mut sys = System::new(Vec3::ZERO);
+    sys.set_sleeping_allowed(true);
+    let id = sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    sys.add_body(Body::new(1., Vec3::X).unwrap());
+    let body = sys.body_mut(id).unwrap();
+    body.fixed = true;
+    body.sleep.asleep = true;
+    let counts = sys.body_counts();
+    assert_eq!(
+        [counts.active, counts.sleeping, counts.fixed, counts.total()],
+        [1, 0, 1, 2]
+    );
+}

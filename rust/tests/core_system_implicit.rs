@@ -463,3 +463,23 @@ fn one_step_has_bounded_work_after_a_tiny_step() {
     );
     assert!((sys.time() - 0.101).abs() < 1e-12);
 }
+
+#[test]
+fn a_failed_step_keeps_the_rod_reactions() {
+    // One Newton iteration without step control or acceptance of a terminated solve: the rod pendulum does not
+    // converge, the step fails and the reaction of the rod stays that of the last step.
+    let mut sys = scene(1, Type::EulerImplicit);
+    sys.step(0.01).unwrap();
+    let reaction = sys.distance_reaction(0).unwrap();
+    assert!(reaction.abs() > 1.);
+    let stepper = *sys.implicit_stepper().unwrap();
+    let mut controls = stepper.controls;
+    controls.max_iterations = 1;
+    controls.accept_terminated = false;
+    controls.step_control = false;
+    sys.set_implicit_stepper(stepper.kind, controls).unwrap();
+    let before = snapshot(&sys);
+    assert_eq!(sys.step(0.01), Err(Error::ConstraintFailure));
+    assert_eq!(snapshot(&sys), before);
+    assert_eq!(sys.distance_reaction(0), Some(reaction));
+}
