@@ -8,6 +8,8 @@ Read this file before every push. An order for one lane names the lane.
 - A review session can work on your branch at the same time. Fetch and merge before every push. Never force push.
 - No bound of a test is raised without the C++ evidence in the commit message.
 - Do not wait for an answer of another session. A message to another session needs the approval of a person and can stay unanswered. Read the branch of the other lane (`git fetch origin rust-LANE`) and decide.
+- Push your commits as you make them. Do not hold commits until the last gate passes: an unpushed commit is lost when the session ends, and the lead cannot see it. The last gate decides the report, not the push.
+- Two tests fail on Linux at the head of port-chain and are NOT yours to fix or to wait for: `wheeled_sync` (replay_matches_the_compiled_vehicle; lane motors-fix) and `vehicle_cosim_wheeled` (case 1 before braking: 2.23e-1 above 2.1e-1; review-models-cars1). Name them in your report as known, and finish.
 
 ## Single lanes
 
