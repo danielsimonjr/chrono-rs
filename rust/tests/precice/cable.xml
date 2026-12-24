@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="SolidMesh" dimensions="3" />
+  <mesh name="FluidMesh" dimensions="3" />
+  <participant name="Fluid">
+    <provide-mesh name="FluidMesh" />
+  </participant>
+  <participant name="Cable">
+    <provide-mesh name="SolidMesh" />
+    <read-data name="Force" mesh="SolidMesh" />
+    <write-data name="Position" mesh="SolidMesh" />
+    <write-data name="Displacement" mesh="SolidMesh" />
+    <write-data name="Velocity" mesh="SolidMesh" />
+    <write-data name="Acceleration" mesh="SolidMesh" />
+  </participant>
+  <coupling-scheme:serial-explicit>
+    <participants first="Fluid" second="Cable" />
+    <time-window-size value="0.002" />
+  </coupling-scheme:serial-explicit>
+</precice-configuration>

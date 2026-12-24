@@ -3,15 +3,18 @@
 //! `precice_adapter_config`, which names the coupling bodies with their
 //! points and the added mass.
 //!
-//! Not ported: FEA meshes (`meshes`, `LoadMeshesYAML`) and points of STL
-//! files. The settings that [Model] refuses (integrators other than Euler
-//! implicit linearized, solvers other than Barzilai-Borwein) are refused.
+//! A model with FEA beams runs on [Motion], which takes ANCF cables and the
+//! bodies on their ends; its `meshes` can be coupled (`LoadMeshesYAML`), its
+//! bodies cannot. Not ported: points of STL files. The settings that [Model]
+//! or [Motion] refuse (integrators other than Euler implicit linearized,
+//! solvers other than Barzilai-Borwein, or MINRES for cables) are refused.
 use super::{read_points, Adapter, AddedMassFrame, Error, Mbs, Participant};
 use crate::math::Vec3;
 use crate::mbs_yaml::build::{sample_function, Model};
+use crate::mbs_yaml::cable::Motion;
 use crate::mbs_yaml::description::{MbsDescription, MotorActuation};
 use crate::mbs_yaml::syntax::{tree, At, Context};
-use crate::mbs_yaml::utils::FunctionSpec;
+use crate::mbs_yaml::utils::{read_vec3, FunctionSpec};
 use crate::physics::System;
 use std::collections::BTreeMap;
 
@@ -90,18 +93,28 @@ impl ModelStep {
     }
 }
 
-fn yaml<T>(r: Result<T, crate::mbs_yaml::YamlError>) -> Result<T, Error> {
-    r.map_err(|_| Error::Yaml)
+/// The YAML text without its top-level member `precice_adapter_config`, a
+/// key of the adapter that the strict readers of the fluid files refuse. The
+/// other lines keep their numbers.
+pub(super) fn without_adapter_config(input: &str) -> String {
+    let mut inside = false;
+    let mut out = String::with_capacity(input.len());
+    for line in input.lines() {
+        if line.starts_with(|c: char| !c.is_whitespace() && c != '#') {
+            // Items of a list may start in the column of their key.
+            let item = line.starts_with("- ") || line == "-";
+            inside = line.starts_with("precice_adapter_config:") || (inside && item);
+        }
+        if !inside {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
 }
 
-/// `ReadVector`: a sequence of three finite numbers.
-fn vector(a: &At) -> Result<Vec3, Error> {
-    let items = yaml(a.items())?;
-    let [x, y, z] = items.as_slice() else {
-        return Err(Error::Yaml);
-    };
-    let v = Vec3::new(yaml(x.f64())?, yaml(y.f64())?, yaml(z.f64())?);
-    v.is_finite().then_some(v).ok_or(Error::Yaml)
+pub(super) fn yaml<T>(r: Result<T, crate::mbs_yaml::YamlError>) -> Result<T, Error> {
+    r.map_err(|_| Error::Yaml)
 }
 
 fn name(a: &At) -> Result<String, Error> {
@@ -154,6 +167,9 @@ impl Mbs {
         let exists = |n: &str| files.contains_key(n);
         let mut description =
             MbsDescription::load(input, &read, ".", &exists).map_err(|_| Error::Model)?;
+        if !description.fea_beams.is_empty() {
+            return Self::from_cable_yaml(precice_xml, input, files, &description, compiled_quirks);
+        }
         // The adapter applies the frame acceleration, not the model.
         let frame = description.sim.frame_acceleration.take();
         let model = Model::build_with(
@@ -215,8 +231,11 @@ impl Mbs {
                 bodies.push(body);
             }
         }
-        if config.opt("meshes").is_some() {
-            return Err(Error::Model);
+        // The model has no FEA mesh of any name.
+        if let Some(meshes) = config.opt("meshes") {
+            if !yaml(meshes.items())?.is_empty() {
+                return Err(Error::Model);
+            }
         }
         let (used, dynamic) = {
             let c = adapter.configuration();
@@ -233,6 +252,54 @@ impl Mbs {
         Ok((adapter, mbs))
     }
 
+    /// [Mbs::from_yaml] for a model with FEA beams. The bodies of the model
+    /// belong to the cables: naming one in `bodies` is refused, as are added
+    /// mass and a frame acceleration.
+    fn from_cable_yaml<P: Participant>(
+        precice_xml: &str,
+        input: &str,
+        files: &YamlFiles,
+        d: &MbsDescription,
+        compiled_quirks: bool,
+    ) -> Result<(Adapter<P>, Self), Error> {
+        let catalog: BTreeMap<&str, &str> = files
+            .iter()
+            .filter_map(|(n, b)| Some((*n, std::str::from_utf8(b).ok()?)))
+            .collect();
+        let motion = Motion::parse_spatial(input, &catalog).ok_or(Error::Model)?;
+        let mut adapter = Adapter::new(precice_xml, &d.name)?;
+        adapter.set_compiled_quirks(compiled_quirks);
+        adapter.set_output_settings(&d.output)?;
+        adapter.set_visualization_settings(&d.visual)?;
+        adapter.read_configuration_yaml(input)?;
+        let config = adapter.configuration();
+        if config.added_mass {
+            return Err(Error::AddedMass);
+        }
+        let mut mbs = Self::new(System::new(d.sim.gravity), motion.model().timestep)?;
+        mbs.set_compiled_quirks(compiled_quirks);
+        mbs.enforce_realtime(d.sim.enforce_realtime);
+        mbs.set_cables(motion)?;
+        if let Some(fea) = &mut mbs.fea {
+            fea.select_output(&d.fea_beams)?;
+        }
+        let root = tree(input).ok_or(Error::Yaml)?;
+        let ctx = Context::new();
+        let config = yaml(At::root(&root, "precice", &ctx).must("precice_adapter_config"))?;
+        if let Some(bodies) = config.opt("bodies") {
+            if !yaml(bodies.items())?.is_empty() {
+                return Err(Error::Model);
+            }
+        }
+        if let Some(meshes) = config.opt("meshes") {
+            for mesh in yaml(meshes.items())? {
+                mbs.add_coupling_mesh(&name(&mesh)?)
+                    .map_err(|_| Error::Model)?;
+            }
+        }
+        Ok((adapter, mbs))
+    }
+
     /// `LoadAddedMassYAML`.
     fn load_added_mass(
         &mut self,
@@ -243,7 +310,7 @@ impl Mbs {
         if a.opt("reference_points").is_some() {
             let points = per_body(a, "reference_points", bodies)?
                 .iter()
-                .map(|p| vector(&yaml(p.must("location"))?))
+                .map(|p| yaml(p.must("location").and_then(|l| read_vec3(&l))))
                 .collect::<Result<Vec<_>, _>>()?;
             self.set_added_mass_reference_points(&points)?;
         }
@@ -294,7 +361,11 @@ impl Mbs {
 /// [read_points]. Only the extensions that the C++ compares are meshes. The
 /// C++ reads the coordinates of an OBJ file in single precision (tinyobj);
 /// `quirks` rounds them the same way.
-fn load_points(file: &str, text: Option<&str>, quirks: bool) -> Result<Vec<Vec3>, Error> {
+pub(super) fn load_points(
+    file: &str,
+    text: Option<&str>,
+    quirks: bool,
+) -> Result<Vec<Vec3>, Error> {
     let extension = file
         .rsplit(['/', '\\'])
         .next()
@@ -314,5 +385,18 @@ fn load_points(file: &str, text: Option<&str>, quirks: bool) -> Result<Vec<Vec3>
         }
         Some((_, "stl" | "STL")) => Err(Error::Model),
         _ => read_points(text.ok_or(Error::Model)?, quirks).map_err(|_| Error::Model),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_adapter_config;
+
+    #[test]
+    fn only_the_adapter_member_is_left_out() {
+        let text = "a: 1\nprecice_adapter_config:\n  bodies:\n# note\n\n  x: 2\nb:\n  c: 3\n";
+        let rest = without_adapter_config(text);
+        assert_eq!(rest, "a: 1\n\n\n\n\n\nb:\n  c: 3\n");
+        assert_eq!(without_adapter_config("b: 1\n- d\n"), "b: 1\n- d\n");
     }
 }

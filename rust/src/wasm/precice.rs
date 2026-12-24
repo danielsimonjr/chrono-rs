@@ -611,40 +611,44 @@ fn flat_rows(trace: &Trace, error: Option<crate::precice::Error>) -> Vec<f64> {
 
 /// Most files of [precice_mbs_yaml_file] and their bytes together.
 const MAX_YAML_FILES: usize = 16;
+const MAX_YAML_BYTES: usize = 32 << 20;
 
 thread_local! {
-    /// The files of the next [precice_mbs_yaml_trace], by name.
+    /// The files of the next [precice_mbs_yaml_trace] or
+    /// [precice_tdpf_yaml_trace], by name.
     static YAML_FILES: RefCell<std::collections::BTreeMap<String, Vec<u8>>> =
         const { RefCell::new(std::collections::BTreeMap::new()) };
 }
 
-/// Keeps a file for the next [precice_mbs_yaml_trace]: the first
-/// `name_length` bytes of the input buffer are the name that the YAML files
-/// give it, the rest its content. A repeated name replaces the file. Returns
-/// the length of the content; 0, with the files unchanged, for an empty name
-/// or content, a name that is not UTF-8, more than 16 files or more than
-/// 16 MiB together.
+/// Keeps a file for the next [precice_mbs_yaml_trace],
+/// [precice_tdpf_yaml_trace] or [precice_sph_yaml_trace]: the first `name_length` bytes of the input
+/// buffer are the name that the YAML files give it, the rest its content. A
+/// repeated name replaces the file. The input buffer is taken, not copied.
+/// Returns the length of the content; 0, with the files unchanged, for an
+/// empty name or content, a name that is not UTF-8, more than 16 files or
+/// more than 32 MiB together.
 #[no_mangle]
 pub extern "C" fn precice_mbs_yaml_file(name_length: usize) -> usize {
-    INPUT.with_borrow(|bytes| {
-        let Some((name, content)) = bytes.split_at_checked(name_length) else {
-            return 0;
-        };
-        let Ok(name) = std::str::from_utf8(name) else {
-            return 0;
-        };
-        if name.is_empty() || content.is_empty() {
+    let mut bytes = INPUT.take();
+    let Some((name, content)) = bytes.split_at_checked(name_length) else {
+        return 0;
+    };
+    let Ok(name) = std::str::from_utf8(name).map(str::to_owned) else {
+        return 0;
+    };
+    let size = content.len();
+    if name.is_empty() || size == 0 {
+        return 0;
+    }
+    YAML_FILES.with_borrow_mut(|files| {
+        let others = files.iter().filter(|(n, _)| **n != name);
+        let (count, total) = others.fold((0, 0), |(c, s), (_, b)| (c + 1, s + b.len()));
+        if count >= MAX_YAML_FILES || total + size > MAX_YAML_BYTES {
             return 0;
         }
-        YAML_FILES.with_borrow_mut(|files| {
-            let others = files.iter().filter(|(n, _)| *n != name);
-            let (count, size) = others.fold((0, 0), |(c, s), (_, b)| (c + 1, s + b.len()));
-            if count >= MAX_YAML_FILES || size + content.len() > MAX_MBS_FILE {
-                return 0;
-            }
-            files.insert(name.to_owned(), content.to_vec());
-            content.len()
-        })
+        bytes.drain(..name_length);
+        files.insert(name, bytes);
+        size
     })
 }
 
@@ -652,8 +656,9 @@ pub extern "C" fn precice_mbs_yaml_file(name_length: usize) -> usize {
 /// scripted partner of precice-mbs-yaml.sh. Input text: preCICE XML, NUL,
 /// the YAML file; the files that it names come from [precice_mbs_yaml_file]
 /// and are taken by this call. Flags: 1 output enabled, 2 compiled quirks, 4
-/// initial data. The rows are those of [precice_mbs_trace] for the coupling
-/// bodies; then [43, enforce_realtime]; the last value is the length of the
+/// initial data, 8 a partner that asks for mesh edges (rows 17), 16 read
+/// values scaled by 1e-5. The rows are those of [precice_mbs_trace] for the
+/// coupling bodies; then [43, enforce_realtime]; the last value is the length of the
 /// text of `mesh_text`: the names of the coupling bodies, one per line, NUL
 /// and the output file. Returns the number of values, 0 for invalid input.
 #[no_mangle]
@@ -675,16 +680,23 @@ pub extern "C" fn precice_mbs_yaml_trace(
         return 0;
     };
     let trace: Trace = Rc::new(RefCell::new(Vec::new()));
-    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let script = Script {
+        connectivity: flags & 8 != 0,
+        scale: if flags & 16 != 0 { 1e-5 } else { 1. },
+        ..Script::reference(window, end, iterations as usize, flags & 4 != 0)
+    };
     let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
         return 0;
     };
-    if flags >= 8 {
+    if flags >= 32 {
         return 0;
     }
     let (mut names, mut file) = (String::new(), Vec::new());
     let map: YamlFiles = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
-    let result = match Mbs::from_yaml::<ScriptedPartner>(xml, yaml, &map, flags & 2 != 0) {
+    let loaded = Mbs::from_yaml::<ScriptedPartner>(xml, yaml, &map, flags & 2 != 0);
+    drop(map);
+    drop(files);
+    let result = match loaded {
         Err(error) => Err(error),
         Ok((mut adapter, mut mbs)) => {
             let steps = (window / mbs.time_step().min(window)).ceil();
@@ -861,6 +873,225 @@ pub extern "C" fn precice_mbs_trace(
     let len = out.len();
     DATA.with(|slot| slot.replace(out));
     len
+}
+
+/// The YAML constructor of ChPreciceAdapterTdpf (Tdpf::from_yaml) with the
+/// scripted partner of precice-tdpf-yaml.sh. Input text: preCICE XML, NUL,
+/// the YAML file; the files that it names come from [precice_mbs_yaml_file]
+/// and are taken by this call. Flags: 1 output enabled, 2 compiled quirks, 4
+/// initial data. The rows are those of [precice_trace]; then [43, bodies,
+/// wave mesh update frequency in Hz, range minimum and maximum]; the last
+/// value is the length of the text of `mesh_text`: the model name, a line
+/// end, the color type and map of the wave mesh, one per line, NUL and the
+/// output file. Returns the number of values, 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn precice_tdpf_yaml_trace(
+    window: f64,
+    end: f64,
+    iterations: u32,
+    flags: u32,
+) -> usize {
+    use crate::precice::{Tdpf, YamlFiles};
+    let files = YAML_FILES.take();
+    let text = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TEXT)
+            .then(|| String::from_utf8(b.clone()).ok())
+            .flatten()
+    });
+    let Some(text) = text else { return 0 };
+    let Some((xml, yaml)) = text.split_once('\0') else {
+        return 0;
+    };
+    let passes = (end / window).ceil() * iterations as f64;
+    if flags >= 8 || passes.is_nan() || passes > MAX_TDPF_PASSES {
+        return 0;
+    }
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
+        return 0;
+    };
+    let (mut names, mut file) = (String::new(), Vec::new());
+    let map: YamlFiles = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let loaded = Tdpf::from_yaml::<ScriptedPartner>(xml, yaml, &map, flags & 2 != 0);
+    drop(map);
+    drop(files);
+    let result = match loaded {
+        Err(error) => Err(error),
+        Ok((mut adapter, mut tdpf)) => {
+            if !mbs_budget(&adapter, passes, tdpf.num_bodies(), 0) {
+                return 0;
+            }
+            let visual = tdpf.visualization_settings().clone();
+            names = format!(
+                "{}\n{}\n{}",
+                adapter.model_name(),
+                visual.color_type,
+                visual.color_map
+            );
+            adapter.enable_output(flags & 1 != 0);
+            (|| {
+                adapter.initialize(partner, &mut tdpf)?;
+                adapter.run(&mut tdpf, MAX_TDPF_PASSES as usize)?;
+                adapter.finalize(&mut tdpf)?;
+                let db = adapter.output_file().transpose()?;
+                file = db.map(|(_, bytes)| bytes).unwrap_or_default();
+                let bodies = tdpf.num_bodies() as f64;
+                let [low, high] = visual.range;
+                trace
+                    .borrow_mut()
+                    .push(vec![43., bodies, visual.update_fps, low, high]);
+                Ok(())
+            })()
+        }
+    };
+    let mut out = flat_rows(&trace, result.err());
+    let mut bytes = names.into_bytes();
+    bytes.push(0);
+    bytes.extend(file);
+    out.push(bytes.len() as f64);
+    INPUT.with(|slot| slot.replace(bytes));
+    let len = out.len();
+    DATA.with(|slot| slot.replace(out));
+    len
+}
+
+/// Most coupling passes of [precice_sph_yaml_trace] on the SPH driver.
+const MAX_SPH_PASSES: f64 = 200.;
+
+/// The YAML constructor of ChPreciceAdapterSph (Sph::from_yaml) with the
+/// scripted partner of precice-sph.sh. Input text: preCICE XML, NUL, the
+/// YAML file; the files that it names come from [precice_mbs_yaml_file] and
+/// are taken by this call. Flags: 1 output enabled, 2 compiled quirks, 4
+/// initial data, 8 the scripted fluid of precice-sph-mock.hpp (steps of
+/// 0.04 s) in place of the SPH driver, 16 with it a frame acceleration
+/// 0.5 + 4 t along (1, 0, 1). The rows are those of the generator; then
+/// [43, bodies, cable meshes, fluid particles]; the last value is the length
+/// of the text of `mesh_text`: the model name, NUL and the output file.
+/// Returns the number of values, 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn precice_sph_yaml_trace(
+    window: f64,
+    end: f64,
+    iterations: u32,
+    flags: u32,
+) -> usize {
+    use crate::precice::{ScriptedFluid, Sph, YamlFiles};
+    let files = YAML_FILES.take();
+    let text = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TEXT)
+            .then(|| String::from_utf8(b.clone()).ok())
+            .flatten()
+    });
+    let Some(text) = text else { return 0 };
+    let Some((xml, yaml)) = text.split_once('\0') else {
+        return 0;
+    };
+    let scripted = flags & 8 != 0;
+    if flags >= 32 || (flags & 16 != 0 && !scripted) {
+        return 0;
+    }
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
+        return 0;
+    };
+    let map: YamlFiles = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let quirks = flags & 2 != 0;
+    let (mut name, mut file) = (String::new(), Vec::new());
+    let result = if scripted {
+        (|| {
+            let mut adapter = Adapter::<ScriptedPartner>::new(xml, "scripted")?;
+            adapter.read_configuration_yaml(yaml)?;
+            if flags & 16 != 0 {
+                let ramp = Box::new(|t: f64| 0.5 + 4. * t);
+                adapter.set_frame_acceleration(Vec3::new(1., 0., 1.), ramp)?;
+            }
+            let mut sph = Sph::new(ScriptedFluid::new(trace.clone()), 0.04)?;
+            sph.add_yaml_solids(&adapter, yaml, &map, quirks)?;
+            run_sph(
+                partner,
+                adapter,
+                sph,
+                flags,
+                (window, end, iterations),
+                &trace,
+                0,
+            )
+        })()
+    } else {
+        Sph::from_yaml::<ScriptedPartner>(xml, yaml, &map, quirks).and_then(|(a, s, _)| {
+            let particles = s.fluid().system().map_or(0, |s| s.num_fluid());
+            run_sph(
+                partner,
+                a,
+                s,
+                flags,
+                (window, end, iterations),
+                &trace,
+                particles,
+            )
+        })
+    };
+    let error = match result {
+        Ok(None) => return 0,
+        Ok(Some((n, f))) => {
+            (name, file) = (n, f);
+            None
+        }
+        Err(error) => Some(error),
+    };
+    let mut out = flat_rows(&trace, error);
+    let mut bytes = name.into_bytes();
+    bytes.push(0);
+    bytes.extend(file);
+    out.push(bytes.len() as f64);
+    INPUT.with(|slot| slot.replace(bytes));
+    let len = out.len();
+    DATA.with(|slot| slot.replace(out));
+    len
+}
+
+/// Runs the participant of [precice_sph_yaml_trace] to the end: the model
+/// name and the output file, or `None` for a run above the limits.
+fn run_sph<F: crate::precice::SphFluid>(
+    partner: ScriptedPartner,
+    mut adapter: Adapter<ScriptedPartner>,
+    mut sph: crate::precice::Sph<F>,
+    flags: u32,
+    (window, end, iterations): (f64, f64, u32),
+    trace: &Trace,
+    particles: usize,
+) -> Result<Option<(String, Vec<u8>)>, crate::precice::Error> {
+    let steps = (window / sph.time_step().min(window)).ceil();
+    let passes = (end / window).ceil() * iterations as f64 * steps;
+    let most = if particles == 0 {
+        MAX_PASSES
+    } else {
+        MAX_SPH_PASSES
+    };
+    let meshes = sph.coupling_meshes();
+    let nodes: usize = meshes.iter().map(|m| m.nodes.len()).sum();
+    let (bodies, count) = (sph.num_bodies(), meshes.len());
+    // A state row has 19 values per body and 9 per node.
+    let states = passes * (19. * bodies as f64 + 9. * nodes as f64);
+    if passes.is_nan()
+        || passes > most
+        || states > MAX_MBS_VALUES
+        || !mbs_budget(&adapter, passes, bodies, nodes)
+    {
+        return Ok(None);
+    }
+    adapter.enable_output(flags & 1 != 0);
+    adapter.initialize(partner, &mut sph)?;
+    adapter.run(&mut sph, MAX_PASSES as usize)?;
+    adapter.finalize(&mut sph)?;
+    let db = adapter.output_file().transpose()?;
+    trace
+        .borrow_mut()
+        .push(vec![43., bodies as f64, count as f64, particles as f64]);
+    let file = db.map(|(_, bytes)| bytes).unwrap_or_default();
+    Ok(Some((adapter.model_name().to_owned(), file)))
 }
 
 /// Most coupling passes of [precice_tdpf_trace]. Its trace holds at most

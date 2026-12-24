@@ -1,0 +1,6 @@
+chrono-version: 11.0
+radiation:
+  method: RIRF_CONVOLUTION
+  truncation_time: 20
+excitation:
+  method: AUTO

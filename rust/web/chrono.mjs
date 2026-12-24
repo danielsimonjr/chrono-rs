@@ -21001,14 +21001,10 @@ export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05
     return { rows, error };
 }
 
-// The YAML constructor of ChPreciceAdapterMbs with the scripted partner of precice-mbs-yaml.sh: `yaml` is the text of a
-// `type: MBS` file with a `precice_adapter_config`; `files` maps the names in it (model, solver, points and BEMIO file)
-// to their text or bytes, at most 16 files and 16 MiB. `output` enables the output database that the YAML describes.
-// Returns the event rows of the coupling `bodies` (their names, in the order they were added), the error code of a
-// rejected run, `realtime` (enforce_realtime of the file: the run does not wait, pace the frames of the page instead)
-// and the bytes of the output `file`. At most 16 bodies, 4096 points and 2000 coupling passes.
-export async function tracePreciceMbsYaml(source, { xml, yaml, files = {}, window = 0.05, end = 0.2, iterations = 1,
-    output = false, compiledQuirks = false, initialData = false } = {}) {
+// Runs the YAML constructor `run` of a preCICE participant with its files: the rows, the error code of a rejected run,
+// the last row [43, ...] of a complete one, the lines of its text and the bytes of its output file.
+async function preciceYamlTrace(source, run, { xml, yaml, files = {}, window, end, iterations = 1, output = false,
+    compiledQuirks = false, initialData = false }, moreFlags = 0) {
     const text = v => typeof v === "string" && v.length > 0 && !v.includes("\0");
     check(text(xml) && text(yaml) && files && typeof files === "object");
     check([window, end].every(x => Number.isFinite(x) && x > 0));
@@ -21018,7 +21014,7 @@ export async function tracePreciceMbsYaml(source, { xml, yaml, files = {}, windo
     const encoder = new TextEncoder();
     for (const [name, content] of Object.entries(files)) {
         const head = encoder.encode(name), body = typeof content === "string" ? encoder.encode(content) : content;
-        check(head.length > 0 && body instanceof Uint8Array && body.length > 0 && body.length <= 16 << 20);
+        check(head.length > 0 && body instanceof Uint8Array && body.length > 0 && body.length <= 32 << 20);
         const bytes = new Uint8Array(head.length + body.length);
         bytes.set(head);
         bytes.set(body, head.length);
@@ -21026,8 +21022,8 @@ export async function tracePreciceMbsYaml(source, { xml, yaml, files = {}, windo
         check(wasm.precice_mbs_yaml_file(head.length) === body.length);
     }
     writeText(wasm, [xml, yaml].join("\0"));
-    const flags = (output ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0);
-    const size = wasm.precice_mbs_yaml_trace(window, end, iterations, flags);
+    const flags = (output ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0) | moreFlags;
+    const size = wasm[run](window, end, iterations, flags);
     check(size > 0);
     const data = geometryResult(wasm, size);
     const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, data[size - 1]).slice();
@@ -21036,9 +21032,54 @@ export async function tracePreciceMbsYaml(source, { xml, yaml, files = {}, windo
     for (let k = 0; k < size - 1; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
     const last = rows.at(-1);
     const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
-    const realtime = rows.at(-1)?.[0] === 43 ? rows.pop()[1] === 1 : null;
-    return { rows, error, realtime, bodies: new TextDecoder().decode(all.subarray(0, cut)).split("\n").slice(0, -1),
-        file: all.slice(cut + 1) };
+    const summary = rows.at(-1)?.[0] === 43 ? rows.pop().slice(1) : null;
+    return { rows, error, summary, lines: new TextDecoder().decode(all.subarray(0, cut)).split("\n"),
+        file: all.slice(cut + 1), memoryBytes: wasm.memory.buffer.byteLength };
+}
+
+// The YAML constructor of ChPreciceAdapterMbs with the scripted partner of precice-mbs-yaml.sh: `yaml` is the text of a
+// `type: MBS` file with a `precice_adapter_config`; `files` maps the names in it (model, solver, points and BEMIO file)
+// to their text or bytes, at most 16 files and 32 MiB. `output` enables the output database that the YAML describes.
+// Returns the event rows of the coupling `bodies` (their names, in the order they were added), the error code of a
+// rejected run, `realtime` (enforce_realtime of the file: the run does not wait, pace the frames of the page instead)
+// and the bytes of the output `file`. A model with ANCF cables couples the nodes of its `meshes`; `connectivity` lets the
+// partner ask for their edges (rows 17) and `smallForces` scales its read values by 1e-5. At most 16 bodies, 4096
+// points and 2000 coupling passes.
+export async function tracePreciceMbsYaml(source, { window = 0.05, end = 0.2, connectivity = false,
+    smallForces = false, ...options } = {}) {
+    check(typeof connectivity === "boolean" && typeof smallForces === "boolean");
+    const { rows, error, summary, lines, file } = await preciceYamlTrace(source, "precice_mbs_yaml_trace",
+        { window, end, ...options }, (connectivity ? 8 : 0) | (smallForces ? 16 : 0));
+    return { rows, error, realtime: summary ? summary[0] === 1 : null, bodies: lines.slice(0, -1), file };
+}
+
+// The YAML constructor of ChPreciceAdapterTdpf with the scripted partner of precice-tdpf-yaml.sh: `yaml` is the text of
+// a `type: TDPF` file with a `precice_adapter_config`, `files` as for tracePreciceMbsYaml. Returns the event rows, the
+// error code of a rejected run, the model `name`, the number of `bodies`, the `visualization` settings of the water
+// surface, the bytes of the output `file`, which stays empty as in the C++, and the Wasm memory size `memoryBytes` after
+// the run. At most 2000 coupling passes.
+export async function tracePreciceTdpfYaml(source, { window = 0.1, end = 0.3, ...options } = {}) {
+    const { rows, error, summary, lines, file, memoryBytes } = await preciceYamlTrace(source, "precice_tdpf_yaml_trace",
+        { window, end, ...options });
+    if (!summary) return { rows, error, name: null, bodies: null, visualization: null, file, memoryBytes };
+    const [bodies, updateFps, min, max] = summary;
+    return { rows, error, name: lines[0], bodies, visualization: { updateFps, type: lines[1], map: lines[2], min, max },
+        file, memoryBytes };
+}
+
+// The YAML constructor of ChPreciceAdapterSph with the scripted partner of precice-sph.sh: `yaml` is the text of a
+// `type: SPH` file with a `precice_adapter_config` (bodies with shapes or points), `files` as for tracePreciceMbsYaml.
+// `scripted` replaces the fluid by the one of precice-sph-mock.hpp, which records what it is given (rows 60 to 65) and
+// also takes cable meshes; `accelerate` then adds a frame acceleration 0.5 + 4 t along (1, 0, 1). Returns the event
+// rows, the error code of a rejected run, the model `name`, the numbers of `bodies`, cable `meshes` and fluid
+// `particles`, the empty output `file` and `memoryBytes`. At most 200 coupling passes, 2000 with `scripted`.
+export async function tracePreciceSphYaml(source, { window = 0.1, end = 0.2, scripted = false, accelerate = false,
+    ...options } = {}) {
+    check(typeof scripted === "boolean" && typeof accelerate === "boolean" && (scripted || !accelerate));
+    const { rows, error, summary, lines, file, memoryBytes } = await preciceYamlTrace(source, "precice_sph_yaml_trace",
+        { window, end, ...options }, (scripted ? 8 : 0) | (accelerate ? 16 : 0));
+    const [bodies, meshes, particles] = summary ?? [null, null, null];
+    return { rows, error, name: summary ? lines[0] : null, bodies, meshes, particles, file, memoryBytes };
 }
 
 // ChPreciceAdapterTdpf: the hydrodynamic model of createTdpfHydro (`bytes`, `options` as there) reads the body states

@@ -11,12 +11,16 @@
 //! increments: the receiving participant holds the constant
 //! infinite-frequency added mass ([HydroModel::added_mass]) as its baseline.
 //!
+//! [Tdpf::from_yaml] is the constructor from a YAML model. Output frames are
+//! empty, as in the C++.
+//!
 //! Units: m, s, rad, N, N m, kg.
 //!
 //! Like the C++, there are no checkpoints (an implicit window ends the run),
 //! no point meshes and no FEA meshes.
-use super::{Adapter, Block, DataType, Error, MeshType, Participant, Solver};
+use super::{Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver};
 use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::tdpf::TdpfVisual;
 use crate::tdpf::hydro::{BodyForce, BodyState, HydroModel};
 
 /// ChPreciceAdapterTdpf over a [HydroModel]. Use it as the [Solver] of an
@@ -33,6 +37,7 @@ pub struct Tdpf {
     /// The states were loaded since the last evaluation (m_state_refreshed).
     refreshed: bool,
     initialized: bool,
+    visual: TdpfVisual,
 }
 
 impl Tdpf {
@@ -47,12 +52,22 @@ impl Tdpf {
             time: 0.,
             refreshed: false,
             initialized: false,
+            visual: TdpfVisual::default(),
         }
     }
 
     /// GetFluidSystemTDPF.
     pub fn model(&self) -> &HydroModel {
         &self.model
+    }
+    /// `m_visTDPF_settings`: the settings of the water surface for the
+    /// run-time visualization (`ChTdpfVisualizationVSG::Settings`); the
+    /// solver does not use them.
+    pub fn visualization_settings(&self) -> &TdpfVisual {
+        &self.visual
+    }
+    pub fn set_visualization_settings(&mut self, settings: TdpfVisual) {
+        self.visual = settings;
     }
     /// GetNumFsiBodies.
     pub fn num_bodies(&self) -> usize {
@@ -276,6 +291,18 @@ impl<P: Participant> Solver<P> for Tdpf {
         self.forces = forces;
         self.refreshed = false;
         self.time += dt;
+        Ok(())
+    }
+
+    /// OnWriteOutput: the C++ body is empty (`//// TODO`,
+    /// ChPreciceAdapterTdpf.cpp:511), so an output frame is counted and
+    /// nothing is written to the database.
+    fn on_write_output(
+        &mut self,
+        _frame: usize,
+        _time: f64,
+        _db: &mut OutputDb,
+    ) -> Result<(), Error> {
         Ok(())
     }
 

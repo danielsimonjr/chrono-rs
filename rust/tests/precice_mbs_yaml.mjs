@@ -88,8 +88,8 @@ for (const [k, [name, from, to, error]] of bad.entries()) {
     const run = await tracePreciceMbsYaml(wasm, { xml: await text(am), yaml: yaml.replace(from, to), files });
     assert.deepEqual([run.error, run.rows.length], [error, 0], `case ${3 + k}`);
 }
-// An absent model file, then a file above 16 MiB.
+// An absent model file, then a file above 32 MiB.
 const input = { xml: await text(am), yaml: await text("yaml-am.yaml") };
 assert.equal((await tracePreciceMbsYaml(wasm, { ...input })).error, MODEL);
-await assert.rejects(tracePreciceMbsYaml(wasm, { ...input, files: { big: new Uint8Array((16 << 20) + 1) } }));
+await assert.rejects(tracePreciceMbsYaml(wasm, { ...input, files: { big: new Uint8Array((32 << 20) + 1) } }));
 console.log(`precice_mbs_yaml: ok, largest relative error without a joint ${worst.toExponential(2)}`);
