@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSimDocument Version="30000">
+  <Model name="shaped_chain">
+    <length_units>meters</length_units>
+    <force_units>N</force_units>
+    <gravity>1 -4 2</gravity>
+    <BodySet><objects>
+      <Body name="ground">
+        <mass>0</mass><mass_center>0 0 0</mass_center>
+        <inertia_xx>0</inertia_xx><inertia_yy>0</inertia_yy><inertia_zz>0</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint/>
+      </Body>
+      <Body name="lever">
+        <mass>2</mass><mass_center>0.125 0 -0.25</mass_center>
+        <inertia_xx>1</inertia_xx><inertia_yy>1.5</inertia_yy><inertia_zz>2</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <VisibleObject>
+          <GeometrySet><objects>
+            <DisplayGeometry><geometry_file>lever.vtp</geometry_file></DisplayGeometry>
+            <DisplayGeometry><geometry_file>parts/cap.obj</geometry_file></DisplayGeometry>
+          </objects></GeometrySet>
+        </VisibleObject>
+        <Joint>
+          <UniversalJoint name="cross">
+            <parent_body>ground</parent_body>
+            <location_in_parent>0.25 0.125 0</location_in_parent>
+            <orientation_in_parent>-0.3 0.2 -0.1</orientation_in_parent>
+            <location>0 0.25 0</location>
+            <orientation>0.2 0 0.1</orientation>
+            <CoordinateSet><objects>
+              <Coordinate name="a"><default_value>-0.5</default_value></Coordinate>
+              <Coordinate name="b"><default_value>0.75</default_value></Coordinate>
+            </objects></CoordinateSet>
+          </UniversalJoint>
+        </Joint>
+      </Body>
+      <Body name="weight">
+        <mass>1.5</mass><mass_center>0 0.25 0.125</mass_center>
+        <inertia_xx>2</inertia_xx><inertia_yy>2</inertia_yy><inertia_zz>1</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint>
+          <WeldJoint name="bond">
+            <parent_body>lever</parent_body>
+            <location_in_parent>0.5 0 0</location_in_parent>
+            <orientation_in_parent>0.125 -0.25 0.5</orientation_in_parent>
+            <location>0.25 0.125 0.375</location>
+            <orientation>-0.25 0.5 0</orientation>
+          </WeldJoint>
+        </Joint>
+      </Body>
+      <Body name="tip">
+        <mass>0.5</mass><mass_center>-0.125 0 0.25</mass_center>
+        <inertia_xx>0.5</inertia_xx><inertia_yy>0.25</inertia_yy><inertia_zz>0.5</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint>
+          <PinJoint name="cross">
+            <parent_body>weight</parent_body>
+            <location_in_parent>0 0.5 0.25</location_in_parent>
+            <orientation_in_parent>0 0.5 0</orientation_in_parent>
+            <location>0.375 0 0</location>
+            <orientation>0.25 0 0</orientation>
+            <CoordinateSet><objects>
+              <Coordinate name="c"><default_value>0.375</default_value></Coordinate>
+            </objects></CoordinateSet>
+          </PinJoint>
+        </Joint>
+        <VisibleObject><GeometrySet><objects/></GeometrySet></VisibleObject>
+      </Body>
+      <Body name="dangle">
+        <mass>0.25</mass><mass_center>0 0 0</mass_center>
+        <inertia_xx>0.125</inertia_xx><inertia_yy>0.125</inertia_yy><inertia_zz>0.125</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>
+        <Joint>
+          <BallJoint name="hang">
+            <parent_body>ground</parent_body>
+            <location_in_parent>-1 0 0</location_in_parent>
+            <orientation_in_parent>0 0 0</orientation_in_parent>
+            <location>0 0.5 0</location>
+            <orientation>0 0 0</orientation>
+            <CoordinateSet><objects>
+              <Coordinate name="x"><default_value>0.25</default_value></Coordinate>
+              <Coordinate name="y"><default_value>0</default_value></Coordinate>
+              <Coordinate name="z"><default_value>-0.5</default_value></Coordinate>
+            </objects></CoordinateSet>
+          </BallJoint>
+        </Joint>
+      </Body>
+    </objects></BodySet>
+    <ForceSet><objects>
+      <PointActuator name="push">
+        <body>lever</body>
+        <point>0.5 0.125 -0.25</point>
+        <point_is_global>false</point_is_global>
+        <direction>0 0.6 0.8</direction>
+        <force_is_global>false</force_is_global>
+        <optimal_force>12</optimal_force>
+        <min_control>-1</min_control><max_control>1</max_control>
+      </PointActuator>
+      <PointActuator name="pull">
+        <body>weight</body>
+        <point>0.125 0.25 0.375</point>
+        <point_is_global>true</point_is_global>
+        <direction>1 0 -0.5</direction>
+        <force_is_global> true </force_is_global>
+        <optimal_force>4</optimal_force>
+        <isDisabled>true</isDisabled>
+      </PointActuator>
+      <TorqueActuator name="twist">
+        <bodyA>lever</bodyA>
+        <bodyB>ground</bodyB>
+        <torque_is_global>false</torque_is_global>
+        <axis>0 0 1</axis>
+        <optimal_force>3</optimal_force>
+        <isDisabled>false</isDisabled>
+      </TorqueActuator>
+      <TorqueActuator name="spin">
+        <bodyA>weight</bodyA>
+        <bodyB>ground</bodyB>
+        <torque_is_global>true</torque_is_global>
+        <axis>1 1 0</axis>
+        <optimal_force>5</optimal_force>
+      </TorqueActuator>
+      <CoordinateActuator name="drive">
+        <coordinate>c</coordinate>
+        <optimal_force>2</optimal_force>
+      </CoordinateActuator>
+    </objects></ForceSet>
+  </Model>
+</OpenSimDocument>

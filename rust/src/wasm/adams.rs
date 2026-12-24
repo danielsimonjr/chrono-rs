@@ -56,3 +56,24 @@ fn load() -> Option<usize> {
 pub extern "C" fn parse_adams() -> usize {
     load().unwrap_or(0)
 }
+
+/// Input: an ADAMS settings program, a line `deck` and the deck (see
+/// `adams::report::run_program`). Output: the printed rows (visual shapes,
+/// list lengths, lookups, PrintReport and console text), at most 8 MiB.
+/// Returns the byte count, 0 for a program that prints nothing, and -1 for a
+/// refused program.
+#[no_mangle]
+pub extern "C" fn adams_shapes() -> isize {
+    let out = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        crate::adams::report::run_program(text).ok()
+    });
+    match out {
+        Some(text) => {
+            let len = text.len();
+            INPUT.with(|slot| slot.replace(text.into_bytes()));
+            len as isize
+        }
+        None => -1,
+    }
+}

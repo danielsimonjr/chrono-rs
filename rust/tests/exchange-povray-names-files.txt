@@ -1,0 +1,280 @@
+// file: base/dir//scene.pov
+global_settings {
+ ambient_light rgb<2,2,2>
+ assumed_gamma 1.0
+}
+
+
+background {
+ rgb <1,1,1> 
+}
+
+
+camera { 
+ right -x*image_width/image_height 
+ angle 30 
+ location <0,1.5,-2>
+ look_at <0,0,0>
+ sky <0,1,0> 
+}
+
+
+light_source {
+ <2,3,-1>
+ color rgb<1,1,1> 
+}
+
+
+// Custom user-added script:
+
+// script text
+
+// Include shape assets (triangle meshes):
+
+#include "scene.pov.assets"
+
+// Include POV code to for the n.th scene file:
+
+#declare scene_file = concat("output/data", str(frame_number,-5,0), ".pov") 
+#include scene_file
+
+// file: base/dir//scene.pov.ini
+; Script for rendering an animation with POV-Ray. 
+; Generated automatically by Chrono.
+
+Version=3.7
+Antialias=Off
+Antialias_Threshold=0.1
+Antialias_Depth=2
+Height=600
+Width =800
+Input_File_Name="scene.pov"
+Output_File_Name="anim/shot"
+Initial_Frame=0000
+Final_Frame=0999
+Initial_Clock=0
+Final_Clock=1
+Pause_when_Done=Off
+
+// file: base/dir//scene.pov.assets
+// File containing meshes and objects for rendering POV scenes.
+// This file is automatically included by scene.pov.pov , 
+// and you should not modify it.
+
+#macro sh_2()
+ cylinder {<0,0,0>,<1,0,0>,0.0125
+ no_shadow finish{ ambient rgb<1,0,0> diffuse 0}}
+ cylinder {<0,0,0>,<0,1,0>,0.0125
+ no_shadow finish{ ambient rgb<1,0,0> diffuse 0}}
+ cylinder {<0,0,0>,<0,0,1.5>,0.0125
+ no_shadow finish{ ambient rgb<1,0,0> diffuse 0}}
+ cylinder {<1,0,0>,<0,1,0>,0.0125
+ no_shadow finish{ ambient rgb<0,1,0> diffuse 0}}
+ cylinder {<1,0,0>,<0,0,1.5>,0.0125
+ no_shadow finish{ ambient rgb<0,1,0> diffuse 0}}
+ cylinder {<0,1,0>,<0,0,1.5>,0.0125
+ no_shadow finish{ ambient rgb<0,0,1> diffuse 0}}
+#end 
+#macro sh_3()
+ cylinder {<2,0,0>,<3,0,0>,0.0125
+ no_shadow }
+ cylinder {<2,0,0>,<2,1,0>,0.0125
+ no_shadow }
+ cylinder {<2,0,0>,<3,1,0.25>,0.0125
+ no_shadow }
+ cylinder {<2,0,0>,<2.5,0.5,1>,0.0125
+ no_shadow }
+ cylinder {<3,0,0>,<3,1,0.25>,0.0125
+ no_shadow }
+ cylinder {<3,0,0>,<2.5,0.5,1>,0.0125
+ no_shadow }
+ cylinder {<2,1,0>,<3,1,0.25>,0.0125
+ no_shadow }
+ cylinder {<3,1,0.25>,<2.5,0.5,1>,0.0125
+ no_shadow }
+ cylinder {<2.5,0.5,1>,<2.5,0.5,1>,0.0125
+ no_shadow }
+#end 
+// file: base/dir/output/data00007.pov
+// Custom user-added script:
+
+// data text
+#declare q = 1;
+
+#declare dat_file = "output/data00007.dat"
+#fopen MyDatFile dat_file read
+
+union{
+sh_2()
+sh_3()
+ quatRotation(<0.988771,0,0.149438,0>) 
+ translate  <0.5,-1,2> 
+}
+
+
+#fclose MyDatFile 
+// file: base/dir/output/data00007.dat
+// file: base/dir/output/data00008.pov
+// Custom user-added script:
+
+// data text
+#declare q = 1;
+
+#declare dat_file = "output/data00008.dat"
+#fopen MyDatFile dat_file read
+
+union{
+sh_2()
+sh_3()
+ quatRotation(<0.988771,0,0.149438,0>) 
+ translate  <0.5,-1,2> 
+}
+
+
+#fclose MyDatFile 
+// file: base/dir/output/data00008.dat
+// file: base/dir//output/data00009.pov
+// Custom user-added script:
+
+// data text
+#declare q = 1;
+
+#declare dat_file = "output/data00009.dat"
+#fopen MyDatFile dat_file read
+
+union{
+sh_2()
+sh_3()
+ quatRotation(<0.988771,0,0.149438,0>) 
+ translate  <0.5,-1,2> 
+}
+
+
+#fclose MyDatFile 
+// file: base/dir//output/data00009.dat
+// get
+base_path,base/dir
+script_file,scene.pov
+picture_file,shot
+data_file,data
+wireframe,0.025000000000000001
+script_text,// script text
+data_text,// data text\n#declare q = 1;
+frame,10
+// end
+// file: render_frames.pov
+global_settings {
+ ambient_light rgb<2,2,2>
+ assumed_gamma 1.0
+}
+
+
+background {
+ rgb <1,1,1> 
+}
+
+
+camera { 
+ right -x*image_width/image_height 
+ angle 30 
+ location <0,1.5,-2>
+ look_at <0,0,0>
+ sky <0,1,0> 
+}
+
+
+light_source {
+ <2,3,-1>
+ color rgb<1,1,1> 
+}
+
+
+// Include shape assets (triangle meshes):
+
+#include "render_frames.pov.assets"
+
+// Include POV code to for the n.th scene file:
+
+#declare scene_file = concat("output/state", str(frame_number,-5,0), ".pov") 
+#include scene_file
+
+// file: render_frames.pov.ini
+; Script for rendering an animation with POV-Ray. 
+; Generated automatically by Chrono.
+
+Version=3.7
+Antialias=Off
+Antialias_Threshold=0.1
+Antialias_Depth=2
+Height=600
+Width =800
+Input_File_Name="render_frames.pov"
+Output_File_Name="anim/picture"
+Initial_Frame=0000
+Final_Frame=0999
+Initial_Clock=0
+Final_Clock=1
+Pause_when_Done=Off
+
+// file: render_frames.pov.assets
+// File containing meshes and objects for rendering POV scenes.
+// This file is automatically included by render_frames.pov.pov , 
+// and you should not modify it.
+
+#macro sh_2()
+ cylinder {<0,0,0>,<1,0,0>,0.0005
+ no_shadow finish{ ambient rgb<1,0,0> diffuse 0}}
+ cylinder {<0,0,0>,<0,1,0>,0.0005
+ no_shadow finish{ ambient rgb<1,0,0> diffuse 0}}
+ cylinder {<0,0,0>,<0,0,1.5>,0.0005
+ no_shadow finish{ ambient rgb<1,0,0> diffuse 0}}
+ cylinder {<1,0,0>,<0,1,0>,0.0005
+ no_shadow finish{ ambient rgb<0,1,0> diffuse 0}}
+ cylinder {<1,0,0>,<0,0,1.5>,0.0005
+ no_shadow finish{ ambient rgb<0,1,0> diffuse 0}}
+ cylinder {<0,1,0>,<0,0,1.5>,0.0005
+ no_shadow finish{ ambient rgb<0,0,1> diffuse 0}}
+#end 
+#macro sh_3()
+ cylinder {<2,0,0>,<3,0,0>,0.0005
+ no_shadow }
+ cylinder {<2,0,0>,<2,1,0>,0.0005
+ no_shadow }
+ cylinder {<2,0,0>,<3,1,0.25>,0.0005
+ no_shadow }
+ cylinder {<2,0,0>,<2.5,0.5,1>,0.0005
+ no_shadow }
+ cylinder {<3,0,0>,<3,1,0.25>,0.0005
+ no_shadow }
+ cylinder {<3,0,0>,<2.5,0.5,1>,0.0005
+ no_shadow }
+ cylinder {<2,1,0>,<3,1,0.25>,0.0005
+ no_shadow }
+ cylinder {<3,1,0.25>,<2.5,0.5,1>,0.0005
+ no_shadow }
+ cylinder {<2.5,0.5,1>,<2.5,0.5,1>,0.0005
+ no_shadow }
+#end 
+// file: output/state00000.pov
+#declare dat_file = "output/state00000.dat"
+#fopen MyDatFile dat_file read
+
+union{
+sh_2()
+sh_3()
+ quatRotation(<0.988771,0,0.149438,0>) 
+ translate  <0.5,-1,2> 
+}
+
+
+#fclose MyDatFile 
+// file: output/state00000.dat
+// get
+base_path,
+script_file,render_frames.pov
+picture_file,picture
+data_file,state
+wireframe,0.001
+script_text,
+data_text,
+frame,1

@@ -134,6 +134,18 @@ impl VehicleDrive {
         Self::new(true)
     }
 
+    /// `is_cosimulation_available` of FMU_Dynamometer and FMU_WheeledVehicle:
+    /// both units are co-simulation units.
+    pub fn is_cosimulation_available(&self) -> bool {
+        true
+    }
+
+    /// `is_modelexchange_available`: false, as FMU_WheeledVehicle.h:70
+    /// advertises; neither unit has a model-exchange interface.
+    pub fn is_modelexchange_available(&self) -> bool {
+        false
+    }
+
     fn new(mobile: bool) -> Self {
         let mut values = [0.; 39];
         values[0] = 1e-3;

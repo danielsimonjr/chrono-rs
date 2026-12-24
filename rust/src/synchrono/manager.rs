@@ -33,6 +33,10 @@ pub enum ManagerError {
 }
 
 /// SynAgent: what the manager calls on an agent of this node.
+/// SynAgentList: the agents of a node with their keys, in the order of the
+/// C++ map (unique id).
+pub type AgentList = Vec<(AgentKey, Box<dyn Agent>)>;
+
 /// The key of an agent before the manager sets it: SynAgent(AgentKey agent_key
 /// = {0, 0}) (SynAgent.h:45). Its messages carry the default key (-1, -1)
 /// until SetKey, as the C++ messages are built with AgentKey().
@@ -75,7 +79,7 @@ pub struct SynChronoManager<C: Communicator> {
     managed: i32,
     initialized: bool,
     ok: bool,
-    agents: Vec<(AgentKey, Box<dyn Agent>)>,
+    agents: AgentList,
     zombies: Vec<Zombie>,
     inbox: Vec<(AgentKey, Vec<Envelope>)>,
     skipped: usize,
@@ -132,6 +136,10 @@ impl<C: Communicator> SynChronoManager<C> {
 
     pub fn zombie(&self, key: AgentKey) -> Option<&Zombie> {
         self.zombies.iter().find(|z| z.key == key)
+    }
+
+    pub fn agents(&self) -> &AgentList {
+        &self.agents
     }
 
     pub fn zombies(&self) -> &[Zombie] {

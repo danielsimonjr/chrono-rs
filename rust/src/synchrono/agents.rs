@@ -7,8 +7,13 @@
 use super::manager::{Agent, AGENT_START_KEY};
 use super::messages::{AgentKey, Envelope, NodeLevel, Payload, ScmState};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+/// The node levels of a local SCM terrain, in metres by (x, y) grid index:
+/// what SCMTerrain::SetModifiedNodes writes. It replaces the SCMTerrain
+/// handle of SynSCMTerrainAgent.
+pub type TerrainLevels = BTreeMap<(i32, i32), f64>;
 
 /// A vehicle or copter agent: its description message and its state message.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +64,18 @@ impl StateAgent {
     /// SynAgent::GetKey.
     pub fn key(&self) -> AgentKey {
         self.key
+    }
+
+    /// SetZombieVisualizationFilesFromJSON of SynTrackedVehicleAgent (and of
+    /// the wheeled description): fill the description from the Zombie object
+    /// of a vehicle JSON text. False and no change for a copter agent or a
+    /// text the description refuses.
+    pub fn set_zombie_visualization_files_from_json(&mut self, text: &str) -> bool {
+        match &mut self.description {
+            Payload::WheeledDescription(d) => d.set_zombie_visualization_files_from_json(text),
+            Payload::TrackedDescription(d) => d.set_zombie_visualization_files_from_json(text),
+            _ => false,
+        }
     }
 
     pub fn description(&self) -> &Payload {
@@ -113,6 +130,8 @@ pub struct ScmTerrainAgent {
     source: AgentKey,
     modified: BTreeMap<(i32, i32), f64>,
     message: ScmState,
+    terrain: Option<TerrainLevels>,
+    zombies: BTreeSet<AgentKey>,
 }
 
 impl Default for ScmTerrainAgent {
@@ -122,6 +141,8 @@ impl Default for ScmTerrainAgent {
             source: AgentKey::default(),
             modified: BTreeMap::new(),
             message: ScmState::default(),
+            terrain: None,
+            zombies: BTreeSet::new(),
         }
     }
 }
@@ -157,6 +178,23 @@ impl ScmTerrainAgent {
     /// The message of the last `update`.
     pub fn message(&self) -> &ScmState {
         &self.message
+    }
+
+    /// SetTerrain: the local terrain that the SCM messages of the zombies
+    /// change. `None` detaches it; the registered zombies are kept, as the
+    /// C++ zombies keep the terrain handed to them.
+    pub fn set_terrain(&mut self, terrain: Option<TerrainLevels>) {
+        self.terrain = terrain;
+    }
+
+    /// The local terrain, with the levels the zombies have sent.
+    pub fn terrain(&self) -> Option<&TerrainLevels> {
+        self.terrain.as_ref()
+    }
+
+    /// The keys of the zombies registered while a terrain was set.
+    pub fn zombies(&self) -> &BTreeSet<AgentKey> {
+        &self.zombies
     }
 
     fn envelope(&self) -> Envelope {
@@ -196,6 +234,95 @@ impl Agent for ScmTerrainAgent {
     /// The C++ class sends its state message as its description.
     fn gather_description_messages(&mut self, out: &mut Vec<Envelope>) {
         out.push(self.envelope());
+    }
+
+    /// RegisterZombie: the C++ agent hands its terrain to the zombie, only
+    /// when it has one. Here the agent remembers the zombie key and applies
+    /// its messages itself ([process_message](Agent::process_message)). The
+    /// C++ cast keeps only SCM zombies; the key alone does not tell the kind,
+    /// so any key is kept, and only SCM messages change the terrain.
+    fn register_zombie(&mut self, zombie: AgentKey) {
+        if self.terrain.is_some() {
+            self.zombies.insert(zombie);
+        }
+    }
+
+    /// The SynchronizeZombie of a registered SCM zombie: SetModifiedNodes of
+    /// the terrain with the levels of the message. A message with a level that
+    /// is not finite, from another source or of another kind changes nothing.
+    fn process_message(&mut self, message: &Envelope) {
+        let (Payload::Scm(state), Some(terrain)) = (&message.payload, self.terrain.as_mut()) else {
+            return;
+        };
+        if !self.zombies.contains(&message.source)
+            || !state.nodes.iter().all(|n| n.level.is_finite())
+        {
+            return;
+        }
+        for n in &state.nodes {
+            terrain.insert((n.x, n.y), n.level);
+        }
+    }
+}
+
+/// The function of SetProcessMessageCallback.
+pub type ProcessMessageCallback = Box<dyn FnMut(&Envelope)>;
+
+/// SynAgent::SetProcessMessageCallback: an agent with a callback that
+/// `process_message` calls after the agent, as SynAgent::ProcessMessage
+/// calls the stored function.
+pub struct CallbackAgent<A: Agent> {
+    agent: A,
+    callback: Option<ProcessMessageCallback>,
+}
+
+impl<A: Agent> CallbackAgent<A> {
+    /// The agent without a callback.
+    pub fn new(agent: A) -> Self {
+        Self {
+            agent,
+            callback: None,
+        }
+    }
+
+    /// SetProcessMessageCallback: `None` removes the callback.
+    pub fn set_process_message_callback(&mut self, callback: Option<ProcessMessageCallback>) {
+        self.callback = callback;
+    }
+
+    pub fn agent(&self) -> &A {
+        &self.agent
+    }
+
+    pub fn agent_mut(&mut self) -> &mut A {
+        &mut self.agent
+    }
+}
+
+impl<A: Agent> Agent for CallbackAgent<A> {
+    fn set_key(&mut self, key: AgentKey) {
+        self.agent.set_key(key);
+    }
+    fn key(&self) -> AgentKey {
+        self.agent.key()
+    }
+    fn update(&mut self) {
+        self.agent.update();
+    }
+    fn gather_messages(&mut self, out: &mut Vec<Envelope>) {
+        self.agent.gather_messages(out);
+    }
+    fn gather_description_messages(&mut self, out: &mut Vec<Envelope>) {
+        self.agent.gather_description_messages(out);
+    }
+    fn process_message(&mut self, message: &Envelope) {
+        self.agent.process_message(message);
+        if let Some(callback) = self.callback.as_mut() {
+            callback(message);
+        }
+    }
+    fn register_zombie(&mut self, zombie: AgentKey) {
+        self.agent.register_zombie(zombie);
     }
 }
 
