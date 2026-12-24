@@ -127,7 +127,7 @@ expect(true, wasm.multicore_nsc_configure(), "configure");
 const bad = [
     [2, NaN, "gravity"], [3, -1, "envelope"], [4, 0, "bins 0"], [5, 65536, "bins 65536"], [6, 2.5, "bins 2.5"],
     [7, 3, "layout"], [8, 10001, "normal iterations"], [9, -1, "sliding iterations"], [10, 10001, "spinning iterations"],
-    [11, -1, "alpha"], [12, NaN, "recovery speed"], [13, -1, "tolerance"], [14, 2, "full inertia"], [15, 8, "solver"],
+    [11, -1, "alpha"], [12, NaN, "recovery speed"], [13, -1, "tolerance"], [14, 2, "full inertia"], [15, 15, "solver"],
     [16, 10001, "bilateral iterations"], [17, 2, "cache"], [18, 2, "power"], [19, 10001, "power iterations"],
     [20, Infinity, "power tolerance"], [21, 2, "update rhs"], [22, 2, "compute N"], [23, 3, "narrowphase"],
     [24, -1, "clamp speed"], [25, 2, "clamp"],
@@ -136,7 +136,7 @@ for (const [i, v, what] of bad) {
     set(configure.map((x, j) => j === i ? v : x));
     expect(false, wasm.multicore_nsc_configure(), `configure ${what}`);
 }
-for (const [i, v, what] of [[4, 65535, "bins 65535"], [8, 10000, "10000 iterations"], [15, 7, "MINRES"], [23, 0, "MPR"]]) {
+for (const [i, v, what] of [[4, 65535, "bins 65535"], [8, 10000, "10000 iterations"], [15, 7, "MINRES"], [15, 14, "PDIP, refused by the step"], [23, 0, "MPR"]]) {
     set(configure.map((x, j) => j === i ? v : x));
     expect(true, wasm.multicore_nsc_configure(), `configure ${what}`);
 }
