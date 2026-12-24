@@ -9,11 +9,10 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
 const OMEGA = [10, 12, 8, 9];
 const START = 1e-12;
-// Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds up to the release (the brake
-// speeds are compared by the native replay), and from the release on (row 15), where the front brakes turn against
-// relative angular velocities of rounding size of opposite signs (see the native replay).
+// Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds of every stepped row (the brake
+// speeds are compared by the native replay). At the release step (row 15) the brakes take the sign of the compiled
+// relative spin of the locked hubs, the last four columns of row 14, as the native replay does.
 const STEPPED = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 1.2e-10];
-const RELEASED = [8.4e-4, 0.0103, 1.67, 1.67e-3, 1.67];
 const RELEASE = 15;
 const LOCKING = new Map([[0, true], [8, false], [14, true]]);
 const braking = k => k >= 3 && k < 11 ? 1 : 0.5;
@@ -77,6 +76,8 @@ const run = async quirks => {
         }
         out.push({ values, brakes: car.brakes.map(b => world.brakeState(b)) });
         car.synchronize({ braking: braking(k) });
+        // The slip of the port is minus the compiled relWvel.z on these hubs (see the native replay).
+        if (k === RELEASE - 1) car.brakes.forEach((b, i) => world.setBrakeTie(b, -rows[k].at(-4 + i)));
         car.advance(1e-3);
     }
     return out;
@@ -87,11 +88,11 @@ for (const [k, step] of (await run(true)).entries()) {
     const r = rows[k];
     assert.equal(r[1], k);
     assert.equal(r[3], braking(k));
-    const expected = [...r.slice(12, 12 + fixed), ...r.slice(12 + fixed + 13)];
+    const expected = [...r.slice(12, 12 + fixed), ...r.slice(12 + fixed + 13, -4)];
     assert.equal(step.values.length, expected.length);
     step.values.forEach((a, col) => {
         const error = Math.abs(a - expected[col]);
-        const bound = k === 0 ? START : k >= RELEASE ? RELEASED[group(col)] : STEPPED[group(col)];
+        const bound = k === 0 ? START : STEPPED[group(col)];
         if (k > 0) worst[group(col)] = Math.max(worst[group(col)], error);
         assert.ok(error <= bound, `step ${k} column ${col}: ${a} against ${expected[col]}`);
     });

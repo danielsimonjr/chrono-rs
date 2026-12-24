@@ -239,6 +239,18 @@ pub fn brake_state(world: &System, id: usize) -> Option<BrakeState> {
     drive.brake_state()
 }
 
+/// The relative spin that the compiled ChLinkLockBrake read in its last Update, as the input of the next step of
+/// brake `id` ([crate::drive::Drive::set_brake_tie]): the slip about the brake axis in rad/s, whose sign alone sets
+/// the direction of the sliding torque in that step; None reads the spin of the bodies again. For the replay of a
+/// compiled table that records it (`compiled_quirks`): in the step that releases a locked hub that spin is rounding
+/// noise of the lock. False, with the world unchanged, for an ID that is not a brake or a value that is not finite.
+pub fn set_brake_tie(world: &mut System, id: usize, slip: Option<f64>) -> bool {
+    let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+        return false;
+    };
+    drive.set_brake_tie(slip)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +309,62 @@ mod tests {
         let open = r#"{"Type":"Brake","Template":"BrakeSimple","Maximum Torque":800} /* open"#;
         assert_eq!(SimpleBrakeSpec::from_json(open), None);
         assert_eq!(SimpleBrakeSpec::from_json(&open.replace("/*", "/")), None);
+    }
+
+    /// The slip `spin(B) - spin(A)` of a brake about its axis.
+    fn slip(world: &System, id: usize) -> f64 {
+        let Joint::Drive(drive) = world.joints[id] else {
+            panic!("not a drive")
+        };
+        let (a, b, axis) = drive.brake_mount().unwrap();
+        let spin = |i: usize| {
+            let body = world.body(i).unwrap();
+            if body.fixed {
+                0.
+            } else {
+                body.angular_velocity
+                    .dot(world.body(a).unwrap().orientation.rotate(axis))
+            }
+        };
+        spin(b) - spin(a)
+    }
+
+    #[test]
+    fn a_brake_at_an_exact_tie_turns_the_positive_way_unless_a_tie_is_given() {
+        // At zero slip ChLinkLockBrake keeps the positive torque direction (Vdot(relWvel, torque) > 0 is false), and
+        // the port applies the impulse that drives the slip positive; a given tie decides by its sign for one step.
+        let run = |tie: Option<f64>| {
+            let mut world = scene();
+            let id = WHEEL.install(&mut world, 0, false).unwrap();
+            assert!(set_braking(&mut world, id, 0.5));
+            assert_eq!(slip(&world, id), 0.);
+            assert!(set_brake_tie(&mut world, id, tie));
+            let Joint::Drive(drive) = world.joints[id] else {
+                unreachable!()
+            };
+            assert_eq!(drive.brake_tie(), tie);
+            world.step(1e-3).unwrap();
+            let Joint::Drive(drive) = world.joints[id] else {
+                unreachable!()
+            };
+            assert_eq!(drive.brake_tie(), None, "the tie lasts one step");
+            slip(&world, id)
+        };
+        let free = run(None);
+        assert!(free > 0., "{free}");
+        assert_eq!(run(Some(-1e-14)), free);
+        let tied = run(Some(1e-14));
+        assert!(tied < 0., "{tied}");
+        assert!((tied + free).abs() <= 1e-12 * free, "{tied} {free}");
+
+        let mut world = scene();
+        let id = WHEEL.install(&mut world, 0, false).unwrap();
+        let before = world.joints.clone();
+        assert!(!set_brake_tie(&mut world, id, Some(f64::NAN)));
+        assert!(!set_brake_tie(&mut world, id, Some(f64::INFINITY)));
+        assert!(!set_brake_tie(&mut world, 0, Some(1.)));
+        assert!(!set_brake_tie(&mut world, 9, Some(1.)));
+        assert_eq!(world.joints, before);
     }
 
     #[test]

@@ -4326,6 +4326,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 sample(wasm.simple_brake_read, 3, index(handle, wasm.joint_count()));
             return { modulation, capacity, locked: Boolean(locked) };
         },
+        // The relative spin in rad/s that the compiled ChLinkLockBrake read in its last Update, whose sign sets the
+        // direction of the sliding torque in the next step only (a replay input of a compiled table); null reads the
+        // spin of the bodies again.
+        setBrakeTie(handle, slip) {
+            check(slip === null || Number.isFinite(slip));
+            check(wasm.simple_brake_tie(index(handle, wasm.joint_count()), slip !== null, slip ?? 0));
+        },
         addPointLine(a, b, point, axis) {
             check(wasm.anchored_joint(4, id(a), id(b), ...vector(point), ...vector(axis)));
         },
