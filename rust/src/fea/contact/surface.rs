@@ -215,9 +215,16 @@ impl ContactSurface {
     /// shape holds it (`eP1`..`eP3`): the far vertex of the neighbour face, or
     /// for a free edge the vertex of the triangle across it.
     pub fn wing_nodes(&self, i: usize) -> Option<[usize; 3]> {
-        let p = self.proxies.get(i).filter(|p| p.shape == ProxyShape::Triangle)?;
+        let p = self
+            .proxies
+            .get(i)
+            .filter(|p| p.shape == ProxyShape::Triangle)?;
         let w = self.wings[i];
-        Some([w[0].unwrap_or(p.nodes[2]), w[1].unwrap_or(p.nodes[0]), w[2].unwrap_or(p.nodes[1])])
+        Some([
+            w[0].unwrap_or(p.nodes[2]),
+            w[1].unwrap_or(p.nodes[0]),
+            w[2].unwrap_or(p.nodes[1]),
+        ])
     }
 
     /// A view of proxy `i`.
@@ -341,11 +348,17 @@ impl ContactSurface {
     /// elements of a mesh, in element order. The xyz segments come first, then
     /// the xyzrot ones; a segment owns each end node that no earlier segment of
     /// its kind owns. All or nothing.
-    pub fn add_all_segments(&mut self, elements: &[BeamElement], radius: f64) -> Result<(), SurfaceError> {
+    pub fn add_all_segments(
+        &mut self,
+        elements: &[BeamElement],
+        radius: f64,
+    ) -> Result<(), SurfaceError> {
         if self.kind != SurfaceKind::SegmentSet {
             return Err(SurfaceError::Kind);
         }
-        if elements.len() > (MAX_PROXIES - self.proxies.len()) / 2 || !(radius.is_finite() && radius >= 0.) {
+        if elements.len() > (MAX_PROXIES - self.proxies.len()) / 2
+            || !(radius.is_finite() && radius >= 0.)
+        {
             return Err(SurfaceError::Limit);
         }
         let mut segments = Vec::new();

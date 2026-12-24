@@ -16692,6 +16692,23 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
     };
     const result = count => geometryResult(wasm, count);
     const v3 = (d, k) => Array.from(d.slice(k, k + 3));
+    const surfaceInfo = () => {
+        const d = result(wasm.fea_contact_surface_query(0, 0));
+        return {
+            numTriangles: d[0], numVertices: d[1], numSegments: d[2], numNodes: d[3], numNodesRot: d[4],
+            aabb: { min: v3(d, 6), max: v3(d, 9) }, selfCollide: d[12] === 1, collisionFamily: d[13],
+            physicsItem: d[14] === -1 ? null : d[14],
+        };
+    };
+    const surfaceLists = () => {
+        const d = result(wasm.fea_contact_surface_query(1, 0));
+        const lists = [];
+        for (let k = 0, at = 0; k < 8; k++) {
+            lists.push(Array.from(d.slice(at + 1, at + 1 + d[at])));
+            at += 1 + d[at];
+        }
+        return lists;
+    };
     const proxy = i => {
         const info = () => {
             const d = result(wasm.fea_contactable_query(i, 0));
@@ -16815,6 +16832,83 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
         setEdgeOwnership(i, [a, b, c]) { check(wasm.fea_contact_set_flags(index(i), 1, bit(a), bit(b), bit(c))); },
         setContactSurface(i, attached) { check(wasm.fea_contact_set_flags(index(i), 2, bit(attached), false, false)); },
         contactable: i => proxy(index(i)),
+        setPhysicsItem(item) {
+            check(item === null || (Number.isInteger(item) && item >= 0 && item < 0x7fffffff));
+            check(wasm.fea_contact_surface_settings(item ?? -1, -1));
+        },
+        disableSelfCollisions(family) {
+            check(Number.isInteger(family) && family >= 0 && family < 15);
+            check(wasm.fea_contact_surface_settings(surfaceInfo().physicsItem ?? -1, family));
+        },
+        physicsItem: () => surfaceInfo().physicsItem,
+        selfCollide: () => surfaceInfo().selfCollide,
+        collisionFamily: () => surfaceInfo().collisionFamily,
+        aabb: () => surfaceInfo().aabb,
+        numTriangles: () => surfaceInfo().numTriangles,
+        numVertices: () => surfaceInfo().numVertices,
+        numSegments: () => surfaceInfo().numSegments,
+        numNodes: () => surfaceInfo().numNodes,
+        numNodesRot: () => surfaceInfo().numNodesRot,
+        trianglesXYZ: () => surfaceLists()[0],
+        trianglesXYZRot: () => surfaceLists()[1],
+        trianglesField: () => surfaceLists()[2],
+        segmentsXYZ: () => surfaceLists()[3],
+        segmentsXYZRot: () => surfaceLists()[4],
+        nodes: () => surfaceLists()[5],
+        nodesRot: () => surfaceLists()[6],
+        nodesField: () => surfaceLists()[7],
+        cloudNode: n => surfaceLists()[5][index(n)] ?? null,
+        cloudNodeRot: n => surfaceLists()[6][index(n)] ?? null,
+        addNodesFromNodeSet(nodes, radius = 0.001) {
+            check(Array.isArray(nodes) && Number.isFinite(radius));
+            writeVectors(wasm, wasm.mesh_values, nodes.map(index));
+            check(wasm.fea_contact_add_cloud_nodes(false, radius));
+        },
+        addAllNodes(radius = 0.001) {
+            check(Number.isFinite(radius));
+            writeVectors(wasm, wasm.mesh_values, []);
+            check(wasm.fea_contact_add_cloud_nodes(true, radius));
+        },
+        // Beam elements { type: "cable" | "ancf3243" | "ancf3333" | "euler", nodes: [A, B] or [A, B, C] }.
+        addAllSegments(elements, radius = 0) {
+            check(Array.isArray(elements) && Number.isFinite(radius));
+            const types = ["cable", "ancf3243", "ancf3333", "euler"];
+            writeVectors(wasm, wasm.mesh_values, elements.flatMap(({ type, nodes }) => {
+                const t = types.indexOf(type);
+                check(t >= 0 && Array.isArray(nodes) && nodes.length === (t === 2 ? 3 : 2));
+                return [t, ...nodes.map(index), 0].slice(0, 4);
+            }));
+            check(wasm.fea_contact_add_all_segments(radius));
+        },
+        constructFromTrimesh(vertices, faces, radius = 0) {
+            check(Array.isArray(vertices) && Array.isArray(faces) && Number.isFinite(radius));
+            writeVectors(wasm, wasm.mesh_values, [vertices.length, faces.length, ...vertices.flatMap(vector),
+                ...faces.flatMap(f => (check(f?.length === 3), f.map(index)))]);
+            check(wasm.fea_contact_add_faces(false, radius));
+        },
+        addFacesFromTriplets(triplets, radius = 0) {
+            check(Array.isArray(triplets) && Number.isFinite(radius));
+            writeVectors(wasm, wasm.mesh_values, triplets.flatMap(f => (check(f?.length === 3), f.map(index))));
+            check(wasm.fea_contact_add_faces(true, radius));
+        },
+        outputSimpleMesh() {
+            const d = result(wasm.fea_contact_surface_query(2, 0));
+            const [nv, nt] = d;
+            const triples = (start, count, map = x => x) =>
+                Array.from({ length: count }, (_, k) => Array.from(d.slice(start + 3 * k, start + 3 * k + 3), map));
+            const t = 2 + 6 * nv;
+            return {
+                vertPos: triples(2, nv), vertVel: triples(2 + 3 * nv, nv), triangles: triples(t, nt),
+                ownsNode: triples(t + 3 * nt, nt, x => x === 1), ownsEdge: triples(t + 6 * nt, nt, x => x === 1),
+            };
+        },
+        collisionModel(i) {
+            const d = result(wasm.fea_contact_surface_query(3, index(i)));
+            return {
+                familyGroup: d[0], familyMask: d[1], radius: d[2], wingNodes: d[3] === -1 ? null : Array.from(d.slice(3, 6)),
+                shapeType: COLLISION_SHAPE_TYPES[d[6]], boundingBox: { min: v3(d, 7), max: v3(d, 10) },
+            };
+        },
         maxNodes: () => wasm.fea_contact_max_nodes(),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

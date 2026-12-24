@@ -7039,6 +7039,13 @@ The Rust types are `fea::contact::surface::ContactSurface` and its view `fea::co
 default: a ChContactNodeXYZRot reports ONE_6 with its rotation in the state blocks, and a ChContactSegmentXYZRot reads
 its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and the offset 3 of C++.
 
+The surface itself builds its proxies as C++ does: `addAllSegments` takes the beam elements of a mesh (a cable, an
+ANCF 3243 or 3333 beam, an Euler beam) and gives each segment the end nodes that no earlier segment owns;
+`constructFromTrimesh` adds the faces of a triangle mesh with the node and edge ownership and the wing node of each
+shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
+`disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
+matches these against the compiled surfaces.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.

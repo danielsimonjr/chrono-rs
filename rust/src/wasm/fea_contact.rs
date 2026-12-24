@@ -5,7 +5,7 @@
 //! export returns their count, 0 for invalid input with the state unchanged.
 use super::geometry::{index, Input};
 use crate::fea::contact::{
-    surface::{ContactSurface, SurfaceKind, MAX_NODES},
+    surface::{BeamElement, ContactSurface, SurfaceKind, MAX_NODES},
     ContactNode, Contactable, NodeKind, MAX_OFFSET,
 };
 use crate::math::{Quat, Vec3};
@@ -351,4 +351,188 @@ pub extern "C" fn fea_contact_triangle_query(i: usize, op: u32) -> usize {
 #[no_mangle]
 pub extern "C" fn fea_contact_max_nodes() -> usize {
     MAX_NODES
+}
+
+/// `SetPhysicsItem` (-1 for none) and `DisableSelfCollisions(family)` (with
+/// `family` -1 left as it is).
+#[no_mangle]
+pub extern "C" fn fea_contact_surface_settings(physics_item: i32, family: i32) -> bool {
+    if physics_item < -1 || family < -1 {
+        return false;
+    }
+    with(|s| {
+        if family >= 0 {
+            s.disable_self_collisions(family).ok()?;
+        }
+        s.set_physics_item((physics_item >= 0).then_some(physics_item as usize));
+        Some(())
+    })
+    .is_some()
+}
+
+/// `ChContactSurfaceNodeCloud::AddNodesFromNodeSet` with the node indices in
+/// DATA, or `AddAllNodes` when `all` is true.
+#[no_mangle]
+pub extern "C" fn fea_contact_add_cloud_nodes(all: bool, radius: f64) -> bool {
+    let input = Input::take();
+    let Some(ids) = input.iter().map(|&x| index(x)).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    with(|s| {
+        if all {
+            s.add_all_nodes(radius)
+        } else {
+            s.add_nodes_from_node_set(&ids, radius)
+        }
+        .ok()
+    })
+    .is_some()
+}
+
+/// `ChContactSurfaceSegmentSet::AddAllSegments` with the beam elements in DATA
+/// as four values each: type (0 cable, 1 ANCF 3243, 2 ANCF 3333, 3 Euler) and
+/// nodes A, B and C (C only for ANCF 3333).
+#[no_mangle]
+pub extern "C" fn fea_contact_add_all_segments(radius: f64) -> bool {
+    let input = Input::take();
+    let (chunks, []) = input.as_chunks::<4>() else {
+        return false;
+    };
+    let read = |c: &[f64; 4]| -> Option<BeamElement> {
+        let (a, b) = (index(c[1])?, index(c[2])?);
+        Some(match c[0] {
+            0. => BeamElement::Cable([a, b]),
+            1. => BeamElement::Ancf3243([a, b]),
+            2. => BeamElement::Ancf3333([a, b, index(c[3])?]),
+            3. => BeamElement::Euler([a, b]),
+            _ => return None,
+        })
+    };
+    let Some(elements) = chunks.iter().map(read).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    with(|s| s.add_all_segments(&elements, radius).ok()).is_some()
+}
+
+/// `ConstructFromTrimesh` (DATA: vertex count, face count, vertices, faces)
+/// or, with `triplets` true, `AddFacesFromTripletsXYZ` (DATA: node triples).
+#[no_mangle]
+pub extern "C" fn fea_contact_add_faces(triplets: bool, radius: f64) -> bool {
+    let input = Input::take();
+    let d = &input[..];
+    let faces = |f: &[f64]| -> Option<Vec<[usize; 3]>> {
+        let (chunks, []) = f.as_chunks::<3>() else {
+            return None;
+        };
+        chunks
+            .iter()
+            .map(|c| Some([index(c[0])?, index(c[1])?, index(c[2])?]))
+            .collect()
+    };
+    if triplets {
+        let Some(t) = faces(d) else { return false };
+        return with(|s| s.add_faces_from_triplets(&t, radius).ok()).is_some();
+    }
+    let read = || -> Option<(Vec<Vec3>, Vec<[usize; 3]>)> {
+        let (nv, nf) = (index(*d.first()?)?, index(*d.get(1)?)?);
+        (nv <= MAX_NODES && d.len() == 2 + 3 * nv + 3 * nf).then_some(())?;
+        let (xyz, f) = d[2..].split_at(3 * nv);
+        Some((
+            xyz.as_chunks::<3>().0.iter().map(|c| v(c, 0)).collect(),
+            faces(f)?,
+        ))
+    };
+    let Some((vertices, f)) = read() else {
+        return false;
+    };
+    with(|s| s.construct_from_trimesh(&vertices, &f, radius).ok()).is_some()
+}
+
+fn bits(b: [bool; 3]) -> [f64; 3] {
+    b.map(|x| x as u8 as f64)
+}
+
+/// Surface queries. `op` 0: 16 values: the triangle count (`GetNumTriangles`),
+/// vertex count, segment count, xyz and xyzrot cloud node counts, proxy count,
+/// AABB min and max, self collision flag, collision family, physics item (-1
+/// none), node count. 1: the eight proxy lists (triangles xyz, xyzrot, field,
+/// segments xyz, xyzrot, cloud nodes xyz, xyzrot, field), each as its length
+/// and the proxy indices. 2: `OutputSimpleMesh`: vertex and face counts,
+/// positions, speeds, faces, node and edge ownership. 3 (proxy `i`): its
+/// collision model: family group, family mask, radius, the wing nodes of a
+/// triangle (-1 otherwise), the shape type code and its bounding box.
+#[no_mangle]
+pub extern "C" fn fea_contact_surface_query(op: u32, i: usize) -> usize {
+    let input = Input::take();
+    let out = SURFACE.with_borrow(|s| -> Option<Vec<f64>> {
+        let s = s.as_ref()?;
+        match op {
+            0 => {
+                let b = s.aabb();
+                let mut out = vec![
+                    s.num_triangles() as f64,
+                    s.num_vertices() as f64,
+                    s.num_segments() as f64,
+                    s.num_cloud_nodes() as f64,
+                    s.num_cloud_nodes_rot() as f64,
+                    s.proxies().len() as f64,
+                ];
+                out.extend([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
+                out.extend([
+                    s.self_collide() as u8 as f64,
+                    s.collision_family() as f64,
+                    opt(s.physics_item()),
+                ]);
+                out.push(s.nodes().len() as f64);
+                Some(out)
+            }
+            1 => {
+                let mut out = Vec::new();
+                for list in [
+                    s.triangles_xyz(),
+                    s.triangles_xyz_rot(),
+                    s.triangles_field(),
+                    s.segments_xyz(),
+                    s.segments_xyz_rot(),
+                    s.cloud_nodes(),
+                    s.cloud_nodes_rot(),
+                    s.cloud_nodes_field(),
+                ] {
+                    out.push(list.len() as f64);
+                    out.extend(list.iter().map(|&k| k as f64));
+                }
+                Some(out)
+            }
+            2 => {
+                let m = s.output_simple_mesh();
+                let mut out = vec![m.vert_pos.len() as f64, m.triangles.len() as f64];
+                out.extend(
+                    m.vert_pos
+                        .iter()
+                        .chain(&m.vert_vel)
+                        .flat_map(|p| [p.x, p.y, p.z]),
+                );
+                out.extend(m.triangles.iter().flat_map(|t| t.map(|k| k as f64)));
+                out.extend(m.owns_node.iter().flat_map(|&b| bits(b)));
+                out.extend(m.owns_edge.iter().flat_map(|&b| bits(b)));
+                Some(out)
+            }
+            3 => {
+                let model = s.collision_model(i)?;
+                let shape = &model.shape_instance(0)?.shape;
+                let mut out = vec![
+                    model.family_group() as f64,
+                    model.family_mask() as f64,
+                    s.radius(i)?,
+                ];
+                out.extend(s.wing_nodes(i).map_or([-1.; 3], |w| w.map(|k| k as f64)));
+                out.push(shape.kind().code() as f64);
+                let b = model.bounding_box(true);
+                out.extend([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
+                Some(out)
+            }
+            _ => None,
+        }
+    });
+    out.map_or(0, |o| publish(input, o))
 }
