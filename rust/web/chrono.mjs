@@ -18418,6 +18418,25 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.
 export async function writeGnuPlot(source, operations) {
+    const wasm = await gnuPlotInput(source, operations);
+    check(typeof wasm.exchange_gnuplot === "function");
+    return exchangeText(wasm, wasm.exchange_gnuplot());
+}
+
+// What the destructor of ChGnuPlot does after the operations of writeGnuPlot (with
+// ["file", name] first for the constructor argument and ["persist", flag] for SetPersist):
+// { file, command, windowsCommand, script }; the caller writes the script to file and runs
+// the command.
+export async function runGnuPlot(source, operations) {
+    const wasm = await gnuPlotInput(source, operations);
+    check(typeof wasm.exchange_gnuplot_run === "function");
+    const text = exchangeText(wasm, wasm.exchange_gnuplot_run());
+    const [file, command, windowsCommand] = text.split("\n", 3);
+    const script = text.slice(file.length + command.length + windowsCommand.length + 3);
+    return { file, command, windowsCommand, script };
+}
+
+async function gnuPlotInput(source, operations) {
     check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100000);
     // String(-0) is "0": keep the sign that std::to_string prints.
     const number = v => Object.is(v, -0) ? "-0" : String(v);
@@ -18429,9 +18448,7 @@ export async function writeGnuPlot(source, operations) {
         return a;
     };
     check(operations.every(op => Array.isArray(op) && typeof op[0] === "string"));
-    const wasm = await geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
-    check(typeof wasm.exchange_gnuplot === "function");
-    return exchangeText(wasm, wasm.exchange_gnuplot());
+    return geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
 }
 
 // Build the files of postprocess::ChPovRay from a scene program (the CSV layout of

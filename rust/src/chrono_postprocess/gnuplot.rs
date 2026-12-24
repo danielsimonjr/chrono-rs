@@ -3,7 +3,10 @@
 //!
 //! The C++ class writes the script and starts `gnuplot` when it is destroyed. [GnuPlot]
 //! builds the same script, with the same data blocks and plot lines, and [GnuPlot::finish]
-//! returns it. Numbers print like `std::to_string(double)`, with six decimals.
+//! returns it. [GnuPlot::finish_run] gives what the destructor does: the file name, the
+//! flushed script that it writes there and the shell command that it starts
+//! ([GnuPlotRun]); the caller writes the file and runs the command. Numbers print like
+//! `std::to_string(double)`, with six decimals.
 //!
 //! Gnuplot scripts can run shell commands, so text arguments (titles, labels, settings, file
 //! names) reject control characters, and a title, label or file name stays inside its
@@ -56,8 +59,22 @@ struct DataPlot {
     command: String,
 }
 
+/// What `ExecuteGnuplot` does: write `script` to `file` and run `command` in a shell
+/// (`windows_command` on Windows), both without waiting for gnuplot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GnuPlotRun {
+    pub file: String,
+    pub script: String,
+    pub command: String,
+    pub windows_command: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct GnuPlot {
+    /// The file of the constructor argument, `__tmp_gnuplot.gpl` by default.
+    file: String,
+    /// `SetPersist`, default true.
+    persist: bool,
     script: String,
     plots: BTreeMap<usize, Vec<DataPlot>>,
     subplots: bool,
@@ -133,6 +150,8 @@ impl GnuPlot {
         }
         script.push('\n');
         Self {
+            file: "__tmp_gnuplot.gpl".into(),
+            persist: true,
             script,
             plots: BTreeMap::from([(0, Vec::new())]),
             subplots: false,
@@ -140,6 +159,51 @@ impl GnuPlot {
             terminal,
             compiled_quirks: false,
         }
+    }
+
+    /// `ChGnuPlot(filename)`: the script goes to `filename`. Rejects a name with a control
+    /// character or a double quote, which would end the quoted name of the shell command
+    /// (the C++ class writes it raw).
+    pub fn with_file(terminal: Terminal, filename: &str) -> Option<Self> {
+        if filename.is_empty() || filename.chars().any(|c| c.is_control() || c == '"') {
+            return None;
+        }
+        let mut plot = Self::new(terminal);
+        plot.file = filename.into();
+        Some(plot)
+    }
+
+    /// The script file name.
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// `SetPersist`: keep the gnuplot window open after the plot (`-persist`).
+    pub fn set_persist(&mut self, state: bool) {
+        self.persist = state;
+    }
+
+    /// The setting of `SetPersist`.
+    pub fn persist(&self) -> bool {
+        self.persist
+    }
+
+    /// `ExecuteGnuplot(script)` with the script as it stands (without a flush): the file,
+    /// its text and the commands that the C++ class passes to `system`.
+    pub fn execute(&self) -> GnuPlotRun {
+        let persist = if self.persist { " -persist" } else { "" };
+        GnuPlotRun {
+            file: self.file.clone(),
+            script: self.script.clone(),
+            command: format!("gnuplot \"{}\"{persist} &", self.file),
+            windows_command: format!("start /b gnuplot \"{}\"{persist}", self.file),
+        }
+    }
+
+    /// The destructor: `FlushPlots`, then `ExecuteGnuplot`.
+    pub fn finish_run(mut self) -> Option<GnuPlotRun> {
+        self.flush()?;
+        Some(self.execute())
     }
 
     fn add(&mut self, text: &str) -> Option<()> {
@@ -504,11 +568,26 @@ pub const MAX_PROGRAM_LINES: usize = 100_000;
 /// `legend settings`, `hide_legend`, `grid dashed width r g b`, `range axis min max auto_min auto_max`,
 /// `aspect ratio`, `square 0|1`, `equal`, `window_title text`, `canvas w h`, `replot`,
 /// `output_window n reset`, `png file w h`, `pdf file`, `eps file w h color`,
-/// `custom file terminal_setting` (a newline is appended to the setting), `subplot rows cols index`, `end_subplot`,
+/// `custom file terminal_setting` (a newline is appended to the setting), `subplot rows cols index`, `end_subplot`, `flush`,
 /// `plot title settings x_values y_values` (values separated by spaces) and
 /// `plot_file file column_x column_y title settings`. Flags are 0 or 1. A program of more than
-/// [MAX_PROGRAM_LINES] lines is refused.
+/// [MAX_PROGRAM_LINES] lines is refused. `file name` (the constructor argument, first line
+/// only) and `persist 0|1` set what [run_from_program] returns.
 pub fn script_from_program(program: &str) -> Option<String> {
+    plot_from_program(program)?.finish()
+}
+
+/// As [script_from_program], with what the destructor runs: the file name, the command,
+/// the Windows command and the script, as lines in that order (the script last).
+pub fn run_from_program(program: &str) -> Option<String> {
+    let run = plot_from_program(program)?.finish_run()?;
+    Some(format!(
+        "{}\n{}\n{}\n{}",
+        run.file, run.command, run.windows_command, run.script
+    ))
+}
+
+fn plot_from_program(program: &str) -> Option<GnuPlot> {
     fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
         s.parse().ok()
     }
@@ -529,6 +608,8 @@ pub fn script_from_program(program: &str) -> Option<String> {
         }
         let fields: Vec<&str> = line.split('\t').collect();
         match fields.as_slice() {
+            ["file", name] if count == 0 => plot = GnuPlot::with_file(Terminal::Wxt, name)?,
+            ["persist", on] => plot.set_persist(flag(on)?),
             ["terminal", "wxt"] => plot.terminal = Terminal::Wxt,
             ["terminal", "qt"] => plot.terminal = Terminal::Qt,
             ["compiled_quirks", on] => plot.set_compiled_quirks(flag(on)?),
@@ -563,6 +644,7 @@ pub fn script_from_program(program: &str) -> Option<String> {
             ["custom", f, t] => plot.output_custom_terminal(f, &format!("{t}\n"))?,
             ["subplot", r, c, i] => plot.start_subplot(num(r)?, num(c)?, num(i)?)?,
             ["end_subplot"] => plot.end_subplot()?,
+            ["flush"] => plot.flush()?,
             ["plot", title, settings, xs, ys] => {
                 plot.plot(&list(xs)?, &list(ys)?, title, settings)?
             }
@@ -572,7 +654,7 @@ pub fn script_from_program(program: &str) -> Option<String> {
             _ => return None,
         }
     }
-    plot.finish()
+    Some(plot)
 }
 
 #[cfg(test)]

@@ -247,6 +247,7 @@ exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-povray-names-program.csv	exchange-povray-names		povray-names-program.csv
 exchange-output-program.csv	exchange-output		output-program.csv
 gnuplot-script.csv	gnuplot-script		gnuplot-script.csv
+gnuplot-run.csv	gnuplot-run		gnuplot-run.csv
 explicit-archive.csv	explicit-archive		explicit-archive.csv
 explicit-slider-bias.csv	slider-assembly	--explicit	explicit-slider-bias.csv
 explicit-slider.csv	slider-assembly	--explicit	explicit-slider.csv

@@ -288,6 +288,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
             continue;
         }
+        if (name === "gnuplot-run") {
+            // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
+            assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),
+                "Invalid gnuplot run row");
+            continue;
+        }
         if (name === "blender-commands") {
             // File, owner before the custom line (-1 for none), its key and its number.
             const [script, owner, key, value] = fields;

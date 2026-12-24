@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13452 | 1981 | 14703 | 52.2% |
-| Rust items | 10489 | 1985 | 17662 | 62.7% |
-| JavaScript items | 12230 | 1986 | 15920 | 56.6% |
-| Tests | 12356 | 2035 | 15745 | 56.0% |
+| Entries | 13448 | 1981 | 14707 | 52.2% |
+| Rust items | 10487 | 1985 | 17664 | 62.7% |
+| JavaScript items | 12228 | 1986 | 15922 | 56.6% |
+| Tests | 12352 | 2035 | 15749 | 56.0% |
 
 The audits of 1523 headers have 30136 entries.
 <!-- audits:end -->
@@ -474,6 +474,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [archive-xml](tests/archive-xml.csv) | 12 × 35 | The same twelve values in ChArchiveOutXML, read by name and rewritten for a second C++ read | [Rust](tests/archive_xml.rs) · [Wasm](tests/archive_xml.mjs) | [Generator](../src/tests/rust/archive-xml.sh) |
 | [archive-binary](tests/archive-binary.csv) | 12 × 35 | The same twelve values in ChArchiveOutBinary, decoded and re-encoded byte for byte | [Rust](tests/archive_binary.rs) · [Wasm](tests/archive_binary.mjs) | [Generator](../src/tests/rust/archive-binary.sh) |
 | [gnuplot-script](tests/gnuplot-script.csv) | 232 × 2 | Every ChGnuPlot command, script lines byte for byte, with the Matlab colour sequence quirk and the data block names that collide across subplots ($x111 in subplots 1 and 11) under compiled_quirks | [Rust](tests/gnuplot_script.rs) · [Wasm](tests/gnuplot_script.mjs) | [Generator](../src/tests/rust/gnuplot-script.sh) |
+| [gnuplot-run](tests/gnuplot-run.csv) | 44 × 4 | The destructor of ChGnuPlot compiled with CHRONO_HAS_GNUPLOT and run with a stand-in gnuplot: the script file name, the arguments of gnuplot (-persist of SetPersist) and the script, for the default file with FlushPlots between two plots, a named file without persistence and an empty plot | [Rust](tests/gnuplot_script.rs) · [Wasm](tests/gnuplot_script.mjs) | [Generator](../src/tests/rust/gnuplot-run.sh) |
 | [exchange-path-samples](tests/exchange-path-samples.csv) | 42 × 5 | Bezier curve samples behind the PovRay sphere sweep. The same scene compares the ChWriterCSV, mesh, curve and body checkpoint text byte for byte | [Rust](tests/exchange_text.rs) · [Wasm](tests/exchange_text.mjs) | [Generator](../src/tests/rust/exchange-text.sh) |
 | [exchange-povray-program](tests/exchange-povray-program.csv) | 147 × 1/2/3/4/5/7/9/10/11/12/13/14/16/19/20/27 | The scene that ChPovRay reads: spheres, an ellipsoid shared by two bodies, a rotated cylinder, boxes, a colored mesh, materials with transparency and a texture, custom commands, a body camera, a particle cloud, a link with frames and resting contacts. The script, ini, asset and two frames of files are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray.sh) |
 | [exchange-povray-names-program](tests/exchange-povray-names-program.csv) | 70 × 1/3/4/11/19 | ChPovRay with a base path, script, picture and data names, start frame 7, a wireframe thickness and custom texts, for a body with a colored wireframe tetrahedron and an uncolored wireframe strip (a degenerate face, an edge of three faces); script, two frames, the script again (base path with a second '/') and a third frame, then a scene with the default names. Every file, its path and the getters are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray-names.sh) |

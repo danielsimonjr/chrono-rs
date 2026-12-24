@@ -1226,7 +1226,11 @@ Every ChGnuPlot command matches the compiled class byte for byte
 (`gnuplot_script.rs`). The compiled `SetColorSequence(2)` sets linetype 6
 twice and never linetype 7; `GnuPlot::set_compiled_quirks(true)`, or the
 program line `compiled_quirks 1`, writes it so. A rejected output call keeps
-the script and the pending plots.
+the script and the pending plots. `GnuPlot::finish_run` gives what the C++
+destructor does: the file name (`GnuPlot::with_file`), the flushed script and
+the shell command with `-persist` (`set_persist`), measured against the
+compiled destructor run with a stand-in gnuplot (`gnuplot-run.sh`); the caller
+writes the file and runs the command. In JavaScript use `runGnuPlot`.
 
 ### HDF5 files without the HDF5 library
 
