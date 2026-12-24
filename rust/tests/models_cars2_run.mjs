@@ -40,6 +40,9 @@ world.resetWheelTerrain(0, Math.fround(0.9));
 // A shaft engine with a simple transmission is refused and leaves the world empty.
 assert.throws(() => system.addVehicleModel("HMMWV_Reduced",
     { tire: "tmeasy", engine: "shafts", transmission: "automaticSimpleMap" }), RangeError);
+// jeep::Cherokee builds shaft brakes for every brake type, which the wheeled vehicle does not install yet.
+assert.throws(() => system.addVehicleModel("Cherokee", { position: [0, 0, 0.5] }), RangeError);
+assert.throws(() => system.addVehicleModel("Cherokee", { brake: "simple", tire: "pac02" }), RangeError);
 const car = system.addVehicleModel("HMMWV_Reduced",
     { tire: "tmeasy", engine: "simpleMap", transmission: "automaticSimpleMap", position: [0, 0, 0.5] });
 assert.ok(car.powertrain);

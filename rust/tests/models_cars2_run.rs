@@ -32,11 +32,14 @@
 //! error of HMMWV_Reduced at 0.4 s to 7e-3 m/s and shifts a gear one row
 //! late.
 use chrono_rs::{
+    coupled::Couplings,
     math::{Frame, Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
     terrain::Terrain,
     vehicle_core::DriverCommands,
     vehicle_models::wrapper::{
-        EngineKind, ModelError, ModelVehicle, TireKind, TransmissionKind, VehicleModel,
+        BrakeType, EngineKind, ModelError, ModelVehicle, TireKind, TransmissionKind, VehicleModel,
     },
 };
 
@@ -241,4 +244,42 @@ fn a_shaft_engine_with_a_simple_transmission_is_refused() {
     assert_eq!(m.vehicle.gear(&m.train), Some(1));
     m.synchronize(&d).unwrap();
     assert_eq!(m.vehicle.map.as_ref().unwrap().output_torque(), 0.);
+}
+
+/// `jeep::Cherokee` selects its classes as the compiled wrapper does: shaft
+/// brakes for both brake types, the simple-map engine and transmission for
+/// every type, TMeasy tires for every non-rigid type. Its vehicle class has
+/// shaft brakes, which the wheeled vehicle does not install yet: Initialize
+/// says so and leaves the system unchanged.
+#[test]
+fn cherokee_selects_the_compiled_classes() {
+    let mut model = VehicleModel::new("Cherokee").unwrap();
+    let parts = model.parts().unwrap();
+    assert_eq!(parts.vehicle, "Cherokee_Vehicle");
+    assert_eq!(parts.engine, Some("Cherokee_EngineSimpleMap"));
+    assert_eq!(
+        parts.transmission,
+        Some("Cherokee_AutomaticTransmissionSimpleMap")
+    );
+    assert_eq!(parts.tire, "Cherokee_TMeasyTire");
+    model.set_tire_type(TireKind::Pac02);
+    model.set_brake_type(BrakeType::Simple);
+    model.set_engine_type(EngineKind::Shafts);
+    assert_eq!(model.parts().unwrap(), parts);
+    model.set_tire_type(TireKind::Rigid);
+    assert_eq!(model.parts().unwrap().tire, "Cherokee_RigidTire");
+    model.set_tire_type(TireKind::TMeasy);
+    let mut world = System::new(-9.81 * Vec3::Z);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let before = format!("{world:?}{train:?}{links:?}");
+    let error = model
+        .initialize_in(&mut world, &mut train, &mut links)
+        .err();
+    assert_eq!(
+        error,
+        Some(ModelError::Unsupported(
+            "shaft brakes on the wheels of a vehicle"
+        ))
+    );
+    assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
 }

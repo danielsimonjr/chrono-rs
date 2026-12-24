@@ -8,7 +8,9 @@
 #    models-tsda.h; a DegressiveDamperForce, which no C++ JSON template reads,
 #    takes the port keys "Damping Coefficient Compression", "Damping
 #    Coefficient Expansion", "Degressivity Compression" and "Degressivity
-#    Expansion" of rust/src/tsda.rs.
+#    Expansion" of rust/src/tsda.rs. jeep.tsv also holds Cherokee_Vehicle after
+#    Initialize: its part classes, the axle and steering locations, wheelbase,
+#    turning radius, steering angle and driven axles.
 #  - cars2.csv: the values of each class from its getters, one row per class:
 #    variant, kind, then the values of the kind:
 #      kind 0 AntirollBarRSD (10): arm mass [kg], arm inertia xyz [kg.m2], arm
@@ -49,12 +51,20 @@
 #      kind 8 LeafspringAxle (34): spindle mass, COM, inertia, radius, width;
 #        axle tube mass, COM, inertia, radius; spring and shock chassis and
 #        axle points; axle inertia, camber and toe, spring and shock rest
-#        lengths.
+#        lengths;
+#      kind 9 RigidPanhardAxle (58): spindle and axle tube as kind 8; Panhard
+#        rod mass, inertia, radius; anti-roll bar mass, inertia, radius,
+#        rotational stiffness and damping; Panhard rod axle and chassis points,
+#        anti-roll bar axle and chassis points; then the elements as kind 8;
+#      kind 10 ToeBarRigidPanhardAxle (91): kind 9 before the elements, then
+#        knuckle mass, COM, inertia, radius, lower, upper and draglink points;
+#        tierod mass, inertia, radius, knuckle point; draglink mass, inertia,
+#        radius, chassis point; then the elements as kind 8.
 #    Variants: 0 BMW_E90_AntiRollBarFront, 1 BMW_E90_AntiRollBarRear, 2
 #    BMW_E90_MacPhersonStrut, 3 Gator_SingleWishbone, 4 Gator_RigidSuspension,
 #    5 Gator_SimpleDriveline, 6 Cherokee_EngineShafts, 7
 #    Cherokee_AutomaticTransmissionShafts, 8 Cherokee_SolidAxleFront, 9
-#    Cherokee_SolidAxleRear.
+#    Cherokee_SolidAxleRear, 10 G500_FrontAxle, 11 G500_RearAxle.
 #  - cars2-driveline.csv: Gator_SimpleDriveline::Synchronize on two axle
 #    shafts: case, left and right shaft speeds [rad/s], driveshaft torque
 #    [N.m], then GetOutputDriveshaftSpeed [rad/s], GetSpindleTorque of the
@@ -112,6 +122,12 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/jeep/Cherokee_AutomaticTransmissionStafts.h"
 #include "chrono_models/vehicle/jeep/Cherokee_SolidAxleFront.h"
 #include "chrono_models/vehicle/jeep/Cherokee_SolidAxleRear.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Vehicle.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/RigidPanhardAxle.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarRigidPanhardAxle.h"
+// The spring and shock functors of the G500 axles are local to their sources.
+#include "chrono_models/vehicle/gclass/G500_FrontAxle.cpp"
+#include "chrono_models/vehicle/gclass/G500_RearAxle.cpp"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -452,6 +468,121 @@ static std::vector<double> leaf_values(LA& x) {
     return v;
 }
 
+// The G500 axles: a linear spring with stops whose one curve m_bump acts in bump and in rebound (the port keys
+// "Bump Stop Curve Data" and "Rebound Stop Curve Data"), and a degressive shock with a compression and an expansion
+// coefficient (the port keys of DegressiveDamperForce). The C++ template description (port false) takes the
+// linear spring with stops and the compression coefficient, which its reader accepts.
+template <class SF, class DF, class A>
+static void g500_elements(Doc& d, A& x, bool port) {
+    auto* s = dynamic_cast<SF*>(x.getSpringForceFunctor().get());
+    auto* k = dynamic_cast<DF*>(x.getShockForceFunctor().get());
+    if (!s || !k)
+        throw std::runtime_error("unexpected G500 functor");
+    d.v3("Spring|Location Chassis", x.getLocation(A::SPRING_C));
+    d.v3("Spring|Location Axle", x.getLocation(A::SPRING_A));
+    d.n("Spring|Free Length", x.getSpringRestLength());
+    d.n("Spring|Spring Coefficient", s->m_spring_constant);
+    d.n("Spring|Minimum Length", s->m_min_length);
+    d.n("Spring|Maximum Length", s->m_max_length);
+    if (port) {
+        d.t("Spring|Bump Stop Curve Data", modeldoc::table(s->m_bump));
+        d.t("Spring|Rebound Stop Curve Data", modeldoc::table(s->m_bump));
+    }
+    d.v3("Shock|Location Chassis", x.getLocation(A::SHOCK_C));
+    d.v3("Shock|Location Axle", x.getLocation(A::SHOCK_A));
+    if (port) {
+        d.n("Shock|Damping Coefficient Compression", k->m_slope_compr);
+        d.n("Shock|Damping Coefficient Expansion", k->m_slope_expand);
+        d.n("Shock|Degressivity Compression", k->m_degres_compr);
+        d.n("Shock|Degressivity Expansion", k->m_degres_expand);
+    } else {
+        d.n("Shock|Damping Coefficient", k->m_slope_compr);
+    }
+    d.n("Axle|Inertia", x.getAxleInertia());
+}
+
+template <class A>
+static void panhard_common(Doc& d, A& x) {
+    spindle_tube(d, x);
+    link(d, "Panhard Rod", x.getPanhardRodMass(), x.getPanhardRodInertia(), x.getPanhardRodRadius());
+    d.v3("Panhard Rod|Location Axle", x.getLocation(A::PANHARD_A));
+    d.v3("Panhard Rod|Location Chassis", x.getLocation(A::PANHARD_C));
+    link(d, "Anti Roll Bar", x.getARBMass(), x.getARBInertia(), x.getARBRadius());
+    d.v3("Anti Roll Bar|Location Axle", x.getLocation(A::ANTIROLL_A));
+    d.v3("Anti Roll Bar|Location Chassis", x.getLocation(A::ANTIROLL_C));
+    d.n("Anti Roll Bar|Rotational Stiffness", x.getARBStiffness());
+    d.n("Anti Roll Bar|Rotational Damping", x.getARBDamping());
+}
+
+template <class A>
+static void panhard_common_values(std::vector<double>& v, A& x) {
+    spindle_tube_values(v, x);
+    v.push_back(x.getPanhardRodMass());
+    push(v, x.getPanhardRodInertia());
+    v.insert(v.end(), {x.getPanhardRodRadius(), x.getARBMass()});
+    push(v, x.getARBInertia());
+    v.insert(v.end(), {x.getARBRadius(), x.getARBStiffness(), x.getARBDamping()});
+    for (auto p : {A::PANHARD_A, A::PANHARD_C, A::ANTIROLL_A, A::ANTIROLL_C})
+        push(v, x.getLocation(p));
+}
+
+using RP = ChRigidPanhardAxle;
+static Doc rear_panhard_doc(const std::string& vehicle, const std::string& name, gclass::G500_RearAxle& x, bool port) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "RigidPanhardAxle");
+    panhard_common(d, x);
+    g500_elements<gclass::GCLASS_SpringForceRear, gclass::GCLASS_ShockForceRear>(d, x, port);
+    return d;
+}
+
+static std::vector<double> rear_panhard_values(RP& x) {
+    std::vector<double> v;
+    panhard_common_values(v, x);
+    element_values(v, x);
+    return v;
+}
+
+using TP = ChToeBarRigidPanhardAxle;
+static Doc front_panhard_doc(const std::string& vehicle, const std::string& name, gclass::G500_FrontAxle& x, bool port) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "ToeBarRigidPanhardAxle");
+    panhard_common(d, x);
+    d.n("Knuckle|Mass", x.getKnuckleMass());
+    d.v3("Knuckle|COM", x.getLocation(TP::KNUCKLE_CM));
+    d.v3("Knuckle|Inertia", x.getKnuckleInertia());
+    d.n("Knuckle|Radius", x.getKnuckleRadius());
+    d.v3("Knuckle|Location Lower", x.getLocation(TP::KNUCKLE_L));
+    d.v3("Knuckle|Location Upper", x.getLocation(TP::KNUCKLE_U));
+    d.v3("Knuckle|Location Draglink", x.getLocation(TP::KNUCKLE_DRL));
+    link(d, "Tierod", x.getTierodMass(), x.getTierodInertia(), x.getTierodRadius());
+    d.v3("Tierod|Location Knuckle", x.getLocation(TP::TIEROD_K));
+    link(d, "Draglink", x.getDraglinkMass(), x.getDraglinkInertia(), x.getDraglinkRadius());
+    d.v3("Draglink|Location Chassis", x.getLocation(TP::DRAGLINK_C));
+    g500_elements<gclass::GCLASS_SpringForceFront, gclass::GCLASS_ShockForceFront>(d, x, port);
+    return d;
+}
+
+static std::vector<double> front_panhard_values(TP& x) {
+    std::vector<double> v;
+    panhard_common_values(v, x);
+    v.push_back(x.getKnuckleMass());
+    push(v, x.getLocation(TP::KNUCKLE_CM));
+    push(v, x.getKnuckleInertia());
+    v.push_back(x.getKnuckleRadius());
+    for (auto p : {TP::KNUCKLE_L, TP::KNUCKLE_U, TP::KNUCKLE_DRL})
+        push(v, x.getLocation(p));
+    v.push_back(x.getTierodMass());
+    push(v, x.getTierodInertia());
+    v.push_back(x.getTierodRadius());
+    push(v, x.getLocation(TP::TIEROD_K));
+    v.push_back(x.getDraglinkMass());
+    push(v, x.getDraglinkInertia());
+    v.push_back(x.getDraglinkRadius());
+    push(v, x.getLocation(TP::DRAGLINK_C));
+    element_values(v, x);
+    return v;
+}
+
 static double difference(const std::vector<double>& a, const std::vector<double>& b) {
     double worst = a.size() == b.size() ? 0 : 1e300;
     for (size_t i = 0; i < a.size() && i < b.size(); i++)
@@ -606,6 +737,47 @@ int main(int, char** argv) {
         jeep::Cherokee_SolidAxleRear r("rear");
         axle(8, leaf_doc("jeep", "Cherokee_SolidAxleRear", r, true), leaf_doc("jeep", "", r, false), r, leaf_values,
              [](const std::string& p) { return std::make_unique<LeafspringAxle>(p); });
+        gclass::G500_FrontAxle gf("front");
+        axle(10, front_panhard_doc("gclass", "G500_FrontAxle", gf, true), front_panhard_doc("gclass", "", gf, false), gf,
+             front_panhard_values, [](const std::string& p) { return std::make_unique<ToeBarRigidPanhardAxle>(p); });
+        gclass::G500_RearAxle gr("rear");
+        axle(9, rear_panhard_doc("gclass", "G500_RearAxle", gr, true), rear_panhard_doc("gclass", "", gr, false), gr,
+             rear_panhard_values, [](const std::string& p) { return std::make_unique<RigidPanhardAxle>(p); });
+    }
+    {
+        // Cherokee_Vehicle after Initialize: the part classes of Cherokee_Vehicle::Create (the SIMPLE brake type
+        // falls through to the shaft brakes), the axle and steering locations, the limits and the driven axles.
+        jeep::Cherokee_Vehicle v(false, BrakeType::SHAFTS);
+        v.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
+        Doc d;
+        modeldoc::header(d, "jeep", "Cherokee_Vehicle", "Vehicle", "WheeledVehicle");
+        d.s("Chassis|Input File", "Cherokee_Chassis");
+        const char* susp[2] = {"Cherokee_SolidAxleFront", "Cherokee_SolidAxleRear"};
+        for (int i = 0; i < 2; i++) {
+            const std::string k = "Axles[" + std::to_string(i) + "]|";
+            const auto& a = *v.GetAxle(i);
+            if (a.m_wheels.size() != 2 || a.m_antirollbar)
+                throw std::runtime_error("unexpected Cherokee axle");
+            d.s(k + "Suspension Input File", susp[i]);
+            d.v3(k + "Suspension Location", a.m_suspension->GetRelPosition());
+            if (i == 0)
+                d.n(k + "Steering Index", 0);
+            d.s(k + "Left Wheel Input File", "Cherokee_Wheel");
+            d.s(k + "Right Wheel Input File", "Cherokee_Wheel");
+            d.s(k + "Left Brake Input File", "Cherokee_BrakeShafts");
+            d.s(k + "Right Brake Input File", "Cherokee_BrakeShafts");
+        }
+        d.s("Steering Subsystems[0]|Input File", "Cherokee_Steering");
+        d.v3("Steering Subsystems[0]|Location", v.GetSteering(0)->GetRelTransform().GetPos());
+        const ChQuaternion<> q = v.GetSteering(0)->GetRelTransform().GetRot();
+        d.v("Steering Subsystems[0]|Orientation", {q.e0(), q.e1(), q.e2(), q.e3()});
+        d.n("Wheelbase", v.GetWheelbase());
+        d.n("Minimum Turning Radius", v.GetMinTurningRadius());
+        d.n("Maximum Steering Angle (deg)", v.GetMaxSteeringAngle() * CH_RAD_TO_DEG);
+        d.s("Driveline|Input File", "Cherokee_Driveline4WD");
+        const auto& driven = v.GetDriveline()->GetDrivenAxleIndexes();
+        d.v("Driveline|Suspension Indexes", std::vector<double>(driven.begin(), driven.end()));
+        d.tsv(table(d));
     }
     std::remove(file.c_str());
     for (auto& t : tables)
@@ -621,8 +793,6 @@ models="$root/src/chrono_models/vehicle"
     -isystem "$eigen" "$tmp/reference.cpp" "$models/bmw/BMW_E90_AntiRollBarFront.cpp" \
     "$models/bmw/BMW_E90_AntiRollBarRear.cpp" "$models/bmw/BMW_E90_MacPhersonStrut.cpp" \
     "$models/gator/Gator_SingleWishbone.cpp" "$models/gator/Gator_RigidSuspension.cpp" \
-    "$models/gator/Gator_SimpleDriveline.cpp" "$models/jeep/Cherokee_EngineShafts.cpp" \
-    "$models/jeep/Cherokee_AutomaticTransmissionStafts.cpp" "$models/jeep/Cherokee_SolidAxleFront.cpp" \
-    "$models/jeep/Cherokee_SolidAxleRear.cpp" \
+    "$models/gator/Gator_SimpleDriveline.cpp" "$models"/jeep/*.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"

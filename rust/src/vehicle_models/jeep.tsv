@@ -116,3 +116,28 @@ jeep	Cherokee_SolidAxleRear	Shock|Damping Coefficient Expansion	n	8189.490176999
 jeep	Cherokee_SolidAxleRear	Shock|Degressivity Compression	n	3
 jeep	Cherokee_SolidAxleRear	Shock|Degressivity Expansion	n	1
 jeep	Cherokee_SolidAxleRear	Axle|Inertia	n	0.40000000000000002
+jeep	Cherokee_Vehicle	Name	s	Cherokee_Vehicle
+jeep	Cherokee_Vehicle	Type	s	Vehicle
+jeep	Cherokee_Vehicle	Template	s	WheeledVehicle
+jeep	Cherokee_Vehicle	Chassis|Input File	s	Cherokee_Chassis
+jeep	Cherokee_Vehicle	Axles[0]|Suspension Input File	s	Cherokee_SolidAxleFront
+jeep	Cherokee_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+jeep	Cherokee_Vehicle	Axles[0]|Steering Index	n	0
+jeep	Cherokee_Vehicle	Axles[0]|Left Wheel Input File	s	Cherokee_Wheel
+jeep	Cherokee_Vehicle	Axles[0]|Right Wheel Input File	s	Cherokee_Wheel
+jeep	Cherokee_Vehicle	Axles[0]|Left Brake Input File	s	Cherokee_BrakeShafts
+jeep	Cherokee_Vehicle	Axles[0]|Right Brake Input File	s	Cherokee_BrakeShafts
+jeep	Cherokee_Vehicle	Axles[1]|Suspension Input File	s	Cherokee_SolidAxleRear
+jeep	Cherokee_Vehicle	Axles[1]|Suspension Location	v	-2.5779999999999998,0,0
+jeep	Cherokee_Vehicle	Axles[1]|Left Wheel Input File	s	Cherokee_Wheel
+jeep	Cherokee_Vehicle	Axles[1]|Right Wheel Input File	s	Cherokee_Wheel
+jeep	Cherokee_Vehicle	Axles[1]|Left Brake Input File	s	Cherokee_BrakeShafts
+jeep	Cherokee_Vehicle	Axles[1]|Right Brake Input File	s	Cherokee_BrakeShafts
+jeep	Cherokee_Vehicle	Steering Subsystems[0]|Input File	s	Cherokee_Steering
+jeep	Cherokee_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+jeep	Cherokee_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+jeep	Cherokee_Vehicle	Wheelbase	n	2.5779999999999998
+jeep	Cherokee_Vehicle	Minimum Turning Radius	n	4.3977500000000003
+jeep	Cherokee_Vehicle	Maximum Steering Angle (deg)	n	37.610210179536523
+jeep	Cherokee_Vehicle	Driveline|Input File	s	Cherokee_Driveline4WD
+jeep	Cherokee_Vehicle	Driveline|Suspension Indexes	v	0,1

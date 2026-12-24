@@ -12,7 +12,8 @@
 //! One table test covers every class: the values of each row are read back
 //! from the description that [vehicle_models::json] gives, and through the
 //! port reader of its template ([AntirollBarSpec], [StrutSpec],
-//! [SingleSpec], [RigidAxleSpec], [SimpleDriveline]). `StrutSpec` has no
+//! [SingleSpec], [RigidAxleSpec], [SimpleDriveline], [ShaftPowertrainSpec],
+//! [SolidSpec], [LeafSpec], [GuidedSpec]). `StrutSpec` has no
 //! tierod bodies; the test reads `BMW_E90_MacPhersonStrut` without its tierod
 //! body keys and checks that the reader refuses the full description.
 //!
@@ -23,7 +24,10 @@
 //! and the bias ramp.
 use chrono_rs::{
     antiroll::AntirollBarSpec,
-    axle::{LeafSpec, RigidAxleSpec, SingleSpec, SolidSpec, Spindle, StrutSpec},
+    axle::{
+        GuidanceSpec, GuidedSpec, LeafSpec, PanhardSpec, PanhardSupport, RigidAxleSpec, SingleSpec,
+        SolidSpec, Spindle, StrutSpec,
+    },
     driveline::{SimpleDriveline, SimpleLine},
     json::Value,
     math::Vec3,
@@ -33,7 +37,7 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [(&str, usize); 10] = [
+const CLASSES: [(&str, usize); 12] = [
     ("BMW_E90_AntiRollBarFront", 0),
     ("BMW_E90_AntiRollBarRear", 0),
     ("BMW_E90_MacPhersonStrut", 1),
@@ -44,9 +48,11 @@ const CLASSES: [(&str, usize); 10] = [
     ("Cherokee_AutomaticTransmissionShafts", 6),
     ("Cherokee_SolidAxleFront", 7),
     ("Cherokee_SolidAxleRear", 8),
+    ("G500_FrontAxle", 10),
+    ("G500_RearAxle", 9),
 ];
 /// Number of values of each kind.
-const COUNTS: [usize; 9] = [10, 69, 55, 10, 2, 40, 53, 117, 34];
+const COUNTS: [usize; 11] = [10, 69, 55, 10, 2, 40, 53, 117, 34, 58, 91];
 /// Speeds of the shaft engine maps in the descriptions are in RPM.
 const RPM: f64 = std::f64::consts::TAU / 60.;
 const TOLERANCE: f64 = 1e-15;
@@ -234,9 +240,29 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
                 points(&mut v, d, &format!("Torque Converter|{k}"), 1.);
             }
         }
-        7 | 8 => {
+        7..=10 => {
             spindle(d, &mut v);
             body(d, "Axle Tube", true, &mut v);
+            if kind >= 9 {
+                body(d, "Panhard Rod", false, &mut v);
+                body(d, "Anti Roll Bar", false, &mut v);
+                v.push(num(d, "Anti Roll Bar|Rotational Stiffness"));
+                v.push(num(d, "Anti Roll Bar|Rotational Damping"));
+                for p in ["Panhard Rod", "Anti Roll Bar"] {
+                    v.extend(vec3(d, &format!("{p}|Location Axle")));
+                    v.extend(vec3(d, &format!("{p}|Location Chassis")));
+                }
+            }
+            if kind == 10 {
+                body(d, "Knuckle", true, &mut v);
+                for p in ["Lower", "Upper", "Draglink"] {
+                    v.extend(vec3(d, &format!("Knuckle|Location {p}")));
+                }
+                body(d, "Tierod", false, &mut v);
+                v.extend(vec3(d, "Tierod|Location Knuckle"));
+                body(d, "Draglink", false, &mut v);
+                v.extend(vec3(d, "Draglink|Location Chassis"));
+            }
             if kind == 7 {
                 body(d, "Knuckle", true, &mut v);
                 v.extend(vec3(d, "Knuckle|Location Lower"));
@@ -478,26 +504,88 @@ fn read(kind: usize, text: &str) -> Vec<f64> {
         8 => {
             let s = LeafSpec::from_json(text).unwrap();
             assert!(s.steering.is_none());
+            leaf_values(&s, &mut v);
+        }
+        9 | 10 => {
+            let g = GuidedSpec::from_json(text).unwrap();
+            let GuidanceSpec::Panhard(PanhardSpec {
+                rod,
+                chassis,
+                axle,
+                support:
+                    PanhardSupport::Planar {
+                        arm,
+                        chassis: bar_chassis,
+                        axle: bar_axle,
+                        stiffness,
+                        damping,
+                    },
+            }) = g.guidance
+            else {
+                panic!("{kind}: not a rigid Panhard axle")
+            };
+            let s = &g.base;
             spindle_spec(&s.spindle, &mut v);
             v.push(s.tube.mass);
             v.extend(xyz(s.tube.com));
             v.extend(xyz(s.tube.inertia));
             v.push(s.tube.radius);
-            for e in [&s.spring, &s.shock] {
-                v.extend(xyz(e.chassis));
-                v.extend(xyz(e.axle));
+            for t in [rod, arm] {
+                v.push(t.mass);
+                v.extend(xyz(t.inertia));
+                v.push(t.radius);
             }
-            v.extend([
-                s.axle_inertia,
-                s.camber,
-                s.toe,
-                s.spring.law.rest_length,
-                s.shock.law.rest_length,
-            ]);
+            v.extend([stiffness, damping]);
+            for p in [axle, chassis, bar_axle, bar_chassis] {
+                v.extend(xyz(p));
+            }
+            assert_eq!(s.steering.is_some(), kind == 10);
+            if let Some(t) = &s.steering {
+                v.push(t.knuckle.mass);
+                v.extend(xyz(t.knuckle.com));
+                v.extend(xyz(t.knuckle.inertia));
+                v.push(t.knuckle.radius);
+                for p in [t.lower, t.upper, t.drag_knuckle] {
+                    v.extend(xyz(p));
+                }
+                for (rod, p) in [(t.tierod, t.tierod_knuckle), (t.draglink, t.drag_chassis)] {
+                    v.push(rod.mass);
+                    v.extend(xyz(rod.inertia));
+                    v.push(rod.radius);
+                    v.extend(xyz(p));
+                }
+            }
+            leaf_elements(s, &mut v);
         }
         _ => unreachable!(),
     }
     v
+}
+
+/// The spindle, tube and element values of a leaf spring axle.
+fn leaf_values(s: &LeafSpec, v: &mut Vec<f64>) {
+    spindle_spec(&s.spindle, v);
+    v.push(s.tube.mass);
+    v.extend(xyz(s.tube.com));
+    v.extend(xyz(s.tube.inertia));
+    v.push(s.tube.radius);
+    leaf_elements(s, v);
+}
+
+/// The spring and shock points, axle inertia, camber, toe and rest lengths
+/// of a leaf spring axle.
+fn leaf_elements(s: &LeafSpec, v: &mut Vec<f64>) {
+    for e in [&s.spring, &s.shock] {
+        v.extend(xyz(e.chassis));
+        v.extend(xyz(e.axle));
+    }
+    v.extend([
+        s.axle_inertia,
+        s.camber,
+        s.toe,
+        s.spring.law.rest_length,
+        s.shock.law.rest_length,
+    ]);
 }
 
 fn close(actual: f64, expected: f64, tolerance: f64) -> f64 {
@@ -546,6 +634,10 @@ fn law(kind: usize, text: &str, element: usize) -> ForceLaw {
             let s = LeafSpec::from_json(text).unwrap();
             [s.spring.law, s.shock.law][element].clone()
         }
+        9 | 10 => {
+            let s = GuidedSpec::from_json(text).unwrap().base;
+            [s.spring.law, s.shock.law][element].clone()
+        }
         _ => panic!("kind {kind} has no force element"),
     }
 }
@@ -568,7 +660,7 @@ fn model_cars2_forces_match_cpp() {
         worst = worst.max(err);
         count += 1;
     }
-    assert_eq!(count, 112);
+    assert_eq!(count, 168);
     eprintln!("{count} forces, largest relative error {worst:e}");
 }
 

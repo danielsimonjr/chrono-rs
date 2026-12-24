@@ -71,7 +71,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
 | src/chrono_models/vehicle/feda | 16 | 211 | 137 | 15 | 59 | 30.1% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 54 | 16 | 87 | 61.7% |
-| src/chrono_models/vehicle/gclass | 14 | 134 | 63 | 15 | 56 | 47.1% |
+| src/chrono_models/vehicle/gclass | 14 | 134 | 59 | 15 | 60 | 50.4% |
 | src/chrono_models/vehicle/generic | 4 | 34 | 22 | 4 | 8 | 26.7% |
 | src/chrono_models/vehicle/generic/brake | 2 | 7 | 0 | 2 | 5 | 100.0% |
 | src/chrono_models/vehicle/generic/driveline | 3 | 25 | 0 | 3 | 22 | 100.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 10812 | 2787 | 16748 | 60.8% |
+| **All folders** | 1523 | 30347 | 10808 | 2787 | 16752 | 60.8% |
 
 ## Entries by header
 
@@ -890,8 +890,8 @@ item or a test that never names the item.
 | [G500_Chassis.h](G500_Chassis.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [G500_Driveline4WD.h](G500_Driveline4WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [G500_EngineSimpleMap.h](G500_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [G500_FrontAxle.h](G500_FrontAxle.h.tsv) | 3 | 2 | 1 | 0 | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [G500_RearAxle.h](G500_RearAxle.h.tsv) | 3 | 2 | 1 | 0 | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [G500_FrontAxle.h](G500_FrontAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
+| [G500_RearAxle.h](G500_RearAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [G500_RigidTire.h](G500_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [G500_RotaryArm.h](G500_RotaryArm.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [G500_TMeasyTire.h](G500_TMeasyTire.h.tsv) | 18 | 8 | 2 | 8 | 8 / 2 / 8 | 8 / 2 / 8 | 8 / 2 / 8 | 50.0% | 50.0% | 50.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 10812 | 2787 | 16748 | 8532 / 2791 / 19024 | 9871 / 2797 / 17679 | 10001 / 2842 / 17504 | 69.0% | 64.2% | 63.6% |
+| **All reviewed declarations** | 30347 | 10808 | 2787 | 16752 | 8528 / 2791 / 19028 | 9867 / 2797 / 17683 | 9997 / 2842 / 17508 | 69.1% | 64.2% | 63.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -24,7 +24,10 @@
 //! (`SetChassisCollisionType` other than NONE: the descriptions hold no
 //! shapes), SMC contact, rigid and Fiala tires on the wheels of a vehicle
 //! (the wheels of [crate::wheeled::WheeledVehicle] take TMeasy and handling
-//! tires), a tire step size other than the step of the system (the port
+//! tires), shaft brakes (`BrakeType::SHAFTS` and the vehicle classes that
+//! build them for every brake type, such as `Cherokee_Vehicle`: the wheeled
+//! vehicle installs simple hub brakes only), a tire step size other than the
+//! step of the system (the port
 //! tires integrate over the system step), initial wheel speeds other than
 //! zero, brake locking, and a shaft engine with a transmission without shafts
 //! or the reverse. A simple engine and transmission (`SIMPLE_MAP`, `SIMPLE`,
@@ -49,7 +52,7 @@ use crate::{
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::{HandlingModel, Side, TMeasyModel},
-    wheeled::{VehicleSpec, WheeledVehicle},
+    wheeled::{ShaftVehicleSpec, VehicleSpec, WheeledVehicle},
 };
 
 pub use super::BrakeType;
@@ -261,10 +264,73 @@ const HMMWV: &[ModelClasses] = &[
     },
 ];
 
+/// The Jeep Cherokee wrapper (`jeep::Cherokee`): one vehicle class with shaft
+/// brakes, whose `Create` falls through from the simple to the shaft brakes,
+/// the simple-map engine and transmission for every engine and transmission
+/// type (the wrapper has no setter for them), and the TMeasy tire for every
+/// type but the rigid ones ("Unsupported Tire Model Type! Switching to
+/// TMeasy.").
+const CHEROKEE: &[ModelClasses] = &[ModelClasses {
+    name: "Cherokee",
+    vehicles: &[
+        (
+            (DriveKind::Awd, BrakeType::Shafts, SteeringKind::RotaryArm),
+            "Cherokee_Vehicle",
+        ),
+        (
+            (DriveKind::Awd, BrakeType::Simple, SteeringKind::RotaryArm),
+            "Cherokee_Vehicle",
+        ),
+    ],
+    engines: &[
+        (EngineKind::Shafts, "Cherokee_EngineSimpleMap"),
+        (EngineKind::SimpleMap, "Cherokee_EngineSimpleMap"),
+        (EngineKind::Simple, "Cherokee_EngineSimpleMap"),
+    ],
+    transmissions: &[
+        (
+            TransmissionKind::AutomaticShafts,
+            "Cherokee_AutomaticTransmissionSimpleMap",
+        ),
+        (
+            TransmissionKind::AutomaticSimpleMap,
+            "Cherokee_AutomaticTransmissionSimpleMap",
+        ),
+        (
+            TransmissionKind::AutomaticSimpleCvt,
+            "Cherokee_AutomaticTransmissionSimpleMap",
+        ),
+        (
+            TransmissionKind::ManualShafts,
+            "Cherokee_AutomaticTransmissionSimpleMap",
+        ),
+    ],
+    tires: &[
+        (TireKind::Rigid, "Cherokee_RigidTire"),
+        (TireKind::RigidMesh, "Cherokee_RigidTire"),
+        (TireKind::Fiala, "Cherokee_TMeasyTire"),
+        (TireKind::TMeasy, "Cherokee_TMeasyTire"),
+        (TireKind::TMsimple, "Cherokee_TMeasyTire"),
+        (TireKind::Pac89, "Cherokee_TMeasyTire"),
+        (TireKind::Pac02, "Cherokee_TMeasyTire"),
+        (TireKind::Ancf, "Cherokee_TMeasyTire"),
+        (TireKind::Ancf4Lumped, "Cherokee_TMeasyTire"),
+        (TireKind::Reissner, "Cherokee_TMeasyTire"),
+    ],
+    defaults: ModelOptions {
+        brake: BrakeType::Shafts,
+        steering: SteeringKind::RotaryArm,
+        engine: EngineKind::SimpleMap,
+        transmission: TransmissionKind::AutomaticSimpleMap,
+        tire: TireKind::TMeasy,
+        ..HMMWV_DEFAULTS
+    },
+}];
+
 /// The wrapper classes of the port, one list per model family: a family adds
 /// its list here and its constants above, so that two families never edit
 /// the same lines.
-const FAMILIES: &[&[ModelClasses]] = &[HMMWV];
+const FAMILIES: &[&[ModelClasses]] = &[HMMWV, CHEROKEE];
 
 fn models() -> impl Iterator<Item = &'static ModelClasses> {
     FAMILIES.iter().flat_map(|family| family.iter())
@@ -517,12 +583,14 @@ impl VehicleModel {
         }
         let power = match (parts.engine, parts.transmission) {
             (Some(e), Some(t)) => {
-                let shafts = (
-                    o.engine == EngineKind::Shafts,
-                    o.transmission == TransmissionKind::AutomaticShafts,
-                );
                 let (e, t) = (super::json(e), super::json(t));
                 let (e, t) = e.zip(t).ok_or(ModelError::Invalid)?;
+                // The templates of the classes, not the options, pick the
+                // powertrain: a wrapper may build one class for every type.
+                let shafts = (
+                    template(&e)? == "EngineShafts",
+                    template(&t)?.ends_with("TransmissionShafts"),
+                );
                 match shafts {
                     (true, true) => Some(Power::Shafts(
                         ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?,
@@ -543,7 +611,13 @@ impl VehicleModel {
         let text = super::json(parts.vehicle).ok_or(ModelError::Invalid)?;
         let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let spec = VehicleSpec::from_json(&text, &catalog).ok_or(ModelError::Invalid)?;
+        let Some(spec) = VehicleSpec::from_json(&text, &catalog) else {
+            // The wheeled vehicle installs simple hub brakes only.
+            return Err(match ShaftVehicleSpec::from_json(&text, &catalog) {
+                Some(_) => ModelError::Unsupported("shaft brakes on the wheels of a vehicle"),
+                None => ModelError::Invalid,
+            });
+        };
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
         let (frame, speed) = (o.init_position, o.init_fwd_vel);
@@ -590,11 +664,15 @@ impl VehicleModel {
             super::json(class)
         }
         .ok_or(ModelError::Invalid)?;
-        match self.options.tire {
-            TireKind::TMeasy => Ok(Tire::TMeasy(
+        // The template of the class, not the option, picks the model: a
+        // wrapper that falls back to another tire class for an option (as
+        // `jeep::Cherokee` builds TMeasy tires for every non-rigid type) is
+        // built as C++ builds it.
+        match template(&text)?.as_str() {
+            "TMeasyTire" => Ok(Tire::TMeasy(
                 TMeasyModel::from_json(&text).ok_or(ModelError::Invalid)?,
             )),
-            TireKind::TMsimple | TireKind::Pac89 | TireKind::Pac02 => {
+            "TMsimpleTire" | "Pac89Tire" | "Pac02Tire" => {
                 let tir = |file: &str| super::tir(file).map(str::to_owned);
                 Ok(Tire::Handling(
                     HandlingModel::from_json_with(&text, false, tir).ok_or(ModelError::Invalid)?,
@@ -605,6 +683,13 @@ impl VehicleModel {
             )),
         }
     }
+}
+
+/// The `Template` of a class description.
+fn template(text: &str) -> Result<String, ModelError> {
+    let json = crate::json::Value::parse(text).ok_or(ModelError::Invalid)?;
+    let template = json.get("Template").and_then(|t| t.as_str());
+    template.map(str::to_owned).ok_or(ModelError::Invalid)
 }
 
 /// The powertrain that `Initialize` installs.
