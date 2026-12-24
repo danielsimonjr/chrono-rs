@@ -74,6 +74,8 @@ for (const bad of ["friction,x", "visualization,lines", "nothing", "families,1",
 }
 await assert.rejects(() => openSimShapes(module, "<OpenSimDocument/>", "shapes"));
 await assert.rejects(() => openSimShapes(module, deck, "shapes\ndeck\nx"));
+// A valid program that prints nothing gives no rows, not a refusal.
+assert.deepEqual(await openSimShapes(module, deck, "collision,1\nverbose,1"), []);
 // Memory: the largest document (8 MiB) and the largest output stay below 96 MiB of Wasm
 // memory; one byte more of document, or more than 8 MiB of output, is refused.
 {
@@ -111,12 +113,12 @@ await assert.rejects(() => openSimShapes(module, deck, "shapes\ndeck\nx"));
     const accepted = run(`collision,1\nvisualization,primitives\nverbose,1\nshapes\nreport\nconsole\ndeck\n${text}`);
     assert.ok(accepted > 1 << 20, `${accepted}`);
     // Mesh rows with a long folder exceed the 8 MiB output.
-    assert.equal(run(`visualization,mesh\nfile,${"d".repeat(1000)}/x.osim\nshapes\ndeck\n${text}`), 0);
-    assert.equal(run(`shapes\ndeck\n${text} `), 0);
+    assert.equal(run(`visualization,mesh\nfile,${"d".repeat(1000)}/x.osim\nshapes\ndeck\n${text}`), -1);
+    assert.equal(run(`shapes\ndeck\n${text} `), -1);
     // The raw export takes a program of 1 MiB with the largest document and refuses one byte more.
     const exact = `${"verbose,0\n".repeat(104857)}report`;
     assert.equal(exact.length, 1 << 20);
     assert.ok(run(`${exact}\ndeck\n${text}`) > 0);
-    assert.equal(run(`${"verbose,0\n".repeat(104856)}method,nsc\nreport\ndeck\n${text}`), 0);
+    assert.equal(run(`${"verbose,0\n".repeat(104856)}method,nsc\nreport\ndeck\n${text}`), -1);
 }
 console.log("OpenSim shapes, report and console checks passed");

@@ -53,6 +53,8 @@ const doc = await adamsShapes(module, deck, "shapes\nlists");
 const box = doc.find(r => r[0] === "shape" && r[2] === 2);
 assert.ok(Math.abs(box[6] - 2) < 1e-14 && Math.abs(box[7] - 0.1) < 1e-14 && Math.abs(box[8] - 0.2) < 1e-14);
 assert.deepEqual(doc.at(-1), ["lists", 2, 1]);
+// A valid program that prints nothing gives no rows, not a refusal.
+assert.deepEqual(await adamsShapes(module, deck, "verbose,1"), []);
 for (const bad of ["visualization,all", "get", "nothing"]) {
     await assert.rejects(() => adamsShapes(module, deck, bad));
 }
@@ -80,12 +82,12 @@ await assert.rejects(() => adamsShapes(module, "ADAMS/View model name: x\nEND\n"
         return size;
     };
     assert.ok(run(`lists\nreport\ndeck\n${text}`) > 0);
-    assert.equal(run(`shapes\ndeck\n${text}`), 0);
-    assert.equal(run(`lists\ndeck\n${text}!`), 0);
+    assert.equal(run(`shapes\ndeck\n${text}`), -1);
+    assert.equal(run(`lists\ndeck\n${text}!`), -1);
     // The raw export takes a program of 1 MiB with the largest deck and refuses one byte more.
     const exact = "visualization,none\n".repeat(5) + Array(174747).fill("lists").join("\n");
     assert.equal(exact.length, 1 << 20);
     assert.ok(run(`${exact}\ndeck\n${text}`) > 0);
-    assert.equal(run(`${Array(174763).fill("lists").join("\n")}\ndeck\n${text}`), 0);
+    assert.equal(run(`${Array(174763).fill("lists").join("\n")}\ndeck\n${text}`), -1);
 }
 console.log("ADAMS shapes, lists and report checks passed");

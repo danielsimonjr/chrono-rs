@@ -26323,7 +26323,9 @@ export async function adamsShapes(source, text, program) {
         program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
     const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
     check(typeof wasm.adams_shapes === "function");
-    return exchangeText(wasm, wasm.adams_shapes()).split("\n").filter(Boolean).map(line => {
+    const size = wasm.adams_shapes();
+    check(Number.isInteger(size) && size >= 0);
+    return (size === 0 ? "" : exchangeText(wasm, size)).split("\n").filter(Boolean).map(line => {
         const comma = line.indexOf(",");
         const kind = line.slice(0, comma), rest = line.slice(comma + 1);
         if (kind === "report" || kind === "console") return [kind, rest];
@@ -26392,7 +26394,9 @@ export async function openSimShapes(source, text, program) {
         program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
     const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
     check(typeof wasm.opensim_shapes === "function");
-    return exchangeText(wasm, wasm.opensim_shapes()).split("\n").filter(Boolean).map(line => {
+    const size = wasm.opensim_shapes();
+    check(Number.isInteger(size) && size >= 0);
+    return (size === 0 ? "" : exchangeText(wasm, size)).split("\n").filter(Boolean).map(line => {
         const comma = line.indexOf(",");
         const kind = line.slice(0, comma);
         const rest = line.slice(comma + 1);
