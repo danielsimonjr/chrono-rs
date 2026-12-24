@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class SYN_API SynCopterAgent : public SynAgent	39	rust/src/synchrono/agents.rs StateAgent (owner) + rust/src/synchrono/zombie.rs Zombie (zombie)	createSynZombies	rust/tests/synchrono_run.rs + rust/tests/synchrono_run.mjs — Owner and zombie are separate Rust types.
 SynCopterAgent(chrono::copter::Copter<6>* copter = nullptr)	44	rust/src/synchrono/agents.rs StateAgent::new	missing	rust/tests/synchrono_run.rs + rust/tests/synchrono_run.mjs — Takes the description; no copter model.
-virtual ~SynCopterAgent()	47	rust/src/synchrono/agents.rs StateAgent (Drop)	missing	missing — Nothing to release.
+virtual ~SynCopterAgent()	47	missing — n/a: destructor; nothing to release beyond owned values	missing — n/a: destructor; nothing to release beyond owned values	missing — n/a: destructor; nothing to release beyond owned values
 virtual void InitializeZombie(ChSystem* system) override	53	rust/src/synchrono/zombie.rs Zombie::create	createSynZombies create	rust/tests/synchrono_zombies.rs + rust/tests/synchrono_zombies.mjs — A ChBody chassis (no COM offset) and one body per propeller.
 virtual void SynchronizeZombie(std::shared_ptr<SynMessage> message) override	60	rust/src/synchrono/zombie.rs Zombie::synchronize	createSynZombies synchronize	rust/tests/synchrono_zombies.rs + rust/tests/synchrono_zombies.mjs — SetCoordsys of each body: same frames, exactly. More propellers than bodies are refused.
 virtual void Update() override	65	rust/src/synchrono/agents.rs StateAgent::set_state	missing	rust/tests/synchrono_run.rs + rust/tests/synchrono_run.mjs — The caller gives the poses with their derivatives (SynPose::GetFrame returns a reference, so the C++ derivatives reach the message).

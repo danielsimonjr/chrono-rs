@@ -8,10 +8,10 @@ size_t element_size = 0	61	rust/src/ros/reader.rs BlobView::element_size	rosMess
 SizeBytes() const	62	rust/src/ros/reader.rs BlobView::size_bytes	rosMessageRead "blob"	rust/tests/ros_message.rs read_values_and_errors_equal_cpp + rust/tests/ros_message.mjs — names BlobView and size_bytes.
 class MessageBuilder	68	rust/src/ros/message.rs MessageBuilder	rosMessageBuild	rust/tests/ros_message.rs built_messages_and_errors_equal_cpp + rust/tests/ros_message.mjs — names MessageBuilder: the bytes and every exception text equal the compiled class.
 MessageBuilder(std::shared_ptr<const Schema> schema)	71	rust/src/ros/message.rs MessageBuilder::root	rosMessageBuild	rust/tests/ros_message.rs schema_lookups_equal_cpp + rust/tests/ros_message.mjs — names MessageBuilder::root: a schema without a root gives the C++ text.
-MessageBuilder(MessageBuilder&&) = default	73	missing	missing	missing — n/a: move of a value type.
-operator=(MessageBuilder&&) = default	74	missing	missing	missing — n/a: move assignment of a value type.
-MessageBuilder(const MessageBuilder&) = delete	75	missing	missing	missing — n/a: copy of a value type.
-operator=(const MessageBuilder&) = delete	76	missing	missing	missing — n/a: assignment of a value type.
+MessageBuilder(MessageBuilder&&) = default	73	missing — n/a: move of a value type.	missing — n/a: move of a value type.	missing — n/a: move of a value type.
+operator=(MessageBuilder&&) = default	74	missing — n/a: move assignment of a value type.	missing — n/a: move assignment of a value type.	missing — n/a: move assignment of a value type.
+MessageBuilder(const MessageBuilder&) = delete	75	missing — n/a: copy of a value type.	missing — n/a: copy of a value type.	missing — n/a: copy of a value type.
+operator=(const MessageBuilder&) = delete	76	missing — n/a: assignment of a value type.	missing — n/a: assignment of a value type.	missing — n/a: assignment of a value type.
 SetBool(const std::string& path, bool value)	80	rust/src/ros/message.rs MessageBuilder::set_bool	rosMessageBuild "bool"	rust/tests/ros_message.rs built_messages_and_errors_equal_cpp + rust/tests/ros_message.mjs — names MessageBuilder and set_bool: the bytes and every exception text equal the compiled class.
 SetInt(const std::string& path, int64_t value)	82	rust/src/ros/message.rs MessageBuilder::set_i64	rosMessageBuild "int"	rust/tests/ros_message.rs built_messages_and_errors_equal_cpp + rust/tests/ros_message.mjs — names MessageBuilder and set_i64: the bytes and every exception text equal the compiled class.
 SetUInt(const std::string& path, uint64_t value)	83	rust/src/ros/message.rs MessageBuilder::set_u64	rosMessageBuild "uint"	rust/tests/ros_message.rs built_messages_and_errors_equal_cpp + rust/tests/ros_message.mjs — names MessageBuilder and set_u64: the bytes and every exception text equal the compiled class.

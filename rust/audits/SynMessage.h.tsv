@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 typedef flatbuffers::Offset<SynFlatBuffers::Message> FlatBufferMessage	35	rust/src/synchrono/fb.rs Offset	missing	rust/tests/synchrono_messages.rs (not named) — Crate-internal offset without a type tag. Reached through encode_buffer: the byte equality test covers it.
 class SYN_API SynMessage	40	rust/src/synchrono/messages.rs Envelope + rust/src/synchrono/messages.rs Payload	createSynMessages.decode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — Envelope holds both keys. The Payload variant replaces the C++ subclass and the virtual calls.
-~SynMessage()	43	missing	missing	missing — Rust drops the value automatically.
+~SynMessage()	43	missing — n/a: destructor; nothing to release beyond owned values	missing — n/a: destructor; nothing to release beyond owned values	missing — n/a: destructor; nothing to release beyond owned values
 ConvertFromFlatBuffers(const SynFlatBuffers::Message* message)	48	rust/src/synchrono/messages.rs decode_buffer	createSynMessages.decode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — One function decodes every class. The Payload variant replaces virtual dispatch.
 ConvertToFlatBuffers(flatbuffers::FlatBufferBuilder& builder) const	54	rust/src/synchrono/messages.rs encode_buffer	createSynMessages.encode	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — One function encodes every class. Bytes equal the C++ builder output.
 GetSourceKey()	59	rust/src/synchrono/messages.rs Envelope::source	createSynMessages wheeled_state.source	rust/tests/synchrono_messages.rs + rust/tests/synchrono_messages.mjs — Public field. Replayed buffers compare it with the C++ value.
