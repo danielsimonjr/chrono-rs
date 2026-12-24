@@ -7058,8 +7058,10 @@ adds the three faces that hold node 7; `compiledQuirks: true` gives that result.
 `surface.contactMeshLoad()` is a ChLoadContactSurfaceMesh on a copy of a mesh contact surface, for co-simulation:
 `outputSimpleMesh` gives the vertices and triangles, `inputSimpleForces(forces, vertexIndices)` puts a node force on
 each listed vertex (unknown vertices are skipped and a repeated vertex gets one force per entry, as compiled), and
-`loadResidualF(r, c)` adds them at the node speed offsets, fixed nodes included as in C++. The replay
-`fea_contact_mesh_load` matches the compiled load exactly, natively and in Wasm.
+`loadResidualF(r, c)` adds them at the node speed offsets. The compiled load also adds the force of a fixed node,
+at the offset that ChMesh gives the next free node; here a fixed node takes no load, and `compiledQuirks: true`
+gives the compiled residual. The replay `fea_contact_mesh_load` matches the compiled load exactly with
+`compiledQuirks`, natively and in Wasm.
 
 ### FEA node links
 
@@ -7081,6 +7083,13 @@ face.reactionOnNode(); // [-1, 0, 0]
 The Rust types are in `fea::contact::link`. The replay `fea_node_links` matches the compiled links with a largest error of 3.3e-16. The
 reaction on the triangle of a face link is `+m_react`, opposite to the reaction on the node; `compiledQuirks: true`
 gives the compiled `-m_react`, the sign of the node.
+
+`links.beamIgaFrame()` is a ChLinkBeamIGAFrame over the same state: a point of a chain of IGA beam elements (each
+`{ nodes, knots }` with its local knot vector) slides through an outlet frame of a body. `update()` picks the
+element and knot parameter of the beam sample nearest to the outlet (six per element, as compiled), and two
+constraints keep the Y and Z offsets of that point in outlet axes at zero. The compiled `IntLoadConstraint_C` adds
+nothing to the residual, its lines being commented out; here it adds the offsets, and `compiledQuirks: true` gives
+the compiled result. The replay `fea_beam_iga_frame` matches the compiled link with a largest error of 1.1e-16.
 
 ### Bullet contact points on deformable triangles
 

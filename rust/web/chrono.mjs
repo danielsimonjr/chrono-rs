@@ -17001,10 +17001,10 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
         // ChLoadContactSurfaceMesh on a copy of this mesh surface: outputSimpleMesh gives the vertices,
         // inputSimpleForces(forces, vertexIndices) puts a ChLoadNodeXYZ force on each xyz vertex and a
         // ChLoadNodeXYZRotForceAbs force on each xyzrot vertex (unknown vertices skipped), loadResidualF(r, c)
-        // adds c times the forces at the node speed offsets, setContactMesh copies the surface again and
-        // clears the forces.
-        contactMeshLoad() {
-            check(wasm.fea_contact_mesh_load_new(false));
+        // adds c times the forces at the node speed offsets (fixed nodes take none; compiledQuirks loads
+        // them at their offset, as compiled), setContactMesh copies the surface again and clears the forces.
+        contactMeshLoad({ compiledQuirks: loadQuirks = false } = {}) {
+            check(typeof loadQuirks === "boolean" && wasm.fea_contact_mesh_load_new(false, loadQuirks));
             const query = op => result(wasm.fea_contact_mesh_load_query(op));
             const forceList = (d, k) => Array.from({ length: d[k] }, (_, j) =>
                 ({ node: d[k + 1 + 4 * j], force: v3(d, k + 2 + 4 * j) }));
@@ -17029,7 +17029,7 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
                 },
                 getForces: () => forces().xyz,
                 getForcesRot: () => forces().rot,
-                setContactMesh: () => check(wasm.fea_contact_mesh_load_new(true)),
+                setContactMesh: () => check(wasm.fea_contact_mesh_load_new(true, false)),
                 getContactMesh() {
                     const d = query(3);
                     return { numTriangles: d[0], numVertices: d[1], numNodes: d[2] };
@@ -17111,7 +17111,7 @@ export async function createFeaMeshSurface(source, { mesh = null, compiledQuirks
 // { nodes: [[x, y, z]], slopes: [[x, y, z]] (zero for nodes without a slope), bodies: [{ pos, rot: [w, x, y, z] }] }
 // and keeps the links. A reaction is the multiplier vector of IntStateScatterReactions. A Coordsys is
 // { pos, rot: [w, x, y, z] }; a wrench is { force, torque }. compiledQuirks of a face link gives the compiled sign
-// of GetReactionOnTriangle.
+// of GetReactionOnTriangle. beamIgaFrame() gives the ChLinkBeamIGAFrame of the same state.
 const FEA_LINK_KINDS = ["nodeFrame", "nodeFrameGeneric", "nodeSlopeFrame", "nodeNode", "nodeFace"];
 export async function createFeaLinks(source) {
     const wasm = await instantiate(source);
@@ -17268,6 +17268,87 @@ export async function createFeaLinks(source) {
         addNodeSlopeFrame: () => make(2, false, false, false),
         addNodeNode: () => make(3, false, false, false),
         addNodeFace: ({ compiledQuirks = false } = {}) => make(4, bit(compiledQuirks), false, false),
+        // The one ChLinkBeamIGAFrame kept beside the list (a new call replaces it): a point of a chain of IGA
+        // beam elements { nodes: [order + 1 node indices], knots: [2 (order + 1) local knots] } slides through an
+        // outlet frame of a body. Reactions are in outlet axes; compiledQuirks leaves loadConstraintC empty as
+        // compiled.
+        beamIgaFrame({ compiledQuirks = false } = {}) {
+            wasm.fea_iga_link_new(bit(compiledQuirks));
+            let bodyIndex = null;
+            const set = (what, values = []) => {
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.fea_iga_link_set(what));
+            };
+            const query = () => {
+                const d = geometryResult(wasm, wasm.fea_iga_link_query(0));
+                const ready = d[33] === 1;
+                const rows = ready ? d[43] : 0;
+                return {
+                    active: d[0], affected: d[1], constraints: d[2], tau: d[3], quirks: d[4] === 1,
+                    attach: csysAt(d, 5), spline: v3(d, 12), body: v3(d, 15), gathered: Array.from(d.slice(18, 20)),
+                    archive: Array.from(d.slice(20, 32)), elements: d[32],
+                    frame: ready ? csysAt(d, 34) : null, violation: ready ? Array.from(d.slice(41, 43)) : null,
+                    jacobian: ready ? [Array.from(d.slice(44, 44 + rows)), Array.from(d.slice(44 + rows, 44 + 2 * rows))] : null,
+                };
+            };
+            const ready = pick => () => {
+                const q = query();
+                check(q.frame !== null);
+                return pick(q);
+            };
+            return {
+                initialize(elements, body, pos = null) {
+                    check(Array.isArray(elements) && elements.length > 0);
+                    const n = elements[0]?.nodes?.length;
+                    check(Number.isInteger(n) && n >= 2);
+                    const values = elements.flatMap(e => {
+                        check(e?.nodes?.length === n && e?.knots?.length === 2 * n);
+                        return [...e.nodes.map(index), ...e.knots];
+                    });
+                    writeVectors(wasm, wasm.mesh_values, [...(pos === null ? [] : vector(pos)), ...values]);
+                    check(wasm.fea_iga_link_initialize(index(body), pos !== null, elements.length, n - 1));
+                    bodyIndex = body;
+                },
+                getConstrainedBodyFrame: () => bodyIndex,
+                update: () => set(4),
+                getNumAffectedCoords: () => query().affected,
+                getNumConstraintsBilateral: () => query().constraints,
+                activeElement: () => query().active,
+                tau: () => query().tau,
+                compiledQuirks: () => query().quirks,
+                getConstrainedElements() {
+                    const d = geometryResult(wasm, wasm.fea_iga_link_query(2));
+                    const out = [];
+                    for (let k = 0; k < d.length;) {
+                        const n = d[k];
+                        out.push({ nodes: Array.from(d.slice(k + 1, k + 1 + n)), knots: Array.from(d.slice(k + 1 + n, k + 1 + 3 * n)) });
+                        k += 1 + 3 * n;
+                    }
+                    return out;
+                },
+                getAttachPosition: () => query().attach.pos,
+                getAttachReference: () => query().attach,
+                setAttachPositionInBodyCoords: p => set(0, vector(p)),
+                setAttachPositionInAbsoluteCoords: p => set(1, vector(p)),
+                setAttachReferenceInBodyCoords: c => set(2, csysValues(c)),
+                setAttachReferenceInAbsoluteCoords: c => set(3, csysValues(c)),
+                getFrameBodyAbs: ready(q => q.frame),
+                constraintViolation: ready(q => q.violation),
+                jacobian: ready(q => q.jacobian),
+                loadConstraintC(c = 1, clamp = null) {
+                    check(Number.isFinite(c) && (clamp === null || (Number.isFinite(clamp) && clamp >= 0)));
+                    writeVectors(wasm, wasm.mesh_values, [c, clamp ?? -1]);
+                    return Array.from(geometryResult(wasm, wasm.fea_iga_link_query(1)));
+                },
+                getReactionOnSpline: () => query().spline,
+                getReactionOnBody: () => query().body,
+                stateScatterReactions: l => set(5, l),
+                stateGatherReactions: () => query().gathered,
+                constraintsFetchReact: (l, factor) => (check(l?.length === 2), set(6, [...l, factor])),
+                archiveOut: () => query().archive,
+                archiveIn: d => (check(Array.isArray(d)), set(7, d)),
+            };
+        },
         linkCount: () => wasm.fea_link_count(),
         maxLinks: () => wasm.fea_link_max(),
         kinds: FEA_LINK_KINDS,

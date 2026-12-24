@@ -2,7 +2,7 @@
 //! InputSimpleForces with unknown and repeated vertices, GetForces, the residual of the node forces and
 //! SetContactMesh.
 use chrono_rs::fea::contact::{
-    load::ContactMeshLoad,
+    load::{ContactMeshLoad, MAX_FORCES},
     surface::{ContactSurface, SurfaceError, SurfaceKind},
     ContactNode, NodeKind,
 };
@@ -63,6 +63,8 @@ fn load_matches_the_compiled_class() {
     let rows = rows();
     let row = |tag: f64| rows.iter().find(|r| r[0] == tag).unwrap()[1..].to_vec();
     let mut load = ContactMeshLoad::new(surface(&rows)).unwrap();
+    load.set_compiled_quirks(true);
+    assert!(load.compiled_quirks());
     assert!(load.supports_checkpoint());
     let m = load.output_simple_mesh();
     let mut out = vec![m.vert_pos.len() as f64, m.triangles.len() as f64];
@@ -93,6 +95,23 @@ fn load_matches_the_compiled_class() {
     indices.push(0);
     load.input_simple_forces(&forces, &indices).unwrap();
     near(&forces_row(&load), &row(3.), "InputSimpleForces");
+    // By default the force on fixed node 2 (vertex 0, entries 7 and 4 of the
+    // list, at offset 6) is left out of the residual; the rest is unchanged.
+    let mut fixed = load.clone();
+    fixed.set_compiled_quirks(false);
+    let expected = row(3.);
+    let start = expected.len() - 36;
+    let mut default = expected[start..].to_vec();
+    for &(n, f) in fixed.forces().iter().filter(|&&(n, _)| n == 2) {
+        assert_eq!(n, 2);
+        for (k, x) in [f.x, f.y, f.z].into_iter().enumerate() {
+            default[6 + k] -= 1.5 * x;
+        }
+    }
+    assert_ne!(default, expected[start..].to_vec());
+    let mut r = vec![0.; 36];
+    fixed.load_residual_f(&mut r, 1.5).unwrap();
+    near(&r, &default, "fixed node");
     // The xyzrot vertices carry ChLoadNodeXYZRotForceAbs forces.
     assert_eq!(load.forces_rot().len(), 4);
     assert!(load
@@ -102,6 +121,7 @@ fn load_matches_the_compiled_class() {
 
     let mesh = load.contact_mesh().clone();
     load.set_contact_mesh(mesh).unwrap();
+    assert!(load.compiled_quirks());
     near(&forces_row(&load), &row(4.), "SetContactMesh");
     assert!(load.forces_rot().is_empty());
 }
@@ -110,7 +130,7 @@ fn load_matches_the_compiled_class() {
 fn rejected_calls_keep_the_forces() {
     let rows = rows();
     let mut load = ContactMeshLoad::new(surface(&rows)).unwrap();
-    load.input_simple_forces(&[Vec3::X], &[0]).unwrap();
+    load.input_simple_forces(&[Vec3::X], &[1]).unwrap();
     let before = load.forces().to_vec();
     assert_eq!(
         load.input_simple_forces(&[Vec3::X, Vec3::Y], &[0]),
@@ -132,6 +152,19 @@ fn rejected_calls_keep_the_forces() {
         load.load_residual_f(&mut r, f64::NAN),
         Err(SurfaceError::Value)
     );
+    // The largest force list is taken; one force more is refused.
+    let many = vec![Vec3::X; MAX_FORCES];
+    let at = vec![1; MAX_FORCES];
+    load.input_simple_forces(&many, &at).unwrap();
+    assert_eq!(load.forces().len(), MAX_FORCES);
+    let more = vec![Vec3::Y; MAX_FORCES + 1];
+    let at = vec![1; MAX_FORCES + 1];
+    assert_eq!(
+        load.input_simple_forces(&more, &at),
+        Err(SurfaceError::Limit)
+    );
+    assert_eq!(load.forces().len(), MAX_FORCES);
+    load.input_simple_forces(&[Vec3::X], &[1]).unwrap();
     let cloud = ContactSurface::new(SurfaceKind::NodeCloud, None, None);
     assert_eq!(
         ContactMeshLoad::new(cloud.clone()).err(),

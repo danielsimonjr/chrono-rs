@@ -20,6 +20,9 @@
 //! reaction on the node, although the triangle takes the opposite force. The
 //! documented behaviour returns `+m_react`.
 
+mod iga;
+pub use iga::{BeamIgaFrameLink, IgaElement, MAX_IGA_ELEMENTS, MAX_IGA_ORDER};
+
 use super::NodeKind;
 use crate::{
     basis::Basis3,

@@ -6,7 +6,10 @@
 //! returns 0 or false and changes nothing.
 use super::geometry::{index, Input};
 use crate::fea::contact::{
-    link::{LinkError, LinkState, NodeFaceLink, NodeFrameLink, NodeNodeLink, NodeSlopeFrameLink},
+    link::{
+        BeamIgaFrameLink, IgaElement, LinkError, LinkState, NodeFaceLink, NodeFrameLink,
+        NodeNodeLink, NodeSlopeFrameLink, MAX_IGA_ELEMENTS, MAX_IGA_ORDER,
+    },
     surface::MAX_NODES,
     NodeKind,
 };
@@ -29,6 +32,7 @@ struct Links {
     slopes: Vec<Vec3>,
     bodies: Vec<Coordsys>,
     links: Vec<Link>,
+    iga: Option<BeamIgaFrameLink>,
 }
 
 impl Links {
@@ -135,6 +139,7 @@ fn with_link(i: usize, f: impl FnOnce(&mut Link, &LinkState) -> Result<(), LinkE
             slopes,
             bodies,
             links,
+            ..
         } = l;
         let state = LinkState {
             nodes,
@@ -425,4 +430,168 @@ pub extern "C" fn fea_link_query(i: usize) -> usize {
     out.push(r.gathered.len() as f64);
     out.extend((0..3).map(|k| r.gathered.get(k).copied().unwrap_or(0.)));
     input.publish_within(out, 66)
+}
+
+/// A new `ChLinkBeamIGAFrame` (one kept, beside the list), replacing the
+/// one kept; `quirks` leaves `IntLoadConstraint_C` empty as compiled.
+#[no_mangle]
+pub extern "C" fn fea_iga_link_new(quirks: bool) {
+    let mut link = BeamIgaFrameLink::new();
+    link.set_compiled_quirks(quirks);
+    LINKS.with_borrow_mut(|l| l.iga = Some(link));
+}
+
+/// `Initialize(elements, body, pos)`: DATA holds the position (3, with
+/// `has_pos`), then per element its `order + 1` node indices and its
+/// `2 (order + 1)` knots.
+#[no_mangle]
+pub extern "C" fn fea_iga_link_initialize(
+    body: usize,
+    has_pos: bool,
+    elements: usize,
+    order: usize,
+) -> bool {
+    let input = Input::take();
+    if elements > MAX_IGA_ELEMENTS || !(1..=MAX_IGA_ORDER).contains(&order) {
+        return false;
+    }
+    let (n, start) = (order + 1, 3 * has_pos as usize);
+    if input.len() != start + elements * 3 * n {
+        return false;
+    }
+    let pos = has_pos.then(|| v(&input, 0));
+    let Some(list) = input[start..]
+        .chunks_exact(3 * n)
+        .map(|c| {
+            let nodes = c[..n]
+                .iter()
+                .map(|&x| index(x))
+                .collect::<Option<Vec<_>>>()?;
+            IgaElement::new(nodes, c[n..].to_vec()).ok()
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    LINKS.with_borrow_mut(|l| {
+        let state = LinkState {
+            nodes: &l.nodes,
+            slopes: &l.slopes,
+            bodies: &l.bodies,
+        };
+        l.iga
+            .as_mut()
+            .is_some_and(|link| link.initialize(&state, list, body, pos).is_ok())
+    })
+}
+
+/// `what` 0 `SetAttachPositionInBodyCoords` (3 values in DATA), 1
+/// `SetAttachPositionInAbsoluteCoords` (3), 2
+/// `SetAttachReferenceInBodyCoords` (7), 3
+/// `SetAttachReferenceInAbsoluteCoords` (7), 4 `Update` (none), 5
+/// `IntStateScatterReactions` (2), 6 `ConstraintsFetch_react` (two
+/// multipliers and the factor), 7 `ArchiveIn` (12).
+#[no_mangle]
+pub extern "C" fn fea_iga_link_set(what: u32) -> bool {
+    let input = Input::take();
+    let d = &input[..];
+    let size = [3, 3, 7, 7, 0, 2, 3, 12].get(what as usize).copied();
+    if size != Some(d.len()) {
+        return false;
+    }
+    LINKS.with_borrow_mut(|l| {
+        let state = LinkState {
+            nodes: &l.nodes,
+            slopes: &l.slopes,
+            bodies: &l.bodies,
+        };
+        let Some(link) = l.iga.as_mut() else {
+            return false;
+        };
+        match what {
+            0 => link.set_attach_position_in_body_coords(v(d, 0)),
+            1 => link.set_attach_position_in_absolute_coords(&state, v(d, 0)),
+            2 => link.set_attach_reference_in_body_coords(csys(d, 0)),
+            3 => link.set_attach_reference_in_absolute_coords(&state, csys(d, 0)),
+            4 => link.update(&state),
+            5 => link.state_scatter_reactions(d),
+            6 => {
+                if d[2].is_finite() {
+                    link.constraints_fetch_react([d[0], d[1]], d[2])
+                } else {
+                    Err(LinkError::Value)
+                }
+            }
+            _ => link.archive_in(d),
+        }
+        .is_ok()
+    })
+}
+
+/// `op` 0: active element, `GetNumAffectedCoords`, the constraint count,
+/// tau, the quirks flag, the attachment (7), the reactions on the spline
+/// and the body (3 each), the gathered reactions (2), the archive (12), the
+/// element count, then 1 and `GetFrameBodyAbs` (7), the violation (2) and
+/// the two Jacobian rows (count, then values) when the state allows, or 0.
+/// 1: `IntLoadConstraint_C` on a zero Qc with DATA `c` and a clamp (none
+/// for a negative value). 2: per element its node count, nodes and knots.
+#[no_mangle]
+pub extern "C" fn fea_iga_link_query(op: u32) -> usize {
+    let input = Input::take();
+    let out = LINKS.with_borrow(|l| -> Option<Vec<f64>> {
+        let link = l.iga.as_ref()?;
+        let state = l.state();
+        match op {
+            0 => {
+                let mut out = vec![
+                    link.active_element() as f64,
+                    link.num_affected_coords() as f64,
+                    link.num_constraints_bilateral() as f64,
+                    link.tau(),
+                    link.compiled_quirks() as u8 as f64,
+                ];
+                let c = link.attach_reference();
+                let (p, q) = (c.position, c.rotation);
+                out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+                let (a, b) = (link.reaction_on_spline(), link.reaction_on_body());
+                out.extend([a.x, a.y, a.z, b.x, b.y, b.z]);
+                out.extend(link.state_gather_reactions());
+                out.extend(link.archive_out());
+                out.push(link.constrained_elements().len() as f64);
+                let ready = (|| -> Result<Vec<f64>, LinkError> {
+                    let f = link.frame_body_abs(&state)?;
+                    let (p, q) = (f.position, f.rotation);
+                    let mut r = vec![1., p.x, p.y, p.z, q.w, q.x, q.y, q.z];
+                    r.extend(link.constraint_violation(&state)?);
+                    let [j0, j1] = link.jacobian(&state)?;
+                    r.push(j0.len() as f64);
+                    r.extend(j0.iter().chain(&j1));
+                    Ok(r)
+                })();
+                out.extend(ready.unwrap_or_else(|_| vec![0.]));
+                Some(out)
+            }
+            1 => {
+                let [c, clamp] = <[f64; 2]>::try_from(&input[..]).ok()?;
+                let mut qc = [0.; 2];
+                let clamp = (clamp >= 0.).then_some(clamp);
+                link.load_constraint_c(&state, &mut qc, c, clamp).ok()?;
+                Some(qc.to_vec())
+            }
+            2 => Some(
+                link.constrained_elements()
+                    .iter()
+                    .flat_map(|e| {
+                        std::iter::once(e.nodes().len() as f64)
+                            .chain(e.nodes().iter().map(|&n| n as f64))
+                            .chain(e.knots().iter().copied())
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    });
+    out.map_or(0, |o| {
+        input.publish_within(o, 4 * MAX_IGA_ELEMENTS * (MAX_IGA_ORDER + 1))
+    })
 }

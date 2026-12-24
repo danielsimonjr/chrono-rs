@@ -5,7 +5,7 @@
 //! export returns their count, 0 for invalid input with the state unchanged.
 use super::geometry::{index, Input};
 use crate::fea::contact::{
-    load::ContactMeshLoad,
+    load::{ContactMeshLoad, MAX_FORCES},
     mesh_surface::{MeshFace, MeshSurface, SurfaceElement, MAX_FACES},
     surface::{BeamElement, ContactSurface, SimpleMesh, SurfaceKind, MAX_NODES},
     ContactNode, Contactable, NodeKind, TetrahedronFace, MAX_OFFSET,
@@ -577,15 +577,21 @@ thread_local! {
 }
 
 /// `ChLoadContactSurfaceMesh(contact_mesh)` with a copy of the current
-/// surface; with `replace`, `SetContactMesh` on the load kept. False when
-/// the surface is not a mesh (or no load is kept to replace).
+/// surface and the `compiled_quirks` flag; with `replace`, `SetContactMesh`
+/// on the load kept (its flag unchanged). False when the surface is not a
+/// mesh (or no load is kept to replace).
 #[no_mangle]
-pub extern "C" fn fea_contact_mesh_load_new(replace: bool) -> bool {
+pub extern "C" fn fea_contact_mesh_load_new(replace: bool, quirks: bool) -> bool {
     let Some(mesh) = SURFACE.with_borrow(|s| s.clone()) else {
         return false;
     };
     MESH_LOAD.with_borrow_mut(|load| match (replace, load.as_mut()) {
-        (false, _) => ContactMeshLoad::new(mesh).map(|l| *load = Some(l)).is_ok(),
+        (false, _) => ContactMeshLoad::new(mesh)
+            .map(|mut l| {
+                l.set_compiled_quirks(quirks);
+                *load = Some(l);
+            })
+            .is_ok(),
         (true, Some(l)) => l.set_contact_mesh(mesh).is_ok(),
         (true, None) => false,
     })
@@ -596,7 +602,7 @@ pub extern "C" fn fea_contact_mesh_load_new(replace: bool) -> bool {
 #[no_mangle]
 pub extern "C" fn fea_contact_mesh_load_input(n: usize) -> bool {
     let input = Input::take();
-    if n.checked_mul(4) != Some(input.len()) {
+    if n > MAX_FORCES || n.checked_mul(4) != Some(input.len()) {
         return false;
     }
     let forces: Vec<Vec3> = (0..n).map(|k| v(&input, 3 * k)).collect();

@@ -357,6 +357,7 @@ fea-element-load.csv	fea-element-load		cpp.csv
 fea-contactables.csv	fea-contactables		cpp.csv
 fea-contact-surfaces.csv	fea-contact-surfaces		cpp.csv
 fea-node-links.csv	fea-node-links		cpp.csv
+fea-beam-iga-frame.csv	fea-beam-iga-frame		cpp.csv
 fea-tetra-faces.csv	fea-tetra-faces		cpp.csv
 fea-mesh-surface.csv	fea-mesh-surface		cpp.csv
 fea-contact-mesh-load.csv	fea-contact-mesh-load		cpp.csv
