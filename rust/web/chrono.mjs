@@ -29081,6 +29081,69 @@ export async function createVehicleModels(source) {
             check(kinds.includes(vis));
             return JSON.parse(get(9 + kinds.indexOf(vis), name));
         },
+        // The tracked wrapper M113 or Marder with the options of its setters, Initialize'd in a system of its own:
+        // contactMethod ("nsc", "smc"), chassisFixed, chassisCollision ("none", "primitives", "hulls", "mesh"), brake
+        // ("simple", "shafts"), trackShoe ("singlePin", "doublePin", "bandBushing", "bandAncf"), doublePinShoe
+        // ("oneConnector", "twoConnectors"), driveline ("bds", "simple"), engine ("shafts", "simpleMap", "simple"),
+        // transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt", "manualShafts"),
+        // trackBushings, suspensionBushings, trackStiffness, gyration, createTrack, compiledQuirks (the brake of the
+        // compiled assemblies), position, rotation, speed (m/s) and aerodynamicDrag [cd, area m^2, air density
+        // kg/m^3]. Returns { shoes [left, right], fixed, velocity, bds, gyration, brakes ["simple"|"shafts" per
+        // side], engine, transmission (null when none), trackBushings, trackRsda, connectors, dragForce (N along x),
+        // bodies: [{ side (-1 chassis, 0 left, 1 right), kind, index, mass, position, rotation }] } with kind
+        // "chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe", "connector0",
+        // "connector1" or "web" (index shoe * 1000 + web). Options the port does not build yet throw.
+        trackedModel(name, options = {}) {
+            check(typeof wasm.vehicle_model_tracked === "function" && typeof name === "string" && name.length > 0);
+            check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+            const choices = {
+                contactMethod: ["contact", ["nsc", "smc"]],
+                chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+                brake: ["brake", ["simple", "shafts"]],
+                trackShoe: ["shoe", ["singlePin", "doublePin", "bandBushing", "bandAncf"]],
+                doublePinShoe: ["connectors", ["oneConnector", "twoConnectors"]],
+                driveline: ["driveline", ["bds", "simple"]],
+                engine: ["engine", ["shafts", "simpleMap", "simple"]],
+                transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
+                    "manualShafts"]],
+            };
+            const numbers = { position: ["position", 3], rotation: ["rotation", 4], speed: ["speed", 1],
+                aerodynamicDrag: ["drag", 3] };
+            const flags = { chassisFixed: "fixed", trackBushings: "trackBushings",
+                suspensionBushings: "suspensionBushings", trackStiffness: "trackStiffness", gyration: "gyration",
+                createTrack: "track", compiledQuirks: "quirks" };
+            const fields = [name];
+            for (const [key, value] of Object.entries(options)) {
+                if (Object.hasOwn(choices, key)) {
+                    const code = choices[key][1].indexOf(value);
+                    check(code >= 0);
+                    fields.push(`${choices[key][0]}=${code}`);
+                } else if (Object.hasOwn(numbers, key)) {
+                    const list = numbers[key][1] === 1 ? [value] : value;
+                    check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+                    fields.push(`${numbers[key][0]}=${list.join(",")}`);
+                } else {
+                    check(Object.hasOwn(flags, key) && typeof value === "boolean");
+                    fields.push(`${flags[key]}=${value ? 1 : 0}`);
+                }
+            }
+            writeText(wasm, fields.join("\0"));
+            const n = wasm.vehicle_model_tracked();
+            if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
+            const d = geometryResult(wasm, n);
+            const kinds = ["chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
+                "connector0", "connector1", "web"];
+            const parts = ["shafts", "simpleMap", "simple"];
+            const bodies = [];
+            for (let i = 16; i + 11 <= n; i += 11) {
+                bodies.push({ side: d[i], kind: kinds[d[i + 1]], index: d[i + 2], mass: d[i + 3],
+                    position: [d[i + 4], d[i + 5], d[i + 6]], rotation: [d[i + 7], d[i + 8], d[i + 9], d[i + 10]] });
+            }
+            return { shoes: [d[0], d[1]], fixed: d[2] === 1, velocity: [d[3], d[4], d[5]], bds: d[6] === 1,
+                gyration: d[7] === 1, brakes: [d[8], d[9]].map(b => (b === 1 ? "shafts" : "simple")),
+                engine: parts[d[10]] ?? null, transmission: parts[d[11]] ?? null, trackBushings: d[12] === 1,
+                trackRsda: d[13] === 1, connectors: d[14], dragForce: d[15], bodies };
+        },
         tir(file) { return get(2, file); },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
         // pressure in Pa, and the description with that file.

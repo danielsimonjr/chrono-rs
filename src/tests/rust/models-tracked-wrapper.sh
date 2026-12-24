@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Usage: bash models-tracked-wrapper.sh BUILD OUT
+# Builds the wrapper classes m113::M113 and marder::Marder for a list of option cases, calls Initialize and writes
+# OUT/wrapper.csv, rows of two kinds:
+#  - 0, case, then: number of bodies listed below, shoe count left and right, chassis fixed (0/1), chassis COM
+#    velocity xyz [m/s], driveline (0 SimpleTrackDriveline, 1 TrackDrivelineBDS), gyration mode (0/1), brake of each
+#    side (0 ChTrackBrakeSimple, 1 ChTrackBrakeShafts), engine (-1 none, 0 shafts, 1 simple map, 2 simple),
+#    transmission (-1 none, 0 automatic shafts, 1 automatic simple map, 2 automatic simple), track bushings (0/1),
+#    track bending RSDA (0/1), double-pin connectors per shoe (0 other shoes, 1, 2), the chassis drag force x [N] of
+#    the first external load at the initial velocity (0 without one), and the sum of the body masses [kg];
+#  - 1, case, side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1 sprocket gear, 2 idler carrier, 3 idler wheel,
+#    4 suspension arm, 5 road wheel, 6 roller, 7 shoe, 8 left and 9 right double-pin connector, 10 band web segment),
+#    index (a web segment: shoe index * 1000 + segment), mass [kg], centre of mass xyz [m] and the rotation of the
+#    centre of mass frame e0..e3, after Initialize. Shoes and their connectors: the first two and the last of each
+#    side; web segments of the first shoe.
+# The cases (see rust/tests/models_tracked_wrapper.rs):
+#   0 M113 defaults; 1 M113 double pin with BDS driveline, shafts brake, an initial pose and forward speed;
+#   2 M113 double pin with two connectors, track bushings and RSDA, simple engine, fixed chassis with forward speed;
+#   3 M113 band bushing, simple map engine and transmission, gyration mode, aerodynamic drag at 3 m/s;
+#   4 M113 single pin with track bushings, without the track (CreateTrack(false)), manual transmission;
+#   5 Marder defaults; 6 Marder with the simple brake, without the track, simple engine, an initial pose.
+# The build needs Chrono_vehicle; the model sources, M113.cpp and Marder.cpp included, are compiled here.
+set -euo pipefail
+here=$(dirname "$(realpath "$0")")
+build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-tracked-wrapper.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cat > "$tmp/reference.cpp" <<'CPP'
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+#include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeShafts.h"
+#include "chrono_vehicle/tracked_vehicle/driveline/ChTrackDrivelineBDS.h"
+#include "chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySegmented.h"
+#include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeBandBushing.h"
+#include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeDoublePin.h"
+#include "chrono_vehicle/powertrain/ChEngineShafts.h"
+#include "chrono_vehicle/powertrain/ChEngineSimpleMap.h"
+#include "chrono_vehicle/powertrain/ChEngineSimple.h"
+#include "chrono_vehicle/powertrain/ChAutomaticTransmissionShafts.h"
+#include "chrono_vehicle/powertrain/ChAutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/m113/M113.h"
+#include "chrono_models/vehicle/m113/powertrain/M113_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/marder/powertrain/Marder_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/marder/Marder.h"
+
+using namespace chrono;
+using namespace chrono::vehicle;
+
+static std::ofstream csv;
+
+static void record(int c, ChTrackedVehicle& t) {
+    struct Row {
+        int side, kind;
+        size_t index;
+        ChBody* body;
+    };
+    std::vector<Row> rows{{-1, 0, 0, t.GetChassisBody().get()}};
+    int connectors = 0;
+    bool bushings = false, rsda = false;
+    for (auto side : {LEFT, RIGHT}) {
+        auto a = t.GetTrackAssembly(side);
+        if (auto s = std::dynamic_pointer_cast<ChTrackAssemblySegmented>(a)) {
+            bushings = bushings || s->GetBushingData() != nullptr;
+            rsda = rsda || s->GetTorqueFunctor() != nullptr;
+        }
+        rows.push_back({side, 1, 0, a->GetSprocket()->GetGearBody().get()});
+        rows.push_back({side, 2, 0, a->GetIdler()->GetCarrierBody().get()});
+        rows.push_back({side, 3, 0, a->GetIdler()->GetWheelBody().get()});
+        for (size_t i = 0; i < a->GetTrackSuspensions().size(); i++) {
+            rows.push_back({side, 4, i, a->GetTrackSuspension(i)->GetCarrierBody().get()});
+            rows.push_back({side, 5, i, a->GetTrackSuspension(i)->GetWheelBody().get()});
+        }
+        for (size_t i = 0; i < a->GetNumRollers(); i++)
+            rows.push_back({side, 6, i, a->GetRoller(i)->GetBody().get()});
+        const size_t n = a->GetNumTrackShoes();
+        for (size_t i = 0; i < n; i++) {
+            auto s = a->GetTrackShoe(i);
+            if (!s->GetShoeBody())
+                break;  // CreateTrack(false): the shoes are not initialized.
+            if (i >= 2 && i + 1 < n)
+                continue;
+            rows.push_back({side, 7, i, s->GetShoeBody().get()});
+            if (auto dp = std::dynamic_pointer_cast<ChTrackShoeDoublePin>(s)) {
+                connectors = dp->m_connector_R ? 2 : 1;
+                rows.push_back({side, 8, i, dp->m_connector_L.get()});
+                if (dp->m_connector_R)
+                    rows.push_back({side, 9, i, dp->m_connector_R.get()});
+            } else if (auto bb = std::dynamic_pointer_cast<ChTrackShoeBandBushing>(s)) {
+                if (i == 0)
+                    for (size_t k = 0; k < bb->m_web_segments.size(); k++)
+                        rows.push_back({side, 10, i * 1000 + k, bb->m_web_segments[k].get()});
+            }
+        }
+    }
+    auto code_engine = [](std::shared_ptr<ChEngine> e) {
+        return !e ? -1 : std::dynamic_pointer_cast<ChEngineShafts>(e) ? 0 : std::dynamic_pointer_cast<ChEngineSimpleMap>(e) ? 1 : 2;
+    };
+    // The one-gear AutomaticTransmissionSimple classes derive from ChAutomaticTransmissionSimpleMap.
+    auto code_transmission = [](std::shared_ptr<ChTransmission> e) {
+        return !e ? -1
+                  : std::dynamic_pointer_cast<ChAutomaticTransmissionShafts>(e)                ? 0
+                    : std::dynamic_pointer_cast<m113::M113_AutomaticTransmissionSimple>(e)     ? 2
+                    : std::dynamic_pointer_cast<marder::Marder_AutomaticTransmissionSimple>(e) ? 2
+                                                                                                : 1;
+    };
+    double drag = 0;
+    auto chassis = t.GetChassis();
+    if (!chassis->m_external_loads.empty()) {
+        ChVector3d force, point, torque;
+        chassis->m_external_loads[0]->Update(0, *chassis, force, point, torque);
+        drag = force.x();
+    }
+    double mass = 0;
+    for (auto& r : rows)
+        mass += r.body->GetMass();
+    const ChVector3d v = t.GetChassisBody()->GetPosDt();
+    auto brake = [&](VehicleSide s) { return std::dynamic_pointer_cast<ChTrackBrakeShafts>(t.GetTrackAssembly(s)->GetBrake()) ? 1 : 0; };
+    csv << 0 << ',' << c << ',' << rows.size() << ',' << t.GetTrackAssembly(LEFT)->GetNumTrackShoes() << ','
+        << t.GetTrackAssembly(RIGHT)->GetNumTrackShoes() << ',' << t.GetChassisBody()->IsFixed() << ',' << v.x() << ','
+        << v.y() << ',' << v.z() << ',' << (std::dynamic_pointer_cast<ChTrackDrivelineBDS>(t.GetDriveline()) ? 1 : 0)
+        << ',' << t.GetDriveline()->m_gyration_mode << ',' << brake(LEFT) << ',' << brake(RIGHT) << ','
+        << code_engine(t.GetEngine()) << ',' << code_transmission(t.GetTransmission()) << ',' << bushings << ','
+        << rsda << ',' << connectors << ',' << drag << ',' << mass << '\n';
+    for (auto& r : rows) {
+        const ChFrame<> com = r.body->GetFrameCOMToAbs();
+        const ChVector3d p = com.GetPos();
+        const ChQuaternion<> q = com.GetRot();
+        csv << 1 << ',' << c << ',' << r.side << ',' << r.kind << ',' << r.index << ',' << r.body->GetMass() << ','
+            << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ','
+            << q.e3() << '\n';
+    }
+}
+
+int main(int, char** argv) {
+    SetChronoDataPath(std::string(argv[2]) + "/");
+    SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
+    csv.open(std::string(argv[1]) + "/wrapper.csv");
+    csv << std::setprecision(17);
+    using m113::M113;
+    using marder::Marder;
+    const ChCoordsys<> pose(ChVector3d(1.5, -2, 0.75), QuatFromAngleZ(0.4));
+    {
+        M113 m;
+        m.Initialize();
+        record(0, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackShoeType(TrackShoeType::DOUBLE_PIN);
+        m.SetDrivelineType(DrivelineTypeTV::BDS);
+        m.SetBrakeType(BrakeType::SHAFTS);
+        m.SetInitPosition(pose);
+        m.SetInitFwdVel(2.5);
+        m.Initialize();
+        record(1, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackShoeType(TrackShoeType::DOUBLE_PIN);
+        m.SetDoublePinTrackShoeType(DoublePinTrackShoeType::TWO_CONNECTORS);
+        m.SetTrackBushings(true);
+        m.SetTrackStiffness(true);
+        m.SetEngineType(EngineModelType::SIMPLE);
+        m.SetChassisFixed(true);
+        m.SetInitFwdVel(1.5);
+        m.Initialize();
+        record(2, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackShoeType(TrackShoeType::BAND_BUSHING);
+        m.SetEngineType(EngineModelType::SIMPLE_MAP);
+        m.SetTransmissionType(TransmissionModelType::AUTOMATIC_SIMPLE_MAP);
+        m.SetGyrationMode(true);
+        m.SetAerodynamicDrag(0.5, 5.0, 1.2);
+        m.SetInitFwdVel(3);
+        m.Initialize();
+        record(3, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackBushings(true);
+        m.CreateTrack(false);
+        m.SetTransmissionType(TransmissionModelType::MANUAL_SHAFTS);
+        m.Initialize();
+        record(4, m.GetVehicle());
+    }
+    {
+        Marder m;
+        m.Initialize();
+        record(5, m.GetVehicle());
+    }
+    {
+        Marder m;
+        m.SetBrakeType(BrakeType::SIMPLE);
+        m.CreateTrack(false);
+        m.SetEngineType(EngineModelType::SIMPLE);
+        m.SetInitPosition(pose);
+        m.Initialize();
+        record(6, m.GetVehicle());
+    }
+    if (!csv)
+        throw std::runtime_error("failed to write the output");
+}
+CPP
+models="$root/src/chrono_models/vehicle"
+sources=("$models"/m113/*.cpp "$models"/m113/*/*.cpp "$models"/marder/*.cpp "$models"/marder/*/*.cpp)
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
+    -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
+    -isystem "$eigen" "$tmp/reference.cpp" "${sources[@]}" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
+mkdir -p "$tmp/files"
+"$tmp/reference" "$tmp/files" "$root/data" > "$tmp/log.txt" 2>&1 || { cat "$tmp/log.txt"; exit 1; }
+mv "$tmp/files/wrapper.csv" "$out/"

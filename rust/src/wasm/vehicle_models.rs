@@ -159,6 +159,7 @@ fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String
         "[{}]",
         bodies.iter().map(body).collect::<Vec<_>>().join(",")
     )
+}
 
 /// [crate::vehicle_models::feda::pac02_file]: the index (0 to 3) of the TIR
 /// file that `FEDA_Pac02Tire` loads at the inflation `pressure` in Pa, or -1
@@ -210,26 +211,11 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
     use crate::math::{Quat, Vec3};
     use crate::physics::contact_material::ContactMethod;
     use crate::vehicle_models::wrapper::*;
-    let mut fields = text.split('\0');
-    let mut model = VehicleModel::new(fields.next()?)?;
-    let mut seen = Vec::new();
+    let (name, fields) = read_options(text)?;
+    let mut model = VehicleModel::new(name)?;
     let mut frame = model.options().init_position;
-    for field in fields {
-        let (key, value) = field.split_once('=')?;
-        if seen.contains(&key) || seen.len() >= 32 {
-            return None;
-        }
-        seen.push(key);
-        let numbers = value
-            .split(',')
-            .map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()))
-            .collect::<Option<Vec<f64>>>()?;
-        let pick = |n: usize| -> Option<usize> {
-            let &[x] = numbers.as_slice() else {
-                return None;
-            };
-            (x.fract() == 0. && x >= 0. && x < n as f64).then_some(x as usize)
-        };
+    for (key, numbers) in fields {
+        let pick = |n: usize| pick(&numbers, n);
         let ok = match key {
             "contact" => {
                 model.set_contact_method([ContactMethod::Nsc, ContactMethod::Smc][pick(2)?]);
@@ -348,4 +334,282 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
         }
     }
     model.set_init_position(frame).then_some(model)
+}
+
+// A `key=value` option of a wrapper INPUT with its numbers.
+type Setting<'a> = (&'a str, Vec<f64>);
+
+// The name and the `key=value` options of a NUL-separated wrapper INPUT,
+// each value a comma-separated list of finite numbers; None for a repeated
+// key, more than 32 options or a value that is not such a list.
+fn read_options(text: &str) -> Option<(&str, Vec<Setting<'_>>)> {
+    let mut fields = text.split('\0');
+    let name = fields.next()?;
+    let mut list: Vec<Setting> = Vec::new();
+    for field in fields {
+        let (key, value) = field.split_once('=')?;
+        if list.iter().any(|(k, _)| *k == key) || list.len() >= 32 {
+            return None;
+        }
+        let numbers = value
+            .split(',')
+            .map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()))
+            .collect::<Option<Vec<f64>>>()?;
+        list.push((key, numbers));
+    }
+    Some((name, list))
+}
+
+// The single whole number of an option below `n`.
+fn pick(numbers: &[f64], n: usize) -> Option<usize> {
+    let &[x] = numbers else {
+        return None;
+    };
+    (x.fract() == 0. && x >= 0. && x < n as f64).then_some(x as usize)
+}
+
+/// [crate::vehicle_models::tracked_model::TrackedModel]: build the tracked
+/// wrapper (`M113`, `Marder`) named in the NUL-separated INPUT with its
+/// options and `Initialize` it in a system of its own. INPUT: the name, then
+/// `key=value` options, each at most once: `contact` (0 NSC, 1 SMC), `fixed`
+/// (0, 1), `collision` (0 none, 1 primitives, 2 hulls, 3 mesh), `brake` (0
+/// simple, 1 shafts), `shoe` (0 single pin, 1 double pin, 2 band bushing, 3
+/// band ANCF), `connectors` (0 one, 1 two double-pin connectors), `driveline`
+/// (0 BDS, 1 simple), `engine` (0 shafts, 1 simple map, 2 simple),
+/// `transmission` (0 automatic shafts, 1 automatic simple map, 2 automatic
+/// simple CVT, 3 manual shafts), `trackBushings`, `suspensionBushings`,
+/// `trackStiffness`, `gyration`, `track` (`CreateTrack`) and `quirks`
+/// (`compiled_quirks`) (0, 1), `position` (x, y, z m), `rotation` (unit
+/// quaternion), `speed` (m/s) and `drag` (cd, area m², air density kg/m³).
+/// DATA receives 16 numbers: the shoe counts left and right, the chassis
+/// fixed flag, the chassis velocity xyz in m/s, the driveline (0 simple, 1
+/// BDS), the gyration mode, the brakes left and right (0 simple, 1 shafts),
+/// the engine and the transmission (0 shafts, 1 simple map, 2 simple, -1
+/// none), the track bushings and RSDA flags, the double-pin connectors per
+/// shoe (0 for other shoes) and the drag force along x in N; then 11
+/// numbers per body: side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1
+/// sprocket, 2 idler carrier, 3 idler wheel, 4 arm, 5 road wheel, 6 roller,
+/// 7 shoe, 8 and 9 the first and second double-pin connector, 10 band web
+/// with index shoe·1000 + web), index, mass in kg, position xyz in m and
+/// rotation e0 e1 e2 e3. Returns the number of values, or 0 with DATA
+/// unchanged for an unknown name or option, a value that the setter refuses
+/// or an option that the port does not build yet.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked() -> usize {
+    let Some(model) = INPUT.with_borrow(|bytes| read_tracked(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    let Ok(v) = model.initialize() else {
+        return 0;
+    };
+    match tracked_numbers(&v) {
+        Some(values) => {
+            let n = values.len();
+            super::geometry::DATA.with(|d| d.replace(values));
+            n
+        }
+        None => 0,
+    }
+}
+
+fn read_tracked(text: &str) -> Option<crate::vehicle_models::tracked_model::TrackedModel> {
+    use crate::driveline::track::DoublePinTopology;
+    use crate::math::{Quat, Vec3};
+    use crate::physics::contact_material::ContactMethod;
+    use crate::vehicle_models::tracked_model::*;
+    use crate::vehicle_models::wrapper::*;
+    let (name, fields) = read_options(text)?;
+    let mut model = TrackedModel::new(name)?;
+    let mut frame = model.options().init_position;
+    for (key, numbers) in fields {
+        let pick = |n: usize| pick(&numbers, n);
+        let flag = || pick(2).map(|x| x == 1);
+        let ok = match key {
+            "contact" => {
+                model.set_contact_method([ContactMethod::Nsc, ContactMethod::Smc][pick(2)?]);
+                true
+            }
+            "fixed" => {
+                model.set_chassis_fixed(flag()?);
+                true
+            }
+            "collision" => {
+                use ChassisCollision as C;
+                model.set_chassis_collision_type(
+                    [C::None, C::Primitives, C::Hulls, C::Mesh][pick(4)?],
+                );
+                true
+            }
+            "brake" => {
+                model.set_brake_type([BrakeType::Simple, BrakeType::Shafts][pick(2)?]);
+                true
+            }
+            "shoe" => {
+                use TrackShoeType as T;
+                model.set_track_shoe_type(
+                    [T::SinglePin, T::DoublePin, T::BandBushing, T::BandAncf][pick(4)?],
+                )
+            }
+            "connectors" => model.set_double_pin_track_shoe_type(
+                [
+                    DoublePinTopology::OneConnector,
+                    DoublePinTopology::TwoConnectors,
+                ][pick(2)?],
+            ),
+            "driveline" => {
+                model.set_driveline_type([DrivelineTypeTv::Bds, DrivelineTypeTv::Simple][pick(2)?])
+            }
+            "engine" => {
+                use EngineKind as E;
+                model.set_engine_type([E::Shafts, E::SimpleMap, E::Simple][pick(3)?]);
+                true
+            }
+            "transmission" => {
+                use TransmissionKind as T;
+                let all = [
+                    T::AutomaticShafts,
+                    T::AutomaticSimpleMap,
+                    T::AutomaticSimpleCvt,
+                    T::ManualShafts,
+                ];
+                model.set_transmission_type(all[pick(all.len())?]);
+                true
+            }
+            "trackBushings" => model.set_track_bushings(flag()?),
+            "suspensionBushings" => model.set_suspension_bushings(flag()?),
+            "trackStiffness" => model.set_track_stiffness(flag()?),
+            "gyration" => model.set_gyration_mode(flag()?),
+            "track" => {
+                model.create_track(flag()?);
+                true
+            }
+            "quirks" => {
+                model.set_compiled_quirks(flag()?);
+                true
+            }
+            "speed" => numbers.len() == 1 && model.set_init_fwd_vel(numbers[0]),
+            "position" => {
+                let &[x, y, z] = numbers.as_slice() else {
+                    return None;
+                };
+                frame.position = Vec3::new(x, y, z);
+                true
+            }
+            "rotation" => {
+                let &[w, x, y, z] = numbers.as_slice() else {
+                    return None;
+                };
+                frame.rotation = Quat::new(w, x, y, z);
+                true
+            }
+            "drag" => {
+                let &[cd, area, rho] = numbers.as_slice() else {
+                    return None;
+                };
+                model.set_aerodynamic_drag(cd, area, rho)
+            }
+            _ => false,
+        };
+        if !ok {
+            return None;
+        }
+    }
+    model.set_init_position(frame).then_some(model)
+}
+
+// The values of [vehicle_model_tracked] for an initialized vehicle.
+fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> Option<Vec<f64>> {
+    use crate::driveline::track::{DoublePinTopology, TrackDriveline, TrackShoe};
+    let w = &v.world;
+    let tracks = &v.installed.tracks;
+    let parts = &v.installed.parts;
+    let chassis = w.body(v.chassis_body())?;
+    let (driveline, gyration) = v.driveline();
+    let code = |name: Option<&str>| {
+        name.map_or(-1., |n| {
+            if n.ends_with("SimpleMap") {
+                1.
+            } else if n.ends_with("Simple") {
+                2.
+            } else {
+                0.
+            }
+        })
+    };
+    let brake = |s: usize| {
+        f64::from(v.installed.vehicle.tracks[s].brake.template_name() == "TrackBrakeShafts")
+    };
+    let shoes = &v.installed.vehicle.tracks[0].description.shoes;
+    let connectors = match &v.installed.vehicle.tracks[0].shoe {
+        TrackShoe::DoublePin(s) => match s.shoe.topology {
+            DoublePinTopology::OneConnector => 1.,
+            DoublePinTopology::TwoConnectors => 2.,
+        },
+        _ => 0.,
+    };
+    let band = matches!(v.installed.vehicle.tracks[0].shoe, TrackShoe::Band(_));
+    let mut out = vec![
+        tracks[0].shoes.len() as f64,
+        tracks[1].shoes.len() as f64,
+        f64::from(chassis.fixed),
+        chassis.velocity.x,
+        chassis.velocity.y,
+        chassis.velocity.z,
+        f64::from(matches!(driveline, TrackDriveline::Bds(_))),
+        f64::from(gyration),
+        brake(0),
+        brake(1),
+        code(parts.engine),
+        code(parts.transmission),
+        f64::from(shoes.bushing.is_some()),
+        f64::from(shoes.rsda.is_some()),
+        connectors,
+        v.drag_force().map_or(0., |f| f.x),
+    ];
+    let mut push = |side: f64, kind: f64, index: usize, id: usize| -> Option<()> {
+        let b = w.body(id)?;
+        let (p, q) = (b.position, b.orientation);
+        out.extend([
+            side,
+            kind,
+            index as f64,
+            b.mass(),
+            p.x,
+            p.y,
+            p.z,
+            q.w,
+            q.x,
+            q.y,
+            q.z,
+        ]);
+        Some(())
+    };
+    push(-1., 0., 0, v.chassis_body())?;
+    for (s, a) in tracks.iter().enumerate() {
+        let side = s as f64;
+        push(side, 1., 0, a.sprocket)?;
+        push(side, 2., 0, a.carrier)?;
+        push(side, 3., 0, a.idler_wheel)?;
+        for (kind, list) in [
+            (4., &a.arms),
+            (5., &a.road_wheels),
+            (6., &a.rollers),
+            (7., &a.shoes),
+        ] {
+            for (i, &id) in list.iter().enumerate() {
+                push(side, kind, i, id)?;
+            }
+        }
+        for (i, list) in a.connectors.iter().enumerate() {
+            for (j, &id) in list.iter().enumerate() {
+                if band {
+                    push(side, 10., 1000 * i + j, id)?;
+                } else {
+                    push(side, 8. + j as f64, i, id)?;
+                }
+            }
+        }
+    }
+    Some(out)
 }

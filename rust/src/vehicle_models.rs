@@ -90,6 +90,7 @@
 //! stop tables and applies its default curve.
 
 pub mod tracked;
+pub mod tracked_model;
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`

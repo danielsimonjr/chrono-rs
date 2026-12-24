@@ -553,6 +553,7 @@ models-tracked.csv	models-tracked		tracked.csv
 models-tracked-shoes.csv	models-tracked		shoes.csv
 models-tracked-bodies.csv	models-tracked		bodies.csv
 models-tracked-visual.csv	models-tracked-visual		visual.csv
+models-tracked-wrapper.csv	models-tracked-wrapper		wrapper.csv
 models-tracked-powertrain.csv	models-tracked-powertrain		sweep.csv
 models-tracked-shafts.csv	models-tracked-powertrain		shafts.csv
 models-vehicles.csv	models-vehicles		vehicles.csv
