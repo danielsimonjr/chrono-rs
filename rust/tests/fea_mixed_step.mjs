@@ -19,6 +19,7 @@ const sizes = [[3, 3], [6, 6], [9, 9], [7, 6], [7, 6]];
 
 async function build(rows, compiledQuirks) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     const kinds = [];
     for (const r of rows.filter(r => r[0] === 1)) {
         const [np, nv] = sizes[r[2]];
@@ -91,6 +92,7 @@ for (const [name, solver] of ["fea-mixed-step.csv", "fea-mixed-mate.csv", "fea-m
     const [q, r] = (await table("fea-mixed-rows.csv")).map(row => row.slice(1));
     const residual = async (fixed, compiledQuirks) => {
         const mesh = await createMixedMesh(module);
+        mesh.setCompiledQuirks(true);
         [[0, 0, 0], [0.3, 0, 0.02], [0.3, 0.3, 0], [0, 0.3, -0.01]].forEach((p, i) =>
             mesh.addNode("xyzD", { x: [...p, 0, 0, 1], v: [0, 0, 0, 0, 0, 0] }, i === fixed));
         const layers = [{ thickness: 0.01, angle: 0, density: 500, young: 1e6, poisson: 0.3 }];
@@ -144,6 +146,7 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
 // with the memory below 96 MiB, one node more is refused; the dense solver refuses it at the step, which leaves it.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     for (let i = 0; i < 5461; i++) {
         mesh.addNode("xyz", { x: [i, 0, 0], v: [0, 0, 0] });
         mesh.setMass(i, 1);
@@ -165,6 +168,7 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
 // the id of the free corner.
 async function grid3833(nx, ny) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     const id = new Map();
     for (let i = 0; i <= 2 * nx; i++) {
         for (let j = 0; j <= 2 * ny; j++) {
@@ -221,6 +225,7 @@ async function grid3833(nx, ny) {
 // two rows stay mirror images.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     for (let i = 0; i < 1001; i++) {
         for (let j = 0; j < 2; j++) mesh.addNode("xyzD", { x: [0.05 * i, 0.05 * j, 0, 0, 0, 1], v: new Array(6).fill(0) }, i === 0);
     }
@@ -239,6 +244,7 @@ async function grid3833(nx, ny) {
 // 6534 unknowns), steps by the sparse LU below 96 MiB.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     const n = 33;
     for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) mesh.addNode("xyzD", { x: [0.05 * i, 0.05 * j, 0, 0, 0, 1], v: new Array(6).fill(0) }, i === 0);
@@ -263,6 +269,7 @@ async function grid3833(nx, ny) {
 // The limit of elements (1024 in WebAssembly), with the largest element, the Reissner shell.
 {
     const mesh = await createMixedMesh(module);
+    mesh.setCompiledQuirks(true);
     const corners = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]];
     const nodes = corners.map(p => mesh.addNode("xyzrot", { x: [...p, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }));
     const layers = [{ thickness: 0.01, density: 500, young: 1e6, poisson: 0.3 }];
@@ -280,6 +287,7 @@ async function grid3833(nx, ny) {
 // below 96 MiB, a 65th is refused; 1024 single-layer Reissner shells keep the memory bounded over repeated calls.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     const p = [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]];
     const nodes = p.map(([x, y]) => mesh.addNode("xyzDD", { x: [x, y, 0, 0, 0, 1, 0, 0, 0], v: new Array(9).fill(0) }));
     const layers = new Array(16).fill({ thickness: 0.002, angle: 0, density: 500, young: 5e7, poisson: 0.3 });
@@ -292,6 +300,7 @@ async function grid3833(nx, ny) {
 }
 {
     const mesh = await createMixedMesh(module);
+    mesh.setCompiledQuirks(true);
     const nodes = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]].map(p => mesh.addNode("xyzrot", { x: [...p, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }));
     const layers = [{ thickness: 0.01, density: 500, young: 1e6, poisson: 0.3 }];
     for (let i = 0; i < 1024; i++) mesh.addReissner(nodes, { layers });

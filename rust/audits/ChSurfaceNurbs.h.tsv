@@ -3,7 +3,7 @@ class ChApi ChSurfaceNurbs	30	rust/src/nurbs_surface.rs NurbsSurface	createNurbs
 ChSurfaceNurbs()	33	rust/src/nurbs_surface.rs NurbsSurface::default	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Default 2 by 2 square.
 ChSurfaceNurbs(order_u,order_v,...)	38	rust/src/nurbs_surface.rs NurbsSurface::new	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Positive weights, checked degrees and knots.
 ChSurfaceNurbs(source)	46	rust/src/nurbs_surface.rs NurbsSurface::clone	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Deep copy of editable controls.
-~ChSurfaceNurbs()	47	missing	missing	missing — Managed lifetimes.
+~ChSurfaceNurbs()	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone	50	rust/src/nurbs_surface.rs NurbsSurface::clone	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Detached control net including inherited flags.
 Evaluate	56	rust/src/nurbs_surface.rs NurbsSurface::evaluate	createNurbsSurface.evaluate	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Normalized unit square.
 ComputeUfromKnotU	62	rust/src/nurbs_surface.rs NurbsSurface::from_knot	createNurbsSurface.fromKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — U axis.

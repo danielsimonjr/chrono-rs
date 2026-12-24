@@ -315,3 +315,262 @@ fn message_helpers_follow_the_cpp_classes() {
         .add_lane(usize::MAX, 0, ApproachLane::default())
         .is_none());
 }
+
+/// synchrono-manager.hex: case, GetSize and ToMessageBuffer of one C++
+/// SynFlatBuffersManager.
+fn manager_states() -> Vec<(String, usize, Vec<u8>)> {
+    include_str!("synchrono-manager.hex")
+        .lines()
+        .map(|line| {
+            let mut parts = line.split(' ');
+            let (name, size, hex) = (
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+            );
+            let hex = if hex == "-" { "" } else { hex };
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|j| u8::from_str_radix(&hex[j..j + 2], 16).unwrap())
+                .collect();
+            (name.to_owned(), size.parse().unwrap(), bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn flatbuffers_manager_keeps_the_cpp_builder_bytes() {
+    // SynFlatBuffersManager: the constructor buffer, Reset, AddMessage, Finish
+    // with and without the size prefix, GetSize, ToMessageBuffer and
+    // GetBufferPointer, dead bytes and a second Finish without Reset.
+    let cases = cases();
+    let find = |n: &str| cases.iter().find(|(name, _)| name == n).unwrap().1.clone();
+    let first = decode_buffer(&find("deadbytes_first_buffer"))
+        .unwrap()
+        .remove(0);
+    let scm = decode_buffer(&find("batch")).unwrap().remove(1);
+    assert!(matches!(scm.payload, Payload::Scm(_)));
+    let states = manager_states();
+    assert_eq!(states.len(), 10);
+    let mut next = states.iter();
+    let mut check = |m: &FlatBuffersManager| {
+        let (name, size, bytes) = next.next().unwrap();
+        assert_eq!(
+            (m.size(), m.to_message_buffer()),
+            (*size, bytes.clone()),
+            "{name}"
+        );
+    };
+    let mut m = FlatBuffersManager::new();
+    check(&m);
+    m.reset();
+    check(&m);
+    assert!(m.add_message(&first) && m.add_message(&scm));
+    assert_eq!(m.flatbuffer_messages(), [first.clone(), scm.clone()]);
+    // GetSize and the bytes of the builder before Finish.
+    check(&m);
+    assert!(m.finish(true));
+    check(&m);
+    m.reset();
+    assert!(m.flatbuffer_messages().is_empty());
+    assert!(m.add_message(&first) && m.add_message(&scm));
+    assert!(m.finish(false));
+    check(&m);
+    let mut m = FlatBuffersManager::new();
+    assert!(m.add_message(&first) && m.add_message(&scm));
+    assert!(m.finish(true));
+    check(&m);
+    let mut m = FlatBuffersManager::default();
+    m.reset();
+    assert!(m.add_message(&first) && m.finish(true));
+    check(&m);
+    assert!(m.add_message(&scm) && m.finish(true));
+    check(&m);
+    // ProcessBuffer appends; GetMessages is the caller's list.
+    let mut out = vec![first.clone()];
+    m.process_buffer(&m.to_message_buffer(), &mut out).unwrap();
+    assert_eq!(out, [first.clone(), first.clone(), scm.clone()]);
+    assert_eq!(
+        m.process_buffer(&[1, 2, 3], &mut out),
+        Err(MessageError::Malformed)
+    );
+    assert_eq!(out.len(), 3);
+    m.messages().push(scm);
+    assert_eq!(m.messages().len(), 1);
+    // encode_buffer is the reset-add-finish of one list.
+    let mut m = FlatBuffersManager::new();
+    m.reset();
+    assert!(m.add_message(&first) && m.finish(true));
+    assert_eq!(
+        m.to_message_buffer(),
+        encode_buffer(std::slice::from_ref(&first)).unwrap()
+    );
+}
+
+#[test]
+fn flatbuffers_manager_refuses_a_builder_past_the_limit() {
+    let big = Envelope {
+        source: AgentKey::new(1, 1),
+        destination: AgentKey::default(),
+        payload: Payload::WheeledDescription(WheeledDescription {
+            json: "x".repeat(MAX_BYTES / 2),
+            ..Default::default()
+        }),
+    };
+    let mut m = FlatBuffersManager::new();
+    assert!(m.add_message(&big));
+    let before = m.flatbuffer_messages().len();
+    assert!(!m.add_message(&big));
+    assert_eq!(m.flatbuffer_messages().len(), before);
+    assert!(m.finish(true));
+    assert!(m.size() <= MAX_BYTES);
+}
+
+#[test]
+fn message_types_equal_the_factory_types() {
+    // SynMessage::GetMessageType after SynMessageFactory::GenerateMessage, for
+    // every buffer (synchrono-message-types.txt).
+    let types = include_str!("synchrono-message-types.txt");
+    let cases = cases();
+    assert_eq!(types.lines().count(), cases.len());
+    for (line, (name, bytes)) in types.lines().zip(&cases) {
+        let mut words = line.split(' ');
+        assert_eq!(words.next(), Some(name.as_str()));
+        let expected: Vec<&str> = words.collect();
+        match decode_buffer_with(bytes, true) {
+            Ok(list) => {
+                let got: Vec<String> = list
+                    .iter()
+                    .map(|e| e.payload.message_type().to_string())
+                    .collect();
+                assert_eq!(got, expected, "{name}");
+            }
+            Err(_) => assert_eq!(expected, ["error"], "{name}"),
+        }
+    }
+    // The top-level approach that the compiled factory refuses has type 6.
+    let approach = cases
+        .iter()
+        .find(|(n, _)| n == "approach_toplevel")
+        .unwrap();
+    let list = decode_buffer(&approach.1).unwrap();
+    assert_eq!(list[0].payload.message_type(), 6);
+}
+
+#[test]
+fn message_map_keeps_the_last_message_of_each_source() {
+    // SynMessageMap: node, then agent.
+    let cases = cases();
+    let batch = decode_buffer(&cases.iter().find(|(n, _)| n == "batch").unwrap().1).unwrap();
+    let map: MessageMap = message_map(&batch);
+    let keys: Vec<(i32, i32)> = map
+        .iter()
+        .flat_map(|(n, agents)| agents.keys().map(move |a| (*n, *a)))
+        .collect();
+    let mut sources: Vec<(i32, i32)> = batch
+        .iter()
+        .map(|e| (e.source.node, e.source.agent))
+        .collect();
+    sources.sort();
+    sources.dedup();
+    assert_eq!(keys, sources);
+    let last = batch
+        .iter()
+        .rev()
+        .find(|e| e.source == batch[0].source)
+        .unwrap();
+    assert_eq!(&map[&batch[0].source.node][&batch[0].source.agent], last);
+    assert!(message_map(&[]).is_empty());
+}
+
+const WHEELED_ZOMBIE_JSON: &str = r#"{"Name": "SUV", "Type": "Vehicle", "Template": "WheeledVehicle",
+  "Zombie": {"Chassis Visualization File": "Nissan_Patrol/suv_chassis.obj",
+    "Wheel Visualization File": "Nissan_Patrol/suv_rim.obj", "Tire Visualization File": "Nissan_Patrol/suv_tire.obj",
+    "Number of Wheels": 4}}"#;
+const TRACKED_ZOMBIE_JSON: &str = r#"{"Name": "M113", "Type": "Vehicle", "Template": "TrackedVehicle",
+  "Zombie": {"Chassis Visualization File": "M113/meshes/Chassis.obj",
+    "Track Shoe Visualization File": "M113/meshes/TrackShoeSinglePin.obj",
+    "Left Sprocket Visualization File": "M113/meshes/SprocketSinglePin_L.obj",
+    "Right Sprocket Visualization File": "M113/meshes/SprocketSinglePin_R.obj",
+    "Left Idler Visualization File": "M113/meshes/Idler_L.obj", "Right Idler Visualization File": "M113/meshes/Idler_R.obj",
+    "Left Road Wheel Visualization File": "M113/meshes/Roller_L.obj",
+    "Right Road Wheel Visualization File": "M113/meshes/Roller_R.obj",
+    "Number of Track Shoes": 127, "Number of Sprockets": 2, "Number of Idlers": 2, "Number of Road Wheels": 10}}"#;
+
+#[test]
+fn zombie_visualization_files_from_json_equal_the_cpp_buffers() {
+    // SetZombieVisualizationFilesFromJSON of both description messages, encoded
+    // and compared with the C++ buffers (last two rows of synchrono-manager.hex).
+    let states = manager_states();
+    let envelope = |payload| Envelope {
+        source: AgentKey::new(1, 2),
+        destination: AgentKey::default(),
+        payload,
+    };
+    let mut wheeled = WheeledDescription::default();
+    assert!(wheeled.set_zombie_visualization_files_from_json(WHEELED_ZOMBIE_JSON));
+    assert_eq!(
+        (wheeled.wheel_vis_file.as_str(), wheeled.num_wheels),
+        ("Nissan_Patrol/suv_rim.obj", 4)
+    );
+    let mut tracked = TrackedDescription::default();
+    assert!(tracked.set_zombie_visualization_files_from_json(TRACKED_ZOMBIE_JSON));
+    assert_eq!(
+        (tracked.num_track_shoes, tracked.num_road_wheels),
+        (127, 10)
+    );
+    for (k, payload) in [
+        Payload::WheeledDescription(wheeled.clone()),
+        Payload::TrackedDescription(tracked.clone()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (name, size, bytes) = &states[8 + k];
+        let ours = encode_buffer(&[envelope(payload)]).unwrap();
+        assert_eq!((ours.len(), &ours), (*size, bytes), "{name}");
+    }
+    // Refused texts change nothing: the wrong template, a missing member, a
+    // mistyped count and text that is not JSON.
+    let before = (wheeled.clone(), tracked.clone());
+    assert!(!wheeled.set_zombie_visualization_files_from_json(TRACKED_ZOMBIE_JSON));
+    assert!(!tracked.set_zombie_visualization_files_from_json(WHEELED_ZOMBIE_JSON));
+    assert!(!wheeled.set_zombie_visualization_files_from_json(
+        &WHEELED_ZOMBIE_JSON.replace("\"Number of Wheels\": 4", "\"Number of Wheels\": 4.5")
+    ));
+    assert!(!wheeled.set_zombie_visualization_files_from_json(
+        &WHEELED_ZOMBIE_JSON.replace("\"Type\": \"Vehicle\"", "\"Type\": \"Tire\"")
+    ));
+    assert!(!tracked.set_zombie_visualization_files_from_json(
+        &TRACKED_ZOMBIE_JSON.replace("Left Idler", "Idler")
+    ));
+    assert!(!wheeled.set_zombie_visualization_files_from_json("{"));
+    assert_eq!((wheeled, tracked), before);
+    // The json field is kept.
+    let mut named = WheeledDescription {
+        json: "vehicle/suv.json".into(),
+        ..Default::default()
+    };
+    assert!(named.set_zombie_visualization_files_from_json(WHEELED_ZOMBIE_JSON));
+    assert_eq!(named.json, "vehicle/suv.json");
+}
+
+#[test]
+fn wheeled_state_default_is_the_cpp_constructor() {
+    // SynWheeledVehicleStateMessage(): time 0, the default pose, no wheels;
+    // its buffer decodes back to the same state.
+    let state = WheeledState::default();
+    assert_eq!(
+        (state.time, state.chassis, state.wheels.len()),
+        (0., Pose::default(), 0)
+    );
+    let e = Envelope {
+        source: AgentKey::new(1, 2),
+        destination: AgentKey::default(),
+        payload: Payload::WheeledState(state),
+    };
+    assert_eq!(
+        decode_buffer(&encode_buffer(std::slice::from_ref(&e)).unwrap()).unwrap(),
+        [e]
+    );
+}

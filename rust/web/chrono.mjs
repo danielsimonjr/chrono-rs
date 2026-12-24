@@ -549,15 +549,21 @@ function sliderControl(wasm, name, decode, width, stiffness) {
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
-export async function createRosImu(source, { rate = 100, frameId = "imu" } = {}) {
+// ChROSIMUHandler. It publishes only with a magnetometer handler, set by its
+// rate: magnetometerRate (default the IMU rate) or setMagnetometerHandler(rate);
+// null leaves it unset.
+export async function createRosImu(source, { rate = 100, frameId = "imu", magnetometerRate = rate } = {}) {
     check(Number.isFinite(rate) && typeof frameId === "string" && frameId.length <= 4096);
     // TextEncoder would otherwise replace an unpaired surrogate with U+FFFD.
     check(!/[\uD800-\uDFFF]/u.test(frameId));
     const wasm = await instantiate(source);
     writeText(wasm, frameId);
     check(wasm.ros_imu_init(rate));
+    if (magnetometerRate !== null) check(wasm.ros_imu_magnetometer(magnetometerRate));
     return {
         get tickCount() { return wasm.ros_imu_ticks(); },
+        /** False with no change for a rate below the IMU rate. */
+        setMagnetometerHandler: magnetometer => wasm.ros_imu_magnetometer(magnetometer) === 1,
         advance(time, dt, acceleration, angularVelocity) {
             check(Number.isFinite(time) && Number.isFinite(dt));
             const n = wasm.ros_imu_advance(time, dt, ...vector(acceleration), ...vector(angularVelocity));
@@ -606,6 +612,8 @@ async function instantiate(source) {
 const check = (ok) => {
     if (!ok) throw new RangeError("Invalid Chrono input or failed simulation step");
 };
+// A number that a Wasm i32 parameter takes without rounding or wrapping.
+const int32 = (n) => Number.isInteger(n) && n >= -0x80000000 && n <= 0x7fffffff;
 // Report the result of a rigid step. A failed step leaves the state unchanged, and the message names its cause.
 const checkStep = (wasm, ok) => {
     const size = ok ? 0 : wasm.step_failure_text?.() ?? 0;
@@ -11406,6 +11414,40 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
+        // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
+        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer)
+        // or "MTV_Vehicle", options position, rotation, speed (m/s) and spin (front left, front right, then the
+        // speed of every rear left and rear right wheel, rad/s). Returns the chassis body, the stabilizer bodies
+        // (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer chassis of Kraz,
+        // the rear chassis of MTV, and suspension(axle, side), the spring and shock getters of the vehicle classes
+        // (m, m/s, N) of this vehicle; the axles of Kraz are the three of the tractor then the three of the trailer.
+        addTruckVehicle(model, options = {}) {
+            check(typeof wasm.truck_vehicle_add === "function");
+            const code = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle"].indexOf(model);
+            check(code >= 0);
+            const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
+            check(size === [19, 3, 4, 4][code]);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            refreshTrain();
+            const truck = data[size - 1], axles = [2, 2, 6, 3][code];
+            return {
+                chassis: data[1],
+                stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
+                trailerChassis: code === 2 ? data[2] : null,
+                rearChassis: code === 3 ? data[2] : null,
+                suspension(axle, side) {
+                    check(Number.isInteger(axle) && axle >= 0 && axle < axles && (side === 0 || side === 1));
+                    const n = wasm.truck_suspension_query(truck, axle, side);
+                    check(n === 6);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return {
+                        springLength: d[0], springDeformation: d[1], springForce: d[2],
+                        shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+            };
+        },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
         // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
@@ -11429,7 +11471,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, fields.join("\0"));
             return syncedVehicle(wasm.wheeled_sync_add(...motion));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced") with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
+        // refused until the wheeled vehicle builds shaft brakes) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
@@ -11806,6 +11849,12 @@ async function geometryInput(source, text) {
     const wasm = await instantiate(source);
     writeText(wasm, text);
     return wasm;
+}
+
+// Text of `size` bytes that an export left in the byte buffer.
+function readText(wasm, size) {
+    check(size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, size));
 }
 
 // GetTemplateName of the ChSuspension templates, in the order of crate::axle::Template::ALL.
@@ -15654,6 +15703,27 @@ export async function createBSplineBasis(source, { degree, count, knots } = {}) 
     };
 }
 
+// ChBasisToolsBSplineSurfaces, or ChBasisToolsNurbsSurfaces with `weights`: the active basis functions of a tensor
+// surface at knot coordinates (u, v). `knots` holds the U and V knot vectors and `weights` one positive weight per
+// control, V fastest. Returns the first active control and the size along U and V, R and, for up to two `derivatives`,
+// du, dv, duu, dvv and duv, each flat with V fastest.
+export async function surfaceBasis(source, { degrees, knots, weights = null }, [u, v], derivatives = 0) {
+    const list = a => Array.isArray(a) || ArrayBuffer.isView(a);
+    check(degrees?.length === 2 && degrees.every(p => Number.isInteger(p) && p >= 0 && p <= 128) && knots?.length === 2 &&
+        knots.every(list) && (weights === null || list(weights)));
+    check(Number.isFinite(u) && Number.isFinite(v) && [0, 1, 2].includes(derivatives));
+    const counts = knots.map((k, i) => k.length - degrees[i] - 1);
+    check(counts.every(n => n > 0));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...knots, weights ?? []);
+    const d = geometryResult(wasm, wasm.bspline_surface_basis(degrees[0], counts[0], degrees[1], counts[1], weights !== null,
+        u, v, derivatives));
+    const size = degrees.map(p => p + 1), n = size[0] * size[1];
+    const names = ["R", "du", "dv", "duu", "dvv", "duv"].slice(0, [1, 3, 6][derivatives]);
+    return { first: [d[0], d[1]], size, ...Object.fromEntries(names.map((name, k) =>
+        [name, Array.from(d.subarray(2 + k * n, 2 + (k + 1) * n))])) };
+}
+
 // ChBasisToolsBSpline::ComputeKnotUniformMultipleEnds (clamped) or ComputeKnotUniform
 // for `count` controls over [start, end].
 export async function uniformKnots(source, { count, degree, clamped = true, start = 0, end = 1 } = {}) {
@@ -16357,11 +16427,26 @@ export async function createHexahedra(source) {
                     vector3(force);
                     check(Number.isInteger(node) && wasm.hexa_mesh_load(node, ...force));
                 },
-                solveStatic(tolerance = 1e-12, maxIterations = 10000) {
-                    check(wasm.hexa_mesh_static(tolerance, maxIterations));
+                // ChLoaderPressure on face 0-5 of an element, `points` Gauss points per direction (1 to 64);
+                // `stiff` adds its Jacobian, `chrono` gives the compiled load (four times pressure x area).
+                addFacePressure(element, face, pressure, points = 1, { stiff = false, chrono = false } = {}) {
+                    check([element, face, points].every(v => Number.isInteger(v) && v >= 0 && v < 2 ** 32));
+                    check(Number.isFinite(pressure) && typeof stiff === "boolean" && typeof chrono === "boolean");
+                    const id = wasm.hexa_mesh_face_pressure(element, face, pressure, points, (stiff ? 1 : 0) | (chrono ? 2 : 0));
+                    check(id >= 0);
+                    return id;
                 },
-                step(dt, tolerance = 1e-12, maxIterations = 10000) {
-                    check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt, tolerance, maxIterations));
+                // DoStaticLinear and the linearized implicit Euler step, both by the sparse LU of the mixed mesh.
+                solveStatic() {
+                    check(wasm.hexa_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.hexa_mesh_compiled_quirks(on ? 1 : 0));
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt));
                 },
                 state() {
                     const d = read(wasm.hexa_mesh_state());
@@ -16557,6 +16642,11 @@ export async function createReissnerShell(source) {
                 solveStatic() {
                     check(wasm.reissner_mesh_static());
                 },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.reissner_mesh_compiled_quirks(on ? 1 : 0));
+                },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.reissner_mesh_step(dt));
                 },
@@ -16617,6 +16707,10 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         },
         addTetra(nodes, { density, young, poisson, alpha = 0, beta = 0 }) {
             return id(wasm.fea_step_tetra(...ids(nodes, 4), density, young, poisson, alpha, beta));
+        },
+        // ChElementBar between two xyz nodes: area m², density kg/m³, young Pa, damping (ratio to the stiffness) s.
+        addBar(nodes, { area, density, young, damping = 0 }) {
+            return id(wasm.fea_step_bar(...ids(nodes, 2), area, density, young, damping));
         },
         addShellAncf(nodes, { lengthX, lengthY, alpha = 0, layers }) {
             write(ancfLayers(layers));
@@ -16680,6 +16774,27 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             write(application === undefined ? [] : triple(application));
             return id(wasm.fea_step_body_spring(node, body, stiffness, damping, rest, (stiff ? 1 : 0) | (compiledQuirks ? 2 : 0)));
         },
+        // ChLoadNodeXYZBodyBushing between an additive node and a body: forces on the X, Y and Z axes of the
+        // application frame { position, rotation } in body axes (by default at the node, with world axes) as
+        // ChFunctionInterp tables { points: [[x, f], ...], extrapolate } of the displacement (missing: 0 N), minus
+        // damping times the speed; `stiff` adds its Jacobians. Returns the load id.
+        addXyzBodyBushing(node, body, { frame, forceX, forceY, forceZ, damping = [0, 0, 0], stiff = false } = {}) {
+            check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0 && typeof stiff === "boolean");
+            const values = frame === undefined ? [0] : (check(frame?.rotation?.length === 4), [1, ...triple(frame.position), ...frame.rotation]);
+            values.push(...triple(damping));
+            for (const f of [forceX, forceY, forceZ]) {
+                if (f === undefined) { values.push(0, 0); continue; }
+                const { points, extrapolate = false } = f;
+                check(Array.isArray(points) && points.length > 0 && points.length <= 4096 && typeof extrapolate === "boolean");
+                values.push(points.length, extrapolate ? 1 : 0);
+                for (const p of points) {
+                    check(p?.length === 2);
+                    values.push(p[0], p[1]);
+                }
+            }
+            write(values);
+            return id(wasm.fea_step_xyz_body_bushing(node, body, stiff ? 1 : 0));
+        },
         // ChLoadNodeXYZRotBodyBushing* between an xyzrot node and a body at the world frame { position, rotation }:
         // { kind: "spherical", stiffness, damping }, { kind: "mate", ..., rotationalStiffness, rotationalDamping }
         // or { kind: "generic", stiffness: 6 x 6, damping: 6 x 6 }. Returns the load id.
@@ -16699,6 +16814,25 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(load) && load >= 0);
             const d = Array.from(read(wasm.fea_step_body_load_output(load)));
             return { force: d.slice(0, 3), torque: d.slice(3) };
+        },
+        // GetDamping of a ChLoadNodeXYZBodyBushing: [x, y, z] in N s/m on the axes of its application frame.
+        xyzBushingDamping(load) {
+            check(Number.isInteger(load) && load >= 0 && load < 2 ** 32);
+            const d = Array.from(read(wasm.fea_step_xyz_bushing_damping(load)));
+            check(d.length === 3);
+            return d;
+        },
+        // GetStiffness, GetDamping and GetRestLength of a ChLoadNodeXYZBodySpring: { stiffness, damping, rest }.
+        bodySpringLaw(load) {
+            check(Number.isInteger(load) && load >= 0 && load < 2 ** 32);
+            const d = Array.from(read(wasm.fea_step_body_spring_law(load)));
+            check(d.length === 3);
+            return { stiffness: d[0], damping: d[1], rest: d[2] };
+        },
+        // Clone of a node-to-body load, added to the mesh on the same node and body. Returns the id of the copy.
+        copyBodyLoad(load) {
+            check(Number.isInteger(load) && load >= 0 && load < 2 ** 32);
+            return id(wasm.fea_step_copy_body_load(load));
         },
         // Smooth contact (ChSystemSMC defaults) with the collision envelope and the safe margin of boxes (m).
         setContact({ envelope, margin }) {
@@ -16742,6 +16876,12 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         setLinearSolver(solver) {
             const kind = ["automatic", "dense", "sparse"].indexOf(solver);
             check(kind >= 0 && wasm.fea_step_solver(kind));
+        },
+        // true replays the compiled ChTimestepperEulerImplicitLinearized, which damps a force with a damping
+        // Jacobian twice; false (default) adds dt R v to the right-hand side of the steps, the first Newton
+        // iteration of implicit Euler that the class documents.
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.fea_step_compiled_quirks(on ? 1 : 0));
         },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));
@@ -16860,6 +17000,11 @@ export async function createAncfShell(source) {
                 },
                 solveStatic() {
                     check(wasm.ancf_shell_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_shell_mesh_compiled_quirks(on ? 1 : 0));
                 },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_shell_mesh_step(dt));
@@ -17060,6 +17205,11 @@ async function ancfSolidApi(source, kind) {
                 solveStatic() {
                     check(wasm.ancf_solid_mesh_static());
                 },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_solid_mesh_compiled_quirks(on ? 1 : 0));
+                },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_solid_mesh_step(dt));
                 },
@@ -17180,6 +17330,11 @@ export async function createAncfHexa3813(source) {
                 },
                 solveStatic() {
                     check(wasm.ancf_hexa3813_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_hexa3813_mesh_compiled_quirks(on ? 1 : 0));
                 },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_hexa3813_mesh_step(dt));
@@ -17308,6 +17463,11 @@ export async function createAncfHexa3813x9(source) {
                 solveStatic() {
                     check(wasm.ancf_hexa9_mesh_static());
                 },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_hexa9_mesh_compiled_quirks(on ? 1 : 0));
+                },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_hexa9_mesh_step(dt));
                 },
@@ -17363,7 +17523,8 @@ function encodeStressMaterial(m, depth = 0) {
     case "parallel":
         return [6, ...encodeStressMaterial(m.a, depth + 1), ...encodeStressMaterial(m.b, depth + 1)];
     case "plastic":
-        return [7, m.young, m.poisson, m.density ?? 1000, m.yieldStrain];
+        check(m.elasticTangent === undefined || typeof m.elasticTangent === "boolean", "elastic tangent flag");
+        return [7, m.young, m.poisson, m.density ?? 1000, m.yieldStrain, Number(m.elasticTangent ?? false)];
     default:
         check(false, "material kind");
     }
@@ -17397,8 +17558,10 @@ function modelValues(material, nodes, elements, { fixed, loads, gravity, density
 // poisson, density}, {kind: "ogden", kappa, terms: [[mu, alpha], ...]},
 // {kind: "viscolinear" | "visconewton", volumetric, deviatoric},
 // {kind: "parallel", a, b} or {kind: "plastic", young, poisson, density,
-// yieldStrain} (von Mises flow on the Green-Lagrange strain, its plastic
-// strain kept per integration point by the models). evaluate(material, F, l) takes F and the spatial
+// yieldStrain, elasticTangent = false} (von Mises flow on the Green-Lagrange
+// strain, its plastic strain kept per integration point by the models; its
+// tangent is the derivative of the return map, or the elastic C with
+// elasticTangent). evaluate(material, F, l) takes F and the spatial
 // velocity gradient l as three rows each (l only for viscous laws) and returns
 // the PK2 stress in Voigt order xx, yy, zz, yz, xz, xy (Pa), the tangents C and
 // D on engineering strain, the forward-difference tangent (null unless
@@ -19787,7 +19950,9 @@ export async function createLinePath(source, { pieces, closed = false, compiledQ
             check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
                 radius > 0 && typeof counterclockwise === "boolean");
             const scale = degrees ? Math.PI / 180 : 1;
-            data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
+            // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
+            const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
+            data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
                 radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
         }
         return data;
@@ -20425,29 +20590,83 @@ export async function createPositionLine(source, options = {}) {
 
 // ChLineCam. The motion callback receives radians and returns displacement
 // plus its first two angular derivatives, or a four-entry Chrono sample.
+// {type, empty: true} gives the C++ default constructor, with zero dimensions and no profile until initialize().
+// {archive} reads ChArchiveJSON text; the motion law text it holds is motionArchive, for createFunctionLibrary.
 export async function createCam(source, options) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { type, origin = [0, 0], phase = 0, negative = false, internal = false,
-        motion = () => [0, 0, 0], ...geometry } = options;
+    const { type, origin = [0, 0], phase = 0, negative = false, internal = false, empty = false, archive,
+        motion = () => [0, 0, 0], motionWeight = () => 1, ...geometry } = options;
     const kinds = ["translatingInline", "translatingOffset", "translatingFlat",
         "oscillatingRoller", "oscillatingFlat"];
-    const kind = kinds.indexOf(type);
-    check(kind >= 0 && typeof negative === "boolean" && typeof internal === "boolean" &&
-        typeof motion === "function" && Number.isFinite(phase) && origin?.length === 2);
-    const [x, y] = Array.from(origin);
     const names = [
         ["baseRadius", "rollerRadius"], ["baseRadius", "rollerRadius", "offset"],
         ["baseRadius"], ["rollerRadius", "armLength", "distance", "angle0"],
         ["offset", "distance", "angle0"],
-    ][kind];
-    const args = names.map(name => geometry[name]);
-    check(Object.keys(geometry).length === names.length && [x, y, ...args].every(Number.isFinite));
-    while (args.length < 4) args.push(0);
+    ];
+    const dimensions = (type, geometry) => {
+        const kind = kinds.indexOf(type);
+        check(kind >= 0 && Object.keys(geometry).length === names[kind].length);
+        const args = names[kind].map(name => geometry[name]);
+        check(args.every(Number.isFinite));
+        while (args.length < 4) args.push(0);
+        return [kind, ...args];
+    };
+    check(typeof motion === "function" && typeof motionWeight === "function" && typeof empty === "boolean");
     const wasm = await instantiate(source);
-    const baseRadius = wasm.cam_new(kind, ...args, x, y, phase, negative, internal);
-    check(Number.isFinite(baseRadius));
+    let motionArchive = null;
+    if (archive !== undefined) {
+        check(type === undefined && !empty && Object.keys(geometry).length === 0);
+        writeText(wasm, archive);
+        motionArchive = readText(wasm, wasm.cam_new_archive());
+    } else {
+        check(typeof negative === "boolean" && typeof internal === "boolean" && Number.isFinite(phase) && origin?.length === 2);
+        const [x, y] = Array.from(origin);
+        check(Number.isFinite(x) && Number.isFinite(y));
+        if (empty) {
+            check(Object.keys(geometry).length === 0 && wasm.cam_new_empty(kinds.indexOf(type) >>> 0));
+            check(wasm.cam_set(x, y, phase, negative, internal, 10));
+        } else {
+            check(Number.isFinite(wasm.cam_new(...dimensions(type, geometry), x, y, phase, negative, internal)));
+        }
+    }
+    function state() {
+        const d = geometryResult(wasm, wasm.cam_state());
+        const kind = d[0];
+        return {
+            type: kinds[kind], ...Object.fromEntries(names[kind].map((name, i) => [name, d[1 + i]])), origin: [d[5], d[6]],
+            phase: d[7], negative: d[8] === 1, internal: d[9] === 1, baseRadius: d[10], complexity: d[11],
+            isClosed: d[12] === 1,
+        };
+    }
     return {
-        baseRadius,
+        get baseRadius() { return state().baseRadius; },
+        motionArchive,
+        state,
+        // SetOrigin, SetPhase, SetNegative, SetInternal and SetComplexity. All or nothing.
+        set(changes) {
+            check(Object.prototype.toString.call(changes) === "[object Object]");
+            const old = state();
+            const keys = ["origin", "phase", "negative", "internal", "complexity"];
+            check(Object.keys(changes).every(key => keys.includes(key)));
+            const { origin, phase, negative, internal, complexity } = { ...old, ...changes };
+            check(origin?.length === 2 && typeof negative === "boolean" && typeof internal === "boolean" &&
+                Number.isInteger(complexity) && complexity === (complexity | 0));
+            check(wasm.cam_set(origin[0], origin[1], phase, negative, internal, complexity));
+        },
+        initialize({ type, ...geometry }) { check(wasm.cam_initialize(...dimensions(type, geometry))); },
+        // GetWeight: motionWeight at the angle 2 pi u.
+        weight(u) {
+            const angle = wasm.cam_weight_angle(u);
+            check(Number.isFinite(angle));
+            const value = motionWeight(angle);
+            check(Number.isFinite(value));
+            return value;
+        },
+        // ChArchiveJSON text with a motion law from createFunctionLibrary, {"function": {...}}.
+        archive(motionText = motionArchive) {
+            writeText(wasm, motionText);
+            return readText(wasm, wasm.cam_archive());
+        },
         evaluate(u) {
             check(Number.isFinite(u) && u >= 0 && u <= 1);
             const value = motion(wasm.cam_motion_angle(u));
@@ -22185,6 +22404,25 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.
 export async function writeGnuPlot(source, operations) {
+    const wasm = await gnuPlotInput(source, operations);
+    check(typeof wasm.exchange_gnuplot === "function");
+    return exchangeText(wasm, wasm.exchange_gnuplot());
+}
+
+// What the destructor of ChGnuPlot does after the operations of writeGnuPlot (with
+// ["file", name] first for the constructor argument and ["persist", flag] for SetPersist):
+// { file, command, windowsCommand, script }; the caller writes the script to file and runs
+// the command.
+export async function runGnuPlot(source, operations) {
+    const wasm = await gnuPlotInput(source, operations);
+    check(typeof wasm.exchange_gnuplot_run === "function");
+    const text = exchangeText(wasm, wasm.exchange_gnuplot_run());
+    const [file, command, windowsCommand] = text.split("\n", 3);
+    const script = text.slice(file.length + command.length + windowsCommand.length + 3);
+    return { file, command, windowsCommand, script };
+}
+
+async function gnuPlotInput(source, operations) {
     check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100000);
     // String(-0) is "0": keep the sign that std::to_string prints.
     const number = v => Object.is(v, -0) ? "-0" : String(v);
@@ -22196,24 +22434,53 @@ export async function writeGnuPlot(source, operations) {
         return a;
     };
     check(operations.every(op => Array.isArray(op) && typeof op[0] === "string"));
-    const wasm = await geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
-    check(typeof wasm.exchange_gnuplot === "function");
-    return exchangeText(wasm, wasm.exchange_gnuplot());
+    return geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
 }
 
 // Build the files of postprocess::ChPovRay from a scene program (the CSV layout of
 // exchange-povray-program.csv: set rows, items with shapes, materials, meshes, cameras and
 // commands, contacts, then script and data rows). Returns { name: text } for the script,
 // ini, asset and frame files.
+// The file names of ChPovRay or ChBlender (SetBasePath, SetOutputScriptFile,
+// SetPictureFilebase, SetOutputDataFilebase, SetFramenumber) from a program of
+// chrono_postprocess::names_from_program: returns [kind, path] pairs, kind "script",
+// "picture", "render" or "data".
+export async function postProcessNames(source, program) {
+    check(typeof program === "string" && program.length > 0 && program.length <= 1 << 20 &&
+        !/[\0\uD800-\uDFFF]/u.test(program));
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_postprocess_names === "function");
+    return exchangeText(wasm, wasm.exchange_postprocess_names()).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        return [line.slice(0, comma), line.slice(comma + 1)];
+    });
+}
+
+// A "get" line of the program adds the settings of ChPovRay (SetBasePath,
+// SetOutputScriptFile, SetPictureFilebase, SetOutputDataFilebase, GetWireframeThickness,
+// GetCustomPOVcommandsScript, GetCustomPOVcommandsData and the frame number of
+// SetFramenumber) as the property settings, which is not one of the files.
 export async function writePovRay(source, program) {
     check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
     const wasm = await geometryInput(source, program);
     check(typeof wasm.exchange_povray === "function");
-    const text = exchangeText(wasm, wasm.exchange_povray());
+    const [text, ...gets] = exchangeText(wasm, wasm.exchange_povray()).split(/^\/\/ get\n/m);
     const files = {};
     for (const part of text.split(/^\/\/ file: /m).slice(1)) {
         const line = part.indexOf("\n");
         files[part.slice(0, line)] = part.slice(line + 1);
+    }
+    if (gets.length) {
+        const value = Object.fromEntries(gets.at(-1).split("\n").filter(Boolean).map(l => {
+            const comma = l.indexOf(",");
+            return [l.slice(0, comma), l.slice(comma + 1).replace(/\\n/g, "\n").replace(/\\t/g, "\t")];
+        }));
+        const settings = {
+            basePath: value.base_path, scriptFile: value.script_file, pictureFile: value.picture_file,
+            dataFile: value.data_file, wireframeThickness: Number(value.wireframe),
+            customScript: value.script_text, customData: value.data_text, frameNumber: Number(value.frame),
+        };
+        Object.defineProperty(files, "settings", { value: settings, enumerable: false });
     }
     return files;
 }
@@ -22551,6 +22818,430 @@ function convexRecord(s, points) {
 // contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
 // a to b (from the triangle to the box for a box and a triangle).
 // compiledQuirks reproduces four defects of the C++ code.
+// ChCollisionPair: one collision record between two geometries (indices, or null), with an optional
+// cache of six reactions (speed N, U, V then position N, U, V). The normal and the cache are floats.
+// ChCollisionShape and its subclasses. options: {type, material (null,
+// "nsc" or "smc", a default material of that method), empty (the class's
+// default constructor), and the type's parameters}: sphere {radius};
+// ellipsoid {axes}; box {lengths}; roundedBox {lengths, sphereRadius};
+// cylinder, capsule and cone {radius, height}; roundedCylinder {radius,
+// height, sphereRadius}; convexHull {points}; triangleMesh {vertices, faces,
+// isStatic, isConvex, radius = 0}; barrel {yLow, yHigh, axisVert, axisHor,
+// rOffset}; point {point, radius}; segment {points, owns, radius}; triangle
+// {vertices}; connectedTriangle {vertices, neighbors (point or null each),
+// ownsVertex, ownsEdge, sphereRadius}; path2D {pieces ({type: "segment",
+// start, end} or {type: "arc", origin, radius, angle1, angle2,
+// counterclockwise}, each with duration = 1), sweepRadius = 0.001};
+// segment2D {start, end, sweepRadius}; arc2D {origin, radius, angle1, angle2,
+// counterclockwise, sweepRadius}; tetrahedron and unknown {}. Lengths in
+// meters, angles in radians, all in the shape frame.
+const COLLISION_SHAPE_TYPES = ["sphere", "ellipsoid", "box", "roundedBox", "cylinder", "roundedCylinder", "capsule",
+    "convexHull", "triangleMesh", "barrel", "point", "segment", "triangle", "connectedTriangle", "cone",
+    "tetrahedron", "path2D", "segment2D", "arc2D", "unknown"];
+// ChCollisionShape::GetTypeAsString, by type code.
+const COLLISION_SHAPE_NAMES = ["SPHERE", "ELLIPSOID", "BOX", "ROUNDEDBOX", "CYLINDER", "ROUNDEDCYL", "CAPSULE",
+    "CONVEXHULL", "TRIANGLEMESH", "BARREL", "POINT", "SEGMENT", "TRIANGLE", "CONNECTEDTRIANGLE", "CONE",
+    "TETRAHEDRON", "PATH2D", "SEGMENT2D", "ARC2D", "UNKNOWN_SHAPE"];
+function collisionShapeValues(type, p) {
+    const bit = b => (check(typeof b === "boolean"), Number(b));
+    const list = (a, n) => (check(Array.isArray(a) && (n === undefined || a.length === n) && a.length <= 65536), a);
+    const points = a => list(a).flatMap(vector);
+    const arc = a => [...vector(a.origin), a.radius, a.angle1, a.angle2, bit(a.counterclockwise)];
+    const encode = {
+        sphere: () => [p.radius], ellipsoid: () => vector(p.axes), box: () => vector(p.lengths),
+        roundedBox: () => [...vector(p.lengths), p.sphereRadius], cylinder: () => [p.radius, p.height],
+        roundedCylinder: () => [p.radius, p.height, p.sphereRadius], capsule: () => [p.radius, p.height],
+        cone: () => [p.radius, p.height], convexHull: () => points(p.points),
+        triangleMesh: () => [bit(p.isStatic), bit(p.isConvex), p.radius ?? 0, list(p.vertices).length,
+            list(p.faces).length, ...points(p.vertices), ...p.faces.flatMap(f => list(f, 3))],
+        barrel: () => [p.yLow, p.yHigh, p.axisVert, p.axisHor, p.rOffset],
+        point: () => [...vector(p.point), p.radius],
+        segment: () => [...points(list(p.points, 2)), ...list(p.owns, 2).map(bit), p.radius],
+        triangle: () => points(list(p.vertices, 3)),
+        connectedTriangle: () => [...points(list(p.vertices, 3)), ...list(p.neighbors, 3).map(n => Number(n !== null)),
+            ...p.neighbors.flatMap(n => n === null ? [0, 0, 0] : vector(n)), ...list(p.ownsVertex, 3).map(bit),
+            ...list(p.ownsEdge, 3).map(bit), p.sphereRadius],
+        path2D: () => [p.sweepRadius ?? 0.001, ...list(p.pieces).flatMap(q => {
+            check(q && (q.type === "segment" || q.type === "arc"));
+            const d = q.duration ?? 1;
+            return q.type === "segment" ? [0, ...vector(q.start), ...vector(q.end), 0, 0, d] : [1, ...arc(q), 0, d];
+        })],
+        segment2D: () => [...vector(p.start), ...vector(p.end), p.sweepRadius],
+        arc2D: () => [...arc(p), p.sweepRadius], tetrahedron: () => [], unknown: () => [],
+    };
+    return encode[type]();
+}
+// ChCollisionShape::ReportUnsupported: report(type, backend) returns the C++ warning at the first report of a shape type
+// for a backend name and null at later ones.
+export async function createUnsupportedShapeReport(source) {
+    const wasm = await instantiate(source);
+    return (type, backend) => {
+        const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+        check(kind >= 0);
+        writeText(wasm, backend);
+        const size = wasm.collision_shape_report_unsupported(kind);
+        check(size >= 0);
+        return size === 0 ? null : readText(wasm, size);
+    };
+}
+
+// A shape from {type, ...} or from ChArchiveJSON text as {archive}.
+export async function createCollisionShape(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    if (options.archive !== undefined) {
+        check(Object.keys(options).length === 1);
+        const wasm = await geometryInput(source, options.archive);
+        check(wasm.collision_shape_new_archive());
+        return collisionShape(wasm);
+    }
+    const {type, material = null, empty = false, ...p} = options;
+    const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+    const method = [null, "nsc", "smc"].indexOf(material) - 1;
+    check(kind >= 0 && method >= -1 && typeof empty === "boolean");
+    const wasm = await instantiate(source);
+    if (empty) {
+        check(Object.keys(p).length === 0);
+    } else {
+        writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, p));
+    }
+    check(wasm.collision_shape_new(kind, method, empty));
+    return collisionShape(wasm);
+}
+
+function collisionShape(wasm) {
+    const bit = b => (check(typeof b === "boolean"), Number(b));
+    const value = x => Number.isNaN(x) ? null : x;
+    const triple = a => Number.isNaN(a[0]) ? null : Array.from(a);
+    return {
+        setMutable(mutable) { check(wasm.collision_shape_set_mutable(bit(mutable))); },
+        setParentShape(parent) {
+            check(parent === null || (Number.isInteger(parent) && parent >= 0));
+            check(wasm.collision_shape_set_parent(parent ?? -1));
+        },
+        // ChArchiveJSON text; compiledQuirks drops the points of a segment and connected triangle, as C++ does.
+        archive({compiledQuirks = false} = {}) {
+            return readText(wasm, wasm.collision_shape_archive(bit(compiledQuirks)));
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.collision_shape_state());
+            return {
+                type: COLLISION_SHAPE_TYPES[d[0]], typeName: COLLISION_SHAPE_NAMES[d[0]], hasMaterial: d[1] === 1,
+                contactMethod: [null, "nsc", "smc"][d[2] + 1], isMutable: d[3] === 1, parentShape: d[4] === -1 ? null : d[4],
+                boundingBox: {min: Array.from(d.slice(5, 8)), max: Array.from(d.slice(8, 11))},
+                radius: value(d[11]), height: value(d[12]), capsuleLength: value(d[13]), lengths: triple(d.slice(14, 17)),
+                halfLengths: triple(d.slice(17, 20)), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
+            };
+        },
+    };
+}
+
+const GEOMETRY_CLASSES = ["ChSphere", "ChEllipsoid", "ChBox", "ChCylinder", "ChCapsule", "ChCone", "ChRoundedBox",
+    "ChRoundedCylinder", "ChTriangle", "ChLineSegment", "ChLineArc", "ChLinePath", "ChLinePoly", "ChLineBezier",
+    "ChLineBSpline", "ChLineNurbs", "ChLineCamTranslatingInline", "ChLineCamTranslatingOffset", "ChLineCamTranslatingFlat",
+    "ChLineCamOscillatingRoller", "ChLineCamOscillatingFlat", "ChSurfaceNurbs", "ChTriangleMeshConnected",
+    "ChTriangleMeshSoup"];
+// ChGeometry::Type, by code.
+const GEOMETRY_TYPES = ["NONE", "SPHERE", "ELLIPSOID", "BOX", "CYLINDER", "TRIANGLE", "CAPSULE", "CONE", "LINE", "LINE_ARC",
+    "LINE_BEZIER", "LINE_CAM", "LINE_PATH", "LINE_POLY", "LINE_SEGMENT", "ROUNDED_BOX", "ROUNDED_CYLINDER", "TRIANGLEMESH",
+    "TRIANGLEMESH_CONNECTED", "TRIANGLEMESH_SOUP"];
+
+// The ChGeometry calls of any geometry class. Options: {className} for the default constructor of a C++ class,
+// {type, ...} as createCollisionShape for a sphere, ellipsoid, box, roundedBox, cylinder, roundedCylinder, capsule, cone,
+// triangle, triangleMesh, segment2D, arc2D or path2D (sweepRadius is not kept), or {archive} for ChArchiveJSON text.
+// Calls that a class does not have give null, and so does the radius of a class whose C++ bounding box is inverted.
+// {compiledQuirks: true} gives the compiled C++ results where C++ contradicts its documentation: the maximum of a
+// triangle soup's bounding box stays at -Number.MAX_VALUE and a box evaluates over half its lengths.
+export async function createGeometry(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const {className, archive, type, compiledQuirks = false, ...p} = options;
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    wasm.any_geometry_set_compiled_quirks(compiledQuirks);
+    if (type !== undefined) {
+        check(className === undefined && archive === undefined);
+        const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+        check(kind >= 0);
+        const extra = type === "segment2D" || type === "arc2D" ? {sweepRadius: 0} : {};
+        writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, {...p, ...extra}));
+        check(wasm.any_geometry_new_shape(kind));
+    } else {
+        check(Object.keys(p).length === 0 && (className === undefined) !== (archive === undefined));
+        if (className !== undefined) {
+            const index = GEOMETRY_CLASSES.indexOf(className);
+            check(index >= 0 && wasm.any_geometry_new_empty(index));
+        } else {
+            writeText(wasm, archive);
+            check(wasm.any_geometry_new_archive());
+        }
+    }
+    const flag = x => x === -1 ? null : x === 1;
+    return {
+        state() {
+            const d = geometryResult(wasm, wasm.any_geometry_state());
+            return {
+                className: GEOMETRY_CLASSES[d[0]], type: GEOMETRY_TYPES[d[1]], manifoldDimension: d[2], isClosed: flag(d[3]),
+                isClosedU: flag(d[4]), isClosedV: flag(d[5]), isClosedW: flag(d[6]), complexity: d[7] === -1 ? null : d[7],
+                boundingBox: {min: Array.from(d.slice(8, 11)), max: Array.from(d.slice(11, 14))},
+                boundingRadius: Number.isNaN(d[14]) ? null : d[14],
+            };
+        },
+        // Normalized parameters: u for a line, u and v for a surface, all three for a solid. Null without a point.
+        evaluate(u, v = 0, w = 0) {
+            check([u, v, w].every(Number.isFinite));
+            const n = wasm.any_geometry_evaluate(u, v, w);
+            return n === 0 ? null : Array.from(geometryResult(wasm, n));
+        },
+        archive: () => readText(wasm, wasm.any_geometry_archive()),
+        // Clone: an independent copy, for classes with an archive here or their default constructor.
+        clone: () => createGeometry(source, className !== undefined ? {className, compiledQuirks}
+            : {archive: readText(wasm, wasm.any_geometry_archive()), compiledQuirks}),
+    };
+}
+
+// ChCollisionModel: up to 64 models in one instance. create() returns a
+// model; its shapes take the options of createCollisionShape, placed by a
+// frame {position = [0, 0, 0], rotation = [1, 0, 0, 0]} (unit quaternion
+// w, x, y, z). Lengths in meters.
+export async function createCollisionModels(source) {
+    const wasm = await instantiate(source);
+    const frameArgs = ({position = [0, 0, 0], rotation = [1, 0, 0, 0]} = {}) => {
+        check(Array.isArray(rotation) && rotation.length === 4 && rotation.every(Number.isFinite));
+        return [...vector(position), ...rotation];
+    };
+    const methodCode = m => { const c = [null, "nsc", "smc"].indexOf(m) - 1; check(c >= -1); return c; };
+    const box = d => ({min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6))});
+    const wrap = index => {
+        check(index >= 0);
+        const shapeState = d => {
+            const value = x => Number.isNaN(x) ? null : x;
+            return {
+                type: COLLISION_SHAPE_TYPES[d[0]], typeName: COLLISION_SHAPE_NAMES[d[0]], hasMaterial: d[1] === 1,
+                contactMethod: [null, "nsc", "smc"][d[2] + 1], boundingBox: box(d.slice(5, 11)), radius: value(d[11]),
+                height: value(d[12]), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
+            };
+        };
+        return {
+            index,
+            copy: () => wrap(wasm.collision_model_copy(index)),
+            // ChArchiveJSON text; compiledQuirks writes the family group and mask as {}, which C++ needs to read it.
+            archive({compiledQuirks = false} = {}) {
+                check(typeof compiledQuirks === "boolean");
+                return readText(wasm, wasm.collision_model_archive(index, compiledQuirks));
+            },
+            clear() { check(wasm.collision_model_clear(index)); },
+            addShape(options, frame) {
+                check(Object.prototype.toString.call(options) === "[object Object]");
+                const {type, material = null, empty = false, ...p} = options;
+                const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+                check(kind >= 0 && typeof empty === "boolean");
+                if (!empty) writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, p));
+                check(wasm.collision_model_add_shape(index, kind, methodCode(material), empty, ...frameArgs(frame)));
+            },
+            addCylinder(material, radius, p1, p2) {
+                check(wasm.collision_model_add_cylinder(index, methodCode(material), radius, ...vector(p1), ...vector(p2)));
+            },
+            addShapes(model, frame) {
+                check(Number.isInteger(model?.index));
+                check(wasm.collision_model_add_shapes(index, model.index, ...frameArgs(frame)));
+            },
+            setFamily(family) { check(int32(family) && wasm.collision_model_set_family(index, family)); },
+            allowCollisionsWith(family) { check(int32(family) && wasm.collision_model_allow(index, family, true)); },
+            disallowCollisionsWith(family) { check(int32(family) && wasm.collision_model_allow(index, family, false)); },
+            collidesWith(family) {
+                check(int32(family));
+                const r = wasm.collision_model_collides_with(index, family);
+                check(r >= 0);
+                return r === 1;
+            },
+            setFamilyGroup(group) { check(int32(group) && wasm.collision_model_set_family_bits(index, group, false)); },
+            setFamilyMask(mask) { check(int32(mask) && wasm.collision_model_set_family_bits(index, mask, true)); },
+            setEnvelope(envelope) { check(wasm.collision_model_set_layer(index, envelope, false)); },
+            setSafeMargin(margin) { check(wasm.collision_model_set_layer(index, margin, true)); },
+            setContactable(contactable) {
+                check(contactable === null || Number.isInteger(contactable));
+                check(wasm.collision_model_set_contactable(index, contactable ?? -1));
+            },
+            setAllShapesMaterial(material) { check(material !== null && wasm.collision_model_set_all_shapes_material(index, methodCode(material))); },
+            state() {
+                const d = geometryResult(wasm, wasm.collision_model_state(index));
+                check(d.length === 19);
+                return {
+                    numShapes: d[0], family: d[1], familyGroup: d[2], familyMask: d[3], envelope: d[4], safeMargin: d[5],
+                    contactable: d[6] === -1 ? null : d[6], localBoundingBox: box(d.slice(7, 13)), boundingBox: box(d.slice(13, 19)),
+                };
+            },
+            shapeInstance(k) {
+                check(Number.isInteger(k) && k >= 0);
+                if (k > 0xffffffff) return null;
+                const n = wasm.collision_model_shape(index, k);
+                if (n === 0) return null;
+                const d = geometryResult(wasm, n);
+                return {frame: {position: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7))}, shape: shapeState(d.slice(7))};
+            },
+        };
+    };
+    return {
+        create: () => wrap(wasm.collision_model_new()),
+        fromArchive(text) { writeText(wasm, text); return wrap(wasm.collision_model_new_archive()); },
+    };
+}
+
+const decompositionCount = n => (check(Number.isInteger(n) && n >= 0 && n <= 0xffffffff), n);
+
+// The part of ChConvexDecomposition that both methods share, over the exports with the given prefix.
+function decompositionInterface(wasm, prefix, maxTriangles) {
+    const call = name => wasm[`${prefix}_${name}`];
+    let triangleCount = 0;
+    return {
+        // Drop the triangles and hulls.
+        reset() { call("reset")(); triangleCount = 0; },
+        setCompiledQuirks(on) { check(typeof on === "boolean"); call("set_compiled_quirks")(on); },
+        // Triangles as [[a, b, c], ...] with xyz corners.
+        addTriangles(triangles) {
+            check(Array.isArray(triangles) && triangles.length <= maxTriangles && triangles.every(t => Array.isArray(t) && t.length === 3));
+            writeVectors(wasm, wasm.mesh_values, triangles.flat().flatMap(vector));
+            check(call("add")());
+            triangleCount += triangles.length;
+        },
+        addMesh({ vertices, faces }) {
+            check(Array.isArray(vertices) && Array.isArray(faces));
+            this.addTriangles(faces.map(f => Array.from(f, i => (check(Number.isInteger(i) && i >= 0 && i < vertices.length), vertices[i]))));
+        },
+        // Replace the hulls; returns their number, 0 without triangles.
+        compute() {
+            if (triangleCount === 0) return 0;
+            const n = call("compute")();
+            check(n >= 0);
+            return n;
+        },
+        get hullCount() { return call("count")(); },
+        // {vertices, faces} of one hull with outward faces, or null past the end.
+        hull(index) {
+            const n = call("hull")(decompositionCount(index));
+            if (n === 0) return null;
+            const d = geometryResult(wasm, n), end = 1 + 3 * d[0];
+            const triples = (from, to) => Array.from({ length: (to - from) / 3 }, (_, i) => Array.from(d.subarray(from + 3 * i, from + 3 * i + 3)));
+            return { vertices: triples(1, end), faces: triples(end, n) };
+        },
+        // WriteConvexHullsAsChullsFile, which parseConvexHulls reads, and WriteConvexHullsAsWavefrontObj.
+        toChulls: () => readText(wasm, call("text")(true)),
+        toObj: () => readText(wasm, call("text")(false)),
+    };
+}
+
+// ChConvexDecompositionVHACD: convex hulls that approximate a closed mesh with outward triangles. Coordinates keep the
+// units of the input. The defaults of setParameters are those of the C++ call; a new object allows 512 hulls.
+//
+// reset keeps the parameters. setCompiledQuirks is off by default. On, the merge queue keeps the pairs that earlier
+// calls left, also across reset, as the compiled C++ does, so a later compute can give other hulls. Off drops those
+// pairs. compute throws, with the hulls kept, where the splitting makes more than 1024 parts (allow a larger error, a
+// lower depth or a coarser grid), or with compiled quirks where more than 2^18 pairs are kept.
+export async function createConvexDecomposition(source) {
+    const wasm = await instantiate(source);
+    const count = decompositionCount;
+    return Object.defineProperties({
+        setParameters({ maxHulls = 256, maxHullVertices = 64, resolution = 1000, volumeErrorPercent = 1, maxRecursionDepth = 10,
+            shrinkWrap = true } = {}) {
+            check(Number.isFinite(volumeErrorPercent) && typeof shrinkWrap === "boolean");
+            check(wasm.convex_decomposition_set_parameters(count(maxHulls), count(maxHullVertices), count(resolution),
+                volumeErrorPercent, count(maxRecursionDepth), shrinkWrap));
+        },
+    }, Object.getOwnPropertyDescriptors(decompositionInterface(wasm, "convex_decomposition", 2 ** 17)));
+}
+
+// ChConvexDecompositionHACDv2: the older method, which joins faces into nearly convex clusters. Hull coordinates have
+// single precision. Lengths in the library are absolute: scale a mesh with triangles below about 0.001 up first.
+//
+// reset returns the parameters to their defaults, except fuseTolerance. setCompiledQuirks is off by default; on, the
+// hulls are those of the compiled library with its defects (see ConvexDecompositionHacd::set_compiled_quirks). compute
+// throws, with the hulls kept, for more than 1024 hulls before merging and for a mesh that the library cannot connect.
+export async function createConvexDecompositionHacd(source) {
+    const wasm = await instantiate(source);
+    const count = decompositionCount;
+    return Object.defineProperties({
+        // concavity and fuseTolerance are lengths, smallClusterPercent a part of the total volume.
+        setParameters({ maxHulls = 256, maxMergedHulls = 256, maxHullVertices = 64, concavity = 0.2, smallClusterPercent = 0,
+            fuseTolerance = Math.fround(1e-9) } = {}) {
+            check([concavity, smallClusterPercent, fuseTolerance].every(Number.isFinite));
+            check(wasm.convex_decomposition_hacd_set_parameters(count(maxHulls), count(maxMergedHulls), count(maxHullVertices),
+                concavity, smallClusterPercent, fuseTolerance));
+        },
+    }, Object.getOwnPropertyDescriptors(decompositionInterface(wasm, "convex_decomposition_hacd", 2 ** 15)));
+}
+
+// ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or
+// null), vpA, vpB, vN, distance, effRadius, reactionCache (six values or
+// null)} and the default effective radius of curvature in meters, which
+// the Bullet mesh contacts of every system in this instance use.
+export async function createCollisionInfo(source) {
+    const wasm = await instantiate(source);
+    const index = g => {
+        check(g === null || (Number.isInteger(g) && g >= 0 && g <= 0xffffffff));
+        return g === null ? -1 : g;
+    };
+    return {
+        reset() { wasm.collision_info_reset(); },
+        set({modelA = null, modelB = null, shapeA = null, shapeB = null, vpA, vpB, vN, distance, effRadius,
+            reactionCache = null}) {
+            const ids = [modelA, modelB, shapeA, shapeB].map(index);
+            check(reactionCache === null || (Array.isArray(reactionCache) && reactionCache.length === 6));
+            const values = [...vector(vpA), ...vector(vpB), ...vector(vN), distance, effRadius, ...(reactionCache ?? [])];
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.collision_info_set(...ids, reactionCache !== null));
+        },
+        copy(swap = false) { check(typeof swap === "boolean"); wasm.collision_info_copy(swap); },
+        swapModels() { wasm.collision_info_swap(); },
+        setDefaultEffectiveCurvatureRadius(radius) { check(wasm.collision_info_set_default_radius(radius)); },
+        defaultEffectiveCurvatureRadius: () => wasm.collision_info_default_radius(),
+        state() {
+            const d = geometryResult(wasm, wasm.collision_info_state());
+            const g = x => x === -1 ? null : x;
+            return {
+                modelA: g(d[0]), modelB: g(d[1]), shapeA: g(d[2]), shapeB: g(d[3]),
+                vpA: Array.from(d.slice(4, 7)), vpB: Array.from(d.slice(7, 10)), vN: Array.from(d.slice(10, 13)),
+                distance: d[13], effRadius: d[14], reactionCache: d[15] === 1 ? Array.from(d.slice(16, 22)) : null,
+            };
+        },
+    };
+}
+
+export async function createCollisionPair(source) {
+    const wasm = await instantiate(source);
+    const geometry = g => {
+        check(g === null || (Number.isInteger(g) && g >= 0 && g <= 0xffffffff));
+        return g === null ? -1 : g;
+    };
+    const fetch = position => {
+        const n = wasm.collision_pair_fetch(position);
+        return n ? Array.from(geometryResult(wasm, n)) : null;
+    };
+    return {
+        reset() { wasm.collision_pair_reset(); },
+        intersection(geo1, geo2) { check(wasm.collision_pair_intersection(geometry(geo1), geometry(geo2))); },
+        set(geo1, geo2, p1, p2, normal, reactionsCache = null) {
+            const g1 = geometry(geo1), g2 = geometry(geo2);
+            check(reactionsCache === null || (Array.isArray(reactionsCache) && reactionsCache.length === 6));
+            const values = [...vector(p1), ...vector(p2), ...vector(normal), ...(reactionsCache ?? [])];
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.collision_pair_set(g1, g2, reactionsCache !== null));
+        },
+        swapGeometries() { wasm.collision_pair_swap(); },
+        cacheFetchSpeed: () => fetch(false),
+        cacheFetchPosition: () => fetch(true),
+        cacheStoreSpeed(n, u, v) { return wasm.collision_pair_store(false, n, u, v) === 1; },
+        cacheStorePosition(n, u, v) { return wasm.collision_pair_store(true, n, u, v) === 1; },
+        state() {
+            const d = geometryResult(wasm, wasm.collision_pair_state());
+            const g = x => x === -1 ? null : x;
+            return {
+                geo1: g(d[0]), geo2: g(d[1]), p1: Array.from(d.slice(2, 5)), p2: Array.from(d.slice(5, 8)),
+                normal: Array.from(d.slice(8, 11)), normDist: d[11], justIntersection: d[12] === 1,
+                reactionsCache: d[13] === 1 ? Array.from(d.slice(14, 20)) : null,
+            };
+        },
+    };
+}
+
 export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");
@@ -23336,15 +24027,19 @@ export async function createVisualModel(source) {
     function blenderScene(scene) {
         const object = (value, keys) => check(value && typeof value === "object" &&
             !Array.isArray(value) && !ArrayBuffer.isView(value) && Object.keys(value).every(k => keys.includes(k)));
-        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights"]);
-        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [] } = scene;
+        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights", "cogs"]);
+        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [],
+            cogs = { show: false, size: 0.04 } } = scene;
+        // SetShowCOGs: stored as the C++ class stores it; neither writes a COG symbol.
+        object(cogs, ["show", "size"]);
+        check(typeof cogs.show === "boolean" && Number.isFinite(cogs.size ?? 0.04));
         for (const list of [cameras, lights]) check(Array.isArray(list) && list.length <= 1024);
         if (resolution !== undefined) check(Array.isArray(resolution) && resolution.length === 2 &&
             resolution.every(x => Number.isInteger(x) && x >= 4 && x <= 65536));
         for (const size of [itemAxes, assetAxes, wireframeThickness])
             check(size === undefined || (Number.isFinite(size) && size > 0));
         const values = [...(resolution ?? [0, 0]), wireframeThickness, itemAxes ?? 0, assetAxes ?? 0,
-            Number(frame !== undefined), cameras.length, lights.length];
+            Number(frame !== undefined), cameras.length, lights.length, Number(cogs.show), cogs.size ?? 0.04];
         if (frame !== undefined) {
             object(frame, ["position", "rotation"]);
             values.push(...vector(frame.position ?? [0, 0, 0]), ...vehicleRotation(frame.rotation ?? [1, 0, 0, 0]));
@@ -24751,6 +25446,8 @@ export async function createSynMultiPath(source, paths, options = {}) {
     let current = lane;
     return {
         addPath,
+        // GetPath: the control points [x, y, z] of each path.
+        paths: () => synPaths(wasm, 0),
         lane: () => current,
         changePath(target) {
             check(Number.isInteger(target) && target >= 0 && wasm.syn_multipath_set(0, target));
@@ -24777,6 +25474,111 @@ export async function createSynMultiPath(source, paths, options = {}) {
                 raw: out[6], steering: out[7], error: out[8], integral: out[9], derivative: out[10],
             };
         },
+    };
+}
+
+function synPaths(wasm, acc) {
+    const out = [];
+    for (let n; (n = wasm.syn_multipath_points(acc, out.length)) > 0;) {
+        const v = Array.from(geometryResult(wasm, n));
+        out.push(Array.from({ length: n / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3)));
+    }
+    return out;
+}
+
+// ChMultiPathFollowerACCDriver of SynChrono: the adaptive speed controller
+// with a multi-path steering controller. paths and lane, lookahead, gains,
+// closed as createSynMultiPath; speedGains [Kp, Ki, Kd]; name (the POV-Ray
+// identifier, default "path"); targetSpeed (m/s), followingTime (s, positive),
+// minDistance and distance (m); reference { position, rotation wxyz,
+// velocity }, the vehicle frame at which the controllers are reset. advance
+// returns { steering, throttle, brake }. A refused call throws and changes
+// nothing. The C++ constructor crashes in Reset: this follows the documented
+// reset (rust/src/synchrono/multipath.rs).
+export async function createSynMultiPathDriver(source, paths, options = {}) {
+    const keys = ["lane", "lookahead", "gains", "speedGains", "closed", "name", "targetSpeed", "followingTime", "minDistance", "distance", "reference"];
+    check(Array.isArray(paths) && paths.length > 0 && options && typeof options === "object" && Object.keys(options).every(k => keys.includes(k)));
+    const { lane = 0, lookahead = 0, gains = [0, 0, 0], speedGains = [0, 0, 0], closed = false, name = "path",
+        targetSpeed = 0, followingTime = 1, minDistance = 0, distance = 0, reference } = options;
+    check(Number.isInteger(lane) && lane >= 0 && typeof closed === "boolean" && typeof name === "string" && name.length > 0);
+    const wasm = await instantiate(source);
+    const addPath = points => {
+        check(Array.isArray(points) && points.every(p => Array.isArray(p) && p.length === 3));
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        const index = wasm.syn_multipath_path(closed);
+        check(index >= 0);
+        return index;
+    };
+    const frame = r => {
+        check(r && typeof r === "object");
+        return [...packArmPose(r), ...vector(r.velocity ?? [0, 0, 0])];
+    };
+    paths.forEach(addPath);
+    writeText(wasm, name);
+    writeVectors(wasm, wasm.mesh_values, [lookahead, ...vector(gains), ...vector(speedGains), targetSpeed, followingTime, minDistance, distance], frame(reference));
+    check(wasm.syn_acc_init(lane));
+    const set = (what, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.syn_acc_set(what));
+    };
+    return {
+        addPath,
+        paths: () => synPaths(wasm, 1),
+        changePath(target) { check(Number.isInteger(target) && target >= 0); set(5, target); },
+        setDesiredSpeed(v) { set(0, v); },
+        setDesiredFollowingTime(v) { set(1, v); },
+        setDesiredFollowingMinDistance(v) { set(2, v); },
+        setCurrentDistance(v) { set(3, v); },
+        setThreshholdThrottle(v) { set(4, v); },
+        // GetSteeringController and GetSpeedController: their gains.
+        setSteeringGains(kp, ki, kd) { set(6, kp, ki, kd); },
+        setSpeedGains(kp, ki, kd) { set(7, kp, ki, kd); },
+        // The distance scaling of the compiled C++ speed controller (see createAdaptiveSpeedController).
+        setCompiledQuirks(compiledQuirks) { check(typeof compiledQuirks === "boolean"); set(8, Number(compiledQuirks)); },
+        // { targetSpeed, followingTime, minDistance, distance, throttleThreshold,
+        // speed (of the speed controller at its last reset or step), lane, pathCount }.
+        settings() {
+            const [targetSpeed, followingTime, minDistance, distance, throttleThreshold, speed, lane, pathCount] = geometryResult(wasm, wasm.syn_acc_settings());
+            return { targetSpeed, followingTime, minDistance, distance, throttleThreshold, speed, lane, pathCount };
+        },
+        reset(r) {
+            writeVectors(wasm, wasm.mesh_values, frame(r));
+            check(wasm.syn_acc_reset());
+        },
+        // The data collection of the speed controller (GetSpeedController): time, target speed, forward speed.
+        speedLog: dataCollection(wasm, op => wasm.syn_acc_speed_collect(op), () => wasm.syn_acc_speed_output()),
+        // `time` is the vehicle time in s (GetChTime), written by the data log of the speed controller.
+        advance(r, step, time = 0) {
+            check(Number.isFinite(step) && step > 0 && Number.isFinite(time));
+            writeVectors(wasm, wasm.mesh_values, frame(r));
+            const [steering, throttle, brake] = geometryResult(wasm, wasm.syn_acc_advance(time, step));
+            return { steering, throttle, brake };
+        },
+        // One POV-Ray include text per path; compiledQuirks keeps only the last,
+        // as the C++ code writes every path to the same file.
+        exportPathPovray({ compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const n = wasm.syn_acc_povray(Number(compiledQuirks));
+            check(n > 0);
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+        },
+    };
+}
+
+// SynLog of SynChrono: setLogNodeID(id) sets the node id; prefix() is what SynLog()
+// writes before the text ("[id]:\t", or "" before setLogNodeID) and line(text)
+// prepends it. nodeId is null until set.
+export async function createSynLog(source) {
+    const wasm = await instantiate(source);
+    const prefix = () => {
+        const n = wasm.syn_log_prefix();
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n));
+    };
+    return {
+        setLogNodeID(id) { check((id | 0) === id); wasm.syn_log_set(id); },
+        get nodeId() { const id = wasm.syn_log_node_id(); return Number.isNaN(id) ? null : id; },
+        prefix,
+        line(text) { check(typeof text === "string"); return prefix() + text; },
     };
 }
 
@@ -24815,6 +25617,12 @@ export async function createSynGps(source, origin) {
     const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
     return {
         toCartesian: (gps, height = 0.5, terrain = () => 0) => cartesian([gps], height, terrain)[0],
+        // GPScoord::lat_rad and lon_rad: [latitude, longitude] in radians.
+        radians(gps) {
+            check(gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lon));
+            writeVectors(wasm, wasm.mesh_values, [gps.lat, gps.lon]);
+            return Array.from(geometryResult(wasm, wasm.syn_gps_radians()));
+        },
         curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
             check(Array.isArray(points) && points.length > 0);
             const xyz = cartesian(points, offset, terrain);
@@ -24846,6 +25654,89 @@ export async function createSynGps(source, origin) {
 // zombies() lists { key, kind, bodies, nodes }: each body has part, index,
 // meshes ([file, name]), mirrored, comOffset and the absolute reference and
 // com frames as [x, y, z, qw, qx, qy, qz]; nodes are SCM [x, y, level].
+// AgentKey of SynChrono: keys are [node, agent] arrays; a key left out is the default
+// AgentKey() [-1, -1]. Returns { keyString, uniqueId (null past 32 bits), hash (decimal
+// text of operator()), equal and less (operator== and operator< against `other`, by
+// unique id, so [-1, -1] equals [0, -1]), flatbuffersKey (hexadecimal bytes) }.
+export async function synAgentKeys(source, key = [-1, -1], other = [-1, -1]) {
+    const int32 = (k) => {
+        check(Array.isArray(k) && k.length === 2 && k.every(v => (v | 0) === v));
+        return k;
+    };
+    const wasm = await instantiate(source);
+    const n = wasm.syn_agent_key(...int32(key), ...int32(other));
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+}
+
+// SynWheeledVehicleAgent, SynTrackedVehicleAgent and SynCopterAgent (description: a
+// description message in the JSON form of createSynMessages, source and destination
+// optional) or SynSCMTerrainAgent (description "scm"). Messages are those JSON objects.
+// The caller gives what Update reads from its model: setState(message) of a state agent,
+// record([[x, y, level]]) of the SCM agent after a terrain step. A refused call throws a
+// RangeError and changes nothing. At most 256 agents per instance, which hold at most
+// 48 MiB of messages and SCM nodes together.
+export async function createSynAgent(source, description) {
+    const wasm = await instantiate(source);
+    const message = (m) => {
+        check(m !== null && typeof m === "object" && !Array.isArray(m));
+        return { source: [-1, -1], destination: [-1, -1], ...m };
+    };
+    const scm = description === "scm";
+    if (!scm) writeText(wasm, JSON.stringify(message(description)));
+    const id = wasm.syn_agent_open(scm ? 1 : 0);
+    if (id < 0) throw new RangeError("not a wheeled, tracked or copter description, or 256 agents");
+    let callback = null;
+    let open = true;
+    function call(op, arg = null) {
+        check(open);
+        writeText(wasm, JSON.stringify(arg));
+        const n = wasm.syn_agent_call(id, op);
+        if (n < 0) throw new RangeError("refused");
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+    }
+    const key = (k) => {
+        check(Array.isArray(k) && k.length === 2);
+        return k;
+    };
+    return {
+        // SynAgent::GetKey: [node, agent], [0, 0] before setKey.
+        get key() { return call(0); },
+        setKey(k) { call(1, key(k)); },
+        update() { call(2); },
+        setState(m) { call(3, message(m)); },
+        record(nodes) { check(Array.isArray(nodes)); call(4, nodes); },
+        gatherMessages() { return call(5); },
+        gatherDescriptionMessages() { return call(6); },
+        // ProcessMessage, then the callback of setProcessMessageCallback.
+        processMessage(m) {
+            const full = message(m);
+            call(7, full);
+            if (callback) callback(full);
+        },
+        setProcessMessageCallback(fn) {
+            check(fn === null || typeof fn === "function");
+            callback = fn;
+        },
+        registerZombie(k) { call(8, key(k)); },
+        // SCM: SetTerrain (null detaches), the terrain levels, the changes waiting
+        // for the next message and the registered zombies.
+        setTerrain(levels) { check(levels === null || Array.isArray(levels)); call(9, levels); },
+        get terrain() { return call(10); },
+        get pending() { return call(11); },
+        get zombies() { return call(12); },
+        // SCMParameters: "soft", "mid", "hard" or the eight values of SetParameters
+        // [Kphi, Kc, n, cohesion, friction, Janosi, elastic K, damping R].
+        soilParameters(preset) { return call(14, preset); },
+        // SetZombieVisualizationFilesFromJSON: the description of a wheeled or
+        // tracked agent from the Zombie object of a vehicle JSON text.
+        setZombieVisualizationFilesFromJSON(text) { check(typeof text === "string"); call(15, text); },
+        close() {
+            if (open) call(13);
+            open = false;
+        },
+    };
+}
+
 export async function createSynZombies(source) {
     const wasm = await instantiate(source);
     function put(packet) {
@@ -24875,6 +25766,44 @@ export async function createSynZombies(source) {
     };
 }
 
+// SynFlatBuffersManager: messages in the JSON form of createSynMessages are added to
+// one builder; finish writes the buffer, which keeps the bytes of every earlier
+// finish until reset, as the C++ builder does (the constructor leaves a finished
+// empty buffer). toMessageBuffer() returns those bytes; processBuffer(bytes) returns
+// the messages of a size-prefixed buffer and appends them to messages. A refused call
+// throws a RangeError and changes nothing.
+export async function createSynFlatBuffersManager(source) {
+    const wasm = await instantiate(source);
+    function call(op, input) {
+        if (input !== undefined) {
+            check(input instanceof Uint8Array && input.length <= 16 * 1024 * 1024);
+            const at = wasm.input_buffer(input.length) >>> 0;
+            check(at !== 0 || input.length === 0);
+            new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+        }
+        const n = wasm.syn_fb_call(op);
+        if (n < 0) throw new RangeError("refused");
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n).slice();
+    }
+    const json = (op, input) => JSON.parse(new TextDecoder().decode(call(op, input)));
+    const text = (value) => new TextEncoder().encode(JSON.stringify(value));
+    check(wasm.syn_fb_call(0) === 0);
+    return {
+        addMessage(message) {
+            check(message !== null && typeof message === "object");
+            call(1, text({ source: [-1, -1], destination: [-1, -1], ...message }));
+        },
+        finish(sizePrefixed = true) { check(typeof sizePrefixed === "boolean"); call(2, text(sizePrefixed)); },
+        reset() { call(3); },
+        toMessageBuffer: () => call(4),
+        // GetSize: the byte count of the buffer.
+        get size() { return wasm.syn_fb_call(5); },
+        get flatBufferMessages() { return json(6); },
+        processBuffer(bytes) { return json(7, bytes); },
+        get messages() { return json(8); },
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
@@ -24898,6 +25827,35 @@ export async function createSynMessages(source) {
         decode(packet, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json(Number(compiledQuirks)))));
+        },
+        // SynMessageMap: { node: { agent: message } }, the last message of each source.
+        decodeMap(packet, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_map(Number(compiledQuirks)))));
+        },
+        // SetZombieVisualizationFilesFromJSON: a copy of a wheeled or tracked
+        // description with the files and counts of the Zombie object of `text`.
+        zombieFilesFromJson(message, text) {
+            check(message !== null && typeof message === "object" && typeof text === "string");
+            const input = new TextEncoder().encode(JSON.stringify({ message: { source: [-1, -1], destination: [-1, -1], ...message }, text }));
+            const at = wasm.input_buffer(input.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+            const n = wasm.syn_message_zombie_files();
+            if (n === 0) throw new RangeError("not a vehicle file for this description");
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+        },
+        // GetMessageType: the SynFlatBuffers::Type of the message once decoded
+        // (Agent_State 1 ... Simulation_State 7).
+        messageType(message) {
+            check(message !== null && typeof message === "object");
+            const text = new TextEncoder().encode(JSON.stringify({ source: [-1, -1], destination: [-1, -1], ...message }));
+            const at = wasm.input_buffer(text.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, text.length).set(text);
+            const type = wasm.syn_message_type();
+            if (type < 0) throw new RangeError("not a message");
+            return type;
         },
     };
 }
@@ -24987,6 +25945,14 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
     return run();
 }
+// A chrono_ros handler from a description { kind, rate, topic, frame, ... }: clock, body,
+// tf, sensor, gps, camera, lidar, robotModel, driverInputs or viper. Sensor, GPS, camera and
+// lidar handlers take `filters`, the class names of the filters of their sensor, which
+// initialize() checks for the access filter. A tf handler registers `bodyTransforms`
+// [{ parent, parentName, parentFrame, child, childName, childFrame }], `frameTransforms`
+// [{ parent, parentName, parentFrame, frame: { position, rotation }, childFrame }] and
+// `urdf` with `urdfBodies`, then takes `bodies` (frames) in advance. robotModel takes
+// `model`, or `urdf`, `directory` and `compiledQuirks` (RobotModelHandler::from_urdf).
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
     const call = (json, payload, run) => rosCall(wasm, json, payload, run);
@@ -25005,6 +25971,19 @@ export async function createRosHandler(source, description) {
                 at += p.length;
             }
             return result;
+        },
+        /**
+         * ChROSHandler::Initialize: the endpoints that the handler opens,
+         * [{ topic, type, subscribe, reliable, latched, depth }]. Throws a
+         * RangeError with the class name of the missing access filter (a
+         * sensor handler whose `filters` lack it) or "config".
+         */
+        initialize() {
+            const length = wasm.ros_handler_initialize(id);
+            check(length > 0);
+            const result = JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length)));
+            if (result.error) throw new RangeError(result.error);
+            return result.endpoints;
         },
         /** The CDR bytes of a sample of the subscribed topic (driver inputs, Viper commands). */
         receive(bytes) {
@@ -25049,6 +26028,8 @@ export async function createRosManager(source, { nodeName = "", ...config } = {}
             check(index >= 0);
             return index;
         },
+        /** ChROSManager::SetChannelCapacity in bytes; throws after initialize or for a limit that the node refuses. */
+        setChannelCapacity: (simToNode, nodeToSim) => check(wasm.ros_manager_capacity(id, simToNode, nodeToSim) === 1),
         initialize: () => check(wasm.ros_manager_initialize(id) === 1),
         get initialized() {
             return wasm.ros_manager_initialized(id) === 1;
@@ -25132,7 +26113,7 @@ function netNode(wasm, config) {
         tick: now => wasm.net_tick(id, now),
         join: () => wasm.net_join(id),
         get admitted() {
-            return wasm.net_admitted(id);
+            return wasm.net_admitted(id) === 1;
         },
         transmit() {
             const length = wasm.net_transmit(id);
@@ -25200,6 +26181,67 @@ function netNode(wasm, config) {
         members: () => Array.from(new Uint32Array(take(wasm.net_list(id, 0)).buffer)),
         peers: () => Array.from(new Uint32Array(take(wasm.net_list(id, 1)).buffer)),
         dropped: () => wasm.net_dropped(id),
+        /**
+         * ChROSBridge::SetChannelCapacity: bytes of frames that may wait to be
+         * sent and of topic samples that may wait to be taken, each at most
+         * 24 MiB (the default) in Wasm. Throws a RangeError (code 2) with the
+         * limits unchanged above that, below one frame or below the bytes
+         * that wait now.
+         */
+        setChannelCapacity(simToNode, nodeToSim) {
+            status(wasm.net_set_capacity(id, simToNode, nodeToSim));
+        },
+        channelCapacity: () => [wasm.net_capacity(id, 0), wasm.net_capacity(id, 1)],
+        /**
+         * ChROSBridge::CreateSubscription: a ChROSSubscription of `topic` with
+         * { topic, typeName, receivedCount, processIncoming(callback), waitForMessage(pump, callback), close() }.
+         * processIncoming gives each received sample { from, bytes } of the
+         * topic to the callback and returns their number. waitForMessage
+         * polls, then calls pump() (drive the links) until a sample arrived
+         * (true) or pump returns false (false); a pump that returns false at
+         * once polls once, as a timeout of zero.
+         */
+        subscription(topic, typeName, depth = 10) {
+            check(typeof topic === "string" && typeof typeName === "string" && Number.isInteger(depth) && depth >= 0);
+            const t = text.encode(topic), y = text.encode(typeName);
+            check(t.length <= 1024 && y.length <= 1024);
+            const all = new Uint8Array(2 + t.length + y.length);
+            new DataView(all.buffer).setUint16(0, t.length, true);
+            all.set(t, 2);
+            all.set(y, 2 + t.length);
+            put(all);
+            const sub = wasm.ros_subscription_open(id, depth);
+            check(sub !== 0);
+            function processIncoming(callback = () => {}) {
+                const length = wasm.ros_subscription_poll(sub);
+                check(length >= 4);
+                const bytes = take(length);
+                const view = new DataView(bytes.buffer);
+                let at = 4;
+                for (let i = 0; i < word(view, 0); i++) {
+                    const size = word(view, at + 4);
+                    callback({ from: word(view, at), bytes: bytes.slice(at + 8, at + 8 + size) });
+                    at += 8 + size;
+                }
+                return word(view, 0);
+            }
+            return {
+                topic,
+                typeName,
+                get receivedCount() {
+                    return wasm.ros_subscription_received(sub);
+                },
+                processIncoming,
+                waitForMessage(pump, callback) {
+                    check(typeof pump === "function");
+                    for (;;) {
+                        if (processIncoming(callback) > 0) return true;
+                        if (!pump()) return false;
+                    }
+                },
+                close: () => wasm.ros_subscription_close(sub),
+            };
+        },
         close: () => wasm.net_close(id),
     };
 }
@@ -26242,7 +27284,7 @@ export async function solveMulticoreContacts(source, {
     iterations = 100, tolSpeed = 1e-4,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
-    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const solvers = MULTICORE_SOLVER_TYPES;
     const layout = modes.indexOf(mode), pass = modes.indexOf(stage), kind = solvers.indexOf(solver);
     check(layout >= 0 && pass >= 0 && pass <= layout && kind >= 0);
     check(Array.isArray(contacts) && contacts.length <= 2048 && Number.isInteger(dof) && dof >= 0 && dof <= 24576);
@@ -26310,6 +27352,30 @@ export async function parseAdams(source, text) {
     return { name, gravity, parts, joints, world };
 }
 
+// ChParserAdams settings, visual shapes, lists and text: program lines as for
+// adams::report::run_program (visualization, verbose, quirks, then shapes,
+// lists, get,NAME, report or console). Returns the rows, each an array
+// [kind, ...fields]; report and console rows keep the rest of the line as one
+// text field, getbody and getjoint rows the name as text.
+export async function adamsShapes(source, text, program) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && typeof program === "string" &&
+        program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
+    const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
+    check(typeof wasm.adams_shapes === "function");
+    const size = wasm.adams_shapes();
+    check(Number.isInteger(size) && size >= 0);
+    return (size === 0 ? "" : exchangeText(wasm, size)).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        const kind = line.slice(0, comma), rest = line.slice(comma + 1);
+        if (kind === "report" || kind === "console") return [kind, rest];
+        if (kind === "getbody" || kind === "getjoint") {
+            const at = rest.lastIndexOf(",");
+            return [kind, rest.slice(0, at), Number(rest.slice(at + 1))];
+        }
+        return [kind, ...rest.split(",").map(Number)];
+    });
+}
+
 // OpenSim 30000 rigid tree. Reference and joint frames are initial world
 // poses. massCenter is expressed in the body's reference frame. actuators
 // names the point and torque actuators that applyActuators loads.
@@ -26354,6 +27420,32 @@ export async function parseOpenSim(source, text, { compiledQuirks = false } = {}
     const skipped = records.filter(r => r[0] === "skipped").map(([, type, name]) => ({ type, name }));
     return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, controllers,
         skipped, applyActuators, world };
+}
+
+// ChParserOpenSim settings, shapes and text: program lines as for
+// opensim::shapes::run_program (friction, restitution, properties,
+// coefficients, collision, families, visualization, verbose, method, file,
+// quirks, then shapes, report or console). Returns the rows, each an array
+// [kind, ...fields]; report, console and mesh rows keep the rest of the line
+// as one text field. A refused setting gives a row ["reject", line].
+export async function openSimShapes(source, text, program) {
+    check(typeof text === "string" && text.length <= 8 * 1024 * 1024 && typeof program === "string" &&
+        program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
+    const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
+    check(typeof wasm.opensim_shapes === "function");
+    const size = wasm.opensim_shapes();
+    check(Number.isInteger(size) && size >= 0);
+    return (size === 0 ? "" : exchangeText(wasm, size)).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        const kind = line.slice(0, comma);
+        const rest = line.slice(comma + 1);
+        if (kind === "report" || kind === "console" || kind === "reject") return [kind, rest];
+        if (kind === "mesh") {
+            const at = rest.indexOf(",");
+            return [kind, Number(rest.slice(0, at)), rest.slice(at + 1)];
+        }
+        return [kind, ...rest.split(",").map(Number)];
+    });
 }
 
 // Marker playback of absolute body poses, one array per fixed time step.
@@ -26840,6 +27932,9 @@ function fmiComponent(wasm, variables) {
             check(Number.isFinite(current) && Number.isFinite(interval) && wasm.fmi_drive_step(current, interval));
         },
         time() { return wasm.fmi_drive_time(); },
+        // FMU_WheeledVehicle and the dynamometer are co-simulation units only.
+        isCosimulationAvailable() { return true; },
+        isModelExchangeAvailable() { return false; },
         terminate() { check(wasm.fmi_drive_terminate()); },
         reset() { wasm.fmi_drive_reset(); },
     };
@@ -26919,6 +28014,33 @@ export async function readModelDescription(source, xml) {
     return fmiRows(fmiText(wasm, size));
 }
 
+// The model description of FmuChronoComponentBase (FMI 2 or 3) from operations, in order:
+// ["add", name, type ("real", "integer", "boolean", "string"), value, unit, description,
+// causality, variability, initial ("" for the default)] (AddFmuVariable), ["family", kind
+// ("vec", "quat", "csys", "framemoving"), name, values, unit, unitDt, description, causality,
+// variability, initial] (the families of variables_vec), ["derivative", name, state,
+// dependencies] (addDerivative) and ["dependencies", name, dependencies] (addDependencies).
+// Returns the rows of readModelDescription; a refusal throws with the C++ message.
+export async function fmiExportDescription(source, { version = 2, modelIdentifier = "model", token = "token",
+    cosimulation = true, modelExchange = false, compiledQuirks = false } = {}, operations = []) {
+    check([2, 3].includes(version) && [cosimulation, modelExchange, compiledQuirks].every(b => typeof b === "boolean"));
+    check(Array.isArray(operations) && operations.length <= 100000 && operations.every(Array.isArray));
+    const text = s => { check(typeof s === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(s)); return s; };
+    const cell = v => {
+        if (Array.isArray(v)) return v.map(x => typeof x === "number" ? (check(Number.isFinite(x)), String(x)) : text(x)).join(" ");
+        if (typeof v === "boolean") return v ? "1" : "0";
+        if (typeof v === "number") { check(Number.isFinite(v)); return String(v); }
+        return text(v);
+    };
+    const head = ["exporter", version, text(modelIdentifier), text(token), cosimulation, modelExchange, compiledQuirks];
+    const program = [head, ...operations].map(op => op.map(cell).join("\t")).join("\n");
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.fmi_export_rows === "function");
+    const size = wasm.fmi_export_rows();
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiRows(fmiText(wasm, size));
+}
+
 // The modelDescription.xml that the C++ build writes for a Chrono::Vehicle unit:
 // FMU2cs_PathFollowerDriver, FMU2me_PathFollowerDriver, FMU2cs_ForceElementTire,
 // FMU2cs_Powertrain or FMU2cs_WheeledVehiclePtrain. File parameters start with
@@ -26953,6 +28075,21 @@ export async function createFmiForceElementTire(source, tire, { compiledQuirks =
 
 function fmiUnit(wasm, kind, compiledQuirks) {
     check(wasm.fmi_unit_new(kind, compiledQuirks));
+    const familyName = name => {
+        check(typeof name === "string" && name.length > 0 && name.length <= 256 && !/[\t\n\0\uD800-\uDFFF]/u.test(name));
+        return name;
+    };
+    const family = (kind, name) => {
+        writeText(wasm, familyName(name));
+        const n = wasm.fmi_unit_get_family(kind);
+        check(n > 0);
+        return Array.from(geometryResult(wasm, n));
+    };
+    const setFamily = (kind, name, values) => {
+        check(Array.isArray(values) && values.length === [3, 4, 7, 14][kind] && values.every(Number.isFinite));
+        writeText(wasm, [familyName(name), ...values.map(v => Object.is(v, -0) ? "-0" : String(v))].join("\t"));
+        check(wasm.fmi_unit_set_family(kind));
+    };
     const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
     const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
     const reference = name => {
@@ -26969,6 +28106,21 @@ function fmiUnit(wasm, kind, compiledQuirks) {
             check(!Number.isNaN(value));
             return value;
         },
+        // FmuChronoUnit family accessors: Vec { x, y, z } as [x, y, z], Quat as [e0, e1, e2, e3],
+        // Coordsys and Frame as { pos, rot }, FrameMoving as { pos, rot, posDt, rotDt }.
+        getVecVariable(name) { return family(0, name); },
+        setVecVariable(name, v) { setFamily(0, name, v); },
+        getQuatVariable(name) { return family(1, name); },
+        setQuatVariable(name, q) { setFamily(1, name, q); },
+        getCoordsysVariable(name) { const v = family(2, name); return { pos: v.slice(0, 3), rot: v.slice(3) }; },
+        setCoordsysVariable(name, { pos, rot }) { setFamily(2, name, [...pos, ...rot]); },
+        getFrameVariable(name) { return this.getCoordsysVariable(name); },
+        setFrameVariable(name, frame) { this.setCoordsysVariable(name, frame); },
+        getFrameMovingVariable(name) {
+            const v = family(3, name);
+            return { pos: v.slice(0, 3), rot: v.slice(3, 7), posDt: v.slice(7, 10), rotDt: v.slice(10) };
+        },
+        setFrameMovingVariable(name, { pos, rot, posDt, rotDt }) { setFamily(3, name, [...pos, ...rot, ...posDt, ...rotDt]); },
         doStep(current, interval) { check(wasm.fmi_unit_step(current, interval)); },
         time() { return wasm.fmi_unit_time(); },
         setTime(time) { check(wasm.fmi_unit_set_time(time)); },
@@ -29326,6 +30478,18 @@ export function mergeConnectedMeshes(source, parts) {
     return connectedChannels(source,parts);
 }
 
+// ChPropertyT::SetSize on a property {name, kind, min, max, data}: a copy with `count` default items, zero or white.
+// compiledQuirks keeps the first items, as the C++ array resize does.
+export async function resizeMeshProperty(source, property, count, { compiledQuirks = false } = {}) {
+    const kind = channelKinds.indexOf(property?.kind);
+    check(kind >= 0 && Number.isInteger(count) && count >= 0 && count <= 2 ** 20 && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, property.data);
+    const n = wasm.mesh_property_set_size(kind, count, compiledQuirks);
+    check(n >= 0);
+    return { ...property, data: n === 0 ? new Float64Array() : geometryResult(wasm, n).slice() };
+}
+
 // Authored normals follow Chrono's normalize(M*n) convention.
 export async function transformConnectedMesh(source, asset, displacement, matrix) {
     check(Array.isArray(matrix) && matrix.length === 3);
@@ -29935,6 +31099,82 @@ function addMulticoreLink(wasm, add, { type, bodies, frame, frames }) {
     return index;
 }
 
+// AddShaft of a multicore system: {inertia, angle, speed, torque, fixed}
+// with the ChShaft defaults (kg m², rad, rad/s, applied load in N m).
+function addMulticoreShaft(wasm, add, { inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
+    check(typeof fixed === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [inertia, angle, speed, torque, fixed ? 1 : 0]);
+    const index = add();
+    check(index >= 0);
+    return index;
+}
+
+function setMulticoreShaft(wasm, set, index, { inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
+    check(Number.isInteger(index) && index >= 0 && typeof fixed === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [inertia, angle, speed, torque, fixed ? 1 : 0]);
+    check(set(index));
+}
+
+// Add of a shaft item: {type: "gear", shafts: [a, b], ratio} (ChShaftsGear),
+// {type: "gearbox", shafts, body, direction, ratio} (ChShaftsGearbox, the
+// direction kept as given), {type: "gearboxAngled", shafts, body,
+// directions: [d1, d2], ratio}, {type: "planetary", shafts: [a, b, c],
+// ratios: [r1, r2, r3]} or {type: "planetary", shafts, ordinary: t0}
+// (ChShaftsPlanetary), {type: "bodyRotation", shaft, body, direction}
+// (ChShaftBodyRotation).
+function addMulticoreShaftLink(wasm, add, link) {
+    const { type, shafts = [], body, ratio } = link;
+    check(Array.isArray(shafts) && shafts.every(Number.isInteger));
+    let kind, values;
+    if (type === "gear") {
+        check(shafts.length === 2);
+        [kind, values] = [0, [...shafts, ratio]];
+    } else if (type === "gearbox") {
+        check(shafts.length === 2);
+        [kind, values] = [1, [...shafts, body, ...vector(link.direction), ratio]];
+    } else if (type === "gearboxAngled") {
+        check(shafts.length === 2 && Array.isArray(link.directions) && link.directions.length === 2);
+        [kind, values] = [2, [...shafts, body, ...link.directions.flatMap(vector), ratio]];
+    } else if (type === "planetary") {
+        check(shafts.length === 3);
+        [kind, values] = link.ordinary === undefined
+            ? (check(Array.isArray(link.ratios) && link.ratios.length === 3), [3, [...shafts, ...link.ratios]])
+            : [4, [...shafts, link.ordinary]];
+    } else {
+        check(type === "bodyRotation" && Number.isInteger(link.shaft));
+        [kind, values] = [5, [link.shaft, body, ...vector(link.direction)]];
+    }
+    check(values.every(v => typeof v === "number"));
+    writeVectors(wasm, wasm.mesh_values, values);
+    const index = add(kind);
+    check(index >= 0);
+    return index;
+}
+
+// AddLink of a motor with one variable: {speed, aux}, the imposed speed of
+// the next step and the integrated speed.
+function addMulticoreMotor(add, { speed = 0, aux = 0 } = {}) {
+    const index = add(speed, aux);
+    check(index >= 0);
+    return index;
+}
+
+// The shafts after the last step: [{angle, speed, acceleration}], the
+// integrated speed of each motor and the reaction torque of each item.
+function multicoreShaftState(wasm, n) {
+    check(n >= 2);
+    const out = geometryResult(wasm, n);
+    const [ns, nm] = [out[0], out[1]];
+    return {
+        shafts: Array.from({ length: ns }, (_, i) => {
+            const [angle, speed, acceleration] = out.subarray(2 + 3 * i, 5 + 3 * i);
+            return { angle, speed, acceleration };
+        }),
+        motors: Array.from(out.subarray(2 + 3 * ns, 2 + 3 * ns + nm)),
+        reactions: Array.from(out.subarray(2 + 3 * ns + nm)),
+    };
+}
+
 // The rows of the links and of setBilaterals for a step of dt, as setBilaterals takes them.
 function multicoreRows(wasm, n) {
     check(n >= 0);
@@ -29943,6 +31183,291 @@ function multicoreRows(wasm, n) {
         const r = Array.from(out.subarray(15 * i, 15 * i + 15));
         return { bodies: r.slice(0, 2), jacobian: [r.slice(2, 8), r.slice(8, 14)], rhs: r[14] };
     });
+}
+
+// The fields of solver_settings (ChSettings.h) in the order of
+// multicore_system_settings, and the names of its enumerations.
+const MULTICORE_SETTINGS = ["tolerance", "tolSpeed", "toleranceObjective", "updateRhs", "testObjective", "alpha", "contactRecoverySpeed",
+    "bilateralClampSpeed", "clampBilaterals", "computeN", "useFullInertiaTensor", "maxIteration", "maxIterationNormal",
+    "maxIterationSliding", "maxIterationSpinning", "maxIterationBilateral", "solverType", "solverMode", "localSolverMode",
+    "contactForceModel", "adhesionForceModel", "tangentialDisplacementMode", "useMaterialProperties", "characteristicVelocity",
+    "minSlipVelocity", "minRollVelocity", "minSpinVelocity", "cacheStepLength", "precondition", "usePowerIteration",
+    "maxPowerIteration", "powerIterationTolerance", "skipResidual"];
+// SolverType of ChMulticoreDefines.h by the codes of the multicore exports:
+// the solvers, then the values that name no solver class (a system refuses
+// them).
+const MULTICORE_SOLVER_TYPES = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres",
+    "steepest-descent", "gradient-descent", "cgs", "bicg", "bicgstab", "qmr", "pdip"];
+const MULTICORE_ENUMS = {
+    solverType: MULTICORE_SOLVER_TYPES,
+    solverMode: ["normal", "sliding", "spinning"], localSolverMode: ["normal", "sliding", "spinning"],
+    contactForceModel: ["hooke", "hertz", "coulomb", "flores"], adhesionForceModel: ["constant", "dmt", "perko"],
+    tangentialDisplacementMode: ["none", "onestep", "multistep"],
+};
+const MULTICORE_FLAGS = ["updateRhs", "testObjective", "clampBilaterals", "computeN", "useFullInertiaTensor", "useMaterialProperties",
+    "cacheStepLength", "precondition", "usePowerIteration"];
+
+// The 15 values of a contact of the multicore hooks as an object, and back.
+function multicoreContactInfo(r) {
+    const v = k => Array.from(r.slice(k, k + 3));
+    return { bodies: [r[0], r[1]], shapes: [r[2], r[3]], normal: v(4), pointA: v(7), pointB: v(10), distance: r[13], effectiveRadius: r[14] };
+}
+
+// The options of the collision settings that both systems share: binSize
+// ([x, y, z] in m, FIXED_BIN_SIZE) or gridDensity (shapes per bin,
+// FIXED_DENSITY) in place of bins, and activeBox [min, max], outside of which
+// a colliding body stands still.
+function setMulticoreGrid(wasm, smooth, { binSize, gridDensity, activeBox }) {
+    check(binSize === undefined || gridDensity === undefined);
+    if (binSize !== undefined) check(wasm.multicore_system_set_grid(smooth, 0, ...vector(binSize)));
+    if (gridDensity !== undefined) check(wasm.multicore_system_set_grid(smooth, 1, gridDensity, 0, 0));
+    if (activeBox === undefined) return;
+    check(Array.isArray(activeBox) && activeBox.length === 2);
+    writeVectors(wasm, wasm.mesh_values, activeBox.flatMap(vector));
+    check(wasm.multicore_system_set_active_box(smooth));
+}
+
+// What both multicore systems share beyond their step. `before` runs the
+// callback of setAddContactCallback on the contacts of the next step;
+// `methods` go into the returned object.
+function multicoreHooks(wasm, smooth) {
+    const composite = smooth ? CONTACT_MATERIAL_FIELDS.smcComposite : CONTACT_MATERIAL_FIELDS.nscComposite;
+    const material = smooth ? multicoreSmcMaterial : multicoreNscMaterial;
+    const list = n => {
+        check(n >= 0);
+        return n ? Array.from(geometryResult(wasm, n)) : [];
+    };
+    let callback;
+    const before = () => {
+        if (!callback) return;
+        const width = 15 + composite.length;
+        const all = list(wasm.multicore_system_candidates(smooth));
+        const values = [];
+        for (let k = 0; k < all.length; k += width) {
+            const m = Object.fromEntries(composite.map((name, i) => [name, all[k + 15 + i]]));
+            const changed = callback(multicoreContactInfo(all.slice(k, k + 15)), m) ?? m;
+            check(composite.every(name => typeof changed[name] === "number"));
+            values.push(...composite.map(name => changed[name]));
+        }
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.multicore_system_set_composites(smooth, values.length / composite.length));
+    };
+    const methods = {
+        // GetSettings: {solver, stepSize, gravity} with the fields of
+        // solver_settings, the step size of the last step (0.01 before it).
+        settings() {
+            const v = list(wasm.multicore_system_settings(smooth));
+            check(v.length === MULTICORE_SETTINGS.length + 4);
+            const solver = Object.fromEntries(MULTICORE_SETTINGS.map((name, i) => [name,
+                name in MULTICORE_ENUMS ? MULTICORE_ENUMS[name][v[i]] : MULTICORE_FLAGS.includes(name) ? v[i] === 1 : v[i]]));
+            return { solver, stepSize: v[33], gravity: v.slice(34) };
+        },
+        // The measures_container after the last step: {collision, solver}
+        // with the fields of ChMeasures.h, and lastResidual of GetResidual.
+        measuresContainer() {
+            const v = list(wasm.multicore_system_measures(smooth));
+            check(v.length >= 43 && v.length % 2 === 1);
+            const p = k => v.slice(3 * k, 3 * k + 3);
+            const n = (v.length - 43) / 2;
+            return {
+                collision: {
+                    minBoundingPoint: p(0), maxBoundingPoint: p(1), globalOrigin: p(2), binSize: p(3), invBinSize: p(4),
+                    rigidMinBoundingPoint: p(5), rigidMaxBoundingPoint: p(6), partMinBoundingPoint: p(7), partMaxBoundingPoint: p(8),
+                    partBinsPerAxis: p(9), tetBinsPerAxis: [0, 0, 0], tetMinBoundingPoint: [0, 0, 0], tetMaxBoundingPoint: [0, 0, 0],
+                    numberOfBinsActive: v[30], numberOfBinIntersections: v[31], numberOfContactsPossible: v[32],
+                },
+                solver: {
+                    totalIteration: v[33], residual: v[34], objectiveValue: v[35], oldObjectiveValue: v[36],
+                    stepLengths: { bilateral: v[37], normal: v[38], sliding: v[39], spinning: v[40] }, lambdaMax: v[41],
+                    maxdHist: v.slice(43, 43 + n), maxdeltalambdaHist: v.slice(43 + n),
+                    // Declared in C++ and never filled.
+                    time: [], apgdBeta: [], apgdStep: [], apgdStepTime: [], violation: [],
+                },
+                lastResidual: v[42],
+            };
+        },
+        // ComputeMassMatrix: [row, column, value] of every stored entry.
+        massMatrix() {
+            const v = list(wasm.multicore_system_mass_matrix(smooth));
+            return Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
+        },
+        // GetBodyAppliedForce (world frame) and GetBodyAppliedTorque (body
+        // frame) of every body in the last step, without the constraint
+        // forces; only the smooth-contact system includes the contacts.
+        appliedForces() {
+            const v = list(wasm.multicore_system_applied_forces(smooth));
+            return Array.from({ length: v.length / 6 }, (_, i) => ({ force: v.slice(6 * i, 6 * i + 3), torque: v.slice(6 * i + 3, 6 * i + 6) }));
+        },
+        // CalculateConstraintViolation: the residual of every bilateral row
+        // at the velocities after the last step, and the largest magnitude.
+        constraintViolation() {
+            const violations = list(wasm.multicore_system_constraint_violation(smooth));
+            return { violations, largest: violations.reduce((a, v) => Math.max(a, Math.abs(v)), 0) };
+        },
+        // SetMaterialCompositionStrategy: the laws of combineContactMaterials
+        // ("min", "max", "sum" or "mean" per coefficient group; the C++ law
+        // for a group left out).
+        setComposition(laws = {}) {
+            check(laws && typeof laws === "object" && Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k))
+                && Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
+            const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
+            writeVectors(wasm, wasm.mesh_values, CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i])));
+            check(wasm.multicore_system_set_composition(smooth));
+        },
+        // RegisterAddContactCallback: onAddContact(contact, composite) runs
+        // before each step for every contact of the collision system and
+        // changes the composite material, in place or by returning one; no
+        // argument removes it. addContactCallback returns the one in use.
+        setAddContactCallback(onAddContact) {
+            check(onAddContact === undefined || typeof onAddContact === "function");
+            callback = onAddContact;
+            if (!callback) wasm.multicore_system_clear_callback(smooth);
+        },
+        addContactCallback: () => callback,
+        // The contacts that the next step finds, with their composites.
+        candidateContacts() {
+            const width = 15 + composite.length;
+            const all = list(wasm.multicore_system_candidates(smooth));
+            return Array.from({ length: all.length / width }, (_, i) => {
+                const r = all.slice(width * i, width * (i + 1));
+                return { ...multicoreContactInfo(r), composite: Object.fromEntries(composite.map((name, k) => [name, r[15 + k]])) };
+            });
+        },
+        // AddContact of a custom collision callback, for the next step only:
+        // {bodies, normal, pointA, pointB, distance, effectiveRadius} with
+        // `materials` (two material objects of the shape records) or with the
+        // materials of `shapes`, the stored shape of each body.
+        addContact({ bodies, shapes = [0, 0], normal, pointA, pointB, distance, effectiveRadius, materials }) {
+            for (const pair of [bodies, shapes]) check(Array.isArray(pair) && pair.length === 2 && pair.every(i => Number.isInteger(i) && i >= 0));
+            check(materials === undefined || (Array.isArray(materials) && materials.length === 2));
+            writeVectors(wasm, wasm.mesh_values, [...bodies, ...shapes, ...vector(normal), ...vector(pointA), ...vector(pointB), distance,
+                effectiveRadius], (materials ?? []).flatMap(material));
+            check(wasm.multicore_system_add_contact(smooth));
+        },
+        // UpdateNetwork of ChMulticoreVisualizationVSG after the last step:
+        // the contact forces as half-segments from the center of each body to
+        // the contact point, {segments: [{from, to, value, radius}], range,
+        // contacts, medianBodySize}, for forceNetwork().set(segments, {range})
+        // of createRenderScene. Options with the defaults of the plugin:
+        // coloring "normalForce", "coulombRatio" or "tangentialDisplacement",
+        // range, radius (a number, or {radius: [r0, r1], force: [f0, f1]}),
+        // threshold with relative (to the mean force), maxHalfLength, anchor
+        // "body" or "shape", sizeFactor, slab {point, normal, halfThickness}
+        // and box [lower, upper].
+        forceNetwork({ coloring = "normalForce", range, radius = 0, threshold = 0, relative = false, maxHalfLength = 0, anchor = "body",
+            sizeFactor = 10, slab, box } = {}) {
+            const colorings = ["normalForce", "coulombRatio", "tangentialDisplacement"];
+            const anchors = ["body", "shape"];
+            const pair = v => (check(Array.isArray(v) && v.length === 2), v);
+            check(colorings.includes(coloring) && anchors.includes(anchor) && typeof relative === "boolean");
+            const radii = typeof radius === "number" ? [radius > 0 ? 1 : 0, radius, 0, 0, 0] : [2, ...pair(radius.radius), ...pair(radius.force)];
+            writeVectors(wasm, wasm.mesh_values, [colorings.indexOf(coloring), range ? 1 : 0, ...range ? pair(range) : [0, 0], ...radii,
+                threshold, relative ? 1 : 0, maxHalfLength, anchors.indexOf(anchor), sizeFactor,
+                ...slab ? [1, ...vector(slab.point), ...vector(slab.normal), slab.halfThickness] : [0, 0, 0, 0, 0, 0, 0, 0],
+                ...box ? [1, ...pair(box).flatMap(vector)] : [0, 0, 0, 0, 0, 0, 0]]);
+            const v = list(wasm.multicore_system_force_network(smooth));
+            check(v.length >= 4);
+            return {
+                segments: Array.from({ length: (v.length - 4) / 8 }, (_, i) => {
+                    const s = v.slice(4 + 8 * i, 12 + 8 * i);
+                    return { from: s.slice(0, 3), to: s.slice(3, 6), value: s[6], radius: s[7] };
+                }),
+                range: v.slice(1, 3), contacts: v[0], medianBodySize: v[3],
+            };
+        },
+        // Remove the contacts that wait for the next step: a refused step
+        // keeps them, and too many refuse every step.
+        clearAddedContacts() { check(wasm.multicore_system_clear_contacts(smooth)); },
+        // SetNumThreads of the collision system: empty in C++, and every run
+        // here uses one thread. ReportProximities reports no pair.
+        setNumThreads(threads) {
+            check(Number.isInteger(threads) && threads > 0 && threads <= 0xffffffff && wasm.multicore_system_set_num_threads(smooth, threads));
+        },
+        proximities: () => list(wasm.multicore_system_proximities(smooth)),
+    };
+    return { before, methods };
+}
+
+// The matrix helpers of ChConstraintUtils.h on a sparse matrix of `rows` x
+// `cols` entries: the append helpers and the column helpers insert new
+// entries, the set and weak helpers write stored or new ones. A refused
+// entry throws and leaves the matrix.
+export async function createConstraintMatrix(source, rows, cols) {
+    const count = v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
+    check(count(rows) && count(cols));
+    const wasm = await instantiate(source);
+    wasm.multicore_matrix_create(rows, cols);
+    const write = (op, row, col, a, b = [0, 0, 0]) => {
+        check(count(row) && count(col));
+        writeVectors(wasm, wasm.mesh_values, [...vector(a), ...vector(b)]);
+        check(wasm.multicore_matrix_write(op, row, col));
+    };
+    return {
+        appendRow6: (row, col, init = 0) => write(0, row, col, [init, 0, 0]),
+        appendRow3: (row, col, init = 0) => write(1, row, col, [init, 0, 0]),
+        setRow6: (row, col, a, b) => write(2, row, col, a, b),
+        setRow3: (row, col, a) => write(3, row, col, a),
+        appendRow6Weak: (row, col, init = 0) => write(4, row, col, [init, 0, 0]),
+        appendRow3Weak: (row, col, init = 0) => write(5, row, col, [init, 0, 0]),
+        setRow3Weak: (row, col, a) => write(6, row, col, a),
+        setCol3: (row, col, a) => write(7, row, col, a),
+        setCol6: (row, col, a, b) => write(8, row, col, a, b),
+        // [row, column, value] of every stored entry, by row, then column.
+        entries() {
+            const n = wasm.multicore_matrix_entries();
+            const v = n ? Array.from(geometryResult(wasm, n)) : [];
+            return Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
+        },
+    };
+}
+
+// ChTimerMulticore: timers by name that count their runs. `now` gives the
+// clock in nanoseconds (BigInt). start and stop throw for an unknown name,
+// which reads as zero; report is the text of PrintReport.
+export async function createMulticoreTimers(source, { now = () => BigInt(Math.trunc(performance.now() * 1e6)) } = {}) {
+    check(typeof now === "function");
+    const wasm = await instantiate(source);
+    const clock = () => {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    };
+    const named = (name, call) => {
+        check(typeof name === "string");
+        writeText(wasm, name);
+        return call();
+    };
+    const read = name => {
+        const ns = clock();
+        const [seconds, runs, totalTimers] = named(name, () => geometryResult(wasm, wasm.multicore_timer_read(ns)));
+        return { seconds, runs, totalTimers };
+    };
+    return {
+        addTimer(name) { check(named(name, () => wasm.multicore_timer_add())); },
+        start(name) {
+            const ns = clock();
+            check(named(name, () => wasm.multicore_timer_start(ns)));
+        },
+        stop(name) {
+            const ns = clock();
+            check(named(name, () => wasm.multicore_timer_stop(ns)));
+        },
+        reset() { wasm.multicore_timer_reset(); },
+        getTime: name => read(name).seconds,
+        getRuns: name => read(name).runs,
+        totalTimers: () => read(" ").totalTimers,
+        report: () => matrixText(wasm, wasm.multicore_timer_report(clock())),
+    };
+}
+
+// Compute_Jacobian_Rolling: the axes [U, V, W] of a contact in the frame of
+// a body with orientation `rotation` (wxyz).
+export async function multicoreRollingJacobian(source, rotation, axes) {
+    check(Array.isArray(rotation) && rotation.length === 4 && Array.isArray(axes) && axes.length === 3);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, [...rotation, ...axes.flatMap(vector)]);
+    const v = Array.from(geometryResult(wasm, wasm.multicore_jacobian_rolling()));
+    return [0, 3, 6].map(k => v.slice(k, k + 3));
 }
 
 // Add3DOFContainer with a ChParticleContainer: {positions, velocities,
@@ -29960,8 +31485,63 @@ function multicoreParticleForces(wasm, kind) {
     return Array.from({ length: n / 3 }, (_, i) => Array.from(out.subarray(3 * i, 3 * i + 3)));
 }
 
-function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...settings }) {
+// The fields of the container that no step reads, with the values of both
+// constructors: {elastic: {yieldStress, nu, youngsModulus,
+// hardeningCoefficient, lameLambda, lameMu, thetaS, thetaC, alphaFlip},
+// shearTensor (3 × 3 rows per particle of a fluid, or []), shearTrace (one
+// value per particle of a fluid, or []), startRow}. C++ leaves yield_stress
+// and start_row unset; they start at 0. startRow is replaced by each step.
+const MULTICORE_CONTAINER = {
+    elastic: {
+        yieldStress: 0, nu: .2, youngsModulus: 1.4e5, hardeningCoefficient: 10, lameLambda: 1.4e5 * .2 / ((1 + .2) * (1 - 2 * .2)),
+        lameMu: 1.4e5 / (2 * (1 + .2)), thetaS: 7.5e-3, thetaC: 2.5e-2, alphaFlip: .95,
+    },
+    shearTensor: [], shearTrace: [], startRow: 0,
+};
+
+// The record of multicore_nsc_set_container for a container of `count`
+// particles: `fields` over `current`, refused before anything is written.
+function multicoreContainerRecord(count, fluid, current, fields) {
+    const { elastic = {}, shearTensor = current.shearTensor, shearTrace = current.shearTrace, startRow = current.startRow } = fields;
+    const names = Object.keys(MULTICORE_CONTAINER.elastic);
+    check(Object.keys(elastic).every(k => names.includes(k)));
+    const values = names.map(k => elastic[k] ?? current.elastic[k]);
+    for (const list of [shearTensor, shearTrace]) check(Array.isArray(list) && (list.length === 0 || (fluid && list.length === count)));
+    const tensors = shearTensor.flatMap(m => {
+        check(Array.isArray(m) && m.length === 3);
+        return m.flatMap(vector);
+    });
+    check(Number.isInteger(startRow) && startRow >= 0 && startRow <= 0xffffffff);
+    const record = [...values, ...tensors, ...shearTrace];
+    check(record.every(Number.isFinite));
+    return { record, tensors: shearTensor.length, traces: shearTrace.length, startRow };
+}
+
+function writeMulticoreContainer(wasm, { record, tensors, traces, startRow }) {
+    writeVectors(wasm, wasm.mesh_values, record);
+    check(wasm.multicore_nsc_set_container(tensors, traces, startRow));
+}
+
+// The container fields above with the rigid-particle contacts, the particle
+// pairs and the neighbour entries (the particle itself included) of the last
+// step.
+function multicoreContainer(wasm) {
+    const n = wasm.multicore_nsc_container();
+    check(n >= 15);
+    const out = Array.from(geometryResult(wasm, n));
+    const [startRow, rigidContacts, pairs, neighbors, tensors, traces] = out.slice(9, 15);
+    const at = 15 + 9 * tensors;
+    return {
+        elastic: Object.fromEntries(Object.keys(MULTICORE_CONTAINER.elastic).map((k, i) => [k, out[i]])),
+        shearTensor: Array.from({ length: tensors }, (_, i) => [0, 3, 6].map(r => out.slice(15 + 9 * i + r, 18 + 9 * i + r))),
+        shearTrace: out.slice(at, at + traces), startRow, rigidContacts, pairs, neighbors,
+    };
+}
+
+function setMulticoreParticles(wasm, { positions, velocities = [], fluid, elastic, shearTensor, shearTrace, startRow, ...settings }) {
     check(Array.isArray(positions) && positions.length <= 4096 && Array.isArray(velocities) && velocities.length <= positions.length);
+    const fields = multicoreContainerRecord(positions.length, fluid !== undefined, MULTICORE_CONTAINER,
+        { elastic, shearTensor, shearTrace, startRow });
     const {
         kernelRadius = .04, collisionEnvelope = 0, contactRecoverySpeed = 10, contactCohesion = 0, contactCompliance = 0,
         contactMu = 0, maxVelocity = 20, alpha = 0, family = [1, 0x7fff], mass = fluid ? 1 : .037037, mu = 0, cohesion = 0,
@@ -29974,6 +31554,7 @@ function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...set
     if (fluid === undefined) {
         writeVectors(wasm, wasm.mesh_values, base, records);
         check(wasm.multicore_nsc_set_particles(positions.length));
+        writeMulticoreContainer(wasm, fields);
         return;
     }
     const {
@@ -29984,6 +31565,7 @@ function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...set
     writeVectors(wasm, wasm.mesh_values, [...base, rho, viscosity, epsilon, tau, artificialPressure ? 1 : 0,
         artificialPressureK, artificialPressureDq, artificialPressureN, enableViscosity ? 1 : 0], records);
     check(wasm.multicore_nsc_set_fluid(positions.length));
+    writeMulticoreContainer(wasm, fields);
 }
 
 // The ChContactMaterialNSC values of a multicore shape record.
@@ -30040,14 +31622,14 @@ export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
     cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", clampBilaterals = true, bilateralClampSpeed = .6,
-    bodies = [], links = [], particles,
+    bodies = [], links = [], particles, shafts = [], shaftLinks = [], motors = [], binSize, gridDensity, activeBox,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const narrowphases = ["mpr", "prims", "hybrid"];
     check(narrowphases.includes(narrowphase));
     // use_power_iteration with max_power_iteration and power_iter_tolerance.
     const { iterations: powerCount = 15, tolerance: powerTolerance = .1 } = powerIteration || {};
-    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const solvers = MULTICORE_SOLVER_TYPES;
     const shapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
     const { normal = 0, sliding = 100, spinning = 0 } = iterations;
     const kind = solvers.indexOf(settingsSolver ?? solver ?? "apgd");
@@ -30060,6 +31642,7 @@ export async function createMulticoreSystem(source, {
         powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0, narrowphases.indexOf(narrowphase), bilateralClampSpeed,
         clampBilaterals ? 1 : 0]);
     check(wasm.multicore_nsc_configure());
+    setMulticoreGrid(wasm, false, { binSize, gridDensity, activeBox });
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
         const {
@@ -30087,10 +31670,69 @@ export async function createMulticoreSystem(source, {
     check(Array.isArray(links) && links.length <= 4096);
     for (const link of links) addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link);
     if (particles !== undefined) setMulticoreParticles(wasm, particles);
+    check([shafts, shaftLinks, motors].every(list => Array.isArray(list) && list.length <= 4096));
+    for (const shaft of shafts) addMulticoreShaft(wasm, wasm.multicore_nsc_add_shaft, shaft);
+    for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link);
+    for (const motor of motors) addMulticoreMotor(wasm.multicore_nsc_add_motor, motor);
     const count = bodies.length;
+    const hooks = multicoreHooks(wasm, false);
     return {
+        ...hooks.methods,
+        // SolveSystem: the step without its end. The impulses, contacts and
+        // measures are those of the step, the bodies and the time stay.
+        // Returns {contacts, iterations, residual, velocities}, one value per
+        // velocity column.
+        solveSystem(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            hooks.before();
+            const [contacts, iterations, residual, ...velocities] = geometryResult(wasm, wasm.multicore_nsc_solve_system(dt));
+            return { contacts, iterations, residual, velocities };
+        },
+        // AssembleSystem: the constraint rows of a step of dt, solved by
+        // nothing: {jacobian: [[row, column, value]], rhs, velocity, force}
+        // with the correction of the link rows clamped at maxRecoverySpeed.
+        assembleSystem(dt, maxRecoverySpeed = .6) {
+            check(Number.isFinite(dt) && dt > 0 && Number.isFinite(maxRecoverySpeed));
+            hooks.before();
+            const v = Array.from(geometryResult(wasm, wasm.multicore_nsc_assemble_system(dt, maxRecoverySpeed)));
+            const [nr, nc, nd] = v;
+            const at = 3 + 3 * nd;
+            return {
+                jacobian: Array.from({ length: nd }, (_, i) => v.slice(3 + 3 * i, 6 + 3 * i)), rhs: v.slice(at, at + nr),
+                velocity: v.slice(at + nr, at + nr + nc), force: v.slice(at + nr + nc),
+            };
+        },
+        // ExportCurrentSystem after the last step: the texts of dump_r.dat,
+        // dump_b.dat, dump_fric.dat, dump_D.dat and dump_Minv.dat.
+        // printMassInverse is PrintMatrix of M^-1.
+        exportCurrentSystem() {
+            const [r, b, friction, dT, mInv] = [0, 1, 2, 3, 4].map(file => matrixText(wasm, wasm.multicore_nsc_export(file)));
+            return { r, b, friction, dT, mInv };
+        },
+        printMassInverse: () => matrixText(wasm, wasm.multicore_nsc_export(5)),
+        // GetNumContacts: the rigid contacts, the rigid-particle contacts and
+        // the neighbour entries of the particles.
+        contactCount() {
+            const n = wasm.multicore_nsc_contact_count();
+            check(n >= 0);
+            return n;
+        },
+        // Dx of the impulses of the last step (six values per body) and D_Tx
+        // of its velocities (the normal rows, then two sliding rows each).
+        contactProducts() {
+            const v = Array.from(geometryResult(wasm, wasm.multicore_nsc_contact_products()));
+            return { dx: v.slice(0, 6 * count), dTx: v.slice(6 * count) };
+        },
         // AddLink of a ChLinkLock (see addMulticoreLink); returns its index.
         addLink: link => addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link),
+        // AddShaft, the state of a shaft between steps, Add of a shaft item
+        // and AddLink of a motor variable (see addMulticoreShaftLink).
+        addShaft: shaft => addMulticoreShaft(wasm, wasm.multicore_nsc_add_shaft, shaft),
+        setShaft: (index, shaft) => setMulticoreShaft(wasm, wasm.multicore_nsc_set_shaft, index, shaft),
+        addShaftLink: link => addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link),
+        addMotor: motor => addMulticoreMotor(wasm.multicore_nsc_add_motor, motor),
+        setMotorSpeed: (index, speed) => check(wasm.multicore_nsc_set_motor_speed(index, speed)),
+        shafts: () => multicoreShaftState(wasm, wasm.multicore_nsc_shafts()),
         // The particle container of the next steps (see setMulticoreParticles).
         setParticles: container => setMulticoreParticles(wasm, container),
         // Positions and velocities of the particles in insertion order.
@@ -30102,6 +31744,29 @@ export async function createMulticoreSystem(source, {
                 position: Array.from(out.subarray(6 * i, 6 * i + 3)), velocity: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
             }));
         },
+        // SetPos and SetPosDt of one particle (insertion order) before the
+        // next step; a value left out is kept.
+        setParticle(index, { position, velocity }) {
+            const n = wasm.multicore_nsc_particles();
+            check(n >= 0 && Number.isInteger(index) && index >= 0 && 6 * index < n);
+            const now = Array.from(geometryResult(wasm, n).subarray(6 * index, 6 * index + 6));
+            writeVectors(wasm, wasm.mesh_values, [...vector(position ?? now.slice(0, 3)), ...vector(velocity ?? now.slice(3))]);
+            check(wasm.multicore_nsc_set_particle(index));
+        },
+        // The container fields that no step reads, startRow, and the
+        // rigid-particle contacts and particle pairs of the last step (see
+        // MULTICORE_CONTAINER); setContainer changes the fields given.
+        container: () => multicoreContainer(wasm),
+        setContainer(fields) {
+            const current = multicoreContainer(wasm);
+            const particles = wasm.multicore_nsc_particles() / 6;
+            writeMulticoreContainer(wasm, multicoreContainerRecord(particles, wasm.multicore_nsc_particle_forces(1) >= 0, current, fields));
+        },
+        // The virtual functions of Ch3DOFContainer that are empty in C++ and
+        // that no step calls; they change nothing.
+        computeDof: () => check(wasm.multicore_nsc_container_hook(0)),
+        innerSolve: () => check(wasm.multicore_nsc_container_hook(1)),
+        updateRhs: () => check(wasm.multicore_nsc_container_hook(2)),
         // GetFluidDensity: the densities of a fluid after the last step (sorted order).
         density() {
             const n = wasm.multicore_nsc_density();
@@ -30133,6 +31798,7 @@ export async function createMulticoreSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
+            hooks.before();
             const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
             check(out.length === 4 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
@@ -30187,7 +31853,7 @@ export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
     minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, clampBilaterals = true,
-    bilateralClampSpeed = .6, bodies = [], links = [],
+    bilateralClampSpeed = .6, bodies = [], links = [], shafts = [], shaftLinks = [], motors = [], binSize, gridDensity, activeBox,
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
@@ -30201,6 +31867,7 @@ export async function createMulticoreSmcSystem(source, {
         adhesions.indexOf(adhesion), displacements.indexOf(displacement), materialProperties ? 1 : 0, characteristicSpeed,
         minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance, bilateralClampSpeed, clampBilaterals ? 1 : 0]);
     check(wasm.multicore_smc_system_configure());
+    setMulticoreGrid(wasm, true, { binSize, gridDensity, activeBox });
     for (const b of bodies) {
         const {
             mass = 1, inertia = [1, 1, 1], products = [0, 0, 0], position = [0, 0, 0], rotation = [1, 0, 0, 0],
@@ -30226,12 +31893,32 @@ export async function createMulticoreSmcSystem(source, {
     }
     check(Array.isArray(links) && links.length <= 4096);
     for (const link of links) addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link);
+    check([shafts, shaftLinks, motors].every(list => Array.isArray(list) && list.length <= 4096));
+    for (const shaft of shafts) addMulticoreShaft(wasm, wasm.multicore_smc_system_add_shaft, shaft);
+    for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link);
+    for (const motor of motors) addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor);
     const count = bodies.length;
+    const hooks = multicoreHooks(wasm, true);
     return {
+        ...hooks.methods,
+        // host_SetContactForcesMap: for every body its index among the bodies
+        // in contact after the last step, or -1.
+        contactForcesMap() {
+            const n = wasm.multicore_smc_system_contact_map();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
         addLink: link => addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link),
+        addShaft: shaft => addMulticoreShaft(wasm, wasm.multicore_smc_system_add_shaft, shaft),
+        setShaft: (index, shaft) => setMulticoreShaft(wasm, wasm.multicore_smc_system_set_shaft, index, shaft),
+        addShaftLink: link => addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link),
+        addMotor: motor => addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor),
+        setMotorSpeed: (index, speed) => check(wasm.multicore_smc_system_set_motor_speed(index, speed)),
+        shafts: () => multicoreShaftState(wasm, wasm.multicore_smc_system_shafts()),
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
+            hooks.before();
             const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));
             check(out.length === 5 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
@@ -30586,6 +32273,11 @@ export async function createAdaptiveSpeedController(source, options = {}) {
         },
         // The log rows: time, target speed, forward speed.
         ...dataCollection(wasm, op => wasm.adaptive_speed_collect(false, op), () => wasm.adaptive_speed_output(false)),
+        // `true`: the distance scaling and the braking test of the compiled C++ code; `false` (the default): the
+        // documented scaling.
+        setCompiledQuirks(compiledQuirks) {
+            check(typeof compiledQuirks === "boolean" && wasm.adaptive_speed_quirks(false, compiledQuirks));
+        },
         // `time` is used only by the log.
         advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt, time = 0) {
             check([targetSpeed, followingTime, minDistance, distance, dt, time].every(Number.isFinite));
@@ -30631,6 +32323,10 @@ export async function createAccDriver(source, path, options = {}) {
         },
         // The data collection of the speed controller.
         speedLog: dataCollection(wasm, op => wasm.adaptive_speed_collect(true, op), () => wasm.adaptive_speed_output(true)),
+        // The compiled C++ distance scaling of the speed controller (see createAdaptiveSpeedController).
+        setCompiledQuirks(compiledQuirks) {
+            check(typeof compiledQuirks === "boolean" && wasm.adaptive_speed_quirks(true, compiledQuirks));
+        },
         reset(frame) {
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
             check(wasm.acc_driver_reset());
@@ -31827,6 +33523,19 @@ export async function createAabbTools(source) {
         fromGrid: (b, spacing) => box(run(7, flat(b), [spacing])),
         intUnion: (a, b) => box(run(8, flat(a), flat(b))),
         intInclude: (b, point) => box(run(9, flat(b), vector(point))),
+        // ChIntAABB::Size; throws where max - min leaves the 32-bit range, as for the default box.
+        intSize: b => Array.from(run(11, flat(b))),
+        // ChArchiveJSON text {"aabb": {...}} of a box, or of a ChIntAABB with {integer: true}.
+        archive(b, { integer = false } = {}) {
+            check(typeof integer === "boolean");
+            writeVectors(wasm, wasm.mesh_values, flat(b));
+            return readText(wasm, wasm.aabb_archive(integer));
+        },
+        fromArchive(text, { integer = false } = {}) {
+            check(typeof integer === "boolean");
+            writeText(wasm, text);
+            return box(geometryResult(wasm, wasm.aabb_from_archive(integer)));
+        },
         // ChGeometry::InflateBoundingBox; compiledQuirks keeps its Vmin on the max corner.
         inflateBy(b, geometry, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");

@@ -303,3 +303,123 @@ fn backquotes_are_refused_in_double_quoted_strings() {
     g.set_title("`x`").unwrap();
     assert!(g.finish().unwrap().contains("set title '`x`'\n"));
 }
+
+/// gnuplot-run.csv: (file, gnuplot arguments, script) of each scene of gnuplot-run.sh.
+fn runs() -> Vec<[String; 3]> {
+    let mut out: Vec<[Vec<String>; 3]> = Vec::new();
+    for row in include_str!("gnuplot-run.csv").lines() {
+        let f: Vec<&str> = row.split(',').collect();
+        let (scene, part): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
+        if out.len() <= scene {
+            out.push(Default::default());
+        }
+        let bytes: Vec<u8> = (0..f[3].len())
+            .step_by(2)
+            .map(|k| u8::from_str_radix(&f[3][k..k + 2], 16).unwrap())
+            .collect();
+        assert_eq!(f[2].parse::<usize>().unwrap(), out[scene][part].len());
+        out[scene][part].push(String::from_utf8(bytes).unwrap());
+    }
+    out.into_iter()
+        .map(|parts| parts.map(|lines| lines.join("\n")))
+        .collect()
+}
+
+/// The arguments that a POSIX shell passes to gnuplot for the command of ExecuteGnuplot.
+fn shell_arguments(command: &str) -> String {
+    let rest = command
+        .strip_prefix("gnuplot \"")
+        .unwrap()
+        .strip_suffix(" &")
+        .unwrap();
+    let (file, flags) = rest.split_once('"').unwrap();
+    format!("{file}{flags}")
+}
+
+/// The destructor of ChGnuPlot (FlushPlots, ExecuteGnuplot) against the compiled class run
+/// with a stand-in gnuplot: file name, arguments (SetPersist) and script.
+#[test]
+fn destructor_run_equals_cpp() {
+    let expected = runs();
+    assert_eq!(expected.len(), 3);
+    let mut first = GnuPlot::new(Terminal::Wxt);
+    first.set_title("first").unwrap();
+    first
+        .plot(&[0., 1.5], &[2., -3.25], "a", " with lines")
+        .unwrap();
+    first.flush().unwrap();
+    first.command("set grid").unwrap();
+    first.plot_lines(&[4.], &[5.], "b").unwrap();
+    assert!(first.persist());
+    let mut second = GnuPlot::with_file(Terminal::Wxt, "run plot.gpl").unwrap();
+    second.set_persist(false);
+    assert!(!second.persist());
+    second.output_png("out.png", 320, 200).unwrap();
+    second.plot_lines(&[1., 2.], &[3., 4.], "c").unwrap();
+    let mut third = GnuPlot::new(Terminal::Wxt);
+    third.set_persist(false);
+    third.set_persist(true);
+    for (plot, [file, args, script]) in [first, second, third].into_iter().zip(&expected) {
+        assert_eq!(plot.file(), file);
+        let run = plot.finish_run().unwrap();
+        assert_eq!(&run.file, file);
+        assert_eq!(&shell_arguments(&run.command), args);
+        assert_eq!(&run.script, script);
+        let windows = run.windows_command.strip_prefix("start /b ").unwrap();
+        assert_eq!(windows, run.command.strip_suffix(" &").unwrap());
+    }
+    // The program form gives the same runs.
+    let program =
+        "file\trun plot.gpl\npersist\t0\npng\tout.png\t320\t200\nplot\tc\t with lines \t1 2\t3 4\n";
+    let text = chrono_rs::chrono_postprocess::gnuplot::run_from_program(program).unwrap();
+    let [file, args, script] = &expected[1];
+    let mut lines = text.splitn(4, '\n');
+    assert_eq!(lines.next().unwrap(), file);
+    assert_eq!(&shell_arguments(lines.next().unwrap()), args);
+    lines.next();
+    assert_eq!(lines.next().unwrap(), script);
+}
+
+/// FlushPlots writes the pending data blocks and plot lines once; ExecuteGnuplot alone
+/// does not flush.
+#[test]
+fn flush_and_execute() {
+    let mut plot = GnuPlot::new(Terminal::Wxt);
+    plot.plot_lines(&[1.], &[2.], "p").unwrap();
+    let before = plot.execute();
+    assert!(!before.script.contains("EOD"));
+    plot.flush().unwrap();
+    let after = plot.execute();
+    assert_eq!(after.script.matches("\nEOD\n").count(), 1);
+    plot.flush().unwrap();
+    assert_eq!(plot.execute().script.matches("\nEOD\n").count(), 1);
+    assert_eq!(after.command, "gnuplot \"__tmp_gnuplot.gpl\" -persist &");
+    plot.set_persist(false);
+    assert_eq!(plot.execute().command, "gnuplot \"__tmp_gnuplot.gpl\" &");
+    for bad in ["", "a\"b", "a\nb", "a\0b"] {
+        assert!(GnuPlot::with_file(Terminal::Wxt, bad).is_none(), "{bad:?}");
+    }
+    let run = |p: &str| chrono_rs::chrono_postprocess::gnuplot::run_from_program(p);
+    assert!(run("persist\t2\n").is_none());
+    assert!(run("legend\tleft\nfile\tlate.gpl\n").is_none());
+    assert!(run("file\ta\"b\n").is_none());
+}
+
+/// The Unix command puts the file name inside double quotes, where the shell still
+/// expands `$` and backquotes: a name with either would run a command, so it is refused.
+/// A name with spaces, a backslash or a single quote stays inside the quotes.
+#[test]
+fn file_names_that_the_shell_expands_are_refused() {
+    for bad in ["$(touch x).gpl", "a$HOME.gpl", "`touch x`.gpl"] {
+        assert!(GnuPlot::with_file(Terminal::Wxt, bad).is_none(), "{bad:?}");
+        let program = format!("file\t{bad}\n");
+        assert!(chrono_rs::chrono_postprocess::gnuplot::run_from_program(&program).is_none());
+    }
+    for good in ["run plot.gpl", "dir\\plot.gpl", "it's.gpl"] {
+        let plot = GnuPlot::with_file(Terminal::Wxt, good).unwrap();
+        assert_eq!(
+            plot.execute().command,
+            format!("gnuplot \"{good}\" -persist &")
+        );
+    }
+}

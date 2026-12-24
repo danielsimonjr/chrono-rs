@@ -1,7 +1,11 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Tensor-product rational patches following Chrono's ChSurfaceNurbs.
 
-use crate::{bspline::Basis, math::Vec3, nurbs::Nurbs};
+use crate::{
+    bspline::{tensor_rows, Basis},
+    math::Vec3,
+    nurbs::Nurbs,
+};
 
 mod archive;
 mod display;
@@ -251,55 +255,23 @@ impl NurbsSurface {
         let (j, bv) = axis(&self.v, v, order)?;
         let first = i * self.columns + j;
         let index = |r: usize, c: usize| first + r * self.columns + c;
-        let mut scale = 0_f64;
-        for (r, &x) in bu[0].iter().enumerate() {
-            for (c, &y) in bv[0].iter().enumerate() {
-                if x != 0. && y != 0. {
-                    scale = scale.max(self.weights[index(r, c)]);
-                }
-            }
-        }
+        let rows = tensor_rows(&bu, &bv, |r, c| self.weights[index(r, c)])?;
         let origin = if order == 0 {
             Vec3::ZERO
         } else {
             self.points[first]
         };
-        let mut w = [0.; 6];
-        let mut p = [Vec3::ZERO; 6];
-        for (r, &x) in bu[0].iter().enumerate() {
-            for (c, &y) in bv[0].iter().enumerate() {
-                let k = index(r, c);
-                let mut add = |slot: usize, basis: f64| {
-                    if basis != 0. {
-                        let a = basis * (self.weights[k] / scale);
-                        w[slot] += a;
-                        p[slot] += (self.points[k] - origin) * a;
-                    }
-                };
-                add(0, x * y);
-                if order >= 1 {
-                    add(1, bu[1][r] * y);
-                    add(2, x * bv[1][c]);
-                }
-                if order == 2 {
-                    add(3, bu[2][r] * y);
-                    add(4, bu[1][r] * bv[1][c]);
-                    add(5, x * bv[2][c]);
+        let width = bv[0].len();
+        // tensor_rows orders the second derivatives uu, vv, uv.
+        let mut result = [Vec3::ZERO; 6];
+        for (row, slot) in rows.iter().zip([0, 1, 2, 3, 5, 4]) {
+            for (k, &r) in row.iter().enumerate() {
+                if r != 0. {
+                    result[slot] += (self.points[index(k / width, k % width)] - origin) * r;
                 }
             }
         }
-        if w[0] <= 0. || !w[0].is_finite() {
-            return None;
-        }
-        let value = p[0] / w[0];
-        let du = (p[1] - value * w[1]) / w[0];
-        let dv = (p[2] - value * w[2]) / w[0];
-        let mut result = [value + origin, du, dv, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO];
-        if order == 2 {
-            result[3] = (p[3] - value * w[3] - du * (2. * w[1])) / w[0];
-            result[4] = (p[4] - value * w[4] - du * w[2] - dv * w[1]) / w[0];
-            result[5] = (p[5] - value * w[5] - dv * (2. * w[2])) / w[0];
-        }
+        result[0] += origin;
         result.iter().all(|p| p.is_finite()).then_some(result)
     }
 }

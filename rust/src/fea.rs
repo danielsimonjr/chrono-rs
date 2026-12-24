@@ -5,6 +5,7 @@
 use crate::{math::Vec3, tetra::Rayleigh};
 
 mod edge;
+pub(crate) mod jacobian;
 pub mod lu;
 pub mod node_load;
 pub mod polar;
@@ -91,7 +92,7 @@ pub(crate) struct Bar {
 
 // Match ChVector3::Length for bar extensions and contact distances. Retain
 // the scaled norm when squaring components would lose the exponent range.
-fn chrono_length(delta: Vec3) -> f64 {
+pub(crate) fn chrono_length(delta: Vec3) -> f64 {
     let squared = delta.norm_squared();
     if squared.is_normal() {
         squared.sqrt()
@@ -110,6 +111,69 @@ fn direction(delta: Vec3, length: f64) -> Vec3 {
 }
 
 impl Bar {
+    /// `ChElementBar::SetupInitial` between the nodes `ids` at the reference distance `rest` (m).
+    pub(crate) fn new(
+        [a, b]: [usize; 2],
+        rest: f64,
+        area: f64,
+        density: f64,
+        young: f64,
+        damping: f64,
+    ) -> Result<Self, Error> {
+        let mass = rest * area * density;
+        let stiffness = area * young / rest;
+        let viscous = stiffness * damping;
+        if [area, density, young, stiffness, mass * 0.5]
+            .iter()
+            .any(|&x| x <= 0.0 || !x.is_finite())
+            || damping < 0.0
+            || !viscous.is_finite()
+        {
+            return Err(Error::InvalidBar);
+        }
+        Ok(Self {
+            a,
+            b,
+            rest,
+            force_rest: rest,
+            mass,
+            young,
+            stiffness,
+            damping: viscous,
+        })
+    }
+
+    /// `ChElementBar::ComputeKRMmatricesGlobal` at the positions of `nodes`.
+    pub(crate) fn krm(
+        &self,
+        nodes: &[Node],
+        k: f64,
+        r: f64,
+        m: f64,
+    ) -> Result<[[f64; 6]; 6], Error> {
+        let (axis, state) = self.evaluate(nodes)?;
+        let dir = [axis.x, axis.y, axis.z];
+        let axial = k * self.stiffness + r * self.damping;
+        let transverse = k * self.stiffness * (state.length - self.force_rest) / state.length;
+        let mut h = [[0.0; 6]; 6];
+        for i in 0..3 {
+            for j in 0..3 {
+                let v = dir[i] * dir[j];
+                let diagonal = if i == j { 1.0 } else { 0.0 };
+                let term = axial * v + transverse * (diagonal - v);
+                let combined = term + m * (self.mass * 0.5) * diagonal;
+                if !combined.is_finite() {
+                    return Err(Error::NonFinite);
+                }
+                h[i][j] = combined;
+                h[i + 3][j + 3] = combined;
+                h[i + 3][j] = -term;
+                h[i][j + 3] = -term;
+            }
+        }
+        Ok(h)
+    }
+
     pub(crate) fn evaluate(&self, nodes: &[Node]) -> Result<(Vec3, BarState), Error> {
         let a = &nodes[self.a];
         let b = &nodes[self.b];
@@ -415,27 +479,8 @@ impl Mesh {
         if rest == 0.0 {
             return Err(Error::DegenerateBar);
         }
-        let mass = rest * area * density;
-        let stiffness = area * young / rest;
-        let viscous = stiffness * damping;
-        if [area, density, young, stiffness, mass * 0.5]
-            .iter()
-            .any(|&x| x <= 0.0 || !x.is_finite())
-            || damping < 0.0
-            || !viscous.is_finite()
-        {
-            return Err(Error::InvalidBar);
-        }
-        let bar = Bar {
-            a,
-            b,
-            rest,
-            force_rest: rest,
-            mass,
-            young,
-            stiffness,
-            damping: viscous,
-        };
+        let bar = Bar::new([a, b], rest, area, density, young, damping)?;
+        let mass = bar.mass;
         bar.evaluate(&self.nodes)?;
         self.add_element_mass([a, b], mass * 0.5, false)?;
         let id = self.bars.len();
@@ -661,27 +706,7 @@ impl Mesh {
     /// Includes geometric stiffness from the elastic axial force.
     pub fn krm(&self, id: usize, k: f64, r: f64, m: f64) -> Result<[[f64; 6]; 6], Error> {
         let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
-        let (axis, state) = bar.evaluate(&self.nodes)?;
-        let dir = [axis.x, axis.y, axis.z];
-        let axial = k * bar.stiffness + r * bar.damping;
-        let transverse = k * bar.stiffness * (state.length - bar.force_rest) / state.length;
-        let mut h = [[0.0; 6]; 6];
-        for i in 0..3 {
-            for j in 0..3 {
-                let v = dir[i] * dir[j];
-                let diagonal = if i == j { 1.0 } else { 0.0 };
-                let term = axial * v + transverse * (diagonal - v);
-                let combined = term + m * (bar.mass * 0.5) * diagonal;
-                if !combined.is_finite() {
-                    return Err(Error::NonFinite);
-                }
-                h[i][j] = combined;
-                h[i + 3][j + 3] = combined;
-                h[i + 3][j] = -term;
-                h[i][j + 3] = -term;
-            }
-        }
-        Ok(h)
+        bar.krm(&self.nodes, k, r, m)
     }
 
     /// Semi-implicit Euler with explicit internal forces. Resolve the shortest

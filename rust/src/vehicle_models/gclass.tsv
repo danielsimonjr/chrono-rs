@@ -1,0 +1,97 @@
+gclass	G500_FrontAxle	Name	s	G500_FrontAxle
+gclass	G500_FrontAxle	Type	s	Suspension
+gclass	G500_FrontAxle	Template	s	ToeBarRigidPanhardAxle
+gclass	G500_FrontAxle	Camber Angle (deg)	n	0
+gclass	G500_FrontAxle	Toe Angle (deg)	n	0
+gclass	G500_FrontAxle	Spindle|Mass	n	14.705
+gclass	G500_FrontAxle	Spindle|COM	v	0,0.73250000000000004,0
+gclass	G500_FrontAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+gclass	G500_FrontAxle	Spindle|Radius	n	0.10000000000000001
+gclass	G500_FrontAxle	Spindle|Width	n	0.059999999999999998
+gclass	G500_FrontAxle	Axle Tube|Mass	n	124
+gclass	G500_FrontAxle	Axle Tube|COM	v	0,0,0
+gclass	G500_FrontAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+gclass	G500_FrontAxle	Axle Tube|Radius	n	0.047600000000000003
+gclass	G500_FrontAxle	Panhard Rod|Mass	n	10
+gclass	G500_FrontAxle	Panhard Rod|Inertia	v	1,0.040000000000000001,1
+gclass	G500_FrontAxle	Panhard Rod|Radius	n	0.029999999999999999
+gclass	G500_FrontAxle	Panhard Rod|Location Axle	v	0.10000000000000001,-0.44,0
+gclass	G500_FrontAxle	Panhard Rod|Location Chassis	v	0.10000000000000001,0.44,0
+gclass	G500_FrontAxle	Anti Roll Bar|Mass	n	5
+gclass	G500_FrontAxle	Anti Roll Bar|Inertia	v	0.040000000000000001,1,1
+gclass	G500_FrontAxle	Anti Roll Bar|Radius	n	0.025000000000000001
+gclass	G500_FrontAxle	Anti Roll Bar|Location Axle	v	0,0.34999999999999998,-0.050000000000000003
+gclass	G500_FrontAxle	Anti Roll Bar|Location Chassis	v	-0.40000000000000002,0.34999999999999998,-0.050000000000000003
+gclass	G500_FrontAxle	Anti Roll Bar|Rotational Stiffness	n	1000
+gclass	G500_FrontAxle	Anti Roll Bar|Rotational Damping	n	10
+gclass	G500_FrontAxle	Knuckle|Mass	n	10
+gclass	G500_FrontAxle	Knuckle|COM	v	0,0.66250000000000009,0
+gclass	G500_FrontAxle	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+gclass	G500_FrontAxle	Knuckle|Radius	n	0.050000000000000003
+gclass	G500_FrontAxle	Knuckle|Location Lower	v	0,0.67230580675690932,-0.10000000000000001
+gclass	G500_FrontAxle	Knuckle|Location Upper	v	0,0.65269419324309086,0.10000000000000001
+gclass	G500_FrontAxle	Knuckle|Location Draglink	v	0,0.53249999999999997,0.20000000000000001
+gclass	G500_FrontAxle	Tierod|Mass	n	5
+gclass	G500_FrontAxle	Tierod|Inertia	v	1,0.10000000000000001,1
+gclass	G500_FrontAxle	Tierod|Radius	n	0.02
+gclass	G500_FrontAxle	Tierod|Location Knuckle	v	-0.19056882661979799,0.60180797152217314,0.10000000000000001
+gclass	G500_FrontAxle	Draglink|Mass	n	5
+gclass	G500_FrontAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+gclass	G500_FrontAxle	Draglink|Radius	n	0.02
+gclass	G500_FrontAxle	Draglink|Location Chassis	v	0.59999999999999998,0.53249999999999997,0.20000000000000001
+gclass	G500_FrontAxle	Spring|Location Chassis	v	0,0.38240000000000002,0.34760000000000002
+gclass	G500_FrontAxle	Spring|Location Axle	v	0,0.38240000000000002,0.047600000000000003
+gclass	G500_FrontAxle	Spring|Free Length	n	0.36212255072070837
+gclass	G500_FrontAxle	Spring|Spring Coefficient	n	94748.202250457805
+gclass	G500_FrontAxle	Spring|Minimum Length	n	0.21999999999999997
+gclass	G500_FrontAxle	Spring|Maximum Length	n	0.38
+gclass	G500_FrontAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+gclass	G500_FrontAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+gclass	G500_FrontAxle	Shock|Location Chassis	v	-0.36480000000000001,0.41930000000000001,0.32979999999999998
+gclass	G500_FrontAxle	Shock|Location Axle	v	-0.125,0.441,-0.050700000000000002
+gclass	G500_FrontAxle	Shock|Damping Coefficient Compression	n	15079.644737230999
+gclass	G500_FrontAxle	Shock|Damping Coefficient Expansion	n	15079.644737230999
+gclass	G500_FrontAxle	Shock|Degressivity Compression	n	3
+gclass	G500_FrontAxle	Shock|Degressivity Expansion	n	1
+gclass	G500_FrontAxle	Axle|Inertia	n	0.40000000000000002
+gclass	G500_RearAxle	Name	s	G500_RearAxle
+gclass	G500_RearAxle	Type	s	Suspension
+gclass	G500_RearAxle	Template	s	RigidPanhardAxle
+gclass	G500_RearAxle	Camber Angle (deg)	n	0
+gclass	G500_RearAxle	Toe Angle (deg)	n	0
+gclass	G500_RearAxle	Spindle|Mass	n	14.705
+gclass	G500_RearAxle	Spindle|COM	v	0,0.73250000000000004,0
+gclass	G500_RearAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+gclass	G500_RearAxle	Spindle|Radius	n	0.10000000000000001
+gclass	G500_RearAxle	Spindle|Width	n	0.059999999999999998
+gclass	G500_RearAxle	Axle Tube|Mass	n	124
+gclass	G500_RearAxle	Axle Tube|COM	v	0,0,0
+gclass	G500_RearAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+gclass	G500_RearAxle	Axle Tube|Radius	n	0.047600000000000003
+gclass	G500_RearAxle	Panhard Rod|Mass	n	10
+gclass	G500_RearAxle	Panhard Rod|Inertia	v	1,0.040000000000000001,1
+gclass	G500_RearAxle	Panhard Rod|Radius	n	0.029999999999999999
+gclass	G500_RearAxle	Panhard Rod|Location Axle	v	-0.10000000000000001,-0.51419999999999999,0
+gclass	G500_RearAxle	Panhard Rod|Location Chassis	v	-0.10000000000000001,0.51419999999999999,0
+gclass	G500_RearAxle	Anti Roll Bar|Mass	n	5
+gclass	G500_RearAxle	Anti Roll Bar|Inertia	v	0.5,0.02,0.5
+gclass	G500_RearAxle	Anti Roll Bar|Radius	n	0.025000000000000001
+gclass	G500_RearAxle	Anti Roll Bar|Location Axle	v	0,0.40000000000000002,-0.050000000000000003
+gclass	G500_RearAxle	Anti Roll Bar|Location Chassis	v	0.40000000000000002,0.40000000000000002,-0.050000000000000003
+gclass	G500_RearAxle	Anti Roll Bar|Rotational Stiffness	n	1000
+gclass	G500_RearAxle	Anti Roll Bar|Rotational Damping	n	10
+gclass	G500_RearAxle	Spring|Location Chassis	v	0,0.51419999999999999,0.34760000000000002
+gclass	G500_RearAxle	Spring|Location Axle	v	0,0.51419999999999999,0.047600000000000003
+gclass	G500_RearAxle	Spring|Free Length	n	0.36212255072070837
+gclass	G500_RearAxle	Spring|Spring Coefficient	n	102643.88577132901
+gclass	G500_RearAxle	Spring|Minimum Length	n	0.21999999999999997
+gclass	G500_RearAxle	Spring|Maximum Length	n	0.38
+gclass	G500_RearAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+gclass	G500_RearAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+gclass	G500_RearAxle	Shock|Location Chassis	v	0.20000000000000001,0.51419999999999999,0.34760000000000002
+gclass	G500_RearAxle	Shock|Location Axle	v	0.125,0.58420000000000005,-0.050700000000000002
+gclass	G500_RearAxle	Shock|Damping Coefficient Compression	n	16336.2817986669
+gclass	G500_RearAxle	Shock|Damping Coefficient Expansion	n	16336.2817986669
+gclass	G500_RearAxle	Shock|Degressivity Compression	n	3
+gclass	G500_RearAxle	Shock|Degressivity Expansion	n	1
+gclass	G500_RearAxle	Axle|Inertia	n	0.40000000000000002

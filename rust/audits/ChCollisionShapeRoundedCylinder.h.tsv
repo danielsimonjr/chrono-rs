@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeRoundedCylinder	28	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives type roundedCylinder	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Narrowphase input only. A body cannot carry a rounded cylinder.
-ChCollisionShapeRoundedCylinder()	30	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeRoundedCylinder()	30	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeRoundedCylinder(material, radius, height, sradius)	31	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives radius halfLength sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Radius, half-length and sweep radius. No material.
-ChCollisionShapeRoundedCylinder(material, cyl)	35	missing	missing	missing — No conversion from rust/src/geometry/rounded.rs RoundedCylinder.
-~ChCollisionShapeRoundedCylinder()	37	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetGeometry	40	missing	missing	missing — The variant holds dimensions, not a solid object.
+ChCollisionShapeRoundedCylinder(material, cyl)	35	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeRoundedCylinder()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	40	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
 GetRadius	43	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives radius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Field radius.
 GetHeight	46	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives halfLength	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Field half_length is half the height.
 GetSweepRadius	49	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePrimitives sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Field sweep.
 GetBoundingBox	52	rust/src/geometry/rounded.rs RoundedCylinder::properties().bounds	roundedCylinderProperties.bounds	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Solid type only. Local frame.
-ArchiveOut	55	missing	missing	missing — No collision shape archive output.
-ArchiveIn	58	missing	missing	missing — No collision shape archive input.
+ArchiveOut	55	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	58	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

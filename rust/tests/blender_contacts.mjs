@@ -97,7 +97,7 @@ assert.ok(!mixed[2].text.includes("update_make_glyphs"));
 // that even a model without meshes can render forces.
 const wasm = (await WebAssembly.instantiate(source)).exports;
 const packet = [1,1,.012,0,.045,0,0,0,0,0,100, 1, ...hit.pointA, ...hit.normal, ...hit.force];
-const tail = [128,96,.001,0,0,0,1,0, -1,0,.5,4,0,.5,0,0,1,0,48,0, 0,0];
+const tail = [128,96,.001,0,0,0,1,0, 0,.04, -1,0,.5,4,0,.5,0,0,1,0,48,0, 0,0];
 function raw(values, size = values.length) {
     const data = [...values, ...tail];
     const offset = wasm.mesh_values(data.length);

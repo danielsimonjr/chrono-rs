@@ -17,13 +17,21 @@
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`; the ARTcar classes, whose arms and uprights have
 //! products of inertia, in `artcar.tsv`) and the `DoubleWishboneReduced` of the HMMWV,
-//! mrole and Generic (`models-reduced.sh`; the Generic rows in `generic-reduced.tsv`), the `MultiLink` suspension
+//! mrole and Generic (`models-reduced.sh`; the Generic rows in `generic-reduced.tsv`), the `DoubleWishbone`
+//! suspensions of the mrole (`models-wishbones.sh trucks`, table `trucks.tsv`), the `MultiLink` suspension
 //! (`models-multilink.sh`), the tube axles `LeafspringAxle`,
 //! `ToeBarLeafspringAxle`, `SAELeafspringAxle`, `DeDionAxle`,
 //! `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle` and
 //! `SolidThreeLinkAxle` (`models-leafsprings.sh`),
 //! the anti-roll bar `AntirollBarRSD` and the `Balancer` subchassis
-//! (`models-subsystems.sh`), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! (`models-subsystems.sh`), the family tables of `models-cars2.sh` (`bmw.tsv`:
+//! the BMW E90 anti-roll bars and `MacPhersonStrut`; `gator.tsv`: the Gator
+//! `SingleWishbone`, `RigidSuspension` and its driveline as a one-axle
+//! `SimpleDrivelineXWD` with the port key `Template Name`; `jeep.tsv`: the Jeep
+//! Cherokee `EngineShafts`, `AutomaticTransmissionShafts`, `SolidAxle` front and
+//! `LeafspringAxle` rear and `Cherokee_Vehicle`; `gclass.tsv`: the G500
+//! `ToeBarRigidPanhardAxle` front and `RigidPanhardAxle` rear; `citybus.tsv`:
+//! `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` without trackbar), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
 //! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
 //! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
 //! of the tables (`models-vehicles.sh`; see [compiled_json]),
@@ -91,6 +99,7 @@
 
 pub mod tracked;
 pub mod tracked_model;
+pub mod trucks;
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
@@ -100,7 +109,7 @@ pub mod tracked_model;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 20] = [
+const TABLES: [&str; 26] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -117,10 +126,16 @@ const TABLES: [&str; 20] = [
     include_str!("vehicle_models/vehicles.tsv"),
     include_str!("vehicle_models/artcar.tsv"),
     include_str!("vehicle_models/feda.tsv"),
+    include_str!("vehicle_models/trucks.tsv"),
     include_str!("vehicle_models/generic-reduced.tsv"),
     include_str!("vehicle_models/generic-powertrain.tsv"),
     include_str!("vehicle_models/generic-subsystems.tsv"),
     include_str!("vehicle_models/feda-subsystems.tsv"),
+    include_str!("vehicle_models/bmw.tsv"),
+    include_str!("vehicle_models/gator.tsv"),
+    include_str!("vehicle_models/jeep.tsv"),
+    include_str!("vehicle_models/gclass.tsv"),
+    include_str!("vehicle_models/citybus.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -500,7 +515,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 372);
+        assert_eq!(names.len(), 389);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

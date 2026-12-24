@@ -82,7 +82,7 @@ assert.equal(wasm.visual_mesh_add(3,1,0),0);
 load(identity);
 assert.equal(wasm.visual_add_instance(0,false),0);
 function submit(packet, size = packet.length) {
-    load([...packet, 0,0,.001,0,0,0,0,0, ...identity,0,0]);
+    load([...packet, 0,0,.001,0,0,0,0,0, 0,.04, ...identity,0,0]);
     wasm.input_buffer(0);
     return wasm.visual_blender_list(0,1,false,1,0,0,size);
 }

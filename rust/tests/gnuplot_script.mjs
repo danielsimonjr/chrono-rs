@@ -1,7 +1,7 @@
 // Every ChGnuPlot command against the compiled class (gnuplot-script.sh), through Wasm.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { writeGnuPlot } from "../web/chrono.mjs";
+import { runGnuPlot, writeGnuPlot } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -83,4 +83,31 @@ for (const bad of [[["xlabel", "a\nb"]], [["range", "w", 0, 1, false, false]], [
 const quoted = await writeGnuPlot(module, [["title", "a' ; system('x') ; '"], ["plot_file", 'd" ; system("y")', 1, 2, "t\\", ""]]);
 assert.ok(quoted.includes("set title 'a'' ; system(''x'') ; '''\n"));
 assert.ok(quoted.includes(' "d\\" ; system(\\"y\\")" using 1:2  title "t\\\\" '));
+
+// The destructor run of ChGnuPlot (gnuplot-run.sh): file, gnuplot arguments and script.
+const runs = [];
+for (const row of (await readFile(new URL("gnuplot-run.csv", import.meta.url), "utf8")).trimEnd().split("\n")) {
+    const [scene, part, number, hex] = row.split(",");
+    (runs[scene] ??= [[], [], []])[part][Number(number)] = Buffer.from(hex, "hex").toString("utf8");
+}
+const argumentsOf = command => command.replace(/^gnuplot "([^"]*)"(.*) &$/, "$1$2");
+const scenes = [
+    [["title", "first"], ["plot", "a", " with lines", [0, 1.5], [2, -3.25]], ["flush"], ["command", "set grid"],
+        ["plot", "b", " with lines ", [4], [5]]],
+    [["file", "run plot.gpl"], ["persist", false], ["png", "out.png", 320, 200], ["plot", "c", " with lines ", [1, 2], [3, 4]]],
+    [["persist", false], ["persist", true]],
+];
+for (const [i, ops] of scenes.entries()) {
+    const run = await runGnuPlot(module, ops);
+    const [file, args, script] = runs[i].map(lines => lines.join("\n"));
+    assert.equal(run.file, file);
+    assert.equal(argumentsOf(run.command), args);
+    assert.equal(run.script, script);
+    assert.equal(run.windowsCommand, "start /b " + run.command.slice(0, -2));
+    assert.equal(await writeGnuPlot(module, ops), script);
+}
+for (const bad of [[["persist", 2]], [["legend", "left"], ["file", "x.gpl"]], [["file", 'a"b']],
+    [["file", "$(touch x).gpl"]], [["file", "`touch x`.gpl"]]]) {
+    await assert.rejects(() => runGnuPlot(module, bad));
+}
 console.log(`gnuplot script: ${expected.length} lines identical to C++`);

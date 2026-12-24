@@ -4,7 +4,7 @@
 //! the ADAMS/Car TIR parameter reader, combined slip, overturning, rolling and
 //! aligning moments and a Dahl bristle at low speed.
 //!
-//! The compiled C++ loses information in four places. With
+//! The compiled C++ loses information in five places. With
 //! [Pac02Tire::compiled_quirks] false the documented behaviour applies:
 //! 1. `ChPac02Tire::Synchronize` clamps `m_states.gamma` but never assigns the
 //!    camber angle to it (the assignment was dropped in commit 744013c891), so
