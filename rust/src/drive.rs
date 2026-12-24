@@ -284,7 +284,7 @@ impl Drive {
         allowed
     }
 
-    /// The state of the ChFunctionSetpoint of [Self::angular_steering] (in units of the steering input) or of
+    /// The state of the ChFunctionSetpoint of [Self::angular_steering] (radians: the travel times the steering input, as ChPitmanArm::Synchronize commands it) or of
     /// [Self::linear_position] with a [MotorFunction::Setpoint] (metres); None for the other drives.
     pub fn setpoint(&self) -> Option<SetpointState> {
         match self.kind {
@@ -316,7 +316,7 @@ impl Drive {
         if !(time.is_finite() && time >= 0.) || *state != SetpointState::default() {
             return false;
         }
-        state.since = time;
+        state.clock = time;
         true
     }
 
@@ -457,19 +457,45 @@ impl Drive {
                 setpoint: None,
                 ..
             } => *command = input,
-            // A ChFunctionSetpoint takes the rate at the call.
+            // A ChFunctionSetpoint takes the angle and its rate at the call (ChPitmanArm::Synchronize: max angle times input).
             Kind::AngularSteering {
                 input: command,
                 setpoint: Some(setpoint),
+                travel,
                 ..
             } => {
-                if !setpoint.command(input) {
+                if !setpoint.command(*travel * input) {
                     return false;
                 }
                 *command = input;
             }
             _ => return false,
         }
+        true
+    }
+
+    /// Command the ChFunctionSetpoint of a [Self::angular_steering] drive with the angle in radians (the turn of B
+    /// relative to A, travel times the input), as ChFunctionSetpoint::SetSetpoint takes it at the time of the drive:
+    /// the rate is the difference of the angles over the difference of the times since the last call. The input
+    /// becomes the angle over the travel. Returns false, with the drive unchanged, for another drive or an angle that is
+    /// not finite or exceeds the travel in size.
+    pub fn set_angle_setpoint(&mut self, angle: f64) -> bool {
+        let Kind::AngularSteering {
+            input,
+            travel,
+            setpoint: Some(setpoint),
+            ..
+        } = &mut self.kind
+        else {
+            return false;
+        };
+        if !angle.is_finite() || angle.abs() > travel.abs() {
+            return false;
+        }
+        if !setpoint.command(angle) {
+            return false;
+        }
+        *input = angle / *travel;
         true
     }
 
@@ -717,10 +743,7 @@ impl Drive {
             }
             speed
         } else if let Kind::AngularSteering {
-            neutral,
-            travel,
-            setpoint,
-            ..
+            neutral, setpoint, ..
         } = self.kind
         {
             // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the position residual is the vector part of the
@@ -730,9 +753,9 @@ impl Drive {
             // scalar part of the residual quaternion, and the rate enters as half of the setpoint rate with no such
             // factor (ChLinkMotorRotationAngle::IntLoadConstraint_Ct), so the whole speed is divided by that scalar part.
             let state = self.steering_state(previous).ok_or(())?;
-            let rate = setpoint.map_or(0., |s| travel * s.rate);
+            let rate = setpoint.map_or(0., |s| s.rate);
             let held = match setpoint {
-                Some(s) => travel * s.residual_value(self.stale && !fresh),
+                Some(s) => s.residual_value(self.stale && !fresh),
                 None => state.target,
             };
             // Half the turn from the quaternion as it is, without the choice of sign of the reported angle: the
@@ -1111,7 +1134,7 @@ mod tests {
                 assert!(!drive.set_setpoint_time(bad));
             }
             assert!(drive.set_setpoint_time(0.5));
-            assert_eq!(drive.setpoint().unwrap().since, 0.5);
+            assert_eq!(drive.setpoint().unwrap().since(), 0.5);
             let commanded = if drive.set_position_setpoint(0.4) {
                 true
             } else {
