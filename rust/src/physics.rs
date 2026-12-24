@@ -13,6 +13,12 @@ pub use collision_draw::{
 mod collision_bounds;
 mod contact;
 mod contact_work;
+mod external_dynamics;
+pub use external_dynamics::{
+    DaeModel, External, ExternalDae, ExternalOde, LinearOde, OdeModel, PendulumDae, RotorDae,
+    VanDerPolOde, FD_DELTA as EXTERNAL_FD_DELTA, MAX_ITEMS as MAX_EXTERNAL_ITEMS,
+    MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
+};
 mod hydraulic_implicit;
 mod manifolds;
 pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
@@ -61,6 +67,7 @@ pub enum Error {
     InvalidStep,
     InvalidEnvironment,
     ConstraintFailure,
+    InvalidExternal,
 }
 
 impl std::fmt::Display for Error {
@@ -72,6 +79,9 @@ impl std::fmt::Display for Error {
             Self::InvalidStep => "time step must advance time by a finite positive amount",
             Self::InvalidEnvironment => "invalid gravity or contact coefficients",
             Self::ConstraintFailure => "joint or contact constraint projection failed",
+            Self::InvalidExternal => {
+                "external dynamics item refused its state or has a singular block"
+            }
         })
     }
 }
@@ -1134,6 +1144,8 @@ pub struct System {
     trial_hydraulics: Vec<Mount>,
     // Previous incoming [stroke, speed, command] for each linearized circuit.
     hydraulic_samples: Vec<[f64; 3]>,
+    // ChExternalDynamicsODE and ChExternalDynamicsDAE items, committed with the bodies.
+    external: external_dynamics::Items,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Bodies,
@@ -1210,6 +1222,7 @@ impl System {
             hydraulics: Vec::new(),
             trial_hydraulics: Vec::new(),
             hydraulic_samples: Vec::new(),
+            external: external_dynamics::Items::default(),
             time: 0.0,
             next: Bodies::default(),
             sweep: Sweep::default(),
@@ -2558,6 +2571,7 @@ impl System {
         {
             return Err(Error::InvalidEnvironment);
         }
+        let external = self.external_trial(dt, external_dynamics::StepMethod::Linearized)?;
         self.next.clone_from(&self.bodies);
         // ChSystem collides at the quaternions as ChBody stores them, without
         // a normalization; the dynamics below use the normalized ones.
@@ -2988,6 +3002,7 @@ impl System {
         self.contact_stats = projection.stats;
         self.bb_trace = projection.bb_trace;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
+        self.external_commit(external);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }
