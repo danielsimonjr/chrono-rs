@@ -260,6 +260,129 @@ pub extern "C" fn system_timestepper() -> usize {
     super::WORLD.with_borrow(|world| world.timestepper_type().id())
 }
 
+/// The JacobianUpdate values of ChTimestepperImplicit in the order of their C++ declaration.
+const JACOBIAN_UPDATES: [crate::constrained_hht::JacobianUpdate; 4] = {
+    use crate::constrained_hht::JacobianUpdate as J;
+    [J::EveryIteration, J::EveryStep, J::Never, J::Automatic]
+};
+/// Largest Newton iteration limit and step count limits of [system_set_implicit_stepper]: one step then runs at most
+/// this many solves for each trial step size.
+const MAX_IMPLICIT_ITERATIONS: usize = 1000;
+
+/// Settings of the implicit stepper of the system (ChTimestepperImplicit::SetMaxIters, SetRelTolerance,
+/// SetAbsTolerances, SetJacobianUpdateMethod, AcceptTerminatedStep, SetStepControl, SetMinStepSize,
+/// SetMaxItersSuccess, SetRequiredSuccessfulSteps, SetStepIncreaseFactor, SetStepDecreaseFactor and SetVerbose), with
+/// `parameters` of the type: alpha of HHT, or gamma and beta of Newmark; the other types take none. `jacobian` is the
+/// C++ JacobianUpdate value. False with the stepper unchanged for a system without an implicit type, a setting out of
+/// range, or an iteration or step count above 1000.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn system_set_implicit_stepper(
+    first: f64,
+    second: f64,
+    max_iterations: usize,
+    relative_tolerance: f64,
+    state_tolerance: f64,
+    multiplier_tolerance: f64,
+    jacobian: usize,
+    accept_terminated: bool,
+    step_control: bool,
+    min_step: f64,
+    max_iterations_success: usize,
+    successful_steps: usize,
+    increase_factor: f64,
+    decrease_factor: f64,
+    verbose: bool,
+) -> bool {
+    use crate::timestepper::TimestepperKind as K;
+    if [max_iterations, max_iterations_success, successful_steps]
+        .iter()
+        .any(|&n| n > MAX_IMPLICIT_ITERATIONS)
+    {
+        return false;
+    }
+    let Some(&jacobian_update) = JACOBIAN_UPDATES.get(jacobian) else {
+        return false;
+    };
+    super::WORLD.with_borrow_mut(|world| {
+        let Some(stepper) = world.implicit_stepper().copied() else {
+            return false;
+        };
+        let kind = match stepper.kind {
+            K::Hht { .. } => K::Hht { alpha: first },
+            K::Newmark { .. } => K::Newmark {
+                gamma: first,
+                beta: second,
+            },
+            other => other,
+        };
+        let controls = crate::timestepper::ImplicitControls {
+            max_iterations,
+            relative_tolerance,
+            state_tolerance,
+            multiplier_tolerance,
+            jacobian_update,
+            accept_terminated,
+            step_control,
+            min_step,
+            max_iterations_success,
+            successful_steps,
+            increase_factor,
+            decrease_factor,
+            ..stepper.controls
+        };
+        world.set_implicit_stepper(kind, controls).is_ok()
+            && world.set_implicit_verbose(verbose).is_ok()
+    })
+}
+
+/// The implicit stepper of the system: its two parameters (as in [system_set_implicit_stepper], 0 when unused), the
+/// settings in the order of [system_set_implicit_stepper] (flags as 0 or 1), the counts of the last step
+/// (GetNumStepIterations, GetNumStepSetupCalls, GetNumStepSolveCalls), the counts since the type was set
+/// (GetNumIterations, GetNumSetupCalls, GetNumSolveCalls) and GetNumTerminated: 22 values. 0 for a system without an
+/// implicit type.
+#[no_mangle]
+pub extern "C" fn system_implicit_stepper() -> usize {
+    use crate::timestepper::TimestepperKind as K;
+    let Some(stepper) = super::WORLD.with_borrow(|world| world.implicit_stepper().copied()) else {
+        return 0;
+    };
+    let (first, second) = match stepper.kind {
+        K::Hht { alpha } => (alpha, 0.),
+        K::Newmark { gamma, beta } => (gamma, beta),
+        _ => (0., 0.),
+    };
+    let c = stepper.controls;
+    let jacobian = JACOBIAN_UPDATES
+        .iter()
+        .position(|&j| j == c.jacobian_update)
+        .unwrap_or(1);
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            first,
+            second,
+            c.max_iterations as f64,
+            c.relative_tolerance,
+            c.state_tolerance,
+            c.multiplier_tolerance,
+            jacobian as f64,
+            f64::from(u8::from(c.accept_terminated)),
+            f64::from(u8::from(c.step_control)),
+            c.min_step,
+            c.max_iterations_success as f64,
+            c.successful_steps as f64,
+            c.increase_factor,
+            c.decrease_factor,
+            f64::from(u8::from(stepper.verbose)),
+        ]);
+        data.extend(stepper.step_counts().map(|n| n as f64));
+        data.extend(stepper.total_counts().map(|n| n as f64));
+        data.push(stepper.num_terminated() as f64);
+        data.len()
+    })
+}
+
 /// Row header is mode, current distance, signed gap and entry count.
 /// Each sparse entry is a velocity index followed by its coefficient.
 #[no_mangle]

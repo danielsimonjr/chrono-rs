@@ -1071,6 +1071,13 @@ pub struct CompiledQuirks {
     /// the default applies the current gravity and mass in each step. Only the EULER_IMPLICIT_LINEARIZED step reads
     /// this switch.
     pub cached_weight: bool,
+    /// Solve the corrections of an implicit type with the mass matrix `M` in place of `c_a M` when the solver is
+    /// [crate::joints::Solver::ChronoPsor], as ChSolverPSOR does: it inverts the masses of the variables and never
+    /// reads the mass factor of ChSystemDescriptor::SetMassFactor (ChSystemDescriptor.h:117). Only HHT has a factor
+    /// other than 1, `1 / (1 + alpha)`; there each Newton iteration removes `-alpha / (1 + alpha)` of the residual
+    /// (a fourth for the default alpha -0.2) instead of all of it, and a step that needs more iterations than the
+    /// limit halves its size down to the smallest step and fails.
+    pub psor_mass_factor: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1105,6 +1112,9 @@ pub struct System {
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
     timestepper: crate::timestepper::Type,
+    // The timestepper object of an implicit type, kept between steps as ChSystem keeps its timestepper.
+    implicit: Option<ImplicitStepper>,
+    implicit_log: String,
     compiled_quirks: CompiledQuirks,
     weight_cache: WeightCache,
     solver_settings: crate::joints::SolverSettings,
@@ -1184,6 +1194,8 @@ impl System {
             mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: crate::joints::Solver::ChronoPsor,
             timestepper: Default::default(),
+            implicit: None,
+            implicit_log: String::new(),
             compiled_quirks: Default::default(),
             weight_cache: Default::default(),
             solver_settings: Default::default(),
@@ -2419,7 +2431,12 @@ impl System {
         match kind {
             Type::Custom => {}
             Type::EulerExplicitI | Type::EulerSemiImplicit => return Err(Error::InvalidStep),
-            _ => self.timestepper = kind,
+            // The same type keeps its stepper and settings (ChSystem.cpp:480-482).
+            _ if kind == self.timestepper => {}
+            _ => {
+                self.timestepper = kind;
+                self.implicit = ImplicitStepper::for_type(kind);
+            }
         }
         Ok(())
     }
@@ -2491,13 +2508,19 @@ impl System {
     /// - EULER_EXPLICIT_II, RUNGE_KUTTA, HEUN and LEAPFROG take the stages of [Self::step_explicit] and serve the
     ///   same systems: free bodies, rods and springs, without contacts. Any other content fails with
     ///   [Error::ConstraintFailure].
-    /// - The other implicit types are not connected to the rigid world yet and fail with
-    ///   [Error::InvalidEnvironment]. So do [Self::step_filtered] and the coupled steps of other modules for any
-    ///   type but the default.
+    /// - EULER_IMPLICIT, EULER_IMPLICIT_PROJECTED, TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED, NEWMARK and HHT run the
+    ///   Newton iterations of [crate::timestepper::Timestepper] on the same content, with the settings of
+    ///   [Self::implicit_stepper]: the correction matrix `[c_a M, Cqᵀ; Cq, 0]` is solved directly, as a ChSystem
+    ///   with ChSolverSparseLU does. [Self::step_filtered] and the coupled steps of other modules refuse any type
+    ///   but the default with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
         match self.timestepper {
             Type::EulerImplicitLinearized => self.step_with_loads(dt, |_| {}),
+            _ if self.implicit.is_some() => {
+                self.step_failure = None;
+                self.advance_implicit(dt)
+            }
             kind => match kind.explicit() {
                 Some(method) => {
                     self.step_failure = None;
@@ -3055,7 +3078,9 @@ mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;
 mod failure;
+mod implicit;
 pub use failure::StepFailure;
+pub use implicit::ImplicitStepper;
 mod residuals;
 mod solve;
 mod state;

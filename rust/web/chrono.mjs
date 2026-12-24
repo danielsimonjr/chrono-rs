@@ -679,6 +679,26 @@ function rigidStateApi(wasm, counts) {
         check(count > 0);
         return count === 1 ? new Float64Array() : geometryResult(wasm, count - 1);
     }
+    // ChTimestepperImplicit::JacobianUpdate names in the order of their C++ values, and the read-only counts of
+    // implicitStepper().
+    const implicitJacobianUpdates = ["EVERY_ITERATION", "EVERY_STEP", "NEVER", "AUTOMATIC"];
+    const implicitCounts = ["stepIterations", "stepSetups", "stepSolves", "iterations", "setups", "solves", "terminated"];
+    function implicitStepper() {
+        const n = wasm.system_implicit_stepper();
+        if (n === 0) return null;
+        const d = geometryResult(wasm, n);
+        check(d.length === 22);
+        const type = timestepperTypes[wasm.system_timestepper()];
+        const parameters = type === "HHT" ? { alpha: d[0] } : type === "NEWMARK" ? { gamma: d[0], beta: d[1] } : {};
+        const settings = {
+            maxIterations: d[2], relativeTolerance: d[3], stateTolerance: d[4], multiplierTolerance: d[5],
+            jacobianUpdate: implicitJacobianUpdates[d[6]], acceptTerminated: d[7] === 1, stepControl: d[8] === 1,
+            minStep: d[9], maxIterationsSuccess: d[10], successfulSteps: d[11], increaseFactor: d[12],
+            decreaseFactor: d[13], verbose: d[14] === 1,
+        };
+        const counts = Object.fromEntries(implicitCounts.map((key, i) => [key, d[15 + i]]));
+        return { ...parameters, ...settings, ...counts };
+    }
     return {
         stepExplicit(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
             check(isArchiveRecord(options));
@@ -696,6 +716,29 @@ function rigidStateApi(wasm, counts) {
             check(id >= 0 && wasm.system_set_timestepper(id));
         },
         timestepperType: () => timestepperTypes[wasm.system_timestepper()],
+        // The timestepper object of an implicit type (ChTimestepperImplicit, with alpha of ChTimestepperHHT and gamma
+        // and beta of ChTimestepperNewmark), its counts of the last step and since the type was set; null for the
+        // default and the explicit types.
+        implicitStepper: implicitStepper,
+        // Change some settings of implicitStepper(); the counts are read only. Iteration and step counts above 1000
+        // are refused.
+        setImplicitStepper(options = {}) {
+            check(isArchiveRecord(options));
+            const current = implicitStepper();
+            check(current !== null);
+            const next = { ...current, ...options };
+            check(Object.keys(next).length === Object.keys(current).length &&
+                Object.keys(options).every(key => !implicitCounts.includes(key)));
+            const jacobian = implicitJacobianUpdates.indexOf(next.jacobianUpdate);
+            const flags = [next.acceptTerminated, next.stepControl, next.verbose];
+            const counts = [next.maxIterations, next.maxIterationsSuccess, next.successfulSteps];
+            check(jacobian >= 0 && flags.every(f => typeof f === "boolean") &&
+                counts.every(n => Number.isInteger(n) && n >= 0 && n <= 1000));
+            check(wasm.system_set_implicit_stepper(next.alpha ?? next.gamma ?? 0, next.beta ?? 0, next.maxIterations,
+                next.relativeTolerance, next.stateTolerance, next.multiplierTolerance, jacobian, next.acceptTerminated,
+                next.stepControl, next.minStep, next.maxIterationsSuccess, next.successfulSteps, next.increaseFactor,
+                next.decreaseFactor, next.verbose));
+        },
         stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
             check(isArchiveRecord(options));
             const { penalty = null, ...projection } = options;
@@ -3010,12 +3053,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setGravity(g) {
             check(wasm.system_set_gravity(...vector(g)));
         },
-        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update.
+        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
+        // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
-            const { cachedWeight = false, ...unknown } = options;
-            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean");
-            check(wasm.system_set_compiled_quirks(cachedWeight ? 1 : 0));
+            const { cachedWeight = false, psorMassFactor = false, ...unknown } = options;
+            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean" && typeof psorMassFactor === "boolean");
+            check(wasm.system_set_compiled_quirks((cachedWeight ? 1 : 0) | (psorMassFactor ? 2 : 0)));
         },
         forceUpdate() { wasm.system_force_update(); },
         // ChSystem::SetSleepingAllowed: slow bodies fall asleep; links and contacts wake them.
