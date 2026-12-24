@@ -30765,6 +30765,11 @@ export async function createAdaptiveSpeedController(source, options = {}) {
         },
         // The log rows: time, target speed, forward speed.
         ...dataCollection(wasm, op => wasm.adaptive_speed_collect(false, op), () => wasm.adaptive_speed_output(false)),
+        // `true`: the distance scaling and the braking test of the compiled C++ code; `false` (the default): the
+        // documented scaling.
+        setCompiledQuirks(compiledQuirks) {
+            check(typeof compiledQuirks === "boolean" && wasm.adaptive_speed_quirks(false, compiledQuirks));
+        },
         // `time` is used only by the log.
         advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt, time = 0) {
             check([targetSpeed, followingTime, minDistance, distance, dt, time].every(Number.isFinite));
@@ -30810,6 +30815,10 @@ export async function createAccDriver(source, path, options = {}) {
         },
         // The data collection of the speed controller.
         speedLog: dataCollection(wasm, op => wasm.adaptive_speed_collect(true, op), () => wasm.adaptive_speed_output(true)),
+        // The compiled C++ distance scaling of the speed controller (see createAdaptiveSpeedController).
+        setCompiledQuirks(compiledQuirks) {
+            check(typeof compiledQuirks === "boolean" && wasm.adaptive_speed_quirks(true, compiledQuirks));
+        },
         reset(frame) {
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
             check(wasm.acc_driver_reset());
