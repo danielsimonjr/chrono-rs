@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChContactNSC : public ChContact	28	rust/src/joints/contact.rs append	setNsc	rust/tests/nsc.rs + rust/src/joints/contact.rs (unit tests) — Three or six rows per contact.
 ChContactNSC()	30	missing	missing	missing — Rows are built by append.
 ChContactNSC(ChContactContainer* contact_container,	32	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rows from a Hit, the combined material and the bounce threshold.
-~ChContactNSC()	40	missing	missing	missing — No explicit destruction.
+~ChContactNSC()	40	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 Reset(ChContactable* obj_A,	43	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rebuilt from scratch each step; no reuse of reaction cache or previous compliance terms.
 GetContactForce() const override	51	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/custom_contacts.rs — World axes, impulse divided by step.
 GetFriction()	54	rust/src/joints/contact.rs append (return value [mu, rolling, spinning])	missing	rust/src/joints/contact.rs (unit tests) — Returned triple checked in coupled_load_combines_witness_moment_and_direct_torque. Not public.
