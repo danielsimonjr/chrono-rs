@@ -7,6 +7,10 @@ the following components carry additional or separate terms.
   includes work derived from [libccd](libccd-LICENSE).
 * The vertical potential-flow implementation incorporates work under the
   [SEA-Stack license](seastack-LICENSE).
+* The collision geometry in [src/geometry](src/geometry) adapts parts of Bullet,
+  the Stan Melax convex hull and the Open Dynamics Engine box-box test under the
+  zlib license, with the credit for Real-Time Collision Detection by Christer
+  Ericson. [zlib-NOTICES](zlib-NOTICES) collects the notices and names the files.
 * The separate crate [net](net) (`chrono_net`, native WebRTC) depends on `str0m`
   and the packages that Cargo resolves for it. They are not part of `chrono_rs`.
   [net/LICENSES.md](net/LICENSES.md) lists every package with its licence.
@@ -15,7 +19,7 @@ the following components carry additional or separate terms.
   of Florida notice in that source file. Keep the notices and make the
   covered file, including any modifications, available in source form.
 
-The runtime's LICENSE includes that Rust file in full. The FMI packages
+The runtime's LICENSE includes the zlib notices and that Rust file in full. The FMI packages
 include it under documentation. For other binary distributions, include
 the project and component licenses and the corresponding source of
 ordered.rs, or provide access to that source as specified by the MPL.
