@@ -27,6 +27,8 @@
 //!   torque of the first node then replaces it (ChContactSurfaceSegmentSet.cpp:286-291).
 
 pub mod link;
+pub mod load;
+pub mod mesh_surface;
 pub mod surface;
 
 use crate::math::{Coordsys, Quat, Vec3};
@@ -285,6 +287,64 @@ pub fn triangle_plane_distance(b: Vec3, a1: Vec3, a2: Vec3, a3: Vec3) -> Option<
 /// degenerate triangle, as the compiled function leaves them.
 pub fn triangle_plane_uv(b: Vec3, a1: Vec3, a2: Vec3, a3: Vec3) -> (f64, f64) {
     triangle_plane_distance(b, a1, a2, a3).map_or((-1., -1.), |(_, u, v)| (u, v))
+}
+
+/// `ChTetrahedronFace`: face `face` of a tetrahedron of xyz nodes, the
+/// triangle opposite node `face` with the nodes of
+/// [`crate::element_load::TETRA_FACE_NODES`]. Its loadable interface (state
+/// blocks, sub-blocks, `ComputeNF`, `ComputeNormal`) is the one of a
+/// `ChContactTriangleXYZ` on the same three nodes, so [`Self::loadable`]
+/// gives that view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TetrahedronFace {
+    proxy: ContactProxy,
+    face: usize,
+}
+
+impl TetrahedronFace {
+    /// `ChTetrahedronFace(element, id)` for the element nodes `nodes` (indices
+    /// in a node table) and the face `face` in 0..4; `None` for another face.
+    pub fn new(nodes: [usize; 4], face: usize) -> Option<Self> {
+        let ids = *crate::element_load::TETRA_FACE_NODES.get(face)?;
+        Some(Self {
+            proxy: ContactProxy {
+                shape: ProxyShape::Triangle,
+                kind: NodeKind::Xyz,
+                nodes: ids.map(|i| nodes[i]),
+                owns_node: [true; 3],
+                owns_edge: [true; 3],
+                has_container: false,
+            },
+            face,
+        })
+    }
+
+    /// The face index.
+    pub fn face(&self) -> usize {
+        self.face
+    }
+
+    /// `GetNode(i)`: the node table index of face node `i` in 0..3.
+    pub fn node(&self, i: usize) -> Option<usize> {
+        self.proxy.nodes.get(i).copied()
+    }
+
+    /// `ShapeFunctions(N, r, s)`: [1 - r - s, r, s].
+    pub fn shape_functions(r: f64, s: f64) -> [f64; 3] {
+        [1. - r - s, r, s]
+    }
+
+    /// The loadable view of the face over `table`: `GetLoadableNumCoordsPosLevel`
+    /// .. `LoadableGetVariables`, `ComputeNF`, `ComputeNormal` and
+    /// `IsTriangleIntegrationNeeded`. `None` when a face node is missing or
+    /// is not an xyz node.
+    pub fn loadable<'a>(&'a self, table: &'a [ContactNode]) -> Option<Contactable<'a>> {
+        self.proxy
+            .nodes
+            .iter()
+            .all(|&i| table.get(i).is_some_and(|n| n.kind == NodeKind::Xyz))
+            .then(|| Contactable::new(&self.proxy, table, false, None))?
+    }
 }
 
 impl<'a> Contactable<'a> {

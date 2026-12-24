@@ -16289,8 +16289,75 @@ export async function createNodeLoads(source) {
                     frameB: { position: list(28, 3), rotation: list(31, 4) },
                 };
             };
-            return { evaluate: (a, b) => call(a, b, 1), response: (a, b) => call(a, b, 0) };
+            const state = () => {
+                const d = read(wasm.node_bushing_query());
+                const list = (i, n) => Array.from(d.slice(i, i + n));
+                const frameAt = i => ({ position: list(i, 3), rotation: list(i + 3, 4) });
+                return {
+                    k: list(1, 36), d: list(37, 36), yield: list(73, 3), frameA: frameAt(76), frameB: frameAt(83),
+                    neutralForce: list(90, 3), neutralTorque: list(93, 3), neutralFrame: frameAt(96), plastic: list(103, 3),
+                    checkpoint: d[106] === 1,
+                };
+            };
+            const diag = (m, s) => [m[7 * s], m[7 * (s + 1)], m[7 * (s + 2)]];
+            const setDiag = (m, s, v) => {
+                const out = m.slice();
+                vector(v).forEach((x, i) => { out[7 * (s + i)] = x; });
+                return out;
+            };
+            const setLaw = ({ k, d, y }) => {
+                finite(k, 36);
+                finite(d, 36);
+                write([...k, ...d, ...vector(y)]);
+                check(wasm.node_bushing_set(0));
+            };
+            const frameValues = f => {
+                check(f && typeof f === "object");
+                finite(f.position, 3);
+                finite(f.rotation, 4);
+                return [...f.position, ...f.rotation];
+            };
+            const setFrames = (a, b) => {
+                write([...frameValues(a), ...frameValues(b)]);
+                check(wasm.node_bushing_set(1));
+            };
+            const setNeutral = (force, torque, frame) => {
+                write([...vector(force), ...vector(torque), ...frameValues(frame)]);
+                check(wasm.node_bushing_set(2));
+            };
+            const currentLaw = () => { const s = state(); return { k: s.k, d: s.d, y: s.yield }; };
+            return {
+                evaluate: (a, b) => call(a, b, 1),
+                response: (a, b) => call(a, b, 0),
+                getStiffness: () => diag(state().k, 0),
+                setStiffness: v => { const l = currentLaw(); setLaw({ ...l, k: setDiag(l.k, 0, v) }); },
+                getDamping: () => diag(state().d, 0),
+                setDamping: v => { const l = currentLaw(); setLaw({ ...l, d: setDiag(l.d, 0, v) }); },
+                getYield: () => state().yield,
+                setYield: v => setLaw({ ...currentLaw(), y: v }),
+                getRotationalStiffness: () => diag(state().k, 3),
+                setRotationalStiffness: v => { const l = currentLaw(); setLaw({ ...l, k: setDiag(l.k, 3, v) }); },
+                getRotationalDamping: () => diag(state().d, 3),
+                setRotationalDamping: v => { const l = currentLaw(); setLaw({ ...l, d: setDiag(l.d, 3, v) }); },
+                getStiffnessMatrix: () => state().k,
+                setStiffnessMatrix: k => setLaw({ ...currentLaw(), k: Array.from(k) }),
+                getDampingMatrix: () => state().d,
+                setDampingMatrix: d => setLaw({ ...currentLaw(), d: Array.from(d) }),
+                getApplicationFrameA: () => state().frameA,
+                setApplicationFrameA: f => setFrames(f, state().frameB),
+                getApplicationFrameB: () => state().frameB,
+                setApplicationFrameB: f => setFrames(state().frameA, f),
+                getNeutralForce: () => state().neutralForce,
+                setNeutralForce: v => { const s = state(); setNeutral(v, s.neutralTorque, s.neutralFrame); },
+                getNeutralTorque: () => state().neutralTorque,
+                setNeutralTorque: v => { const s = state(); setNeutral(s.neutralForce, v, s.neutralFrame); },
+                neutralDisplacement: () => state().neutralFrame,
+                setNeutralDisplacement: f => { const s = state(); setNeutral(s.neutralForce, s.neutralTorque, f); },
+                getPlasticDeformation: () => state().plastic,
+                supportsCheckpoint: () => state().checkpoint,
+            };
         },
+        supportsCheckpoint: () => wasm.node_load_supports_checkpoint() === 1,
     };
 }
 
@@ -16709,6 +16776,29 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
         }
         return lists;
     };
+    const numbers = a => (check(Array.isArray(a) || ArrayBuffer.isView(a)), Array.from(a));
+    // The ChLoadableUV queries of a triangle (a proxy or a ChTetrahedronFace) through query(op, values).
+    const loadableView = triangle => ({
+        // ChLoadableUV of a triangle: { posOffset, velOffset, xSize, wSize, incrementOffsetX, incrementOffsetV, dv }.
+        loadable({ posOffset = 0, velOffset = 0, xSize, wSize, incrementOffsetX = 0, incrementOffsetV = 0, dv }) {
+            const d = triangle(0, [index(posOffset), index(velOffset), index(xSize), index(wSize),
+                index(incrementOffsetX), index(incrementOffsetV), ...numbers(dv)]);
+            const blocks = [0, 1, 2].map(b => ({ offset: d[4 + 3 * b], size: d[5 + 3 * b], active: d[6 + 3 * b] === 1 }));
+            return {
+                loadableNumCoordsPos: d[0], loadableNumCoordsVel: d[1], numFieldCoords: d[2], numSubBlocks: d[3],
+                subBlocks: blocks, loadableVariables: d[13],
+                loadableStateBlockPos: Array.from(d.slice(14, 14 + xSize)),
+                loadableStateBlockVel: Array.from(d.slice(14 + xSize, 14 + xSize + wSize)),
+                loadableStateIncrement: Array.from(d.slice(14 + xSize + wSize, 14 + 2 * xSize + wSize)),
+            };
+        },
+        computeNF(u, v, f) {
+            check(Number.isFinite(u) && Number.isFinite(v));
+            const d = triangle(1, [u, v, ...numbers(f)]);
+            const n = d.length - 5;
+            return { q: Array.from(d.slice(0, n)), detJ: d[n], normal: v3(d, n + 1), isTriangleIntegrationNeeded: d[n + 4] === 1 };
+        },
+    });
     const proxy = i => {
         const info = () => {
             const d = result(wasm.fea_contactable_query(i, 0));
@@ -16725,7 +16815,6 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
                 stateBlockPos: Array.from(d.slice(35, 35 + npos)), stateBlockVel: Array.from(d.slice(35 + npos, 35 + npos + nvel)),
             };
         };
-        const numbers = a => (check(Array.isArray(a) || ArrayBuffer.isView(a)), Array.from(a));
         const query = (op, values) => {
             writeVectors(wasm, wasm.mesh_values, values);
             return result(wasm.fea_contactable_query(i, op));
@@ -16767,25 +16856,7 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
                         v: Array.from(d.slice(j + 2 * nv, j + 3 * nv)) },
                 };
             },
-            // ChLoadableUV of a triangle: { posOffset, velOffset, xSize, wSize, incrementOffsetX, incrementOffsetV, dv }.
-            loadable({ posOffset = 0, velOffset = 0, xSize, wSize, incrementOffsetX = 0, incrementOffsetV = 0, dv }) {
-                const d = triangle(0, [index(posOffset), index(velOffset), index(xSize), index(wSize),
-                    index(incrementOffsetX), index(incrementOffsetV), ...numbers(dv)]);
-                const blocks = [0, 1, 2].map(b => ({ offset: d[4 + 3 * b], size: d[5 + 3 * b], active: d[6 + 3 * b] === 1 }));
-                return {
-                    loadableNumCoordsPos: d[0], loadableNumCoordsVel: d[1], numFieldCoords: d[2], numSubBlocks: d[3],
-                    subBlocks: blocks, loadableVariables: d[13],
-                    loadableStateBlockPos: Array.from(d.slice(14, 14 + xSize)),
-                    loadableStateBlockVel: Array.from(d.slice(14 + xSize, 14 + xSize + wSize)),
-                    loadableStateIncrement: Array.from(d.slice(14 + xSize + wSize, 14 + 2 * xSize + wSize)),
-                };
-            },
-            computeNF(u, v, f) {
-                check(Number.isFinite(u) && Number.isFinite(v));
-                const d = triangle(1, [u, v, ...numbers(f)]);
-                const n = d.length - 5;
-                return { q: Array.from(d.slice(0, n)), detJ: d[n], normal: v3(d, n + 1), isTriangleIntegrationNeeded: d[n + 4] === 1 };
-            },
+            ...loadableView(triangle),
         };
     };
     return {
@@ -16909,7 +16980,128 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
                 shapeType: COLLISION_SHAPE_TYPES[d[6]], boundingBox: { min: v3(d, 7), max: v3(d, 10) },
             };
         },
+        // ChTetrahedronFace `face` (0..3) of the tetrahedron of the xyz nodes `nodes` (four node indices).
+        tetrahedronFace(nodes, face) {
+            check(Array.isArray(nodes) && nodes.length === 4 && Number.isInteger(face) && face >= 0 && face <= 3);
+            const ids = nodes.map(index);
+            const query = (op, values) => {
+                writeVectors(wasm, wasm.mesh_values, [...ids, ...values]);
+                return result(wasm.fea_tetra_face_query(face, op));
+            };
+            const view = loadableView(query);
+            return {
+                face,
+                node: i => index(i) < 3 ? query(2, [0, 0])[i] : null,
+                shapeFunctions: (r, s) => Array.from(query(2, [r, s]).slice(3, 6)),
+                ...view,
+                computeNormal: (u, v) => view.computeNF(u, v, [0, 0, 0]).normal,
+                isTriangleIntegrationNeeded: () => view.computeNF(0, 0, [0, 0, 0]).isTriangleIntegrationNeeded,
+            };
+        },
+        // ChLoadContactSurfaceMesh on a copy of this mesh surface: outputSimpleMesh gives the vertices,
+        // inputSimpleForces(forces, vertexIndices) puts a ChLoadNodeXYZ force on each xyz vertex and a
+        // ChLoadNodeXYZRotForceAbs force on each xyzrot vertex (unknown vertices skipped), loadResidualF(r, c)
+        // adds c times the forces at the node speed offsets, setContactMesh copies the surface again and
+        // clears the forces.
+        contactMeshLoad() {
+            check(wasm.fea_contact_mesh_load_new(false));
+            const query = op => result(wasm.fea_contact_mesh_load_query(op));
+            const forceList = (d, k) => Array.from({ length: d[k] }, (_, j) =>
+                ({ node: d[k + 1 + 4 * j], force: v3(d, k + 2 + 4 * j) }));
+            const forces = () => {
+                const d = query(0);
+                return { xyz: forceList(d, 0), rot: forceList(d, 1 + 4 * d[0]), checkpoint: d.at(-1) === 1 };
+            };
+            return {
+                supportsCheckpoint: () => forces().checkpoint,
+                outputSimpleMesh() {
+                    const d = query(2);
+                    const [nv, nt] = d;
+                    const triples = (start, count) =>
+                        Array.from({ length: count }, (_, k) => Array.from(d.slice(start + 3 * k, start + 3 * k + 3)));
+                    return { vertPos: triples(2, nv), vertVel: triples(2 + 3 * nv, nv), triangles: triples(2 + 6 * nv, nt) };
+                },
+                inputSimpleForces(forceValues, vertexIndices) {
+                    check(Array.isArray(forceValues) && Array.isArray(vertexIndices));
+                    check(vertexIndices.every(Number.isSafeInteger));
+                    writeVectors(wasm, wasm.mesh_values, [...forceValues.flatMap(f => vector(f)), ...vertexIndices]);
+                    check(wasm.fea_contact_mesh_load_input(forceValues.length));
+                },
+                getForces: () => forces().xyz,
+                getForcesRot: () => forces().rot,
+                setContactMesh: () => check(wasm.fea_contact_mesh_load_new(true)),
+                getContactMesh() {
+                    const d = query(3);
+                    return { numTriangles: d[0], numVertices: d[1], numNodes: d[2] };
+                },
+                loadResidualF(r, c) {
+                    check(Array.isArray(r) && Number.isFinite(c));
+                    writeVectors(wasm, wasm.mesh_values, [c, ...r]);
+                    return Array.from(query(1));
+                },
+            };
+        },
         maxNodes: () => wasm.fea_contact_max_nodes(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// One ChMeshSurface (fea::contact::mesh_surface): the faces of the elements of a mesh. The mesh is a list of
+// elements { tetrahedron: [4 node indices] } | { hexahedron: [8] } | { shell: true }, or null; a face is
+// { kind: "tetrahedron" | "hexahedron" | "shell", element, face } (face of a tetrahedron 0..3, of a hexahedron 0..5,
+// none for a shell) and reads back with its corner nodes. compiledQuirks makes addFacesFromNodeSet test only
+// hexahedron nodes 0..6, as compiled.
+const FEA_MESH_FACE_KINDS = ["tetrahedron", "hexahedron", "shell"];
+export async function createFeaMeshSurface(source, { mesh = null, compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const index = i => (check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff), i);
+    const elementValues = e => {
+        check(e && typeof e === "object");
+        if (e.tetrahedron) return (check(e.tetrahedron.length === 4), [0, ...e.tetrahedron.map(index), 0, 0, 0, 0]);
+        if (e.hexahedron) return (check(e.hexahedron.length === 8), [1, ...e.hexahedron.map(index)]);
+        check(e.shell === true);
+        return [2, 0, 0, 0, 0, 0, 0, 0, 0];
+    };
+    const writeMesh = m => {
+        if (m === null) return false;
+        check(Array.isArray(m));
+        const values = m.flatMap(elementValues);
+        writeVectors(wasm, wasm.mesh_values, values);
+        return true;
+    };
+    check(wasm.fea_mesh_surface_new(writeMesh(mesh), compiledQuirks));
+    const result = count => count === 1 ? [geometryResult(wasm, 1)[0]] : Array.from(geometryResult(wasm, count));
+    return {
+        getMesh() {
+            const d = result(wasm.fea_mesh_surface_query(1));
+            if (d[0] === 0) return null;
+            return Array.from({ length: d[1] }, (_, k) => {
+                const c = d.slice(2 + 9 * k, 11 + 9 * k);
+                return c[0] === 0 ? { tetrahedron: c.slice(1, 5) } : c[0] === 1 ? { hexahedron: c.slice(1, 9) } : { shell: true };
+            });
+        },
+        setMesh(m) {
+            check(wasm.fea_mesh_surface_set_mesh(writeMesh(m)));
+        },
+        getFaces() {
+            const d = result(wasm.fea_mesh_surface_query(0));
+            return Array.from({ length: d[0] }, (_, k) => {
+                const c = d.slice(1 + 7 * k, 8 + 7 * k);
+                const face = { kind: FEA_MESH_FACE_KINDS[c[0]], element: c[1], nodes: c.slice(3).filter(n => n >= 0) };
+                return c[0] === 2 ? face : { ...face, face: c[2] };
+            });
+        },
+        addFace({ kind, element, face = 0 }) {
+            const code = FEA_MESH_FACE_KINDS.indexOf(kind);
+            check(code >= 0);
+            check(wasm.fea_mesh_surface_add_face(code, index(element), index(face)));
+        },
+        addFacesFromNodeSet(nodes) {
+            check(Array.isArray(nodes));
+            writeVectors(wasm, wasm.mesh_values, nodes.map(index));
+            check(wasm.fea_mesh_surface_add_faces_from_node_set());
+        },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

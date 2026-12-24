@@ -5,8 +5,10 @@
 //! export returns their count, 0 for invalid input with the state unchanged.
 use super::geometry::{index, Input};
 use crate::fea::contact::{
-    surface::{BeamElement, ContactSurface, SurfaceKind, MAX_NODES},
-    ContactNode, Contactable, NodeKind, MAX_OFFSET,
+    load::ContactMeshLoad,
+    mesh_surface::{MeshFace, MeshSurface, SurfaceElement, MAX_FACES},
+    surface::{BeamElement, ContactSurface, SimpleMesh, SurfaceKind, MAX_NODES},
+    ContactNode, Contactable, NodeKind, TetrahedronFace, MAX_OFFSET,
 };
 use crate::math::{Quat, Vec3};
 use std::cell::RefCell;
@@ -34,6 +36,21 @@ fn node_kind(code: u32) -> Option<NodeKind> {
 
 fn publish(input: Input, out: Vec<f64>) -> usize {
     input.publish_within(out, MAX_SYSTEM * 2)
+}
+
+// Vertex and triangle counts, positions, speeds, triangles and ownership flags.
+fn simple_mesh(m: &SimpleMesh) -> Vec<f64> {
+    let mut out = vec![m.vert_pos.len() as f64, m.triangles.len() as f64];
+    out.extend(
+        m.vert_pos
+            .iter()
+            .chain(&m.vert_vel)
+            .flat_map(|p| [p.x, p.y, p.z]),
+    );
+    out.extend(m.triangles.iter().flat_map(|t| t.map(|k| k as f64)));
+    out.extend(m.owns_node.iter().flat_map(|&b| bits(b)));
+    out.extend(m.owns_edge.iter().flat_map(|&b| bits(b)));
+    out
 }
 
 fn with<R>(f: impl FnOnce(&mut ContactSurface) -> Option<R>) -> Option<R> {
@@ -287,62 +304,93 @@ pub extern "C" fn fea_contactable_query(i: usize, op: u32) -> usize {
 #[no_mangle]
 pub extern "C" fn fea_contact_triangle_query(i: usize, op: u32) -> usize {
     let input = Input::take();
-    let out = SURFACE.with_borrow(|s| -> Option<Vec<f64>> {
-        let c = s.as_ref()?.contactable(i)?;
-        let d = &input[..];
-        match op {
-            0 => {
-                (d.len() >= 6).then_some(())?;
-                let (ox, ow, nx, nw, ix, iv) = (
-                    index(d[0])?,
-                    index(d[1])?,
-                    index(d[2])?,
-                    index(d[3])?,
-                    index(d[4])?,
-                    index(d[5])?,
-                );
-                (nx <= MAX_SYSTEM && nw <= MAX_SYSTEM).then_some(())?;
-                let mut out = vec![
-                    c.loadable_num_coords_pos().ok()? as f64,
-                    c.loadable_num_coords_vel().ok()? as f64,
-                    c.num_field_coords().ok()? as f64,
-                    c.num_sub_blocks().ok()? as f64,
-                ];
-                for b in 0..3 {
-                    out.extend([
-                        c.sub_block_offset(b).ok()? as f64,
-                        c.sub_block_size(b).ok()? as f64,
-                        c.is_sub_block_active(b).ok()? as u8 as f64,
-                    ]);
-                }
-                out.push(c.loadable_variables().ok()?.len() as f64);
-                let mut x = vec![0.; nx];
-                c.loadable_state_block_pos(ox, &mut x).ok()?;
-                let mut w = vec![0.; nw];
-                c.loadable_state_block_vel(ow, &mut w).ok()?;
-                let mut xn = vec![0.; nx];
-                c.loadable_state_increment(ix, &mut xn, &x, iv, &d[6..])
-                    .ok()?;
-                out.extend(x);
-                out.extend(w);
-                out.extend(xn);
-                Some(out)
-            }
-            1 => {
-                (d.len() >= 2).then_some(())?;
-                let (mut q, det_j) = c.compute_nf(d[0], d[1], &d[2..]).ok()?;
-                let n = c.compute_normal(d[0], d[1]).ok()?;
-                q.extend([
-                    det_j,
-                    n.x,
-                    n.y,
-                    n.z,
-                    c.is_triangle_integration_needed().ok()? as u8 as f64,
+    let out = SURFACE.with_borrow(|s| loadable_query(&s.as_ref()?.contactable(i)?, op, &input[..]));
+    out.map_or(0, |o| publish(input, o))
+}
+
+fn loadable_query(c: &Contactable, op: u32, d: &[f64]) -> Option<Vec<f64>> {
+    match op {
+        0 => {
+            (d.len() >= 6).then_some(())?;
+            let (ox, ow, nx, nw, ix, iv) = (
+                index(d[0])?,
+                index(d[1])?,
+                index(d[2])?,
+                index(d[3])?,
+                index(d[4])?,
+                index(d[5])?,
+            );
+            (nx <= MAX_SYSTEM && nw <= MAX_SYSTEM).then_some(())?;
+            let mut out = vec![
+                c.loadable_num_coords_pos().ok()? as f64,
+                c.loadable_num_coords_vel().ok()? as f64,
+                c.num_field_coords().ok()? as f64,
+                c.num_sub_blocks().ok()? as f64,
+            ];
+            for b in 0..3 {
+                out.extend([
+                    c.sub_block_offset(b).ok()? as f64,
+                    c.sub_block_size(b).ok()? as f64,
+                    c.is_sub_block_active(b).ok()? as u8 as f64,
                 ]);
-                Some(q)
             }
-            _ => None,
+            out.push(c.loadable_variables().ok()?.len() as f64);
+            let mut x = vec![0.; nx];
+            c.loadable_state_block_pos(ox, &mut x).ok()?;
+            let mut w = vec![0.; nw];
+            c.loadable_state_block_vel(ow, &mut w).ok()?;
+            let mut xn = vec![0.; nx];
+            c.loadable_state_increment(ix, &mut xn, &x, iv, &d[6..])
+                .ok()?;
+            out.extend(x);
+            out.extend(w);
+            out.extend(xn);
+            Some(out)
         }
+        1 => {
+            (d.len() >= 2).then_some(())?;
+            let (mut q, det_j) = c.compute_nf(d[0], d[1], &d[2..]).ok()?;
+            let n = c.compute_normal(d[0], d[1]).ok()?;
+            q.extend([
+                det_j,
+                n.x,
+                n.y,
+                n.z,
+                c.is_triangle_integration_needed().ok()? as u8 as f64,
+            ]);
+            Some(q)
+        }
+        _ => None,
+    }
+}
+
+/// `ChTetrahedronFace` `face` of the tetrahedron whose four node indices
+/// start DATA, over the node table of the surface. `op` 0 and 1 read the
+/// rest of DATA as `fea_contact_triangle_query` does; `op` 2 (DATA: r, s)
+/// gives `GetNode` of the three face nodes and `ShapeFunctions` at (r, s).
+#[no_mangle]
+pub extern "C" fn fea_tetra_face_query(face: usize, op: u32) -> usize {
+    let input = Input::take();
+    let out = SURFACE.with_borrow(|s| -> Option<Vec<f64>> {
+        let d = &input[..];
+        let nodes = [
+            index(*d.first()?)?,
+            index(*d.get(1)?)?,
+            index(*d.get(2)?)?,
+            index(*d.get(3)?)?,
+        ];
+        let f = TetrahedronFace::new(nodes, face)?;
+        let c = f.loadable(s.as_ref()?.nodes())?;
+        if op == 2 {
+            let [r, t] = *d.get(4..)?.as_array::<2>()?;
+            (r.is_finite() && t.is_finite()).then_some(())?;
+            let mut out: Vec<f64> = (0..3)
+                .map(|i| f.node(i).map(|n| n as f64))
+                .collect::<Option<_>>()?;
+            out.extend(TetrahedronFace::shape_functions(r, t));
+            return Some(out);
+        }
+        loadable_query(&c, op, &d[4..])
     });
     out.map_or(0, |o| publish(input, o))
 }
@@ -503,20 +551,7 @@ pub extern "C" fn fea_contact_surface_query(op: u32, i: usize) -> usize {
                 }
                 Some(out)
             }
-            2 => {
-                let m = s.output_simple_mesh();
-                let mut out = vec![m.vert_pos.len() as f64, m.triangles.len() as f64];
-                out.extend(
-                    m.vert_pos
-                        .iter()
-                        .chain(&m.vert_vel)
-                        .flat_map(|p| [p.x, p.y, p.z]),
-                );
-                out.extend(m.triangles.iter().flat_map(|t| t.map(|k| k as f64)));
-                out.extend(m.owns_node.iter().flat_map(|&b| bits(b)));
-                out.extend(m.owns_edge.iter().flat_map(|&b| bits(b)));
-                Some(out)
-            }
+            2 => Some(simple_mesh(&s.output_simple_mesh())),
             3 => {
                 let model = s.collision_model(i)?;
                 let shape = &model.shape_instance(0)?.shape;
@@ -529,6 +564,228 @@ pub extern "C" fn fea_contact_surface_query(op: u32, i: usize) -> usize {
                 out.push(shape.kind().code() as f64);
                 let b = model.bounding_box(true);
                 out.extend([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
+                Some(out)
+            }
+            _ => None,
+        }
+    });
+    out.map_or(0, |o| publish(input, o))
+}
+
+thread_local! {
+    static MESH_LOAD: RefCell<Option<ContactMeshLoad>> = const { RefCell::new(None) };
+}
+
+/// `ChLoadContactSurfaceMesh(contact_mesh)` with a copy of the current
+/// surface; with `replace`, `SetContactMesh` on the load kept. False when
+/// the surface is not a mesh (or no load is kept to replace).
+#[no_mangle]
+pub extern "C" fn fea_contact_mesh_load_new(replace: bool) -> bool {
+    let Some(mesh) = SURFACE.with_borrow(|s| s.clone()) else {
+        return false;
+    };
+    MESH_LOAD.with_borrow_mut(|load| match (replace, load.as_mut()) {
+        (false, _) => ContactMeshLoad::new(mesh).map(|l| *load = Some(l)).is_ok(),
+        (true, Some(l)) => l.set_contact_mesh(mesh).is_ok(),
+        (true, None) => false,
+    })
+}
+
+/// `InputSimpleForces`: `n` forces (three values each), then `n` vertex
+/// indices, in DATA.
+#[no_mangle]
+pub extern "C" fn fea_contact_mesh_load_input(n: usize) -> bool {
+    let input = Input::take();
+    if n.checked_mul(4) != Some(input.len()) {
+        return false;
+    }
+    let forces: Vec<Vec3> = (0..n).map(|k| v(&input, 3 * k)).collect();
+    let indices = &input[3 * n..];
+    if indices
+        .iter()
+        .any(|x| x.fract() != 0. || x.abs() > 2f64.powi(53))
+    {
+        return false;
+    }
+    let indices: Vec<i64> = indices.iter().map(|&x| x as i64).collect();
+    MESH_LOAD.with_borrow_mut(|l| {
+        l.as_mut()
+            .is_some_and(|l| l.input_simple_forces(&forces, &indices).is_ok())
+    })
+}
+
+/// `op` 0: the force count, then node and force of each `ChLoadNodeXYZ`
+/// force (`GetForces`), the same for the xyzrot forces, and the checkpoint
+/// flag. 1: `LoadIntLoadResidual_F` with `c` on R, both in DATA (c first).
+/// 2: `OutputSimpleMesh` as `fea_contact_surface_query` op 2. 3:
+/// `GetContactMesh`: its triangle, vertex and node counts.
+#[no_mangle]
+pub extern "C" fn fea_contact_mesh_load_query(op: u32) -> usize {
+    let input = Input::take();
+    let out = MESH_LOAD.with_borrow(|l| -> Option<Vec<f64>> {
+        let l = l.as_ref()?;
+        match op {
+            0 => {
+                let mut out = Vec::new();
+                for list in [l.forces(), l.forces_rot()] {
+                    out.push(list.len() as f64);
+                    out.extend(list.iter().flat_map(|&(n, f)| [n as f64, f.x, f.y, f.z]));
+                }
+                out.push(l.supports_checkpoint() as u8 as f64);
+                Some(out)
+            }
+            1 => {
+                let (&c, r) = input.split_first()?;
+                let mut r = r.to_vec();
+                l.load_residual_f(&mut r, c).ok()?;
+                Some(r)
+            }
+            2 => Some(simple_mesh(&l.output_simple_mesh())),
+            3 => {
+                let m = l.contact_mesh();
+                Some(vec![
+                    m.num_triangles() as f64,
+                    m.num_vertices() as f64,
+                    m.nodes().len() as f64,
+                ])
+            }
+            _ => None,
+        }
+    });
+    out.map_or(0, |o| publish(input, o))
+}
+
+thread_local! {
+    static MESH_SURFACE: RefCell<Option<MeshSurface>> = const { RefCell::new(None) };
+}
+
+// Elements in DATA, nine values each: kind (0 tetrahedron, 1 hexahedron,
+// 2 shell) and eight node slots (the first four of a tetrahedron, none of a
+// shell; the unused slots are read but ignored).
+fn read_elements(d: &[f64]) -> Option<Vec<SurfaceElement>> {
+    let (chunks, []) = d.as_chunks::<9>() else {
+        return None;
+    };
+    (chunks.len() <= MAX_FACES).then_some(())?;
+    chunks
+        .iter()
+        .map(|c| {
+            let n = |k: usize| index(c[1 + k]);
+            Some(match c[0] {
+                0. => SurfaceElement::Tetrahedron([n(0)?, n(1)?, n(2)?, n(3)?]),
+                1. => SurfaceElement::Hexahedron([
+                    n(0)?,
+                    n(1)?,
+                    n(2)?,
+                    n(3)?,
+                    n(4)?,
+                    n(5)?,
+                    n(6)?,
+                    n(7)?,
+                ]),
+                2. => SurfaceElement::Shell,
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+/// `ChMeshSurface(parentmesh)`: with `has_mesh`, the elements in DATA.
+#[no_mangle]
+pub extern "C" fn fea_mesh_surface_new(has_mesh: bool, quirks: bool) -> bool {
+    let input = Input::take();
+    let Some(mesh) = (if has_mesh {
+        read_elements(&input).map(Some)
+    } else {
+        Some(None)
+    }) else {
+        return false;
+    };
+    let Ok(mut s) = MeshSurface::new(mesh) else {
+        return false;
+    };
+    s.set_compiled_quirks(quirks);
+    MESH_SURFACE.set(Some(s));
+    true
+}
+
+/// `SetMesh`: the elements in DATA, or none without `has_mesh`.
+#[no_mangle]
+pub extern "C" fn fea_mesh_surface_set_mesh(has_mesh: bool) -> bool {
+    let input = Input::take();
+    let Some(mesh) = (if has_mesh {
+        read_elements(&input).map(Some)
+    } else {
+        Some(None)
+    }) else {
+        return false;
+    };
+    MESH_SURFACE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| s.set_mesh(mesh).is_ok()))
+}
+
+/// `AddFace`: kind 0 tetrahedron face, 1 hexahedron face, 2 shell.
+#[no_mangle]
+pub extern "C" fn fea_mesh_surface_add_face(kind: u32, element: usize, face: usize) -> bool {
+    let face = match kind {
+        0 => MeshFace::Tetrahedron { element, face },
+        1 => MeshFace::Hexahedron { element, face },
+        2 => MeshFace::Shell { element },
+        _ => return false,
+    };
+    MESH_SURFACE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| s.add_face(face).is_ok()))
+}
+
+/// `AddFacesFromNodeSet` with the node indices in DATA.
+#[no_mangle]
+pub extern "C" fn fea_mesh_surface_add_faces_from_node_set() -> bool {
+    let input = Input::take();
+    let Some(nodes) = input.iter().map(|&x| index(x)).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    MESH_SURFACE.with_borrow_mut(|s| {
+        s.as_mut()
+            .is_some_and(|s| s.add_faces_from_node_set(&nodes).is_ok())
+    })
+}
+
+/// `op` 0: the face count, then per face kind, element, face (-1 for a
+/// shell) and four corner nodes (-1 padded). 1: 1 and the element count with
+/// the elements as `fea_mesh_surface_new` reads them, or 0 without a mesh.
+#[no_mangle]
+pub extern "C" fn fea_mesh_surface_query(op: u32) -> usize {
+    let input = Input::take();
+    let out = MESH_SURFACE.with_borrow(|s| -> Option<Vec<f64>> {
+        let s = s.as_ref()?;
+        match op {
+            0 => {
+                let mesh = s.mesh().unwrap_or(&[]);
+                let mut out = vec![s.faces().len() as f64];
+                for f in s.faces() {
+                    let (kind, face) = match *f {
+                        MeshFace::Tetrahedron { face, .. } => (0., face as f64),
+                        MeshFace::Hexahedron { face, .. } => (1., face as f64),
+                        MeshFace::Shell { .. } => (2., -1.),
+                    };
+                    let nodes = f.nodes(mesh).unwrap_or_default();
+                    out.extend([kind, f.element() as f64, face]);
+                    out.extend((0..4).map(|k| nodes.get(k).map_or(-1., |&n| n as f64)));
+                }
+                Some(out)
+            }
+            1 => {
+                let Some(mesh) = s.mesh() else {
+                    return Some(vec![0.]);
+                };
+                let mut out = vec![1., mesh.len() as f64];
+                for e in mesh {
+                    let (kind, nodes): (f64, Vec<usize>) = match e {
+                        SurfaceElement::Tetrahedron(n) => (0., n.to_vec()),
+                        SurfaceElement::Hexahedron(n) => (1., n.to_vec()),
+                        SurfaceElement::Shell => (2., Vec::new()),
+                    };
+                    out.push(kind);
+                    out.extend((0..8).map(|k| nodes.get(k).map_or(0., |&n| n as f64)));
+                }
                 Some(out)
             }
             _ => None,

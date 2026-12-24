@@ -657,20 +657,32 @@ impl ContactSurface {
         b
     }
 
+    /// The node table index of each vertex of [`Self::output_simple_mesh`],
+    /// numbered by first appearance over the xyz, xyzrot and field triangles,
+    /// with the map from node to vertex.
+    pub fn vertex_order(&self) -> (Vec<usize>, BTreeMap<usize, usize>) {
+        let mut order = Vec::new();
+        let mut index: BTreeMap<usize, usize> = BTreeMap::new();
+        for &f in &self.faces_by_kind() {
+            for &n in &self.proxies[f].nodes {
+                index.entry(n).or_insert_with(|| {
+                    order.push(n);
+                    order.len() - 1
+                });
+            }
+        }
+        (order, index)
+    }
+
     /// `OutputSimpleMesh`: the triangles as an indexed mesh. Vertices come
     /// in the order of first use by the xyz faces, then the xyzrot faces,
     /// then the field faces.
     pub fn output_simple_mesh(&self) -> SimpleMesh {
         let mut out = SimpleMesh::default();
-        let mut index: BTreeMap<usize, usize> = BTreeMap::new();
-        for &f in &self.faces_by_kind() {
-            for &n in &self.proxies[f].nodes {
-                index.entry(n).or_insert_with(|| {
-                    out.vert_pos.push(self.nodes[n].pos);
-                    out.vert_vel.push(self.nodes[n].pos_dt);
-                    out.vert_pos.len() - 1
-                });
-            }
+        let (order, index) = self.vertex_order();
+        for &n in &order {
+            out.vert_pos.push(self.nodes[n].pos);
+            out.vert_vel.push(self.nodes[n].pos_dt);
         }
         for &f in &self.faces_by_kind() {
             let p = &self.proxies[f];

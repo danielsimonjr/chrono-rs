@@ -357,6 +357,9 @@ fea-element-load.csv	fea-element-load		cpp.csv
 fea-contactables.csv	fea-contactables		cpp.csv
 fea-contact-surfaces.csv	fea-contact-surfaces		cpp.csv
 fea-node-links.csv	fea-node-links		cpp.csv
+fea-tetra-faces.csv	fea-tetra-faces		cpp.csv
+fea-mesh-surface.csv	fea-mesh-surface		cpp.csv
+fea-contact-mesh-load.csv	fea-contact-mesh-load		cpp.csv
 fea-builder-ancf-3333.csv	fea-builder-ancf	--3333	fea-builder-ancf-3333.csv
 fea-bar-step.csv	fea-bar-step		fea-bar-step.csv
 fea-builder-ancf.csv	fea-builder-ancf		fea-builder-ancf.csv

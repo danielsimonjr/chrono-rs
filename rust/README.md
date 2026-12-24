@@ -7046,6 +7046,21 @@ shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the coll
 `disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
 matches these against the compiled surfaces.
 
+`surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
+is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay
+`fea_tetra_faces` matches the compiled faces to the last bit.
+
+`createFeaMeshSurface({ mesh })` is a ChMeshSurface over the elements of a mesh (tetrahedra, hexahedra and shells by
+node index): `addFacesFromNodeSet` adds the faces whose corner nodes are all in a node set, and every shell, in
+element order, as the replay `fea_mesh_surface` shows. The compiled C++ tests only hexahedron nodes 0 to 6 and never
+adds the three faces that hold node 7; `compiledQuirks: true` gives that result.
+
+`surface.contactMeshLoad()` is a ChLoadContactSurfaceMesh on a copy of a mesh contact surface, for co-simulation:
+`outputSimpleMesh` gives the vertices and triangles, `inputSimpleForces(forces, vertexIndices)` puts a node force on
+each listed vertex (unknown vertices are skipped and a repeated vertex gets one force per entry, as compiled), and
+`loadResidualF(r, c)` adds them at the node speed offsets, fixed nodes included as in C++. The replay
+`fea_contact_mesh_load` matches the compiled load exactly, natively and in Wasm.
+
 ### FEA node links
 
 `createFeaLinks` keeps one state (node positions, slopes of xyzD nodes, body coordinate systems) and the link values
