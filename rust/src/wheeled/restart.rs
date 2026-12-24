@@ -35,7 +35,8 @@ pub struct VehicleState {
     pub bodies: Vec<(usize, BodyMotion)>,
     /// Shafts of the train with their angle (rad) and speed (rad/s).
     pub shafts: Vec<(usize, [f64; 2])>,
-    /// One history for each wheel of the vehicle, in the order of its wheels.
+    /// One history for each wheel of the vehicle, in the order of its wheels. Empty keeps the tires as they are, as
+    /// a vehicle whose tires live elsewhere (the bypass tires of a co-simulation) needs.
     pub tires: Vec<TireHistory>,
     /// The braking input of the last Synchronize of each hub brake, in the order of the brakes (`GetBrakeTorque`
     /// over the largest torque): the brakes take it as their command and, with [WheeledVehicle::set_brake_lag], as
@@ -144,7 +145,8 @@ impl WheeledVehicle {
     /// ([System::set_tmeasy_history]), the brake commands, the gear, the time since the last shift and the output
     /// torque of the automatic
     /// transmission, the throttle of the last Synchronize and the steering setpoint. Returns None, with both systems
-    /// unchanged, for a body outside the vehicle, a shaft outside the train, a tire count other than the wheel count,
+    /// unchanged, for a body outside the vehicle, a shaft outside the train, a tire count other than zero or the wheel
+    /// count,
     /// a brake count other than zero or the brake count, a brake command outside [0, 1],
     /// a value that is not finite, a rotation that is not a unit quaternion to 1e-6, a gear that the transmission does
     /// not have, a negative time since the shift, a throttle outside [0, 1], a vehicle without a powertrain or a
@@ -157,7 +159,7 @@ impl WheeledVehicle {
     ) -> Option<()> {
         let power = self.power.as_ref()?;
         let range = self.body_range();
-        if state.tires.len() != self.car.wheels.len()
+        if !(state.tires.is_empty() || state.tires.len() == self.car.wheels.len())
             || !(state.shift_elapsed.is_finite() && state.shift_elapsed >= 0.)
             || !state.output_torque.is_finite()
             || !(0.0..=1.).contains(&state.throttle)

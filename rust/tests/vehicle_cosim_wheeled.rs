@@ -8,14 +8,16 @@
 use chrono_rs::{
     driver::{DataDriver, DriverInputs},
     math::{Frame, Quat, Vec3},
+    physics::BbContactSettings,
     powertrain::ShaftPowertrainSpec,
+    shaft::SetpointState,
     vehicle_cosim::{
         dbp_output_line, frame_file, frame_filename,
         replay::{DbpSample, OpenLoopReplay, Trace},
         results_frame, BodyRecord, DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation,
         OutputRecords, TerrainForce, VehicleDriver, WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
     },
-    wheeled::VehicleSpec,
+    wheeled::{BodyMotion, VehicleSpec, VehicleState},
 };
 use std::collections::BTreeMap;
 
@@ -38,7 +40,8 @@ const PARTS: [&str; 8] = [
 /// Each bound is 1.25 times the largest departure measured in its case (native or Wasm) and records it. The compiled
 /// node departs from itself by more when only the sweeps of rank 0 change from 100 to 4096 (the closed loop, every
 /// case): 0.006 to 0.018 m, 1 to 2.9 rad/s at the spindles, 0.008 to 0.023 m/s, 2 to 68 N·m and 0.13 to 1.5 rad/s in
-/// the output rates; only the engine speed moves less there (1e-4 to 2e-3 rad/s) than the port departs. Case 1 is
+/// the output rates, and 1e-4 to 2e-3 rad/s at the engine motorshaft (`ChEngineShafts::GetMotorSpeed`, the
+/// motorshaft speed itself, not relative to the engine block as the thermal engine sees it). Case 1 is
 /// compared until it brakes at 0.12 s (see [BRAKE_FREE_STEPS]). The raw drawbar pull is the reaction of
 /// the carrier motor in one step and jumps by up to 1e5 N between samples in the compiled run itself; its filtered
 /// value is the rig's output.
@@ -57,7 +60,7 @@ const BOUNDS: [Bounds; 5] = [
         rotation: 0.00061,
         speed: 0.0031,
         omega: 0.053,
-        engine: 0.049,
+        engine: 0.00019,
         torque: 5.1,
     },
     Bounds {
@@ -65,7 +68,7 @@ const BOUNDS: [Bounds; 5] = [
         rotation: 0.00012,
         speed: 0.0058,
         omega: 0.76,
-        engine: 0.051,
+        engine: 0.00049,
         torque: 6.0,
     },
     Bounds {
@@ -73,7 +76,7 @@ const BOUNDS: [Bounds; 5] = [
         rotation: 8.3e-05,
         speed: 0.025,
         omega: 0.22,
-        engine: 0.0063,
+        engine: 0.00013,
         torque: 4.1,
     },
     Bounds {
@@ -81,7 +84,7 @@ const BOUNDS: [Bounds; 5] = [
         rotation: 0.00022,
         speed: 0.048,
         omega: 0.15,
-        engine: 0.0079,
+        engine: 7.9e-05,
         torque: 3.8,
     },
     Bounds {
@@ -89,7 +92,7 @@ const BOUNDS: [Bounds; 5] = [
         rotation: 0.00012,
         speed: 0.0052,
         omega: 0.074,
-        engine: 0.0052,
+        engine: 0.00013,
         torque: 3.6,
     },
 ];
@@ -109,7 +112,7 @@ const BEFORE_BRAKING: Bounds = Bounds {
     rotation: 0.00012,
     speed: 0.0058,
     omega: 0.76,
-    engine: 0.051,
+    engine: 0.00049,
     torque: 6.0,
 };
 /// Spindle poses and velocities and the other values (chassis positions) sent by rank 0; it sends no forces.
@@ -403,7 +406,7 @@ fn run_case(
             "case {case} step {k}: gear"
         );
         let power = car.power.as_ref().unwrap();
-        let engine = (power.engine_speed(train).unwrap() - row[23]).abs();
+        let engine = (train.shafts[power.engine_motor].speed - row[23]).abs();
         let torque = (power.output_torque(train).unwrap() - row[24]).abs();
         for (w, e) in worst.iter_mut().zip([
             position.max(spindle),
@@ -774,4 +777,316 @@ fn the_node_synchronizes_and_advances_its_driver_each_step() {
     // A refused step leaves the driver as it was.
     assert!(node.advance(f64::NAN).is_err());
     assert_eq!(shared.0.lock().unwrap().0.len(), 2);
+}
+
+const RESTART_TABLE: &str = include_str!("vehicle-cosim-wheeled-restart.csv");
+
+/// The compiled restart states of case 1 (100 sweeps) and of its converged run (4096 sweeps on rank 0) in
+/// vehicle-cosim-wheeled-restart.csv: the trace, header and S rows of the run, and its X rows.
+struct RestartCase {
+    trace: Trace,
+    header: Vec<f64>,
+    states: Vec<Vec<f64>>,
+    restarts: Vec<Vec<f64>>,
+}
+
+fn restart_cases() -> Vec<RestartCase> {
+    let main = cases().swap_remove(1);
+    let mut out: Vec<(String, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>)> = Vec::new();
+    for line in RESTART_TABLE.lines() {
+        let (kind, rest) = line.split_once(',').unwrap();
+        let numbers = || {
+            rest.split(',')
+                .map(|v| v.parse().unwrap())
+                .collect::<Vec<f64>>()
+        };
+        if kind == "C" {
+            out.push(Default::default());
+            continue;
+        }
+        let c = out.last_mut().unwrap();
+        match kind {
+            "M" => {
+                c.0.push_str(line);
+                c.0.push('\n');
+            }
+            "H" => c.1 = numbers(),
+            "S" => c.2.push(numbers()),
+            "X" => c.3.push(numbers()),
+            _ => panic!("row kind {kind}"),
+        }
+    }
+    assert_eq!(out.len(), 2);
+    let mut cases = out.into_iter();
+    let (_, _, _, restarts) = cases.next().unwrap();
+    let first = RestartCase {
+        trace: main.trace,
+        header: main.header,
+        states: main.states,
+        restarts,
+    };
+    let (text, header, states, restarts) = cases.next().unwrap();
+    let converged = RestartCase {
+        trace: Trace::parse(&text).unwrap(),
+        header,
+        states,
+        restarts,
+    };
+    vec![first, converged]
+}
+
+/// Each compiled body (the moving bodies of `GetBodies()`) in the node vehicle, found by its mass and its position
+/// after `Initialize` (the X row of step 0).
+fn node_bodies(node: &WheeledVehicleNode, x: &[f64]) -> Vec<usize> {
+    let (world, _, car) = node.vehicle().unwrap();
+    let count = x[11] as usize;
+    (0..count)
+        .map(|j| {
+            let b = &x[13 + 14 * j..];
+            let p = Vec3::new(b[1], b[2], b[3]);
+            let found: Vec<usize> = car
+                .body_range()
+                .filter(|&id| {
+                    let body = world.body(id).unwrap();
+                    (body.mass() - b[0]).abs() <= 1e-9 * b[0] && (body.position - p).norm() < 1e-6
+                })
+                .collect();
+            assert_eq!(found.len(), 1, "body of mass {} at {p:?}", b[0]);
+            found[0]
+        })
+        .collect()
+}
+
+/// The Rust shaft of each compiled shaft (`sys->GetShafts()` order), as in wheeled_sync.rs: the compiled
+/// ChShaftsDriveline4WD adds the rear differential box before the front one.
+const NODE_SHAFTS: [usize; 15] = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
+/// "Maximum Torque" of both HMMWV brake files (N·m): GetBrakeTorque over it is the braking input.
+const NODE_MAX_BRAKE_TORQUE: f64 = 4000.;
+
+/// The X row of a compiled step in the IDs and conventions of the port. The tires are on the tire nodes; the
+/// throttle of the last Synchronize is the node's own (its driver depends on time only, so the replay holds the
+/// compiled one).
+fn node_state(node: &WheeledVehicleNode, bodies: &[usize], x: &[f64]) -> VehicleState {
+    let (time, count, shafts) = (x[1], x[11] as usize, x[12] as usize);
+    let v = |b: &[f64], i: usize| Vec3::new(b[i], b[i + 1], b[i + 2]);
+    let at = 13 + 14 * count;
+    // The port's steering drive prescribes the chassis angle relative to the arm: its setpoint is the negative
+    // of the compiled one, which the vehicle Synchronize of the last step (at time - DT) set.
+    let value = -x[2];
+    VehicleState {
+        bodies: bodies
+            .iter()
+            .enumerate()
+            .map(|(j, &id)| {
+                let b = &x[13 + 14 * j..];
+                let motion = BodyMotion {
+                    position: v(b, 1),
+                    rotation: Quat::new(b[4], b[5], b[6], b[7]),
+                    velocity: v(b, 8),
+                    angular_velocity: v(b, 11),
+                };
+                (id, motion)
+            })
+            .collect(),
+        shafts: (0..shafts)
+            .map(|k| (NODE_SHAFTS[k], [x[at + 2 * k], x[at + 2 * k + 1]]))
+            .collect(),
+        tires: Vec::new(),
+        brakes: x[at + 2 * shafts..]
+            .iter()
+            .map(|t| t / NODE_MAX_BRAKE_TORQUE)
+            .collect(),
+        gear: x[4] as i32,
+        shift_elapsed: time - x[5],
+        output_torque: x[6],
+        throttle: node.last_inputs().throttle,
+        steering: Some(SetpointState {
+            value,
+            rate: -x[3],
+            clock: time,
+            last_x: time - DT,
+            updated: Some(value),
+        }),
+    }
+}
+
+/// Position (chassis reference frame and spindle heights), rotation, speed, spindle speeds (x velocity and omega),
+/// engine speed and output torque of the node against an S row.
+fn node_motion(node: &WheeledVehicleNode, row: &[f64]) -> [f64; 6] {
+    let (world, train, car) = node.vehicle().unwrap();
+    let frame = car.ref_frame(world).unwrap().frame;
+    let spindles = [car.car.front.spindles(), car.car.rear.spindles()].concat();
+    let omegas = car.spindle_omegas(train).unwrap();
+    let mut position = (frame.position - Vec3::new(row[2], row[3], row[4])).norm();
+    let mut omega = 0f64;
+    for (i, &id) in spindles.iter().enumerate() {
+        let b = world.body(id).unwrap();
+        position = position.max((b.position.z - row[10 + 3 * i]).abs());
+        omega = omega
+            .max((b.velocity.x - row[11 + 3 * i]).abs())
+            .max((omegas[i] - row[12 + 3 * i]).abs());
+    }
+    assert_eq!(
+        car.gear(train).unwrap() as f64,
+        row[22],
+        "step {}: gear",
+        row[0]
+    );
+    let power = car.power.as_ref().unwrap();
+    [
+        position,
+        rotation_error(frame.rotation, Quat::new(row[5], row[6], row[7], row[8])),
+        (car.speed(world).unwrap() - row[9]).abs(),
+        omega,
+        (train.shafts[power.engine_motor].speed - row[23]).abs(),
+        (power.output_torque(train).unwrap() - row[24]).abs(),
+    ]
+}
+
+/// The windows of 10 steps that end at these steps hold a change of slope of the ChDataDriver inputs (ENTRIES at
+/// 0.05, 0.12, 0.2 and 0.26 s, which the vehicle takes one step later): the port departs there by 10 to 100 times
+/// more than in the other windows, also from converged states. The cause is open; the same signature is the open
+/// window of the steering step in wheeled_sync.rs.
+const KINK_WINDOWS: [i32; 4] = [60, 130, 210, 270];
+/// The brake input turns on at 0.2 s: the windows that end after this step brake.
+const BRAKING_FROM: i32 = 210;
+
+/// Largest departures (as [BOUNDS]) of a restarted replay: every window, the windows without a change of slope of
+/// the inputs, the braking windows without one, and the windows with one.
+struct Departures {
+    all: [f64; 6],
+    smooth: [f64; 6],
+    braking: [f64; 6],
+    kinks: [f64; 6],
+}
+
+/// The node through its recorded messages, restarted from the compiled state of rank 0 every tenth step (from the
+/// tenth): the departure of each window of 10 steps from the next compiled state, and the traffic error. The sends
+/// of rank 0 happen every tenth step, right after a restart, so they match to round-off.
+fn restarted_node(case: &RestartCase, sweeps: usize) -> (Departures, [f64; 4]) {
+    let mut run = replay(1, &case.trace, vehicle());
+    let node = &mut run.node.node.physics;
+    let settings = BbContactSettings {
+        max_iterations: sweeps,
+        ..Default::default()
+    };
+    assert!(node.set_bb_contact_settings(settings));
+    // GetMass after the tires, a quarter of it on each spindle, as in the run of the case.
+    for i in 0..4 {
+        assert!((4. * node.spindle_load(i) - case.header[0]).abs() <= MASS * case.header[0]);
+    }
+    let bodies = node_bodies(node, &case.restarts[0]);
+    let rows: BTreeMap<i32, &Vec<f64>> = case.states.iter().map(|r| (r[0] as i32, r)).collect();
+    let mut d = Departures {
+        all: [0.; 6],
+        smooth: [0.; 6],
+        braking: [0.; 6],
+        kinks: [0.; 6],
+    };
+    let worst =
+        |w: &mut [f64; 6], e: [f64; 6]| w.iter_mut().zip(e).for_each(|(w, e)| *w = w.max(e));
+    for x in &case.restarts[1..] {
+        let k = x[0] as i32;
+        run.advance(k - run.steps, DT).unwrap();
+        let node = &mut run.node.node.physics;
+        assert!((node.vehicle().unwrap().0.time() - x[1]).abs() < 1e-12);
+        if k > 10 {
+            let e = node_motion(node, rows[&k]);
+            worst(&mut d.all, e);
+            if KINK_WINDOWS.contains(&k) {
+                worst(&mut d.kinks, e);
+            } else {
+                worst(&mut d.smooth, e);
+                if k > BRAKING_FROM {
+                    worst(&mut d.braking, e);
+                }
+            }
+        }
+        let state = node_state(node, &bodies, x);
+        node.restart_from(&state).unwrap();
+    }
+    let traffic = run.error().unwrap_or_else(|k| panic!("call {k} differs"));
+    (d, traffic)
+}
+
+/// Bounds of the restarted replays (motion values as [BOUNDS]), each 1.25 times the largest departure measured
+/// natively or in Wasm. With 100 sweeps on both sides (case 1), a smoke test of the node's own solver settings:
+/// every window. Beside each 100-sweep bound stands the converged departure of the smooth windows: 70 to 2000
+/// times smaller, the engine motorshaft only 4.8 times, whose cause is open: the node departs from converged
+/// compiled states by 1e-6 m and 1e-5 rad/s in 10 steps, where the restarts of wheeled_sync.rs stay within 1e-9 m;
+/// a compiled run with the solver tolerance 0 in place of the node's 1e-10 gives the same departures.
+const RESTARTED_NODE: Bounds = Bounds {
+    position: 3.4e-4, // converged 3.8e-6
+    rotation: 2.4e-4, // converged 5.4e-6
+    speed: 6.3e-3,    // converged 3.2e-5
+    omega: 2.,        // converged 7.9e-4
+    engine: 4.7e-5,   // converged 7.7e-6
+    torque: 200.,     // converged 0.14
+};
+/// With 4096 sweeps on both sides (the converged run of case 1): the windows without a change of slope of the
+/// driver inputs, the braking ones among them, and the windows with one ([KINK_WINDOWS], open).
+const CONVERGED_NODE: Bounds = Bounds {
+    position: 4.8e-6,
+    rotation: 6.8e-6,
+    speed: 4.1e-5,
+    omega: 1e-3,
+    engine: 9.7e-6,
+    torque: 0.18,
+};
+const CONVERGED_NODE_BRAKING: Bounds = Bounds {
+    position: 2.9e-6,
+    rotation: 3.7e-6,
+    speed: 4.1e-5,
+    omega: 7.4e-4,
+    engine: 9e-7,
+    torque: 0.11,
+};
+const CONVERGED_NODE_KINKS: Bounds = Bounds {
+    position: 1.3e-4,
+    rotation: 2e-4,
+    speed: 7.6e-4,
+    omega: 0.023,
+    engine: 2.3e-5,
+    torque: 0.18,
+};
+
+fn check(label: &str, e: [f64; 6], b: &Bounds) {
+    let names = ["position", "rotation", "speed", "omega", "engine", "torque"];
+    let bounds = [b.position, b.rotation, b.speed, b.omega, b.engine, b.torque];
+    for ((name, e), bound) in names.iter().zip(e).zip(bounds) {
+        assert!(e <= bound, "{label}: {name} error {e:e} above {bound:e}");
+    }
+}
+
+#[test]
+fn restarts_of_the_node_through_braking_match_the_compiled_node() {
+    let cases = restart_cases();
+    let (smoke, smoke_traffic) = restarted_node(&cases[0], 100);
+    let (converged, converged_traffic) = restarted_node(&cases[1], 4096);
+    println!(
+        "restarted, 100 sweeps: all {:?} braking {:?} traffic {smoke_traffic:?}",
+        smoke.all, smoke.braking
+    );
+    println!(
+        "restarted, 4096 sweeps: smooth {:?} braking {:?} kinks {:?} traffic {converged_traffic:?}",
+        converged.smooth, converged.braking, converged.kinks
+    );
+    check("restarted, 100 sweeps", smoke.all, &RESTARTED_NODE);
+    check("restarted, 4096 sweeps", converged.smooth, &CONVERGED_NODE);
+    check(
+        "restarted, 4096 sweeps, braking",
+        converged.braking,
+        &CONVERGED_NODE_BRAKING,
+    );
+    check(
+        "restarted, 4096 sweeps, input kinks",
+        converged.kinks,
+        &CONVERGED_NODE_KINKS,
+    );
+    // The sends of rank 0 come right after a restart: the compiled state, to round-off.
+    for e in smoke_traffic.iter().chain(&converged_traffic) {
+        assert!(*e <= 1e-12, "restarted traffic {e:e}");
+    }
+    // The braking windows were reached.
+    assert!(converged.braking.iter().all(|&e| e > 0.));
 }

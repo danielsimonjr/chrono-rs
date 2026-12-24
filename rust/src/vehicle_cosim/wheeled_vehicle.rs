@@ -45,7 +45,7 @@ use crate::{
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
-    wheeled::{VehicleSpec, WheeledVehicle},
+    wheeled::{VehicleSpec, VehicleState, WheeledVehicle},
 };
 
 /// Throttle of `PreAdvance` without a driver.
@@ -263,6 +263,30 @@ impl WheeledVehicleNode {
     /// The installed vehicle and its systems, after `InitializeMBS`.
     pub fn vehicle(&self) -> Option<(&System, &Train, &WheeledVehicle)> {
         self.scene.as_ref().map(|s| (&s.world, &s.train, &s.car))
+    }
+
+    /// Restart the installed vehicle from a recorded state of the compiled
+    /// node ([WheeledVehicle::restart_from]) at the current time: its tires
+    /// are on the tire nodes, so `state.tires` is empty. The driver, the
+    /// inputs of the last step and the spindle forces stay. None, with the
+    /// node unchanged, before `InitializeMBS` or for a state that the
+    /// vehicle refuses.
+    pub fn restart_from(&mut self, state: &VehicleState) -> Option<()> {
+        let s = self.scene.as_mut()?;
+        if !state.tires.is_empty() {
+            return None;
+        }
+        s.car.restart_from(&mut s.world, &mut s.train, state)
+    }
+
+    /// The Barzilai-Borwein settings of the node system (100 sweeps from
+    /// `InitializeMBS`, as the compiled node); false, with the settings
+    /// unchanged, before `InitializeMBS` or for settings that the system
+    /// refuses ([System::set_bb_contact_settings]).
+    pub fn set_bb_contact_settings(&mut self, settings: BbContactSettings) -> bool {
+        self.scene
+            .as_mut()
+            .is_some_and(|s| s.world.set_bb_contact_settings(settings))
     }
 
     /// The records of `OnOutputData` at the current state; None before
