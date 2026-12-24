@@ -32,6 +32,10 @@ async function fall(source) {
 assert.ok(Math.abs((await fall(module)) + 0.1) < 1e-12);
 assert.equal(await fall(readFileSync(join(dir, "chrono_rs.wasm"))), await fall(module));
 
+// Outside a browser a relative URL names a file of the package folder; it is compiled anew, not cached.
+const relative = await load("chrono_rs.wasm");
+assert.ok(relative instanceof WebAssembly.Module && relative !== module);
+
 // Rejections leave the cache as it was.
 await assert.rejects(load(42), TypeError);
 await assert.rejects(load(new URL("missing.wasm", wasmUrl)), /ENOENT/);
