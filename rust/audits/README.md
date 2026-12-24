@@ -100,8 +100,8 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/man/tire | 3 | 24 | 8 | 0 | 16 | 66.7% |
 | src/chrono_models/vehicle/marder | 14 | 168 | 79 | 0 | 89 | 53.0% |
 | src/chrono_models/vehicle/marder/powertrain | 6 | 33 | 5 | 0 | 28 | 84.8% |
-| src/chrono_models/vehicle/mrole/driveline | 6 | 50 | 1 | 2 | 47 | 97.9% |
-| src/chrono_models/vehicle/mrole | 15 | 246 | 115 | 4 | 127 | 52.5% |
+| src/chrono_models/vehicle/mrole/driveline | 6 | 50 | 0 | 2 | 48 | 100.0% |
+| src/chrono_models/vehicle/mrole | 15 | 246 | 69 | 4 | 173 | 71.5% |
 | src/chrono_models/vehicle/mrole/powertrain | 5 | 29 | 0 | 0 | 29 | 100.0% |
 | src/chrono_models/vehicle/mtv | 24 | 319 | 101 | 3 | 215 | 68.0% |
 | src/chrono_models/vehicle/mtv/powertrain | 6 | 33 | 0 | 0 | 33 | 100.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 11095 | 2650 | 16602 | 59.9% |
+| **All folders** | 1523 | 30347 | 11048 | 2650 | 16649 | 60.1% |
 
 ## Entries by header
 
@@ -1076,7 +1076,7 @@ item or a test that never names the item.
 | [Marder_EngineSimpleMap.h](Marder_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [mrole_Driveline2WD.h](mrole_Driveline2WD.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [mrole_Driveline4WD.h](mrole_Driveline4WD.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
-| [mrole_Driveline6WD.h](mrole_Driveline6WD.h.tsv) | 12 | 1 | 1 | 10 | 0 / 1 / 11 | 0 / 1 / 11 | 1 / 1 / 10 | 100.0% | 100.0% | 90.9% |
+| [mrole_Driveline6WD.h](mrole_Driveline6WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [mrole_Driveline8WD.h](mrole_Driveline8WD.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [mrole_SimpleDriveline.h](mrole_SimpleDriveline.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [mrole_SimpleDrivelineXWD.h](mrole_SimpleDrivelineXWD.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1084,7 +1084,7 @@ item or a test that never names the item.
 | [mrole_BrakeShafts.h](mrole_BrakeShafts.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [mrole_BrakeSimple.h](mrole_BrakeSimple.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [mrole_Chassis.h](mrole_Chassis.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
-| [mrole_DoubleWishbone.h](mrole_DoubleWishbone.h.tsv) | 48 | 46 | 2 | 0 | 46 / 2 / 0 | 46 / 2 / 0 | 46 / 2 / 0 | 0.0% | 0.0% | 0.0% |
+| [mrole_DoubleWishbone.h](mrole_DoubleWishbone.h.tsv) | 48 | 0 | 2 | 46 | 0 / 2 / 46 | 0 / 2 / 46 | 0 / 2 / 46 | 100.0% | 100.0% | 100.0% |
 | [mrole_DoubleWishboneReduced.h](mrole_DoubleWishboneReduced.h.tsv) | 28 | 0 | 0 | 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 | 100.0% | 100.0% | 100.0% |
 | [mrole_PitmanArm.h](mrole_PitmanArm.h.tsv) | 13 | 0 | 0 | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 100.0% | 100.0% | 100.0% |
 | [mrole_PitmanArmShafts.h](mrole_PitmanArmShafts.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 11095 | 2650 | 16602 | 8815 / 2654 / 18878 | 10154 / 2660 / 17533 | 10284 / 2705 / 17358 | 68.2% | 63.3% | 62.8% |
+| **All reviewed declarations** | 30347 | 11048 | 2650 | 16649 | 8769 / 2654 / 18924 | 10108 / 2660 / 17579 | 10237 / 2705 / 17405 | 68.3% | 63.5% | 63.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -16,7 +16,8 @@
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`) and the `DoubleWishboneReduced` of the HMMWV and
-//! mrole (`models-reduced.sh`), the `MultiLink` suspension
+//! mrole (`models-reduced.sh`), the `DoubleWishbone` suspensions of the mrole
+//! (`models-wishbones.sh trucks`, table `trucks.tsv`), the `MultiLink` suspension
 //! (`models-multilink.sh`), the tube axles `LeafspringAxle`,
 //! `ToeBarLeafspringAxle`, `SAELeafspringAxle`, `DeDionAxle`,
 //! `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle` and
@@ -95,7 +96,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 13] = [
+const TABLES: [&str; 14] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -109,6 +110,7 @@ const TABLES: [&str; 13] = [
     include_str!("vehicle_models/subsystems.tsv"),
     include_str!("vehicle_models/reduced.tsv"),
     include_str!("vehicle_models/vehicles.tsv"),
+    include_str!("vehicle_models/trucks.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -469,7 +471,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 362);
+        assert_eq!(names.len(), 364);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

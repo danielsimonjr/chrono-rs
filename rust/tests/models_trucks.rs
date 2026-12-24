@@ -3,6 +3,7 @@
 //! spring and shock queries of Duro_Vehicle and U401_Vehicle after Initialize
 //! (models-trucks-springs.csv).
 use chrono_rs::{
+    axle::DoubleSpec,
     coupled::Couplings,
     joints::{Joint, Rotation},
     math::{Frame, Quat, Vec3},
@@ -232,4 +233,125 @@ fn the_stabilizer_is_refused_without_de_dion_axles_and_leaves_the_scene_unchange
             .is_none()
     );
     assert_eq!(snapshot(&s), world);
+}
+
+// The double wishbone classes of the mrole (models-wishbones.sh trucks): mrole_DoubleWishboneFront and Rear read
+// by DoubleSpec from their descriptions. models-trucks-wishbones.csv: variant, then the 88 geometry and inertia
+// values of models_wishbones.rs; models-trucks-wishbones-forces.csv: variant, element (0 spring, 1 shock), length,
+// velocity, force of the class functor, force of the C++ JSON template functor (not compared: the template takes
+// one damping coefficient, the class one per stroke). Geometry exact (copied numbers); forces 1e-12 relative to
+// max(1, |force|), for the stop curve interpolation.
+const WISHBONES: [&str; 2] = ["mrole_DoubleWishboneFront", "mrole_DoubleWishboneRear"];
+const RELATIVE: f64 = 1e-12;
+
+fn wishbone(variant: usize) -> DoubleSpec {
+    DoubleSpec::from_json(&vehicle_models::json(WISHBONES[variant]).unwrap()).unwrap()
+}
+
+fn wishbone_values(s: &DoubleSpec) -> Vec<f64> {
+    let xyz = |v: &mut Vec<f64>, x: Vec3| v.extend([x.x, x.y, x.z]);
+    let mut v = vec![s.spindle.mass];
+    xyz(&mut v, s.spindle.com);
+    xyz(&mut v, s.spindle.inertia);
+    v.extend([s.spindle.radius, s.spindle.width, s.upright.mass]);
+    xyz(&mut v, s.upright.com);
+    xyz(&mut v, s.upright.inertia);
+    xyz(&mut v, s.upright_products);
+    v.push(s.upright.radius);
+    for arm in [&s.upper, &s.lower] {
+        assert_eq!(arm.bushing, None);
+        v.push(arm.mass);
+        xyz(&mut v, arm.com);
+        xyz(&mut v, arm.inertia);
+        xyz(&mut v, arm.products);
+        v.push(arm.radius);
+        for p in [arm.points.front, arm.points.back, arm.points.upright] {
+            xyz(&mut v, p);
+        }
+    }
+    match s.tierod_body {
+        Some(t) => {
+            v.extend([1., t.mass, t.radius]);
+            xyz(&mut v, t.inertia);
+        }
+        None => v.extend([0.; 6]),
+    }
+    for p in [
+        s.tierod[0],
+        s.tierod[1],
+        s.spring.chassis,
+        s.spring.arm,
+        s.shock.chassis,
+        s.shock.arm,
+    ] {
+        xyz(&mut v, p);
+    }
+    v.extend([s.axle_inertia, s.camber, s.toe, s.spring.law.rest_length]);
+    v
+}
+
+#[test]
+fn mrole_wishbones_match_cpp() {
+    let rows = table(include_str!("models-trucks-wishbones.csv"));
+    assert_eq!(rows.len(), WISHBONES.len());
+    for (n, row) in rows.iter().enumerate() {
+        assert_eq!(row.len(), 89);
+        assert_eq!(row[0] as usize, n);
+        let actual = wishbone_values(&wishbone(n));
+        assert_eq!(actual.len(), 88);
+        for (i, a) in actual.iter().enumerate() {
+            assert_eq!(*a, row[1 + i], "{} value {i}", WISHBONES[n]);
+        }
+    }
+}
+
+#[test]
+fn mrole_wishbone_forces_match_cpp() {
+    let rows = table(include_str!("models-trucks-wishbones-forces.csv"));
+    let specs: Vec<DoubleSpec> = (0..WISHBONES.len()).map(wishbone).collect();
+    let (mut worst, mut gaps) = (0f64, 0);
+    for r in &rows {
+        let (variant, element) = (r[0] as usize, r[1] as usize);
+        let law = if element == 0 {
+            &specs[variant].spring.law
+        } else {
+            &specs[variant].shock.law
+        };
+        let force = law.force(r[2], r[3]);
+        let e = (force - r[4]).abs() / r[4].abs().max(1.);
+        assert!(
+            e < RELATIVE,
+            "{} element {element} at {} m, {} m/s: {force} against {}",
+            WISHBONES[variant],
+            r[2],
+            r[3],
+            r[4]
+        );
+        worst = worst.max(e);
+        gaps += usize::from((r[4] - r[5]).abs() > RELATIVE * r[4].abs().max(1.));
+    }
+    assert_eq!(rows.len(), 120);
+    // The split coefficients: the template, with one coefficient, differs in expansion.
+    assert!(gaps > 0);
+    println!(
+        "mrole wishbone forces: {} samples, largest error {worst:.2e}, template differs at {gaps}",
+        rows.len()
+    );
+}
+
+// The central differential box inertia of mrole_Driveline6WD reaches no shaft (ChShaftsDriveline6WD never calls
+// GetCentralDifferentialBoxInertia), so models_drivelines.rs fills its column from the reference; here the value of
+// the description is compared with the compiled getter (models-drivelines.csv, variant 29, column 11).
+#[test]
+fn mrole_6wd_central_box_inertia_matches_cpp() {
+    let row = table(include_str!("models-drivelines.csv"))
+        .into_iter()
+        .find(|r| r[0] == 29.)
+        .unwrap();
+    assert_eq!(row[1], 4.);
+    let text = vehicle_models::json("mrole_Driveline6WD").unwrap();
+    let key = "\"Central Differential Box\":";
+    let tail = &text[text.find(key).unwrap() + key.len()..];
+    let value: f64 = tail[..tail.find([',', '}']).unwrap()].parse().unwrap();
+    assert_eq!(value, row[11]);
 }

@@ -4,9 +4,12 @@
 // getters of Duro_Vehicle and U401_Vehicle after Initialize (models-trucks-springs.csv).
 // Tolerances, declared before the comparison: positions 1e-12 m, rotations 1e-15, masses exact, spring and shock
 // lengths 1e-12 m and speeds 1e-12 m/s, forces 1e-9 N (about 1e4 N from a stiffness or a curve).
+// The mrole double wishbones (models-trucks-wishbones.csv, models-trucks-wishbones-forces.csv, generator
+// models-wishbones.sh trucks): installed positions, masses and element lengths, and the forces of the spring and
+// shock laws through addTsda, 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createShaftCoupledSystem } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../web/chrono.mjs";
 
 const POSITION = 1e-12, ROTATION = 1e-15, LENGTH = 1e-12, FORCE = 1e-9;
 const module = await readFile(process.argv[2]);
@@ -59,4 +62,56 @@ for (const [variant, model] of [[0, "Duro_Vehicle"], [1, "U401_Vehicle"]]) {
     assert.throws(() => sim.addTruckVehicle(model, { position: [0, 0, NaN] }), RangeError);
     assert.equal(sim.world.massProperties().mass, bodies);
 }
-console.log(`models-trucks: stabilizer and 8 suspension rows through Wasm, largest error ${worst.toExponential(2)}`);
+
+const models = await createVehicleModels(module);
+const wishbones = ["mrole_DoubleWishboneFront", "mrole_DoubleWishboneRear"];
+const close = (actual, expected, label) => {
+    const error = Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
+    assert.ok(error < 1e-12, `${label}: ${actual} against ${expected}`);
+    worst = Math.max(worst, error);
+};
+const distance = (a, b) => Math.hypot(...a.map((x, k) => x - b[k]));
+const geometry = await table("models-trucks-wishbones.csv");
+assert.equal(geometry.length, 2);
+for (const row of geometry) {
+    const v = row.slice(1), name = wishbones[row[0]];
+    const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const { world } = system;
+    const chassis = world.addBody({ fixed: true });
+    const bare = world.massProperties().mass;
+    const axle = system.addDoubleWishbone(chassis, models.json(name));
+    let mass = 0;
+    for (const [[left, right], at] of [[axle.spindles, 0], [axle.uprights, 9], [axle.upper, 20], [axle.lower, 40]]) {
+        const com = v.slice(at + 1, at + 4);
+        world.state(left).position.forEach((x, k) => close(x, com[k], `${name} left ${at} ${k}`));
+        world.state(right).position.forEach((x, k) => close(x, k === 1 ? -com[k] : com[k], `${name} right ${at} ${k}`));
+        mass += 2 * v[at];
+    }
+    mass += 2 * v[61];
+    close(world.massProperties().mass - bare, mass, `${name} mass`);
+    for (const [ids, at] of [[axle.springs, 72], [axle.shocks, 78]]) {
+        const length = distance(v.slice(at, at + 3), v.slice(at + 3, at + 6));
+        for (const id of ids) close(world.springState(id).length, length, `${name} element ${at}`);
+    }
+}
+const laws = wishbones.map(name => {
+    const d = JSON.parse(models.json(name));
+    return [JSON.stringify(d.Spring), JSON.stringify(d.Shock)];
+});
+const forces = await table("models-trucks-wishbones-forces.csv");
+assert.equal(forces.length, 120);
+for (const [variant, element, length, velocity, cls] of forces) {
+    const world = await createSystem(module, [0, 0, 0]);
+    const a = world.addBody({ fixed: true });
+    const b = world.addBody({ mass: 1, position: [0, 0, length] });
+    world.setVelocity(b, [0, 0, velocity]);
+    const id = world.addTsda(a, b, [0, 0, 0], [0, 0, 0], laws[variant][element]);
+    close(world.springState(id).force, cls, `${wishbones[variant]} element ${element} at ${length} m, ${velocity} m/s`);
+}
+// The central differential box inertia of mrole_Driveline6WD, which reaches no shaft, against the compiled getter.
+{
+    const row = (await table("models-drivelines.csv")).find(r => r[0] === 29);
+    assert.equal(row[1], 4);
+    assert.equal(JSON.parse(models.json("mrole_Driveline6WD"))["Shaft Inertia"]["Central Differential Box"], row[11]);
+}
+console.log(`models-trucks: stabilizer, 8 suspension rows and the mrole wishbones through Wasm, largest error ${worst.toExponential(2)}`);

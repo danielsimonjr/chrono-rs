@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Usage: bash models-wishbones.sh BUILD OUT
+# Usage: bash models-wishbones.sh BUILD OUT [trucks]
 # Reads the double wishbone classes of the BMW E90, Generic, HMMWV and Sedan
-# models (chrono_models/vehicle) and writes into OUT:
+# models (chrono_models/vehicle), or with the option trucks those of the mrole
+# model (variants 0 and 1: mrole_DoubleWishboneFront and Rear, the outputs are
+# rust/src/vehicle_models/trucks.tsv, models-trucks-wishbones.csv and
+# models-trucks-wishbones-forces.csv), and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the DoubleWishbone
 #    template (see models-doc.h for the columns). This is
 #    rust/src/vehicle_models/wishbones.tsv. The spring and shock functors are
@@ -69,6 +72,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/suspension/DoubleWishbone.h"
 #include "chrono_models/vehicle/bmw/BMW_E90_DoubleWishbone.h"
 #include "chrono_models/vehicle/sedan/Sedan_DoubleWishbone.h"
+#include "chrono_models/vehicle/mrole/mrole_DoubleWishbone.h"
 // The HMMWV and Generic shock functors are declared in the source files only.
 #include "chrono_models/vehicle/generic/suspension/Generic_DoubleWishbone.cpp"
 #include "chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishbone.cpp"
@@ -153,7 +157,7 @@ static Doc wishbone_doc(const std::string& vehicle, const std::string& name, W& 
     } else if (!h.empty())
         d.t("Shock|Damping Curve Data", {{-10, -10 * h[0]}, {0, 0}, {10, 10 * h[1]}});
     else
-        modeldoc::damper(d, "Shock", shock.get());
+        modeldoc::damper(d, "Shock", shock.get(), port);
     d.n("Axle|Inertia", x.getAxleInertia());
     return d;
 }
@@ -204,8 +208,9 @@ static double difference(const std::vector<double>& a, const std::vector<double>
     return worst;
 }
 
-int main(int, char** argv) {
+int main(int argc, char** argv) {
     const std::string dir = argv[1];
+    const bool trucks = argc > 2 && std::string(argv[2]) == "trucks";
     std::ofstream table(dir + "/models.tsv"), csv(dir + "/wishbones.csv"), forces(dir + "/wishbones-forces.csv"),
         trip(dir + "/roundtrip.csv");
     for (auto* o : {&csv, &forces, &trip})
@@ -263,13 +268,20 @@ int main(int, char** argv) {
     hmmwv::HMMWV_DoubleWishboneFront hf("front", false);
     hmmwv::HMMWV_DoubleWishboneRear hr("rear", false);
     sedan::Sedan_DoubleWishbone s("front");
-    record("bmw", "BMW_E90_DoubleWishbone", b);
-    record("generic", "Generic_DoubleWishbone", n);
-    record("generic", "Generic_DoubleWishboneFront", nf);
-    record("generic", "Generic_DoubleWishboneRear", nr);
-    record("hmmwv", "HMMWV_DoubleWishboneFront", hf);
-    record("hmmwv", "HMMWV_DoubleWishboneRear", hr);
-    record("sedan", "Sedan_DoubleWishbone", s);
+    mrole::mrole_DoubleWishboneFront mf("front");
+    mrole::mrole_DoubleWishboneRear mr("rear");
+    if (trucks) {
+        record("mrole", "mrole_DoubleWishboneFront", mf);
+        record("mrole", "mrole_DoubleWishboneRear", mr);
+    } else {
+        record("bmw", "BMW_E90_DoubleWishbone", b);
+        record("generic", "Generic_DoubleWishbone", n);
+        record("generic", "Generic_DoubleWishboneFront", nf);
+        record("generic", "Generic_DoubleWishboneRear", nr);
+        record("hmmwv", "HMMWV_DoubleWishboneFront", hf);
+        record("hmmwv", "HMMWV_DoubleWishboneRear", hr);
+        record("sedan", "Sedan_DoubleWishbone", s);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !forces || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -279,6 +291,6 @@ models="$root/src/chrono_models/vehicle"
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$models/sedan/Sedan_DoubleWishbone.cpp" \
-    "$models/bmw/BMW_E90_DoubleWishbone.cpp" \
+    "$models/bmw/BMW_E90_DoubleWishbone.cpp" "$models/mrole/mrole_DoubleWishbone.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out"
+"$tmp/reference" "$out" ${3:+"$3"}
