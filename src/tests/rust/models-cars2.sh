@@ -59,12 +59,17 @@
 #      kind 10 ToeBarRigidPanhardAxle (91): kind 9 before the elements, then
 #        knuckle mass, COM, inertia, radius, lower, upper and draglink points;
 #        tierod mass, inertia, radius, knuckle point; draglink mass, inertia,
-#        radius, chassis point; then the elements as kind 8.
+#        radius, chassis point; then the elements as kind 8;
+#      kind 11 SolidAxle without trackbar (106): kind 7 without the trackbar
+#        mass, inertia, radius and points: CityBus_SolidAxleFront and Rear
+#        declare no trackbar (see WithoutTrackbar below), and their tables
+#        hold a SolidAxle description without the Trackbar object.
 #    Variants: 0 BMW_E90_AntiRollBarFront, 1 BMW_E90_AntiRollBarRear, 2
 #    BMW_E90_MacPhersonStrut, 3 Gator_SingleWishbone, 4 Gator_RigidSuspension,
 #    5 Gator_SimpleDriveline, 6 Cherokee_EngineShafts, 7
 #    Cherokee_AutomaticTransmissionShafts, 8 Cherokee_SolidAxleFront, 9
-#    Cherokee_SolidAxleRear, 10 G500_FrontAxle, 11 G500_RearAxle.
+#    Cherokee_SolidAxleRear, 10 CityBus_SolidAxleFront, 11 CityBus_SolidAxleRear,
+#    12 G500_FrontAxle, 13 G500_RearAxle.
 #  - cars2-driveline.csv: Gator_SimpleDriveline::Synchronize on two axle
 #    shafts: case, left and right shaft speeds [rad/s], driveshaft torque
 #    [N.m], then GetOutputDriveshaftSpeed [rad/s], GetSpindleTorque of the
@@ -123,6 +128,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/jeep/Cherokee_SolidAxleFront.h"
 #include "chrono_models/vehicle/jeep/Cherokee_SolidAxleRear.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Vehicle.h"
+#include "chrono_models/vehicle/citybus/CityBus_SolidAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/RigidPanhardAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarRigidPanhardAxle.h"
 // The spring and shock functors of the G500 axles are local to their sources.
@@ -382,7 +388,7 @@ static void link(Doc& d, const std::string& p, double mass, const ChVector3d& in
     d.v3(p + "|Inertia", inertia);
     d.n(p + "|Radius", radius);
 }
-static Doc solid_doc(const std::string& vehicle, const std::string& name, SA& x, bool port) {
+static Doc solid_doc(const std::string& vehicle, const std::string& name, SA& x, bool port, bool trackbar = true) {
     Doc d;
     modeldoc::header(d, vehicle, name, "Suspension", "SolidAxle");
     spindle_tube(d, x);
@@ -404,9 +410,11 @@ static Doc solid_doc(const std::string& vehicle, const std::string& name, SA& x,
     d.n("Lower Link|Radius", x.getLLRadius());
     d.v3("Lower Link|Location Chassis", x.getLocation(SA::LL_C));
     d.v3("Lower Link|Location Axle", x.getLocation(SA::LL_A));
-    link(d, "Trackbar", x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
-    d.v3("Trackbar|Location Axle", x.getLocation(SA::TRACKBAR_A));
-    d.v3("Trackbar|Location Chassis", x.getLocation(SA::TRACKBAR_C));
+    if (trackbar) {
+        link(d, "Trackbar", x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
+        d.v3("Trackbar|Location Axle", x.getLocation(SA::TRACKBAR_A));
+        d.v3("Trackbar|Location Chassis", x.getLocation(SA::TRACKBAR_C));
+    }
     link(d, "Tierod", x.getTierodMass(), x.getTierodInertia(), x.getTierodRadius());
     d.v3("Tierod|Location Knuckle", x.getLocation(SA::TIEROD_K));
     link(d, "Draglink", x.getDraglinkMass(), x.getDraglinkInertia(), x.getDraglinkRadius());
@@ -419,7 +427,7 @@ static Doc solid_doc(const std::string& vehicle, const std::string& name, SA& x,
     return d;
 }
 
-static std::vector<double> solid_values(SA& x) {
+static std::vector<double> solid_values(SA& x, bool trackbar = true) {
     std::vector<double> v;
     spindle_tube_values(v, x);
     v.push_back(x.getKnuckleMass());
@@ -441,12 +449,15 @@ static std::vector<double> solid_values(SA& x) {
         push(v, i);
         v.push_back(r);
     };
-    body(x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
+    if (trackbar)
+        body(x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
     body(x.getTierodMass(), x.getTierodInertia(), x.getTierodRadius());
     body(x.getDraglinkMass(), x.getDraglinkInertia(), x.getDraglinkRadius());
     body(x.getBellCrankMass(), x.getBellCrankInertia(), x.getBellCrankRadius());
-    for (auto p : {SA::TRACKBAR_A, SA::TRACKBAR_C, SA::TIEROD_K, SA::DRAGLINK_C, SA::BELLCRANK_DRAGLINK,
-                   SA::BELLCRANK_TIEROD, SA::BELLCRANK_AXLE})
+    if (trackbar)
+        for (auto p : {SA::TRACKBAR_A, SA::TRACKBAR_C})
+            push(v, x.getLocation(p));
+    for (auto p : {SA::TIEROD_K, SA::DRAGLINK_C, SA::BELLCRANK_DRAGLINK, SA::BELLCRANK_TIEROD, SA::BELLCRANK_AXLE})
         push(v, x.getLocation(p));
     element_values(v, x);
     return v;
@@ -582,6 +593,20 @@ static std::vector<double> front_panhard_values(TP& x) {
     element_values(v, x);
     return v;
 }
+
+// CityBus_SolidAxleFront and CityBus_SolidAxleRear do not override the pure trackbar getters of ChSolidAxle
+// (ChSolidAxle.h:188, 205 and 224), so neither can be constructed. This derived class supplies them, unused, to read
+// the getters that the classes declare.
+template <class B>
+struct WithoutTrackbar : B {
+    using B::B;
+    double getTrackbarMass() const override { return 0; }
+    double getTrackbarRadius() const override { return 0; }
+    const ChVector3d& getTrackbarInertia() const override {
+        static const ChVector3d zero(0, 0, 0);
+        return zero;
+    }
+};
 
 static double difference(const std::vector<double>& a, const std::vector<double>& b) {
     double worst = a.size() == b.size() ? 0 : 1e300;
@@ -732,11 +757,25 @@ int main(int, char** argv) {
         row(6, d, modelpower::transmission_values(t), modelpower::transmission_values(jt));
         variant++;
         jeep::Cherokee_SolidAxleFront f("front");
-        axle(7, solid_doc("jeep", "Cherokee_SolidAxleFront", f, true), solid_doc("jeep", "", f, false), f, solid_values,
+        axle(7, solid_doc("jeep", "Cherokee_SolidAxleFront", f, true), solid_doc("jeep", "", f, false), f,
+             [](SA& x) { return solid_values(x); },
              [](const std::string& p) { return std::make_unique<SolidAxle>(p); });
         jeep::Cherokee_SolidAxleRear r("rear");
         axle(8, leaf_doc("jeep", "Cherokee_SolidAxleRear", r, true), leaf_doc("jeep", "", r, false), r, leaf_values,
              [](const std::string& p) { return std::make_unique<LeafspringAxle>(p); });
+        for (int rear = 0; rear < 2; rear++) {
+            std::unique_ptr<SA> c;
+            if (rear)
+                c = std::make_unique<WithoutTrackbar<citybus::CityBus_SolidAxleRear>>("rear");
+            else
+                c = std::make_unique<WithoutTrackbar<citybus::CityBus_SolidAxleFront>>("front");
+            const auto v = solid_values(*c, false);
+            row(11, solid_doc("citybus", rear ? "CityBus_SolidAxleRear" : "CityBus_SolidAxleFront", *c, true, false), v,
+                v);
+            sample(0, c->getSpringForceFunctor(), c->getSpringRestLength());
+            sample(1, c->getShockForceFunctor(), c->getShockRestLength());
+            variant++;
+        }
         gclass::G500_FrontAxle gf("front");
         axle(10, front_panhard_doc("gclass", "G500_FrontAxle", gf, true), front_panhard_doc("gclass", "", gf, false), gf,
              front_panhard_values, [](const std::string& p) { return std::make_unique<ToeBarRigidPanhardAxle>(p); });
@@ -793,6 +832,6 @@ models="$root/src/chrono_models/vehicle"
     -isystem "$eigen" "$tmp/reference.cpp" "$models/bmw/BMW_E90_AntiRollBarFront.cpp" \
     "$models/bmw/BMW_E90_AntiRollBarRear.cpp" "$models/bmw/BMW_E90_MacPhersonStrut.cpp" \
     "$models/gator/Gator_SingleWishbone.cpp" "$models/gator/Gator_RigidSuspension.cpp" \
-    "$models/gator/Gator_SimpleDriveline.cpp" "$models"/jeep/*.cpp \
+    "$models/gator/Gator_SimpleDriveline.cpp" "$models"/jeep/*.cpp "$models/citybus/CityBus_SolidAxle.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"

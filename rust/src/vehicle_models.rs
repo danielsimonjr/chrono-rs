@@ -29,7 +29,8 @@
 //! `SimpleDrivelineXWD` with the port key `Template Name`; `jeep.tsv`: the Jeep
 //! Cherokee `EngineShafts`, `AutomaticTransmissionShafts`, `SolidAxle` front and
 //! `LeafspringAxle` rear and `Cherokee_Vehicle`; `gclass.tsv`: the G500
-//! `ToeBarRigidPanhardAxle` front and `RigidPanhardAxle` rear), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! `ToeBarRigidPanhardAxle` front and `RigidPanhardAxle` rear; `citybus.tsv`:
+//! `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` without trackbar), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
 //! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
 //! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
 //! of the tables (`models-vehicles.sh`; see [compiled_json]),
@@ -102,7 +103,7 @@
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 23] = [
+const TABLES: [&str; 24] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -126,6 +127,7 @@ const TABLES: [&str; 23] = [
     include_str!("vehicle_models/gator.tsv"),
     include_str!("vehicle_models/jeep.tsv"),
     include_str!("vehicle_models/gclass.tsv"),
+    include_str!("vehicle_models/citybus.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -505,7 +507,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 385);
+        assert_eq!(names.len(), 387);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

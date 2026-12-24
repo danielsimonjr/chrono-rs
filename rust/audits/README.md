@@ -67,7 +67,7 @@ item or a test that never names the item.
 | src/chrono_models/robot/viper | 1 | 109 | 31 | 0 | 78 | 71.6% |
 | src/chrono_models/vehicle/artcar | 13 | 175 | 61 | 14 | 100 | 62.1% |
 | src/chrono_models/vehicle/bmw | 18 | 181 | 64 | 16 | 101 | 61.2% |
-| src/chrono_models/vehicle/citybus | 17 | 219 | 107 | 16 | 96 | 47.3% |
+| src/chrono_models/vehicle/citybus | 17 | 219 | 45 | 16 | 158 | 77.8% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
 | src/chrono_models/vehicle/feda | 16 | 211 | 127 | 15 | 69 | 35.2% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 54 | 16 | 87 | 61.7% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 9729 | 2947 | 17671 | 64.5% |
+| **All folders** | 1523 | 30347 | 9667 | 2947 | 17733 | 64.7% |
 
 ## Entries by header
 
@@ -831,7 +831,7 @@ item or a test that never names the item.
 | [CityBus_RackPinion.h](CityBus_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [CityBus_RigidTire.h](CityBus_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [CityBus_RotaryArm.h](CityBus_RotaryArm.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [CityBus_SolidAxle.h](CityBus_SolidAxle.h.tsv) | 64 | 62 | 2 | 0 | 62 / 2 / 0 | 62 / 2 / 0 | 62 / 2 / 0 | 0.0% | 0.0% | 0.0% |
+| [CityBus_SolidAxle.h](CityBus_SolidAxle.h.tsv) | 64 | 0 | 2 | 62 | 0 / 2 / 62 | 0 / 2 / 62 | 0 / 2 / 62 | 100.0% | 100.0% | 100.0% |
 | [CityBus_TMeasyTire.h](CityBus_TMeasyTire.h.tsv) | 9 | 4 | 1 | 4 | 4 / 1 / 4 | 4 / 1 / 4 | 4 / 1 / 4 | 50.0% | 50.0% | 50.0% |
 | [CityBus_ToeBarLeafspringAxle.h](CityBus_ToeBarLeafspringAxle.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
 | [CityBus_Vehicle.h](CityBus_Vehicle.h.tsv) | 17 | 9 | 1 | 7 | 8 / 1 / 8 | 8 / 1 / 8 | 9 / 1 / 7 | 50.0% | 50.0% | 43.8% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 9729 | 2947 | 17671 | 7809 / 2952 / 19586 | 8895 / 2958 / 18494 | 9037 / 3002 / 18308 | 71.5% | 67.5% | 67.0% |
+| **All reviewed declarations** | 30347 | 9667 | 2947 | 17733 | 7747 / 2952 / 19648 | 8833 / 2958 / 18556 | 8975 / 3002 / 18370 | 71.7% | 67.7% | 67.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -43,7 +43,7 @@ use chrono_rs::{
     wheeled::{ShaftVehicleSpec, VehicleSpec},
 };
 
-const CLASSES: [(&str, usize); 12] = [
+const CLASSES: [(&str, usize); 14] = [
     ("BMW_E90_AntiRollBarFront", 0),
     ("BMW_E90_AntiRollBarRear", 0),
     ("BMW_E90_MacPhersonStrut", 1),
@@ -54,11 +54,13 @@ const CLASSES: [(&str, usize); 12] = [
     ("Cherokee_AutomaticTransmissionShafts", 6),
     ("Cherokee_SolidAxleFront", 7),
     ("Cherokee_SolidAxleRear", 8),
+    ("CityBus_SolidAxleFront", 11),
+    ("CityBus_SolidAxleRear", 11),
     ("G500_FrontAxle", 10),
     ("G500_RearAxle", 9),
 ];
 /// Number of values of each kind.
-const COUNTS: [usize; 11] = [10, 69, 55, 10, 2, 40, 53, 117, 34, 58, 91];
+const COUNTS: [usize; 12] = [10, 69, 55, 10, 2, 40, 53, 117, 34, 58, 91, 106];
 /// Speeds of the shaft engine maps in the descriptions are in RPM.
 const RPM: f64 = std::f64::consts::TAU / 60.;
 const TOLERANCE: f64 = 1e-15;
@@ -246,10 +248,10 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
                 points(&mut v, d, &format!("Torque Converter|{k}"), 1.);
             }
         }
-        7..=10 => {
+        7..=11 => {
             spindle(d, &mut v);
             body(d, "Axle Tube", true, &mut v);
-            if kind >= 9 {
+            if kind == 9 || kind == 10 {
                 body(d, "Panhard Rod", false, &mut v);
                 body(d, "Anti Roll Bar", false, &mut v);
                 v.push(num(d, "Anti Roll Bar|Rotational Stiffness"));
@@ -269,7 +271,7 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
                 body(d, "Draglink", false, &mut v);
                 v.extend(vec3(d, "Draglink|Location Chassis"));
             }
-            if kind == 7 {
+            if kind == 7 || kind == 11 {
                 body(d, "Knuckle", true, &mut v);
                 v.extend(vec3(d, "Knuckle|Location Lower"));
                 v.extend(vec3(d, "Knuckle|Location Upper"));
@@ -278,12 +280,17 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
                     v.extend(vec3(d, &format!("{link}|Location Chassis")));
                     v.extend(vec3(d, &format!("{link}|Location Axle")));
                 }
-                for link in ["Trackbar", "Tierod", "Draglink", "Bell Crank"] {
+                // The CityBus solid axles declare no trackbar.
+                assert_eq!(get(d, "Trackbar").is_none(), kind == 11);
+                let links = ["Trackbar", "Tierod", "Draglink", "Bell Crank"];
+                for link in &links[usize::from(kind == 11)..] {
                     body(d, link, false, &mut v);
                 }
+                if kind == 7 {
+                    v.extend(vec3(d, "Trackbar|Location Axle"));
+                    v.extend(vec3(d, "Trackbar|Location Chassis"));
+                }
                 for p in [
-                    "Trackbar|Location Axle",
-                    "Trackbar|Location Chassis",
                     "Tierod|Location Knuckle",
                     "Draglink|Location Chassis",
                     "Draglink|Location Bell Crank",
@@ -512,6 +519,12 @@ fn read(kind: usize, text: &str) -> Vec<f64> {
             assert!(s.steering.is_none());
             leaf_values(&s, &mut v);
         }
+        11 => {
+            // SolidSpec needs the trackbar that the classes do not declare;
+            // the values are those of the description.
+            assert!(SolidSpec::from_json(text).is_none());
+            v = described(kind, &Value::parse(text).unwrap());
+        }
         9 | 10 => {
             let g = GuidedSpec::from_json(text).unwrap();
             let GuidanceSpec::Panhard(PanhardSpec {
@@ -644,6 +657,12 @@ fn law(kind: usize, text: &str, element: usize) -> ForceLaw {
             let s = GuidedSpec::from_json(text).unwrap().base;
             [s.spring.law, s.shock.law][element].clone()
         }
+        // The spring and the shock objects of the description on their own.
+        11 => {
+            let d = Value::parse(text).unwrap();
+            let object = d.get(["Spring", "Shock"][element]).unwrap();
+            ForceLaw::from_json(&object.to_text()).unwrap()
+        }
         _ => panic!("kind {kind} has no force element"),
     }
 }
@@ -666,7 +685,7 @@ fn model_cars2_forces_match_cpp() {
         worst = worst.max(err);
         count += 1;
     }
-    assert_eq!(count, 168);
+    assert_eq!(count, 224);
     eprintln!("{count} forces, largest relative error {worst:e}");
 }
 
