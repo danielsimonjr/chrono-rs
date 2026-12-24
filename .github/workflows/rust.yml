@@ -342,6 +342,28 @@ jobs:
         with:
           name: net-peer
           path: rust/net/target/debug/examples/net_peer
+  # Packs the runtime folder as the npm package @danielsimonjr/chronojs and tests the installed tarball.
+  # It publishes nothing.
+  npm-package:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rust
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: chrono-wasm-runtime
+          path: dist-runtime
+      - name: Pack, install and test the tarball
+        run: sh rust/npm/tests/tarball.sh dist-runtime "$RUNNER_TEMP/npm"
   browser:
     needs: [test, net]
     runs-on: ubuntu-latest
