@@ -47,7 +47,8 @@ impl Default for CollisionPair {
 
 impl CollisionPair {
     /// `ChCollisionPair(mgeo1, mgeo2, mp1, mp2, mnormal, mreaction_cache)`.
-    /// None for a non-finite point, normal or cached reaction.
+    /// None for a non-finite point, normal or cached reaction; the distance
+    /// can be infinite or NaN, as in [CollisionPair::set].
     pub fn new(
         geo1: Option<usize>,
         geo2: Option<usize>,
@@ -74,8 +75,9 @@ impl CollisionPair {
     }
 
     /// `Set`: store all data at once. The distance is `Vdot(normal, p2 - p1)`,
-    /// which C++ sums in double precision and returns as a float. Rejects a
-    /// non-finite point, normal or cached reaction and keeps the record.
+    /// which C++ sums in double precision and returns as a float, so finite
+    /// points far apart give an infinite or NaN distance. Rejects a non-finite
+    /// point, normal or cached reaction and keeps the record.
     pub fn set(
         &mut self,
         geo1: Option<usize>,
@@ -89,12 +91,14 @@ impl CollisionPair {
             && p2.is_finite()
             && normal.iter().all(|v| v.is_finite())
             && reactions_cache.is_none_or(|c| c.iter().all(|v| v.is_finite()));
+        // The difference of finite points can overflow: C++ keeps the
+        // infinite or, from 0 * inf or inf - inf, NaN distance.
         let d = p2 - p1;
         let dist =
             (f64::from(normal[0]) * d.x + f64::from(normal[1]) * d.y) + f64::from(normal[2]) * d.z;
         // Vdot returns the type of its first argument, float.
         let dist = dist as f32;
-        if !finite || !dist.is_finite() {
+        if !finite {
             return false;
         }
         *self = Self {

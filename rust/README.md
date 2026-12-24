@@ -976,7 +976,7 @@ pair.cacheStoreSpeed(1.5, 0, 0);
 console.log(pair.state().normDist, pair.cacheFetchSpeed());
 ```
 
-`intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly.
+`intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. Non-finite points, normals or cached reactions are refused; finite points far apart give the infinite (or NaN) float distance that C++ stores. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly, two overflowing distances included.
 
 ### Collision shapes
 
