@@ -32,7 +32,7 @@ use chrono_rs::{
     coupled::Couplings,
     json::Value,
     math::{Frame, Quat, Vec3},
-    physics::{contact_material::ContactMethod, System},
+    physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
     terrain::Terrain,
     vehicle_core::DriverCommands,
@@ -43,6 +43,7 @@ use chrono_rs::{
             SteeringKind, TireKind, TransmissionKind, VehicleModel,
         },
     },
+    wheel::{HandlingModel, Side, WheelSpec},
 };
 
 const TIME_STEP: f64 = 1e-3;
@@ -295,4 +296,103 @@ fn options_reach_the_vehicle() {
     m.synchronize(&DriverCommands::default()).unwrap();
     m.advance(TIME_STEP).unwrap();
     assert_eq!(m.ref_frame().unwrap().frame.position, Vec3::new(0., 0., 1.));
+}
+
+/// The wrapper's own system is configured as ChVehicle configures it: a
+/// contact recovery speed of 0.6 m/s (ChSystemNSC default) and the
+/// Barzilai-Borwein solver with 150 iterations.
+#[test]
+fn own_system_is_configured_as_chvehicle() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let m = model.initialize().unwrap();
+    assert_eq!(m.world.max_penetration_recovery_speed(), Some(0.6));
+    assert_eq!(m.world.bb_contact_settings().max_iterations, 150);
+}
+
+/// The tires of the left wheels (front left, rear left) are mounted as left
+/// tires and those of the right wheels as right tires: the handling model
+/// of each wheel equals the model of a single wheel fitted on that side.
+#[test]
+fn tires_are_mounted_on_their_side() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::Pac02);
+    let m = model.initialize().unwrap();
+    let text = vehicle_models::json("HMMWV_Pac02Tire").unwrap();
+    let tir = |file: &str| vehicle_models::tir(file).map(str::to_owned);
+    let single = |side| {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let id = world.add_body(Body::new(10., Vec3::Z).unwrap());
+        let tire = HandlingModel::from_json_with(&text, false, tir).unwrap();
+        let rim = WheelSpec {
+            mass: 1.,
+            inertia: Vec3::new(1., 1., 1.),
+            radius: 0.,
+            width: 0.,
+        };
+        let wheel = world.add_handling_wheel(id, rim, 0., tire, side).unwrap();
+        world.handling_model(wheel).unwrap().clone()
+    };
+    let (left, right) = (single(Side::Left), single(Side::Right));
+    assert_ne!(
+        left, right,
+        "the Pac02 tire must differ by side for this test"
+    );
+    let wheels = &m.vehicle.car.wheels;
+    for (i, &wheel) in wheels.iter().enumerate() {
+        let expected = if i % 2 == 0 { &left } else { &right };
+        assert_eq!(m.world.handling_model(wheel), Some(expected), "wheel {i}");
+    }
+}
+
+/// `SetAerodynamicDrag` reaches the chassis: at 20 m/s the drag slows the
+/// free vehicle in one step more than the same vehicle without drag.
+#[test]
+fn aerodynamic_drag_slows_the_vehicle() {
+    let speed_after_step = |drag: bool| {
+        let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+        model.set_tire_type(TireKind::TMeasy);
+        assert!(model.set_init_fwd_vel(20.));
+        if drag {
+            assert!(model.set_aerodynamic_drag(0.5, 5., 1.2));
+        }
+        let mut m = model.initialize().unwrap();
+        m.synchronize(&DriverCommands::default()).unwrap();
+        m.advance(TIME_STEP).unwrap();
+        m.ref_frame().unwrap().velocity.x
+    };
+    let (with, without) = (speed_after_step(true), speed_after_step(false));
+    // ½ cd A rho v² = 600 N on 2.5 t for 1 ms: about 2.4e-4 m/s.
+    assert!(without - with > 1e-4, "{with} {without}");
+}
+
+/// `LockAxleDifferential` and `LockCentralDifferential` engage (modulation
+/// 1) and release (0) the locking clutches of the driveline.
+#[test]
+fn differential_locks_reach_the_clutches() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let mut m = model.initialize().unwrap();
+    let modulation = |m: &ModelVehicle, clutches: &[usize]| -> Vec<f64> {
+        clutches
+            .iter()
+            .map(|&c| m.train.clutch_state(c).unwrap().modulation)
+            .collect()
+    };
+    let central = m.vehicle.car.line.central_locks(None).unwrap();
+    let rear = m
+        .vehicle
+        .car
+        .line
+        .axle_locks(&m.vehicle.car.driven, Some(1))
+        .unwrap();
+    assert!(!central.is_empty() && !rear.is_empty());
+    m.lock_central_differential(true).unwrap();
+    assert!(modulation(&m, &central).iter().all(|&x| x == 1.));
+    m.lock_central_differential(false).unwrap();
+    assert!(modulation(&m, &central).iter().all(|&x| x == 0.));
+    m.lock_axle_differential(Some(1), true).unwrap();
+    assert!(modulation(&m, &rear).iter().all(|&x| x == 1.));
+    m.lock_axle_differential(None, false).unwrap();
+    assert!(modulation(&m, &rear).iter().all(|&x| x == 0.));
 }
