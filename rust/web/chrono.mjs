@@ -18499,6 +18499,37 @@ export async function createFieldFrameLink(source) {
     };
 }
 
+// ChVisualModelMesh::Update of ChDrawer.h on a ChFEModelDeformation: the triangle mesh of the tetrahedra and
+// hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals). build({ nodes, elements,
+// extractPosition, shrink, scalar, vector }) takes nodes as { reference, pos, vel } ([x, y, z] in m and m/s, at most
+// 4,000), elements as arrays of 4 or 8 node indices (at most 2,000), and returns { vertices, triangles, normals,
+// normalIndices, scalars, vectors } with the elements in input order, or throws.
+export async function createFieldDrawer(source) {
+    const wasm = await instantiate(source);
+    const vec = v => (check(v?.length === 3 && v.every(Number.isFinite), "vector"), v);
+    const triples = (d, k, n) => Array.from({ length: n }, (_, i) => Array.from(d.slice(k + 3 * i, k + 3 * i + 3)));
+    return {
+        build({ nodes, elements, extractPosition = false, shrink = 0, scalar = false, vector = false }) {
+            check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
+            const values = [nodes.length, ...nodes.flatMap(n => [...vec(n?.reference), ...vec(n?.pos), ...vec(n?.vel)]),
+                elements.length, ...elements.flatMap(e => (check(e?.length === 4 || e?.length === 8, "element"), [e.length, ...e])),
+                extractPosition ? 1 : 0, shrink, scalar ? 1 : 0, vector ? 1 : 0];
+            check(values.every(Number.isFinite), "not finite");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_drawer_query());
+            const [nv, nt, nn] = d;
+            let k = 3;
+            const triangles = triples(d, k, nt); k += 3 * nt;
+            const normalIndices = triples(d, k, nt); k += 3 * nt;
+            const vertices = triples(d, k, nv); k += 3 * nv;
+            const normals = triples(d, k, nn); k += 3 * nn;
+            const scalars = scalar ? Array.from(d.slice(k, k + nv)) : null; if (scalar) k += nv;
+            const vectors = vector ? triples(d, k, nv) : null;
+            return { vertices, triangles, normals, normalIndices, scalars, vectors };
+        },
+    };
+}
+
 // The extractors of ChVisualDataExtractor. evaluate({data, tensor},
 // {compiledQuirks}) reads node data ({pos, posDt, posDt2} of a
 // ChFieldDataPos3D, {temperature}, {potential} or {scalar}) and a 3×3

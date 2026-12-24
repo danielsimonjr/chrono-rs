@@ -8821,6 +8821,21 @@ of the n-th smallest eigenvalue (NaN when negative), as compiled.
 material-point flag. In JavaScript, `evaluate` of `createFieldVisual`.
 The [field-visual](PARITY.md) replay matches 9 rows within 1e-14.
 
+### Triangle mesh of the field models
+
+`field::drawer` builds the triangle mesh of ChVisualModelMesh::Update of
+ChDrawer.h: `ElementDrawer` is ChDrawerTetrahedron_4 and
+ChDrawerHexahedron_8 (`buffer_sizes`, `update_buffers`), `auto_compute_normals`
+is ChDrawer::AutoComputeNormals, `DrawerDispatcher` is
+ChElementDrawerDispatcher and `MeshModel::update` gives the vertices (the
+reference positions, or those of a position extractor), the shrinking,
+the index triples, the normals and the properties per vertex of node data.
+The colormap colors and the extrapolation of material-point properties
+are not ported, nor ChVisualModelGlyphs. The class takes the elements in
+the order of an unordered map; the port takes them in id order. In
+JavaScript, `build` of `createFieldDrawer`. The [field-drawer](PARITY.md)
+replay matches 28 rows within 1e-14.
+
 ### Arrays of the volume builder
 
 `field::builder::Array3` and `Array2` are Ch3DArrayOfItems and

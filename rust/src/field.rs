@@ -13,6 +13,7 @@ pub use crate::diffusion::CapacityMode;
 pub mod builder;
 pub mod conduction;
 pub mod deformation;
+pub mod drawer;
 mod electrodes;
 pub mod face;
 pub mod fe_model;
