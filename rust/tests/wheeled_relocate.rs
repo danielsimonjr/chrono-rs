@@ -8,8 +8,13 @@
 //! Tolerances, declared before the comparison, by column after step and
 //! time: x, y, z (m), quaternion (1), speed (m/s), spindle omegas (rad/s), COM
 //! velocity (m/s): 1e-3, 1e-3, 5e-4, 1e-3 each, 5e-3, 1 front and 0.1 rear,
-//! 0.01 each (measured 2.5e-4, 4.2e-4, 1.5e-4, 3.0e-4 at most, 1.9e-3, 0.42,
-//! 0.40, 0.026, 0.027, 2.7e-3 at most). At step -1 the frame lands exactly on the target
+//! 0.01 each. The Pitman idler takes the plane-row Jacobian of the compiled
+//! ChLinkRevoluteSpherical (see wheeled_sync.rs); measured, native or Wasm,
+//! 6.0e-4, 9.8e-4, 1.3e-4, 2.5e-4 at most, 2.5e-3, 0.37, 0.31, 0.036, 0.027,
+//! 3.2e-3 at most. The run is a free run with a step of the steering at
+//! 0.3 s, so it amplifies the last bit: y keeps a margin of 2 % only, and
+//! with the exact Jacobian last-bit changes (1e-14 after the steering step) move the
+//! vertical COM velocity from 1.9e-3 to 1.4e-2 m/s. At step -1 the frame lands exactly on the target
 //! and the height, speed, wheel speeds and COM velocity in the reference axes
 //! keep the values of the row before to 1e-9.
 use chrono_rs::{
@@ -87,6 +92,14 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         world.fit_tmeasy(wheel, tire).unwrap();
         assert!(world.set_tire_force_lag(wheel, true));
     }
+    // The Pitman idler takes the plane-row Jacobian of the compiled ChLinkRevoluteSpherical (see wheeled_sync.rs).
+    let idlers = world
+        .joints
+        .iter_mut()
+        .map(|j| j.set_compiled_jacobian(true))
+        .filter(|&on| on)
+        .count();
+    assert_eq!(idlers, 1);
     (world, train, links, car)
 }
 

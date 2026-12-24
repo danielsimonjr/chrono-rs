@@ -39,6 +39,10 @@ for (const variant of [0, 1, 2]) {
         world.fitTMeasy(wheel, tire);
         world.setTireForceLag(wheel, true);
     }
+    // The Pitman idler takes the plane-row Jacobian of the compiled ChLinkRevoluteSpherical (see wheeled_sync.mjs).
+    let idlers = 0;
+    for (let j = 0; j < world.jointCount(); j++) if (world.setCompiledJacobian(j, true)) idlers++;
+    assert.equal(idlers, 1);
     // Values that are not finite, a drag index and an unknown index are refused.
     assert.throws(() => car.setAerodynamicDrag(NaN, 5, 1.2), RangeError);
     assert.throws(() => car.addExternalLoad({ force: [Infinity, 0, 0] }), RangeError);

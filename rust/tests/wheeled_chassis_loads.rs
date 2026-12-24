@@ -12,8 +12,11 @@
 //!
 //! Tolerances, declared before the comparison, by column after variant, step
 //! and time: x, y, z (m), speed (m/s), yaw rate (rad/s), spindle omegas FL FR
-//! RL RR (rad/s): 5e-3, 0.01, 5e-4, 0.012, 6e-3, 0.15 each (measured 2.3e-3,
-//! 4.5e-3, 1.8e-4, 5.5e-3, 2.9e-3, 0.074). The gear stays first in both builds.
+//! RL RR (rad/s): 5e-3, 0.01, 5e-4, 0.012, 6e-3, 0.15 each (measured, native
+//! or Wasm, with the plane-row Jacobian of the compiled ChLinkRevoluteSpherical
+//! on the Pitman idler: 4.5e-4, 3.0e-4, 5.0e-5, 1.8e-3, 1.0e-3, 0.052; 2.3e-3,
+//! 4.5e-3, 1.8e-4, 5.5e-3, 2.9e-3, 0.074 with the exact Jacobian). The gear
+//! stays first in both builds.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -88,6 +91,14 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         world.fit_tmeasy(wheel, tire).unwrap();
         assert!(world.set_tire_force_lag(wheel, true));
     }
+    // The Pitman idler takes the plane-row Jacobian of the compiled ChLinkRevoluteSpherical (see wheeled_sync.rs).
+    let idlers = world
+        .joints
+        .iter_mut()
+        .map(|j| j.set_compiled_jacobian(true))
+        .filter(|&on| on)
+        .count();
+    assert_eq!(idlers, 1);
     (world, train, links, car)
 }
 

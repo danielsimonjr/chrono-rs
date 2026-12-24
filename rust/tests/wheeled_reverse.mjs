@@ -33,6 +33,10 @@ for (const wheel of car.wheels) {
     world.fitTMeasy(wheel, tire);
     world.setTireForceLag(wheel, true);
 }
+// The Pitman idler takes the plane-row Jacobian of the compiled ChLinkRevoluteSpherical (see wheeled_sync.mjs).
+let idlers = 0;
+for (let j = 0; j < world.jointCount(); j++) if (world.setCompiledJacobian(j, true)) idlers++;
+assert.equal(idlers, 1);
 // An unknown mode is refused and changes nothing.
 assert.throws(() => car.setDriveMode("park"), RangeError);
 assert.equal(car.state().gear, 1);
