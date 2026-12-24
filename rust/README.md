@@ -7128,6 +7128,83 @@ triangles, `links` on first endpoints and `faces` on attached nodes.
 All are world forces in newtons. Dependent constraints or a failed solve
 leave the time, nodes and persistent loads unchanged.
 
+### Contactable proxies of FEA contact surfaces
+
+`createFeaContactSurface` keeps one ChContactSurfaceNodeCloud, ChContactSurfaceSegmentSet or ChContactSurfaceMesh
+with its node table. Each proxy (a cloud node, a segment or a triangle of xyz, xyzrot or field nodes) answers the
+ChContactable queries that a contact solver asks: the weights of a point, the contact point and its speed, the
+residual and generalized force of a contact force and torque, and the Jacobian rows of the contact axes.
+
+```js
+const mesh = await createFeaContactSurface(wasm, { kind: "mesh", physicsItem: 0 });
+const a = mesh.addNode({ kind: "xyz", pos: [0, 0, 0], offsetX: 0, offsetW: 0 });
+// ... two more nodes b and c
+const t = mesh.contactable(mesh.addFace([a, b, c]));
+const q = t.pointQuery({ point: [0.2, 0.2, 0.1], force: [0, 0, -1], systemSize: 9, qSize: 9,
+    x: t.stateBlockPos(), w: t.stateBlockVel() });
+// q.uv, q.contactPoint, q.loadResidualF, q.computeQ, q.jacobianForContactPart
+```
+
+The Rust types are `fea::contact::surface::ContactSurface` and its view `fea::contact::Contactable`. The replay
+`fea_contactables` matches the compiled proxies to the last bit, natively and in Wasm. The documented layout is the
+default: a ChContactNodeXYZRot reports ONE_6 with its rotation in the state blocks, and a ChContactSegmentXYZRot reads
+its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and the offset 3 of C++.
+
+The surface itself builds its proxies as C++ does: `addAllSegments` takes the beam elements of a mesh (a cable, an
+ANCF 3243 or 3333 beam, an Euler beam) and gives each segment the end nodes that no earlier segment owns;
+`constructFromTrimesh` adds the faces of a triangle mesh with the node and edge ownership and the wing node of each
+shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
+`disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
+matches these against the compiled surfaces.
+
+`surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
+is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay
+`fea_tetra_faces` matches the compiled faces to the last bit. Its `computeNormal` points outward, as
+`ChLoadableUV::ComputeNormal` documents (`TetrahedronFace::compute_normal`); the compiled
+`ChTetrahedronFace::ComputeNormal` returns the node-order normal, inward on a right-handed element, and a surface made
+with `compiledQuirks` gives it.
+
+`createFeaMeshSurface({ mesh })` is a ChMeshSurface over the elements of a mesh (tetrahedra, hexahedra and shells by
+node index): `addFacesFromNodeSet` adds the faces whose corner nodes are all in a node set, and every shell, in
+element order, as the replay `fea_mesh_surface` shows. The compiled C++ tests only hexahedron nodes 0 to 6 and never
+adds the three faces that hold node 7; `compiledQuirks: true` gives that result.
+
+`surface.contactMeshLoad()` is a ChLoadContactSurfaceMesh on a copy of a mesh contact surface, for co-simulation:
+`outputSimpleMesh` gives the vertices and triangles, `inputSimpleForces(forces, vertexIndices)` puts a node force on
+each listed vertex (unknown vertices are skipped and a repeated vertex gets one force per entry, as compiled), and
+`loadResidualF(r, c)` adds them at the node speed offsets. The compiled load also adds the force of a fixed node,
+at the offset that ChMesh gives the next free node; here a fixed node takes no load, and `compiledQuirks: true`
+gives the compiled residual. The replay `fea_contact_mesh_load` matches the compiled load exactly with
+`compiledQuirks`, natively and in Wasm.
+
+### FEA node links
+
+`createFeaLinks` keeps one state (node positions, slopes of xyzD nodes, body coordinate systems) and the link values
+of ChLinkNodeFrame, ChLinkNodeFrameGeneric, ChLinkNodeSlopeFrame, ChLinkNodeNode and ChLinkNodeFace: what each link
+joins, its attachment, direction, area coordinates and offset, its constraint violation and link frames, and the
+reactions from the multipliers that a solver gives to `stateScatterReactions`.
+
+```js
+const links = await createFeaLinks(wasm);
+links.setState({ nodes: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.2, 0.2, 0.5]], bodies: [{ pos: [0, 0, 0], rot: [1, 0, 0, 0] }] });
+const face = links.addNodeFace();
+face.initialize({ node: 3, kind: "xyz" }, { nodes: [0, 1, 2], kind: "xyz" });
+face.areaCoords(); // [0.2, 0.2], with face.offset() 0.5
+face.stateScatterReactions([1, 0, 0]);
+face.reactionOnNode(); // [-1, 0, 0]
+```
+
+The Rust types are in `fea::contact::link`. The replay `fea_node_links` matches the compiled links with a largest error of 3.3e-16. The
+reaction on the triangle of a face link is `+m_react`, opposite to the reaction on the node; `compiledQuirks: true`
+gives the compiled `-m_react`, the sign of the node.
+
+`links.beamIgaFrame()` is a ChLinkBeamIGAFrame over the same state: a point of a chain of IGA beam elements (each
+`{ nodes, knots }` with its local knot vector) slides through an outlet frame of a body. `update()` picks the
+element and knot parameter of the beam sample nearest to the outlet (six per element, as compiled), and two
+constraints keep the Y and Z offsets of that point in outlet axes at zero. The compiled `IntLoadConstraint_C` adds
+nothing to the residual, its lines being commented out; here it adds the offsets, and `compiledQuirks: true` gives
+the compiled result. The replay `fea_beam_iga_frame` matches the compiled link with a largest error of 1.1e-16.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.

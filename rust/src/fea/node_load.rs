@@ -72,6 +72,11 @@ pub struct NodeForce {
 }
 
 impl NodeForce {
+    /// `SupportsCheckpoint` of `ChLoadNodeXYZRot`: true. The load is a value; a copy restores it.
+    pub fn supports_checkpoint(&self) -> bool {
+        true
+    }
+
     pub fn new(force: Vec3) -> Self {
         Self {
             force,
@@ -121,7 +126,10 @@ pub enum NodeBushingLaw {
 }
 
 impl NodeBushingLaw {
-    fn matrices(self) -> (Matrix6, Matrix6, Option<Vec3>) {
+    /// The 6×6 stiffness and damping matrices of the law and its yield force: `GetStiffness`, `GetDamping`,
+    /// `GetRotationalStiffness` and `GetRotationalDamping` are their diagonals, `GetStiffnessMatrix` and
+    /// `GetDampingMatrix` the matrices, `GetYield` the force (plastic law only).
+    pub fn matrices(self) -> (Matrix6, Matrix6, Option<Vec3>) {
         let mut k = [[0.; 6]; 6];
         let mut d = [[0.; 6]; 6];
         let diagonal = |m: &mut Matrix6, start: usize, v: Vec3| {
@@ -224,6 +232,12 @@ impl NodeBushing {
 
     pub fn law(&self) -> NodeBushingLaw {
         self.law
+    }
+
+    /// `SupportsCheckpoint`: true. The bushing is a value; a clone holds its whole state, plastic history included,
+    /// and restores it by assignment.
+    pub fn supports_checkpoint(&self) -> bool {
+        true
     }
 
     /// `SetStiffness`, `SetDamping`, `SetYield`, `SetRotationalStiffness`, `SetRotationalDamping`,
