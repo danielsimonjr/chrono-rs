@@ -36,7 +36,8 @@ const variants = ["ARTcar_TMeasyTire", "BMW_E90_TMeasyTireFront", "BMW_E90_TMeas
     "UAZBUS_RigidTire"];
 const swept = [...Array(27).keys(), ...Array.from({ length: 8 }, (_, i) => 38 + i), ...Array.from({ length: 8 }, (_, i) => 49 + i)],
     pac02 = [6, 17, 22, 26, 56];
-assert.deepEqual(models.classes().map(c => c.name).filter(name => name.includes("Tire")), variants);
+// FEDA_Pac02Tire (feda.tsv) follows; models_feda_tire.mjs replays it.
+assert.deepEqual(models.classes().map(c => c.name).filter(name => name.includes("Tire")), [...variants, "FEDA_Pac02Tire"]);
 assert.deepEqual(models.classes()[0], { vehicle: "artcar", name: "ARTcar_TMeasyTire" });
 const unknown = { name: "RangeError", message: /^unknown vehicle model entry/ };
 assert.throws(() => models.json("HMMWV_Unknown"), unknown);

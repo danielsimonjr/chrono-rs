@@ -303,7 +303,10 @@ fn mounted_tires_match_cpp() {
         .into_iter()
         .map(|(_, class)| class)
         .filter(|class| class.contains("Tire"));
-    assert_eq!(tires.collect::<Vec<_>>(), VARIANTS);
+    // FEDA_Pac02Tire (feda.tsv) follows; models_feda_tire.rs replays it.
+    let mut expected = VARIANTS.to_vec();
+    expected.push("FEDA_Pac02Tire");
+    assert_eq!(tires.collect::<Vec<_>>(), expected);
     let text = include_str!("models-tires-mount.csv");
     assert_eq!(text.lines().count(), VARIANTS.len());
     for (n, line) in text.lines().enumerate() {

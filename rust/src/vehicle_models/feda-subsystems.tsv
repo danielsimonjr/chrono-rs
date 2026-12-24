@@ -1,0 +1,11 @@
+feda	FEDA_AntirollBarRSD	Name	s	FEDA_AntirollBarRSD
+feda	FEDA_AntirollBarRSD	Type	s	Antirollbar
+feda	FEDA_AntirollBarRSD	Template	s	AntirollBarRSD
+feda	FEDA_AntirollBarRSD	Arm|Mass	n	15.02
+feda	FEDA_AntirollBarRSD	Arm|Inertia	v	0.49443183800000001,0.010999093,0.49443183800000001
+feda	FEDA_AntirollBarRSD	Arm|Length	n	0.625
+feda	FEDA_AntirollBarRSD	Arm|Width	n	-0.33000000000000002
+feda	FEDA_AntirollBarRSD	Arm|Radius	n	0.02
+feda	FEDA_AntirollBarRSD	Droplink|Height	n	-0.17043
+feda	FEDA_AntirollBarRSD	RSD|Spring Coefficient	n	19617.713100000001
+feda	FEDA_AntirollBarRSD	RSD|Damping Coefficient	n	750

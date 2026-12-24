@@ -10657,6 +10657,143 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
             transmission, clutch: clutch < 0 ? null : clutch, coupling };
     }
+    // The handle of the vehicle that wheeled_sync_add or vehicle_model_add installed, from their `size` values.
+    function syncedVehicle(size) {
+        check(size === 12);
+        const data = Array.from(geometryResult(wasm, size));
+        counts.bodies = data[0];
+        return {
+            chassis: data[1],
+            wheels: data.slice(2, 6),
+            brakes: data.slice(6, 10),
+            actuator: data[10],
+            powertrain: data[11] === 1,
+            // Driver inputs as ChDriver clamps them; NaN is rejected.
+            synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
+                check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
+            },
+            advance(step) {
+                check(Number.isFinite(step) && step > 0 && wasm.wheeled_sync_advance(step));
+            },
+            disconnectDriveline() {
+                check(wasm.wheeled_sync_disconnect());
+            },
+            // ChAutomaticTransmission::GetDriveMode: "forward", "neutral" or "reverse".
+            driveMode() {
+                const flags = wasm.wheeled_sync_flags();
+                check(flags >= 0);
+                return ["forward", "neutral", "reverse"][flags & 3];
+            },
+            // ChWheeledVehicle::ParkingBrake: true after applyParkingBrake(true), also when no axle locks.
+            parkingBrake() {
+                const flags = wasm.wheeled_sync_flags();
+                check(flags >= 0);
+                return (flags & 4) !== 0;
+            },
+            // True after disconnectDriveline.
+            isDrivelineDisconnected() {
+                const flags = wasm.wheeled_sync_flags();
+                check(flags >= 0);
+                return (flags & 8) !== 0;
+            },
+            // ChAutomaticTransmission::SetDriveMode: "forward" (first gear), "neutral" or "reverse", kept by
+            // the following synchronize calls.
+            setDriveMode(mode) {
+                const code = ["forward", "neutral", "reverse"].indexOf(mode);
+                check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
+            },
+            // ChVehicle::Relocate: the reference frame to [x, y] (m) at its height with yaw (rad), the vehicle
+            // bodies and their velocities turning with it.
+            relocate([x, y], yaw) {
+                check(wasm.wheeled_sync_relocate(x, y, yaw));
+            },
+            // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
+            // index; each call adds another one, up to 256 chassis loads.
+            setAerodynamicDrag(cd, area, airDensity) {
+                const index = wasm.wheeled_sync_aerodynamic_drag(cd, area, airDensity);
+                check(index >= 0);
+                return index;
+            },
+            // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
+            // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
+            addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
+                check(index >= 0);
+                return index;
+            },
+            setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                check(Number.isInteger(index) && index >= 0);
+                check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
+            },
+            // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
+            // after disconnectDriveline the axle clutches are disabled and transmit nothing.
+            lockAxleDifferential(axle, lock) {
+                check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
+            },
+            // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
+            lockCentralDifferential(lock) {
+                check(typeof lock === "boolean");
+                check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
+            },
+            // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
+            // suspension is not steerable; returns ParkingBrake.
+            applyParkingBrake(lock) {
+                check(typeof lock === "boolean");
+                const state = wasm.wheeled_sync_parking_brake(lock ? 1 : 0);
+                check(state >= 0);
+                return state === 1;
+            },
+            // GetSpindlePos, GetSpindleRot, GetSpindleLinVel, GetSpindleAngVel (world axes, m and rad/s),
+            // GetSpindleOmega and GetSteeringAngle (rad, positive to the left) of axle 0 (front) or 1.
+            spindle(axle, side) {
+                check(Number.isInteger(axle) && axle >= 0 && (side === "left" || side === "right"));
+                const size = wasm.wheeled_sync_spindle(axle, side === "right" ? 1 : 0);
+                check(size === 15);
+                const v = Array.from(geometryResult(wasm, size));
+                return {
+                    position: v.slice(0, 3), rotation: v.slice(3, 7), velocity: v.slice(7, 10),
+                    angularVelocity: v.slice(10, 13), omega: v[13], steeringAngle: v[14],
+                };
+            },
+            // GetWheelbase in metres.
+            wheelbase() {
+                const length = wasm.wheeled_sync_wheelbase();
+                check(length >= 0);
+                return length;
+            },
+            // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs.
+            enableBrakeLocking(lock) {
+                check(typeof lock === "boolean" && wasm.wheeled_sync_switch(0, lock ? 1 : 0));
+            },
+            // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
+            // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
+            setCollide(parts, state) {
+                const what = ["chassis", "chassisVehicle", "wheels"].indexOf(parts);
+                check(what >= 0 && typeof state === "boolean" && wasm.wheeled_sync_switch(what + 1, state ? 1 : 0));
+            },
+            // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
+            // default estimate has no arcsine (NaN in the compiled class).
+            limits() {
+                const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_limits()));
+                check(v.length === 1 || v.length === 2);
+                return { minTurningRadius: v[0], maxSteeringAngle: v.length === 2 ? v[1] : null };
+            },
+            // Reference frame, speed (m/s), spindle omegas (rad/s), gear, engine, transmission and
+            // driveshaft speeds (rad/s), powertrain output torque (N m) and mass (kg).
+            state() {
+                const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_state()));
+                check(v.length === 18);
+                return {
+                    position: v.slice(0, 3), rotation: v.slice(3, 7), speed: v[7], spindleOmegas: v.slice(8, 12),
+                    gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
+                    outputTorque: v[16], mass: v[17],
+                };
+            },
+        };
+    }
     function vehiclePose(options, height = 0) {
         check(options && typeof options === "object" && !Array.isArray(options));
         const { position = [0, 0, height], rotation = [1, 0, 0, 0], speed = 0 } = options;
@@ -11290,141 +11427,53 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 fields.push(name, text);
             }
             writeText(wasm, fields.join("\0"));
-            const size = wasm.wheeled_sync_add(...motion);
-            check(size === 12);
-            const data = Array.from(geometryResult(wasm, size));
-            counts.bodies = data[0];
-            return {
-                chassis: data[1],
-                wheels: data.slice(2, 6),
-                brakes: data.slice(6, 10),
-                actuator: data[10],
-                powertrain: data[11] === 1,
-                // Driver inputs as ChDriver clamps them; NaN is rejected.
-                synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
-                    check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
-                },
-                advance(step) {
-                    check(Number.isFinite(step) && step > 0 && wasm.wheeled_sync_advance(step));
-                },
-                disconnectDriveline() {
-                    check(wasm.wheeled_sync_disconnect());
-                },
-                // ChAutomaticTransmission::GetDriveMode: "forward", "neutral" or "reverse".
-                driveMode() {
-                    const flags = wasm.wheeled_sync_flags();
-                    check(flags >= 0);
-                    return ["forward", "neutral", "reverse"][flags & 3];
-                },
-                // ChWheeledVehicle::ParkingBrake: true after applyParkingBrake(true), also when no axle locks.
-                parkingBrake() {
-                    const flags = wasm.wheeled_sync_flags();
-                    check(flags >= 0);
-                    return (flags & 4) !== 0;
-                },
-                // True after disconnectDriveline.
-                isDrivelineDisconnected() {
-                    const flags = wasm.wheeled_sync_flags();
-                    check(flags >= 0);
-                    return (flags & 8) !== 0;
-                },
-                // ChAutomaticTransmission::SetDriveMode: "forward" (first gear), "neutral" or "reverse", kept by
-                // the following synchronize calls.
-                setDriveMode(mode) {
-                    const code = ["forward", "neutral", "reverse"].indexOf(mode);
-                    check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
-                },
-                // ChVehicle::Relocate: the reference frame to [x, y] (m) at its height with yaw (rad), the vehicle
-                // bodies and their velocities turning with it.
-                relocate([x, y], yaw) {
-                    check(wasm.wheeled_sync_relocate(x, y, yaw));
-                },
-                // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
-                // index; each call adds another one, up to 256 chassis loads.
-                setAerodynamicDrag(cd, area, airDensity) {
-                    const index = wasm.wheeled_sync_aerodynamic_drag(cd, area, airDensity);
-                    check(index >= 0);
-                    return index;
-                },
-                // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
-                // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
-                addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
-                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
-                    const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
-                    check(index >= 0);
-                    return index;
-                },
-                setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
-                    check(Number.isInteger(index) && index >= 0);
-                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
-                    check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
-                },
-                // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
-                // after disconnectDriveline the axle clutches are disabled and transmit nothing.
-                lockAxleDifferential(axle, lock) {
-                    check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
-                    check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
-                },
-                // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
-                lockCentralDifferential(lock) {
-                    check(typeof lock === "boolean");
-                    check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
-                },
-                // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
-                // suspension is not steerable; returns ParkingBrake.
-                applyParkingBrake(lock) {
-                    check(typeof lock === "boolean");
-                    const state = wasm.wheeled_sync_parking_brake(lock ? 1 : 0);
-                    check(state >= 0);
-                    return state === 1;
-                },
-                // GetSpindlePos, GetSpindleRot, GetSpindleLinVel, GetSpindleAngVel (world axes, m and rad/s),
-                // GetSpindleOmega and GetSteeringAngle (rad, positive to the left) of axle 0 (front) or 1.
-                spindle(axle, side) {
-                    check(Number.isInteger(axle) && axle >= 0 && (side === "left" || side === "right"));
-                    const size = wasm.wheeled_sync_spindle(axle, side === "right" ? 1 : 0);
-                    check(size === 15);
-                    const v = Array.from(geometryResult(wasm, size));
-                    return {
-                        position: v.slice(0, 3), rotation: v.slice(3, 7), velocity: v.slice(7, 10),
-                        angularVelocity: v.slice(10, 13), omega: v[13], steeringAngle: v[14],
-                    };
-                },
-                // GetWheelbase in metres.
-                wheelbase() {
-                    const length = wasm.wheeled_sync_wheelbase();
-                    check(length >= 0);
-                    return length;
-                },
-                // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs.
-                enableBrakeLocking(lock) {
-                    check(typeof lock === "boolean" && wasm.wheeled_sync_switch(0, lock ? 1 : 0));
-                },
-                // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
-                // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
-                setCollide(parts, state) {
-                    const what = ["chassis", "chassisVehicle", "wheels"].indexOf(parts);
-                    check(what >= 0 && typeof state === "boolean" && wasm.wheeled_sync_switch(what + 1, state ? 1 : 0));
-                },
-                // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
-                // default estimate has no arcsine (NaN in the compiled class).
-                limits() {
-                    const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_limits()));
-                    check(v.length === 1 || v.length === 2);
-                    return { minTurningRadius: v[0], maxSteeringAngle: v.length === 2 ? v[1] : null };
-                },
-                // Reference frame, speed (m/s), spindle omegas (rad/s), gear, engine, transmission and
-                // driveshaft speeds (rad/s), powertrain output torque (N m) and mass (kg).
-                state() {
-                    const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_state()));
-                    check(v.length === 18);
-                    return {
-                        position: v.slice(0, 3), rotation: v.slice(3, 7), speed: v[7], spindleOmegas: v.slice(8, 12),
-                        gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
-                        outputTorque: v[16], mass: v[17],
-                    };
-                },
+            return syncedVehicle(wasm.wheeled_sync_add(...motion));
+        },
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced") with the options of its
+        // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
+        // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
+        // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
+        // "manualShafts"), drive ("fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"), brake ("simple",
+        // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
+        // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
+        // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
+        // density kg/m^3] and brakeLocking. The tires are fitted; options that the port does not build yet throw.
+        addVehicleModel(name, options = {}) {
+            check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
+            check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+            const choices = {
+                contactMethod: ["contact", ["nsc", "smc"]],
+                chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+                brake: ["brake", ["simple", "shafts"]],
+                drive: ["drive", ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]],
+                steering: ["steering", ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]],
+                engine: ["engine", ["shafts", "simpleMap", "simple"]],
+                transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
+                    "manualShafts"]],
+                tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf",
+                    "ancfLumped", "reissner"]],
             };
+            const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
+                rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
+                aerodynamicDrag: ["drag", 3] };
+            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
+            const fields = [name];
+            for (const [key, value] of Object.entries(options)) {
+                if (Object.hasOwn(choices, key)) {
+                    const code = choices[key][1].indexOf(value);
+                    check(code >= 0);
+                    fields.push(`${choices[key][0]}=${code}`);
+                } else if (Object.hasOwn(numbers, key)) {
+                    const list = numbers[key][1] === 1 ? [value] : value;
+                    check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+                    fields.push(`${numbers[key][0]}=${list.join(",")}`);
+                } else {
+                    check(Object.hasOwn(flags, key) && typeof value === "boolean");
+                    fields.push(`${flags[key]}=${value ? 1 : 0}`);
+                }
+            }
+            writeText(wasm, fields.join("\0"));
+            return syncedVehicle(wasm.vehicle_model_add());
         },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");
@@ -29033,6 +29082,18 @@ export async function createVehicleModels(source) {
             return JSON.parse(get(9 + kinds.indexOf(vis), name));
         },
         tir(file) { return get(2, file); },
+        // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
+        // pressure in Pa, and the description with that file.
+        fedaPac02File(pressure) {
+            check(Number.isFinite(pressure));
+            return wasm.vehicle_model_feda_pac02_file(pressure);
+        },
+        fedaPac02Json(pressure) {
+            check(Number.isFinite(pressure));
+            const n = wasm.vehicle_model_feda_pac02_json(pressure);
+            check(n > 0);
+            return pathString(wasm, n);
+        },
     };
 }
 
