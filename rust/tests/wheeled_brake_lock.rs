@@ -176,6 +176,9 @@ fn match_bodies(s: &Scene, layout: &Layout, start: &[f64]) -> Vec<usize> {
     map
 }
 
+/// The state, the brake torques, the brake speeds and the lock flags before a Synchronize.
+type Row = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<bool>);
+
 fn braking(k: usize) -> f64 {
     if (3..11).contains(&k) {
         1.
@@ -186,10 +189,7 @@ fn braking(k: usize) -> f64 {
 
 /// Step the vehicle through the schedule of the generator; returns per step the state, the brake torques, the brake
 /// speeds and the lock flags before its Synchronize.
-fn run(
-    compiled_quirks: bool,
-    bodies: Option<&[usize]>,
-) -> Vec<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<bool>)> {
+fn run(compiled_quirks: bool, bodies: Option<&[usize]>) -> Vec<Row> {
     let mut s = scene(0., OMEGA, true);
     let identity: Vec<usize> = (0..s.world.bodies().len()).collect();
     let bodies = bodies.unwrap_or(&identity);
