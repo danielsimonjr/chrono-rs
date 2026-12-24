@@ -201,7 +201,9 @@ pub struct WheeledVehicleNode {
     /// (`ChVehicleCosimWheeledVehicleNode.cpp` lines 54-55). The default
     /// turns them at `-speed`, so that the wheels roll forward at the rig's
     /// wheel speed, as the drawbar-pull rig documents. It also gives the
-    /// brakes the torque of the last Update ([WheeledVehicle::set_brake_lag]).
+    /// brakes, the engine and the torque converter the torques of the last
+    /// Update ([WheeledVehicle::set_brake_lag],
+    /// [WheeledVehicle::set_powertrain_lag]).
     pub compiled_quirks: bool,
     driver: NodeDriver,
     /// The inputs of the last `PreAdvance`.
@@ -333,7 +335,7 @@ impl WheeledMbs for WheeledVehicleNode {
         let mut train = Train::default();
         let mut links = Couplings::default();
         let frame = Frame::new(origin, Quat::from_axis_angle(Vec3::Z, self.init_yaw));
-        let car = WheeledVehicle::install(
+        let mut car = WheeledVehicle::install(
             &self.spec,
             self.power.as_ref(),
             (&mut world, &mut train, &mut links),
@@ -344,6 +346,9 @@ impl WheeledMbs for WheeledVehicleNode {
         if self.compiled_quirks {
             car.set_brake_lag(&mut world, true)
                 .ok_or(CosimError::Invalid("the brakes of the vehicle"))?;
+            // The node system is a ChSystemSMC (ChVehicleCosimWheeledMBSNode.cpp:40), which never updates before a
+            // step: the engine and the converter apply the torques of the last Update.
+            car.set_powertrain_lag(true);
         }
         let [fl, fr] = car.car.front.spindles();
         let [rl, rr] = car.car.rear.spindles();

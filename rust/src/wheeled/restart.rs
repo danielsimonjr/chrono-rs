@@ -150,7 +150,7 @@ impl WheeledVehicle {
     /// not have, a negative time since the shift, a throttle outside [0, 1], a vehicle without a powertrain or a
     /// steering state that its steering does not take.
     pub fn restart_from(
-        &self,
+        &mut self,
         world: &mut System,
         train: &mut Train,
         state: &VehicleState,
@@ -229,8 +229,12 @@ impl WheeledVehicle {
         gearbox.elapsed = state.shift_elapsed;
         gearbox.output_torque = state.output_torque;
         shafts.engines.get_mut(power.engine)?.throttle = state.throttle;
+        // The recorded state is one at the end of a step: its torques are those of the last update
+        // ([Self::set_powertrain_lag]).
+        let torques = power.element_torques(&shafts)?;
         *world = scene;
         *train = shafts;
+        self.last_update = Some(torques);
         Some(())
     }
 }

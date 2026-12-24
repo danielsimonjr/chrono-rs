@@ -11613,6 +11613,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             setBrakeLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(5, lag ? 1 : 0));
             },
+            // WheeledVehicle::set_powertrain_lag: the shaft engine and torque converter apply the torques of the
+            // state after the previous step (engine speed before Synchronize, throttle of the synchronization
+            // before), as the compiled ChSystem does without contacts; off by default.
+            setPowertrainLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(6, lag ? 1 : 0));
+            },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
             setCollide(parts, state) {
