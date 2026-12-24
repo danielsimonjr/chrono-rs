@@ -22,6 +22,7 @@ mod proximity;
 mod remove;
 pub use callbacks::{BroadphaseCallback, NarrowphaseCallback};
 pub use proximity::AddProximityCallback;
+pub use remove::{BodyCounts, ShaftCounts};
 mod ray;
 pub use ray::{RayFilter, RayHit};
 mod mesh_step;
@@ -1083,6 +1084,10 @@ pub struct CompiledQuirks {
     /// (ChSystem.h:356-358) then return 0 for 0 and 4294967294 for -2. The header promises the Chrono count, so the
     /// default takes the clamped one.
     pub raw_thread_counts: bool,
+    /// Count the sleeping bodies in [System::shaft_counts], as ChSystem::GetNumShaftsSleeping does: it returns
+    /// `assembly.GetNumBodiesSleeping()` (ChSystem.h:496) where ChAssembly::GetNumShaftsSleeping (ChAssembly.h:179)
+    /// counts shafts.
+    pub shaft_sleep_counts_bodies: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].

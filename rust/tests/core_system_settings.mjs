@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("core-system-settings.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 14);
+assert.equal(rows.length, 16);
 // Absolute tolerance, declared before the comparison: the getters copy values; one step multiplies by the step twice.
 const TOLERANCE = 1e-15;
 const check = (id, got) => {
@@ -46,6 +46,17 @@ sys.reset([0, 0, 0]);
 const before = sys.systemName().length;
 sys.setSystemName("rig");
 check(13, [before, sys.systemName().length, 0]);
+sys.setCompiledQuirks({ shaftSleepCountsBodies: true });
+sys.setSleepingAllowed(true);
+sys.addBody({ fixed: true });
+const asleep = sys.addBody({ mass: 1 });
+sys.addBody({ mass: 1 });
+sys.setAsleep(asleep, true);
+const shafts = sys.shaftCounts(), bodies = sys.itemCounts();
+check(14, [shafts.shafts, shafts.sleeping, shafts.fixed]);
+check(15, [shafts.total, bodies.sleeping, bodies.fixed]);
+sys.setCompiledQuirks({});
+assert.deepEqual(sys.shaftCounts(), { shafts: 0, sleeping: 0, fixed: 0, total: 0 });
 
 // The default takes the clamped Chrono count; refused values change nothing.
 sys.setNumThreads(-2, 3);
@@ -63,4 +74,5 @@ assert.throws(() => sys.setChTime(NaN));
 assert.throws(() => sys.setChTime(Infinity));
 assert.equal(sys.time, 1.5);
 assert.throws(() => sys.setCompiledQuirks({ rawThreadCounts: 1 }));
+assert.throws(() => sys.setCompiledQuirks({ shaftSleepCountsBodies: 1 }));
 console.log(`system settings: ${rows.length} rows, Wasm matches`);

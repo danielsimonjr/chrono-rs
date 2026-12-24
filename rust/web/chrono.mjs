@@ -3065,6 +3065,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Springs of addSpring, addSpringAt and addTsda.
         removeSpring: spring => removeLink(2, spring),
         removeTorsion: link => removeLink(3, link),
+        // ChSystem::RemoveAllLinks: every joint, spring and torsion link; refused when a load reads a joint.
+        removeAllLinks() { check(wasm.system_remove?.(5, 0)); },
+        // ChSystem::RemoveAllBodies: refused while a link, a load, a wheel or SCM terrain uses a body.
+        removeAllBodies() {
+            check(wasm.system_remove?.(4, 0));
+            counts.removed = removedBodies(wasm, counts.bodies);
+        },
         // ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks (joints,
         // springs and torsion links).
         itemCounts() {
@@ -3072,6 +3079,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(data.length === 5);
             const [bodies, active, sleeping, fixed, links] = data;
             return { bodies, active, sleeping, fixed, links };
+        },
+        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: the rigid world holds no
+        // shaft, so all are 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
+        shaftCounts() {
+            const [shafts, sleeping, fixed, total] = geometryResult(wasm, wasm.system_shaft_counts());
+            return { shafts, sleeping, fixed, total };
         },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {
@@ -3101,12 +3114,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
-        // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does.
+        // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
-            const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, ...unknown } = options;
-            check(!Object.keys(unknown).length && [cachedWeight, psorMassFactor, rawThreadCounts].every(f => typeof f === "boolean"));
-            check(wasm.system_set_compiled_quirks((cachedWeight ? 1 : 0) | (psorMassFactor ? 2 : 0) | (rawThreadCounts ? 4 : 0)));
+            const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
+                ...unknown } = options;
+            const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies];
+            check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
+            check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
         forceUpdate() { wasm.system_force_update(); },
         // ChSystem::SetSleepingAllowed: slow bodies fall asleep; links and contacts wake them.

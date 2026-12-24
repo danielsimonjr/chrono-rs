@@ -123,7 +123,8 @@ pub extern "C" fn body_set_mass(id: usize, mass: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(|body| body.set_mass(mass)))
 }
 
-/// ChSystem::RemoveBody (kind 0) or RemoveLink for a joint (1), a spring (2) or a torsion link (3) by its index.
+/// ChSystem::RemoveBody (kind 0) or RemoveLink for a joint (1), a spring (2) or a torsion link (3) by its index;
+/// ChSystem::RemoveAllBodies (4) or RemoveAllLinks (5), which ignore `id`.
 #[no_mangle]
 pub extern "C" fn system_remove(kind: u32, id: usize) -> bool {
     WORLD.with_borrow_mut(|world| match kind {
@@ -131,6 +132,8 @@ pub extern "C" fn system_remove(kind: u32, id: usize) -> bool {
         1 => world.remove_joint(id),
         2 => world.remove_spring(id),
         3 => world.remove_torsion(id),
+        4 => world.remove_all_bodies(),
+        5 => world.remove_all_links(),
         _ => false,
     })
 }
@@ -139,6 +142,17 @@ pub extern "C" fn system_remove(kind: u32, id: usize) -> bool {
 #[no_mangle]
 pub extern "C" fn body_present(id: usize) -> bool {
     WORLD.with_borrow(|world| world.body(id).is_some())
+}
+
+/// Write ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: 4 values.
+#[no_mangle]
+pub extern "C" fn system_shaft_counts() -> usize {
+    let c = WORLD.with_borrow(System::shaft_counts);
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([c.shafts, c.sleeping, c.fixed, c.total].map(|n| n as f64));
+        out.len()
+    })
 }
 
 /// Write ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks.
@@ -215,17 +229,18 @@ pub extern "C" fn system_num_threads() -> usize {
 }
 
 /// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`,
-/// 4 `CompiledQuirks::raw_thread_counts`.
+/// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 7 {
+    if bits > 15 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
         cached_weight: bits & 1 != 0,
         psor_mass_factor: bits & 2 != 0,
         raw_thread_counts: bits & 4 != 0,
+        shaft_sleep_counts_bodies: bits & 8 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true

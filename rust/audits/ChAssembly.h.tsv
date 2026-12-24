@@ -19,9 +19,9 @@ RemoveLink()	104	rust/src/physics/remove.rs System::remove_joint, remove_spring,
 RemoveMesh()	107	missing	missing	missing
 RemoveOtherPhysicsItem()	110	missing	missing	missing
 Remove()	112	missing	missing	missing
-RemoveAllBodies()	115	missing	missing	missing
+RemoveAllBodies()	115	rust/src/physics/remove.rs System::remove_all_bodies	removeAllBodies	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a link uses a body.
 RemoveAllShafts()	117	missing	missing	missing
-RemoveAllLinks()	119	missing	missing	missing
+RemoveAllLinks()	119	rust/src/physics/remove.rs System::remove_all_links	removeAllLinks	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a load reads a joint.
 RemoveAllMeshes()	122	missing	missing	missing
 RemoveAllOtherPhysicsItems()	125	missing	missing	missing
 GetBodies()	128	rust/src/chrono_archive/simulation.rs Simulation::bodies	step().bodies	rust/tests/archive_free.rs + rust/tests/archive_free.mjs (not named) — Read-only snapshots of supported rigid bodies in archive order.
@@ -42,10 +42,10 @@ GetNumBodies()	164	rust/src/physics/remove.rs System::body_counts	itemCounts	rus
 GetNumBodiesActive()	167	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
 GetNumBodiesSleeping()	170	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The table holds no sleeping body after a step.
 GetNumBodiesFixed()	173	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
-GetNumShafts()	176	missing	missing	missing
-GetNumShaftsSleeping()	179	missing	missing	missing
-GetNumShaftsFixed()	182	missing	missing	missing
-GetNumShaftsTotal()	185	missing	missing	missing
+GetNumShafts()	176	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::shafts	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts.
+GetNumShaftsSleeping()	179	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::sleeping	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 without shafts: ChAssembly counts its shafts; the default of System::shaft_counts follows it.
+GetNumShaftsFixed()	182	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::fixed	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts.
+GetNumShaftsTotal()	185	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::total	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts, also under the quirk.
 GetNumLinks()	188	rust/src/physics/remove.rs System::link_count	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — Joints, springs and torsion links.
 GetNumLinksActive()	191	missing	missing	missing
 GetNumMeshes()	194	missing	missing	missing

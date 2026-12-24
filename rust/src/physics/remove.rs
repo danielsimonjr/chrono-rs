@@ -23,6 +23,16 @@ pub struct BodyCounts {
     pub fixed: usize,
 }
 
+/// ChSystem::GetNumShafts (active shafts), GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal, which is
+/// the sum of the shafts of ChAssembly and not of these three getters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaftCounts {
+    pub shafts: usize,
+    pub sleeping: usize,
+    pub fixed: usize,
+    pub total: usize,
+}
+
 impl BodyCounts {
     pub fn total(&self) -> usize {
         self.active + self.sleeping + self.fixed
@@ -134,6 +144,48 @@ impl System {
         true
     }
 
+    /// ChSystem::RemoveAllLinks: [Self::remove_joint], [Self::remove_spring] and [Self::remove_torsion] for every link
+    /// not yet removed. Returns false without a change when a load of the system reads one of the joints.
+    pub fn remove_all_links(&mut self) -> bool {
+        let joints: Vec<usize> = (0..self.joints.len())
+            .filter(|i| !self.removed_links.joints.contains(i))
+            .collect();
+        if joints
+            .iter()
+            .any(|&i| self.link_loads.iter().any(|load| load.joint() == Some(i)))
+        {
+            return false;
+        }
+        for i in joints {
+            self.remove_joint(i);
+        }
+        for i in 0..self.springs.len() {
+            self.remove_spring(i);
+        }
+        for i in 0..self.torsion.len() {
+            self.remove_torsion(i);
+        }
+        true
+    }
+
+    /// ChSystem::RemoveAllBodies: [Self::remove_body] for every body not yet removed. Returns false without a change
+    /// when an item of the system still uses one of them, as [Self::remove_body] does; call
+    /// [Self::remove_all_links] first.
+    pub fn remove_all_bodies(&mut self) -> bool {
+        let bodies: Vec<usize> = (0..self.bodies.len())
+            .filter(|&i| !self.bodies[i].removed)
+            .collect();
+        if bodies.iter().any(|&i| self.uses_body(i)) {
+            return false;
+        }
+        let backup = self.clone();
+        if !bodies.into_iter().all(|i| self.remove_body(i)) {
+            *self = backup;
+            return false;
+        }
+        true
+    }
+
     /// ChSystem::GetNumBodiesActive, GetNumBodiesSleeping and GetNumBodiesFixed at the current state.
     pub fn body_counts(&self) -> BodyCounts {
         let mut counts = BodyCounts::default();
@@ -147,6 +199,20 @@ impl System {
             }
         }
         counts
+    }
+
+    /// ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal. The rigid world holds
+    /// no shaft (shafts step in rust/src/shaft.rs, outside it), so every count is 0, except the sleeping count with
+    /// [super::CompiledQuirks::shaft_sleep_counts_bodies], which is that of the bodies.
+    pub fn shaft_counts(&self) -> ShaftCounts {
+        ShaftCounts {
+            sleeping: if self.compiled_quirks.shaft_sleep_counts_bodies {
+                self.body_counts().sleeping
+            } else {
+                0
+            },
+            ..ShaftCounts::default()
+        }
     }
 
     /// ChSystem::GetNumLinks: joints, springs and torsion links that were not removed.

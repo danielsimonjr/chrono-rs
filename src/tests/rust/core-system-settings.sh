@@ -5,7 +5,9 @@
 # (-2, 3, 0), (3, 2, 5) and (2, -1, 7); cases 7 to 9 the gravity after SetGravityX, SetGravityY and SetGravityZ; case
 # 10 GetChTime after SetChTime(2.5); cases 11 and 12 the time, the height and the vertical speed of a free 1 kg ChBody
 # after one step of 0.01 s under SetGravityY from SetChTime(2.5) and SetChTime(-1.25); case 13 the length of GetName
-# by default and after SetName("rig"), then 0.
+# by default and after SetName("rig"), then 0; case 14 GetNumShafts, GetNumShaftsSleeping and GetNumShaftsFixed, case
+# 15 GetNumShaftsTotal, GetNumBodiesSleeping and GetNumBodiesFixed of a system with sleeping allowed, a fixed body, a
+# body put to sleep with SetSleeping(true) and a free body, and no shaft.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono_core build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -69,6 +71,17 @@ int main() {
     const double before = static_cast<double>(sys.GetName().size());
     sys.SetName("rig");
     row(13, before, static_cast<double>(sys.GetName().size()), 0);
+    sys.SetSleepingAllowed(true);
+    auto fixed = chrono_types::make_shared<ChBody>();
+    fixed->SetFixed(true);
+    sys.AddBody(fixed);
+    auto asleep = chrono_types::make_shared<ChBody>();
+    sys.AddBody(asleep);
+    sys.AddBody(chrono_types::make_shared<ChBody>());
+    asleep->SetSleeping(true);
+    sys.Setup();
+    row(14, sys.GetNumShafts(), sys.GetNumShaftsSleeping(), sys.GetNumShaftsFixed());
+    row(15, sys.GetNumShaftsTotal(), sys.GetNumBodiesSleeping(), sys.GetNumBodiesFixed());
     return 0;
 }
 CPP

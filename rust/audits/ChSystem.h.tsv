@@ -72,9 +72,9 @@ RemoveLink(std::shared_ptr<ChLinkBase> link)	420	rust/src/physics/remove.rs Syst
 RemoveMesh(std::shared_ptr<fea::ChMesh> mesh)	424	missing	missing	missing — No FEA mesh in the rigid world.
 RemoveOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	428	missing	missing	missing — No generic item list.
 Remove(std::shared_ptr<ChPhysicsItem> item)	431	missing	missing	missing — No removal.
-RemoveAllBodies()	434	missing	missing	missing — No removal.
+RemoveAllBodies()	434	rust/src/physics/remove.rs System::remove_all_bodies	removeAllBodies	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a link uses a body.
 RemoveAllShafts()	436	missing	missing	missing — No shaft in the rigid world.
-RemoveAllLinks()	438	rust/src/physics.rs System::joints	missing	missing — Clear the public Vec; no test.
+RemoveAllLinks()	438	rust/src/physics/remove.rs System::remove_all_links	removeAllLinks	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a load reads a joint.
 RemoveAllMeshes()	441	missing	missing	missing — No FEA mesh in the rigid world.
 RemoveAllOtherPhysicsItems()	444	missing	missing	missing — No generic item list.
 GetBodies() const	447	rust/src/physics.rs System::bodies	missing	rust/tests/archive_anchor.rs — A slice of bodies.
@@ -95,10 +95,10 @@ GetNumBodies() const	481	rust/src/physics/remove.rs System::body_counts	itemCoun
 GetNumBodiesActive() const	484	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
 GetNumBodiesSleeping() const	487	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The table holds no sleeping body after a step.
 GetNumBodiesFixed() const	490	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
-GetNumShafts() const	493	missing	missing	missing — No shaft in the rigid world.
-GetNumShaftsSleeping() const	496	missing	missing	missing — No shaft in the rigid world. The C++ body returns assembly.GetNumBodiesSleeping(), not GetNumShaftsSleeping().
-GetNumShaftsFixed() const	499	missing	missing	missing — No shaft in the rigid world.
-GetNumShaftsTotal() const	502	missing	missing	missing — No shaft in the rigid world.
+GetNumShafts() const	493	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::shafts	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts.
+GetNumShaftsSleeping() const	496	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::sleeping	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — The compiled value counts the sleeping bodies (CompiledQuirks::shaft_sleep_counts_bodies); the default counts shafts.
+GetNumShaftsFixed() const	499	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::fixed	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts.
+GetNumShaftsTotal() const	502	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::total	shaftCounts	rust/tests/core_system_settings.rs + rust/tests/core_system_settings.mjs — 0 against the compiled ChSystemNSC without shafts, also under the quirk.
 GetNumLinks() const	505	rust/src/physics/remove.rs System::link_count	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — Joints, springs and torsion links.
 GetNumLinksActive() const	508	missing	missing	missing — No disabled links.
 GetNumMeshes() const	511	missing	missing	missing — No FEA mesh in the rigid world.

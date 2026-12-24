@@ -40,7 +40,7 @@ fn threads(sys: &System) -> [f64; 3] {
 #[test]
 fn settings_replay_compiled_system() {
     let rows = rows();
-    assert_eq!(rows.len(), 14);
+    assert_eq!(rows.len(), 16);
     let mut sys = System::default();
     let g = sys.gravity;
     check(&rows, 0, [g.x, g.y, g.z]);
@@ -80,6 +80,32 @@ fn settings_replay_compiled_system() {
     let before = sys.name().len() as f64;
     assert!(sys.set_name("rig"));
     check(&rows, 13, [before, sys.name().len() as f64, 0.]);
+    // The compiled ChSystem::GetNumShaftsSleeping counts the sleeping bodies.
+    sys.set_compiled_quirks(CompiledQuirks {
+        shaft_sleep_counts_bodies: true,
+        ..Default::default()
+    });
+    sys.set_sleeping_allowed(true);
+    let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
+    fixed.fixed = true;
+    sys.add_body(fixed);
+    let asleep = sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    sys.body_mut(asleep).unwrap().sleep.asleep = true;
+    let (shafts, bodies) = (sys.shaft_counts(), sys.body_counts());
+    check(
+        &rows,
+        14,
+        [shafts.shafts, shafts.sleeping, shafts.fixed].map(|n| n as f64),
+    );
+    check(
+        &rows,
+        15,
+        [shafts.total, bodies.sleeping, bodies.fixed].map(|n| n as f64),
+    );
+    // The rigid world holds no shaft: by default every shaft count is 0.
+    sys.set_compiled_quirks(CompiledQuirks::default());
+    assert_eq!(sys.shaft_counts(), Default::default());
 }
 
 #[test]

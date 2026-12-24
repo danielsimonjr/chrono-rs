@@ -8,7 +8,8 @@ use crate::math::Vec3;
 const PRESET_GRAVITY: f64 = 9.8;
 
 impl System {
-    /// `ChSystem::GetName`: empty until set, as for a system made with the default name.
+    /// `ChSystem::GetName`: empty until set, as for a system made with the default name. A clone keeps the name,
+    /// where `ChSystem(const ChSystem&)` appends `_copy` to a name that is not empty (ChSystem.cpp:103-104).
     pub fn name(&self) -> &str {
         &self.name
     }
