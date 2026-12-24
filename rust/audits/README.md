@@ -70,7 +70,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/citybus | 17 | 219 | 107 | 16 | 96 | 47.3% |
 | src/chrono_models/vehicle/duro | 14 | 189 | 53 | 0 | 136 | 72.0% |
 | src/chrono_models/vehicle/feda | 16 | 211 | 154 | 3 | 54 | 26.0% |
-| src/chrono_models/vehicle/gator | 17 | 157 | 88 | 16 | 53 | 37.6% |
+| src/chrono_models/vehicle/gator | 17 | 157 | 54 | 16 | 87 | 61.7% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 63 | 15 | 56 | 47.1% |
 | src/chrono_models/vehicle/generic | 4 | 34 | 24 | 2 | 8 | 25.0% |
 | src/chrono_models/vehicle/generic/brake | 2 | 7 | 2 | 0 | 5 | 71.4% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 11044 | 2710 | 16593 | 60.0% |
+| **All folders** | 1523 | 30347 | 11010 | 2710 | 16627 | 60.2% |
 
 ## Entries by header
 
@@ -876,10 +876,10 @@ item or a test that never names the item.
 | [Gator_EngineSimple.h](Gator_EngineSimple.h.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [Gator_EngineSimpleMap.h](Gator_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [Gator_RackPinion.h](Gator_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [Gator_RigidSuspension.h](Gator_RigidSuspension.h.tsv) | 9 | 8 | 1 | 0 | 8 / 1 / 0 | 8 / 1 / 0 | 8 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Gator_RigidSuspension.h](Gator_RigidSuspension.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Gator_RigidTire.h](Gator_RigidTire.h.tsv) | 12 | 0 | 2 | 10 | 0 / 2 / 10 | 0 / 2 / 10 | 0 / 2 / 10 | 100.0% | 100.0% | 100.0% |
-| [Gator_SimpleDriveline.h](Gator_SimpleDriveline.h.tsv) | 10 | 9 | 1 | 0 | 9 / 1 / 0 | 9 / 1 / 0 | 9 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [Gator_SingleWishbone.h](Gator_SingleWishbone.h.tsv) | 18 | 17 | 1 | 0 | 17 / 1 / 0 | 17 / 1 / 0 | 17 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Gator_SimpleDriveline.h](Gator_SimpleDriveline.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
+| [Gator_SingleWishbone.h](Gator_SingleWishbone.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [Gator_TMeasyTire.h](Gator_TMeasyTire.h.tsv) | 18 | 8 | 2 | 8 | 8 / 2 / 8 | 8 / 2 / 8 | 8 / 2 / 8 | 50.0% | 50.0% | 50.0% |
 | [Gator_Vehicle.h](Gator_Vehicle.h.tsv) | 15 | 14 | 1 | 0 | 14 / 1 / 0 | 14 / 1 / 0 | 14 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [Gator_Wheel.h](Gator_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 11044 | 2710 | 16593 | 8764 / 2714 / 18869 | 10103 / 2720 / 17524 | 10233 / 2765 / 17349 | 68.3% | 63.4% | 62.9% |
+| **All reviewed declarations** | 30347 | 11010 | 2710 | 16627 | 8730 / 2714 / 18903 | 10069 / 2720 / 17558 | 10199 / 2765 / 17383 | 68.4% | 63.6% | 63.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

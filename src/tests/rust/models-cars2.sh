@@ -20,9 +20,30 @@
 #        strut mass, inertia, radius; tierod bodies flag (1 or 0), tierod mass,
 #        radius, inertia; tierod chassis and upright points, spring chassis
 #        and upright points, shock chassis and upright points; axle inertia,
-#        camber and toe [rad], spring and shock rest lengths [m], GetTrack [m].
+#        camber and toe [rad], spring and shock rest lengths [m], GetTrack [m];
+#      kind 2 SingleWishbone (55): spindle mass, COM, inertia, radius, width;
+#        upright mass, COM, moments and products of inertia, radius; control
+#        arm mass, COM, moments, products, radius, chassis and upright points;
+#        tierod chassis and upright points, shock chassis and arm points; axle
+#        inertia, camber and toe [rad], shock rest length [m], spring and
+#        damping coefficients of the linear spring-damper;
+#      kind 3 RigidSuspension (10): spindle mass, COM, inertia, radius, width,
+#        axle inertia;
+#      kind 4 Gator_SimpleDriveline (2): driven axle count and the maximum
+#        bias of its limited-slip differential (m_diff_bias); the template
+#        name GatorCustomDriveline goes into the table as the port key
+#        "Template Name" of a SimpleDrivelineXWD description, whose law is
+#        that of the class with one driven axle.
 #    Variants: 0 BMW_E90_AntiRollBarFront, 1 BMW_E90_AntiRollBarRear, 2
-#    BMW_E90_MacPhersonStrut.
+#    BMW_E90_MacPhersonStrut, 3 Gator_SingleWishbone, 4 Gator_RigidSuspension,
+#    5 Gator_SimpleDriveline.
+#  - cars2-driveline.csv: Gator_SimpleDriveline::Synchronize on two axle
+#    shafts: case, left and right shaft speeds [rad/s], driveshaft torque
+#    [N.m], then GetOutputDriveshaftSpeed [rad/s], GetSpindleTorque of the
+#    left and right spindle of the driven axle (1) and of the left spindle of
+#    axle 0 [N.m]. Cases 0 to 15 sweep the speed difference across the bias
+#    ramp (0.25 to 0.5 rad/s), sign changes, zero speed and negative torque;
+#    case 16 calls Disconnect after case 15 and synchronizes again.
 #  - cars2-forces.csv: forces [N] of the spring and shock functors, positive
 #    in extension as ChLinkTSDA applies them: variant, element (0 spring, 1
 #    shock), length [m], velocity [m/s], force. Springs at rest from 0.1 m
@@ -59,6 +80,11 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/bmw/BMW_E90_AntiRollBarFront.h"
 #include "chrono_models/vehicle/bmw/BMW_E90_AntiRollBarRear.h"
 #include "chrono_models/vehicle/bmw/BMW_E90_MacPhersonStrut.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/SingleWishbone.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/RigidSuspension.h"
+#include "chrono_models/vehicle/gator/Gator_SingleWishbone.h"
+#include "chrono_models/vehicle/gator/Gator_RigidSuspension.h"
+#include "chrono_models/vehicle/gator/Gator_SimpleDriveline.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -179,6 +205,90 @@ static std::vector<double> strut_values(M& x) {
     return v;
 }
 
+// ---- SingleWishbone
+using S = ChSingleWishbone;
+static void arm(Doc& d, const std::string& p, double mass, const ChVector3d& com, const ChVector3d& moments,
+                const ChVector3d& products, double radius) {
+    d.n(p + "|Mass", mass);
+    d.v3(p + "|COM", com);
+    d.v3(p + "|Moments of Inertia", moments);
+    d.v3(p + "|Products of Inertia", products);
+    d.n(p + "|Radius", radius);
+}
+static Doc single_doc(const std::string& vehicle, const std::string& name, S& x, bool) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "SingleWishbone");
+    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
+    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
+    d.n("Spindle|Mass", x.getSpindleMass());
+    d.v3("Spindle|COM", x.getLocation(S::SPINDLE));
+    d.v3("Spindle|Inertia", x.getSpindleInertia());
+    d.n("Spindle|Radius", x.getSpindleRadius());
+    d.n("Spindle|Width", x.getSpindleWidth());
+    arm(d, "Upright", x.getUprightMass(), x.getLocation(S::UPRIGHT), x.getUprightInertiaMoments(),
+        x.getUprightInertiaProducts(), x.getUprightRadius());
+    arm(d, "Control Arm", x.getCAMass(), x.getLocation(S::CA_CM), x.getCAInertiaMoments(), x.getCAInertiaProducts(),
+        x.getCARadius());
+    d.v3("Control Arm|Location Chassis", x.getLocation(S::CA_C));
+    d.v3("Control Arm|Location Upright", x.getLocation(S::CA_U));
+    if (x.UseTierodBodies() || x.getCABushingData() || x.getTierodBushingData())
+        throw std::runtime_error("tierod bodies and bushings are not exported");
+    d.v3("Tierod|Location Chassis", x.getLocation(S::TIEROD_C));
+    d.v3("Tierod|Location Upright", x.getLocation(S::TIEROD_U));
+    d.v3("Shock|Location Chassis", x.getLocation(S::STRUT_C));
+    d.v3("Shock|Location Arm", x.getLocation(S::STRUT_A));
+    auto* f = dynamic_cast<utils::LinearSpringDamperForce*>(x.getShockForceFunctor().get());
+    if (!f)
+        throw std::runtime_error("unexpected shock functor");
+    d.n("Shock|Free Length", x.getShockRestLength());
+    d.n("Shock|Spring Coefficient", f->m_k);
+    d.n("Shock|Damping Coefficient", f->m_c);
+    d.n("Axle|Inertia", x.getAxleInertia());
+    return d;
+}
+
+static std::vector<double> single_values(S& x) {
+    std::vector<double> v{x.getSpindleMass()};
+    push(v, x.getLocation(S::SPINDLE));
+    push(v, x.getSpindleInertia());
+    v.insert(v.end(), {x.getSpindleRadius(), x.getSpindleWidth(), x.getUprightMass()});
+    push(v, x.getLocation(S::UPRIGHT));
+    push(v, x.getUprightInertiaMoments());
+    push(v, x.getUprightInertiaProducts());
+    v.insert(v.end(), {x.getUprightRadius(), x.getCAMass()});
+    push(v, x.getLocation(S::CA_CM));
+    push(v, x.getCAInertiaMoments());
+    push(v, x.getCAInertiaProducts());
+    v.push_back(x.getCARadius());
+    for (auto p : {S::CA_C, S::CA_U, S::TIEROD_C, S::TIEROD_U, S::STRUT_C, S::STRUT_A})
+        push(v, x.getLocation(p));
+    auto* f = dynamic_cast<utils::LinearSpringDamperForce*>(x.getShockForceFunctor().get());
+    v.insert(v.end(), {x.getAxleInertia(), x.getCamberAngle(), x.getToeAngle(), x.getShockRestLength(),
+                       f ? f->m_k : NAN, f ? f->m_c : NAN});
+    return v;
+}
+
+// ---- RigidSuspension
+static Doc rigid_doc(const std::string& vehicle, const std::string& name, ChRigidSuspension& x, bool) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "RigidSuspension");
+    d.n("Spindle|Mass", x.getSpindleMass());
+    d.v3("Spindle|COM", x.getLocation(ChRigidSuspension::SPINDLE));
+    d.v3("Spindle|Inertia", x.getSpindleInertia());
+    d.n("Spindle|Radius", x.getSpindleRadius());
+    d.n("Spindle|Width", x.getSpindleWidth());
+    d.n("Axle|Inertia", x.getAxleInertia());
+    return d;
+}
+
+static std::vector<double> rigid_values(ChRigidSuspension& x) {
+    std::vector<double> v{x.getSpindleMass()};
+    push(v, x.getLocation(ChRigidSuspension::SPINDLE));
+    push(v, x.getSpindleInertia());
+    v.insert(v.end(), {x.getSpindleRadius(), x.getSpindleWidth(), x.getAxleInertia()});
+    return v;
+}
+
 static double difference(const std::vector<double>& a, const std::vector<double>& b) {
     double worst = a.size() == b.size() ? 0 : 1e300;
     for (size_t i = 0; i < a.size() && i < b.size(); i++)
@@ -242,6 +352,23 @@ int main(int, char** argv) {
         sample(1, x.getShockForceFunctor(), x.getShockRestLength());
         variant++;
     };
+    auto single = [&](const std::string& vehicle, const std::string& name, S& x) {
+        Doc d = single_doc(vehicle, name, x, true);
+        std::ofstream(file) << d.json();
+        SingleWishbone j(file);
+        row(2, d, single_values(x), single_values(j));
+        // The shock is one spring-damper: element 0 samples its spring at rest, element 1 its damping.
+        sample(0, x.getShockForceFunctor(), x.getShockRestLength());
+        sample(1, x.getShockForceFunctor(), x.getShockRestLength());
+        variant++;
+    };
+    auto rigid = [&](const std::string& vehicle, const std::string& name, ChRigidSuspension& x) {
+        Doc d = rigid_doc(vehicle, name, x, true);
+        std::ofstream(file) << d.json();
+        RigidSuspension j(file);
+        row(3, d, rigid_values(x), rigid_values(j));
+        variant++;
+    };
     {
         bmw::BMW_E90_AntiRollBarFront f("front");
         bmw::BMW_E90_AntiRollBarRear r("rear");
@@ -249,6 +376,44 @@ int main(int, char** argv) {
         antiroll("bmw", "BMW_E90_AntiRollBarRear", r);
         bmw::BMW_E90_MacPhersonStrut s("front");
         strut("bmw", "BMW_E90_MacPhersonStrut", s);
+    }
+    {
+        gator::Gator_SingleWishbone w("front");
+        single("gator", "Gator_SingleWishbone", w);
+        gator::Gator_RigidSuspension r("rear");
+        rigid("gator", "Gator_RigidSuspension", r);
+        gator::Gator_SimpleDriveline line("driveline");
+        Doc d;
+        modeldoc::header(d, "gator", "Gator_SimpleDriveline", "Driveline", "SimpleDrivelineXWD");
+        d.s("Template Name", line.GetTemplateName());
+        d.n("Differential Max Bias", line.m_diff_bias);
+        row(4, d, {double(line.GetNumDrivenAxles()), line.m_diff_bias}, {1, line.m_diff_bias});
+        variant++;
+        // Synchronize on two free shafts of the driven axle 1.
+        std::ofstream drive(dir + "/cars2-driveline.csv");
+        drive << std::setprecision(17);
+        line.m_driven_axles = {1};
+        line.m_left = chrono_types::make_shared<ChShaft>();
+        line.m_right = chrono_types::make_shared<ChShaft>();
+        const double cases[16][3] = {{0, 0, 100},     {10, 10, 100},  {10, 9.9, 100},   {10, 9.75, 100},
+                                     {10, 9.7, 100},  {10, 9.6, 100}, {10, 9.5, 100},   {10, 9.4, 100},
+                                     {9.4, 10, 100},  {-3, 2, 250},   {2, -3, -250},    {-5, -5.3, -80},
+                                     {0, 0.3, 40},    {0.6, 0, 40},   {1e3, 999.7, 1e4}, {4, 4.35, 0}};
+        int k = 0;
+        auto step = [&](double l, double r, double torque) {
+            line.m_left->SetPosDt(l);
+            line.m_right->SetPosDt(r);
+            line.Synchronize(0, DriverInputs(), torque);
+            drive << k++ << ',' << l << ',' << r << ',' << torque << ',' << line.GetOutputDriveshaftSpeed() << ','
+                  << line.GetSpindleTorque(1, LEFT) << ',' << line.GetSpindleTorque(1, RIGHT) << ','
+                  << line.GetSpindleTorque(0, LEFT) << '\n';
+        };
+        for (auto& c : cases)
+            step(c[0], c[1], c[2]);
+        line.Disconnect();
+        step(7, 6, 300);
+        if (!drive)
+            throw std::runtime_error("failed to write the driveline replay");
     }
     std::remove(file.c_str());
     for (auto& t : tables)
@@ -263,5 +428,7 @@ models="$root/src/chrono_models/vehicle"
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$models/bmw/BMW_E90_AntiRollBarFront.cpp" \
     "$models/bmw/BMW_E90_AntiRollBarRear.cpp" "$models/bmw/BMW_E90_MacPhersonStrut.cpp" \
+    "$models/gator/Gator_SingleWishbone.cpp" "$models/gator/Gator_RigidSuspension.cpp" \
+    "$models/gator/Gator_SimpleDriveline.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"

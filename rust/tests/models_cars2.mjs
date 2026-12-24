@@ -5,20 +5,25 @@
 // between two support bodies of a fixed chassis: the composite of antirollInertia gives the arm mass and inertia.
 // Forces: the Spring and Shock objects of each description are installed by addTsda between a fixed body and a free
 // body at the sampled length, moving apart at the sampled speed; springState gives the force of the class.
+// Driveline: Gator_SimpleDriveline as the one-axle SimpleDrivelineXWD of its description, attached by
+// addSimpleDriveline to two shafts at the speeds of each case: driveshaft speed and spindle torques after
+// synchronize, and after disconnect (case 16) no torque and the speed of case 15.
 // Tolerance, declared before the comparison: 1e-15 relative to max(1, |value|) for the values, 1e-12 for the
-// forces and the installed inertias.
+// forces, the driveline and the installed inertias.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem, createVehicleModels } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const classes = [["BMW_E90_AntiRollBarFront", 0], ["BMW_E90_AntiRollBarRear", 0], ["BMW_E90_MacPhersonStrut", 1]];
-const counts = [10, 69];
+const classes = [["BMW_E90_AntiRollBarFront", 0], ["BMW_E90_AntiRollBarRear", 0], ["BMW_E90_MacPhersonStrut", 1],
+    ["Gator_SingleWishbone", 2], ["Gator_RigidSuspension", 3], ["Gator_SimpleDriveline", 4]];
+const counts = [10, 69, 55, 10, 2];
 const read = name => readFile(new URL(name, import.meta.url), "utf8")
     .then(t => t.trim().split("\n").map(line => line.split(",").map(Number)));
 const rows = await read("models-cars2.csv"), forces = await read("models-cars2-forces.csv");
+const drive = await read("models-cars2-driveline.csv");
 let worst = 0, count = 0;
 const close = (actual, expected, label, tolerance = 1e-15) => {
     const error = Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
@@ -28,7 +33,22 @@ const close = (actual, expected, label, tolerance = 1e-15) => {
 };
 const rad = deg => deg * Math.PI / 180;
 
+const spindle = s => [s.Mass, ...s.COM, ...s.Inertia, s.Radius, s.Width];
 function described(kind, d) {
+    if (kind === 2) {
+        const part = p => [p.Mass, ...p.COM, ...p["Moments of Inertia"], ...p["Products of Inertia"], p.Radius];
+        const c = d["Control Arm"];
+        return [...spindle(d.Spindle), ...part(d.Upright), ...part(c), ...c["Location Chassis"], ...c["Location Upright"],
+            ...d.Tierod["Location Chassis"], ...d.Tierod["Location Upright"], ...d.Shock["Location Chassis"],
+            ...d.Shock["Location Arm"], d.Axle.Inertia, rad(d["Camber Angle (deg)"]), rad(d["Toe Angle (deg)"]),
+            d.Shock["Free Length"], d.Shock["Spring Coefficient"], d.Shock["Damping Coefficient"]];
+    }
+    if (kind === 3) return [...spindle(d.Spindle), d.Axle.Inertia];
+    if (kind === 4) {
+        assert.equal(d.Template, "SimpleDrivelineXWD");
+        assert.equal(d["Template Name"], "GatorCustomDriveline");
+        return [1, d["Differential Max Bias"]];
+    }
     if (kind === 0)
         return [d.Arm.Mass, ...d.Arm.Inertia, d.Arm.Length, d.Arm.Width, d.Arm.Radius, d.Droplink.Height,
             d.RSD["Spring Coefficient"], d.RSD["Damping Coefficient"]];
@@ -68,7 +88,8 @@ assert.notEqual(models.json(classes[0][0]), models.json(classes[1][0]));
 
 for (const [variant, element, length, velocity, force] of forces) {
     const d = JSON.parse(models.json(classes[variant][0]));
-    const law = JSON.stringify(element === 0 ? d.Spring : d.Shock);
+    // The single wishbone has one spring-damper, sampled as elements 0 and 1.
+    const law = JSON.stringify(element === 0 && d.Spring ? d.Spring : d.Shock);
     const world = await createSystem(module, [0, 0, 0]);
     const a = world.addBody({ fixed: true });
     const b = world.addBody({ mass: 1, position: [0, 0, length] });
@@ -78,5 +99,25 @@ for (const [variant, element, length, velocity, force] of forces) {
     close(state.length, length, "sample length", 1e-12);
     close(state.force, force, `${classes[variant][0]} element ${element} at ${length} m, ${velocity} m/s`, 1e-12);
 }
-assert.equal(forces.length, 28);
+assert.equal(forces.length, 56);
+
+const xwd = models.json("Gator_SimpleDriveline");
+assert.equal(drive.length, 17);
+for (const [k, left, right, torque, speed, tl, tr, undriven] of drive) {
+    const [l, r] = k === 16 ? drive[15].slice(1, 3) : [left, right];
+    const bench = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const shafts = [bench.train.addShaft({ speed: l }), bench.train.addShaft({ speed: r })];
+    const line = bench.addSimpleDriveline(shafts, xwd);
+    if (k === 16) {
+        line.synchronize(drive[15][3]);
+        line.disconnect();
+    }
+    line.synchronize(torque);
+    const info = line.info();
+    assert.equal(info.template, "SimpleDrivelineXWD");
+    assert.deepEqual([info.numDrivenAxles, info.maxBias.length], [1, 1]);
+    close(info.outputDriveshaftSpeed, speed, `case ${k} speed`, 1e-12);
+    info.spindleTorques.forEach((x, i) => close(x, [tl, tr][i], `case ${k} torque ${i}`, 1e-12));
+    assert.equal(undriven, 0);
+}
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
