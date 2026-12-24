@@ -691,3 +691,22 @@ fn handlers_publish_and_subscribe_through_a_node() {
     driver.receive(&sample.bytes).unwrap();
     assert_eq!(driver.advance(0.3, 0.1).unwrap(), Some([-0.5, 1., 0.]));
 }
+
+// core::QoSSpec: Default, SensorData, Latched and Clock of ChROSQoSSpec.h
+// (reliable for Reliability::Reliable, latched for Durability::TransientLocal).
+#[test]
+fn qos_profiles_equal_the_cpp_specs() {
+    let profiles = [
+        (Qos::DEFAULT, true, false, 10),
+        (Qos::SENSOR_DATA, false, false, 5),
+        (Qos::LATCHED, true, true, 1),
+        (Qos::CLOCK, false, false, 1),
+    ];
+    for (qos, reliable, latched, depth) in profiles {
+        assert_eq!(
+            (qos.reliable, qos.latched, qos.depth),
+            (reliable, latched, depth)
+        );
+        assert_eq!(qos, Qos::new(reliable, latched, depth));
+    }
+}
