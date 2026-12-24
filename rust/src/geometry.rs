@@ -430,6 +430,11 @@ pub struct Sphere {
 }
 
 impl Sphere {
+    /// A sphere that may have radius zero, as a collision shape stores it.
+    pub(crate) fn sized(radius: f64) -> Option<Self> {
+        (radius.is_finite() && radius >= 0.).then_some(Self { radius })
+    }
+
     pub fn new(radius: f64) -> Option<Self> {
         (radius.is_finite() && radius > 0.0).then_some(Self { radius })
     }
@@ -467,6 +472,12 @@ pub struct Cuboid {
 }
 
 impl Cuboid {
+    /// A box that may have zero lengths, as a collision shape stores it.
+    pub(crate) fn sized(lengths: Vec3) -> Option<Self> {
+        (lengths.is_finite() && lengths.x >= 0. && lengths.y >= 0. && lengths.z >= 0.)
+            .then_some(Self { lengths })
+    }
+
     pub fn new(lengths: Vec3) -> Option<Self> {
         (lengths.is_finite() && lengths.x > 0.0 && lengths.y > 0.0 && lengths.z > 0.0)
             .then_some(Self { lengths })

@@ -20,6 +20,21 @@ pub struct RoundedProperties {
 }
 
 impl RoundedProperties {
+    /// A rounded solid without volume: only its bounds and bounding radius.
+    fn flat(half: Vec3, bound: f64, sweep: f64) -> Self {
+        Self {
+            center: Vec3::ZERO,
+            volume: 0.,
+            gyration: Vec3::ZERO,
+            bounds: Aabb {
+                min: -half,
+                max: half,
+            },
+            bounding_radius: bound,
+            effective_radius: sweep,
+        }
+    }
+
     fn scaled(
         scale: f64,
         volume: f64,
@@ -87,6 +102,26 @@ fn second(x: f64, y: f64, z: f64, s: f64) -> f64 {
 }
 
 impl RoundedBox {
+    /// A rounded box that may have zero lengths, as a collision shape stores
+    /// it. Without volume it has no mass properties, only bounds.
+    pub(crate) fn sized(lengths: Vec3, sphere_radius: f64) -> Option<Self> {
+        if let Some(solid) = Self::new(lengths, sphere_radius) {
+            return Some(solid);
+        }
+        let outer = Cuboid::sized(lengths)?;
+        if !sphere_radius.is_finite() || sphere_radius < 0. {
+            return None;
+        }
+        let half = lengths * 0.5;
+        let sweep = sphere_radius.min(half.x).min(half.y).min(half.z);
+        let bound = (half - splat(sweep)).norm() + sweep;
+        Some(Self {
+            outer,
+            sphere_radius,
+            properties: RoundedProperties::flat(half, bound, sweep),
+        })
+    }
+
     pub fn new(lengths: Vec3, sphere_radius: f64) -> Option<Self> {
         let outer = Cuboid::new(lengths)?;
         if !sphere_radius.is_finite() || sphere_radius < 0. {
@@ -152,6 +187,27 @@ impl RoundedBox {
 }
 
 impl RoundedCylinder {
+    /// A rounded cylinder that may have a zero radius or height, as a
+    /// collision shape stores it. Without volume it has no mass properties,
+    /// only bounds.
+    pub(crate) fn sized(radius: f64, height: f64, sphere_radius: f64) -> Option<Self> {
+        if let Some(solid) = Self::new(radius, height, sphere_radius) {
+            return Some(solid);
+        }
+        let outer = Cylinder::sized(radius, height)?;
+        if !sphere_radius.is_finite() || sphere_radius < 0. {
+            return None;
+        }
+        let half = height / 2.;
+        let sweep = sphere_radius.min(radius).min(half);
+        let bound = crate::math::hypot(radius - sweep, half - sweep) + sweep;
+        Some(Self {
+            outer,
+            sphere_radius,
+            properties: RoundedProperties::flat(Vec3::new(radius, radius, half), bound, sweep),
+        })
+    }
+
     pub fn new(radius: f64, height: f64, sphere_radius: f64) -> Option<Self> {
         let outer = Cylinder::new(radius, height)?;
         if !sphere_radius.is_finite() || sphere_radius < 0. {
