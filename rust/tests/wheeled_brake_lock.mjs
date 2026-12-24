@@ -9,9 +9,10 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
 const OMEGA = [10, 12, 8, 9];
 const START = 1e-12;
-// Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds, brake speeds.
-const STEPPED = [2e-7, 1e-6, 2e-6, 4e-10, 1e-7, 2e-6];
-// Angular velocities and brake speeds after the locking step (row 4).
+// Positions and rotations, velocities, angular velocities, shaft angles, shaft speeds (the brake speeds are compared
+// by the native replay).
+const STEPPED = [2e-7, 1e-6, 2e-6, 4e-10, 1e-7];
+// Angular velocities after the locking step (row 4).
 const LOCK_STEP = 4e-4;
 const LOCKING = new Map([[0, true], [8, false], [14, true]]);
 const braking = k => k >= 3 && k < 11 ? 1 : 0.5;
@@ -80,7 +81,7 @@ const run = async quirks => {
     return out;
 };
 
-const worst = [0, 0, 0, 0, 0, 0];
+const worst = [0, 0, 0, 0, 0];
 for (const [k, step] of (await run(true)).entries()) {
     const r = rows[k];
     assert.equal(r[1], k);
