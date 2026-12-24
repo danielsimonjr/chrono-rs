@@ -878,16 +878,34 @@ thread_local! {
     static ACC: RefCell<Option<MultiPathAccDriver>> = const { RefCell::new(None) };
 }
 
+/// Knots that the paths of one instance hold together: the waiting paths and
+/// those of the steering controller and of the ACC driver (about 70 bytes
+/// each, 18 MiB in all, and a step of the ACC driver copies its paths).
+const MAX_PATH_KNOTS: usize = 1 << 18;
+
+/// The knots of every path of the instance.
+fn path_knots() -> usize {
+    let count = |paths: &[BezierCurve]| paths.iter().map(|p| p.points().len()).sum::<usize>();
+    PENDING_PATHS.with_borrow(|p| count(p))
+        + MULTIPATH.with_borrow(|c| c.as_ref().map_or(0, |c| count(c.paths())))
+        + ACC.with_borrow(|d| d.as_ref().map_or(0, |d| count(d.paths())))
+}
+
 /// A path for ChMultiplePathSteeringController through the xyz points in the
 /// data buffer (ChBezierCurve spline constructor). Before
 /// `syn_multipath_init` it joins the paths of the next controller; after,
-/// addPath. Returns the path index, or -1 for bad input.
+/// addPath (of the ACC driver once `syn_acc_init` took the paths). Returns
+/// the path index, or -1 for bad input or a path that would take the paths
+/// of the instance past [MAX_PATH_KNOTS].
 #[no_mangle]
 pub extern "C" fn syn_multipath_path(closed: bool) -> isize {
     let Some(path) = DATA.with_borrow(|data| {
         let (xyz, []) = data.as_chunks::<3>() else {
             return None;
         };
+        if path_knots() + xyz.len() > MAX_PATH_KNOTS {
+            return None;
+        }
         BezierCurve::new(
             xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
             closed,

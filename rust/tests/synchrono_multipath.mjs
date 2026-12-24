@@ -117,4 +117,23 @@ assert.throws(() => d.advance(moving(1, 5), 0.1, NaN));
 assert.deepEqual(d.speedLog.outputText().trim().split("\n").map(l => l.split("\t")[0]), ["+5.000000e+00", "+5.100000e+00"]);
 await assert.rejects(createSynMultiPathDriver(wasm, [lane(0)], { ...options, followingTime: 0 }));
 await assert.rejects(createSynMultiPathDriver(wasm, [lane(0)], { ...options, name: "two words" }));
+// The paths of one instance (waiting, of the steering controller and of the
+// ACC driver) hold at most 2^18 knots together: 131 paths of 2000 knots fit
+// (262000), the 132nd is refused, and the memory stays bounded.
+{
+    const { instance } = await WebAssembly.instantiate(wasm);
+    const w = instance.exports;
+    const add = (n, y) => {
+        const at = w.mesh_values(3 * n) >>> 0;
+        const v = new Float64Array(w.memory.buffer, at, 3 * n);
+        for (let j = 0; j < n; j++) v.set([j, y, 0], 3 * j);
+        return w.syn_multipath_path(false);
+    };
+    let count = 0;
+    while (count < 200 && add(2000, count) >= 0) count++;
+    assert.equal(count, 131);
+    assert.equal(add(144, 0), 131);
+    assert.equal(add(2, 0), -1);
+    assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `${w.memory.buffer.byteLength} bytes`);
+}
 console.log(`synchrono-multipath (Wasm): ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
