@@ -38,6 +38,12 @@ impl QuadricProperties {
 pub struct Cone(Cylinder);
 
 impl Cone {
+    /// A cone that may have a zero radius or height, as a collision shape
+    /// stores it.
+    pub(crate) fn sized(radius: f64, height: f64) -> Option<Self> {
+        Self::new(radius, height).or_else(|| Some(Self(Cylinder::sized(radius, height)?)))
+    }
+
     pub fn new(radius: f64, height: f64) -> Option<Self> {
         let cone = Self(Cylinder::new(radius, height)?);
         cone.properties().valid().then_some(cone)
@@ -99,6 +105,11 @@ impl Cone {
 pub struct Ellipsoid(Cuboid);
 
 impl Ellipsoid {
+    /// An ellipsoid that may have zero axes, as a collision shape stores it.
+    pub(crate) fn sized(axes: Vec3) -> Option<Self> {
+        Self::new(axes).or_else(|| Some(Self(Cuboid::sized(axes)?)))
+    }
+
     pub fn new(axes: Vec3) -> Option<Self> {
         let shape = Self(Cuboid::new(axes)?);
         shape.properties().valid().then_some(shape)

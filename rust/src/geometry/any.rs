@@ -597,37 +597,37 @@ impl AnyGeometry {
         let result = match shape {
             Self::Sphere(_) => {
                 let rad = n.number("rad")?;
-                Self::Sphere(optional(solid(&[rad]), || Sphere::new(rad))?)
+                Self::Sphere(optional(solid(&[rad]), || Sphere::sized(rad))?)
             }
             Self::Ellipsoid(_) => {
                 let v = r.vector(n, "rad")?;
-                Self::Ellipsoid(optional(v != Vec3::ZERO, || Ellipsoid::new(v * 2.))?)
+                Self::Ellipsoid(optional(v != Vec3::ZERO, || Ellipsoid::sized(v * 2.))?)
             }
             Self::Box(_) => {
                 let v = r.vector(n, "lengths")?;
-                Self::Box(optional(v != Vec3::ZERO, || Cuboid::new(v))?)
+                Self::Box(optional(v != Vec3::ZERO, || Cuboid::sized(v))?)
             }
             Self::RoundedBox(_) => {
                 let (v, s) = (r.vector(n, "lengths")?, n.number("srad")?);
                 let some = v != Vec3::ZERO || s != 0.;
-                Self::RoundedBox(optional(some, || RoundedBox::new(v, s))?)
+                Self::RoundedBox(optional(some, || RoundedBox::sized(v, s))?)
             }
             Self::Cylinder(_) => {
                 let d = [n.number("r")?, n.number("h")?];
-                Self::Cylinder(optional(solid(&d), || Cylinder::new(d[0], d[1]))?)
+                Self::Cylinder(optional(solid(&d), || Cylinder::sized(d[0], d[1]))?)
             }
             Self::Capsule(_) => {
                 let d = [n.number("r")?, n.number("h")?];
-                Self::Capsule(optional(solid(&d), || Capsule::new(d[0], d[1]))?)
+                Self::Capsule(optional(solid(&d), || Capsule::sized(d[0], d[1]))?)
             }
             Self::Cone(_) => {
                 let d = [n.number("r")?, n.number("h")?];
-                Self::Cone(optional(solid(&d), || Cone::new(d[0], d[1]))?)
+                Self::Cone(optional(solid(&d), || Cone::sized(d[0], d[1]))?)
             }
             Self::RoundedCylinder(_) => {
                 let d = [n.number("r")?, n.number("h")?, n.number("sr")?];
                 let some = solid(&d);
-                Self::RoundedCylinder(optional(some, || RoundedCylinder::new(d[0], d[1], d[2]))?)
+                Self::RoundedCylinder(optional(some, || RoundedCylinder::sized(d[0], d[1], d[2]))?)
             }
             Self::Triangle(_) => {
                 let mut p = [Vec3::ZERO; 3];
