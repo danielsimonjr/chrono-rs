@@ -1,0 +1,7 @@
+feda	FEDA_Pac02Tire	Name	s	FEDA_Pac02Tire
+feda	FEDA_Pac02Tire	Type	s	Tire
+feda	FEDA_Pac02Tire	Template	s	Pac02Tire
+feda	FEDA_Pac02Tire	Mass	n	55.399999999999999
+feda	FEDA_Pac02Tire	Inertia	v	6.3899999999999997,11.31,6.3899999999999997
+feda	FEDA_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+feda	FEDA_Pac02Tire	TIR Specification File	s	feda/tires/335_65R22_5_G275MSA_40psi.tir

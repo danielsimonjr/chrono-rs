@@ -1,0 +1,258 @@
+//! The shared wrapper of the model classes, `VehicleModel` of
+//! rust/src/vehicle_models/wrapper.rs, against the compiled wrapper classes
+//! (src/tests/rust/models-wrapper.sh, models-wrapper.csv): `hmmwv::HMMWV_Full`
+//! with TMeasy tires at (0, 0, 0.5) settles, takes throttle from 0.2 s and
+//! steers from 0.4 s, 1.5 s in steps of 1 ms.
+//!
+//! The vehicle is the one of tests/wheeled_sync.rs built from the descriptions
+//! of the model classes, and the tolerances are those of that test, declared
+//! per phase:
+//! - until 0.4 s: position and rotation 1e-4, speed 1e-3 m/s, spindle omegas
+//!   and engine speed 1e-2 rad/s (measured: 1.3e-5, 1.8e-5, 2.5e-4, 1.2e-3,
+//!   8.9e-4; the compiled wrapper with 150 and with 2000 solver iterations,
+//!   variant 1, differs by up to 5.1e-7, 2.4e-7, 2.1e-4, 4.6e-4, 1.1e-6);
+//! - over the whole run: x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed
+//!   0.04 m/s, spindle omegas 1.5 rad/s, engine speed 0.5 rad/s (measured:
+//!   9.6e-3, 4.0e-4, 1.3e-3, 0.017, 0.26, 0.095; variant 1 differs by up to
+//!   1.1e-4, 1.1e-4, 3.5e-5, 1.7e-3, 0.28, 6.4e-3);
+//! - the gear on every row, the vehicle mass to 1e-12 relative and the tire
+//!   mass exactly.
+use chrono_rs::{
+    coupled::Couplings,
+    json::Value,
+    math::{Frame, Quat, Vec3},
+    physics::{contact_material::ContactMethod, System},
+    shaft::checkpoint::Train,
+    terrain::Terrain,
+    vehicle_core::DriverCommands,
+    vehicle_models::{
+        self,
+        wrapper::{
+            BrakeType, ChassisCollision, DriveKind, EngineKind, ModelError, ModelVehicle,
+            SteeringKind, TireKind, TransmissionKind, VehicleModel,
+        },
+    },
+};
+
+const TIME_STEP: f64 = 1e-3;
+const STEPS: usize = 1500;
+
+fn reference(variant: f64) -> Vec<Vec<f64>> {
+    include_str!("models-wrapper.csv")
+        .lines()
+        .map(|l| {
+            l.split(',')
+                .map(|v| v.parse().unwrap())
+                .collect::<Vec<f64>>()
+        })
+        .filter(|r| r[0] == variant)
+        .map(|r| r[1..].to_vec())
+        .collect()
+}
+
+fn inputs(t: f64) -> DriverCommands {
+    let mut d = DriverCommands::default();
+    let throttle = if t < 0.2 {
+        0.
+    } else {
+        ((t - 0.2) / 0.3).min(1.)
+    };
+    let steering = if t > 0.4 {
+        0.6 * (std::f64::consts::TAU * (t - 0.4)).sin()
+    } else {
+        0.
+    };
+    assert!(d.set_throttle(throttle));
+    assert!(d.set_steering(steering));
+    d
+}
+
+fn hmmwv() -> ModelVehicle {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    assert!(model.set_init_position(Frame::new(Vec3::new(0., 0., 0.5), Quat::IDENTITY)));
+    let mut m = model.initialize().unwrap();
+    *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
+    for &wheel in &m.vehicle.car.wheels.clone() {
+        assert!(m.world.set_tire_force_lag(wheel, true));
+    }
+    m
+}
+
+fn row(m: &ModelVehicle, step: usize, t: f64) -> Vec<f64> {
+    let frame = m.vehicle.ref_frame(&m.world).unwrap().frame;
+    let (x, q) = (frame.position, frame.rotation);
+    let mut r = vec![step as f64, t, x.x, x.y, x.z, q.w, q.x, q.y, q.z];
+    r.push(m.vehicle.speed(&m.world).unwrap());
+    r.extend(m.vehicle.spindle_omegas(&m.train).unwrap());
+    r.push(f64::from(m.vehicle.gear(&m.train).unwrap()));
+    let p = m.vehicle.power.unwrap();
+    r.push(m.train.shafts[p.engine_motor].speed);
+    r.push(m.mass().unwrap());
+    r
+}
+
+fn run() -> Vec<Vec<f64>> {
+    let mut m = hmmwv();
+    let mut rows = Vec::new();
+    let mut t = 0.;
+    for i in 0..=STEPS {
+        if i % 20 == 0 {
+            rows.push(row(&m, i, t));
+        }
+        if i == STEPS {
+            break;
+        }
+        m.synchronize(&inputs(t)).unwrap();
+        m.advance(TIME_STEP).unwrap();
+        t += TIME_STEP;
+    }
+    rows
+}
+
+/// Tolerance of each column after step and time, for the start or the whole run.
+fn tolerance(column: usize, start: bool) -> f64 {
+    match (column, start) {
+        (2..=8, true) => 1e-4,
+        (2 | 3, false) => 0.03,
+        (4, false) => 1e-3,
+        (5..=8, false) => 4e-3,
+        (9, true) => 1e-3,
+        (9, false) => 0.04,
+        (10..=13 | 15, true) => 1e-2,
+        (10..=13, false) => 1.5,
+        (15, false) => 0.5,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn hmmwv_full_matches_the_compiled_wrapper() {
+    let cpp = reference(0.);
+    let rust = run();
+    assert_eq!(cpp.len(), STEPS / 20 + 1);
+    assert_eq!(rust.len(), cpp.len());
+    let tire = vehicle_models::json("HMMWV_TMeasyTire").unwrap();
+    let tire = Value::parse(&tire).unwrap();
+    let tire_mass = tire.get("Design").unwrap().get("Mass [kg]").unwrap();
+    let tire_mass = tire_mass.as_f64().unwrap();
+    let mut worst = [0f64; 16];
+    for (r, c) in rust.iter().zip(&cpp) {
+        assert_eq!(r[0], c[0]);
+        assert!((r[1] - c[1]).abs() < 1e-12);
+        assert_eq!(r[14], c[14], "gear at step {}", c[0]);
+        assert!(
+            (r[16] - c[16]).abs() <= 1e-12 * c[16],
+            "mass {} {}",
+            r[16],
+            c[16]
+        );
+        assert_eq!(tire_mass, c[17]);
+        for column in (2..14).chain([15]) {
+            let error = (r[column] - c[column]).abs();
+            worst[column] = worst[column].max(error);
+            assert!(
+                error <= tolerance(column, false),
+                "column {column} at step {}: {} vs {}",
+                c[0],
+                r[column],
+                c[column]
+            );
+            if c[0] <= 400. {
+                assert!(
+                    error <= tolerance(column, true),
+                    "column {column} at step {}: {} vs {}",
+                    c[0],
+                    r[column],
+                    c[column]
+                );
+            }
+        }
+    }
+    // The run must move, steer and spin the engine, so that the columns can fail.
+    let last = cpp.last().unwrap();
+    assert!(last[2] > 2. && last[3].abs() > 0.1 && last[15] > 200.);
+    eprintln!("largest errors {:?}", &worst[2..]);
+}
+
+#[test]
+fn refused_options_leave_the_system_unchanged() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    let (mut world, mut train, mut links) = (
+        System::new(-9.81 * Vec3::Z),
+        Train::default(),
+        Couplings::default(),
+    );
+    let before = format!("{world:?}{train:?}{links:?}");
+    // The constructor default, a rigid tire, has no tire model on these wheels.
+    assert!(matches!(
+        model.initialize_in(&mut world, &mut train, &mut links),
+        Err(ModelError::Unsupported(_))
+    ));
+    model.set_tire_type(TireKind::TMeasy);
+    model.set_chassis_collision_type(ChassisCollision::Primitives);
+    assert!(matches!(
+        model.initialize_in(&mut world, &mut train, &mut links),
+        Err(ModelError::Unsupported(_))
+    ));
+    model.set_chassis_collision_type(ChassisCollision::None);
+    assert!(model.set_init_wheel_ang_vel([1., 1., 1., 1.]));
+    assert!(matches!(
+        model.initialize_in(&mut world, &mut train, &mut links),
+        Err(ModelError::Unsupported(_))
+    ));
+    assert!(model.set_init_wheel_ang_vel([0.; 4]));
+    let refused = |m: &VehicleModel, w: &mut System, t: &mut Train, l: &mut Couplings| {
+        m.initialize_in(w, t, l).err()
+    };
+    model.set_contact_method(ContactMethod::Smc);
+    let error = refused(&model, &mut world, &mut train, &mut links);
+    assert_eq!(error, Some(ModelError::Unsupported("SMC contact")));
+    model.set_contact_method(ContactMethod::Nsc);
+    assert!(model.set_tire_step_size(1e-4));
+    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
+    assert!(model.set_tire_step_size(-1.));
+    model.enable_brake_locking(true);
+    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
+    model.enable_brake_locking(false);
+    model.set_engine_type(EngineKind::SimpleMap);
+    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
+    model.set_engine_type(EngineKind::Shafts);
+    model.set_transmission_type(TransmissionKind::ManualShafts);
+    // HMMWV has no manual transmission: no powertrain, as in the C++ wrapper.
+    assert_eq!(model.parts().unwrap().transmission, None);
+    model.set_transmission_type(TransmissionKind::AutomaticShafts);
+    model.set_drive_type(DriveKind::Fwd);
+    let error = refused(&model, &mut world, &mut train, &mut links);
+    assert_eq!(error, Some(ModelError::NoVehicleClass));
+    model.set_drive_type(DriveKind::Awd);
+    model.set_steering_type(SteeringKind::PitmanArm);
+    model.set_brake_type(BrakeType::Simple);
+    assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
+    let car = model
+        .initialize_in(&mut world, &mut train, &mut links)
+        .unwrap();
+    assert_eq!(car.car.wheels.len(), 4);
+    assert!(car.power.is_some());
+}
+
+#[test]
+fn options_reach_the_vehicle() {
+    let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+    model.set_tire_type(TireKind::Pac02);
+    model.set_chassis_fixed(true);
+    assert!(model.set_init_fwd_vel(3.));
+    assert!(model.set_aerodynamic_drag(0.5, 5., 1.2));
+    let mut m = model.initialize().unwrap();
+    assert!(m.world.body(m.chassis_body()).unwrap().fixed);
+    let frame = m.ref_frame().unwrap();
+    assert_eq!(frame.frame.position, Vec3::new(0., 0., 1.));
+    assert!((frame.velocity.x - 3.).abs() < 1e-12);
+    assert!(m.lock_axle_differential(Some(1), true).is_some());
+    assert!(m.lock_axle_differential(None, false).is_some());
+    assert!(m.lock_central_differential(true).is_some());
+    // The fixed chassis keeps its place through a step.
+    m.synchronize(&DriverCommands::default()).unwrap();
+    m.advance(TIME_STEP).unwrap();
+    assert_eq!(m.ref_frame().unwrap().frame.position, Vec3::new(0., 0., 1.));
+}
