@@ -1,6 +1,7 @@
 //! DATA input is the reference model followed by one trial state. All
 //! dimensions are bounded before calculating any matrix entry counts.
 use super::geometry::DATA;
+mod body;
 mod reduction;
 use crate::{
     ffrf::{Evaluation, Model},
@@ -100,7 +101,8 @@ pub extern "C" fn ffrf_evaluate(n: usize, count: usize, width: usize) -> usize {
     })
 }
 
-/// Largest node table and face count of [ffrf_surface]: 2^18 of each keeps one call below 30 MiB.
+/// Largest node table and face count of [ffrf_surface], and largest operator of [ffrf_scale_operator]: 2^18 of each
+/// keeps the instance below 96 MiB (rust/tests/fea_ffrf_surface.mjs measures the memory at the limits).
 pub(crate) const MAX_SURFACE_ITEMS: usize = 1 << 18;
 
 /// `ffrf_surface::SurfaceBuilder` (ChFfrfSurface.h). DATA holds `n` positions (xyz), then `count` faces: for

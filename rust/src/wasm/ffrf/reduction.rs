@@ -12,8 +12,8 @@ use crate::{
 use std::cell::RefCell;
 
 thread_local! {
-    static RESULT: RefCell<Option<ReductionResult>> = const { RefCell::new(None) };
-    static ERROR: RefCell<String> = const { RefCell::new(String::new()) };
+    pub(super) static RESULT: RefCell<Option<ReductionResult>> = const { RefCell::new(None) };
+    pub(super) static ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// Largest number of matrix entries of one input matrix: a full 512 x 512 matrix.

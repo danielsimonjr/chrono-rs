@@ -31212,6 +31212,102 @@ export async function readFfrfComponent(source, { name = "component.json", text 
     return ffrfReductionResult(wasm);
 }
 
+// ChFfrfBody of ChFfrfBody.h with ChFfrfHistoryWriter: the floating-frame body of the reduced model held by a
+// component document (name, text as for readFfrfComponent) in a system with the given gravity. step(dt) advances it
+// with EULER_IMPLICIT_LINEARIZED, as DoStepDynamics does with a direct solver. Frames are { position, rotation: wxyz };
+// the state is { time, x, v, a, reactions } in the order of the C++ state vector. Throws with the C++ message.
+export async function createFfrfBody(source, { name = "component.json", text, gravity = [0, 0, 0] }) {
+    const bytes = [name, text].map(b => typeof b === "string" ? new TextEncoder().encode(b) : b);
+    check(bytes.every(b => b instanceof Uint8Array) && bytes[0].length <= 4096 && bytes[1].length <= 4 << 20 && gravity?.length === 3);
+    const wasm = await instantiate(source);
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    const joined = new Uint8Array(bytes[0].length + bytes[1].length);
+    joined.set(bytes[0]);
+    joined.set(bytes[1], bytes[0].length);
+    writeBytes(wasm, joined);
+    if (wasm.ffrf_component_read(bytes[0].length, bytes[1].length) === 0 || wasm.ffrf_body_create() === 0 || !wasm.ffrf_body_gravity(...gravity)) fail();
+    const field = (index, stiffness = false) => {
+        const count = wasm.ffrf_body_get(index, stiffness);
+        if (count === 0 && index !== 12) fail();
+        return count === 0 ? [] : Array.from(geometryResult(wasm, count));
+    };
+    const [numCoordinatesModal, numCoordinates, numPositions, numVelocities] = field(16);
+    const frameData = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) => {
+        check(position?.length === 3 && rotation?.length === 4);
+        return [...position, ...rotation];
+    };
+    const action = kind => { if (!wasm.ffrf_body_action(kind)) fail(); };
+    return {
+        numCoordinatesModal, numCoordinates, numPositions, numVelocities,
+        // Gravity of the system.
+        setGravity(g) { check(g?.length === 3); if (!wasm.ffrf_body_gravity(...g)) fail(); },
+        // Initialize: frame, linear and angular velocity, elastic coordinates and rates (empty, modal tail or complete).
+        initialize({ frame, linearVelocity = [0, 0, 0], angularVelocity = [0, 0, 0], elastic = [], elasticVelocity = [] }) {
+            check(linearVelocity?.length === 3 && angularVelocity?.length === 3 && Array.isArray(elastic) && Array.isArray(elasticVelocity));
+            writeVectors(wasm, wasm.mesh_values, frameData(frame), linearVelocity, angularVelocity, [elastic.length], elastic,
+                [elasticVelocity.length], elasticVelocity);
+            if (!wasm.ffrf_body_initialize()) fail();
+        },
+        // SetState: frame, modal coordinates, frame velocity and acceleration (6 + nd each).
+        setState(frame, eta, velocity, acceleration) {
+            check([eta, velocity, acceleration].every(Array.isArray));
+            writeVectors(wasm, wasm.mesh_values, frameData(frame), eta, velocity, acceleration);
+            if (!wasm.ffrf_body_set_state(eta.length, velocity.length, acceleration.length)) fail();
+        },
+        // The state vector of the body: { time, x, v, a, reactions }.
+        state() {
+            const count = wasm.ffrf_body_state();
+            if (count === 0) fail();
+            const v = Array.from(geometryResult(wasm, count));
+            const np = numPositions, nv = numVelocities;
+            return { time: v[0], x: v.slice(1, 1 + np), v: v.slice(1 + np, 1 + np + nv), a: v.slice(1 + np + nv, 1 + np + 2 * nv),
+                reactions: v.slice(1 + np + 2 * nv) };
+        },
+        // StateScatter of a whole state as state() returns it.
+        scatter({ time, x, v, a, reactions }) {
+            check(x?.length === numPositions && v?.length === numVelocities && a?.length === numVelocities && reactions?.length === 6);
+            writeVectors(wasm, wasm.mesh_values, [time], x, v, a, reactions);
+            if (!wasm.ffrf_body_scatter()) fail();
+        },
+        // DoStepDynamics(dt) with EULER_IMPLICIT_LINEARIZED; recoverySpeed clamps the stabilization (null: none).
+        step(dt, { recoverySpeed = 0.6 } = {}) {
+            check(Number.isFinite(dt));
+            if (!wasm.ffrf_body_step(dt, recoverySpeed ?? -1)) fail();
+        },
+        // Evaluate: the terms of ChFfrfBody::Evaluation at the state (matrices row-major).
+        evaluate(withStiffness = false) {
+            const names = ["q", "qd", "z", "conv", "force", "constraint", "constraintRate", "R", "B", "Mz", "mass", "jac", "stiffness"];
+            return Object.fromEntries(names.map((n, i) => [n, field(i, withStiffness)]));
+        },
+        // GetLocalSpeed.
+        localSpeed() { return field(13); },
+        // GetEvaluationStatistics: { requests, evaluations, tangents }.
+        evaluationStatistics() { const [requests, evaluations, tangents] = field(14); return { requests, evaluations, tangents }; },
+        // ResetEvaluationStatistics.
+        resetEvaluationStatistics() { action(0); },
+        // ForceToRest.
+        forceToRest() { action(1); },
+        // GetFrame.
+        frame() { const f = field(15); return { position: f.slice(0, 3), rotation: f.slice(3, 7) }; },
+        // GetBoundaryNodesXYZ / GetBoundaryNodesXYZrot: { position, rotation, velocity, angularVelocity } per node.
+        boundaryNodes() {
+            const d = field(17);
+            return Array.from({ length: d.length / 13 }, (_, i) => ({ position: d.slice(13 * i, 13 * i + 3), rotation: d.slice(13 * i + 3, 13 * i + 7),
+                velocity: d.slice(13 * i + 7, 13 * i + 10), angularVelocity: d.slice(13 * i + 10, 13 * i + 13) }));
+        },
+        // Clone, ArchiveOut, ArchiveIn and IntLoadLumpedMass_Md: refused as in the C++.
+        clone() { action(2); }, archiveOut() { action(3); }, archiveIn() { action(4); }, loadLumpedMass() { action(5); },
+        // ChFfrfHistoryWriter: write(time) appends the row of the current state, close() returns the CSV text.
+        historyWriter() {
+            if (wasm.ffrf_history(0, 0) === 0) fail();
+            return {
+                write(time) { check(Number.isFinite(time)); if (wasm.ffrf_history(1, time) === 0) fail(); },
+                close() { const size = wasm.ffrf_history(2, 0); if (size === 0) fail(); return readText(wasm, size); },
+            };
+        },
+    };
+}
+
 // The JavaScript view of the reduction result held by an instance (ChFfrfReductionResult).
 function ffrfReductionResult(wasm) {
     const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };

@@ -401,6 +401,11 @@ fea-node-rot.csv	fea-node-rot		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
 fea-shell-bst.csv	fea-shell-bst		cpp.csv
 fea-continuum.csv	fea-continuum		cpp.csv
+fea-ffrf-body-history.txt	fea-ffrf-body		fea-ffrf-body-history.txt
+fea-ffrf-body-rot.json	fea-ffrf-body		fea-ffrf-body-rot.json
+fea-ffrf-body-xyz.json	fea-ffrf-body		fea-ffrf-body-xyz.json
+fea-ffrf-body.csv	fea-ffrf-body		fea-ffrf-body.csv
+fea-ffrf-body.txt	fea-ffrf-body		fea-ffrf-body.txt
 fea-ffrf-component.csv	fea-ffrf-component		fea-ffrf-component.csv
 fea-ffrf-component.json	fea-ffrf-component		fea-ffrf-component.json
 fea-ffrf-component.txt	fea-ffrf-component		fea-ffrf-component.txt

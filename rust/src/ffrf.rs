@@ -2,6 +2,7 @@
 //! ChFfrfBody::Evaluate and ChFfrfRotation.h (Project Chrono, BSD-3-Clause).
 //! All matrices are row-major. The offline reduction and time integrator
 //! are separate from this instantaneous mass, force and constraint map.
+pub mod body;
 pub mod component;
 pub mod dtoa;
 pub mod nastran;

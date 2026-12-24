@@ -1,0 +1,120 @@
+// Replay fea-ffrf-body.{csv,txt} and fea-ffrf-body-history.txt (ChFfrfBody.h, ChFfrfHistoryWriter.h) through
+// WebAssembly; see fea_ffrf_body.rs for the tolerances.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createFfrfBody } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const EVALUATION_TOLERANCE = 1e-12, STEP_TOLERANCE = 1e-11;
+const fixture = name => readFile(new URL(name, import.meta.url), "utf8");
+const rows = new Map();
+for (const line of (await fixture("fea-ffrf-body.csv")).trim().split("\n")) {
+    const [m, code, ...v] = line.split(",").map(Number);
+    const key = `${m},${code}`;
+    if (!rows.has(key)) rows.set(key, []);
+    rows.get(key).push(v);
+}
+const row = (m, code) => rows.get(`${m},${code}`)[0];
+const texts = new Map((await fixture("fea-ffrf-body.txt")).trim().split("\n").map(l => l.split("\t")));
+let worst = 0;
+function compare(label, actual, expected, tolerance, floor = 0) {
+    assert.equal(actual.length, expected.length, label);
+    const scale = Math.max(floor, 1e-300, ...expected.map(Math.abs));
+    for (let i = 0; i < actual.length; i++) {
+        const e = Math.abs(actual[i] - expected[i]) / scale;
+        assert.ok(e <= tolerance, `${label}[${i}]: ${e}`);
+        worst = Math.max(worst, e);
+    }
+}
+const documents = [await fixture("fea-ffrf-body-xyz.json"), await fixture("fea-ffrf-body-rot.json")];
+async function initialized(m) {
+    const body = await createFfrfBody(module, { text: documents[m], gravity: [0.3, -9.81, 0.5] });
+    const init = row(m, 0), nd = body.numCoordinatesModal;
+    body.initialize({ frame: { position: init.slice(0, 3), rotation: init.slice(3, 7) }, linearVelocity: init.slice(7, 10),
+        angularVelocity: init.slice(10, 13), elastic: init.slice(13, 13 + nd), elasticVelocity: init.slice(13 + nd, 13 + 2 * nd) });
+    return body;
+}
+for (const m of [0, 1]) {
+    const body = await initialized(m);
+    body.resetEvaluationStatistics();
+    body.evaluate();
+    const e = body.evaluate(true);
+    const positions = Math.max(...body.boundaryNodes().map(n => Math.hypot(...n.position)));
+    compare("q", e.q, row(m, 2), EVALUATION_TOLERANCE, positions);
+    for (const [name, code] of [["qd", 3], ["z", 4], ["conv", 5], ["force", 6], ["R", 9]]) compare(name, e[name], row(m, code), EVALUATION_TOLERANCE);
+    for (const [name, code] of [["B", 10], ["Mz", 11], ["mass", 12], ["jac", 13], ["stiffness", 14]]) compare(name, e[name], row(m, code).slice(2), EVALUATION_TOLERANCE);
+    const qScale = Math.max(...e.q.map(Math.abs)), qdScale = Math.max(...e.qd.map(Math.abs));
+    e.constraint.forEach((c, i) => assert.ok(Math.abs(c - row(m, 7)[i]) <= 1e-12 * qScale, "constraint"));
+    e.constraintRate.forEach((c, i) => assert.ok(Math.abs(c - row(m, 8)[i]) <= 1e-12 * qdScale, "constraint_rate"));
+    compare("local speed", body.localSpeed(), row(m, 15), EVALUATION_TOLERANCE);
+    // evaluate() asks Evaluate once per field: 13 requests, one evaluation and one tangent, as the C++ counts them.
+    assert.deepEqual(body.evaluationStatistics(), { requests: 26, evaluations: 1, tangents: 1 });
+    const f = body.frame();
+    compare("frame", [...f.position, ...f.rotation], row(m, 17), EVALUATION_TOLERANCE);
+    assert.deepEqual([body.numCoordinatesModal, body.numCoordinates, body.numPositions, body.numVelocities, 6], row(m, 18));
+    // Twenty steps, each restarted from the compiled state of the row before.
+    const states = rows.get(`${m},1`), np = body.numPositions, nv = body.numVelocities;
+    const history = m === 1 ? body.historyWriter() : null;
+    for (let k = 1; k <= 20; k++) {
+        const s = states[k - 1];
+        body.scatter({ time: s[1], x: s.slice(2, 2 + np), v: s.slice(2 + np, 2 + np + nv), a: new Array(nv).fill(0), reactions: s.slice(2 + np + nv) });
+        if (history && (k - 1) % 10 === 0) history.write(s[1]);
+        const forces = Math.max(...body.evaluate().force.map(Math.abs));
+        body.step(1e-3, { recoverySpeed: 0.6 });
+        const after = states[k], state = body.state();
+        assert.ok(Math.abs(state.time - after[1]) < 1e-15);
+        compare(`step ${k} x`, state.x, after.slice(2, 2 + np), STEP_TOLERANCE);
+        compare(`step ${k} v`, state.v, after.slice(2 + np, 2 + np + nv), STEP_TOLERANCE);
+        compare(`step ${k} reactions`, state.reactions, after.slice(2 + np + nv), STEP_TOLERANCE, forces);
+    }
+    if (history) {
+        const s = states[20];
+        body.scatter({ time: s[1], x: s.slice(2, 2 + np), v: s.slice(2 + np, 2 + np + nv), a: new Array(nv).fill(0), reactions: s.slice(2 + np + nv) });
+        history.write(s[1]);
+        const text = history.close().trim().split("\n"), expected = (await fixture("fea-ffrf-body-history.txt")).trim().split("\n");
+        assert.equal(text[0], expected[0]);
+        assert.equal(text.length, expected.length);
+        for (let i = 1; i < text.length; i++) compare("history", text[i].split(",").map(Number), expected[i].split(",").map(Number), EVALUATION_TOLERANCE);
+    }
+}
+
+// Refusals, with the body unchanged after each.
+const message = f => { try { f(); return "ok"; } catch (e) { return e.message; } };
+const body = await createFfrfBody(module, { text: documents[0] });
+const nd = body.numCoordinatesModal, nq = body.numCoordinates;
+const before = body.state();
+const zeros = n => new Array(n).fill(0);
+assert.equal(message(() => body.setState({ rotation: [1, 0.1, 0, 0] }, zeros(nd), zeros(6 + nd), zeros(6 + nd))), texts.get("state_quaternion"));
+assert.equal(message(() => body.setState({}, zeros(nd + 1), zeros(6 + nd), zeros(6 + nd))), texts.get("state_eta"));
+assert.equal(message(() => body.setState({}, zeros(nd), zeros(5 + nd), zeros(6 + nd))), texts.get("state_velocity"));
+assert.equal(message(() => body.initialize({ elastic: zeros(nd + 1) })), texts.get("elastic_size"));
+assert.equal(message(() => body.initialize({ elastic: [1e-3, ...zeros(nq - 1)] })), texts.get("mean_axes"));
+assert.equal(message(() => body.loadLumpedMass()), texts.get("lumped_mass"));
+assert.equal(message(() => body.clone()), texts.get("clone"));
+assert.equal(message(() => body.archiveOut()), "FFRF serialization would omit reduced data and boundary references");
+assert.equal(message(() => body.archiveIn()), "FFRF deserialization cannot restore reduced data and boundary references");
+assert.equal(message(() => body.step(-1)), "FFRF step failed: invalid step, singular system or nonfinite state");
+assert.deepEqual(body.state(), before);
+// Nonfinite values are refused by the JavaScript wrapper; through the exports they reach the body, which refuses them
+// with the C++ messages and stays as it was.
+const wasm = (await WebAssembly.instantiate(module, {})).exports;
+const put = bytes => { const at = wasm.input_buffer(bytes.length) >>> 0; new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes); };
+const encoded = new TextEncoder().encode("m" + documents[0]);
+put(encoded);
+assert.ok(wasm.ffrf_component_read(1, encoded.length - 1) > 0 && wasm.ffrf_body_create() > 0);
+const raw = values => { const at = wasm.mesh_values(values.length) >>> 0; new Float64Array(wasm.memory.buffer, at, values.length).set(values); };
+const rawError = () => { const n = wasm.ffrf_reduction_error(); return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, n)); };
+raw([NaN, 0, 0, 1, 0, 0, 0, ...zeros(nd), ...zeros(12 + 2 * nd)]);
+assert.equal(wasm.ffrf_body_set_state(nd, 6 + nd, 6 + nd), 0);
+assert.equal(rawError(), texts.get("state_position"));
+raw([0, 0, 0, 1, 0, 0, 0, ...zeros(nd), ...zeros(6 + nd), Infinity, ...zeros(5 + nd)]);
+assert.equal(wasm.ffrf_body_set_state(nd, 6 + nd, 6 + nd), 0);
+assert.equal(rawError(), texts.get("state_acceleration"));
+raw([0, 0, 0, 1, 0, 0, 0, ...zeros(6), nd, NaN, ...zeros(nd - 1), 0]);
+assert.equal(wasm.ffrf_body_initialize(), 0);
+assert.equal(rawError(), texts.get("elastic_nonfinite"));
+body.forceToRest();
+const broken = JSON.parse(documents[0]);
+broken.model.Gamma.data = broken.model.Gamma.data.map((x, i) => (i % 6 === 2 ? 0 : x));
+await assert.rejects(createFfrfBody(module, { text: JSON.stringify(broken) }), { message: texts.get("mean_axis_row") });
+console.log(`fea_ffrf_body: 2 models, 40 steps, largest relative error ${worst.toExponential(2)}`);
