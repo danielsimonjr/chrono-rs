@@ -31,17 +31,27 @@ impl Drive {
                 can_lock,
                 locked,
                 updated,
+                tie,
             } => {
                 // Tag 18: locked while locking is disabled, the one state in
                 // which the lock does not follow from the command. Tags 21 and
                 // 22 are tags 5 and 18 of a brake with the torque of the last
-                // Update and add the command of its last step.
+                // Update and add the command of its last step. Tags 23 to 26
+                // are tags 5, 18, 21 and 22 with the slip of Drive::set_brake_tie
+                // for the next step after the other fields.
                 let follows = locked == (can_lock && modulation > 0.99);
-                w.u8(match (self.stale, follows) {
+                let tag = match (self.stale, follows) {
                     (false, true) => 5,
                     (false, false) => 18,
                     (true, true) => 21,
                     (true, false) => 22,
+                };
+                w.u8(match (tie.is_some(), tag) {
+                    (false, tag) => tag,
+                    (true, 5) => 23,
+                    (true, 18) => 24,
+                    (true, 21) => 25,
+                    (true, _) => 26,
                 })?;
                 w.f64(max_torque)?;
                 w.f64(modulation)?;
@@ -49,6 +59,9 @@ impl Drive {
                 if self.stale {
                     w.bool(updated.is_some())?;
                     w.f64(updated.unwrap_or(0.))?;
+                }
+                if let Some(tie) = tie {
+                    w.f64(tie)?;
                 }
                 Some(())
             }
@@ -240,7 +253,15 @@ impl Drive {
                     helix,
                 }
             }
-            tag @ (5 | 18 | 21 | 22) if speed == 0. && limit.is_none() => {
+            tag @ (5 | 18 | 21 | 22 | 23 | 24 | 25 | 26) if speed == 0. && limit.is_none() => {
+                let tied = tag >= 23;
+                let tag = match tag {
+                    23 => 5,
+                    24 => 18,
+                    25 => 21,
+                    26 => 22,
+                    tag => tag,
+                };
                 let max_torque = r.f64()?;
                 let modulation = r.f64()?;
                 if max_torque <= 0. || !(0.0..=1.).contains(&modulation) {
@@ -259,12 +280,21 @@ impl Drive {
                 if updated.is_some_and(|u| !(0.0..=1.).contains(&u)) || (held && can_lock) {
                     return None;
                 }
+                let tie = if tied {
+                    Some(r.f64()?).filter(|t| t.is_finite())
+                } else {
+                    None
+                };
+                if tied && tie.is_none() {
+                    return None;
+                }
                 Kind::Brake {
                     max_torque,
                     modulation,
                     can_lock,
                     locked: held || (can_lock && modulation > 0.99),
                     updated,
+                    tie,
                 }
             }
             tag @ (6 | 8 | 17) if speed == 0. && limit.is_none() => {
@@ -607,13 +637,37 @@ mod tests {
                     modulation: 0.75,
                     can_lock: false,
                     locked: false,
-                    updated: None
+                    updated: None,
+                    tie: None,
                 },
                 ..brake
             })
         );
         assert_eq!(record(false, 0.25), None);
         assert_eq!(record(true, 1.5), None);
+    }
+
+    #[test]
+    fn brake_records_carry_the_tie_of_the_next_step() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        let mut brake = Drive::brake(0, 1, Vec3::X, 500., true, &bodies).unwrap();
+        for (command, lock, stale) in [
+            (0.5, true, false),
+            (1., true, false),
+            (0.5, true, true),
+            (1., false, true),
+        ] {
+            assert!(brake.set_braking(command));
+            assert!(brake.set_can_lock(lock));
+            brake.set_stale_residual(stale);
+            for tie in [None, Some(-2.5e-14), Some(0.), Some(3.)] {
+                assert!(brake.set_brake_tie(tie));
+                assert_eq!(restore(brake, &bodies), Some(brake));
+            }
+        }
     }
 
     #[test]
@@ -632,6 +686,7 @@ mod tests {
             can_lock: true,
             locked: false,
             updated: None,
+            tie: None,
         };
         for invalid in [
             Drive { speed: 1., ..brake },

@@ -15,28 +15,40 @@
 //! previous step (ChLinkLockBrake.cpp:59, ChSystem.cpp:1660-1670); the scene
 //! gives the brakes that lag ([WheeledVehicle::set_brake_lag]).
 //!
-//! Two comparisons:
+//! Without contacts the compiled ChSystem does not update before a step
+//! (ChSystem.cpp:1661-1671), so the engine and the torque converter also
+//! apply the torques of the last Update: the engine speed before Synchronize
+//! copies the transmission motorshaft speed into it, and the throttle of the
+//! synchronization before ([WheeledVehicle::set_powertrain_lag]).
+//!
+//! Comparisons and the rule for their bounds:
 //! - a free run over the settling and the throttle onset, until steering starts
 //!   at 0.4 s: position and rotation 1e-4, speed 1e-3 m/s, spindle omegas 1e-2
 //!   rad/s, shaft speeds 2e-2 rad/s, output torque 3 N·m, the gear on every row
 //!   and the vehicle mass to 1e-12 relative;
-//! - a restarted replay: from the compiled state of each row (every body,
-//!   shaft, tire history, the brake commands, the transmission, the throttle of
-//!   the last Synchronize and the steering setpoint,
-//!   [WheeledVehicle::restart_from])
-//!   over the next 20 steps, against the next row (tolerances at
-//!   [RESTARTED]). A free run beyond 0.4 s measures the solver noise of the
-//!   150 sweeps more than the vehicle: the compiled vehicle itself moves by
-//!   1.18 m/s in the speed between 150 and 2000 sweeps.
+//! - the converged restarted replay, the proof of the port: from the compiled
+//!   state of every row (every body, shaft, tire history, the brake commands,
+//!   the transmission, the throttle of the last Synchronize and the steering
+//!   setpoint, [WheeledVehicle::restart_from]) over the next 20 steps, with
+//!   4096 Barzilai-Borwein sweeps on both sides (variant 2), against the next
+//!   row, every column within [CONVERGED]: 1e-9 m, 4e-5 rad/s at the wheels and
+//!   2e-7 rad/s at the motorshafts. The window across the steering step at
+//!   1.65 s has its own, wider bounds ([STEERING_STEP]): that difference is
+//!   open;
+//! - the same replay with the 150 sweeps of the ChVehicle default (variant 0),
+//!   a smoke test of the default solver settings: each bound of [RESTARTED] is
+//!   1.25 times the largest error measured, and the converged error of the
+//!   column stands beside it. The 150 sweeps stop far from convergence
+//!   (relative residual 3e-3); the compiled vehicle itself moves by 1.18 m/s in
+//!   the speed between 150 and 2000 sweeps;
+//! - converged windows that fail without the brake lag (braking from 2.301 s)
+//!   and without the powertrain lag (full throttle at 0.76 s).
 //!
-//! The 150 sweeps stop far from convergence (relative residual 3e-3), so the
-//! restarted steps keep the noise of the solver: from rest, one step differs by
-//! 1.3e-3 m/s in the body velocities, where both sides with 4096 sweeps differ by
-//! 3.7e-5 m/s. That remainder is a geometry difference of 1e-9 m: the vehicle
-//! file gives the steering frame as the quaternion (0.98699637, 0, 0.16074256,
-//! 0), of norm 1 + 4e-9, which the compiled ChFrame uses as it is and the port
-//! normalizes, so the compiled steering link and Pitman arm lie 1.3e-9 m and
-//! 2.5e-9 m from the joints of the port, which pull them back at 1e-6 m/s.
+//! The vehicle file gives the steering frame as the quaternion (0.98699637, 0,
+//! 0.16074256, 0), of norm 1 + 4e-9, which the compiled ChFrame uses as it is
+//! and the port normalizes, so the compiled steering link and Pitman arm lie
+//! 1.3e-9 m and 2.5e-9 m from the joints of the port, which pull them back at
+//! 1e-6 m/s: the floor of the one-step restarts (5e-6 m/s).
 use chrono_rs::{
     brake::{brake_lagged_command, brake_state},
     coupled::Couplings,
@@ -108,7 +120,7 @@ fn scene(iterations: usize) -> Scene {
     *world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     let mut train = Train::default();
     let mut links = Couplings::default();
-    let car = WheeledVehicle::install(
+    let mut car = WheeledVehicle::install(
         &spec,
         Some(&power),
         (&mut world, &mut train, &mut links),
@@ -119,6 +131,9 @@ fn scene(iterations: usize) -> Scene {
     // No contacts: the brakes apply the torque of the last Update, the command
     // of the previous step.
     car.set_brake_lag(&mut world, true).unwrap();
+    // No contacts: the engine and the converter apply the torques of the last
+    // Update, at the engine speed before Synchronize and the throttle before.
+    car.set_powertrain_lag(true);
     let tire = TMeasyTire::from_json(&data("tire/HMMWV_TMeasyTire")).unwrap();
     for &wheel in &car.car.wheels {
         world.fit_tmeasy(wheel, tire).unwrap();
@@ -233,6 +248,11 @@ fn run(lag: bool, steps: usize, shift_at: Option<usize>) -> Vec<Vec<f64>> {
 }
 
 fn reference() -> Vec<Vec<f64>> {
+    reference_of(0.)
+}
+
+/// The rows of one variant of wheeled-sync.csv after the variant column.
+fn reference_of(variant: f64) -> Vec<Vec<f64>> {
     include_str!("wheeled-sync.csv")
         .lines()
         .map(|l| {
@@ -240,7 +260,7 @@ fn reference() -> Vec<Vec<f64>> {
                 .map(|v| v.parse().unwrap())
                 .collect::<Vec<f64>>()
         })
-        .filter(|r| r[0] == 0.)
+        .filter(|r| r[0] == variant)
         .map(|r| r[1..].to_vec())
         .collect()
 }
@@ -457,13 +477,19 @@ struct State {
 
 /// The masses of the moving bodies, the shaft inertias and the state rows.
 fn states() -> (Vec<f64>, Vec<f64>, Vec<State>) {
-    let mut rows = include_str!("wheeled-sync-state.csv").lines().map(|l| {
+    states_of(include_str!("wheeled-sync-state.csv"), 0.)
+}
+
+/// The masses, the shaft inertias and the state rows of a state table whose
+/// first column is `variant`.
+fn states_of(text: &str, variant: f64) -> (Vec<f64>, Vec<f64>, Vec<State>) {
+    let mut rows = text.lines().map(|l| {
         l.split(',')
             .map(|v| v.parse::<f64>().unwrap())
             .collect::<Vec<_>>()
     });
     let head = rows.next().unwrap();
-    assert_eq!(head[..2], [0., -1.]);
+    assert_eq!(head[..2], [variant, -1.]);
     let (nb, ns, nt) = (head[2] as usize, head[3] as usize, head[4] as usize);
     let masses = head[5..5 + nb].to_vec();
     let inertias = head[5 + nb..5 + nb + ns].to_vec();
@@ -618,7 +644,11 @@ fn capture(s: &Scene, map: &[usize]) -> Captured {
 /// The installed scene with the tire force lag, as the compiled ChWheel
 /// applies the force of the last Advance.
 fn lagged_scene() -> Scene {
-    let mut s = scene(150);
+    lagged_scene_with(150)
+}
+
+fn lagged_scene_with(iterations: usize) -> Scene {
+    let mut s = scene(iterations);
     for &wheel in &s.car.car.wheels {
         assert!(s.world.set_tire_force_lag(wheel, true));
     }
@@ -634,35 +664,34 @@ fn copy(s: &Scene) -> Scene {
     }
 }
 
-/// Tolerance of each column after step and time over the 20 steps after a
-/// restart, 1.25 times the largest error measured natively or in Wasm; None
-/// for the columns compared exactly. The median errors are 3e-7 m, 1.7e-3
-/// rad/s at the wheels and 1.7 N·m; the largest come from two windows. At 1.65 s
-/// the steering input steps from 0.6 to 0 and ChFunctionSetpoint prescribes
-/// -314 rad/s for one step, which the 150 sweeps do not converge: with 4096
-/// sweeps the port moves that one step by 300 rad/s in the arm and the
-/// spindles. Under braking a wheel speed crosses zero, where the brake torque
-/// changes sign with the speed before the step (2.5 s and 2.6 s).
+/// Bounds of the 150-sweep restarted replay, a smoke test of the default
+/// solver settings: for each column 1.25 times the largest error measured
+/// natively or in Wasm, beside it the largest error of the converged replay
+/// of the same column over every window ([CONVERGED], [STEERING_STEP]). The
+/// largest 150-sweep error of each column is 200 to 9000 times the largest
+/// converged error with the window of the steering step and 2e4 to 7e5 times
+/// without it: the solver, not the port. None for the columns compared
+/// exactly.
 const RESTARTED: [Option<f64>; 19] = [
     None,
     None,
-    Some(2.4e-5),
-    Some(5.9e-5),
-    Some(9.4e-5),
-    Some(1.5e-6),
-    Some(4.2e-5),
-    Some(1.94e-5),
-    Some(1.04e-4),
-    Some(0.012),
-    Some(0.99),
-    Some(1.24),
-    Some(0.27),
-    Some(0.77),
+    Some(5.2e-5),  // x (m); converged 5.8e-8
+    Some(8.6e-5),  // y; converged 3.1e-7
+    Some(1.65e-4), // z; converged 1.6e-7
+    Some(2.7e-6),  // e0; converged 2.8e-9
+    Some(6.9e-5),  // e1; converged 1.1e-7
+    Some(2.3e-5),  // e2; converged 8.2e-8
+    Some(1.02e-4), // e3; converged 7.2e-8
+    Some(0.042),   // speed (m/s); converged 1.1e-5
+    Some(1.6),     // omega FL (rad/s); converged 3.4e-4
+    Some(1.31),    // omega FR; converged 4.7e-4
+    Some(0.27),    // omega RL; converged 4.5e-5
+    Some(0.77),    // omega RR; converged 5.1e-5
     None,
-    Some(0.043),
-    Some(0.038),
-    Some(0.58),
-    Some(138.),
+    Some(0.08),  // engine motorshaft (rad/s); converged 3.8e-5
+    Some(0.095), // transmission motorshaft; converged 4.4e-5
+    Some(0.58),  // driveshaft; converged 4.9e-5
+    Some(361.),  // output torque (N·m); converged 0.034
 ];
 
 #[test]
@@ -883,53 +912,277 @@ fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
     let mut many = values.clone();
     many[0] = (chrono_rs::wheeled::MAX_RESTART_ITEMS + 1) as f64;
     assert!(VehicleState::from_values(&many).is_none());
+    // The item limit with whole records: the largest count parses, one more is
+    // refused, for the bodies, the shafts, the tires and the brakes.
+    let limit = chrono_rs::wheeled::MAX_RESTART_ITEMS;
+    let flat = |list: usize, n: usize| {
+        let mut v = Vec::new();
+        for (k, width) in [14, 3, 9, 1].into_iter().enumerate() {
+            let count = if k == list { n } else { 0 };
+            v.push(count as f64);
+            for _ in 0..count {
+                let mut record = vec![0.; width];
+                if k == 0 {
+                    record[4] = 1.;
+                }
+                v.extend(record);
+            }
+        }
+        v.extend([1., 0., 0., 0.5, 0., 0., 0., 0., 0., 0., 0.]);
+        v
+    };
+    for list in 0..4 {
+        let state = VehicleState::from_values(&flat(list, limit)).unwrap();
+        let counts = [
+            state.bodies.len(),
+            state.shafts.len(),
+            state.tires.len(),
+            state.brakes.len(),
+        ];
+        assert_eq!(counts[list], limit);
+        assert!(VehicleState::from_values(&flat(list, limit + 1)).is_none());
+    }
 }
 
-/// The window from the row before braking starts (2.3 s): with the lag of the
-/// compiled ChLinkLockBrake the next row is matched as closely as the windows
-/// without braking; with the command acting at once, the speed and the
-/// driveshaft keep the impulse of one braking step.
-#[test]
-fn the_braking_window_needs_the_brake_lag() {
-    let cpp = reference();
-    let (masses, _, states) = states();
-    let base = lagged_scene();
+/// Bounds of the converged replay (4096 sweeps on both sides, variant 2 of
+/// wheeled-sync.csv and wheeled-sync-converged.csv) for every window but the
+/// steering step: 1.25 times the largest error measured, natively or in Wasm.
+/// The errors are those of a converged solver and rounding: 1e-9 m, 3e-5
+/// rad/s at the wheels, 1.3e-7 rad/s at the motorshafts.
+const CONVERGED: [Option<f64>; 19] = [
+    None,
+    None,
+    Some(1.2e-9),
+    Some(9.1e-10),
+    Some(1.22e-9),
+    Some(3.9e-11),
+    Some(7.5e-10),
+    Some(7.1e-10),
+    Some(4.9e-10),
+    Some(9.4e-7),
+    Some(1.54e-5),
+    Some(4.2e-5),
+    Some(1.24e-6),
+    Some(1.37e-6),
+    None,
+    Some(1.19e-7),
+    Some(1.59e-7),
+    Some(2.82e-5),
+    Some(3.7e-3),
+];
+
+/// The window across the steering step, from 1.64 s to 1.66 s.
+const STEERING_WINDOW: usize = 82;
+
+/// Bounds of the converged replay over [STEERING_WINDOW], 1.25 times the
+/// error measured: 10 to 1000 times those of the other windows. This
+/// difference is open: one-step restarts from a compiled table with a row on
+/// every step agree to 4e-5 rad/s up to step 1651, the input step (steering
+/// from 0.6 to 0), and differ by 4e-3 rad/s at the front spindles and uprights
+/// on the step 1651 to 1652 and by 4e-2 rad/s on the next one, after which
+/// the errors fall back to the level of the steps before.
+const STEERING_STEP: [Option<f64>; 19] = [
+    None,
+    None,
+    Some(7.3e-8),
+    Some(3.9e-7),
+    Some(2.1e-7),
+    Some(3.6e-9),
+    Some(1.44e-7),
+    Some(1.03e-7),
+    Some(9.1e-8),
+    Some(1.32e-5),
+    Some(4.2e-4),
+    Some(5.9e-4),
+    Some(5.6e-5),
+    Some(6.4e-5),
+    None,
+    Some(4.8e-5),
+    Some(5.6e-5),
+    Some(6.2e-5),
+    Some(0.043),
+];
+
+/// The converged restarted replay over the windows `range` (indices of the
+/// start rows), against the next rows of variant 2: the gear and the shift
+/// step exact, every other column within [CONVERGED], or [STEERING_STEP] for
+/// [STEERING_WINDOW]. Returns the largest errors by column.
+fn converged_replay(range: std::ops::Range<usize>) -> [f64; 19] {
+    let cpp = reference_of(2.);
+    let (masses, _, states) = states_of(include_str!("wheeled-sync-converged.csv"), 2.);
+    assert_eq!(states.len(), cpp.len());
+    let base = lagged_scene_with(4096);
     let map = body_map(&base, &masses, &states[0]);
-    let k = 115;
-    assert_eq!(states[k].step, 2300);
-    let mut errors = Vec::new();
-    for lag in [true, false] {
+    let mut worst = [0f64; 19];
+    for k in range {
+        let state = &states[k];
         let mut s = copy(&base);
-        s.car.set_brake_lag(&mut s.world, lag).unwrap();
         s.car
-            .restart_from(&mut s.world, &mut s.train, &vehicle_state(&map, &states[k]))
+            .restart_from(&mut s.world, &mut s.train, &vehicle_state(&map, state))
             .unwrap();
-        let mut t = states[k].time;
-        for _ in 0..ROW_STEPS {
+        let mut t = state.time;
+        let mut shift = (cpp[k][20] >= 0.).then_some(cpp[k][20] as usize);
+        for i in state.step..state.step + ROW_STEPS {
             s.car
                 .synchronize(&mut s.world, &mut s.train, &inputs(t))
                 .unwrap();
             t += TIME_STEP;
+            let gear = s.car.gear(&s.train);
             s.car
                 .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
                 .unwrap();
+            if s.car.gear(&s.train) != gear {
+                shift = Some(i);
+            }
         }
-        let (r, c) = (row(&s, 2320, Some(1832)), &cpp[k + 1]);
-        errors.push([(r[9] - c[9]).abs(), (r[17] - c[17]).abs()]);
+        let (r, c) = (row(&s, states[k + 1].step, shift), &cpp[k + 1]);
+        assert_eq!(r[14], c[14], "gear at step {}", c[0]);
+        assert_eq!(r[20], c[20], "shift step at step {}", c[0]);
+        let bounds = if k == STEERING_WINDOW {
+            STEERING_STEP
+        } else {
+            CONVERGED
+        };
+        for column in 2..19 {
+            let error = (r[column] - c[column]).abs();
+            worst[column] = worst[column].max(error);
+            if let Some(limit) = bounds[column] {
+                assert!(
+                    error <= limit,
+                    "converged: column {column} at step {}: {} vs {}",
+                    c[0],
+                    r[column],
+                    c[column]
+                );
+            }
+        }
     }
+    worst
+}
+
+#[test]
+fn converged_restarts_match_the_rows_to_0_52_s() {
+    eprintln!("converged 0..26: {:?}", converged_replay(0..26));
+}
+
+#[test]
+fn converged_restarts_match_the_rows_to_1_04_s() {
+    eprintln!("converged 26..52: {:?}", converged_replay(26..52));
+}
+
+#[test]
+fn converged_restarts_match_the_rows_to_1_56_s() {
+    eprintln!("converged 52..78: {:?}", converged_replay(52..78));
+}
+
+#[test]
+fn converged_restarts_match_the_rows_to_2_08_s() {
+    // The steering step and the windows around it.
+    eprintln!("converged 78..104: {:?}", converged_replay(78..104));
+}
+
+#[test]
+fn converged_restarts_match_the_rows_to_2_6_s() {
+    // Throttle cut at 2.2 s, braking from 2.301 s, the second gear.
+    let worst = converged_replay(104..130);
+    eprintln!("converged 104..130: {worst:?}");
+    assert_eq!(reference_of(2.).len(), 131);
+}
+
+/// Restart the converged replay at the row of window `k` with the brake and
+/// powertrain lags as given, and return the row 20 steps later with the
+/// compiled one.
+fn converged_window(k: usize, brake_lag: bool, powertrain_lag: bool) -> (Vec<f64>, Vec<f64>) {
+    let cpp = reference_of(2.);
+    let (masses, _, states) = states_of(include_str!("wheeled-sync-converged.csv"), 2.);
+    let mut s = lagged_scene_with(4096);
+    let map = body_map(&s, &masses, &states[0]);
+    s.car.set_brake_lag(&mut s.world, brake_lag).unwrap();
+    s.car.set_powertrain_lag(powertrain_lag);
+    s.car
+        .restart_from(&mut s.world, &mut s.train, &vehicle_state(&map, &states[k]))
+        .unwrap();
+    let mut t = states[k].time;
+    for _ in 0..ROW_STEPS {
+        s.car
+            .synchronize(&mut s.world, &mut s.train, &inputs(t))
+            .unwrap();
+        t += TIME_STEP;
+        s.car
+            .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
+            .unwrap();
+    }
+    let shift = (cpp[k + 1][20] >= 0.).then_some(cpp[k + 1][20] as usize);
+    (row(&s, states[k + 1].step, shift), cpp[k + 1].clone())
+}
+
+/// The converged window from 2.3 s, where braking starts at 2.301 s: with the
+/// lag of the compiled ChLinkLockBrake the speed and the driveshaft match the
+/// next row as closely as the windows without braking; with the command
+/// acting at once they keep the impulse of one braking step. With 150 sweeps
+/// the same window gives 7e-4 m/s, as large as the spread of the port itself
+/// between 150 and 4096 sweeps from the same state (1e-3 m/s): solver noise.
+#[test]
+fn the_braking_window_needs_the_brake_lag() {
+    assert_eq!(
+        states_of(include_str!("wheeled-sync-converged.csv"), 2.).2[115].step,
+        2300
+    );
+    let errors: Vec<[f64; 2]> = [true, false]
+        .into_iter()
+        .map(|lag| {
+            let (r, c) = converged_window(115, lag, true);
+            [(r[9] - c[9]).abs(), (r[17] - c[17]).abs()]
+        })
+        .collect();
     eprintln!("braking window: speed and driveshaft with and without the lag {errors:?}");
     for (e, bound) in errors[0].iter().zip(BRAKING_WINDOW) {
         assert!(*e <= bound, "with the lag: {e:e} above {bound:e}");
     }
     for (e, floor) in errors[1].iter().zip(BRAKING_WINDOW) {
         assert!(
-            *e > 4. * floor,
+            *e > 1e3 * floor,
             "without the lag: {e:e} not above {floor:e}"
         );
     }
 }
 
-/// Speed (m/s) and driveshaft speed (rad/s) at 2.32 s after the restart at
-/// 2.3 s with the brake lag: 1.25 times the error measured natively (1.3e-5
-/// and 0.0152). Without the lag they are 7.9e-3 and 0.174.
-const BRAKING_WINDOW: [f64; 2] = [1.62e-5, 0.019];
+/// Speed (m/s) and driveshaft speed (rad/s) at 2.32 s after the converged
+/// restart at 2.3 s with the brake lag: 1.25 times the error measured
+/// (3.7e-8 and 1.06e-6). Without the lag they are 5.0e-3 and 0.33.
+const BRAKING_WINDOW: [f64; 2] = [4.7e-8, 1.33e-6];
+
+/// The converged window from 0.76 s at full throttle, where the engine runs
+/// on the steep end of its torque map (-46 N·m per rad/s above 2500 rpm) and
+/// its motorshaft turns 0.28 rad/s faster than the transmission motorshaft
+/// that Synchronize copies into it: the compiled engine applies the torque of
+/// its own speed before Synchronize (ChSystem.cpp:1661-1671, no contacts),
+/// 13 N·m below the torque at the copied speed, 1.2e-2 rad/s in one step.
+/// Without [WheeledVehicle::set_powertrain_lag] the engine and transmission
+/// motorshafts depart by that much.
+#[test]
+fn the_full_throttle_window_needs_the_powertrain_lag() {
+    let errors: Vec<[f64; 2]> = [true, false]
+        .into_iter()
+        .map(|lag| {
+            let (r, c) = converged_window(38, true, lag);
+            [(r[15] - c[15]).abs(), (r[16] - c[16]).abs()]
+        })
+        .collect();
+    eprintln!("full throttle window: motorshafts with and without the lag {errors:?}");
+    for (e, bound) in errors[0].iter().zip(POWERTRAIN_WINDOW) {
+        assert!(*e <= bound, "with the lag: {e:e} above {bound:e}");
+    }
+    for (e, floor) in errors[1].iter().zip(POWERTRAIN_WINDOW) {
+        assert!(
+            *e > 1e3 * floor,
+            "without the lag: {e:e} not above {floor:e}"
+        );
+    }
+}
+
+/// Engine and transmission motorshaft speeds (rad/s) at 0.78 s after the
+/// converged restart at 0.76 s with the powertrain lag: 1.25 times the error
+/// measured (1.02e-9 and 9.8e-10). Without the lag they are 2.1e-3 and
+/// 1.0e-2.
+const POWERTRAIN_WINDOW: [f64; 2] = [1.3e-9, 1.3e-9];

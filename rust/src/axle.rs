@@ -4,10 +4,11 @@
 use crate::{
     coupled::{Coupling, Couplings},
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::{checkpoint::Train, Shaft},
 };
+use std::f64::consts::FRAC_PI_2;
 
 mod double;
 pub(crate) use double::pivot_matrix;
@@ -120,6 +121,15 @@ struct Mount<'a> {
     location: Vec3,
     spindle: Spindle,
     axle_inertia: f64,
+}
+
+/// The joint of a spindle hub ([Mount::add_hub_joined]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HubJoint {
+    /// ChLinkLockRevolute(spindle, support), as most suspension templates build it.
+    SpindleFirst,
+    /// ChLinkLockRevolute(support, spindle), as ChRigidSuspension and ChRigidPinnedAxle build it.
+    SupportFirst,
 }
 
 #[derive(Clone, Copy)]
@@ -277,6 +287,51 @@ impl Mount<'_> {
         spin: f64,
         hinge_axis: Vec3,
     ) -> Option<Hub> {
+        self.add_hub_joined(
+            trial,
+            support,
+            side,
+            orientation,
+            spin,
+            hinge_axis,
+            HubJoint::SpindleFirst,
+        )
+    }
+
+    /// The hub of ChRigidSuspension and ChRigidPinnedAxle: a ChLinkLockRevolute(support, spindle) on
+    /// `chassisRot * QuatFromAngleX(pi / 2)` (ChRigidSuspension.cpp:84, ChRigidPinnedAxle.cpp:118), the support
+    /// first where the other templates put the spindle first. `orientation` is the chassis rotation.
+    fn add_hub_support_first(
+        &self,
+        trial: &mut System,
+        support: usize,
+        side: f64,
+        orientation: Quat,
+        spin: f64,
+    ) -> Option<Hub> {
+        let hinge_axis = -orientation.normalized().rotate(Vec3::Y);
+        self.add_hub_joined(
+            trial,
+            support,
+            side,
+            orientation,
+            spin,
+            hinge_axis,
+            HubJoint::SupportFirst,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_hub_joined(
+        &self,
+        trial: &mut System,
+        support: usize,
+        side: f64,
+        orientation: Quat,
+        spin: f64,
+        hinge_axis: Vec3,
+        kind: HubJoint,
+    ) -> Option<Hub> {
         let s = self.spindle;
         let mut body = self.component(s.mass, s.inertia, mirror(s.com, side))?;
         body.orientation = orientation;
@@ -296,7 +351,28 @@ impl Mount<'_> {
         let point = body.position;
         let spindle = trial.add_body(body);
         let joint = trial.joints.len();
-        let hinge = Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?;
+        // The suspension templates join the spindle to its support with a ChLinkLockRevolute on the marker frame
+        // `spindleRot * QuatFromAngleX(pi / 2)` (ChDoubleWishbone.cpp:202-205; -pi / 2 for ChMacPhersonStrut.cpp:178),
+        // whose Z axis is the hinge. Its rows are the separation in the axes of the support marker and two
+        // quaternion components, each clamped on its own at the recovery speed: after a drift that the clamp
+        // saturates they take it back with other velocities than world-axis rows and angle rows. A hinge that is not
+        // the spindle Y axis keeps a revolute about that axis.
+        let along = orientation
+            .normalized()
+            .rotate(Vec3::Y)
+            .dot(hinge_axis.normalized());
+        let hinge = if (along.abs() - 1.).abs() <= 1e-12 {
+            let marker = orientation.normalized()
+                * Quat::from_axis_angle(Vec3::X, -along.signum() * FRAC_PI_2);
+            let (first, second) = if kind == HubJoint::SupportFirst {
+                (support, spindle)
+            } else {
+                (spindle, support)
+            };
+            Joint::lock_revolute(first, second, Frame::new(point, marker), trial.bodies())?
+        } else {
+            Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?
+        };
         trial.joints.push(hinge);
         Some(Hub {
             spindle,
@@ -384,8 +460,8 @@ impl RigidAxleSpec {
 
         let support = tube.unwrap_or(chassis);
         let hubs = [
-            mount.add_hub(&mut trial, support, 1., rotation, spin[0], -1.)?,
-            mount.add_hub(&mut trial, support, -1., rotation, spin[1], -1.)?,
+            mount.add_hub_support_first(&mut trial, support, 1., rotation, spin[0])?,
+            mount.add_hub_support_first(&mut trial, support, -1., rotation, spin[1])?,
         ];
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);

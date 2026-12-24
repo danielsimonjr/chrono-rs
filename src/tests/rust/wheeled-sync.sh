@@ -8,13 +8,15 @@
 #   steering 0.6 sin(2 pi (t - 0.4)) after 0.4 s, 0 after 1.65 s; braking 0 until 2.3 s, then 0.8.
 # The transmission shifts up once the shift latency of 1 s has passed and the ingear shaft exceeds 2500 rpm.
 # Variant 0 uses the ChVehicle default solver (Barzilai-Borwein, 150 iterations); variant 1 the same solver with
-# 2000 iterations, which separates modelling differences from solver noise.
+# 2000 iterations, which separates modelling differences from solver noise; variant 2 the same solver with 4096
+# iterations, converged to three digits (16384 iterations give the same restarted errors).
 # OUT/sync.csv, headerless, 17 significant digits, one row every 20 steps and at step 0 (after Initialize, before the
 # first Synchronize):
 #   variant, step, time, chassis reference position xyz, rotation e0..e3, GetSpeed, spindle omegas FL FR RL RR,
 #   gear, engine motorshaft speed, transmission motorshaft speed, driveline driveshaft speed,
 #   powertrain output torque, vehicle mass, last step whose Advance changed the gear (-1 before any shift).
 # OUT/state.csv, headerless, 17 significant digits, variant 0 only: the state that a restart needs, on the same steps.
+# OUT/converged.csv: the same state rows for variant 2 (first column 2).
 #   First a row "0,-1,nb,ns,nt" with the mass of each moving body (sys->GetBodies() order, fixed bodies left out) and
 #   the inertia of each shaft (sys->GetShafts() order). Then per step: 0, step, time, time of the last Synchronize
 #   (last_x of the steering ChFunctionSetpoint, 0 before the first), steering setpoint Y and Y_dx, gear, time of the
@@ -63,6 +65,7 @@ struct PeekTire : ChTMeasyTire {
 };
 
 static FILE* state_file = nullptr;
+static FILE* state_files[3] = {nullptr, nullptr, nullptr};
 static FILE* names_file = nullptr;
 
 static void run(int variant) {
@@ -81,6 +84,10 @@ static void run(int variant) {
     if (variant == 1) {
         sys->GetSolver()->AsIterative()->SetMaxIterations(2000);
     }
+    if (variant == 2) {
+        sys->GetSolver()->AsIterative()->SetMaxIterations(4096);
+    }
+    state_file = state_files[variant];
     RigidTerrain terrain(sys);
     auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
     mat->SetFriction(0.9f);
@@ -105,15 +112,17 @@ static void run(int variant) {
         for (auto& wheel : axle->GetWheels())
             tires.push_back(std::dynamic_pointer_cast<ChTMeasyTire>(wheel->GetTire()));
     const auto& shafts_all = sys->GetShafts();
-    if (variant == 0) {
-        std::fprintf(state_file, "0,-1,%d,%d,%d", (int)bodies.size(), (int)shafts_all.size(), (int)tires.size());
+    if (state_file) {
+        std::fprintf(state_file, "%d,-1,%d,%d,%d", variant, (int)bodies.size(), (int)shafts_all.size(), (int)tires.size());
         for (auto& b : bodies) {
             std::fprintf(state_file, ",%.17g", b->GetMass());
-            std::fprintf(names_file, "body %s\n", b->GetName().c_str());
+            if (variant == 0)
+                std::fprintf(names_file, "body %s\n", b->GetName().c_str());
         }
         for (auto& s : shafts_all) {
             std::fprintf(state_file, ",%.17g", s->GetInertia());
-            std::fprintf(names_file, "shaft %s\n", s->GetName().c_str());
+            if (variant == 0)
+                std::fprintf(names_file, "shaft %s\n", s->GetName().c_str());
         }
         std::fprintf(state_file, "\n");
     }
@@ -131,8 +140,8 @@ static void run(int variant) {
                         engine->GetMotorSpeed(), transmission->GetOutputMotorshaftSpeed(),
                         vehicle.GetDriveline()->GetOutputDriveshaftSpeed(), powertrain->GetOutputTorque(),
                         vehicle.GetMass(), shift);
-            if (variant == 0) {
-                std::fprintf(state_file, "0,%d,%.17g,%.17g,%.17g,%.17g,%d,%.17g,%.17g,%.17g,%.17g", i, t, last_sync,
+            if (state_file) {
+                std::fprintf(state_file, "%d,%d,%.17g,%.17g,%.17g,%.17g,%d,%.17g,%.17g,%.17g,%.17g", variant, i, t, last_sync,
                              setpoint->GetVal(t), setpoint->GetDer(t), transmission->GetCurrentGear(), shift_time,
                              powertrain->GetOutputTorque(), throttle, engine->GetOutputMotorshaftTorque());
                 for (auto& b : bodies) {
@@ -183,12 +192,14 @@ static void run(int variant) {
 
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    state_file = std::fopen(argv[2], "w");
+    state_files[0] = std::fopen(argv[2], "w");
+    state_files[2] = std::fopen(argv[4], "w");
     names_file = std::fopen(argv[3], "w");
     run(0);
     run(1);
+    run(2);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/main.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/sync"
-"$tmp/sync" "$repo" "$out/state.csv" "$out/names.txt" | grep -v '^Loaded' > "$out/sync.csv"
+"$tmp/sync" "$repo" "$out/state.csv" "$out/names.txt" "$out/converged.csv" | grep -v '^Loaded' > "$out/sync.csv"

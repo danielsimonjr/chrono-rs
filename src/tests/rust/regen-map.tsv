@@ -123,6 +123,7 @@ vehicle-transmission.csv	vehicle-transmission		cpp.csv
 powertrain-queries.csv	powertrain-queries		queries.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
 wheeled-sync-state.csv	wheeled-sync		state.csv
+wheeled-sync-converged.csv	wheeled-sync		converged.csv
 wheeled-queries.csv	wheeled-queries		queries.csv
 wheeled-reverse.csv	wheeled-reverse		reverse.csv
 wheeled-parking.csv	wheeled-parking		parking.csv
@@ -133,6 +134,7 @@ wheeled-brake-lock.csv	wheeled-brake-lock		brake-lock.csv
 wheeled-chassis-loads.csv	wheeled-chassis-loads		loads.csv
 wheeled-relocate.csv	wheeled-relocate		relocate.csv
 vehicle-cosim-wheeled.csv	vehicle-cosim-wheeled		vehicle-cosim-wheeled.csv
+vehicle-cosim-wheeled-restart.csv	vehicle-cosim-wheeled		vehicle-cosim-wheeled-restart.csv
 vehicle-steering-limits.csv	vehicle-steering-limits		limits.csv
 vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv

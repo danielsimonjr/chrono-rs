@@ -29,6 +29,9 @@ enum Kind {
         locked: bool,
         /// The command at the end of the last step, kept while the drive has the residual of the last Update.
         updated: Option<f64>,
+        /// The relative spin that decides the direction of the sliding torque in the next step, in place of the
+        /// one of the bodies ([Drive::set_brake_tie]); cleared at the end of that step.
+        tie: Option<f64>,
     },
     Linear {
         local_b: Vec3,
@@ -408,8 +411,12 @@ impl Drive {
             Kind::Brake {
                 modulation,
                 updated,
+                tie,
                 ..
-            } => *updated = stale.then_some(*modulation),
+            } => {
+                *updated = stale.then_some(*modulation);
+                *tie = None;
+            }
             _ => {}
         }
     }
@@ -678,6 +685,7 @@ impl Drive {
             can_lock,
             locked: false,
             updated: None,
+            tie: None,
         };
         Some(drive)
     }
@@ -756,6 +764,31 @@ impl Drive {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// The relative spin read in the last Update of the compiled ChLinkLockBrake, for its next step: the slip
+    /// `spin(B) - spin(A)` about the brake axis in rad/s, whose sign alone is used. ChLinkLockBrake::UpdateForces
+    /// turns the sliding torque against the relative spin of the last Update (ChLinkLockBrake.cpp:66-82); in the step
+    /// that releases a locked hub that spin is rounding noise of the lock, and its sign decides the direction. This
+    /// is an input for the replay of a compiled table that records that sign (`compiled_quirks`); by default, and
+    /// after the step, the drive reads the spin of its bodies and applies the positive direction at an exact zero.
+    /// False, with the drive unchanged, for a value that is not finite and for the other drives.
+    pub fn set_brake_tie(&mut self, slip: Option<f64>) -> bool {
+        match &mut self.kind {
+            Kind::Brake { tie, .. } if slip.is_none_or(f64::is_finite) => {
+                *tie = slip;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The input of [Self::set_brake_tie] for the next step; None for the other drives.
+    pub fn brake_tie(&self) -> Option<f64> {
+        match self.kind {
+            Kind::Brake { tie, .. } => tie,
+            _ => None,
         }
     }
 
@@ -971,7 +1004,10 @@ impl Drive {
                     previous[i].angular_velocity.dot(n)
                 }
             };
-            let slip = spin(self.b) - spin(self.a);
+            let slip = match self.kind {
+                Kind::Brake { tie: Some(tie), .. } => tie,
+                _ => spin(self.b) - spin(self.a),
+            };
             let impulse = if slip > 0. { -torque } else { torque } * dt;
             if !slip.is_finite() || !impulse.is_finite() {
                 return Err(());

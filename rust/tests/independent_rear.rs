@@ -67,16 +67,22 @@ fn mount(spec: VehicleSpec) -> (System, Train, Couplings, Vehicle) {
 
 fn check_hubs(world: &System, rear: &Axle, supports: [usize; 2]) {
     for (i, support) in supports.into_iter().enumerate() {
-        let Joint::Anchored {
-            a,
-            b,
-            rotation: Rotation::Hinge { .. },
-            ..
-        } = world.joints[rear.hubs()[i]]
-        else {
+        let spindle = rear.spindles()[i];
+        let Joint::Anchored { a, b, rotation, .. } = world.joints[rear.hubs()[i]] else {
             panic!("missing rear hub")
         };
-        assert_eq!((a, b), (support, rear.spindles()[i]));
+        let body = world.body(spindle).unwrap();
+        let hinge = -body.orientation.rotate(Vec3::Y);
+        match rotation {
+            // ChDoubleWishbone.cpp:205, ChThreeLinkIRS.cpp:189, ChSemiTrailingArm.cpp:136: a ChLinkLockRevolute(spindle,
+            // support) on spindleRot * QuatFromAngleX(pi / 2), whose Z axis is the hinge.
+            Rotation::LockRevolute { marker_a, .. } => {
+                assert_eq!((a, b), (spindle, support));
+                let axis = (body.orientation * marker_a).rotate(Vec3::Z);
+                assert!((axis.dot(hinge) - 1.).abs() < 1e-12);
+            }
+            _ => panic!("missing rear hub"),
+        }
     }
 }
 

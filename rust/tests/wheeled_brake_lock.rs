@@ -8,7 +8,7 @@
 //! (3000 iterations) on both sides, within the measured departure declared below per column group. The brake torques
 //! are compared exactly.
 use chrono_rs::{
-    brake::{brake_speed, brake_state},
+    brake::{brake_speed, brake_state, set_brake_tie},
     coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
@@ -26,17 +26,22 @@ const OMEGA: [f64; 4] = [10., 12., 8., 9.];
 const START: f64 = 1e-12;
 /// Steps that enable (true) or disable (false) brake locking before their Synchronize.
 const LOCKING: [(usize, bool); 3] = [(0, true), (8, false), (14, true)];
-/// Bounds of the stepped rows: positions and rotations, velocities, angular velocities, shaft angles, shaft speeds,
-/// brake speeds. Both sides run ChSolverBB to 3000 iterations; measured departures: 9.9e-8, 4.5e-7, 9.8e-7, 1.6e-10,
-/// 4.7e-8 and in the brake speeds 9.8e-7, apart from the angular velocities after the step in which the hubs lock.
-const STEPPED: [f64; 6] = [2e-7, 1e-6, 2e-6, 4e-10, 1e-7, 2e-6];
-/// Bound of the angular velocities and the brake speeds after the locking step (row 4), the one step in which the
-/// locked hubs take up the spin: measured 2.0e-4, falling to 1.8e-7 in the next row. This is not the solver floor:
-/// the compiled rows do not change with 30000 iterations and the Rust rows do not change with 4096. The departure is
-/// in the X and Z angular velocities of the two front spindles (1.2e-4 of 1.68e-2 and 2.0e-4 of 1.46e-2 rad/s, about
-/// one percent), the rear spindles depart by up to 8e-6. Its cause is not isolated; the lock state and the brake
-/// torques match on every row.
-const LOCK_STEP: f64 = 4e-4;
+/// Bounds of the stepped rows (1 to 20): positions and rotations, velocities, angular velocities, shaft angles, shaft
+/// speeds, brake speeds. Both sides run ChSolverBB to 3000 iterations; each bound is 1.25 times the measured
+/// departure, the same natively and through Wasm: 5.7e-14, 4.1e-12, 3.1e-11, 1.7e-13, 9.6e-11 and in the brake
+/// speeds 1.5e-11. The hubs are ChLinkLockRevolute(spindle, upright) on the spindle frame turned by pi/2 about X
+/// (ChDoubleWishbone.cpp:205); with the bodies in the other order the locking step departed by 2.0e-4 rad/s.
+const STEPPED: [f64; 6] = [7.2e-14, 5.2e-12, 3.9e-11, 2.2e-13, 1.2e-10, 1.9e-11];
+/// The step that releases the hubs (row 15). ChLinkLockBrake::UpdateForces turns the brake torque against the sign of
+/// the Z relative angular velocity of the last Update (ChLinkLockBrake.cpp:66-82), and in that Update the hubs were
+/// still locked: the compiled values, the last four columns of row 14, are 4.2e-14 and 4.4e-15 rad/s on the front
+/// brakes and -4.8e-13 and -5.2e-13 rad/s on the rear ones, rounding noise of the lock; the Rust slips are 6.9e-17,
+/// 4.7e-16, 2.6e-13 and 2.6e-13 rad/s, so the front brakes would release in the other direction (1.334 rad/s in this
+/// row; the compiled vehicle itself takes that branch with 1000 iterations). The replay gives the compiled signs to
+/// the brakes for that step ([chrono_rs::brake::set_brake_tie]).
+const RELEASE: usize = 15;
+/// GetBrakeSpeed of a locked hub as the release reads it (row 14): measured 5.7e-13 compiled and 3.3e-13 in Rust.
+const LOCKED_SPEED: f64 = 1e-12;
 
 fn data(path: &str) -> String {
     let file = format!(
@@ -192,7 +197,7 @@ fn braking(k: usize) -> f64 {
 
 /// Step the vehicle through the schedule of the generator; returns per step the state, the brake torques, the brake
 /// speeds and the lock flags before its Synchronize.
-fn run(compiled_quirks: bool, bodies: Option<&[usize]>) -> Vec<Row> {
+fn run(compiled_quirks: bool, bodies: Option<&[usize]>, ties: Option<&[[f64; 4]]>) -> Vec<Row> {
     let mut s = scene(0., OMEGA, true);
     let identity: Vec<usize> = (0..s.world.bodies().len()).collect();
     let bodies = bodies.unwrap_or(&identity);
@@ -223,6 +228,14 @@ fn run(compiled_quirks: bool, bodies: Option<&[usize]>) -> Vec<Row> {
         s.car
             .synchronize(&mut s.world, &mut s.train, &driver)
             .unwrap();
+        // The release step reads the relative spin that the locked hubs left, rounding noise of the lock: the
+        // compiled sign is an input (ChDoubleWishbone hubs: the ChLinkLockBrake marker Z is the spindle -Y, the
+        // brake axis of the port its +Y, so the slip is -relWvel.z).
+        if let Some(ties) = ties.filter(|_| k == RELEASE - 1) {
+            for (&id, z) in brakes.iter().zip(ties[k]) {
+                assert!(set_brake_tie(&mut s.world, id, Some(-z)));
+            }
+        }
         s.car
             .advance(&mut s.world, &mut s.train, &mut s.links, 1e-3)
             .unwrap();
@@ -251,21 +264,21 @@ fn the_locked_hubs_match_the_compiled_vehicle() {
         }
     };
     let mut worst = [0f64; 6];
-    let run = run(true, Some(&bodies));
+    let ties: Vec<[f64; 4]> = rows[1..]
+        .iter()
+        .map(|r| r[r.len() - 4..].try_into().unwrap())
+        .collect();
+    let run = run(true, Some(&bodies), Some(&ties));
     assert_eq!(rows.len(), 22);
     for (k, (r, (actual, torques, speeds, locked))) in rows[1..].iter().zip(&run).enumerate() {
         assert_eq!(r[1], k as f64);
         assert_eq!(r[3], braking(k));
         let mut expected = r[12..12 + fixed].to_vec();
-        expected.extend_from_slice(&r[12 + fixed + 13..]);
+        expected.extend_from_slice(&r[12 + fixed + 13..r.len() - 4]);
         assert_eq!(actual.len(), expected.len());
         for (c, (a, e)) in actual.iter().zip(&expected).enumerate() {
             let error = (a - e).abs();
-            let bound = match (k, group(c)) {
-                (0, _) => START,
-                (4, 2) => LOCK_STEP,
-                (_, g) => STEPPED[g],
-            };
+            let bound = if k == 0 { START } else { STEPPED[group(c)] };
             if k > 0 {
                 worst[group(c)] = worst[group(c)].max(error);
             }
@@ -284,8 +297,26 @@ fn the_locked_hubs_match_the_compiled_vehicle() {
                 continue;
             }
             worst[5] = worst[5].max(error);
+            // While the wheels spin freely the compiled relative spin is minus the slip of the port (the sign of the
+            // input of the release step), as large as the brake speed.
+            if (1..=3).contains(&k) {
+                assert!(
+                    (-ties[k][i] - speeds[i]).abs() <= 1e-6 * speeds[i],
+                    "brake {i} at step {k}: relWvel.z {} and slip {}",
+                    ties[k][i],
+                    speeds[i]
+                );
+            }
+            if k == RELEASE - 1 {
+                assert!(
+                    speeds[i] < LOCKED_SPEED && r[5 + 2 * i] < LOCKED_SPEED,
+                    "brake {i} before the release: {} and {}",
+                    speeds[i],
+                    r[5 + 2 * i]
+                );
+            }
             assert!(
-                error <= if k == 4 { LOCK_STEP } else { STEPPED[5] },
+                error <= STEPPED[5],
                 "step {k} brake {i} speed: {} against {}",
                 speeds[i],
                 r[5 + 2 * i]
@@ -299,7 +330,7 @@ fn the_locked_hubs_match_the_compiled_vehicle() {
 
 #[test]
 fn without_the_quirks_disabling_the_locking_releases_the_hubs() {
-    for (k, (_, _, _, locked)) in run(false, None).iter().enumerate() {
+    for (k, (_, _, _, locked)) in run(false, None, None).iter().enumerate() {
         assert_eq!(locked, &vec![(4..8).contains(&k); 4], "step {k}");
     }
 }
