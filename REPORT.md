@@ -33,6 +33,12 @@ Lane head at review start: `b1490f50` (16 commits). Review commits: `f99a3010` .
 
 ## Faults that no test catches
 
+- Fixes #6 (budget released on a refused `add_shapes`) and #9 (repeat report after the cap) were not seen failing on their own: #9's assertion follows the NaN-slot assertion that failed first, and #6 has no observable from JavaScript.
+- Per-shape branch mutations of `shape.rs` were not run (budget).
+- The memory bound of the V-HACD quirk at its limit (about 1024 parts merged to 1, then calls until -1) is not measured; only the block case (59.3 MiB over four calls) is.
+- Bad input to the new exports (item 4) rests on the author's tests, my additions above and `boundary_fuzz.mjs` (rc 0); I did not write a 2^20-point case of my own.
+- Two README claims are known false and not corrected: the default ChLineArc archive is not field for field (rotation e0 1 vs 0), and `Cam::empty` writes an archive that `Cam::from_archive` refuses.
+
 - The Wasm refusal path of `convex_decomposition_compute` at more than 2^18 kept pairs (compiled quirks on) is not reached by a test: the block case leaves too few pairs per call. Memory stays bounded by that cap (4 calls: 59.25 MiB in all).
 - The soup branch of the Wasm geometry quirk is not reachable: `createGeometry` cannot build a non-empty soup. The native test covers it.
 - Per-shape mutations of `shape.rs` branches were not run by me (budget). The replay compares 46 compiled rows with error 0 and each row has distinct values, so a changed constant would show; a changed branch for an input not in the table would not.
@@ -53,17 +59,17 @@ All seven compile the real C++ classes and link `libChrono_core`. One exception:
 - ChBasisToolsNurbs.h:310-313: the mixed derivative pairs `N_u' N_v` with `dW/du` and `N_u N_v'` with `dW/dv`. The compiled value is undefined anyway (out-of-bounds reads above), so there is no compiled number to reproduce and no quirk; the port uses the quotient rule. Tested by finite differences.
 - The author's list (GJK early exit cbtGjkPairDetector.cpp:870, ChCollisionModel.cpp:186 short family fields, ChCollisionShapeSegment.cpp:39 and ConnectedTriangle.cpp:65 dropped points, ChCollisionShape.cpp:27-44 enum mapper, ChProperty.h:77 SetSize, ChConvexDecomposition.h:150 hidden overload, uninitialized fields): I checked VHACD.h:7018 and the BasisEvaluateDeriv lines. I did not re-read the others.
 
-## Defects found and NOT fixed (for the next pass of this lane)
+## Defects found and NOT fixed (left for budget; [probe] = confirmed by a scratch probe, [reasoned] = from the code and the C++ text only)
 
-- rust/src/collision/archive.rs:525-530 and :242: a C++ archive in which one shape (or one trimesh) is shared writes `{"_type":…,"_reference_ID":N}` for the second use (ChArchiveJSON.cpp:209-245). `read_shape` needs `_object_ID` and returns None. Right result: the shared shape twice. The doc at :506-508 ("reads what C++ wrote") is false for this case.
-- rust/src/collision/shape.rs:339-354: Arc2D with radius 0 or -1 is built and archived, but `from_archive` refuses its own archive. C++ reads any radius.
-- rust/src/collision/shape.rs:362-422: `sphere(None, 0.)` and `cylinder(None, 1., 0.)` return None. C++ stores 0 (its default constructors make zero sizes). `capsule(None, 1., 0.)` is accepted, so the module is not even consistent.
-- rust/src/cam.rs:31-65, :273: `Cam::empty("TranslatingFlat" | "TranslatingInline" | "OscillatingRoller")` writes `"Rb":0`, and `Cam::from_archive` refuses it (`Cam::new` needs a positive base radius). C++ ChLineCam.cpp:76-85 reads it.
-- rust/src/geometry/any.rs:180, :484: a default ChLineArc writes `"rot":{"e0":1,...}`; C++ writes CSYSNULL `{"e0":0,...}` (ChLineArc.h:38). Documented in line_path.rs:125-127 only.
-- rust/src/cam.rs:275: an oscillating cam archive written with 6 significant digits (`ChArchiveOutJSON(stream,false)`) fails the 1e-12 check of the stored `Rb`; `complexityU` outside 1..=65536 is refused where C++ takes any int.
-- rust/src/geometry/any.rs:657, :693: a closed empty path, or a segment or arc with `SetClosed(true)`, is a valid C++ archive and is refused.
-- rust/src/wasm/bspline.rs:240: `bspline_surface_basis` takes the shared input buffer before it validates; on failure the input is gone (the JS wrapper always rewrites it).
-- rust/src/collision/pair.rs:49-50: finite inputs whose distance overflows (p2.x = 1e39 along +X) are refused; C++ stores inf. Minor.
+- [probe] rust/src/collision/archive.rs:525-530 and :242: a C++ archive in which one shape (or one trimesh) is shared writes `{"_type":…,"_reference_ID":N}` for the second use (ChArchiveJSON.cpp:209-245). `read_shape` needs `_object_ID` and returns None. Right result: the shared shape twice. The doc at :506-508 ("reads what C++ wrote") is false for this case.
+- [probe] rust/src/collision/shape.rs:339-354: Arc2D with radius 0 or -1 is built and archived, but `from_archive` refuses its own archive. C++ reads any radius.
+- [reasoned] rust/src/collision/shape.rs:362-422: `sphere(None, 0.)` and `cylinder(None, 1., 0.)` return None. C++ stores 0 (its default constructors make zero sizes). `capsule(None, 1., 0.)` is accepted, so the module is not even consistent.
+- [probe] rust/src/cam.rs:31-65, :273: `Cam::empty("TranslatingFlat" | "TranslatingInline" | "OscillatingRoller")` writes `"Rb":0`, and `Cam::from_archive` refuses it (`Cam::new` needs a positive base radius). C++ ChLineCam.cpp:76-85 reads it.
+- [probe] rust/src/geometry/any.rs:180, :484: a default ChLineArc writes `"rot":{"e0":1,...}`; C++ writes CSYSNULL `{"e0":0,...}` (ChLineArc.h:38). Documented in line_path.rs:125-127 only.
+- [reasoned] rust/src/cam.rs:275: an oscillating cam archive written with 6 significant digits (`ChArchiveOutJSON(stream,false)`) fails the 1e-12 check of the stored `Rb`; `complexityU` outside 1..=65536 is refused where C++ takes any int.
+- [reasoned] rust/src/geometry/any.rs:657, :693: a closed empty path, or a segment or arc with `SetClosed(true)`, is a valid C++ archive and is refused.
+- [reasoned] rust/src/wasm/bspline.rs:240: `bspline_surface_basis` takes the shared input buffer before it validates; on failure the input is gone (the JS wrapper always rewrites it).
+- [reasoned] rust/src/collision/pair.rs:49-50: finite inputs whose distance overflows (p2.x = 1e39 along +X) are refused; C++ stores inf. Minor.
 
 ## Defects for other lanes
 
@@ -74,7 +80,7 @@ Copied from the author's report and not re-verified by me:
 
 ## Open rows
 
-- src/chrono/collision: 288 at the base → 27 now (16 in ChCollisionSystem.h, 11 in ChConvexDecomposition.h). src/chrono/geometry: 159 → 2 (ChGeometry.h `enum class ChAxis`, `Update`). My commits closed and reopened no row.
+- src/chrono/collision: 288 at the base → 27 at the lane head → 29 after my reopening of the two `SetDefaultSuggested*` setter rows of ChCollisionModel.h (16 in ChCollisionSystem.h, 11 in ChConvexDecomposition.h, 2 in ChCollisionModel.h; the setters wait for a settable default in `physics::System` or `Body`). src/chrono/geometry: 159 → 2 (ChGeometry.h `enum class ChAxis`, `Update`). My commits closed and reopened no row.
 - ChConvexDecomposition.h (11): ChConvexDecompositionHACDv2 and its ten calls, open (not n/a): they wait for a port of src/chrono_thirdparty/HACDv2.
 - ChCollisionSystem.h (16): `Type`, `BULLET`, `MULTICORE`, `GetType`, `IsInitialized`, `UnbindItem`, `Clear`, `Remove`, the two timers and `ResetTimers`, `SetNumThreads`, `VIS_MAX_MODES`, `ArchiveOut`, `ArchiveIn`, `SetSystem`: these wait for the removal of bodies and the collision-system state in `physics::System` (rust-core-system).
 - ChGeometry.h (2): `ChAxis` (needs the easy-body axis choice), `Update` (empty in C++; needs a row with a reason or a no-op item).
@@ -98,7 +104,8 @@ All 56 destructor rows, 6 back-end handle rows (ChCollisionModel `SyncPosition`,
 - ChCollisionSystem.h: the 16 rows above.
 - ChGeometry.h `ChAxis`, `Update`.
 - No Wasm way to build a non-empty triangle soup through `createGeometry`.
-- `ChCollisionModel` static `SetDefaultSuggestedEnvelope`/`Margin` and their getters have no Rust counterpart (the defaults are constants); the public mutable fields of Barrel, Segment and ConnectedTriangle have no setters.
+- `ChCollisionModel::SetDefaultSuggestedEnvelope` and `SetDefaultSuggestedMargin`: the rows named the constants `Body::NSC_ENVELOPE` and `Body::SAFE_MARGIN`; a constant is not a setter, so I reopened both (`819cc8f4`). src/chrono/collision now has 29 open rows (27 + 2).
+- The fields of Barrel, Segment and ConnectedTriangle have Rust fields in the audit, but a `CollisionShape` gives no mutable access to its geometry after construction.
 
 ## What I did not read or run
 
@@ -118,4 +125,7 @@ All 56 destructor rows, 6 back-end handle rows (ChCollisionModel `SyncPosition`,
 - `node rust/check-parity.mjs`: passes. 12095 open, 2451 not applicable, 15638 closed.
 - "Prepare standalone package" (all 201 lines, `sh -e`): every line ran to the end with its expected output, except the last, `cmp ../target/wasm.bin ../target/replay.bin`. `target/wasm.bin` comes from the earlier CI step "Verify native and WebAssembly checkpoint exchange" (rust.yml:78-81), which I had not run first. See the next line for the rerun.
 - Rerun: `sh rust/package.sh --runtime && sh rust/check-wasm.sh dist-runtime` ran to the end (the only `DEFECT` lines in its output are the planted trap, hang and memory growth of the fuzzer self-test, which reports "selftest: ... were found"). Then the checkpoint step (`checkpoint -- save`, `checkpoint.mjs`, `checkpoint -- verify`) and the last two package lines: `node resume.mjs ../target/replay.bin` and `cmp ../target/wasm.bin ../target/replay.bin` give identical files. `resume.mjs` refuses to overwrite an existing `replay.bin`, so a second local run of the package step needs that file removed first.
+- The package and runtime steps left untracked output files (`*.bin`, `*.csv`, `*.vtk`, `dist/`, `dist-runtime/`) in the clone root; none were committed.
+- After `819cc8f4`: rustfmt check, both clippy gates, `cargo doc` and `check-parity` pass on the pushed tree; `origin/main` had not moved again.
+- Native errors seen with `--nocapture`: pair 0, info 0, shapes 0, model 4.44e-16, decomposition 0 (later calls 0, 4 of 6 differ from the first call), geometry-any 1.0e-15, mesh-viper-box 2.2e-16.
 - Not run: the GPU job and the other CI jobs outside "Prepare standalone package" and the runtime/checkpoint steps.

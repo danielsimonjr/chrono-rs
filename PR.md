@@ -14,7 +14,7 @@ This lane adds the ChCollisionShape classes, ChCollisionModel, ChCollisionPair, 
 | ChConvexDecompositionVHACD | convex-decomposition.csv, .chulls, .obj | 25405 | 0 | 0 |
 | ChGeometry, ChVolume, ChSurface, ChLine calls; ChLineCam; ChPropertyT::SetSize; surface bases | geometry-any.csv | 77 | 1.0e-15 | 1.0e-15 |
 | Archives of the solids, lines, mesh, boxes and cams | geometry-archive.txt | 25 documents | field for field | field for field |
-| Mesh triangle against box, Viper wheel | mesh-viper-box.csv | 8538 | see the test | see the test |
+| Mesh triangle against box, Viper wheel | mesh-viper-box.csv | 8538 | 2.2e-16 | 2.2e-16 |
 
 A reference build of the same image gives every table byte for byte.
 
@@ -47,7 +47,7 @@ A reference build of the same image gives every table byte for byte.
 - ChConvexDecompositionHACDv2 (11 audit rows). It needs a port of the HACDv2 library.
 - ChCollisionSystem.h: the system type, `IsInitialized`, `UnbindItem`, `Clear`, `Remove`, the timers, `SetNumThreads`, `VIS_MAX_MODES`, the archive and `SetSystem` (16 rows). They need the removal of bodies and the collision-system state in `physics::System`.
 - ChGeometry.h: `ChAxis` and `Update` (2 rows).
-- The static default envelope and margin of ChCollisionModel, and setters for the public fields of the barrel, segment and connected-triangle shapes.
+- `SetDefaultSuggestedEnvelope` and `SetDefaultSuggestedMargin` of ChCollisionModel (2 rows): the defaults are constants. The geometry of a shape cannot change after construction.
 - These archive cases are known and not yet handled: shared shapes written as references, an Arc2D with a radius that is not positive, a default cam, a closed segment or arc, and a 6-digit oscillating cam archive. A zero-size sphere or cylinder is also refused.
 
 junior chain run: no. Independent review with a fresh context instead.
