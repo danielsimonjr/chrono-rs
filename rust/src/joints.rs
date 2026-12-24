@@ -193,6 +193,8 @@ fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
     let (first, second) = (bodies.get(a)?, bodies.get(b)?);
     if a == b
         || (first.fixed && second.fixed)
+        || first.is_removed()
+        || second.is_removed()
         || [first, second].iter().any(|body| {
             !body.position.is_finite()
                 || !body.orientation.is_finite()
@@ -921,6 +923,15 @@ pub(crate) fn project_stiff(
                 let compiled = settings.compiled_revolute_spherical;
                 rev_sph::append(joint, previous, dt, compiled, &mut constraints)
                     .map_err(|()| fail)?
+            }
+            // The place of a removed joint, whose bodies were fixed or removed since.
+            Joint::MotionImposed(link)
+                if joint.is_detached()
+                    && [link.a, link.b]
+                        .iter()
+                        .all(|&i| previous.get(i).is_some_and(|b| b.fixed)) =>
+            {
+                continue
             }
             Joint::MotionImposed(link) => {
                 motion_imposed::append(

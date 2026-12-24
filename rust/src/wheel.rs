@@ -161,6 +161,11 @@ enum Tire {
 }
 
 impl Wheel {
+    /// Index of the body that carries the wheel.
+    pub(crate) fn spindle(&self) -> usize {
+        self.spindle
+    }
+
     fn probe(
         &self,
         bodies: &[Body],

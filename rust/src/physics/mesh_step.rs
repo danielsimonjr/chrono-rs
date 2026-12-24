@@ -285,7 +285,7 @@ impl Candidates {
             // Bound h*v + h²*a by one eighth of the summed sweep radius.
             let distance = pair.radius / 8.;
             if a > 0. {
-                let root = pair.incoming.hypot(2. * a.sqrt() * distance.sqrt());
+                let root = crate::math::hypot(pair.incoming, 2. * a.sqrt() * distance.sqrt());
                 h = h.min(distance / (0.5 * pair.incoming + 0.5 * root));
             } else if pair.incoming > 0. {
                 h = h.min(distance / pair.incoming);
