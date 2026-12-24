@@ -11,7 +11,7 @@
 //! the steering actuator and the braking input to the four hub brakes. The
 //! tires of the [System] evaluate their forces on the spindles inside the
 //! step. Advance takes one coupled step of the bodies and the shafts.
-use super::{Axle, Vehicle, VehicleSpec};
+use super::{Axle, ManifestFiles, Vehicle, VehicleSpec};
 use crate::{
     archive::{Reader, Writer},
     brake::{set_brake_locking_with, set_braking},
@@ -30,9 +30,9 @@ use crate::{
     steering::set_steering,
     vehicle_core::collision_family,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
-    wheel::Side,
+    wheel::{Side, TMeasyTire},
 };
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 /// Most chassis loads of one vehicle: [WheeledVehicle::set_aerodynamic_drag]
 /// and [WheeledVehicle::add_external_load] refuse a further one, so that
@@ -134,6 +134,102 @@ impl WheeledVehicle {
         speed: f64,
     ) -> Option<Self> {
         Self::install_assembly(spec, power, systems, frame, speed, [0.; 4])
+    }
+
+    /// `WheeledVehicle(filename, contact_method, create_powertrain,
+    /// create_tires)` then `Initialize`: the vehicle of a WheeledVehicle
+    /// manifest with the parts in `parts` (file name to text), placed as
+    /// [Self::install] places it. With `create_powertrain` the engine and
+    /// transmission files of the `Powertrain` object, looked up in `parts`,
+    /// become the powertrain: shaft files as in [Self::install], the simple
+    /// classes as in [Self::initialize_simple_powertrain]. With
+    /// `create_tires` the `Tire Input File` of each axle, also looked up in
+    /// `parts`, is fitted on the wheels of that axle with the one-step force
+    /// lag of ChWheel::Synchronize ([System::fit_tmeasy],
+    /// [System::set_tire_force_lag]); TMeasy is the tire template read here.
+    /// With a flag false its keys are ignored, as in C++. None, with the
+    /// three systems unchanged, for a manifest or part that does not parse,
+    /// a file that `parts` lacks, an engine and transmission that make no
+    /// powertrain, another tire template, or invalid placement.
+    pub fn from_manifest(
+        manifest: &str,
+        parts: &BTreeMap<&str, &str>,
+        create_powertrain: bool,
+        create_tires: bool,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+    ) -> Option<Self> {
+        let create = (create_powertrain, create_tires);
+        Self::from_manifest_spinning(
+            manifest, parts, create, systems, frame, speed, [0.; 4], false,
+        )
+    }
+
+    /// [Self::from_manifest] with the initial wheel angular velocities and
+    /// the `compiled_quirks` of [Self::install_spinning]; `create` holds
+    /// create_powertrain and create_tires.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_manifest_spinning(
+        manifest: &str,
+        parts: &BTreeMap<&str, &str>,
+        (create_powertrain, create_tires): (bool, bool),
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: [f64; 4],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let spec = VehicleSpec::from_json(manifest, parts)?;
+        let files = ManifestFiles::from_json(manifest)?;
+        let (mut shafts, mut simple) = (None, None);
+        if let (true, Some([engine, transmission])) = (create_powertrain, &files.powertrain) {
+            let (e, t) = (
+                parts.get(engine.as_str())?,
+                parts.get(transmission.as_str())?,
+            );
+            match ShaftPowertrainSpec::from_json(e, t) {
+                Some(p) => shafts = Some(p),
+                None => simple = Some(ConfiguredPowertrain::from_json(e, t)?),
+            }
+        }
+        let mut tires = Vec::new();
+        if create_tires {
+            for (axle, file) in files.tires.iter().enumerate() {
+                if let Some(file) = file {
+                    tires.push((axle, TMeasyTire::from_json(parts.get(file.as_str())?)?));
+                }
+            }
+        }
+        let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
+        let systems = (&mut w, &mut t, &mut c);
+        let mut car = Self::install_spinning(
+            &spec,
+            shafts.as_ref(),
+            systems,
+            frame,
+            speed,
+            omega,
+            compiled_quirks,
+        )?;
+        if let Some(p) = simple {
+            car.initialize_simple_powertrain(p)?;
+        }
+        for (axle, tire) in tires {
+            let inner = car.car.wheels.get(2 * axle..2 * axle + 2)?;
+            let outer: &[usize] = match car.car.outer_wheels.get(axle)? {
+                Some(pair) => pair,
+                None => &[],
+            };
+            for &wheel in inner.iter().chain(outer) {
+                w.fit_tmeasy(wheel, tire)?;
+                if !w.set_tire_force_lag(wheel, true) {
+                    return None;
+                }
+            }
+        }
+        (*world, *train, *couplings) = (w, t, c);
+        Some(car)
     }
 
     /// [Self::install] with initial wheel angular velocities in rad/s, front

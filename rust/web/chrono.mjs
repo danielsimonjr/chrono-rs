@@ -11267,13 +11267,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
         // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
         // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the
-        // chassis moves and the driveline shafts start at rest) set the start. checkpoint() saves the drive mode, the
+        // chassis moves and the driveline shafts start at rest) set the start. Options createPowertrain and
+        // createTires (create_powertrain, create_tires) build the powertrain of the manifest's Powertrain object and the
+        // TMeasy tires of its axle Tire Input File keys from parts, in place of engine and transmission and of
+        // fitTMeasy; without them the keys are ignored. checkpoint() saves the drive mode, the
         // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");
-            const { engine, transmission, spin = [0, 0, 0, 0], compiledQuirks = false, ...pose } = options;
+            const { engine, transmission, spin = [0, 0, 0, 0], compiledQuirks = false, createPowertrain = false,
+                createTires = false, ...pose } = options;
             check((engine === undefined) === (transmission === undefined));
+            check(typeof createPowertrain === "boolean" && typeof createTires === "boolean" &&
+                !(engine !== undefined && (createPowertrain || createTires)));
             check(Array.isArray(spin) && spin.length === 4 && spin.every(Number.isFinite) &&
                 typeof compiledQuirks === "boolean");
             const power = engine === undefined ? ["", ""] : [engine, transmission];
@@ -11287,7 +11293,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 fields.push(name, text);
             }
             writeText(wasm, fields.join("\0"));
-            const size = wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0);
+            const size = wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
+                (createPowertrain ? 1 : 0) + (createTires ? 2 : 0));
             check(size === 13);
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];

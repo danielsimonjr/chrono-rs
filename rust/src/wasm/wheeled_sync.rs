@@ -173,7 +173,11 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
 /// or ChAutomaticTransmissionSimpleCVT). The reference frame is placed at the pose, moving
 /// forward at `speed` m/s, with the wheel angular velocities `omega_*` in
 /// rad/s and `compiled_quirks` 0 or 1 ([WheeledVehicle::install_spinning]:
-/// `SetInitWheelAngVel`). DATA receives the
+/// `SetInitWheelAngVel`). `create` 1, 2 or 3 creates the powertrain
+/// (bit 1), the tires (bit 2) or both of the manifest's `Powertrain` and
+/// `Tire Input File` keys from the part catalog
+/// ([WheeledVehicle::from_manifest_spinning]); the engine and transmission
+/// fields are empty then. DATA receives the
 /// body count, the chassis body, the four wheels (front left to rear right),
 /// the four hub brakes, the steering actuator, 1 with a powertrain or 0 and
 /// the driveshaft of the driveline.
@@ -194,39 +198,58 @@ pub extern "C" fn wheeled_sync_add(
     omega_rl: f64,
     omega_rr: f64,
     compiled_quirks: u32,
+    create: u32,
 ) -> usize {
     let source = super::world_source();
-    if compiled_quirks > 1 {
+    if compiled_quirks > 1 || create > 3 {
         return 0;
     }
     if with_vehicle(|_| ()).is_some() {
         return 0;
     }
-    let Some((spec, power)) = read_any_vehicle() else {
-        return 0;
-    };
-    let (shafts, simple) = match power {
-        Some(Power::Shafts(spec)) => (Some(spec), None),
-        Some(Power::Simple(p)) => (None, Some(p)),
-        None => (None, None),
-    };
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
+    let omega = [omega_fl, omega_fr, omega_rl, omega_rr];
+    let quirks = compiled_quirks == 1;
     let installed = WORLD.with_borrow_mut(|world| {
         TRAIN.with_borrow_mut(|train| {
             COUPLINGS.with_borrow_mut(|couplings| {
                 let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
-                let mut car = WheeledVehicle::install_spinning(
-                    &spec,
-                    shafts.as_ref(),
-                    (&mut w, &mut t, &mut c),
-                    frame,
-                    speed,
-                    [omega_fl, omega_fr, omega_rl, omega_rr],
-                    compiled_quirks == 1,
-                )?;
-                if let Some(p) = simple {
-                    car.initialize_simple_powertrain(p)?;
-                }
+                let systems = (&mut w, &mut t, &mut c);
+                let car = if create == 0 {
+                    let (spec, power) = read_any_vehicle()?;
+                    let (shafts, simple) = match power {
+                        Some(Power::Shafts(spec)) => (Some(spec), None),
+                        Some(Power::Simple(p)) => (None, Some(p)),
+                        None => (None, None),
+                    };
+                    let mut car = WheeledVehicle::install_spinning(
+                        &spec,
+                        shafts.as_ref(),
+                        systems,
+                        frame,
+                        speed,
+                        omega,
+                        quirks,
+                    )?;
+                    if let Some(p) = simple {
+                        car.initialize_simple_powertrain(p)?;
+                    }
+                    car
+                } else {
+                    INPUT.with_borrow(|bytes| {
+                        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+                        let manifest = fields.next()?;
+                        let power = [fields.next()?, fields.next()?];
+                        if power.iter().any(|f| !f.is_empty()) {
+                            return None;
+                        }
+                        let parts = read_parts(fields)?;
+                        let flags = (create & 1 == 1, create & 2 == 2);
+                        WheeledVehicle::from_manifest_spinning(
+                            manifest, &parts, flags, systems, frame, speed, omega, quirks,
+                        )
+                    })?
+                };
                 (*world, *train, *couplings) = (w, t, c);
                 Some((car, world.bodies().len()))
             })
