@@ -206,3 +206,33 @@ fn noise_models_match_cpp() {
     }
     println!("42 calls, largest difference {worst:e}");
 }
+
+/// GetGPSReference of the GPS and the magnetometer, and the AddNoise without
+/// times: a walk leaves the data, no noise leaves it, the normal noise of a
+/// zero deviation adds its mean, and the drift noise equals the call with
+/// times, which it ignores.
+#[test]
+fn sensors_keep_their_reference_and_plain_noise_calls() {
+    let reference = Vec3::new(-89.4, 43.07, 260.);
+    for kind in [Kind::Gps { reference }, Kind::Magnetometer { reference }] {
+        let s = DynamicSensor::new(kind, 0, 10., Frame::IDENTITY, None, 0.).unwrap();
+        assert_eq!(s.kind(), kind);
+    }
+    let data = Vec3::new(1., 2., 3.);
+    let mut walk = NoiseModel::random_walks_default(3, 7., 1., 10.).unwrap();
+    assert_eq!(walk.add_noise(data), data);
+    let mut normal = NoiseModel::normal(3, Vec3::X, Vec3::ZERO).unwrap();
+    assert_eq!(normal.add_noise(data), Vec3::new(2., 2., 3.));
+    let drift = || {
+        let one = Vec3::new(1., 1., 1.);
+        NoiseModel::normal_drift(9, 50., Vec3::ZERO, one, 0.5, 2.).unwrap()
+    };
+    let (mut a, mut b) = (drift(), drift());
+    for i in 0..10 {
+        let t = i as f32;
+        assert_eq!(
+            Some(a.add_noise(data)),
+            b.add_noise_interval(data, t, t + 1.)
+        );
+    }
+}

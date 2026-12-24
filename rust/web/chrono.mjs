@@ -1,5 +1,6 @@
 import { loadApi } from "./loads.mjs";
-export { createImageFilters, createPhysCamera } from "./image.mjs";
+import { physControl, physFilterBits, physModel } from "./image.mjs";
+export { createImageFilters, createPhysCamera, drawSensorImage } from "./image.mjs";
 
 const stateVectors = new WeakMap();
 const stateLayouts = new WeakSet();
@@ -13634,6 +13635,80 @@ export async function createSensorManager(source) {
             lag: d[5], collectionWindow: d[6], parent: d[7],
             offset: { position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)) }, filters: list };
     }
+    const lenses = ["pinhole", "fov", "radial"];
+    const integrators = ["path", "volumetric", "transient", "timeGated", "miTransient", "legacy"];
+    const shapes = ["rectangular", "elliptical"];
+    const modes = ["strongest", "mean", "first", "last", "dual"];
+    const codeOf = (list, name) => {
+        const i = list.indexOf(name);
+        check(i >= 0);
+        return i;
+    };
+    const bit = on => (check(typeof on === "boolean"), on ? 1 : 0);
+    // The getters of a sensor of raySensor: of pending sensor `index` when h is -1, else of sensor `index` of manager h.
+    function settings(h, index) {
+        const n = wasm.sensor_settings(h, index);
+        if (n < 0) return null;
+        const v = Array.from(geometryResult(wasm, n));
+        const kind = classes[v[0]];
+        const result = { kind, launchSize: [v[1], v[2]], fov: v[3] };
+        if (kind === "lidar") {
+            return { ...result, maxAngle: v[4], minAngle: v[5], maxDistance: v[6], near: v[7], shape: shapes[v[8]],
+                sampleRadius: v[9], horizontal: v[10], vertical: v[11], mode: modes[v[12]], dual: modes[v[12]] === "dual",
+                compiledQuirks: v[13] === 1 };
+        }
+        if (kind === "radar") return { ...result, verticalFov: v[4], maxDistance: v[5], near: v[6] };
+        Object.assign(result, { lens: lenses[v[4]], lensParameters: v.slice(5, 14), radial: v.slice(14, 17) });
+        if (kind === "depth") result.maxDepth = v[17];
+        if (kind !== "camera" && kind !== "physCamera") return result;
+        Object.assign(result, { denoiser: v[17] === 1, indirect: v[18] === 1, integrator: integrators[v[19]], gamma: v[20],
+            factor: v[21], fog: v[22] === 1 });
+        if (kind === "camera") return result;
+        return { ...result,
+            control: { fNumber: v[23], exposureTime: v[24], iso: v[25], focalLength: v[26], focusDistance: v[27] },
+            model: { sensorWidth: v[28], pixelSize: v[29], maxSceneLight: v[30], efficiencies: v.slice(31, 34),
+                defocusGain: v[34], defocusBias: v[35], vignettingGain: v[36], aggregatorGain: v[37],
+                curve: ["gamma", "sigmoid", "linear"][v[38]], gamma: v[39], responseGains: v.slice(40, 43),
+                responseBiases: v.slice(43, 46), darkCurrents: v.slice(46, 49), noiseGains: v.slice(49, 52),
+                readNoise: v.slice(52, 55), fpnSeed: v[55] } };
+    }
+    // The setters of the ray-traced sensor classes: false, with the sensor unchanged, for a refused value or a class
+    // without the setter.
+    function rayState(h, index) {
+        const change = (what, values) => {
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            return wasm.sensor_change(h, index, what) === 1;
+        };
+        return {
+            settings: () => settings(h, index),
+            setLens: lens => change(0, [codeOf(lenses, lens)]),
+            setRadial: radial => change(1, vector(radial)),
+            setGamma: gamma => change(2, [gamma]),
+            setFov: fov => change(8, [fov]),
+            setSampleFactor: factor => change(3, [factor]),
+            setFog: on => change(4, [bit(on)]),
+            setMaxDepth: depth => change(5, [depth]),
+            setControl: control => change(6, physControl(control)),
+            setModel(model) {
+                const { values, fpnSeed } = physModel(model);
+                return change(7, [...values, fpnSeed]);
+            },
+            // GetTranslationalVelocity and GetAngularVelocity of ChRadarSensor, with the bodies of update.
+            parentVelocities(bodies) {
+                writeBodies(bodies);
+                check(wasm.sensor_parent_velocities(h, index) === 6);
+                const v = Array.from(geometryResult(wasm, 6));
+                return { translational: v.slice(0, 3), angular: v.slice(3) };
+            },
+        };
+    }
+    function writeBodies(bodies) {
+        check(Array.isArray(bodies));
+        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
+            ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
+            ...vector(b.angularAcceleration)]));
+    }
     // A sensor before AddSensor: push filters, set the name, lock, read seeds.
     function pending(id) {
         check(id >= 0);
@@ -13666,6 +13741,7 @@ export async function createSensorManager(source) {
             },
             incrementNumLaunches() { check(wasm.sensor_set(id, 4, 0, 0, 0, 0, 0, 0, 0)); },
             describe: () => describe(-1, id),
+            ...rayState(-1, id),
             seed: (usage, filter) => seed(-1, id, usage, filter),
         };
     }
@@ -13724,12 +13800,21 @@ export async function createSensorManager(source) {
                 const d = geometryResult(wasm, 4);
                 return { class: classes[d[0]], engine: d[1], launches: d[2], exposureStart: Number.isNaN(d[3]) ? null : d[3] };
             },
+            // The getters and setters of a sensor of raySensor, as before AddSensor.
+            raySensor(index) {
+                check(Number.isInteger(index) && index >= 0);
+                // SetLag of a sensor in the manager; its queue keeps the size that AddSensor gave it.
+                const setLag = lag => {
+                    check(Number.isFinite(lag));
+                    writeVectors(wasm, wasm.mesh_values, [lag]);
+                    return wasm.sensor_change(h, index, 9) === 1;
+                };
+                return { ...rayState(h, index), setLag };
+            },
             // Update: bodies as in createDynamicsManager().update. Returns the launches.
             update(time, gravity = [0, 0, 0], bodies = []) {
-                check(Number.isFinite(time) && Array.isArray(bodies));
-                writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
-                    ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
-                    ...vector(b.angularAcceleration)]));
+                check(Number.isFinite(time));
+                writeBodies(bodies);
                 const n = wasm.manager_update(h, time, ...vector(gravity));
                 check(n >= 0);
                 const d = n ? geometryResult(wasm, 6 * n) : [];
@@ -13742,6 +13827,35 @@ export async function createSensorManager(source) {
                 if (r !== 7) return null;
                 const d = geometryResult(wasm, 7);
                 return { launched: d[0], timeStamp: d[1], values: d[2] ? Array.from(d.slice(3, 7)) : null };
+            },
+            // ChFilterAccess::Apply: queue the buffer that the caller made from a launch of `update` with the filters
+            // before the access filter at place `filter` of the list. `data` is a typed array in the layout of the
+            // C++ pixel structs, row by row; `returns`, `dual`, `invalid` and `clusters` belong to lidar and radar
+            // buffers. All queues hold 48 MiB at most.
+            deliver(index, filter, launch, { width, height, data, returns = 0, dual = false, invalid = 0, clusters = [] }) {
+                check([index, filter, width, height, launch?.launched].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff));
+                check(ArrayBuffer.isView(data) && Number.isFinite(launch.timeStamp) && Array.isArray(clusters));
+                writeVectors(wasm, wasm.mesh_values, [returns, bit(dual), invalid],
+                    ...clusters.map(({ centroid, velocity, amplitude }) => [...vector(centroid), ...vector(velocity), amplitude]));
+                writeBytes(wasm, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+                return wasm.manager_deliver(h, index, filter, width, height, launch.launched, launch.timeStamp) === 1;
+            },
+            // GetMostRecentBuffer of a ray-traced sensor for a buffer name ("RGBA8", "DI", ...): null before the first
+            // delivery, an Error with the C++ text without such an access filter. `data` holds the elements as bytes.
+            mostRecentBuffer(index, buffer, time) {
+                const kind = buffers.indexOf(buffer);
+                check(Number.isInteger(index) && index >= 0 && kind >= 0 && Number.isFinite(time));
+                const n = wasm.manager_frame(h, index, kind, time);
+                if (n === 0) return null;
+                if (n < 0) throw new Error(text());
+                const d = Array.from(geometryResult(wasm, n));
+                const clusters = [];
+                for (let i = 7; i < n; i += 7) {
+                    clusters.push({ centroid: d.slice(i, i + 3), velocity: d.slice(i + 3, i + 6), amplitude: d[i + 6] });
+                }
+                const size = wasm.sensor_text();
+                return { width: d[0], height: d[1], launched: d[2], timeStamp: d[3], returns: d[4], dual: d[5] === 1,
+                    invalid: d[6], clusters, data: size ? readBytes(wasm, size) : new Uint8Array() };
             },
             // AttachFsiSphSystem: markers [[x, y, z]...], sprites [{ vertices, faces, scale, material }].
             attachFsiSphSystem({ markers, initialSpacing, spriteShapes = [], spritePositionJitter = [0.005, 0.005, 0],
@@ -13797,6 +13911,37 @@ export async function createSensorManager(source) {
             check(c >= 5 && Number.isInteger(parent) && parent >= 0);
             check([rate, time, collectionWindow, lag].every(Number.isFinite));
             return pending(wasm.sensor_new_rendered(c, parent, rate, time, collectionWindow, lag));
+        },
+        // A ray-traced sensor as the constructor of its class makes it: with its filters, a lag of one period and a zero
+        // collection window (the exposure time of a physCamera with motionBlur). The options default to the arguments
+        // of the C++ constructors, angles in radians: camera { width, height, fov, factor, lens, radial, indirect,
+        // denoiser, integrator, gamma, fog }; physCamera the same without fov, with filters and motionBlur; depth
+        // { width, height, fov, maxDepth, lens, radial }; normal and segmentation without maxDepth; lidar { width,
+        // height, fov, maxAngle, minAngle, maxDistance, shape, sampleRadius, vertical, horizontal, mode, near };
+        // radar { width, height, fov, verticalFov, maxDistance, near }.
+        raySensor({ kind, parent = 0, rate, time = 0, width, height, ...o }) {
+            const c = classes.indexOf(kind);
+            check(c >= 5 && Number.isInteger(parent) && parent >= 0 && [rate, time].every(Number.isFinite));
+            const allowed = [["fov", "factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog"],
+                ["factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog", "filters", "motionBlur"],
+                ["fov", "maxDepth", "lens", "radial"], ["fov", "lens", "radial"], ["fov", "lens", "radial"],
+                ["fov", "maxAngle", "minAngle", "maxDistance", "shape", "sampleRadius", "vertical", "horizontal", "mode",
+                    "near", "compiledQuirks"], ["fov", "verticalFov", "maxDistance", "near"]][c - 5];
+            check(Object.keys(o).every(k => allowed.includes(k)));
+            const { fov, lens = "pinhole", radial = [0, 0, 0], near = 1e-3 } = o;
+            const optics = [codeOf(lenses, lens), ...vector(radial)];
+            const rendering = gamma => [bit(o.denoiser ?? false), bit(o.indirect ?? false),
+                codeOf(integrators, o.integrator ?? "legacy"), o.gamma ?? gamma, o.factor ?? 1, bit(o.fog ?? false)];
+            const values = kind === "camera" ? [fov, ...optics, ...rendering(2.2)]
+                : kind === "physCamera" ? [...optics, physFilterBits(o.filters ?? {}), bit(o.motionBlur ?? false), ...rendering(1)]
+                : kind === "lidar" ? [fov, o.maxAngle, o.minAngle, o.maxDistance, near, codeOf(shapes, o.shape ?? "rectangular"),
+                    o.sampleRadius ?? 1, o.horizontal ?? 0.003, o.vertical ?? 0.003, codeOf(modes, o.mode ?? "mean"),
+                    bit(o.compiledQuirks ?? false)]
+                : kind === "radar" ? [fov, o.verticalFov, o.maxDistance, near]
+                : [fov, ...optics, o.maxDepth ?? 1000];
+            check([width, height, ...values].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, [width, height], values);
+            return pending(wasm.sensor_new_ray(c, parent, rate, time));
         },
         // MakeRngStreamId as a BigInt; throws for a field out of range.
         makeRngStreamId(managerId, ordinal, filter, usage) {
