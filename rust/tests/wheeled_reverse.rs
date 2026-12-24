@@ -9,15 +9,14 @@
 //!
 //! The drive mode is set before Synchronize and must stay through the
 //! following Synchronize calls: the gear is compared exactly on every row.
-//! The Pitman idler takes the plane-row Jacobian of the compiled
-//! ChLinkRevoluteSpherical (see wheeled_sync.rs). Tolerances, declared before
-//! the comparison: x 0.02 m, y 3e-3 m, z 2e-4 m, speed 0.05 m/s, spindle
-//! omegas 1 rad/s, motorshaft 0.5 rad/s, driveshaft 1 rad/s, output torque
-//! 60 N·m (measured 2.6e-4, 3.8e-5, 1.6e-5, 2.8e-3, 0.055, 4.8e-3, 0.065, 32;
-//! in Wasm x reaches 4.2e-4 m and the torque 46 N·m in the transient after
-//! the forward selection, where the 150 iterations of the solver amplify the
-//! last-bit differences of the two builds; with the exact Jacobian 7.2e-3,
-//! 9.8e-4, 5.6e-5, 0.023, 0.34, 0.20, 0.24, 21).
+//! The other columns carry the settling drift of wheeled_sync.rs (a body
+//! Jacobian of ChLinkRevoluteSpherical, see rust/README.md). Tolerances,
+//! declared before the comparison: x 0.02 m, y 3e-3 m, z 2e-4 m, speed
+//! 0.05 m/s, spindle omegas 1 rad/s, motorshaft 0.5 rad/s, driveshaft 1 rad/s,
+//! output torque 60 N·m (measured 7.2e-3, 9.8e-4, 5.6e-5, 0.023, 0.34, 0.20,
+//! 0.24, 21; in Wasm the driveshaft reaches 0.61 rad/s and the torque 38 N·m
+//! in the transient after the forward selection, where the 150 iterations
+//! of the solver amplify the last-bit differences of the two builds).
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -91,14 +90,6 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         world.fit_tmeasy(wheel, tire).unwrap();
         assert!(world.set_tire_force_lag(wheel, true));
     }
-    // The Pitman idler takes the plane-row Jacobian of the compiled ChLinkRevoluteSpherical (see wheeled_sync.rs).
-    let idlers = world
-        .joints
-        .iter_mut()
-        .map(|j| j.set_compiled_jacobian(true))
-        .filter(|&on| on)
-        .count();
-    assert_eq!(idlers, 1);
     (world, train, links, car)
 }
 
