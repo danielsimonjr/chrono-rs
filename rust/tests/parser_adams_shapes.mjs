@@ -55,6 +55,10 @@ assert.ok(Math.abs(box[6] - 2) < 1e-14 && Math.abs(box[7] - 0.1) < 1e-14 && Math
 assert.deepEqual(doc.at(-1), ["lists", 2, 1]);
 // A valid program that prints nothing gives no rows, not a refusal.
 assert.deepEqual(await adamsShapes(module, deck, "verbose,1"), []);
+// A COR box: drawn and not reported by default, two unexpected tokens with compiled quirks.
+const cor = await data("Prismatic_Case02");
+assert.equal((await adamsShapes(module, cor, "console")).length, 0);
+assert.equal((await adamsShapes(module, cor, "quirks,1\nconsole")).length, 2);
 for (const bad of ["visualization,all", "get", "nothing"]) {
     await assert.rejects(() => adamsShapes(module, deck, bad));
 }

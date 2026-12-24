@@ -165,10 +165,14 @@ fn documented_shapes_differ_from_compiled_ones() {
             .count()
     };
     assert_eq!((boxes(false), boxes(true)), (1, 0));
+    // The default reads COR as CORNER and draws the box, so it reports no unexpected
+    // token; compiled_quirks prints the two lines of ChParserAdams.cpp:607.
+    assert_eq!(report::console(&cor, &settings, false), "");
+    assert_eq!(report::console(&cor, &settings, true).lines().count(), 2);
     let mut none = settings;
     none.set_visualization_type(VisType::None);
     assert!(report::visual_shapes(&model, &none, false).is_empty());
-    assert_eq!(report::console(&cor, &none), "");
+    assert_eq!(report::console(&cor, &none, true), "");
     none.set_verbose(true);
     assert!(none.verbose);
 }

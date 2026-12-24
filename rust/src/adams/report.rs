@@ -185,13 +185,15 @@ pub const MAX_PROGRAM_OUTPUT: usize = 8 << 20;
 /// Largest program before the `deck` line, in bytes (1 MiB).
 pub const MAX_PROGRAM_LENGTH: usize = 1 << 20;
 
-/// The console text of `Parse`: with [VisType::Loaded], a BOX record with
-/// the abbreviation `COR` gives two "Unexpected token" lines
-/// (ChParserAdams.cpp:107), one for the field name (a LABEL, 1) and one for
-/// the marker identifier (a VALUE, 2) that the loop then reads as a name.
-pub fn console(model: &Model, settings: &Settings) -> String {
+/// The console text of `Parse`. With `compiled_quirks` and
+/// [VisType::Loaded], a BOX record with the abbreviation `COR` gives two
+/// "Unexpected token" lines (ChParserAdams.cpp:107), one for the field name
+/// (a LABEL, 1) and one for the marker identifier (a VALUE, 2) that the
+/// loop then reads as a name. By default [visual_shapes] reads `COR` as
+/// `CORNER` and draws the box, so there is nothing to report.
+pub fn console(model: &Model, settings: &Settings, compiled_quirks: bool) -> String {
     let mut out = String::new();
-    if settings.vis == VisType::None {
+    if settings.vis == VisType::None || !compiled_quirks {
         return out;
     }
     for g in model.graphics.iter().filter(|g| g.abbreviated) {
@@ -276,7 +278,7 @@ pub fn run_program(text: &str) -> Result<String, String> {
                 ));
             }
             "console" if value.is_empty() => {
-                for l in console(&model, &settings).lines() {
+                for l in console(&model, &settings, quirks).lines() {
                     out.push_str(&format!("console,{l}\n"));
                 }
             }
