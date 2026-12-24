@@ -22,6 +22,7 @@ pub mod model;
 pub mod node_field;
 pub mod stress;
 pub mod thermal_model;
+pub mod visual;
 pub use electrodes::{electrostatics, ElectrostaticSolution};
 
 #[derive(Clone, Debug)]

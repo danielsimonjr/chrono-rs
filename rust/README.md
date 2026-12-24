@@ -8784,6 +8784,23 @@ matches 265 rows of six field types exactly, natively and through
 WebAssembly, and shows that the compiled copy constructor of
 ChNodeFEAfieldXYZ drops the reference position (`FieldNode::compiled_copy`).
 
+### Visual data extractors
+
+`field::visual` holds the extractors of ChVisualDataExtractor. The node
+quantities are `NodeQuantity`: ExtractPos, ExtractPosDt, ExtractPosDt2,
+ExtractTemperature and ExtractElectricPotential, which read `FieldData`
+and give None for data of another type. The material-point tensors are
+the `PointTensor` extractors of the field models.
+`VisualExtractor::x`/`y`/`z`/`length` wrap a vector extractor into a
+component. `von_mises`, `i1`/`i2`/`i3` and `principal1`–`principal3` wrap
+a tensor extractor into a scalar. The eigenvalues come from the lower
+triangle, as the Eigen solver of the class reads it, and principal n is √
+of the n-th smallest eigenvalue (NaN when negative), as compiled.
+`is_data_at_node` of a wrapper answers where its extractor lives;
+`compiled_quirks` gives the compiled answer, the extractor's
+material-point flag. In JavaScript, `evaluate` of `createFieldVisual`.
+The [field-visual](PARITY.md) replay matches 9 rows within 1e-14.
+
 ### Arrays of the volume builder
 
 `field::builder::Array3` and `Array2` are Ch3DArrayOfItems and

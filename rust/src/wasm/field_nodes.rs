@@ -1082,9 +1082,6 @@ pub extern "C" fn field_extractor_query(kind: u32, compiled_quirks: bool) -> usi
     run().map_or(0, publish)
 }
 
-/// Most items of an array of field_array_query.
-const MAX_ARRAY_ITEMS: usize = 1 << 20;
-
 /// Ch3DArrayOfItems (rank 3) and Ch2DArrayOfItems (rank 2) of f64 items
 /// (field::builder::Array3 and Array2). The input holds the dimensions
 /// (rank values), the items set by at() in row-major order (their product),
@@ -1095,7 +1092,7 @@ const MAX_ARRAY_ITEMS: usize = 1 << 20;
 /// items are refused. Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_array_query(rank: u32) -> usize {
-    use crate::field::builder::{Array2, Array3};
+    use crate::field::builder::{Array2, Array3, MAX_ARRAY_ITEMS};
     let Some(v) = input(2 * MAX_ARRAY_ITEMS + 64) else {
         return 0;
     };
@@ -1105,19 +1102,29 @@ pub extern "C" fn field_array_query(rank: u32) -> usize {
             _ => return None,
         };
         let mut it = v.iter();
-        let dims = (0..r).map(|_| take_index(&mut it, MAX_ARRAY_ITEMS)).collect::<Option<Vec<usize>>>()?;
+        let dims = (0..r)
+            .map(|_| take_index(&mut it, MAX_ARRAY_ITEMS))
+            .collect::<Option<Vec<usize>>>()?;
         let size = dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d))?;
         if size > MAX_ARRAY_ITEMS {
             return None;
         }
-        let items: Vec<f64> = (0..size).map(|_| it.next().copied()).collect::<Option<Vec<f64>>>()?;
-        let new = (0..r).map(|_| take_index(&mut it, MAX_ARRAY_ITEMS)).collect::<Option<Vec<usize>>>()?;
+        let items: Vec<f64> = (0..size)
+            .map(|_| it.next().copied())
+            .collect::<Option<Vec<f64>>>()?;
+        let new = (0..r)
+            .map(|_| take_index(&mut it, MAX_ARRAY_ITEMS))
+            .collect::<Option<Vec<usize>>>()?;
         if new.iter().try_fold(1usize, |a, &d| a.checked_mul(d))? > MAX_ARRAY_ITEMS {
             return None;
         }
         let q = take_index(&mut it, MAX_ARRAY_ITEMS)?;
         let queries = (0..q)
-            .map(|_| (0..r).map(|_| take_index(&mut it, usize::MAX >> 12)).collect::<Option<Vec<usize>>>())
+            .map(|_| {
+                (0..r)
+                    .map(|_| take_index(&mut it, usize::MAX >> 12))
+                    .collect::<Option<Vec<usize>>>()
+            })
             .collect::<Option<Vec<_>>>()?;
         if it.next().is_some() {
             return None;
@@ -1138,7 +1145,11 @@ pub extern "C" fn field_array_query(rank: u32) -> usize {
             a.resize(new[0], new[1], new[2])?;
             out.push(a.list().len() as f64);
             out.extend(a.list());
-            out.extend(queries.iter().map(|ix| a.at(ix[0], ix[1], ix[2]).map_or(f64::NAN, |x| *x)));
+            out.extend(
+                queries
+                    .iter()
+                    .map(|ix| a.at(ix[0], ix[1], ix[2]).map_or(f64::NAN, |x| *x)),
+            );
         } else {
             let mut a = Array2::<f64>::new(dims[0], dims[1])?;
             let mut values = items.iter();
@@ -1152,7 +1163,107 @@ pub extern "C" fn field_array_query(rank: u32) -> usize {
             a.resize(new[0], new[1])?;
             out.push(a.list().len() as f64);
             out.extend(a.list());
-            out.extend(queries.iter().map(|ix| a.at(ix[0], ix[1]).map_or(f64::NAN, |x| *x)));
+            out.extend(
+                queries
+                    .iter()
+                    .map(|ix| a.at(ix[0], ix[1]).map_or(f64::NAN, |x| *x)),
+            );
+        }
+        Some(out)
+    };
+    run().map_or(0, publish)
+}
+
+/// The extractors of ChVisualDataExtractor (field::visual). The input: the
+/// data type of a node (0 ChFieldDataPos3D, 1 ChFieldDataTemperature, 2
+/// ChFieldDataElectricPotential, 3 ChFieldDataScalar), its values
+/// (position, velocity, acceleration for 0; the one state otherwise), then
+/// the nine entries of a tensor, row by row. The answer (47 values): for
+/// ExtractPos, ExtractPosDt, ExtractPosDt2, ExtractTemperature and
+/// ExtractElectricPotential the found flag and three values (a scalar then
+/// 0, 0), X, Y, Z and Length of the three vector extractors (NaN where
+/// nothing is found), the seven TensorScalar values of the tensor as the
+/// deformation gradient of a material point (NaN where None), then
+/// IsDataAtNode and IsDataAtMaterialpoint of ExtractPos, its X(), the
+/// tensor and its VonMises(). Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_visual_query(compiled_quirks: u32) -> usize {
+    use crate::field::deformation::{PointTensor, PointTensors};
+    use crate::field::node_field::{FieldData, FieldKind};
+    use crate::field::stress::Voigt;
+    use crate::field::visual::{
+        NodeQuantity, TensorScalar, VisualExtractor, VisualSource, VisualValue,
+    };
+    let Some(v) = input(19) else {
+        return 0;
+    };
+    let quirks = compiled_quirks != 0;
+    let run = || -> Option<Vec<f64>> {
+        let (&kind, rest) = v.split_first()?;
+        let width = if kind == 0. { 9 } else { 1 };
+        if rest.len() != width + 9 {
+            return None;
+        }
+        let (values, tensor) = rest.split_at(width);
+        let mut data = FieldData::new(match kind as u32 {
+            _ if kind.fract() != 0. => return None,
+            0 => FieldKind::Displacement3D,
+            1 => FieldKind::Temperature,
+            2 => FieldKind::ElectricPotential,
+            3 => FieldKind::Scalar,
+            _ => return None,
+        })?;
+        let vec3 = |k: usize| Vec3::new(values[k], values[k + 1], values[k + 2]);
+        match kind as u32 {
+            0 => {
+                data.set_pos(vec3(0)).ok()?;
+                data.set_pos_dt(vec3(3)).ok()?;
+                data.set_pos_dt2(vec3(6)).ok()?;
+            }
+            1 | 2 => data.set_state_dt(values).ok()?,
+            _ => data.set_state(values).ok()?,
+        }
+        let src = VisualSource::Node(&data);
+        let mut out = Vec::with_capacity(47);
+        for q in NodeQuantity::ALL {
+            match q.extract(&data) {
+                Some(VisualValue::Vector(p)) => out.extend([1., p.x, p.y, p.z]),
+                Some(VisualValue::Scalar(s)) => out.extend([1., s, 0., 0.]),
+                _ => out.extend([0.; 4]),
+            }
+        }
+        for q in [NodeQuantity::Pos, NodeQuantity::PosDt, NodeQuantity::PosDt2] {
+            let e = VisualExtractor::Node(q);
+            for w in [e.x(), e.y(), e.z(), e.length()] {
+                out.push(match w?.extract(src, quirks) {
+                    Some(VisualValue::Scalar(s)) => s,
+                    _ => f64::NAN,
+                });
+            }
+        }
+        let a: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| tensor[3 * i + j]));
+        let t = PointTensors {
+            f: a,
+            f_m: a,
+            s: Voigt::default(),
+        };
+        let f = VisualExtractor::Point(PointTensor::DeformationGradientF);
+        for w in TensorScalar::ALL {
+            out.push(
+                match VisualExtractor::tensor_to_scalar(f.clone(), w)?
+                    .extract(VisualSource::Point(&t, false), quirks)
+                {
+                    Some(VisualValue::Scalar(s)) => s,
+                    _ => f64::NAN,
+                },
+            );
+        }
+        let p = VisualExtractor::Node(NodeQuantity::Pos);
+        for e in [p.clone(), p.x()?, f.clone(), f.von_mises()?] {
+            out.extend([
+                e.is_data_at_node(quirks) as u8 as f64,
+                e.is_data_at_materialpoint() as u8 as f64,
+            ]);
         }
         Some(out)
     };

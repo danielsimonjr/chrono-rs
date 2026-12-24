@@ -18330,6 +18330,51 @@ export async function createFieldFrameLink(source) {
     };
 }
 
+// The extractors of ChVisualDataExtractor. evaluate({data, tensor},
+// {compiledQuirks}) reads node data ({pos, posDt, posDt2} of a
+// ChFieldDataPos3D, {temperature}, {potential} or {scalar}) and a 3×3
+// tensor (rows) taken as the deformation gradient of a material point, and
+// returns {node: {pos, posDt, posDt2, temperature, electricPotential} (null
+// where the data type does not hold it), components: {pos, posDt, posDt2}
+// as {x, y, z, length}, tensor: {vonMises, principal1, principal2,
+// principal3, i1, i2, i3} (principal n is √ of the n-th smallest
+// eigenvalue), location: {pos, posX, tensor, tensorVonMises} as
+// {isDataAtNode, isDataAtMaterialpoint}}.
+export async function createFieldVisual(source) {
+    const wasm = await instantiate(source);
+    const vector = (v, what) => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite), what), v);
+    return {
+        evaluate({ data, tensor }, { compiledQuirks = false } = {}) {
+            check(data && typeof data === "object" && Array.isArray(tensor) && tensor.length === 3, "visual input");
+            const rows = tensor.map(r => vector(r, "tensor row"));
+            let head;
+            if ("pos" in data) head = [0, ...vector(data.pos, "pos"), ...vector(data.posDt, "posDt"), ...vector(data.posDt2, "posDt2")];
+            else {
+                const kinds = [["temperature", 1], ["potential", 2], ["scalar", 3]].filter(([k]) => k in data);
+                check(kinds.length === 1 && Number.isFinite(data[kinds[0][0]]), "node data");
+                head = [kinds[0][1], data[kinds[0][0]]];
+            }
+            writeBytes(wasm, new Uint8Array(Float64Array.from([...head, ...rows.flat()]).buffer));
+            const d = Array.from(geometryResult(wasm, wasm.field_visual_query(compiledQuirks ? 1 : 0)));
+            const names = ["pos", "posDt", "posDt2", "temperature", "electricPotential"];
+            const node = Object.fromEntries(names.map((n, k) =>
+                [n, d[4 * k] ? (k < 3 ? d.slice(4 * k + 1, 4 * k + 4) : d[4 * k + 1]) : null]));
+            const components = Object.fromEntries(names.slice(0, 3).map((n, k) => {
+                const c = d.slice(20 + 4 * k, 24 + 4 * k).map(x => (Number.isNaN(x) ? null : x));
+                return [n, { x: c[0], y: c[1], z: c[2], length: c[3] }];
+            }));
+            const t = d.slice(32, 39);
+            const flags = d.slice(39, 47).map(Boolean);
+            const location = Object.fromEntries(["pos", "posX", "tensor", "tensorVonMises"].map((n, k) =>
+                [n, { isDataAtNode: flags[2 * k], isDataAtMaterialpoint: flags[2 * k + 1] }]));
+            return {
+                node, components, location,
+                tensor: { vonMises: t[0], principal1: t[1], principal2: t[2], principal3: t[3], i1: t[4], i2: t[5], i3: t[6] },
+            };
+        },
+    };
+}
+
 // Ch3DArrayOfItems and Ch2DArrayOfItems of ChBuilderVolume on numbers.
 // evaluate(dims, item, resizeTo, queries) makes an array of dims ([n, m, k]
 // or [n, m]), sets each item at(...index) = item(...index) in row-major

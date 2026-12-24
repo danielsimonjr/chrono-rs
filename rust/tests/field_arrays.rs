@@ -4,7 +4,7 @@
 //!
 //! Tolerance, declared before the comparison: exact (0); the items are
 //! integers copied in and out.
-use chrono_rs::field::builder::{flat_index3, Array2, Array3, VolumeBox};
+use chrono_rs::field::builder::{flat_index3, Array2, Array3, VolumeBox, MAX_ARRAY_ITEMS};
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("field-arrays.csv")
@@ -51,6 +51,20 @@ fn arrays_refuse_indices_out_of_range() {
     // The class would reach item (0, 1, 0) through (0, 0, 4).
     assert!(a.at(0, 0, 4).is_none() && a.at(0, 3, 0).is_none() && a.at(2, 0, 0).is_none());
     assert!(Array3::<i32>::new(usize::MAX, 2, 2).is_none());
+    // The largest accepted size and one above it, before any allocation.
+    assert_eq!(
+        Array3::<u8>::new(MAX_ARRAY_ITEMS, 1, 1).map(|a| a.list().len()),
+        Some(MAX_ARRAY_ITEMS)
+    );
+    assert!(
+        Array3::<u8>::new(MAX_ARRAY_ITEMS + 1, 1, 1).is_none()
+            && Array3::<u8>::new(1 << 40, 1 << 10, 1).is_none()
+    );
+    assert!(
+        Array2::<u8>::new(MAX_ARRAY_ITEMS, 1).is_some()
+            && Array2::<u8>::new(1, MAX_ARRAY_ITEMS + 1).is_none()
+    );
+    assert!(a.resize(MAX_ARRAY_ITEMS + 1, 1, 1).is_none());
     assert!(a.resize(usize::MAX, 2, 1).is_none());
     assert_eq!(a.list().len(), 24);
     let mut b = Array2::<i32>::new(3, 4).unwrap();
