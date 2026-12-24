@@ -273,6 +273,10 @@ pub(crate) struct Reader {
     seen: BTreeSet<&'static str>,
     ids: BTreeSet<u32>,
     pub materials: BTreeMap<u32, crate::physics::contact_material::ContactMaterial>,
+    /// Geometries and collision shapes read so far by `_object_ID`, for the
+    /// `_reference_ID` that C++ writes at a second use of one pointer.
+    pub geometries: BTreeMap<u32, super::AnyGeometry>,
+    pub shapes: BTreeMap<u32, crate::collision::CollisionShape>,
 }
 
 impl Reader {

@@ -1005,7 +1005,7 @@ console.log(model.state().localBoundingBox, model.collidesWith(5));  // {min: [0
 
 [collision-model](tests/collision-model.csv) replays the compiled class within 1e-15. Like the shapes, the model does not take part in the collision of `physics::System`.
 
-`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 24 compiled documents that both replays rewrite field for field.
+`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 25 compiled documents; both replays rewrite 24 of them field for field. In the 25th, C++ writes the second use of a shape, a mesh and a path as a `_reference_ID`. The reader resolves such a reference to a copy of the object it read before, and the writer writes each use in full.
 
 ### Geometry values and archives
 

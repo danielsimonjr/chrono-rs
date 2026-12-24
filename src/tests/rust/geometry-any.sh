@@ -302,6 +302,17 @@ void shapes(std::ofstream& file) {
     model.AddShape(make<ChCollisionShapePath2D>(smc, path, 0.0625), ChFramed({0, 1, 0}));
     model.AddShape(make<ChCollisionShapeSphere>(), ChFramed({0, 0, 1}));
     save(file, "model", model, "model");
+    // One shape, one mesh and one path used twice: the archive writes the
+    // second use as a reference.
+    ChCollisionModel shared;
+    auto sphere = make<ChCollisionShapeSphere>(nsc, 0.5);
+    shared.AddShape(sphere);
+    shared.AddShape(sphere, ChFramed({1, 0, 0}));
+    shared.AddShape(make<ChCollisionShapeTriangleMesh>(nsc, mesh, true, false, 0.0625));
+    shared.AddShape(make<ChCollisionShapeTriangleMesh>(smc, mesh, false, true, 0.125), ChFramed({0, 1, 0}));
+    shared.AddShape(make<ChCollisionShapePath2D>(nsc, path, 0.0625));
+    shared.AddShape(make<ChCollisionShapePath2D>(nsc, path, 0.125), ChFramed({0, 0, 1}));
+    save(file, "model-shared", shared, "model");
 }
 int main(int, char** argv) {
     std::cout << std::setprecision(17);

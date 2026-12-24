@@ -40,8 +40,8 @@ fn normal(text: &str) -> String {
 #[test]
 fn collision_archives_match_cpp() {
     let archives = archives();
-    assert_eq!(archives.len(), 24);
-    for (name, text) in &archives {
+    assert_eq!(archives.len(), 25);
+    for (name, text) in archives.iter().filter(|(name, _)| *name != "model-shared") {
         let (quirks, default) = if name.starts_with("model") {
             let m = CollisionModel::from_archive(text).expect(name);
             (m.to_archive(true), m.to_archive(false))
@@ -75,6 +75,27 @@ fn collision_archives_match_cpp() {
     let materials: Vec<_> = materials.collect();
     assert!(materials[0] == materials[1] && materials[2] != materials[1]);
     assert!(materials[3].is_none());
+
+    // C++ writes the second use of a shape, a mesh or a path as a reference
+    // (ChArchiveJSON.cpp:209-245); each use reads as a copy.
+    let shared = CollisionModel::from_archive(archive("model-shared")).expect("model-shared");
+    let s = shared.shape_instances();
+    assert_eq!(s.len(), 6);
+    assert_eq!(s[0].shape.radius(), Some(0.5));
+    assert_eq!(s[1].shape.radius(), Some(0.5));
+    assert_eq!(s[1].frame.position, Vec3::X);
+    let faces = |i: usize| s[i].shape.any_geometry().map(|g| format!("{:?}", g));
+    assert!(faces(2).is_some() && faces(2) == faces(3));
+    assert!(faces(4).is_some() && faces(4) == faces(5));
+    // The written copy reads back.
+    let text = shared.to_archive(false).unwrap();
+    assert_eq!(CollisionModel::from_archive(&text).unwrap().num_shapes(), 6);
+    // A reference to an object not read before is refused.
+    let dangling = archive("model-shared").replace(
+        "\"_reference_ID\": 1000000001",
+        "\"_reference_ID\": 1000000099",
+    );
+    assert!(CollisionModel::from_archive(&dangling).is_none());
 }
 
 #[test]

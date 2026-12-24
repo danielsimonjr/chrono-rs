@@ -239,8 +239,14 @@ fn read_pointer(r: &mut Reader, n: &Node, key: &str, class: &str) -> Option<Opti
     }
     r.object(n, key, |r, n| {
         n.expect("_type", class)?;
-        r.identity(n)?;
-        AnyGeometry::read(r, n, class)
+        // A pointer read before is written again as a reference.
+        if n.has("_reference_ID") {
+            return r.geometries.get(&n.id("_reference_ID")?).cloned();
+        }
+        let id = r.identity(n)?;
+        let geometry = AnyGeometry::read(r, n, class)?;
+        r.geometries.insert(id, geometry.clone());
+        Some(geometry)
     })
     .map(Some)
 }
@@ -503,7 +509,9 @@ impl CollisionModel {
         })
     }
 
-    /// `ArchiveIn`: read what `to_archive` or C++ wrote. Family fields
+    /// `ArchiveIn`: read what `to_archive` or C++ wrote. A shape, mesh or
+    /// path that C++ writes again as a `_reference_ID` reads as a copy of the
+    /// object read before; a reference to no such object is refused. Family fields
     /// written as `{}` keep the default family, as in C++. None for malformed
     /// text, unknown fields, invalid values or a contactable.
     pub fn from_archive(text: &str) -> Option<Self> {
@@ -524,8 +532,15 @@ impl CollisionModel {
                 r.version(n, INSTANCE, 0)?;
                 let shape = r.object(n, "shape", |r, n| {
                     let class = n.text("_type")?;
-                    r.identity(n)?;
-                    let shape = read_shape(r, n)?;
+                    // A shape used twice is written again as a reference.
+                    let shape = if n.has("_reference_ID") {
+                        r.shapes.get(&n.id("_reference_ID")?)?.clone()
+                    } else {
+                        let id = r.identity(n)?;
+                        let shape = read_shape(r, n)?;
+                        r.shapes.insert(id, shape.clone());
+                        shape
+                    };
                     (class_name(shape.kind()) == class).then_some(shape)
                 })?;
                 Some(CollisionShapeInstance {

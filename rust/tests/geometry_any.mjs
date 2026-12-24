@@ -140,10 +140,12 @@ const models = await createCollisionModels(module);
 const collision = await lines("collision-archive.txt");
 for (const [name, json] of collision) {
     const item = name.startsWith("model") ? models.fromArchive(json) : await createCollisionShape(module, {archive: json});
-    same(item.archive({compiledQuirks: true}), json, name);
-    if (!["segment", "connected-triangle", "model", "model-empty"].includes(name)) same(item.archive(), json, name);
+    if (name !== "model-shared") same(item.archive({compiledQuirks: true}), json, name);
+    // C++ writes a shared shape, mesh or path again as a reference; the port writes each use in full.
+    if (!["segment", "connected-triangle", "model", "model-empty", "model-shared"].includes(name)) same(item.archive(), json, name);
+    if (name === "model-shared") assert.equal(item.state().numShapes, 6);
 }
-assert.equal(collision.length, 24);
+assert.equal(collision.length, 25);
 const model = models.create();
 model.setFamily(3);
 model.disallowCollisionsWith(5);
