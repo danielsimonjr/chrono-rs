@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 class ChApi ChLineArc	29	rust/src/line_path.rs Piece::Arc	createLinePath({type: "arc"})	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — A single arc of duration 1 is the standalone line.
 origin	31	rust/src/line_path.rs Piece::Arc.origin	createLinePath arc center + rotation	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — A frame with a unit quaternion.
-radius	32	rust/src/line_path.rs Piece::Arc.radius	createLinePath arc radius	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Positive radius; zero or negative rejected.
+radius	32	rust/src/line_path.rs Piece::Arc.radius	createLinePath arc radius	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Positive radius in a path and in createLinePath; zero or negative rejected there. An arc or Arc2D archive keeps any finite radius, as ArchiveIn does.
 angle1	33	rust/src/line_path.rs Piece::Arc.angle1	createLinePath arc angle1	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radians.
 angle2	34	rust/src/line_path.rs Piece::Arc.angle2	createLinePath arc angle2	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radians.
 counterclockwise	35	rust/src/line_path.rs Piece::Arc.counterclockwise	createLinePath arc counterclockwise	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Both wrap directions replayed.
-ChLineArc(morigin,mradius,mangle1,mangle2,mcounterclockwise)	38	rust/src/line_path.rs Piece::DEFAULT_ARC	createLinePath arc defaults	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radius 1, 2 pi to 0, clockwise. The origin is CSYSNULL: its zero quaternion maps p to -p, as in C++, and the archive writes it (geometry-archive.txt arc-default).
+ChLineArc(morigin,mradius,mangle1,mangle2,mcounterclockwise)	38	rust/src/line_path.rs Piece::DEFAULT_ARC	createLinePath arc defaults	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Radius 1, 2 pi to 0, clockwise. The origin is CSYSNULL: its zero quaternion maps p to -p, as in C++, and the archive writes it (geometry-archive.txt arc-default). In createLinePath the arc rotation defaults to the identity; pass rotation [0, 0, 0, 0] for CSYSNULL.
 ChLineArc(source)	39	rust/src/line_path.rs Piece::Copy	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
 ~ChLineArc()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone	43	rust/src/line_path.rs Piece::Clone	createLinePath	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Value copy.
