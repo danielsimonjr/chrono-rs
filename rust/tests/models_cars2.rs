@@ -685,7 +685,7 @@ fn model_cars2_forces_match_cpp() {
         worst = worst.max(err);
         count += 1;
     }
-    assert_eq!(count, 224);
+    assert_eq!(count, 287);
     eprintln!("{count} forces, largest relative error {worst:e}");
 }
 

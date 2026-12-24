@@ -147,7 +147,7 @@ for (const [variant, element, length, velocity, force] of forces) {
     close(state.length, length, "sample length", 1e-12);
     close(state.force, force, `${classes[variant][0]} element ${element} at ${length} m, ${velocity} m/s`, 1e-12);
 }
-assert.equal(forces.length, 224);
+assert.equal(forces.length, 287);
 
 // jeep::Cherokee builds the simple-map engine and transmission and shaft brakes, which the wheeled vehicle does not
 // install yet: the wrapper refuses it and leaves the world empty.

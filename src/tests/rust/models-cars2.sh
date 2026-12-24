@@ -79,9 +79,10 @@
 #    case 16 calls Disconnect after case 15 and synchronizes again.
 #  - cars2-forces.csv: forces [N] of the spring and shock functors, positive
 #    in extension as ChLinkTSDA applies them: variant, element (0 spring, 1
-#    shock), length [m], velocity [m/s], force. Springs at rest from 0.1 m
-#    below to 0.1 m above their free length; shocks at 0.4 m and the speeds
-#    -2 to 2 m/s in steps of 0.25 and at -15 and 15 m/s.
+#    shock), length [m], velocity [m/s], force. Springs at rest from 0.2 m
+#    below to 0.2 m above their free length in steps of 0.025 m (lengths
+#    under 0.01 m left out), past both stops and stop curve ends; shocks at
+#    0.4 m and the speeds -2 to 2 m/s in steps of 0.25 and at -15 and 15 m/s.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the values of the class and those of the C++
 #    JSON template built from the exported keys (the damper port keys left
@@ -643,9 +644,14 @@ int main(int, char** argv) {
             forces << variant << ',' << element << ',' << length << ',' << vel << ','
                    << f->evaluate(0, rest, length, vel, link) << '\n';
         };
-        if (element == 0)
-            for (int i = -4; i <= 4; i++)
-                put(rest + 0.025 * i, 0);
+        if (element == 0) {
+            // From 0.2 m below to 0.2 m above the free length, which reaches both stops of every class and the
+            // end of their stop curves (the G500 minimum length is 0.142 m below its free length); a length
+            // under 0.01 m is left out.
+            for (int i = -8; i <= 8; i++)
+                if (rest + 0.025 * i > 0.01)
+                    put(rest + 0.025 * i, 0);
+        }
         else {
             // A damper force does not depend on the length; 0.4 m keeps the sample away from a zero length.
             for (int i = -8; i <= 8; i++)
