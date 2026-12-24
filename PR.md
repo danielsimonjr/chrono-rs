@@ -24,9 +24,9 @@
 | driveline-simple | 294 | speed 5.9e-14, torque 5.2e-13 relative |
 | degressive-damper | 66 | 1.9e-16 relative |
 | models-drivelines | 31 | exact (Wasm 1.0e-10) |
-| models-leafsprings | 1235 forces, 96 torques | 4.5e-16 relative |
+| models-leafsprings | 1235 forces, 96 torques | forces 2.2e-16, torques 1.2e-15 relative |
 
-The bounds of the load phases are about five times the measured errors. Every table comes from the compiled C++ classes. A second build reproduces every table.
+The bounds of the load phases are about five times the measured errors. The tables come from the compiled C++ classes. The hardpoint rows of ChThreeLinkIRS come from a formula, because the C++ method reads past its name table. A second build reproduces every table of the lane.
 
 ## Where the port differs from the C++ code
 
@@ -53,7 +53,7 @@ The bounds of the load phases are about five times the measured errors. Every ta
 
 - `ShaftBrake::locked` (ChBrakeShafts::m_locked).
 - The central differential box inertia of the 4WD and 6WD readers.
-- Non-empty bushing data in the suspension readers. 121 getter rows stay open until a data file with nonzero values is in the getter table.
+- Non-empty bushing data in the suspension readers. 186 getter rows stay open until a data file with nonzero values is in the getter table.
 - The model tables of the MAN suspensions and `mrole_DoubleWishbone`.
 - Audit rows for the protected getters of the steering classes.
 - The setpoint rate of ChPitmanArm after ChFunctionSetpoint::SetSetpoint.

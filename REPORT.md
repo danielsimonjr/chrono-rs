@@ -1,32 +1,32 @@
 # Review of rust-suspension-rest
 
-Branch `rust-suspension-rest`. Base of the lane `e695e23479`. The author's last commit is `18f68907d2`. I merged origin/main twice (`d8e009be69`, `5d1810bd1a`) and added 11 commits of my own, from `23d34b912c` to `77c435ed55`.
+Branch `rust-suspension-rest`. Base of the lane `e695e23479`. The author's last commit is `18f68907d2`. I merged origin/main twice (`d8e009be69`, `5d1810bd1a`) and added 13 commits of my own, from `23d34b912c` to `3ad8f00a32`.
 
 The launch message named no merge-queue line, so I merged only origin/main. Pull request 330 (rust-core-motors2, the setpoint rate of ChFunctionSetpoint) is still open and is not in this branch.
 
 ## Verdict
 
-The ported code is sound. All 18 mutations of single lines in the new Rust were caught except one, which a new test now catches. Every lane table regenerated identically with my own build, except for one row that held uninitialized memory. All four mass defects of the C++ axles are real.
+In the parts that I read and mutated, the ported code is sound. Of 27 single-line mutations in the new Rust, 26 were caught. The one survivor (8WD central index) is caught by a new test. One mutation (M20, a ThreeLinkIRS hardpoint name) proves less than it seems, because the generator prints those rows through a formula over the PointId names, not through the C++ method (ChThreeLinkIRS reads past its name table). Every lane table regenerated identically with my own build, except for one row that held uninitialized memory. All four mass defects of the C++ axles are real.
 
 The claim that 600 open rows went to 0 is wrong:
-- 153 declarations of 20 suspension headers had no audit row at all. I added these rows, each backed by a replay row of that template.
-- 121 getter rows have tests that cannot fail (the reference is zero or `none` in every file).
-- 15 of 87 sampled rows failed, which is above the 5% threshold.
+- 153 declarations of 20 suspension headers had no audit row at all. I added these rows, each backed by a replay row of that template. Some of them were later reopened by the zero-only rule.
+- 186 getter rows have tests that cannot fail (the reference is zero or `none` in every file): 121 in the Ch* audits and 65 in the JSON-class audits.
+- 15 of 87 sampled rows failed, which is above the 5% threshold. By folder: suspension 7 of 23, driveline 4 of 13, steering 0 of 11, antirollbar 1 of 11, subchassis 1 of 12, brake 1 of 11, chrono_models 1 of 6.
 
-At the end the lane has 123 open rows: 121 suspension getter rows (reopened), 1 brake row and 1 driveline-reader row. The 6WD row reopened in `77c435ed55` is in an mrole model audit, not in the six folders.
+At the end the lane has 188 open rows: 186 suspension getter rows (reopened), 1 brake row and 1 driveline-reader row. Declarations still without a row are listed in the next section. The 6WD row reopened in `77c435ed55` is in an mrole model audit, not in the six folders.
 
 ## Open audit rows (six folders of wheeled_vehicle)
 
 | Folder | Author: before → after | Now |
 | --- | ---: | ---: |
-| suspension | 474 → 0 | 121 (reopened: tests cannot fail) |
+| suspension | 474 → 0 | 186 (reopened: tests cannot fail) |
 | driveline | 68 → 0 | 1 (GetCentralDifferentialBoxInertia, value dropped) |
 | steering | 34 → 0 | 0 |
 | antirollbar | 9 → 0 | 0 |
 | subchassis | 8 → 0 | 0 |
 | brake | 7 → 0 | 1 (ChBrakeShafts::m_locked, n/a reason invalid) |
 
-The suspension and driveline audits gained 153 rows (`205e3a90aa`), all closed. Rows that remain absent: 8 getters of ChGenericWheeledSuspension and the `getLocation`/`getDirection` rows of ChMultiLink, ChSemiTrailingArm, ChSingleWishbone and ChThreeLinkIRS. No replay row of their own template backs them. The steering audits ChPitmanArm, ChPitmanArmShafts, ChRackPinion and ChRotaryArm lack about 40 rows for protected getters and inertia methods. I did not add those rows, because no matching evidence row exists.
+The suspension and driveline audits gained 153 rows (`205e3a90aa`), all closed. Rows that remain absent: 8 getters of ChGenericWheeledSuspension and the `getLocation`/`getDirection` rows of ChMultiLink, ChSemiTrailingArm, ChSingleWishbone and ChThreeLinkIRS. No replay row of their own template backs them. The steering audits ChPitmanArm, ChPitmanArmShafts, ChRackPinion and ChRotaryArm lack about 40 rows for protected getters and inertia methods. I did not add those rows, because no matching evidence row exists. Also without rows: the twelve JSON-class audits DeDionAxle.h to ToeBarRigidPanhardAxle.h (3 rows each, against 16 to 34 declarations in the header), the four ChShaftsDriveline*.h audits (13 rows each, against 17 to 23 declarations) and ChSimpleDriveline.h (10 rows against 15). These counts come from a line scan of the headers, not an exact parse.
 
 The chrono_models audits of the lane: all 167 rows of the five MAN suspensions and `mrole_DoubleWishbone` are open ("no table of rust/src/vehicle_models holds the class"), as the author's README says.
 
@@ -42,7 +42,7 @@ The chrono_models audits of the lane: all 167 rows of the five MAN suspensions a
 | 6 | rust/tests/suspension_queries.rs:513 | the 3e-7 rotation bound of the MultiLink case | the stated cause ("axes off unit by 2e-5") is false: the axes are unit and orthogonal to 4e-7 | the comment states the measured gap; the cause is unknown (see below) | `d4f80ed680` |
 | 7 | rust/audits/ChBrakeShafts.h.tsv:12 | m_locked | n/a: "set to false and never read" (not a valid reason) | open; the port is listed for vehicle-rest | `2f89521b2e` |
 | 8 | 24 suspension audits, ShaftsDriveline2WD/4WD, SimpleDriveline | 47 rows citing `rust/src/wheeled.rs SuspensionSpec::from_json`, 29 rows with JavaScript `json` | the item is in wheeled/json.rs; `json` reaches neither ShaftSpec nor SimpleDriveline | `rust/src/wheeled/json.rs`, `addDrivelineJSON`, `addSimpleDriveline` with driveline_simple.mjs | `a445d36e73`, `c3f85f5dd9` |
-| 9 | 21 suspension audits | 121 getter rows (bushing data, camber, toe, inertia products, UseTierodBodies, …) | closed, but every reference file gives 0 or none, so a wrong getter passes | test cell reopened | `79677a34a2` |
+| 9 | 21 Ch* and 10 JSON-class suspension audits | 186 getter rows (bushing data, camber, toe, inertia products, UseTierodBodies, …) | closed, but every reference file gives 0 or none, so a wrong getter passes | test cell reopened | `79677a34a2`, `1cfe4f3e24` |
 | 10 | rust/audits/ShaftsDriveline4WD.h.tsv, mrole_Driveline6WD.h.tsv | GetCentralDifferentialBoxInertia | closed. In fact `driveline/json.rs:68` checks the value and drops it, and models_drivelines.rs:212 copies the reference into the compared row (`actual[9] = row[11]`) | reopened | `77c435ed55` |
 
 ## Faults that no test caught
@@ -74,13 +74,15 @@ Caught: compiled mass of the De Dion, Solid and MultiLink axles; tube inertia; d
 - **rust-vehicle-rest, `rust/src/brake.rs`**: port `ShaftBrake::locked` (always false) with a JavaScript getter and a test, then close `ChBrakeShafts.h.tsv` row m_locked.
 - **rust-core-rest, `rust/audits/ChForceFunctors.h.tsv:32`**: the row `class ChApi DegressiveDamperForce` names `rust/tests/tsda.rs`, which never names `Response::Degressive` (check-parity `--rows`: test-unnamed).
 - **vehicle models audits** (ARTcar, Cherokee, Duro, FEDA, FMTV, G500, Generic, HMMWV, Kraz, MAN_5t, U401, UAZBUS, mrole 4WD `*_Driveline4WD.h.tsv`): the GetCentralDifferentialBoxInertia rows have the same test that cannot fail (models_drivelines.rs:212 overwrites value 9).
+- **rust-vehicle-rest, `rust/src/brake.rs:78-84`**: BrakeSpec::install starts the brake shaft at the spin of the mount body, but ChBrakeShafts creates a ChShaft at speed 0. Input: a brake installed on a spinning mount. Right result: brake shaft speed 0 at installation. No test compares this case with the C++.
 - `rust/audits/ChVehicleUtilsJSON.h.tsv` still cites `rust/src/wheeled.rs SuspensionSpec::from_json`; the item is in wheeled/json.rs.
 
 ## Not fixed in this lane
 
-- `rust/src/wasm/suspension.rs:201` `suspension_tsdas` rebuilds ReportSuspensionForce and the spring/shock getters from `named_tsdas` and `tsda_query`. It does not call `Axle::report_suspension_force`, `spring_query` or `shock_query`, which 135 audit rows cite for the JavaScript `suspensionQuery`. The results are the same, but the code paths are two. Recommendation: let the export call the Axle methods.
+- I did not fix this one because I reached the tool-call limit, although no other open lane changes the file. `rust/src/wasm/suspension.rs:201` `suspension_tsdas` rebuilds ReportSuspensionForce and the spring/shock getters from `named_tsdas` and `tsda_query`. It does not call `Axle::report_suspension_force`, `spring_query` or `shock_query`, which 135 audit rows cite for the JavaScript `suspensionQuery`. The results are the same, but the code paths are two. Recommendation: let the export call the Axle methods.
 - 88+ getter rows need a data file with nonzero bushing, camber, toe and product values, for example `hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json`, added to suspension-getters.sh. The audit sample reports that the readers reject such files. Then the bushing getters are not ported at all.
 - MultiLink Lateral-Chassis universal joint: the rotation row differs by 2.75e-7 of 9.80e-3 (side 1) and 1.83e-7 of 8.71e-3 (side 0). Both are relative errors of about 2.1e-5 to 2.8e-5. The axes are unit and orthogonal to 4e-7, and the other universal joints agree to 1e-15. I did not find the cause, so the bound stays at 3e-7.
+- 56 audit cells read "X field read by from_json". In two of the sampled rows, no such field exists. I did not correct those cells.
 - Constraint violations are compared as norms, not as the components that the C++ prints (the author's decision, documented).
 
 ## Not ported (one list)
@@ -97,7 +99,7 @@ ShaftBrake::locked; the central differential box inertia of the 4WD/6WD reader; 
 
 ## Largest errors (native / Wasm, my runs)
 
-suspension-queries: COM 3.15e-8 m, inertia 3.80e-6 kg·m², force 3.32e-2 N, length 2.04e-8 m, velocity 1.76e-6 m/s, mass 2.8e-14 kg, violations 8.0e-16 m / 2.75e-7 (rotation, MultiLink), shapes 1.2e-15 m; both runs give the same values. generic-suspension: mass 0, center 9.7e-9, inertia 5.7e-7, force 3.3e-2, velocity 6.9e-6, torque 2.7e-4, angle 1.3e-7. subsystem-reports: properties 8.5e-14, violations 3.2e-8, swing 2.8e-11 m / 2.6e-8 rad/s native, 9.1e-11 / 4.1e-8 Wasm. suspension-getters: values exact, functors 4.2e-16. driveline-sync: speed 8.1e-11, torque 5.7e-9 relative. driveline-simple: 5.9e-14 / 5.2e-13. degressive-damper: 1.9e-16. models-drivelines: 1.0e-10 (Wasm). models-leafsprings: 3.3e-16.
+suspension-queries: COM 3.15e-8 m, inertia 3.80e-6 kg·m², force 3.32e-2 N, length 2.04e-8 m, velocity 1.76e-6 m/s, mass 2.8e-14 kg, violations 8.0e-16 m / 2.75e-7 (rotation, MultiLink), shapes 1.2e-15 m; both runs give the same values. generic-suspension: mass 0, center 9.7e-9, inertia 5.7e-7, force 3.3e-2, velocity 6.9e-6, torque 2.7e-4, angle 1.3e-7. subsystem-reports: properties 8.5e-14, violations 3.2e-8, swing 2.8e-11 m / 2.6e-8 rad/s native, 9.1e-11 / 4.1e-8 Wasm. suspension-getters: values exact, functors 4.2e-16. driveline-sync: speed 8.1e-11, torque 5.7e-9 relative. driveline-simple: 5.9e-14 / 5.2e-13. degressive-damper: 1.9e-16. models-drivelines: 1.0e-10 (Wasm). models-leafsprings: forces 2.2e-16, SAE torques 1.19e-15 native, 3.3e-16 Wasm.
 
 ## Reference build
 
@@ -105,11 +107,26 @@ suspension-queries: COM 3.15e-8 m, inertia 3.80e-6 kg·m², force 3.32e-2 N, len
 
 ## Gates
 
-Clippy native (all targets) and Wasm: pass. cargo doc -D warnings: pass. check-parity: pass. Full boundary fuzz sweep (seed 7, 2317 exports, 183594 calls, 96 MiB cap, release binary built before the second merge): 0 defects. Full native suite: pending at the time of this first commit.
+On the tree of `5d1810bd1a` (second merge of origin/main) plus my later audit and test commits:
+
+- `cargo clippy --locked --all-targets -- -D warnings`: pass.
+- `cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings`: pass.
+- `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`: pass.
+- `CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --no-fail-fast` (whole suite, once): 884 test results ok, 0 FAILED, exit 0.
+- `rustfmt --edition 2021 --check rust/src/lib.rs` and the edited tests: pass. `node rust/check-parity.mjs`: pass.
+- `sh rust/package.sh --runtime && sh rust/check-wasm.sh dist-runtime`: **failed first** in `rust/tests/vehicle_files.mjs:1052`. The lane had reversed the PRIMAXX spring list to the order of ChHendricksonPRIMAXX::ReportSuspensionForce (ShockLB, then ShockAH), and the test expected the old order. I measured the lengths (0.347, 0.25 m) and forces: they are right. I updated the two order assumptions (`3ad8f00a32`). After that, `check-wasm.sh dist-runtime`: exit 0, and `vehicle_files.mjs`: exit 0. The author's suite run could not see this failure, because check-wasm was not run.
+- `bash rust/check-portable.sh`: exit 0.
+- "Prepare standalone package": `sh rust/package.sh` exit 0. In dist, `node X.mjs chrono_rs.wasm` exits 0 for test, driveline, uaz, double-wishbone, pitman, steering, three-link, truck, mrole, walking-beam, hmmwv, rack-pinion, independent and guided. I ran these as smoke runs only: without the output redirect and without the paired `cargo run --example` comparison of the workflow. Not run at all: wishbone, rack-loads, hmmwv-full, hmmwv-json, hmmwv-reduced, and every script of the step outside the lane.
+- Boundary fuzz: the CI run (seeds 1 to 3) and a full sweep (seed 7, all 2317 exports, 183594 calls, 96 MiB cap) found 0 defects, on the release Wasm built before the second merge.
+- Node replays of the lane (nine): pass, on the same pre-merge binary.
+- origin/main has 17 commits that this branch does not have at the end. I did not merge them again, so the gates above do not cover them.
 
 ## What I did not read or run
 
 - I read the diff in part. I read query.rs (all), control.rs (all), the Wasm suspension, driveline and subsystem exports, the degressive damper, the vehicle-frame inertia changes, and the generator suspension-queries.sh (C++ part). I sampled getters.rs, logs.rs, shapes.rs, violation.rs, report.rs, sae.rs, balancer.rs, generic.rs and generic/json.rs. I did not read line by line: shapes.rs, logs.rs, generic.rs, generic/json.rs, primaxx.rs, checkpoint.rs, mbs_yaml/description.rs, links.rs, powertrain.rs, vehicle_json.rs, the generators other than suspension-queries.sh, or most of the .mjs replays.
 - The audit sample (87 rows) was read by a helper, with no mutation runs. I confirmed by hand the patterns I acted on: the citation file, the JavaScript `json`, the zero-only references and the dropped box inertia.
+- I ran the nine Node replays and both fuzz runs on the release Wasm built before the second merge of origin/main (`5d1810bd1a`). I did not run them again on the merged binary; the merge changed `chrono.mjs` and `models_drivelines.mjs`.
+- I did not compare `rust/src/vehicle_models/drivelines.tsv` and `leafsprings.tsv` with regenerated copies, only the CSV fixtures.
+- I did not read five generators (generic-suspension, subsystem-reports, driveline-sync, driveline-simple, suspension-getters) line by line. A helper confirmed that suspension-getters.sh calls the real getters.
 - I did not mutate the Wasm exports. The bad-input checks come from boundary_fuzz.mjs only, with no export-by-export rejection test.
 - I did not attempt the setpoint-rate check of ChPitmanArm, because pull request 330 is not merged.
