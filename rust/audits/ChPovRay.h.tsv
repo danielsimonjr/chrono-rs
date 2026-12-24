@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApiPostProcess ChPovRay	37	rust/src/exchange_povray.rs PovRay	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Returns file texts; the caller writes them.
 ChPovRay(ChSystem* system)	39	rust/src/exchange_povray.rs PovRay::default	writePovRay	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — C++ defaults without the template file; items are passed to each export.
-~ChPovRay()	40	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+~ChPovRay()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 enum class ContactSymbol	43	rust/src/exchange_povray.rs ContactSymbol	writePovRay set,contacts	rust/tests/exchange_povray.rs (not named) + rust/tests/exchange_povray.mjs — every mode 0 to 4 writes the C++ declarations (Rust); SPHERE_SCALERADIUS replayed against the C++ files (both). Reached through povray_from_program.
 VECTOR_SCALELENGTH = 0	44	rust/src/exchange_povray.rs ContactSymbol::VectorScaleLength	writePovRay set,contacts mode 0	rust/tests/exchange_povray.rs (not named) — mode 0 writes contacts_scale_mode=1, spheres 0, cylinders 1 as the C++ switch. Reached through povray_from_program.
 VECTOR_SCALERADIUS	45	rust/src/exchange_povray.rs ContactSymbol::VectorScaleRadius	writePovRay set,contacts mode 1	rust/tests/exchange_povray.rs (not named) — mode 1 writes contacts_scale_mode=2, spheres 0, cylinders 1 as the C++ switch. Reached through povray_from_program.

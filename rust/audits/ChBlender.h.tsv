@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApiPostProcess ChBlender : public ChPostProcessBase	39	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Immutable visual model snapshot, all attached triangle instances, no ChSystem traversal.
 ChBlender(ChSystem* system)	41	rust/src/assets/blender.rs BlenderExport::new	createVisualModel.exportBlender	rust/tests/blender_export.rs + rust/tests/blender_export.mjs — Immutable visual model snapshot, all attached triangle instances, no ChSystem traversal.
-~ChBlender()	42	missing	missing	missing — No physics-item list or C++ object lifetime management.
+~ChBlender()	42	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 enum class ContactSymbolType	45	rust/src/assets/blender/contacts.rs ContactGlyph	createVisualModel.exportBlender.contactStyle.type	rust/tests/blender_contacts.rs + rust/tests/blender_contacts.mjs — Use arrow, bar or sphere. Omit frameContacts to disable glyphs.
 enum class ContactSymbolVectorLength	52	rust/src/assets/blender/contacts.rs GlyphScale	createVisualModel.exportBlender.contactStyle.length	rust/tests/blender_contacts.rs + rust/tests/blender_contacts.mjs — Arrow length by local force magnitude or fixed bar length, checked in imported Geometry Nodes.
 enum class ContactSymbolVectorWidth	58	rust/src/assets/blender/contacts.rs GlyphScale	createVisualModel.exportBlender.contactStyle.width	rust/tests/blender_contacts.rs + rust/tests/blender_contacts.mjs — Uniform arrow width or bar width proportional to force.

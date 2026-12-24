@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class FmuComponent : public chrono::fmi2::FmuChronoComponentBase	48	rust/src/fmi2.rs VehicleDrive::instantiate_vehicle	createFmiVehicle	rust/tests/fmi_vehicle.rs + rust/tests/fmi_vehicle.mjs — Reduced rolling 4WD component. Original JSON vehicle, visualization and powertrain are outside scope.
 FmuComponent(...)	50	rust/src/fmi2.rs VehicleDrive::instantiate_vehicle	createFmiVehicle	rust/tests/fmi_vehicle.rs + rust/tests/fmi_vehicle.mjs — Optional native FMI 2.0 co-simulation adapter with its own model identifier and GUID.
-~FmuComponent()	57	missing	missing	missing — Rust drop and FMI free handle replace a C++ destructor.
+~FmuComponent()	57	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 virtual fmi2Status doStepIMPL(fmi2Real currentCommunicationPoint, fmi2Real communicationStepSize, fmi2Boolean noSetFMUStatePriorToCurrentPoint) override	60	rust/src/fmi2.rs VehicleDrive::do_step	createFmiVehicle.doStep	rust/tests/fmi_vehicle.rs + rust/tests/fmi_vehicle.mjs — Variable communication intervals including a final partial step and invalid-step rollback.
 virtual fmi2Status enterInitializationModeIMPL() override	63	rust/src/fmi2.rs VehicleDrive::enter_initialization_mode	createFmiVehicle.enterInitializationMode	rust/tests/fmi_vehicle.rs + rust/tests/fmi_vehicle.mjs — FMI lifecycle.
 virtual fmi2Status exitInitializationModeIMPL() override	64	rust/src/fmi2.rs VehicleDrive::exit_initialization_mode	createFmiVehicle.exitInitializationMode	rust/tests/fmi_vehicle.rs + rust/tests/fmi_vehicle.mjs — Build rig before stepping.
