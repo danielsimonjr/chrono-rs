@@ -1027,16 +1027,20 @@ pub extern "C" fn syn_acc_reset() -> bool {
     })
 }
 
-/// Advance by `step` seconds at the reference frame in the data buffer.
+/// Advance by `step` seconds at the vehicle time `time` (s, for the data log
+/// of the speed controller) and the reference frame in the data buffer.
 /// Writes the steering, throttle and braking; returns 3, or 0 for bad input.
 #[no_mangle]
-pub extern "C" fn syn_acc_advance(step: f64) -> usize {
+pub extern "C" fn syn_acc_advance(time: f64, step: f64) -> usize {
     ACC.with_borrow_mut(|state| {
         DATA.with_borrow_mut(|v| {
             let Some(reference) = moving_of(v) else {
                 return 0;
             };
-            let Some(u) = state.as_mut().and_then(|d| d.advance(&reference, step)) else {
+            let Some(u) = state
+                .as_mut()
+                .and_then(|d| d.advance(&reference, time, step))
+            else {
                 return 0;
             };
             v.clear();
@@ -1044,6 +1048,29 @@ pub extern "C" fn syn_acc_advance(step: f64) -> usize {
             3
         })
     })
+}
+
+/// The data collection of the speed controller of the ACC driver (time,
+/// target speed and forward speed of each step); see
+/// `path_controller_collect`.
+#[no_mangle]
+pub extern "C" fn syn_acc_speed_collect(op: u32) -> i32 {
+    ACC.with_borrow_mut(|s| {
+        s.as_mut()
+            .map(|d| super::controller::collect(&mut d.speed_controller().log, op))
+    })
+    .unwrap_or(-1)
+}
+
+/// The log text of the speed controller of the ACC driver; see
+/// `path_controller_output`.
+#[no_mangle]
+pub extern "C" fn syn_acc_speed_output() -> usize {
+    ACC.with_borrow_mut(|s| {
+        s.as_mut()
+            .map(|d| super::controller::log_text(&d.speed_controller().log))
+    })
+    .unwrap_or(0)
 }
 
 /// The desired speed, following time, minimum distance, current distance,

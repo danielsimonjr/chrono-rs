@@ -108,6 +108,13 @@ assert.ok(texts.every(t => t.startsWith("#declare lane = object {")));
 assert.deepEqual(d.exportPathPovray({ compiledQuirks: true }), [texts[2]]);
 d.setSteeringGains(0, 0, 0);
 assert.equal(d.advance(moving(1, 5), 0.1).steering, 0);
+// The vehicle time reaches the data log of the speed controller (SynMultiPathDriver.cpp:65).
+d.speedLog.startDataCollection();
+d.advance(moving(1, 5), 0.1, 5);
+d.reset(moving(0, 0));
+d.advance(moving(1, 5), 0.1, 5.1);
+assert.throws(() => d.advance(moving(1, 5), 0.1, NaN));
+assert.deepEqual(d.speedLog.outputText().trim().split("\n").map(l => l.split("\t")[0]), ["+5.000000e+00", "+5.100000e+00"]);
 await assert.rejects(createSynMultiPathDriver(wasm, [lane(0)], { ...options, followingTime: 0 }));
 await assert.rejects(createSynMultiPathDriver(wasm, [lane(0)], { ...options, name: "two words" }));
 console.log(`synchrono-multipath (Wasm): ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);

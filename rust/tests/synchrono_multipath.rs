@@ -148,11 +148,11 @@ fn multi_path_acc_driver_throttles_and_brakes_as_the_cpp_advance() {
     let mut steering = controller();
     steering.reset(moving(0., 0.).frame).unwrap();
     let pedals = |d: &mut MultiPathAccDriver, x: f64, speed: f64| {
-        let u = d.advance(&moving(x, speed), 0.1).unwrap();
+        let u = d.advance(&moving(x, speed), 0., 0.1).unwrap();
         (u.throttle, u.brake)
     };
     // Too slow: the output 5 clamps to 1, full throttle.
-    let u = d.advance(&moving(1., 5.), 0.1).unwrap();
+    let u = d.advance(&moving(1., 5.), 0., 0.1).unwrap();
     assert_eq!((u.throttle, u.brake), (1., 0.));
     // The steering is the multi-path controller's, clamped.
     assert_eq!(
@@ -221,17 +221,17 @@ fn multi_path_acc_driver_rejects_bad_input_unchanged() {
             .is_none()
     );
     let mut d = acc();
-    d.advance(&moving(1., 5.), 0.1).unwrap();
+    d.advance(&moving(1., 5.), 0., 0.1).unwrap();
     let before = format!("{d:?}");
     assert!(!d.set_desired_speed(f64::INFINITY));
     assert!(!d.set_desired_following_time(-1.));
     assert!(!d.set_desired_following_min_distance(f64::NAN));
     assert!(!d.set_current_distance(f64::NAN));
     assert!(!d.set_threshold_throttle(f64::NAN));
-    assert!(d.advance(&moving(2., 5.), 0.).is_none());
+    assert!(d.advance(&moving(2., 5.), 0., 0.).is_none());
     let mut bad = moving(2., 5.);
     bad.frame.rotation = Quat::new(0., 0., 0., 0.);
-    assert!(d.advance(&bad, 0.1).is_none());
+    assert!(d.advance(&bad, 0., 0.1).is_none());
     assert!(d.reset(&bad).is_none());
     bad = moving(2., f64::NAN);
     assert!(d.reset(&bad).is_none());
@@ -242,14 +242,14 @@ fn multi_path_acc_driver_rejects_bad_input_unchanged() {
 fn multi_path_acc_driver_resets_changes_lanes_and_exports_its_paths() {
     // Reset clears both controllers and keeps the inputs; GetSpeedController.
     let mut d = acc();
-    let first = d.clone().advance(&moving(1., 5.), 0.1).unwrap();
-    d.advance(&moving(1., 5.), 0.1).unwrap();
-    d.advance(&moving(2., 6.), 0.1).unwrap();
+    let first = d.clone().advance(&moving(1., 5.), 0., 0.1).unwrap();
+    d.advance(&moving(1., 5.), 0., 0.1).unwrap();
+    d.advance(&moving(2., 6.), 0., 0.1).unwrap();
     d.reset(&moving(0., 0.)).unwrap();
     assert_eq!(d.speed_controller().current_speed(), 0.);
     assert_eq!(d.steering_controller().errors(), [0.; 3]);
     assert_eq!(d.inputs().throttle, 1.);
-    assert_eq!(d.advance(&moving(1., 5.), 0.1).unwrap(), first);
+    assert_eq!(d.advance(&moving(1., 5.), 0., 0.1).unwrap(), first);
     // changePath, addPath and GetPath.
     assert_eq!(d.add_path(lane(7.)), 2);
     assert!(d.change_path(2) && !d.change_path(3));
@@ -262,4 +262,24 @@ fn multi_path_acc_driver_resets_changes_lanes_and_exports_its_paths() {
         .all(|t| t.starts_with("#declare lane = object {")));
     assert_ne!(all[0], all[2]);
     assert_eq!(d.export_path_povray(true).unwrap(), [all[2].clone()]);
+}
+
+// ChMultiPathFollowerACCDriver::Advance passes m_vehicle.GetChTime() to the
+// speed controller (SynMultiPathDriver.cpp:65), which writes it in its data
+// log (ChAdaptiveSpeedController.cpp:101). A driver made at t = 5 s logs 5,
+// and a reset does not restart the time.
+#[test]
+fn multi_path_acc_driver_logs_the_vehicle_time() {
+    let mut d = acc();
+    d.speed_controller().log.start();
+    d.advance(&moving(1., 5.), 5., 0.1).unwrap();
+    d.reset(&moving(0., 0.)).unwrap();
+    d.advance(&moving(1., 5.), 5.1, 0.1).unwrap();
+    assert!(d.advance(&moving(1., 5.), f64::NAN, 0.1).is_none());
+    let text = d.speed_controller().log.text().unwrap().to_owned();
+    let times: Vec<&str> = text
+        .lines()
+        .map(|l| l.split('\t').next().unwrap())
+        .collect();
+    assert_eq!(times, ["+5.000000e+00", "+5.100000e+00"]);
 }

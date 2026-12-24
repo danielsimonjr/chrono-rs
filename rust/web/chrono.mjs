@@ -24805,10 +24805,13 @@ export async function createSynMultiPathDriver(source, paths, options = {}) {
             writeVectors(wasm, wasm.mesh_values, frame(r));
             check(wasm.syn_acc_reset());
         },
-        advance(r, step) {
-            check(Number.isFinite(step) && step > 0);
+        // The data collection of the speed controller (GetSpeedController): time, target speed, forward speed.
+        speedLog: dataCollection(wasm, op => wasm.syn_acc_speed_collect(op), () => wasm.syn_acc_speed_output()),
+        // `time` is the vehicle time in s (GetChTime), written by the data log of the speed controller.
+        advance(r, step, time = 0) {
+            check(Number.isFinite(step) && step > 0 && Number.isFinite(time));
             writeVectors(wasm, wasm.mesh_values, frame(r));
-            const [steering, throttle, brake] = geometryResult(wasm, wasm.syn_acc_advance(step));
+            const [steering, throttle, brake] = geometryResult(wasm, wasm.syn_acc_advance(time, step));
             return { steering, throttle, brake };
         },
         // One POV-Ray include text per path; compiledQuirks keeps only the last,

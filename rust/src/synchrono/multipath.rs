@@ -204,10 +204,6 @@ pub struct MultiPathAccDriver {
     distance: f64,
     throttle_threshold: f64,
     inputs: crate::driver::DriverInputs,
-    /// Time of the data log of the speed controller in s: the sum of the
-    /// advanced steps, which is the vehicle time of the C++ code when the
-    /// driver advances with the system from t = 0.
-    time: f64,
 }
 
 impl MultiPathAccDriver {
@@ -245,7 +241,6 @@ impl MultiPathAccDriver {
             min_distance: 0.,
             distance: 0.,
             throttle_threshold: 0.2,
-            time: 0.,
             inputs: Default::default(),
         };
         let ok = driver.set_desired_speed(target_speed)
@@ -348,7 +343,9 @@ impl MultiPathAccDriver {
         self.inputs
     }
 
-    /// Advance by a positive step: the speed output, clamped to [-1, 1],
+    /// Advance by a positive step at the vehicle time `time` in s, which the
+    /// C++ code takes from the vehicle (GetChTime) and the speed controller
+    /// writes in its data log. The speed output, clamped to [-1, 1],
     /// gives the throttle when positive; when negative it lowers the
     /// throttle while the previous throttle is above the threshold and
     /// brakes otherwise. The steering is that of the steering controller,
@@ -356,6 +353,7 @@ impl MultiPathAccDriver {
     pub fn advance(
         &mut self,
         reference: &crate::kinematics::MovingFrame,
+        time: f64,
         step: f64,
     ) -> Option<crate::driver::DriverInputs> {
         let (mut steering, mut speed) = (self.steering.clone(), self.speed.clone());
@@ -366,7 +364,7 @@ impl MultiPathAccDriver {
                 self.time_gap,
                 self.min_distance,
                 self.distance,
-                self.time,
+                time,
                 step,
             )?
             .clamp(-1., 1.);
@@ -385,7 +383,6 @@ impl MultiPathAccDriver {
             clutch: 0.,
         };
         (self.steering, self.speed) = (steering, speed);
-        self.time += step;
         Some(self.inputs)
     }
 
