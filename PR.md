@@ -1,4 +1,4 @@
-# Port the ROS handlers, the ROS bridge capacities and the SynChrono agents, manager and ACC driver
+# Port the ROS handlers and bridge, and the SynChrono agents, manager and ACC driver
 
 ## What the lane adds
 
@@ -6,8 +6,8 @@
 - chrono_synchrono: SynFlatBuffersManager (constructor, AddMessage, Finish with and without the size prefix, Reset, ToMessageBuffer, GetSize, ProcessBuffer), SynMessage::GetMessageType, SynMessageMap, the AgentKey operators and GetFlatbuffersKey, SynPose(position, quaternion), SetZombieVisualizationFilesFromJSON, GPScoord::lat_rad and lon_rad, SynLog, the SCM terrain agent with its terrain and zombies, SetProcessMessageCallback, and ChMultiPathFollowerACCDriver.
 - The adaptive speed controller gives the compiled C++ distance scaling as an option.
 - Every C++ ROS message of ros-handlers.hex crosses two nodes through the frames that the WebSocket and WebRTC data channel links carry, byte for byte. No DDS and no rosbridge.
-- Every new Wasm call refuses bad input and keeps the state. The SynChrono agent table of one instance holds at most 48 MiB; the multi-path paths hold at most 2^18 knots.
-- Audit rows: src/chrono_ros 0 open of 353, src/chrono_synchrono 0 open of 408.
+- A refused Wasm call changes nothing. The SynChrono agent table of one instance holds at most 48 MiB. The multi-path paths hold at most 2^18 knots.
+- Audit rows: src/chrono_ros 0 open of 353, src/chrono_synchrono 1 open of 408 (SetMessageType).
 
 ## Parts
 
@@ -45,6 +45,6 @@
 
 ## Not ported
 
-Nothing in src/chrono_ros and src/chrono_synchrono. The DDS entities, the generated Fast-DDS types and the shared-memory transport have no meaning here: rust/src/net and the SynChrono communicators replace them.
+- SynMessage::SetMessageType. The envelope has no type field; the type follows the payload. The DDS entities, the generated Fast-DDS types and the shared-memory transport have no meaning here: rust/src/net and the SynChrono communicators replace them.
 
 junior chain run: no. Independent review with a fresh context instead.
