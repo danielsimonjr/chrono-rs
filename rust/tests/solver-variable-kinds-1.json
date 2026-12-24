@@ -1,0 +1,29 @@
+{
+	"variables"	:
+	{
+		"_version_ChVariablesBodyOwnMass"	: 0,
+		"_version_N6chrono11ChVariablesE"	: 0,
+		"ndof"	: 6,
+		"disabled"	: true,
+		"offset"	: 2,
+		"mass"	: 2.5,
+		"inertia"	:
+		{
+			"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+			"rows"	: 3,
+			"columns"	: 3,
+			"data"	:
+			[
+				2,
+				0.3,
+				-0.1,
+				0.3,
+				3,
+				0.2,
+				-0.1,
+				0.2,
+				4
+			]
+		}
+	}
+}

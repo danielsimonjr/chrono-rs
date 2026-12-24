@@ -10,7 +10,8 @@ mod steering;
 pub use monitor::{LaneChangeMonitor, LaneChangeSample};
 pub(crate) use path::Polyline;
 pub use path::{
-    PathSteeringPp, PathSteeringSr, PathSteeringStanley, PathSteeringXt, SteeringController,
+    PathSteeringPp, PathSteeringSr, PathSteeringStanley, PathSteeringXt, RecordedSteering,
+    SteeringController,
 };
 pub use steering::{PathSteering, SteeringSample};
 

@@ -257,7 +257,7 @@ fn fit_spring(rows: &[[f64; 2]]) -> Option<[f64; 2]> {
         if depth == 0. {
             continue;
         }
-        let norm = r11.hypot(depth);
+        let norm = crate::math::hypot(r11, depth);
         let (c, s) = (r11 / norm, depth / norm);
         let square = depth * depth;
         let x = c * square - s * r12;
@@ -266,7 +266,7 @@ fn fit_spring(rows: &[[f64; 2]]) -> Option<[f64; 2]> {
         r12 = c * r12 + s * square;
         f1 = c * f1 + s * load;
         if x != 0. {
-            let norm = r22.hypot(x);
+            let norm = crate::math::hypot(r22, x);
             f2 = (r22 / norm) * f2 + (x / norm) * y;
             r22 = norm;
         }

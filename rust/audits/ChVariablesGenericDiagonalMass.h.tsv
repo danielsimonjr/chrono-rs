@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChVariablesGenericDiagonalMass(unsigned int dof = 1)	25	rust/src/variables.rs Variables::diagonal	createVariables	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Pass diagonal true in JS for diagonal unit masses.
-virtual ~ChVariablesGenericDiagonalMass()	26	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ~ChVariablesGenericDiagonalMass()	26	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 ChVariablesGenericDiagonalMass& operator=(const ChVariablesGenericDiagonalMass& other)	29	rust/src/variables.rs Variables::clone	createVariables.clone	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Independent deep copy. JS clone is asynchronous.
 ChVectorDynamic<>& GetMassDiagonal()	32	rust/src/variables.rs Variables::mass + set_mass	createVariables.mass + setMass	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — One coefficient per scalar variable.
 virtual void ComputeMassInverseTimesVector(ChVectorRef result, ChVectorConstRef vect) const override	36	rust/src/variables.rs Variables::inverse_times	createVariables.inverseTimes	rust/tests/solver_variables.rs + rust/tests/solver_variables.mjs — Separate dense inverse or direct componentwise diagonal division.

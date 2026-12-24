@@ -2,15 +2,16 @@ use super::geometry::{pose, DATA, INPUT};
 use crate::{
     controller::{
         PathSteering, PathSteeringPp, PathSteeringSr, PathSteeringStanley, PathSteeringXt, Pid,
-        SteeringController,
+        RecordedSteering, SteeringController,
     },
     curve::BezierCurve,
+    driver::DataLog,
 };
 use std::cell::RefCell;
 
 thread_local! {
     pub(super) static STEERING:RefCell<Option<PathSteering>> = const { RefCell::new(None) };
-    static PATHCTL:RefCell<Option<SteeringController>> = const { RefCell::new(None) };
+    static PATHCTL:RefCell<Option<RecordedSteering>> = const { RefCell::new(None) };
     pub(super) static PID: RefCell<Pid> = RefCell::new(Pid::default());
 }
 
@@ -204,13 +205,13 @@ pub extern "C" fn path_controller_init(kind: u32, closed: bool, rear: bool, json
     })() else {
         return false;
     };
-    PATHCTL.set(Some(controller));
+    PATHCTL.set(Some(RecordedSteering::new(controller)));
     true
 }
 
 #[no_mangle]
 pub extern "C" fn path_controller_segment() -> i32 {
-    PATHCTL.with_borrow(|s| s.as_ref().map_or(-1, |s| s.segment() as i32))
+    PATHCTL.with_borrow(|s| s.as_ref().map_or(-1, |s| s.controller.segment() as i32))
 }
 
 #[no_mangle]
@@ -219,7 +220,10 @@ pub extern "C" fn path_controller_reset() -> bool {
         let Ok(frame) = v.as_slice().try_into() else {
             return false;
         };
-        PATHCTL.with_borrow_mut(|s| s.as_mut().is_some_and(|c| c.reset(pose(frame)).is_some()))
+        PATHCTL.with_borrow_mut(|s| {
+            s.as_mut()
+                .is_some_and(|c| c.controller.reset(pose(frame)).is_some())
+        })
     })
 }
 
@@ -241,6 +245,37 @@ pub extern "C" fn path_controller_advance(time: f64, dt: f64) -> usize {
         Some(v.len())
     })
     .unwrap_or(0)
+}
+
+/// Data collection of the path controller: `op` 0 stops it, 1 starts it, any
+/// other value leaves it. Returns 1 while it is enabled plus 2 once data are
+/// available, or -1 without a controller.
+#[no_mangle]
+pub extern "C" fn path_controller_collect(op: u32) -> i32 {
+    PATHCTL.with_borrow_mut(|c| c.as_mut().map_or(-1, |c| collect(&mut c.log, op)))
+}
+
+/// The `WriteOutputFile` text in INPUT: its length plus one, or 0 when data
+/// collection never started.
+#[no_mangle]
+pub extern "C" fn path_controller_output() -> usize {
+    PATHCTL.with_borrow(|c| c.as_ref().map_or(0, |c| log_text(&c.log)))
+}
+
+pub(super) fn collect(log: &mut DataLog, op: u32) -> i32 {
+    match op {
+        0 => log.stop(),
+        1 => log.start(),
+        _ => {}
+    }
+    i32::from(log.is_enabled()) + 2 * i32::from(log.is_available())
+}
+
+pub(super) fn log_text(log: &DataLog) -> usize {
+    log.text().map_or(0, |text| {
+        INPUT.set(text.as_bytes().to_vec());
+        text.len() + 1
+    })
 }
 
 use crate::controller::LaneChangeMonitor;
@@ -304,7 +339,7 @@ pub extern "C" fn closed_loop_init(
 ) -> bool {
     let Some(driver) = STEERING
         .with_borrow(|s| s.clone().map(SteeringController::from))
-        .or_else(|| PATHCTL.with_borrow(Clone::clone))
+        .or_else(|| PATHCTL.with_borrow(|c| Some(c.as_ref()?.controller.clone())))
         .and_then(|c| ClosedLoopDriver::new(c, target, [p, i, d], hold, ramp))
     else {
         return false;
@@ -318,6 +353,12 @@ pub extern "C" fn closed_loop_init(
 #[no_mangle]
 pub extern "C" fn closed_loop_target(speed: f64) -> bool {
     DRIVER.with_borrow_mut(|s| s.as_mut().is_some_and(|d| d.set_target_speed(speed)))
+}
+
+/// `SetThresholdThrottle`.
+#[no_mangle]
+pub extern "C" fn closed_loop_threshold(value: f64) -> bool {
+    DRIVER.with_borrow_mut(|d| d.as_mut().is_some_and(|d| d.set_throttle_threshold(value)))
 }
 
 #[no_mangle]

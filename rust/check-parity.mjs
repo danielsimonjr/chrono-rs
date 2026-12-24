@@ -378,6 +378,19 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
             continue;
         }
+        if (name === "powertrain-queries") {
+            // Record 0 names the engine and transmission templates (GetTemplateName) in fields 2 and 3.
+            assert.ok(fields.every((x, i) => (fields[0] === "0" && (i === 2 || i === 3) ? /^[A-Za-z]+$/.test(x) :
+                x.trim() && Number.isFinite(Number(x)))), "Invalid powertrain query row");
+            continue;
+        }
+        if (name === "vehicle-record") {
+            // Case, table, key and a value: a number, a quoted string, a flag, an empty list or a checkpoint line.
+            assert.ok(/^\d$/.test(fields[0]) && /^[a-z]+$/.test(fields[1]) && fields[2] &&
+                (/^(true|false|\[\]|\{\}|"[^"]*"|COMPONENT)$/.test(fields[3]) ||
+                    fields[3].trim().split(/\s+/).every(x => x && Number.isFinite(Number(x)))), "Invalid vehicle record row");
+            continue;
+        }
         if (name === "sensor-names") {
             // Enum kind, ordinal and the text of the ChSensorUtils function.
             assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
@@ -2151,7 +2164,6 @@ const pendingAudits = new Set([
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
-    "src/chrono/solver/ChConstraint.h",
 ]);
 let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>

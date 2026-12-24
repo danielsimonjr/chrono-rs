@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 TMsimpleTire(const std::string& filename)	36	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
 TMsimpleTire(const rapidjson::Document& d)	37	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — The inline descriptions of variants 3 and 4.
-~TMsimpleTire()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~TMsimpleTire()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetTMsimpleParams()	40	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameters come from the description.
-AddVisualizationAssets(VisualizationType vis)	46	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.
-RemoveVisualizationAssets()	47	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	46	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Side mesh for MESH when both files are named, else the ChForceElementTire cylinder; compared with the compiled class.
+RemoveVisualizationAssets()	47	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Removes the tire mesh and cylinder only.
 Create(const rapidjson::Document& d)	50	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
