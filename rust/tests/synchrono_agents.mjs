@@ -106,7 +106,7 @@ assert.throws(() => scm.soilParameters([1, 2]), RangeError);
 assert.throws(() => tracked.soilParameters("soft"), RangeError);
 scm.close();
 
-// The agent table of one instance holds at most AGENT_BUDGET (64 MiB) of
+// The agent table of one instance holds at most AGENT_BUDGET (48 MiB) of
 // agent data: SCM agents filled to their node caps are refused once the
 // table is full, a refused call changes nothing, and the Wasm memory stays
 // below 96 MiB. A closed agent frees its share.

@@ -1065,8 +1065,9 @@ pub extern "C" fn syn_acc_init(lane: usize) -> bool {
 /// A setting of the driver from the data buffer: SetDesiredSpeed (0),
 /// SetDesiredFollowingTime (1), SetDesiredFollowingMinDistance (2),
 /// SetCurrentDistance (3), SetThreshholdThrottle (4), changePath (5, the
-/// lane), the steering gains (6, three values) or the speed gains of
-/// GetSpeedController (7, three values). False and no change for bad input.
+/// lane), the steering gains (6, three values), the speed gains of
+/// GetSpeedController (7, three values) or its compiled C++ distance scaling
+/// (8: 1 on, 0 off). False and no change for bad input.
 #[no_mangle]
 pub extern "C" fn syn_acc_set(what: u32) -> bool {
     ACC.with_borrow_mut(|state| {
@@ -1084,6 +1085,10 @@ pub extern "C" fn syn_acc_set(what: u32) -> bool {
             }
             (6, &[kp, ki, kd]) => d.steering_controller().set_gains(kp, ki, kd),
             (7, &[kp, ki, kd]) => d.speed_controller().set_gains(kp, ki, kd),
+            (8, &[x]) if x == 0. || x == 1. => {
+                d.speed_controller().set_compiled_quirks(x == 1.);
+                true
+            }
             _ => false,
         })
     })

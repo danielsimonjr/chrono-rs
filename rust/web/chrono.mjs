@@ -24795,6 +24795,8 @@ export async function createSynMultiPathDriver(source, paths, options = {}) {
         // GetSteeringController and GetSpeedController: their gains.
         setSteeringGains(kp, ki, kd) { set(6, kp, ki, kd); },
         setSpeedGains(kp, ki, kd) { set(7, kp, ki, kd); },
+        // The distance scaling of the compiled C++ speed controller (see createAdaptiveSpeedController).
+        setCompiledQuirks(compiledQuirks) { check(typeof compiledQuirks === "boolean"); set(8, Number(compiledQuirks)); },
         // { targetSpeed, followingTime, minDistance, distance, throttleThreshold,
         // speed (of the speed controller at its last reset or step), lane, pathCount }.
         settings() {

@@ -108,6 +108,21 @@ assert.ok(texts.every(t => t.startsWith("#declare lane = object {")));
 assert.deepEqual(d.exportPathPovray({ compiledQuirks: true }), [texts[2]]);
 d.setSteeringGains(0, 0, 0);
 assert.equal(d.advance(moving(1, 5), 0.1).steering, 0);
+// compiled_quirks of the speed controller, at rest with gain 1: desired speed 4 m/s, time gap 2 s (gap 2 m),
+// minimum 0.5 m, distance 1.9 m. Documented: 2 (1.9 - 0.5) / 1.5 / 2 = 0.9333 m/s of throttle. Compiled:
+// (3.8 - 0.5) / 1.5 / 2 = 1.1, clamped to 1 (ChAdaptiveSpeedController.cpp:89).
+{
+    const q = await createSynMultiPathDriver(wasm, [lane(0)], { ...options, targetSpeed: 4, followingTime: 2,
+        minDistance: 0.5, distance: 1.9, speedGains: [1, 0, 0], gains: [0, 0, 0] });
+    const step = quirks => {
+        q.setCompiledQuirks(quirks);
+        q.reset(moving(0, 0));
+        return q.advance(moving(0, 0), 0.1);
+    };
+    assert.ok(Math.abs(step(false).throttle - 2 * 1.4 / 1.5 / 2) < 1e-12);
+    assert.equal(step(true).throttle, 1);
+    assert.throws(() => q.setCompiledQuirks(1));
+}
 // The vehicle time reaches the data log of the speed controller (SynMultiPathDriver.cpp:65).
 d.speedLog.startDataCollection();
 d.advance(moving(1, 5), 0.1, 5);
