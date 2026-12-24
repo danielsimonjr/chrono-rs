@@ -7079,7 +7079,10 @@ matches these against the compiled surfaces.
 
 `surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
 is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay
-`fea_tetra_faces` matches the compiled faces to the last bit.
+`fea_tetra_faces` matches the compiled faces to the last bit. Its `computeNormal` points outward, as
+`ChLoadableUV::ComputeNormal` documents (`TetrahedronFace::compute_normal`); the compiled
+`ChTetrahedronFace::ComputeNormal` returns the node-order normal, inward on a right-handed element, and a surface made
+with `compiledQuirks` gives it.
 
 `createFeaMeshSurface({ mesh })` is a ChMeshSurface over the elements of a mesh (tetrahedra, hexahedra and shells by
 node index): `addFacesFromNodeSet` adds the faces whose corner nodes are all in a node set, and every shell, in

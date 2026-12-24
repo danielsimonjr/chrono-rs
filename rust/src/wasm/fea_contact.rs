@@ -366,7 +366,9 @@ fn loadable_query(c: &Contactable, op: u32, d: &[f64]) -> Option<Vec<f64>> {
 
 /// `ChTetrahedronFace` `face` of the tetrahedron whose four node indices
 /// start DATA, over the node table of the surface. `op` 0 and 1 read the
-/// rest of DATA as `fea_contact_triangle_query` does; `op` 2 (DATA: r, s)
+/// rest of DATA as `fea_contact_triangle_query` does, and the normal of `op`
+/// 1 is `TetrahedronFace::compute_normal` (outward, or the node-order normal
+/// when the surface has `compiled_quirks`); `op` 2 (DATA: r, s)
 /// gives `GetNode` of the three face nodes and `ShapeFunctions` at (r, s).
 #[no_mangle]
 pub extern "C" fn fea_tetra_face_query(face: usize, op: u32) -> usize {
@@ -379,8 +381,10 @@ pub extern "C" fn fea_tetra_face_query(face: usize, op: u32) -> usize {
             index(*d.get(2)?)?,
             index(*d.get(3)?)?,
         ];
-        let f = TetrahedronFace::new(nodes, face)?;
-        let c = f.loadable(s.as_ref()?.nodes())?;
+        let s = s.as_ref()?;
+        let mut f = TetrahedronFace::new(nodes, face)?;
+        f.set_compiled_quirks(s.compiled_quirks());
+        let c = f.loadable(s.nodes())?;
         if op == 2 {
             let [r, t] = *d.get(4..)?.as_array::<2>()?;
             (r.is_finite() && t.is_finite()).then_some(())?;
@@ -390,7 +394,14 @@ pub extern "C" fn fea_tetra_face_query(face: usize, op: u32) -> usize {
             out.extend(TetrahedronFace::shape_functions(r, t));
             return Some(out);
         }
-        loadable_query(&c, op, &d[4..])
+        let mut out = loadable_query(&c, op, &d[4..])?;
+        if op == 1 {
+            // ComputeNormal of the face: outward unless the surface has compiled_quirks.
+            let n = f.compute_normal(s.nodes(), d[4], d[5])?;
+            let k = out.len() - 4;
+            out[k..k + 3].copy_from_slice(&[n.x, n.y, n.z]);
+        }
+        Some(out)
     });
     out.map_or(0, |o| publish(input, o))
 }

@@ -20,7 +20,8 @@ const near = (actual, expected, what) => {
     });
 };
 
-const surface = await createFeaContactSurface(module, { kind: "mesh" });
+// The table holds the compiled node-order normal of ChTetrahedronFace::ComputeNormal.
+const surface = await createFeaContactSurface(module, { kind: "mesh", compiledQuirks: true });
 const ids = rows.filter(r => r[0] === -1).map(r => surface.addNode({ kind: "xyz", pos: r.slice(2, 5), posDt: r.slice(5, 8),
     offsetX: r[8], offsetW: r[9], fixed: r[10] === 1 }));
 assert.deepEqual(ids, [0, 1, 2, 3]);
@@ -50,3 +51,20 @@ assert.throws(() => face.loadable({ xSize: 2 ** 20 + 1, wSize: 9, dv: Array(9).f
 assert.equal(face.loadable({ xSize: 2 ** 19, wSize: 9, dv: Array(9).fill(0) }).loadableNumCoordsPos, 9);
 assert.ok(surface.memoryBytes() < 96 * 2 ** 20, `memory ${surface.memoryBytes()}`);
 console.log(`fea_tetra_faces: 4 faces, largest error ${worst}`);
+
+// Without compiledQuirks the normal is outward: the opposite of the node-order normal on a right-handed
+// tetrahedron, the same on a left-handed one (ChLoadableUV::ComputeNormal documents an outward normal).
+{
+    const r = 1 / Math.sqrt(3);
+    for (const [order, sign] of [[[0, 1, 2, 3], -1], [[0, 2, 1, 3], 1]]) {
+        const unit = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+        for (const compiledQuirks of [false, true]) {
+            const s = await createFeaContactSurface(module, { kind: "mesh", compiledQuirks });
+            for (const i of order) s.addNode({ kind: "xyz", pos: unit[i] });
+            const n = s.tetrahedronFace([0, 1, 2, 3], 0).computeNormal(0.2, 0.3);
+            const want = compiledQuirks ? sign : 1;
+            near(n, [want * r, want * r, want * r], `normal ${order} ${compiledQuirks}`);
+        }
+    }
+}
+console.log("fea_tetra_faces: outward and compiled normals checked");

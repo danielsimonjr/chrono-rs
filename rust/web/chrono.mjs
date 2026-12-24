@@ -17011,6 +17011,8 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
             };
         },
         // ChTetrahedronFace `face` (0..3) of the tetrahedron of the xyz nodes `nodes` (four node indices).
+        // computeNormal is outward (ChLoadableUV::ComputeNormal); a surface made with compiledQuirks gives the
+        // compiled node-order normal of ChTetrahedronFace::ComputeNormal, inward on a right-handed element.
         tetrahedronFace(nodes, face) {
             check(Array.isArray(nodes) && nodes.length === 4 && Number.isInteger(face) && face >= 0 && face <= 3);
             const ids = nodes.map(index);

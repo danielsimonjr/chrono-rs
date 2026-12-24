@@ -292,13 +292,22 @@ pub fn triangle_plane_uv(b: Vec3, a1: Vec3, a2: Vec3, a3: Vec3) -> (f64, f64) {
 /// `ChTetrahedronFace`: face `face` of a tetrahedron of xyz nodes, the
 /// triangle opposite node `face` with the nodes of
 /// [`crate::element_load::TETRA_FACE_NODES`]. Its loadable interface (state
-/// blocks, sub-blocks, `ComputeNF`, `ComputeNormal`) is the one of a
-/// `ChContactTriangleXYZ` on the same three nodes, so [`Self::loadable`]
-/// gives that view.
+/// blocks, sub-blocks, `ComputeNF`) is the one of a `ChContactTriangleXYZ`
+/// on the same three nodes, so [`Self::loadable`] gives that view.
+///
+/// `ComputeNormal` is [`Self::compute_normal`]: `ChLoadableUV::ComputeNormal`
+/// documents an outward normal for the boundary of a volume, while the
+/// compiled `ChTetrahedronFace::ComputeNormal` (ChTetrahedronFace.h:160-165)
+/// returns the node-order normal `(p1 - p0) x (p2 - p0)`, which points inward
+/// on an element with positive `det[p1 - p0, p2 - p0, p3 - p0]`. The outward
+/// normal is the default; `compiled_quirks` gives the compiled one, as
+/// [`crate::element_load::Pressure`] does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TetrahedronFace {
     proxy: ContactProxy,
     face: usize,
+    opposite: usize,
+    compiled_quirks: bool,
 }
 
 impl TetrahedronFace {
@@ -316,6 +325,35 @@ impl TetrahedronFace {
                 has_container: false,
             },
             face,
+            opposite: nodes[face],
+            compiled_quirks: false,
+        })
+    }
+
+    /// With `true`, [`Self::compute_normal`] gives the compiled node-order
+    /// normal.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// The `compiled_quirks` flag.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
+    /// `ComputeNormal(u, v)`: the unit normal of the face, the same at every
+    /// (u, v). By default it is turned away from the opposite node of the
+    /// element (outward); with `compiled_quirks` it is the node-order normal
+    /// of [`Contactable::compute_normal`]. `None` when a node of the element
+    /// is missing from `table` or a face node is not an xyz node.
+    pub fn compute_normal(&self, table: &[ContactNode], u: f64, v: f64) -> Option<Vec3> {
+        let n = self.loadable(table)?.compute_normal(u, v).ok()?;
+        let opposite = table.get(self.opposite)?.pos;
+        let p0 = table[self.proxy.nodes[0]].pos;
+        Some(if !self.compiled_quirks && n.dot(opposite - p0) > 0. {
+            n * -1.
+        } else {
+            n
         })
     }
 

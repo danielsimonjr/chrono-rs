@@ -48,7 +48,9 @@ fn faces_match_the_compiled_class() {
     };
     let mut worst = 0f64;
     for f in 0..4 {
-        let face = TetrahedronFace::new([0, 1, 2, 3], f).unwrap();
+        // The table holds the compiled node-order normal.
+        let mut face = TetrahedronFace::new([0, 1, 2, 3], f).unwrap();
+        face.set_compiled_quirks(true);
         assert_eq!(face.face(), f);
         let mut info: Vec<f64> = (0..3).map(|i| face.node(i).unwrap() as f64).collect();
         assert_eq!(face.node(3), None);
@@ -92,7 +94,7 @@ fn faces_match_the_compiled_class() {
                 .map(|i| 1.25 * (i + 1) as f64 - 3.5 + k as f64)
                 .collect();
             let (mut q, det_j) = l.compute_nf(u, v, &force).unwrap();
-            let n = l.compute_normal(u, v).unwrap();
+            let n = face.compute_normal(&table, u, v).unwrap();
             q.extend([
                 det_j,
                 n.x,
@@ -122,4 +124,52 @@ fn rejects_other_faces_and_node_kinds() {
     assert_eq!(l.compute_nf(0.2, 0.3, &[1., 2.]), Err(ContactError::Length));
     let mut short = vec![0.; 4];
     assert!(l.loadable_state_block_pos(0, &mut short).is_err());
+}
+
+// ChLoadableUV::ComputeNormal documents an outward normal for the boundary of
+// a volume. ChTetrahedronFace::ComputeNormal (ChTetrahedronFace.h:160-165)
+// returns the node-order normal, which points inward on a right-handed
+// element: face 0 of nodes [2, 1, 3] of the unit tetrahedron gives
+// -(1, 1, 1) / sqrt(3), toward node 0. The documented normal is the default;
+// compiled_quirks gives the compiled one.
+#[test]
+fn normal_points_outward_unless_compiled_quirks() {
+    let unit = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+    let s = 1. / 3f64.sqrt();
+    for (handed, nodes) in [("right", [0, 1, 2, 3]), ("left", [0, 2, 1, 3])] {
+        let table: Vec<ContactNode> = nodes
+            .iter()
+            .map(|&i| ContactNode::new(NodeKind::Xyz, unit[i]))
+            .collect();
+        let mut face = TetrahedronFace::new([0, 1, 2, 3], 0).unwrap();
+        assert!(!face.compiled_quirks());
+        let outward = face.compute_normal(&table, 0.2, 0.3).unwrap();
+        assert!(
+            (outward - Vec3::new(s, s, s)).norm() < 1e-15,
+            "{handed}: {outward:?}"
+        );
+        face.set_compiled_quirks(true);
+        let compiled = face.compute_normal(&table, 0.2, 0.3).unwrap();
+        let node_order = face
+            .loadable(&table)
+            .unwrap()
+            .compute_normal(0.2, 0.3)
+            .unwrap();
+        assert_eq!(compiled, node_order);
+        let sign = if handed == "right" { -1. } else { 1. };
+        assert!(
+            (compiled - Vec3::new(s, s, s) * sign).norm() < 1e-15,
+            "{handed}: {compiled:?}"
+        );
+    }
+    let table: Vec<ContactNode> = unit
+        .iter()
+        .map(|&p| ContactNode::new(NodeKind::Xyz, p))
+        .collect();
+    assert_eq!(
+        TetrahedronFace::new([0, 1, 2, 9], 3)
+            .unwrap()
+            .compute_normal(&table, 0., 0.),
+        None
+    );
 }
