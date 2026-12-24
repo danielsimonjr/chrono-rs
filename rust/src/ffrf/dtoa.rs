@@ -335,8 +335,8 @@ mod tests {
 
     #[test]
     fn prints_as_rapidjson() {
-        // Values from the compiled component document (fea-ffrf-component.json), including a Grisu2 form longer than
-        // the shortest one (-0.34830635403497).
+        // Values from the compiled component document (fea-ffrf-component.json), including a Grisu2 form whose digits
+        // differ from the shortest round-trip ones (-0.34830635403496996).
         for (x, text) in [
             (-0.34830635403496998, "-0.34830635403496998"),
             (980.25, "980.25"),
