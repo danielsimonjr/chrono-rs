@@ -5,15 +5,15 @@
 //! steers from 0.4 s, 1.5 s in steps of 1 ms.
 //!
 //! The vehicle is the one of tests/wheeled_sync.rs built from the descriptions
-//! of the model classes, and the tolerances are those of that test, declared
-//! per phase:
-//! - until 0.4 s: position and rotation 1e-4, speed 1e-3 m/s, spindle omegas
-//!   and engine speed 1e-2 rad/s (measured: 1.3e-5, 1.8e-5, 2.5e-4, 1.2e-3,
+//! of the model classes. The tolerances are about twice the largest error
+//! measured natively and in Wasm, declared per phase:
+//! - until 0.4 s: position and rotation 4e-5, speed 5e-4 m/s, spindle omegas
+//!   2.5e-3 rad/s and engine speed 2e-3 rad/s (measured: 1.3e-5, 1.8e-5, 2.5e-4, 1.2e-3,
 //!   8.9e-4; the compiled wrapper with 150 and with 2000 solver iterations,
 //!   variant 1, differs by up to 5.1e-7, 2.4e-7, 2.1e-4, 4.6e-4, 1.1e-6);
-//! - over the whole run: x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed
-//!   0.04 m/s, spindle omegas 1.5 rad/s, engine speed 0.5 rad/s (measured:
-//!   9.6e-3, 4.0e-4, 1.3e-3, 0.017, 0.26, 0.095; variant 1 differs by up to
+//! - over the whole run: x and y 0.02 m, z 8e-4 m, rotation 2.7e-3, speed
+//!   0.035 m/s, spindle omegas 0.55 rad/s, engine speed 0.2 rad/s (measured:
+//!   9.6e-3, 4.0e-4, 1.3e-3, 0.017, 0.27 in Wasm, 0.095; variant 1 differs by up to
 //!   1.1e-4, 1.1e-4, 3.5e-5, 1.7e-3, 0.28, 6.4e-3);
 //! - the gear on every row, the vehicle mass to 1e-12 relative and the tire
 //!   mass exactly.
@@ -21,12 +21,12 @@
 //! `hmmwv::HMMWV_Reduced` (variants 2 and 3: rack-pinion steering, reduced
 //! double wishbones, no revolute-spherical joint) follows closer, with these
 //! declared tolerances:
-//! - until 0.4 s: position 1e-6 m, rotation 2e-6, speed 1e-5 m/s, spindle omegas
-//!   1e-4 rad/s, engine speed 2e-3 rad/s (measured: 2.2e-7, 1.1e-6, 1.6e-6,
+//! - until 0.4 s: position 5e-7 m, rotation 2e-6, speed 4e-6 m/s, spindle omegas
+//!   1e-5 rad/s, engine speed 1.5e-3 rad/s (measured: 2.2e-7, 1.1e-6, 1.6e-6,
 //!   4.0e-6, 6.9e-4; variant 3 differs by up to 2.7e-9, 2.7e-10, 1.1e-6,
 //!   1.5e-6, 2.9e-9);
-//! - over the whole run: x and y 2e-3 m, z 1e-4 m, rotation 5e-4, speed
-//!   5e-3 m/s, spindle omegas 0.05 rad/s, engine speed 0.02 rad/s (measured:
+//! - over the whole run: x and y 1.5e-3 m, z 3e-5 m, rotation 3.5e-4, speed
+//!   2.5e-3 m/s, spindle omegas 0.03 rad/s, engine speed 0.012 rad/s (measured:
 //!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
 use chrono_rs::{
     coupled::Couplings,
@@ -125,15 +125,16 @@ fn run(name: &str) -> Vec<Vec<f64>> {
 /// Tolerance of each column after step and time, for the start or the whole run.
 fn tolerance(column: usize, start: bool) -> f64 {
     match (column, start) {
-        (2..=8, true) => 1e-4,
-        (2 | 3, false) => 0.03,
-        (4, false) => 1e-3,
-        (5..=8, false) => 4e-3,
-        (9, true) => 1e-3,
-        (9, false) => 0.04,
-        (10..=13 | 15, true) => 1e-2,
-        (10..=13, false) => 1.5,
-        (15, false) => 0.5,
+        (2..=8, true) => 4e-5,
+        (2 | 3, false) => 0.02,
+        (4, false) => 8e-4,
+        (5..=8, false) => 2.7e-3,
+        (9, true) => 5e-4,
+        (9, false) => 0.035,
+        (10..=13, true) => 2.5e-3,
+        (15, true) => 2e-3,
+        (10..=13, false) => 0.55,
+        (15, false) => 0.2,
         _ => unreachable!(),
     }
 }
@@ -142,17 +143,17 @@ fn tolerance(column: usize, start: bool) -> f64 {
 /// the start or the whole run.
 fn reduced_tolerance(column: usize, start: bool) -> f64 {
     match (column, start) {
-        (2..=4, true) => 1e-6,
+        (2..=4, true) => 5e-7,
         (5..=8, true) => 2e-6,
-        (2 | 3, false) => 2e-3,
-        (4, false) => 1e-4,
-        (5..=8, false) => 5e-4,
-        (9, true) => 1e-5,
-        (9, false) => 5e-3,
-        (10..=13, true) => 1e-4,
-        (10..=13, false) => 0.05,
-        (15, true) => 2e-3,
-        (15, false) => 0.02,
+        (2 | 3, false) => 1.5e-3,
+        (4, false) => 3e-5,
+        (5..=8, false) => 3.5e-4,
+        (9, true) => 4e-6,
+        (9, false) => 2.5e-3,
+        (10..=13, true) => 1e-5,
+        (10..=13, false) => 0.03,
+        (15, true) => 1.5e-3,
+        (15, false) => 0.012,
         _ => unreachable!(),
     }
 }

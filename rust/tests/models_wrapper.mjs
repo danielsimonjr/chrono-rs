@@ -1,8 +1,8 @@
 // The shared wrapper of the model classes through Wasm (addVehicleModel), against the same compiled wrapper
 // table as rust/tests/models_wrapper.rs (models-wrapper.csv, variant 0: hmmwv::HMMWV_Full with TMeasy tires),
-// with the same declared tolerances for HMMWV_Full: until 0.4 s position and rotation 1e-4, speed 1e-3 m/s, spindle omegas and
-// engine speed 1e-2 rad/s; over 1.5 s x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed 0.04 m/s, spindle omegas
-// 1.5 rad/s, engine speed 0.5 rad/s; the gear on every row and the mass to 1e-12 relative. The shared world is
+// with the same declared tolerances for HMMWV_Full: until 0.4 s position and rotation 4e-5, speed 5e-4 m/s, spindle
+// omegas 2.5e-3 rad/s and engine speed 2e-3 rad/s; over 1.5 s x and y 0.02 m, z 8e-4 m, rotation 2.7e-3, speed
+// 0.035 m/s, spindle omegas 0.55 rad/s, engine speed 0.2 rad/s; the gear on every row and the mass to 1e-12 relative. The shared world is
 // configured as the wrapper configures its own system (ChVehicle: Barzilai-Borwein with 150 iterations, a
 // recovery speed of 0.6 m/s). The driver reads the time as a sum of steps, as ChSystem::GetChTime does.
 import assert from "node:assert/strict";
@@ -35,23 +35,23 @@ for (const [name, options] of refused) assert.throws(() => system.addVehicleMode
 assert.throws(() => system.addVehicleModel("HMMWV_Full", { tire: "spline" }), RangeError);
 assert.throws(() => system.addVehicleModel("HMMWV_Full", { tire: "tmeasy", speed: NaN }), RangeError);
 assert.equal(world.addBody(), 0);
-// HMMWV_Reduced (variant 2) with the tolerances of models_wrapper.rs: until 0.4 s position 1e-6, rotation 2e-6,
-// speed 1e-5, spindle omegas 1e-4, engine speed 2e-3; over 1.5 s x and y 2e-3, z 1e-4, rotation 5e-4, speed 5e-3,
-// spindle omegas 0.05, engine speed 0.02.
+// HMMWV_Reduced (variant 2) with the tolerances of models_wrapper.rs: until 0.4 s position 5e-7, rotation 2e-6,
+// speed 4e-6, spindle omegas 1e-5, engine speed 1.5e-3; over 1.5 s x and y 1.5e-3, z 3e-5, rotation 3.5e-4, speed
+// 2.5e-3, spindle omegas 0.03, engine speed 0.012.
 const tolerances = {
     HMMWV_Full: (column, start) => {
-        if (column >= 2 && column <= 8) return start ? 1e-4 : column <= 3 ? 0.03 : column === 4 ? 1e-3 : 4e-3;
-        if (column === 9) return start ? 1e-3 : 0.04;
-        if (column >= 10 && column <= 13) return start ? 1e-2 : 1.5;
-        if (column === 15) return start ? 1e-2 : 0.5;
+        if (column >= 2 && column <= 8) return start ? 4e-5 : column <= 3 ? 0.02 : column === 4 ? 8e-4 : 2.7e-3;
+        if (column === 9) return start ? 5e-4 : 0.035;
+        if (column >= 10 && column <= 13) return start ? 2.5e-3 : 0.55;
+        if (column === 15) return start ? 2e-3 : 0.2;
         return undefined;
     },
     HMMWV_Reduced: (column, start) => {
-        if (column >= 2 && column <= 4) return start ? 1e-6 : column <= 3 ? 2e-3 : 1e-4;
-        if (column >= 5 && column <= 8) return start ? 2e-6 : 5e-4;
-        if (column === 9) return start ? 1e-5 : 5e-3;
-        if (column >= 10 && column <= 13) return start ? 1e-4 : 0.05;
-        if (column === 15) return start ? 2e-3 : 0.02;
+        if (column >= 2 && column <= 4) return start ? 5e-7 : column <= 3 ? 1.5e-3 : 3e-5;
+        if (column >= 5 && column <= 8) return start ? 2e-6 : 3.5e-4;
+        if (column === 9) return start ? 4e-6 : 2.5e-3;
+        if (column >= 10 && column <= 13) return start ? 1e-5 : 0.03;
+        if (column === 15) return start ? 1.5e-3 : 0.012;
         return undefined;
     },
 };
