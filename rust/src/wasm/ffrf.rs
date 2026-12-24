@@ -1,6 +1,7 @@
 //! DATA input is the reference model followed by one trial state. All
 //! dimensions are bounded before calculating any matrix entry counts.
 use super::geometry::DATA;
+mod reduction;
 use crate::{
     ffrf::{Evaluation, Model},
     math::{Quat, Vec3},

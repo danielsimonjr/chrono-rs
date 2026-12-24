@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
-ChFfrfNastranModel	40	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-grid_ids	41	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-positions	42	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-M	43	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-K	44	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-tetrahedra	45	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-element_ids	46	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-GetNodeIndex()	49	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-ChFfrfNastranLoader	61	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
-Load()	64	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+ChFfrfNastranModel	40	rust/src/ffrf/nastran.rs NastranModel	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs replay the compiled model of fea-ffrf-nastran.csv exactly
+grid_ids	41	rust/src/ffrf/nastran.rs NastranModel::grid_ids	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare grid_ids (gridIds) exactly
+positions	42	rust/src/ffrf/nastran.rs NastranModel::positions	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare positions exactly (small, free and continued fields, reals without E and with D)
+M	43	rust/src/ffrf/nastran.rs NastranModel::m: row-major (row, column, value) entries of the 3N square translational mass	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare every entry of M exactly (model.m; model.mass in Wasm)
+K	44	rust/src/ffrf/nastran.rs NastranModel::k, same layout	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare every entry of K exactly (model.k; model.stiffness in Wasm)
+tetrahedra	45	rust/src/ffrf/nastran.rs NastranModel::tetrahedra	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare the two tetrahedra with their moduli (MAT1 with E and NU, and with E and G) exactly
+element_ids	46	rust/src/ffrf/nastran.rs NastranModel::element_ids	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare element_ids (elementIds) exactly
+GetNodeIndex()	49	rust/src/ffrf/nastran.rs NastranModel::get_node_index	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs compare three compiled indices and the compiled message for an unknown grid
+ChFfrfNastranLoader	61	rust/src/ffrf/nastran.rs NastranLoader: files as bytes with the names the messages quote (no file system in Wasm); 8 MiB of text and 32 MiB of OUTPUT4 at most	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs replay the compiled model and 28 compiled outcomes of malformed files; a deck at the size limit loads and one byte above is refused
+Load()	64	rust/src/ffrf/nastran.rs NastranLoader::load	loadFfrfNastran	rust/tests/fea_ffrf_nastran.rs and rust/tests/fea_ffrf_nastran.mjs replay the compiled model and the compiled texts of 27 malformed bulk data, F06 and OUTPUT4 variants (rust/tests/fea_ffrf_nastran.mjs seven of them) and one accepted second F06 table

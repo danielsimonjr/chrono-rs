@@ -1,0 +1,29 @@
+card_rbe2	Nastran bulk data line 20 has the card 'RBE2', outside the supported profile; supported: GRID, CTETRA, PSOLID, MAT1 (rigid elements and MPCs are not part of KGG)
+grid_cp	Nastran bulk data line 8 defines a grid with a nonpositive ID, a coordinate system other than basic, or a superelement
+grid_superelement	Nastran bulk data line 8 defines a grid with a nonpositive ID, a coordinate system other than basic, or a superelement
+wtmass	Nastran bulk data line 20 sets PARAM WTMASS; give densities in mass units instead
+ctetra10	Nastran bulk data line 20 defines a ten-node CTETRA
+mat1_one	Nastran bulk data line 20 gives fewer than two of E, G and NU
+bad_real	Nastran bulk data line 8 has the unreadable real '1.2.3'
+bad_integer	Nastran bulk data line 8 has the unreadable integer '12x'
+tab	Nastran bulk data line 8 contains a tab
+repeated_grid	Nastran bulk data line 20 repeats grid 12
+no_bulk	Nastran bulk data file v.bdf has no BEGIN BULK section with GRID cards
+no_property	Nastran CTETRA 104 has no PSOLID and MAT1
+unknown_grid	Nastran grid 99 is not in the model
+f06_no_table	F06 file v.f06 has no degree-of-freedom table sorted on grid point; add PARAM,PRTDOF,1 to the bulk data
+f06_second_table	no exception
+f06_scalar	F06 degree-of-freedom table row '7-0      1-0     19' is not a grid component; scalar points are not supported
+f06_missing	F06 degree-of-freedom table lacks, repeats or misnumbers grid 30 component 6
+op4_truncated	OUTPUT4 file v.op4 has a truncated or damaged record; export in binary (OUTPUT4 ...//-1/unit), little-endian, 4-byte markers
+op4_marker	OUTPUT4 file v.op4 has an invalid record marker; export in binary (OUTPUT4 ...//-1/unit), little-endian, 4-byte markers
+op4_header	OUTPUT4 file v.op4 has a header record of unexpected size; export in binary, non-sparse format
+op4_sparse	OUTPUT4 matrix KGG is sparse-format, empty or not real double precision; export the non-sparse real double format
+op4_single	OUTPUT4 matrix KGG is sparse-format, empty or not real double precision; export the non-sparse real double format
+op4_column	OUTPUT4 matrix KGG column 3 is malformed; export the non-sparse real double format
+op4_early_end	OUTPUT4 matrix KGG column 30 is malformed; export the non-sparse real double format
+op4_no_mgg	OUTPUT4 file v.op4 lacks KGG or MGG; export both (OUTPUT4 KGG,MGG,,,//-1/21)
+op4_nan	OUTPUT4 matrix KGG column 29 has a nonfinite entry
+op4_rotational	KGG has an entry on rotational component 4 of grid 12; only displacement-only (solid) elements are supported
+op4_size	Nastran bulk data, F06 table and OUTPUT4 matrices describe different grid sets; export all three from one run of the same deck
+node_index_unknown	Nastran grid 8 is not in the model

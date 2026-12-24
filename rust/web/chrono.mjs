@@ -30173,6 +30173,111 @@ export async function ffrfMeasuredLimit(source, measured, limit) {
     return readText(wasm, wasm.ffrf_measured_limit(measured, limit));
 }
 
+// ChFfrfReduction::BuildFromMatrices of ChFfrfReduction.h: Craig-Bampton reduction of a displacement-only model.
+// positions: [x, y, z] absolute node positions (N); mass and stiffness: { size: 3N, entries: [[row, col, value], ...] }
+// (repeated entries add); boundary: node indices to retain (at least 3); tetrahedra: { nodes: [4], youngModulus,
+// poissonRatio } for stress recovery and the surface. Matrices of the result are flat and row-major. Throws with the
+// C++ message for a rejected model. Up to 512 FE coordinates, 256 internal and 85 reduced coordinates.
+export async function createFfrfReduction(source, { positions, mass, stiffness, boundary, numModes = 0, gravityShapes = true,
+    tetrahedra = [] }) {
+    check(Array.isArray(positions) && positions.length <= 170 && Array.isArray(boundary) && boundary.length <= positions.length &&
+        Number.isInteger(numModes) && numModes >= 0 && numModes <= 256 && Array.isArray(tetrahedra) && tetrahedra.length <= 1 << 16);
+    const size = mass?.size;
+    check(Number.isInteger(size) && size === stiffness?.size && size <= 512);
+    for (const m of [mass, stiffness]) check(Array.isArray(m.entries) && m.entries.length <= 512 * 512 && m.entries.every(e => e?.length === 3));
+    for (const p of positions) check(p?.length === 3);
+    for (const t of tetrahedra) check(t?.nodes?.length === 4);
+    const wasm = await instantiate(source);
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    writeVectors(wasm, wasm.mesh_values, positions.flat(), mass.entries.flat(), stiffness.entries.flat(), boundary,
+        tetrahedra.flatMap(t => [...t.nodes, t.youngModulus, t.poissonRatio]));
+    const nq = wasm.ffrf_reduction_build(positions.length, size, mass.entries.length, stiffness.entries.length, boundary.length,
+        tetrahedra.length, numModes, gravityShapes ? 1 : 0);
+    if (nq === 0) fail();
+    const field = index => {
+        const count = wasm.ffrf_reduction_get(index);
+        check(count > 0);
+        return geometryResult(wasm, count).subarray(1);
+    };
+    const triples = d => Array.from({ length: d.length / 3 }, (_, i) => [d[3 * i], d[3 * i + 1], d[3 * i + 2]]);
+    const quads = d => Array.from({ length: d.length / 4 }, (_, i) => Array.from(d.subarray(4 * i, 4 * i + 4)));
+    const [requested, dynamic, gravity, , rows] = field(11);
+    const model = () => ({
+        boundaryReference: triples(field(12)), boundaryRotations: quads(field(17)), mbar: field(1), kbar: field(2),
+        rbar: field(3), gamma: field(4), m0: field(5), c: field(6), h: field(7),
+    });
+    return {
+        numCoordinates: nq, numRequestedModes: requested, numDynamicModes: dynamic, numGravityShapes: gravity, rows,
+        model: model(),
+        psi: field(0), referenceCenter: Array.from(field(8)), referencePositions: triples(field(9)),
+        referenceRotations: quads(field(18)), fixedInterfaceEigenvalues: field(10), surface: triples(field(13)),
+        solidStress: field(14), boundaryIndices: Array.from(field(15)), nodeDofOffsets: Array.from(field(16)),
+        mass: field(19), stiffness: field(20),
+        // SetRayleighDamping: Rbar = alpha Mbar + beta Kbar; returns the updated model.
+        setRayleighDamping(alpha, beta) {
+            check(Number.isFinite(alpha) && Number.isFinite(beta));
+            if (!wasm.ffrf_reduction_damping(0, alpha, beta)) fail();
+            return (this.model = model());
+        },
+        // SetModalDamping: one damping ratio on the free-free elastic modes; returns the updated model.
+        setModalDamping(ratio) {
+            check(Number.isFinite(ratio));
+            if (!wasm.ffrf_reduction_damping(1, ratio, 0)) fail();
+            return (this.model = model());
+        },
+        // Recover at frame { position, rotation: wxyz } and q (nq values): node frames and tetrahedron stresses.
+        recover({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }, q) {
+            check(position?.length === 3 && rotation?.length === 4 && q?.length === nq);
+            writeVectors(wasm, wasm.mesh_values, position, rotation, q);
+            const size = wasm.ffrf_reduction_recover();
+            if (size === 0) fail();
+            const d = geometryResult(wasm, size);
+            const n = positions.length;
+            return {
+                nodes: Array.from({ length: n }, (_, i) => ({ position: Array.from(d.subarray(7 * i, 7 * i + 3)),
+                    rotation: Array.from(d.subarray(7 * i + 3, 7 * i + 7)) })),
+                solids: Array.from({ length: (size - 7 * n) / 6 }, (_, i) => Array.from(d.subarray(7 * n + 6 * i, 7 * n + 6 * i + 6))),
+            };
+        },
+    };
+}
+
+// ChFfrfNastranLoader::Load of ChFfrfNastranLoader.h: the displacement-only model of a Nastran-family export. bdf, op4
+// and f06: { name, bytes } (bytes a Uint8Array or a string; the name is quoted by the messages). Returns the model of
+// ChFfrfNastranModel (M and K as [row, col, value] entries of a 3N square matrix) with getNodeIndex(gridId); throws with
+// the C++ message for a malformed file. Limits: 8 MiB of bulk data or F06 text, 32 MiB of OUTPUT4.
+export async function loadFfrfNastran(source, { bdf, op4, f06 }) {
+    const encode = b => typeof b === "string" ? new TextEncoder().encode(b) : b;
+    const parts = [bdf, op4, f06].flatMap(f => [encode(f?.name ?? ""), encode(f?.bytes)]);
+    check(parts.every(p => p instanceof Uint8Array) && parts.reduce((n, p) => n + p.length, 0) <= 64 << 20);
+    const wasm = await instantiate(source);
+    const joined = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (joined.set(p, at), at + p.length), 0);
+    writeBytes(wasm, joined);
+    const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
+    if (wasm.ffrf_nastran_load(...parts.map(p => p.length)) === 0) fail();
+    const field = index => {
+        const count = wasm.ffrf_nastran_get(index);
+        check(count > 0);
+        return Array.from(geometryResult(wasm, count).subarray(1));
+    };
+    const chunk = (d, w) => Array.from({ length: d.length / w }, (_, i) => d.slice(w * i, w * i + w));
+    const gridIds = field(0);
+    return {
+        gridIds, positions: chunk(field(1), 3), mass: { size: 3 * gridIds.length, entries: chunk(field(2), 3) },
+        stiffness: { size: 3 * gridIds.length, entries: chunk(field(3), 3) },
+        tetrahedra: chunk(field(4), 6).map(t => ({ nodes: t.slice(0, 4), youngModulus: t[4], poissonRatio: t[5] })),
+        elementIds: field(5),
+        // GetNodeIndex: the node-table index of an external grid ID.
+        getNodeIndex(gridId) {
+            check(Number.isInteger(gridId));
+            const i = wasm.ffrf_nastran_node_index(gridId);
+            if (i < 0) fail();
+            return i;
+        },
+    };
+}
+
 // Evaluate a reduced floating-frame component. All matrices are flat and
 // row-major. The model uses ChFfrfReducedModel's Kbar, Rbar, Gamma, M0, C, H.
 // Boundary positions are arrays of xyz, rotations are optional wxyz arrays.

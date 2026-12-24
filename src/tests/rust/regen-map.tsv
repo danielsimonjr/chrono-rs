@@ -394,6 +394,13 @@ fea-node-rot.csv	fea-node-rot		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
 fea-shell-bst.csv	fea-shell-bst		cpp.csv
 fea-continuum.csv	fea-continuum		cpp.csv
+fea-ffrf-nastran.bdf	fea-ffrf-nastran		fea-ffrf-nastran.bdf
+fea-ffrf-nastran.csv	fea-ffrf-nastran		fea-ffrf-nastran.csv
+fea-ffrf-nastran.f06	fea-ffrf-nastran		fea-ffrf-nastran.f06
+fea-ffrf-nastran.op4	fea-ffrf-nastran		fea-ffrf-nastran.op4
+fea-ffrf-nastran.txt	fea-ffrf-nastran		fea-ffrf-nastran.txt
+fea-ffrf-reduction.csv	fea-ffrf-reduction		fea-ffrf-reduction.csv
+fea-ffrf-reduction.txt	fea-ffrf-reduction		fea-ffrf-reduction.txt
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv
 fea-ffrf-rotation.txt	fea-ffrf-rotation		fea-ffrf-rotation.txt
 fea-ffrf-surface.csv	fea-ffrf-surface		fea-ffrf-surface.csv
