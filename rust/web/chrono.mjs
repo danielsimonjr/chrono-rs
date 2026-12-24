@@ -16797,7 +16797,9 @@ export async function createLinePath(source, { pieces, closed = false, compiledQ
             check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
                 radius > 0 && typeof counterclockwise === "boolean");
             const scale = degrees ? Math.PI / 180 : 1;
-            data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
+            // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
+            const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
+            data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
                 radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
         }
         return data;
