@@ -8753,6 +8753,26 @@ matches 265 rows of six field types exactly, natively and through
 WebAssembly, and shows that the compiled copy constructor of
 ChNodeFEAfieldXYZ drops the reference position (`FieldNode::compiled_copy`).
 
+### Field elements, faces and loadables
+
+`field::deformation::FieldElement` answers the queries of
+ChFieldElementTetrahedron4 and ChFieldElementHexahedron8 (dimensions, node
+and face counts, integration flags, quadrature order), and `face` gives
+`FieldFace`, the ChFieldTetrahedron4Face or ChFieldHexahedron8Face of one
+face with its Jacobian, normal, shape values and nodes; the methods that
+the classes throw on return None. `field::face::line_jacobian` and
+`surface_jacobian` are the fallback ComputeJ of ChFieldElementLine and
+ChFieldElementSurface. `FieldLoadable` is ChFieldElementLoadableVolume and
+ChFieldElementLoadableSurface: an element or face with the field nodes of
+its nodes, which reads their state blocks and variables from a `NodeField`
+given to each query. In JavaScript, `element`, `lineJacobian` and
+`surfaceJacobian` of `createNodeField` and `loadable` of its fields. The
+[field-elements](PARITY.md) replay matches 24 rows of the compiled classes
+within 1e-15, natively and through WebAssembly. Two compiled results
+differ from the documented ones and come with `compiled_quirks`: the
+tetrahedron face 3 takes the tangents of face 2, and the surface fallback
+returns |J₀| instead of the area scale |J₀ × J₁| (ChFieldElement.cpp:39).
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

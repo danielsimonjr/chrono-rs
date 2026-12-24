@@ -17944,13 +17944,23 @@ export async function createFieldHeat(source) {
 // unordered map) and live until clear(). The vector operations take and
 // return plain arrays: stateGather(offX, x, offV, v) returns {time, x, v};
 // a refused call throws and leaves the field unchanged. fieldNode(reference)
-// makes the getters of a ChNodeFEAfieldXYZ.
+// makes the getters of a ChNodeFEAfieldXYZ; element(kind, positions) the
+// queries of the field elements and their faces, lineJacobian and
+// surfaceJacobian the fallback ComputeJ, and field.loadable the loadable
+// wrapper of an element or face on that field.
 export async function createNodeField(source) {
     const wasm = await instantiate(source);
     const kinds = { scalar: 1, vector: 2, temperature: 3, potential: 4, displacement: 5, generic: 6 };
     const write = values => writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
     const index = v => (check(Number.isInteger(v) && v >= 0 && v <= 0xffffffff), v);
     const list = (v, name) => (check(Array.isArray(v) && v.length <= 1 << 19 && v.every(x => typeof x === "number"), name), v);
+    const elementKinds = { tetrahedron: 1, hexahedron: 2 };
+    const elementValues = (element, positions) => {
+        check(Array.isArray(positions) && positions.length === (element === 1 ? 4 : 8)
+            && positions.every(p => p?.length === 3 && Array.from(p).every(x => typeof x === "number")), "positions");
+        return positions.flatMap(p => Array.from(p));
+    };
+    const points = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(d.slice(3 * i, 3 * i + 3)));
     return {
         maxNodes: wasm.node_field_max_nodes(),
         clear() { wasm.node_field_clear(); },
@@ -18027,8 +18037,108 @@ export async function createNodeField(source) {
                 },
                 toDescriptor(offV, v, r) { vectors(10, offV, 0, 0, 0, v.length, [v, (check(r.length === v.length), r)]); },
                 fromDescriptor: (offV, v) => Array.from(vectors(11, offV, 0, 0, 0, v.length, [v])),
+                // ChFieldElementLoadableVolume of an element ("tetrahedron" or
+                // "hexahedron" with its node positions) whose nodes are the field
+                // nodes `fieldNodes`, or with {face} the ChFieldElementLoadableSurface
+                // of that face, whose field nodes follow the face node order.
+                loadable(kind, positions, fieldNodes, { face } = {}) {
+                    const element = elementKinds[kind];
+                    check(element !== undefined && (face === undefined || Number.isInteger(face)), "loadable");
+                    const code = face === undefined ? element : element + 2;
+                    const call = (op, offA, offB, n, parts) => {
+                        write([...elementValues(element, positions), ...list(fieldNodes).map(index), ...parts.flat()]);
+                        return geometryResult(wasm, wasm.node_field_loadable(h, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
+                    };
+                    const vector = (v, name) => list(v, name);
+                    const loadable = {
+                        // {numCoordsPosLevel, numCoordsVelLevel, density (NaN for a
+                        // surface), isTetrahedronIntegrationNeeded,
+                        // isTrianglePrismIntegrationNeeded, isTriangleIntegrationNeeded,
+                        // numVariables, numFieldCoords}.
+                        info() {
+                            const d = call(0, 0, 0, 0, []);
+                            return { numCoordsPosLevel: d[0], numCoordsVelLevel: d[1], density: d[2],
+                                isTetrahedronIntegrationNeeded: d[3] === 1, isTrianglePrismIntegrationNeeded: d[4] === 1,
+                                isTriangleIntegrationNeeded: d[5] === 1, numVariables: d[6], numFieldCoords: d[7] };
+                        },
+                        // LoadableGetStateBlockPosLevel and LoadableGetStateBlockVelLevel
+                        // into a copy of x from offset off.
+                        stateBlockPosLevel: (off, x) => Array.from(call(1, off, 0, x.length, [vector(x)])),
+                        stateBlockVelLevel: (off, v) => Array.from(call(2, off, 0, v.length, [vector(v)])),
+                        // LoadableStateIncrement: x_new (same lengths) at offX and offV.
+                        stateIncrement(offX, xNew, x, offV, dv) {
+                            check(xNew.length === x.length && dv.length === x.length, "lengths");
+                            return Array.from(call(3, offX, offV, x.length, [vector(xNew), vector(x), vector(dv)]));
+                        },
+                        // LoadableGetVariables: [{state, force}] of each node.
+                        variables() {
+                            const n = loadable.info().numFieldCoords, d = call(4, 0, 0, 0, []);
+                            return Array.from({ length: d.length / (2 * n) }, (_, i) => ({
+                                state: Array.from(d.slice(2 * n * i, 2 * n * i + n)),
+                                force: Array.from(d.slice(2 * n * i + n, 2 * n * (i + 1))) }));
+                        },
+                    };
+                    return loadable;
+                },
             };
             return self;
+        },
+        // ChFieldElementTetrahedron4 or ChFieldElementHexahedron8 ("tetrahedron"
+        // or "hexahedron") on 4 or 8 positions [x, y, z]: query() gives the
+        // element queries, face(i, u, v) those of ChFieldTetrahedron4Face or
+        // ChFieldHexahedron8Face i at face coordinates (u, v); compiledQuirks
+        // gives the tangents of face 2 on tetrahedron face 3, as compiled.
+        element(kind, positions) {
+            const element = elementKinds[kind];
+            check(element !== undefined, "element");
+            const values = elementValues(element, positions);
+            return {
+                // {spatialDimensions, manifoldDimensions, numNodes, numFaces,
+                // isTetrahedronIntegrationCompatible,
+                // isTrianglePrismIntegrationCompatible, quadratureOrder, nodes}.
+                query() {
+                    write(values);
+                    const d = geometryResult(wasm, wasm.field_element_query(element, 0, 0, 0, false));
+                    return { spatialDimensions: d[0], manifoldDimensions: d[1], numNodes: d[2], numFaces: d[3],
+                        isTetrahedronIntegrationCompatible: d[4] === 1, isTrianglePrismIntegrationCompatible: d[5] === 1,
+                        quadratureOrder: d[6], nodes: points(d.slice(7)) };
+                },
+                // {spatialDimensions, manifoldDimensions, numNodes,
+                // isTriangleIntegrationCompatible, scale (the ComputeJ return), j
+                // (row-major), normal, shape (ComputeN), nodes, refused: the
+                // methods the class throws on}.
+                face(i, u, v, { compiledQuirks = false } = {}) {
+                    check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff && typeof compiledQuirks === "boolean", "face");
+                    write(values);
+                    const d = geometryResult(wasm, wasm.field_element_query(element + 2, i, u, v, compiledQuirks));
+                    const n = d[2], e = 17 + n;
+                    const refused = ["computedNde", "computeJinv", "numQuadraturePointsForOrder", "materialPointWeight"]
+                        .filter((_, k) => d[e + 3 * n + k] === 1);
+                    return { spatialDimensions: d[0], manifoldDimensions: d[1], numNodes: n,
+                        isTriangleIntegrationCompatible: d[3] === 1, scale: d[4], j: Array.from(d.slice(5, 14)),
+                        normal: Array.from(d.slice(14, 17)), shape: Array.from(d.slice(17, e)),
+                        nodes: points(d.slice(e, e + 3 * n)), refused };
+                },
+            };
+        },
+        // The fallback ComputeJ of ChFieldElementLine from node positions and
+        // dN/dη: {scale, j (row-major)}.
+        lineJacobian(positions, dNde) {
+            check(Array.isArray(positions) && Array.isArray(dNde) && positions.length === dNde.length
+                && positions.length > 0 && positions.length <= 64, "line");
+            write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde]);
+            const d = geometryResult(wasm, wasm.field_element_query(5, 0, 0, 0, false));
+            return { scale: d[0], j: Array.from(d.slice(1)) };
+        },
+        // The fallback ComputeJ of ChFieldElementSurface from node positions and
+        // [dN/dη₀, dN/dη₁] of each node: {scale, j}; scale is the area scale
+        // |J₀ × J₁|, or |J₀| as compiled with compiledQuirks.
+        surfaceJacobian(positions, dNde, { compiledQuirks = false } = {}) {
+            check(Array.isArray(positions) && Array.isArray(dNde) && positions.length === dNde.length
+                && positions.length > 0 && positions.length <= 64 && typeof compiledQuirks === "boolean", "surface");
+            write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde.flatMap(d => (check(d?.length === 2), d))]);
+            const d = geometryResult(wasm, wasm.field_element_query(6, 0, 0, 0, compiledQuirks));
+            return { scale: d[0], j: Array.from(d.slice(1)) };
         },
         // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
         // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,

@@ -3,7 +3,7 @@
 //! map from nodes to that state, with its gather and scatter into the
 //! system vectors), and the ChNodeFEAfieldXYZ node.
 //!
-//! [FieldData] holds one ChFieldDataGeneric<N> (ChFieldDataScalar,
+//! [FieldData] holds one `ChFieldDataGeneric<N>` (ChFieldDataScalar,
 //! ChFieldDataVector, ChFieldDataTemperature, ChFieldDataElectricPotential)
 //! or one ChFieldDataPos3D. [NodeField] holds the data of the nodes of one
 //! field: ChFieldScalar, ChFieldVector, ChFieldTemperature,
@@ -25,7 +25,7 @@ use crate::math::Vec3;
 
 /// Most nodes of one field.
 pub const MAX_FIELD_NODES: usize = 20_000;
-/// Most states of the data of ChFieldDataGeneric<N>.
+/// Most states of the data of `ChFieldDataGeneric<N>`.
 pub const MAX_GENERIC_STATES: usize = 16;
 
 /// A rejected call; the field is unchanged.
@@ -59,7 +59,7 @@ pub enum FieldKind {
     /// ChFieldDataPos3D: position, velocity and acceleration of a node,
     /// with the mass of its ChVariablesNode.
     Displacement3D,
-    /// ChFieldDataGeneric<N> with N states (1 to [MAX_GENERIC_STATES]).
+    /// `ChFieldDataGeneric<N>` with N states (1 to [MAX_GENERIC_STATES]).
     Generic(usize),
 }
 
@@ -598,7 +598,7 @@ pub struct NodeField {
 impl NodeField {
     /// An empty field of one data type (ChFieldScalar, ChFieldVector,
     /// ChFieldTemperature, ChFieldElectricPotential, ChFieldDisplacement3D
-    /// or ChField<ChFieldDataGeneric<N>>); None for a bad generic size.
+    /// or `ChField<ChFieldDataGeneric<N>>`); None for a bad generic size.
     pub fn new(kind: FieldKind) -> Option<Self> {
         kind.validate().ok()?;
         Some(Self {

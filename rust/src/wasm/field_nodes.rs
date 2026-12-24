@@ -58,7 +58,7 @@ fn kind(code: u32, n: u32) -> Option<FieldKind> {
 
 /// Creates a field: kind 1 ChFieldScalar, 2 ChFieldVector, 3
 /// ChFieldTemperature, 4 ChFieldElectricPotential, 5 ChFieldDisplacement3D,
-/// 6 ChField<ChFieldDataGeneric<n>>. Returns the handle, or `u32::MAX`.
+/// 6 `ChField<ChFieldDataGeneric<n>>`. Returns the handle, or `u32::MAX`.
 #[no_mangle]
 pub extern "C" fn node_field_create(code: u32, n: u32) -> u32 {
     let Some(field) = kind(code, n).and_then(NodeField::new) else {
@@ -390,4 +390,255 @@ pub extern "C" fn field_node_properties(
 #[no_mangle]
 pub extern "C" fn node_field_max_nodes() -> u32 {
     MAX_TOTAL_NODES as u32
+}
+
+/// The most nodes of a fallback ComputeJ in field_element_query.
+const MAX_FALLBACK_NODES: usize = 64;
+
+// The element of kind 1 (tetrahedron) or 2 (hexahedron) from 12 or 24
+// position values.
+fn element(kind: u32, v: &[f64]) -> Option<crate::field::deformation::FieldElement> {
+    use crate::field::deformation::FieldElement;
+    let p = |i: usize| Vec3::new(v[3 * i], v[3 * i + 1], v[3 * i + 2]);
+    let e = match (kind, v.len()) {
+        (1, 12) => FieldElement::Tetrahedron4(std::array::from_fn(p)),
+        (2, 24) => FieldElement::Hexahedron8(std::array::from_fn(p)),
+        _ => return None,
+    };
+    e.nodes().iter().all(|n| n.is_finite()).then_some(e)
+}
+
+fn put_matrix(out: &mut Vec<f64>, j: &[[f64; 3]; 3]) {
+    out.extend(j.iter().flatten());
+}
+
+/// The queries of the field elements. Kind 1 ChFieldElementTetrahedron4
+/// and 2 ChFieldElementHexahedron8 from their 12 or 24 node values:
+/// GetSpatialDimensions, GetManifoldDimensions, GetNumNodes, GetNumFaces,
+/// IsTetrahedronIntegrationCompatible, IsTrianglePrismIntegrationCompatible
+/// and GetQuadratureOrder, then GetNode of each node, after Update and
+/// SetupInitial. Kind 3 ChFieldTetrahedron4Face and 4
+/// ChFieldHexahedron8Face (face `face` of the element of kind 1 or 2) at
+/// (u, v): GetSpatialDimensions, GetManifoldDimensions, GetNumNodes,
+/// IsTriangleIntegrationCompatible, the ComputeJ return, J row-major,
+/// ComputeNormal, ComputeN, GetNode of each face node, then 1 for each of
+/// ComputedNde, ComputeJinv, GetNumQuadraturePointsForOrder and
+/// GetMaterialPointWeight that the class refuses (it throws). Kind 5 the
+/// ChFieldElementLine fallback ComputeJ from n positions and n dN/dη
+/// values, kind 6 the ChFieldElementSurface fallback from n positions and
+/// n pairs of dN/dη (at most 64 nodes): the return and J. Zero means
+/// rejected.
+#[no_mangle]
+pub extern "C" fn field_element_query(
+    kind: u32,
+    face: u32,
+    u: f64,
+    v: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(values) = input(5 * MAX_FALLBACK_NODES) else {
+        return 0;
+    };
+    let mut out = Vec::new();
+    match kind {
+        1 | 2 => {
+            let Some(mut e) = element(kind, &values) else {
+                return 0;
+            };
+            e.update();
+            e.setup_initial();
+            out.extend([
+                e.spatial_dimensions() as f64,
+                e.manifold_dimensions() as f64,
+                e.nodes().len() as f64,
+                e.num_faces() as f64,
+                f64::from(u8::from(e.is_tetrahedron_integration_compatible())),
+                f64::from(u8::from(e.is_triangle_prism_integration_compatible())),
+                e.default_order() as f64,
+            ]);
+            for n in 0..e.nodes().len() {
+                let p = e.node(n).unwrap_or(Vec3::ZERO);
+                out.extend([p.x, p.y, p.z]);
+            }
+        }
+        3 | 4 => {
+            let Some(f) = element(kind - 2, &values).and_then(|e| e.face(face as usize)) else {
+                return 0;
+            };
+            let (Some((j, r)), Ok(normal)) = (f.jacobian(u, v, compiled_quirks), f.normal(u, v))
+            else {
+                return 0;
+            };
+            if !(u.is_finite() && v.is_finite()) {
+                return 0;
+            }
+            out.extend([
+                f.spatial_dimensions() as f64,
+                f.manifold_dimensions() as f64,
+                f.num_nodes() as f64,
+                f64::from(u8::from(f.is_triangle_integration_compatible())),
+                r,
+            ]);
+            put_matrix(&mut out, &j);
+            out.extend([normal.x, normal.y, normal.z]);
+            out.extend(f.shape(u, v));
+            for n in 0..f.num_nodes() {
+                let p = f.node(n).unwrap_or(Vec3::ZERO);
+                out.extend([p.x, p.y, p.z]);
+            }
+            let refused = |b: bool| f64::from(u8::from(b));
+            out.extend([
+                refused(f.shape_derivatives(u, v).is_none()),
+                refused(f.jacobian_inverse(u, v).is_none()),
+                refused(f.quadrature_point_count(1).is_none()),
+                refused(f.material_point_weight(1, 0).is_none()),
+            ]);
+        }
+        5 | 6 => {
+            let width = if kind == 5 { 4 } else { 5 };
+            let n = values.len() / width;
+            if n == 0 || n > MAX_FALLBACK_NODES || values.len() % width != 0 {
+                return 0;
+            }
+            let nodes: Vec<Vec3> = (0..n)
+                .map(|i| Vec3::new(values[3 * i], values[3 * i + 1], values[3 * i + 2]))
+                .collect();
+            let d = &values[3 * n..];
+            let result = if kind == 5 {
+                crate::field::face::line_jacobian(&nodes, d)
+            } else {
+                let pairs: Vec<[f64; 2]> = d.as_chunks::<2>().0.to_vec();
+                crate::field::face::surface_jacobian(&nodes, &pairs, compiled_quirks)
+            };
+            let Some((j, r)) = result else {
+                return 0;
+            };
+            out.push(r);
+            put_matrix(&mut out, &j);
+        }
+        _ => return 0,
+    }
+    publish(out)
+}
+
+/// ChFieldElementLoadableVolume (kind 1 tetrahedron, 2 hexahedron) or
+/// ChFieldElementLoadableSurface (kind 3 a tetrahedron face, 4 a
+/// hexahedron face, `face` its index) on field `handle`. The input holds
+/// the element positions (12 or 24 values), the field nodes of the element
+/// (4 or 8) or of the face (3 or 4, in face order), then the vectors of
+/// the operation, each of `n` values: op 0 none, giving
+/// GetLoadableNumCoordsPosLevel, GetLoadableNumCoordsVelLevel, GetDensity
+/// (NaN for a surface), IsTetrahedronIntegrationNeeded,
+/// IsTrianglePrismIntegrationNeeded, IsTriangleIntegrationNeeded, the count
+/// of LoadableGetVariables and GetNumFieldCoords; op 1
+/// LoadableGetStateBlockPosLevel and op 2 LoadableGetStateBlockVelLevel
+/// into the vector at `off_a`; op 3 LoadableStateIncrement (x_new, x, Dv)
+/// at `off_a` and `off_b`, giving x_new; op 4 LoadableGetVariables, giving
+/// the state then the force of the ChVariables of each node. Zero means
+/// rejected.
+#[no_mangle]
+pub extern "C" fn node_field_loadable(
+    handle: u32,
+    kind: u32,
+    face: u32,
+    op: u32,
+    off_a: u32,
+    off_b: u32,
+    n: u32,
+) -> usize {
+    use crate::field::face::{FieldLoadable, LoadableElement};
+    let n = n as usize;
+    if n > MAX_VECTOR {
+        return 0;
+    }
+    let Some(values) = input(24 + 8 + 3 * MAX_VECTOR) else {
+        return 0;
+    };
+    let (positions, count) = match kind {
+        1 | 3 => (12, if kind == 1 { 4 } else { 3 }),
+        2 => (24, 8),
+        4 => (24, 4),
+        _ => return 0,
+    };
+    let vectors = match op {
+        0 | 4 => 0,
+        1 | 2 => 1,
+        3 => 3,
+        _ => return 0,
+    };
+    if values.len() != positions + count + vectors * n {
+        return 0;
+    }
+    let Some(e) = element(
+        if kind == 1 || kind == 3 { 1 } else { 2 },
+        &values[..positions],
+    ) else {
+        return 0;
+    };
+    let ids = &values[positions..positions + count];
+    if !ids
+        .iter()
+        .all(|&i| i >= 0. && i <= f64::from(u32::MAX) && i.fract() == 0.)
+    {
+        return 0;
+    }
+    let ids: Vec<usize> = ids.iter().map(|&i| i as usize).collect();
+    let target = if kind <= 2 {
+        Some(LoadableElement::Volume(e))
+    } else {
+        e.face(face as usize).map(LoadableElement::Surface)
+    };
+    let Some(l) = target.and_then(|t| FieldLoadable::new(t, ids)) else {
+        return 0;
+    };
+    let mut parts: Vec<Vec<f64>> = values[positions + count..]
+        .chunks(n.max(1))
+        .map(<[f64]>::to_vec)
+        .collect();
+    if vectors == 0 {
+        parts.clear();
+    }
+    let (oa, ob) = (off_a as usize, off_b as usize);
+    let out = with(handle, |f| {
+        Some(match op {
+            0 => {
+                let volume = matches!(l.element(), LoadableElement::Volume(_));
+                let flag = |b: bool| f64::from(u8::from(b));
+                vec![
+                    l.num_coords_pos_level(f) as f64,
+                    l.num_coords_vel_level(f) as f64,
+                    if volume { l.density() } else { f64::NAN },
+                    flag(l.is_tetrahedron_integration_needed()),
+                    flag(l.is_triangle_prism_integration_needed()),
+                    flag(l.is_triangle_integration_needed()),
+                    l.variables(f).ok()?.len() as f64,
+                    l.num_field_coords(f) as f64,
+                ]
+            }
+            1 => {
+                l.state_block_pos_level(f, oa, &mut parts[0]).ok()?;
+                parts.swap_remove(0)
+            }
+            2 => {
+                l.state_block_vel_level(f, oa, &mut parts[0]).ok()?;
+                parts.swap_remove(0)
+            }
+            3 => {
+                let (xn, rest) = parts.split_at_mut(1);
+                l.state_increment(f, oa, &mut xn[0], &rest[0], ob, &rest[1])
+                    .ok()?;
+                parts.swap_remove(0)
+            }
+            _ => {
+                let vars = l.variables(f).ok()?;
+                vars.iter()
+                    .flat_map(|(q, force)| q.iter().chain(force.iter()).copied())
+                    .collect()
+            }
+        })
+    });
+    match out {
+        Some(v) => publish(std::iter::once(1.).chain(v)),
+        None => 0,
+    }
 }

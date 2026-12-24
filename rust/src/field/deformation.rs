@@ -56,6 +56,52 @@ impl FieldElement {
         }
     }
 
+    /// GetNode, GetTetrahedronNode or GetHexahedronNode: the reference
+    /// position of node `n`, in m.
+    pub fn node(&self, n: usize) -> Option<Vec3> {
+        self.nodes().get(n).copied()
+    }
+
+    /// GetSpatialDimensions: 3.
+    pub fn spatial_dimensions(&self) -> usize {
+        3
+    }
+
+    /// GetManifoldDimensions of ChFieldElementVolume: 3.
+    pub fn manifold_dimensions(&self) -> usize {
+        3
+    }
+
+    /// GetNumFaces: 4 for the tetrahedron, 6 for the hexahedron.
+    pub fn num_faces(&self) -> usize {
+        match self {
+            Self::Tetrahedron4(_) => 4,
+            Self::Hexahedron8(_) => 6,
+        }
+    }
+
+    /// BuildFace: face `face` as a ChFieldTetrahedron4Face or a
+    /// ChFieldHexahedron8Face.
+    pub fn face(&self, face: usize) -> Option<super::face::FieldFace> {
+        super::face::FieldFace::new(*self, face)
+    }
+
+    /// IsTetrahedronIntegrationCompatible: true for the tetrahedron.
+    pub fn is_tetrahedron_integration_compatible(&self) -> bool {
+        matches!(self, Self::Tetrahedron4(_))
+    }
+
+    /// IsTrianglePrismIntegrationCompatible: false for both elements.
+    pub fn is_triangle_prism_integration_compatible(&self) -> bool {
+        false
+    }
+
+    /// Update: nothing to do, as in both classes.
+    pub fn update(&mut self) {}
+
+    /// SetupInitial: nothing to do, as in both classes.
+    pub fn setup_initial(&mut self) {}
+
     /// GetQuadratureOrder of a new element.
     pub fn default_order(&self) -> usize {
         match self {

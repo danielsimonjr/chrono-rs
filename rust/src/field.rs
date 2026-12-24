@@ -14,6 +14,7 @@ pub mod builder;
 pub mod conduction;
 pub mod deformation;
 mod electrodes;
+pub mod face;
 pub mod heat;
 pub mod model;
 pub mod node_field;

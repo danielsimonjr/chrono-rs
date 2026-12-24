@@ -424,20 +424,30 @@ pub fn tetra_face_nodes(face: usize) -> Option<[usize; 3]> {
 /// face 3 uses the edges of face 2 (`compiled_quirks`); the default uses the
 /// edges of face 3 itself.
 pub fn tetra_face_jacobian(nodes: &[Vec3; 4], face: usize, compiled_quirks: bool) -> Option<f64> {
+    let (a, b) = tetra_face_axes(nodes, face, compiled_quirks)?;
+    Some(a.cross(b).norm())
+}
+
+// The two columns of ChFieldTetrahedron4Face::ComputeJ: the tangents of
+// the face parameterization, the compiled face 3 taking those of face 2.
+pub(super) fn tetra_face_axes(
+    nodes: &[Vec3; 4],
+    face: usize,
+    compiled_quirks: bool,
+) -> Option<(Vec3, Vec3)> {
     let x = [
         nodes[0] - nodes[3],
         nodes[1] - nodes[3],
         nodes[2] - nodes[3],
     ];
-    let (a, b) = match face {
+    Some(match face {
         0 => (x[1], x[2]),
         1 => (x[0], x[2]),
         2 => (x[0], x[1]),
         3 if compiled_quirks => (x[0], x[1]),
         3 => (x[0] - x[2], x[1] - x[2]),
         _ => return None,
-    };
-    Some(a.cross(b).norm())
+    })
 }
 
 /// ChFieldTetrahedron4Face::ComputeNormal: the unit normal of the face,
@@ -565,7 +575,12 @@ pub fn hexa_face_shape(face: usize, u: f64, v: f64) -> Option<[f64; 4]> {
 }
 
 // The two tangent columns of the volume Jacobian on a face.
-fn hexa_face_axes(nodes: &[Vec3; 8], face: usize, u: f64, v: f64) -> Option<(Vec3, Vec3)> {
+pub(super) fn hexa_face_axes(
+    nodes: &[Vec3; 8],
+    face: usize,
+    u: f64,
+    v: f64,
+) -> Option<(Vec3, Vec3)> {
     let (eta, [a, b]) = hexa_face_coords(face, u, v)?;
     let (j, _) = FieldElement::Hexahedron8(*nodes).jacobian(eta);
     let column = |c: usize| Vec3::new(j[0][c], j[1][c], j[2][c]);
