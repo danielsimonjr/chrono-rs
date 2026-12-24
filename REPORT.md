@@ -61,7 +61,7 @@ All seven compile the real C++ classes and link `libChrono_core`. One exception:
 
 ## Defects found in the review and fixed in the second pass
 
-Each fix has a test that failed before it, except #8 (see the note). The C++ result comes from a generator where one exists. Defects 2 and 7 share one commit, and so do 4 and 6, because each pair changes the same function.
+Each fix has a test that failed before it. The C++ result comes from a generator where one exists. Defects 2 and 7 share one commit, and so do 4 and 6, because each pair changes the same function.
 
 | # | file:line (before) | input | wrong result | right result | commit |
 | --- | --- | --- | --- | --- | --- |
@@ -77,10 +77,20 @@ Each fix has a test that failed before it, except #8 (see the note). The C++ res
 | 9 | rust/src/collision/pair.rs:96-98 | p2 = 1e39 along X with normal ±X (generator: cases 8 and 9); ±1e308 with normal Y | refused | norm_dist +inf, -inf (compiled), NaN (0·inf) | `3823393e` |
 
 Notes:
-- #8: the failure before the fix is reasoned, not run: the old code returns 0 on the second call because the buffer is empty. Only the fixed module was built.
+- #8: seen failing. With the restore line removed in a scratch build (separate target directory, source restored right after), geometry_any.mjs fails at line 199: the second call returns 0, expected 6.
 - #4: the compiled default cams cannot be a reference. Every subclass default keeps type `TRANSLATING_INLINE` (ChLineCam.h:115) and writes uninitialized `Rr`, `b`, `d`, `beta0` (seen in one run: `6.95e-310`). The test is analytic: round trips of the five empty cams.
 - #6: two existing assertions pinned behaviour that C++ does not have, and they were inverted: `from_archive(cam3 with 1.90982)` returning None, and `set_complexity(0)` returning false. Grounds: ChLineCam.cpp:83 and ChLine.h:56.
 - #9: three existing assertions refused finite far-apart points (1e300). They were turned into acceptances, and check-parity allows `inf` only in columns 12 and 24 of pair cases 8 and 9.
+- JavaScript: a zero-radius sphere, an Arc2D archive of radius 0, a closed segment archive, the default arc (`"e0":0`), an empty cam archive and `set({complexity: -3})` are asserted through the JS functions too (`ea68859a`). JS refused none of them. `createLinePath` needed its own fix for CSYSNULL (`5de9fe58`).
+- Audit rows corrected (`312a9482`): AddCylinder (coincident points), ChLineArc radius (the archive keeps any radius), ChLineArc() (in JS, pass rotation [0,0,0,0] for CSYSNULL; the `createLinePath` default stays the identity).
+- Still refused, where C++ reads the archive (same class of defect as #2 and #7, not fixed):
+  - a Segment2D or Arc2D shape whose inner line has `"closed": true` (collision/archive.rs matches `A::Piece(_, false)`);
+  - a Path2D shape whose path is empty and closed (the guard `path.is_some() || !closed`);
+  - a segment or arc with `"closed": true` inside a ChLinePath (geometry/any.rs matches `Self::Piece(p, false)`);
+  - an arc of radius 0 or less inside a ChLinePath, and in `createLinePath`, because `LinePath::new` checks each arc.
+  Fixing these needs the flag stored in `ShapeGeometry::Segment2D`/`Arc2D`/`Path2D` and in the path elements.
+- Regression found by the full suite and fixed (`b8fb188d`, format `2fd9c548`): zero sizes in the AnyGeometry reader (#3) let `RoundedBox::from_archive` accept a zero length (rounded_solids.rs:98). The typed readers of Cone, Ellipsoid, RoundedBox and RoundedCylinder now refuse dimensions that their `new` refuses. AnyGeometry and the collision shapes keep zero sizes.
+- While I worked, the remote branch received merges of other lanes and a HACDv2 port. My push was rejected, so I merged it (`c1e65bc7`, no conflicts), with no rebase and no force push.
 - API changes: `Cam::complexity() -> i32`, `Cam::set_complexity(i32)`, `AnyGeometry::complexity() -> Option<i64>`, the extra bool in `AnyGeometry::Piece`/`Path`, and the Wasm `cam_set` complexity is now i32. `Cam::evaluate` now refuses dimensions that `Cam::new` refuses, instead of testing `base_radius == 0`.
 
 ## Defects for other lanes
@@ -144,11 +154,16 @@ All 56 destructor rows, 6 back-end handle rows (ChCollisionModel `SyncPosition`,
 - Native errors seen with `--nocapture`: pair 0, info 0, shapes 0, model 4.44e-16, decomposition 0 (later calls 0, 4 of 6 differ from the first call), geometry-any 1.0e-15, mesh-viper-box 2.2e-16.
 - Not run: the GPU job and the other CI jobs outside "Prepare standalone package" and the runtime/checkpoint steps.
 
-## Gate results of the second pass (branch head `5de9fe58`)
+## Gate results of the second pass (merged head `c1e65bc7`)
 
-- rustfmt on the edited files, `cargo clippy --locked --all-targets -- -D warnings`, `cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`: clean.
-- Native tests, run per target: every test binary that names Piece, LinePath, AnyGeometry, Cam, CollisionPair, CollisionShape, CollisionModel or Arc2D (37 targets), plus core_cam, collision_pair and core_path. All pass after `3fd863b3`, which updated core_path.rs for the CSYSNULL arc. The full `cargo test --no-fail-fast` was not rerun.
-- Release Wasm build, then the Wasm replays: geometry_any 1.0e-15 (52 archives); collision_shapes 0; collision_model 4.44e-16; collision_pair 0 (10 cases); core_line_pieces passes; core_path passes; core_cam passes; core_edits, core_position, curve_distance, irrlicht_line rc 0; boundary_fuzz "0 defects".
-- Regenerated with /tmp/ref: geometry-any.csv byte-identical; geometry-archive.txt and collision-archive.txt each gain one document (`arc-default`, `arc2d-empty`) and keep every other line; collision-pair.csv keeps its 8 rows and gains 2.
-- `node rust/check-parity.mjs`: passes. 12097 open, 2451 not applicable, 15636 closed.
-- Not run in this pass: the package and runtime steps, `check-portable.sh`, and the GPU job.
+- Before the merge, at `312a9482` plus the regression fix: `CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --no-fail-fast` ran 908 targets, 5673 passed, 1 failed (rounded_solids, fixed in `b8fb188d`, then rerun: pass), 1 ignored. All 802 Wasm replays in `rust/tests/*.mjs` ran with the release module. Every one returned 0 except checkpoint, grains and runtime, which need the arguments CI passes.
+- On the merged tree `c1e65bc7`:
+  - rustfmt check, both clippy gates (`--all-targets` and wasm32), and `check-parity` all pass. The audit counts are now 9571 open, 3028 not applicable and 18266 closed, which includes the other lanes.
+  - Native tests of the changed areas pass: geometry_any, collision_shapes, collision_archive, collision_model, collision_pair, core_line_pieces, core_path, core_cam, rounded_solids, quadric_solids.
+  - Release Wasm rebuilt: geometry_any 1.0e-15 (52 archives); collision_shapes 0; collision_model 4.44e-16; collision_pair 0 (10 cases); rounded_solids 4.4e-16; quadric_solids passes; core_line_pieces, core_path and core_cam pass; boundary_fuzz "0 defects".
+  - The CI steps "checkpoint save, checkpoint.mjs, checkpoint verify, grains, grains.mjs" all return 0, run with the release module in place of `dist-runtime/`.
+- Regenerated with /tmp/ref:
+  - geometry-any.csv is byte-identical.
+  - geometry-archive.txt and collision-archive.txt each gain one document (`arc-default`, `arc2d-empty`) and keep every other line.
+  - collision-pair.csv keeps its 8 rows and gains 2.
+- Not run in this pass: the full `cargo test` on the merged tree, `runtime.mjs` (it needs `dist-runtime/` from the package step), `check-portable.sh`, the package step and the GPU job.
