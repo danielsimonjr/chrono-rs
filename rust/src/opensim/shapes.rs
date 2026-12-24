@@ -225,11 +225,15 @@ pub struct BodyShapes {
     pub visual: Vec<VisualShape>,
 }
 
-/// `std::filesystem::path(filename)`: `parent_path() + "/" + stem() + "/"`,
-/// the folder of the mesh files that ChParserOpenSim.cpp:122 derives from
-/// the file name of the document. A name with a NUL, a line break or a
-/// repeated separator, or longer than 1024 bytes, is refused.
-pub fn data_path(filename: &str) -> Option<String> {
+/// The folder of the mesh files of a document named `filename`: its folder
+/// followed by its stem and `/`, as ChParserOpenSim.cpp:114 documents
+/// ("opensim/Rajagopal2015.osim" reads "opensim/Rajagopal2015/"). The
+/// compiled class joins `parent_path()`, `/`, `stem()` and `/`
+/// (ChParserOpenSim.cpp:122), so a name without a folder gives a folder in
+/// the root of the file system (`/model/`) and a name in the root `//x/`;
+/// `compiled_quirks` gives these names. A name with a NUL, a line break or
+/// a repeated separator, or longer than 1024 bytes, is refused.
+pub fn data_path(filename: &str, compiled_quirks: bool) -> Option<String> {
     if filename.len() > 1024
         || filename.contains("//")
         || filename.chars().any(|c| matches!(c, '\0' | '\n' | '\r'))
@@ -246,7 +250,12 @@ pub fn data_path(filename: &str) -> Option<String> {
         Some(0) | None => file,
         Some(i) => &file[..i],
     };
-    Some(format!("{parent}/{stem}/"))
+    Some(match parent {
+        _ if compiled_quirks => format!("{parent}/{stem}/"),
+        "" => format!("{stem}/"),
+        "/" => format!("/{stem}/"),
+        _ => format!("{parent}/{stem}/"),
+    })
 }
 
 /// `ostream << value` at the default precision 6, with `-0` for negative zero.
@@ -315,8 +324,8 @@ pub fn shapes(
     method: ContactMethod,
     filename: &str,
 ) -> Option<Vec<BodyShapes>> {
-    let folder = data_path(filename)?;
     let quirks = model.compiled_quirks;
+    let folder = data_path(filename, quirks)?;
     let collides = |i: usize| settings.collide && model.bodies[i].mass != 0.;
     let mut out = Vec::with_capacity(model.bodies.len());
     for b in &model.bodies {
@@ -669,7 +678,7 @@ pub fn run_program(text: &str) -> Result<String, String> {
                 let name = line
                     .strip_prefix("file,")
                     .ok_or_else(|| format!("bad file in {line}"))?;
-                data_path(name).is_some() && {
+                data_path(name, false).is_some() && {
                     file = name.to_owned();
                     true
                 }

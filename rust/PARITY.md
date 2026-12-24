@@ -6488,6 +6488,10 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   the 1e-17 rounding of the joint position. The report maps are unordered, so
   the generator sorts the entry lines of each section; the console line that
   prints two node addresses (ChParserOpenSim.cpp:159) is left out.
+  The compiled mesh folder joins `parent_path()`, `/` and the stem
+  (ChParserOpenSim.cpp:122), so a document without a folder reads its meshes
+  from `/model/` in the root of the file system; by default the folder is
+  `model/`, next to the document, as the comment at :114 documents.
 - `fmi-drive` compares the fixed-housing HMMWV shaft assembly with
   Chrono_core at 1 ms intervals. The standalone FMU replays the same
   outputs. The original complete vehicle FMU has separate chassis and

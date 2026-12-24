@@ -260,23 +260,47 @@ fn refused_settings_change_nothing() {
     assert!(shapes::run_program("shapes\ndeck\n<OpenSimDocument/>").is_err());
 }
 
-/// The mesh folder follows std::filesystem::path: parent, stem and two separators.
+/// The mesh folder is the folder of the document followed by its stem, as
+/// ChParserOpenSim.cpp:114 documents ("opensim/Rajagopal2015.osim" reads its meshes
+/// from "opensim/Rajagopal2015/"). The compiled class joins `parent_path()`, "/" and
+/// the stem (ChParserOpenSim.cpp:122), so a document without a folder reads its meshes
+/// from the root of the file system and one in the root from "//x/"; compiled_quirks
+/// gives these names.
 #[test]
 fn data_path_follows_the_file_name() {
-    assert_eq!(shapes::data_path("model.osim").unwrap(), "/model/");
-    assert_eq!(
-        shapes::data_path("decks/standin.osim").unwrap(),
-        "decks/standin/"
+    for quirks in [false, true] {
+        let path = |name: &str| shapes::data_path(name, quirks);
+        assert_eq!(path("decks/standin.osim").unwrap(), "decks/standin/");
+        assert_eq!(path("/models/a.b.osim").unwrap(), "/models/a.b/");
+        assert!(path("a//b.osim").is_none());
+        assert!(path("a\nb").is_none());
+        assert!(path(&"x".repeat(1025)).is_none());
+    }
+    let documented = |name: &str| shapes::data_path(name, false).unwrap();
+    assert_eq!(documented("model.osim"), "model/");
+    assert_eq!(documented("/x.osim"), "/x/");
+    assert_eq!(documented(".osim"), ".osim/");
+    let compiled = |name: &str| shapes::data_path(name, true).unwrap();
+    assert_eq!(compiled("model.osim"), "/model/");
+    assert_eq!(compiled("/x.osim"), "//x/");
+    assert_eq!(compiled(".osim"), "/.osim/");
+    // The mesh rows of a document without a folder, both ways.
+    let doc = deck("parser-opensim-shapes.osim");
+    let mesh = |quirks: u8| {
+        let program =
+            format!("visualization,mesh\nquirks,{quirks}\nfile,m.osim\nshapes\ndeck\n{doc}");
+        let out = shapes::run_program(&program).unwrap();
+        out.lines()
+            .find(|l| l.starts_with("mesh,"))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        mesh(0).starts_with("mesh,") && mesh(0).contains(",m/"),
+        "{}",
+        mesh(0)
     );
-    assert_eq!(
-        shapes::data_path("/models/a.b.osim").unwrap(),
-        "/models/a.b/"
-    );
-    assert_eq!(shapes::data_path("/x.osim").unwrap(), "//x/");
-    assert_eq!(shapes::data_path(".osim").unwrap(), "/.osim/");
-    assert!(shapes::data_path("a//b.osim").is_none());
-    assert!(shapes::data_path("a\nb").is_none());
-    assert!(shapes::data_path(&"x".repeat(1025)).is_none());
+    assert!(mesh(1).contains(",/m/"), "{}", mesh(1));
     // A VisibleObject without a geometry file refuses the mesh shapes only.
     let text = deck("parser-opensim-shapes.osim").replace(
         "<DisplayGeometry><geometry_file>lever.vtp</geometry_file></DisplayGeometry>",
