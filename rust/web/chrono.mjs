@@ -10885,22 +10885,26 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
         // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
-        // the roll stabilizer of Duro_Vehicle::Initialize) or "U401_Vehicle", options position, rotation, speed
-        // (m/s) and spin (four spindle speeds, rad/s). Returns the chassis body, the stabilizer bodies (rockers,
-        // front rods, rear rods, left then right) and its ten joints for Duro, and suspension(axle, side), the
-        // spring and shock getters of the vehicle class (m, m/s, N).
+        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer)
+        // or "MTV_Vehicle", options position, rotation, speed (m/s) and spin (front left, front right, then the
+        // speed of every rear left and rear right wheel, rad/s). Returns the chassis body, the stabilizer bodies
+        // (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer chassis of Kraz,
+        // the rear chassis of MTV, and suspension(axle, side), the spring and shock getters of the vehicle classes
+        // (m, m/s, N); the axles of Kraz are the three of the tractor then the three of the trailer.
         addTruckVehicle(model, options = {}) {
             check(typeof wasm.truck_vehicle_add === "function");
-            const code = ["Duro_Vehicle", "U401_Vehicle"].indexOf(model);
+            const code = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle"].indexOf(model);
             check(code >= 0);
             const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
-            check(size === (code === 0 ? 18 : 2));
+            check(size === [18, 2, 3, 3][code]);
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];
             refreshTrain();
             return {
                 chassis: data[1],
                 stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
+                trailerChassis: code === 2 ? data[2] : null,
+                rearChassis: code === 3 ? data[2] : null,
                 suspension(axle, side) {
                     check(Number.isInteger(axle) && axle >= 0 && Number.isInteger(side) && side >= 0);
                     const n = wasm.truck_suspension_query(axle, side);

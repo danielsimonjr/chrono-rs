@@ -1,7 +1,8 @@
 // The truck vehicle classes through Wasm against the same tables as models_trucks.rs (generator
 // src/tests/rust/models-trucks.sh): the roll stabilizer bodies of Duro_Vehicle::Initialize
 // (models-trucks-stabilizer.csv, the vehicle at (1, 2, 0.5) turned 0.3 rad about Z) and the spring and shock
-// getters of Duro_Vehicle and U401_Vehicle after Initialize (models-trucks-springs.csv).
+// getters of Duro_Vehicle, U401_Vehicle, Kraz_tractor with Kraz_trailer and MTV_Vehicle after Initialize
+// (models-trucks-springs.csv).
 // Tolerances, declared before the comparison: positions 1e-12 m, rotations 1e-15, masses exact, spring and shock
 // lengths 1e-12 m and speeds 1e-12 m/s, forces 1e-9 N (about 1e4 N from a stiffness or a curve).
 // The mrole double wishbones (models-trucks-wishbones.csv, models-trucks-wishbones-forces.csv, generator
@@ -39,22 +40,30 @@ const stabilizer = await table("models-trucks-stabilizer.csv");
 }
 
 const springs = await table("models-trucks-springs.csv");
-assert.equal(springs.length, 8);
-for (const [variant, model] of [[0, "Duro_Vehicle"], [1, "U401_Vehicle"]]) {
+assert.equal(springs.length, 26);
+// Model, the table variants it holds with the axle offset of each, its axle count.
+for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Vehicle", [[1, 0]], 2],
+    ["Kraz", [[2, 0], [3, 3]], 6], ["MTV_Vehicle", [[4, 0]], 3]]) {
     const sim = await createShaftCoupledSystem(module);
     const car = sim.addTruckVehicle(model, { position: [0, 0, 0.5] });
-    assert.equal(car.stabilizer === null, variant === 1);
-    for (const r of springs.filter(r => r[0] === variant)) {
-        const q = car.suspension(r[1], r[2]);
-        const port = [q.springLength, q.springDeformation, q.springForce, q.shockLength, q.shockVelocity, q.shockForce];
-        port.forEach((x, k) => {
-            const e = Math.abs(x - r[3 + k]);
-            assert.ok(e <= (k === 2 || k === 5 ? FORCE : LENGTH), `${model} ${r[1]} ${r[2]} column ${k}: ${x} ${r[3 + k]}`);
-            worst = Math.max(worst, e);
-        });
-    }
+    assert.equal(car.stabilizer === null, model !== "Duro_Vehicle");
+    assert.equal(car.trailerChassis === null, model !== "Kraz");
+    assert.equal(car.rearChassis === null, model !== "MTV_Vehicle");
+    let seen = 0;
+    for (const [variant, offset] of variants)
+        for (const r of springs.filter(r => r[0] === variant)) {
+            const q = car.suspension(r[1] + offset, r[2]);
+            const port = [q.springLength, q.springDeformation, q.springForce, q.shockLength, q.shockVelocity, q.shockForce];
+            port.forEach((x, k) => {
+                const e = Math.abs(x - r[3 + k]);
+                assert.ok(e <= (k === 2 || k === 5 ? FORCE : LENGTH), `${model} ${r[1]} ${r[2]} column ${k}: ${x} ${r[3 + k]}`);
+                worst = Math.max(worst, e);
+            });
+            seen++;
+        }
+    assert.equal(seen, 2 * axles);
     // An axle or side out of range, and an unknown model, are refused.
-    assert.throws(() => car.suspension(2, 0), RangeError);
+    assert.throws(() => car.suspension(axles, 0), RangeError);
     assert.throws(() => car.suspension(0, 2), RangeError);
     assert.throws(() => car.suspension(-1, 0), RangeError);
     const bodies = sim.world.massProperties().mass;
@@ -114,4 +123,4 @@ for (const [variant, element, length, velocity, cls] of forces) {
     assert.equal(row[1], 4);
     assert.equal(JSON.parse(models.json("mrole_Driveline6WD"))["Shaft Inertia"]["Central Differential Box"], row[11]);
 }
-console.log(`models-trucks: stabilizer, 8 suspension rows and the mrole wishbones through Wasm, largest error ${worst.toExponential(2)}`);
+console.log(`models-trucks: stabilizer, 26 suspension rows and the mrole wishbones through Wasm, largest error ${worst.toExponential(2)}`);

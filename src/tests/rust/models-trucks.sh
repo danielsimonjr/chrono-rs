@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash models-trucks.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
-# Reads the truck wrapper classes Duro and U401 of chrono_models/vehicle and the roll stabilizer and suspension
-# queries of their vehicle classes, and writes into OUT (headerless CSV, 17 significant digits):
+# Reads the truck wrapper classes Duro and U401 of chrono_models/vehicle, the roll stabilizer of Duro_Vehicle and the
+# suspension queries of the Duro, U401, Kraz and MTV vehicle classes, and writes into OUT (headerless CSV, 17 significant digits):
 #  - defaults.csv: the members of a wrapper as its constructor sets them, one row per wrapper: wrapper (0 Duro,
 #    1 U401), contact method (0 NSC, 1 SMC), collision system (ChCollisionSystem::Type), chassis collision type,
 #    chassis fixed, engine type, transmission type, brake locking, brake type, tire type, tire collision type,
@@ -16,10 +16,12 @@
 #    of every wheel (1 RigidTire, 2 TMeasyTire, 3 TMsimpleTire, 4 FialaTire), tire mass [kg] (GetTireMass), tire step size
 #    [s], tire collision type, brake template of every wheel (1 BrakeSimple, 2 BrakeShafts), brake can lock,
 #    contact method of the system, the four spindle speeds [rad/s], the number of chassis external loads.
-#  - springs.csv: the vehicle classes Duro_Vehicle and U401_Vehicle (shaft brakes, NSC) after Initialize at
-#    (0, 0, 0.5) and one ChSystem::Update, which evaluates the forces: vehicle (0, 1), axle, side, GetSpringLength [m], GetSpringDeformation [m], GetSpringForce [N],
-#    GetShockLength [m], GetShockVelocity [m/s], GetShockForce [N]. The vehicle getters cast every axle to the
-#    class of the front axle, so the rear axle is read through its own suspension class (see `springs`).
+#  - springs.csv: the vehicle classes Duro_Vehicle (0) and U401_Vehicle (1) with shaft brakes, Kraz_tractor (2) with
+#    Kraz_trailer (3) and MTV_Vehicle with the walking beam and simple brakes (4), NSC, after Initialize at
+#    (0, 0, 0.5) and one ChSystem::Update, which evaluates the forces: vehicle (0 to 4), axle, side,
+#    GetSpringLength [m], GetSpringDeformation [m], GetSpringForce [N], GetShockLength [m], GetShockVelocity [m/s],
+#    GetShockForce [N]. The getters of Duro, U401 and MTV cast every axle to the class of the front axle, so their
+#    rear axles are read through their own suspension classes (see `springs` and `truck_springs`).
 #  - stabilizer.csv: the roll stabilizer of Duro_Vehicle::Initialize, the vehicle at (1, 2, 0.5) turned 0.3 rad
 #    about Z: kind 0 for a body (index among the stabilizer bodies in system order, mass [kg], position xyz [m],
 #    rotation e0..e3, inertia xx yy zz [kg.m2]), kind 1 for a joint (index among its joints in system order,
@@ -47,6 +49,10 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/suspension/ChPushPipeAxle.h"
 #include "chrono_models/vehicle/duro/Duro.h"
 #include "chrono_models/vehicle/unimog/U401.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor.h"
+#include "chrono_models/vehicle/kraz/Kraz_trailer.h"
+#include "chrono_models/vehicle/mtv/MTV_Vehicle.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/ChSolidThreeLinkAxle.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -186,6 +192,58 @@ static void springs(FILE* f, int variant) {
         }
 }
 
+// One row of springs.csv through suspension class S.
+template <typename S>
+static void query(FILE* f, int variant, int a, std::shared_ptr<ChSuspension> susp) {
+    auto s = std::static_pointer_cast<S>(susp);
+    for (auto side : {LEFT, RIGHT}) {
+        std::fprintf(f, "%d,%d,%d", variant, a, (int)side);
+        for (double x : {s->GetSpringLength(side), s->GetSpringDeformation(side), s->GetSpringForce(side),
+                         s->GetShockLength(side), s->GetShockVelocity(side), s->GetShockForce(side)})
+            p(f, x);
+        std::fprintf(f, "\n");
+    }
+}
+
+// Kraz_tractor (variant 2) and the Kraz_trailer on it (variant 3) through the getters of their classes, and
+// MTV_Vehicle with the walking beam (variant 4): front axle through the getters, the rear axles through
+// ChSolidThreeLinkAxle (MTV_Vehicle.cpp:179-202 cast them to the toe-bar class).
+static void truck_springs(FILE* f) {
+    kraz::Kraz_tractor v(false, CollisionType::NONE, ChContactMethod::NSC);
+    v.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
+    kraz::Kraz_trailer t(v.GetSystem());
+    t.Initialize(v.GetChassis());
+    v.GetSystem()->Update();
+    for (int a = 0; a < 3; a++)
+        for (auto side : {LEFT, RIGHT}) {
+            std::fprintf(f, "2,%d,%d", a, (int)side);
+            for (double x : {v.GetSpringLength(a, side), v.GetSpringDeformation(a, side), v.GetSpringForce(a, side),
+                             v.GetShockLength(a, side), v.GetShockVelocity(a, side), v.GetShockForce(a, side)})
+                p(f, x);
+            std::fprintf(f, "\n");
+        }
+    for (int a = 0; a < 3; a++)
+        for (auto side : {LEFT, RIGHT}) {
+            std::fprintf(f, "3,%d,%d", a, (int)side);
+            for (double x : {t.GetSpringLength(a, side), t.GetSpringDeformation(a, side), t.GetSpringForce(a, side),
+                             t.GetShockLength(a, side), t.GetShockVelocity(a, side), t.GetShockForce(a, side)})
+                p(f, x);
+            std::fprintf(f, "\n");
+        }
+    fmtv::MTV_Vehicle m(false, true, BrakeType::SIMPLE, ChContactMethod::NSC);
+    m.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
+    m.GetSystem()->Update();
+    for (auto side : {LEFT, RIGHT}) {
+        std::fprintf(f, "4,0,%d", (int)side);
+        for (double x : {m.GetSpringLength(0, side), m.GetSpringDeformation(0, side), m.GetSpringForce(0, side),
+                         m.GetShockLength(0, side), m.GetShockVelocity(0, side), m.GetShockForce(0, side)})
+            p(f, x);
+        std::fprintf(f, "\n");
+    }
+    for (int a : {1, 2})
+        query<ChSolidThreeLinkAxle>(f, 4, a, m.GetAxle(a)->m_suspension);
+}
+
 static void stabilizer(FILE* f) {
     duro::Duro_Vehicle vehicle(false, BrakeType::SHAFTS, SteeringTypeWV::PITMAN_ARM, ChContactMethod::NSC);
     vehicle.Initialize(ChCoordsys<>(ChVector3d(1, 2, 0.5), QuatFromAngleZ(0.3)), 0);
@@ -239,6 +297,7 @@ int main(int argc, char** argv) {
     f = file(argv[1], "springs.csv");
     springs<duro::Duro_Vehicle, ChDeDionAxle>(f, 0);
     springs<unimog::U401_Vehicle, ChPushPipeAxle>(f, 1);
+    truck_springs(f);
     std::fclose(f);
     f = file(argv[1], "stabilizer.csv");
     stabilizer(f);
@@ -248,6 +307,6 @@ CPP
 models="$root/src/chrono_models/vehicle"
 "${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -fno-access-control -DCH_API_COMPILE_MODELS -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" \
-    "$models"/duro/*.cpp "$models"/unimog/*.cpp \
+    "$models"/duro/*.cpp "$models"/unimog/*.cpp "$models"/kraz/Kraz_t*.cpp "$models"/mtv/*.cpp "$models"/mtv/powertrain/*.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
 "$tmp/run" "$out" "$root" > /dev/null

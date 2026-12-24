@@ -1,7 +1,7 @@
 //! The truck vehicle classes against the compiled C++ (src/tests/rust/models-trucks.sh):
 //! the roll stabilizer of Duro_Vehicle::Initialize (models-trucks-stabilizer.csv) and the
-//! spring and shock queries of Duro_Vehicle and U401_Vehicle after Initialize
-//! (models-trucks-springs.csv).
+//! spring and shock queries of Duro_Vehicle, U401_Vehicle, Kraz_tractor, Kraz_trailer and
+//! MTV_Vehicle after Initialize (models-trucks-springs.csv).
 use chrono_rs::{
     axle::DoubleSpec,
     coupled::Couplings,
@@ -13,7 +13,7 @@ use chrono_rs::{
         self,
         trucks::{self, RollStabilizer},
     },
-    wheeled::{ShaftVehicle, ShaftVehicleSpec},
+    wheeled::{Axle, MultiAxleSpec, ShaftVehicle, ShaftVehicleSpec, TrailerSpec, WalkingBeamSpec},
 };
 use std::collections::BTreeMap;
 
@@ -32,13 +32,20 @@ fn table(text: &str) -> Vec<Vec<f64>> {
         .collect()
 }
 
-fn spec(name: &str) -> ShaftVehicleSpec {
-    let list: Vec<(&str, String)> = vehicle_models::classes()
+fn catalog() -> Vec<(&'static str, String)> {
+    vehicle_models::classes()
         .into_iter()
         .map(|(_, c)| (c, vehicle_models::json(c).unwrap()))
-        .collect();
-    let parts: BTreeMap<&str, &str> = list.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    ShaftVehicleSpec::from_json(&vehicle_models::json(name).unwrap(), &parts).unwrap()
+        .collect()
+}
+
+fn parts<'a>(list: &'a [(&'static str, String)]) -> BTreeMap<&'static str, &'a str> {
+    list.iter().map(|(k, v)| (*k, v.as_str())).collect()
+}
+
+fn spec(name: &str) -> ShaftVehicleSpec {
+    let list = catalog();
+    ShaftVehicleSpec::from_json(&vehicle_models::json(name).unwrap(), &parts(&list)).unwrap()
 }
 
 struct Scene {
@@ -154,10 +161,44 @@ fn duro_roll_stabilizer_matches_cpp() {
     println!("roll stabilizer: 6 bodies, 10 joints, largest error {worst:.2e}");
 }
 
+// Compares the rows of one variant with trucks::spring_query and shock_query on its axles and
+// checks the rejection of an axle or side out of range; returns the largest error.
+fn compare_queries(rows: &[Vec<f64>], variant: usize, axles: &[&Axle], world: &System) -> f64 {
+    let mut worst = 0f64;
+    let mut seen = 0;
+    for r in rows.iter().filter(|r| r[0] == variant as f64) {
+        let (axle, side) = (r[1] as usize, r[2] as usize);
+        let spring = trucks::spring_query(axles, world, axle, side).unwrap();
+        let shock = trucks::shock_query(axles, world, axle, side).unwrap();
+        let port = [
+            spring.length,
+            spring.deformation,
+            spring.force,
+            shock.length,
+            shock.velocity,
+            shock.force,
+        ];
+        for (k, (a, b)) in port.iter().zip(&r[3..]).enumerate() {
+            let e = (a - b).abs();
+            let bound = if k == 2 || k == 5 { FORCE } else { LENGTH };
+            assert!(
+                e <= bound,
+                "variant {variant} axle {axle} side {side} column {k}: {a} against {b}"
+            );
+            worst = worst.max(e);
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 2 * axles.len(), "variant {variant}");
+    assert!(trucks::spring_query(axles, world, axles.len(), 0).is_none());
+    assert!(trucks::shock_query(axles, world, 0, 2).is_none());
+    worst
+}
+
 #[test]
-fn duro_and_u401_spring_and_shock_queries_match_cpp() {
+fn truck_spring_and_shock_queries_match_cpp() {
     let rows = table(include_str!("models-trucks-springs.csv"));
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 26);
     let mut worst = 0f64;
     for variant in 0..2 {
         let mut s = scene();
@@ -177,32 +218,55 @@ fn duro_and_u401_spring_and_shock_queries_match_cpp() {
                 .unwrap()
         };
         let axles = [&car.front, &car.rear];
-        for r in rows.iter().filter(|r| r[0] == variant as f64) {
-            let (axle, side) = (r[1] as usize, r[2] as usize);
-            let spring = trucks::spring_query(&axles, &s.world, axle, side).unwrap();
-            let shock = trucks::shock_query(&axles, &s.world, axle, side).unwrap();
-            let port = [
-                spring.length,
-                spring.deformation,
-                spring.force,
-                shock.length,
-                shock.velocity,
-                shock.force,
-            ];
-            for (k, (a, b)) in port.iter().zip(&r[3..]).enumerate() {
-                let e = (a - b).abs();
-                let bound = if k == 2 || k == 5 { FORCE } else { LENGTH };
-                assert!(
-                    e <= bound,
-                    "variant {variant} axle {axle} side {side} column {k}: {a} against {b}"
-                );
-                worst = worst.max(e);
-            }
-        }
-        assert!(trucks::spring_query(&axles, &s.world, 2, 0).is_none());
-        assert!(trucks::shock_query(&axles, &s.world, 0, 2).is_none());
+        worst = worst.max(compare_queries(&rows, variant, &axles, &s.world));
     }
-    println!("spring and shock queries: 8 rows, largest error {worst:.2e}");
+    // Kraz_tractor (2) with the Kraz_trailer on its chassis (3), and MTV_Vehicle (4).
+    let list = catalog();
+    let parts = parts(&list);
+    let origin = Frame::new(Vec3::new(0., 0., 0.5), Quat::IDENTITY);
+    let mut s = scene();
+    let tractor = MultiAxleSpec::from_json(&vehicle_models::json("Kraz_tractor").unwrap(), &parts)
+        .unwrap()
+        .install(
+            &mut s.world,
+            &mut s.train,
+            &mut s.links,
+            origin,
+            0.,
+            &[0.; 6],
+        )
+        .unwrap();
+    let hitched = TrailerSpec::from_json(&vehicle_models::json("Kraz_trailer").unwrap(), &parts)
+        .unwrap()
+        .install(
+            &mut s.world,
+            &mut s.train,
+            &mut s.links,
+            &tractor.chassis,
+            [0.; 2],
+        )
+        .unwrap();
+    let axles: Vec<&Axle> = tractor.axles.iter().collect();
+    worst = worst.max(compare_queries(&rows, 2, &axles, &s.world));
+    let axles: Vec<&Axle> = hitched.axles.iter().collect();
+    worst = worst.max(compare_queries(&rows, 3, &axles, &s.world));
+    assert!(trucks::spring_query(&axles, &s.world, 3, 0).is_none());
+    let mut s = scene();
+    let truck = WalkingBeamSpec::from_json(&vehicle_models::json("MTV_Vehicle").unwrap(), &parts)
+        .unwrap()
+        .install(
+            &mut s.world,
+            &mut s.train,
+            &mut s.links,
+            origin,
+            0.,
+            &[0.; 6],
+        )
+        .unwrap();
+    let axles: Vec<&Axle> = truck.vehicle.axles.iter().collect();
+    worst = worst.max(compare_queries(&rows, 4, &axles, &s.world));
+
+    println!("spring and shock queries: 26 rows, largest error {worst:.2e}");
 }
 
 #[test]

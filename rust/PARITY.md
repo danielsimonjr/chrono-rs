@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 11048 | 2650 | 16649 | 60.1% |
-| Rust items | 8769 | 2654 | 18924 | 68.3% |
-| JavaScript items | 10108 | 2660 | 17579 | 63.5% |
-| Tests | 10237 | 2705 | 17405 | 63.0% |
+| Entries | 11030 | 2650 | 16667 | 60.2% |
+| Rust items | 8751 | 2654 | 18942 | 68.4% |
+| JavaScript items | 10090 | 2660 | 17597 | 63.6% |
+| Tests | 10219 | 2705 | 17423 | 63.0% |
 
 The audits of 1523 headers have 30347 entries.
 <!-- audits:end -->
@@ -411,7 +411,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [models-vehicles-bodies](tests/models-vehicles-bodies.csv) | 193 × 5 | Every body that the twelve vehicles of models-vehicles and LMTV_Vehicle add, with the roll stabilizer of Duro_Vehicle marked and ChVehicle::GetMass; the installed bodies are compared one by one natively and as a sum through Wasm | [Rust](tests/models_vehicles.rs) · [Wasm](tests/models_vehicles.mjs) | [Generator](../src/tests/rust/models-vehicles.sh) |
 | [models-vehicles-run](tests/models-vehicles-run.csv) | 402 × 26 | The compiled Duro_Vehicle and U401_Vehicle with TMeasy tires on flat rigid ground, 200 steps of settle, throttle and steering: chassis state, spindle speeds, driveline shaft speeds and torques. Not replayed (no ChWheeledVehicle step); the test checks that both differentials drive the rear axle | [Rust](tests/models_vehicles.rs) · [Wasm](tests/models_vehicles.mjs) | [Generator](../src/tests/rust/models-vehicles-run.sh) |
 | [models-trucks-stabilizer](tests/models-trucks-stabilizer.csv) | 16 × 13 | The roll stabilizer of the compiled Duro_Vehicle::Initialize (two rockers, four rods, two revolute and eight spherical joints) with the vehicle at (1, 2, 0.5) turned 0.3 rad: body masses, positions, rotations and inertias, joint points, hinge axes and joined bodies | [Rust](tests/models_trucks.rs) · [Wasm](tests/models_trucks.mjs) | [Generator](../src/tests/rust/models-trucks.sh) |
-| [models-trucks-springs](tests/models-trucks-springs.csv) | 8 × 9 | The spring and shock getters (length, deformation, force; length, velocity, force) of every axle and side of the compiled Duro_Vehicle and U401_Vehicle after Initialize and one update | [Rust](tests/models_trucks.rs) · [Wasm](tests/models_trucks.mjs) | [Generator](../src/tests/rust/models-trucks.sh) |
+| [models-trucks-springs](tests/models-trucks-springs.csv) | 26 × 9 | The spring and shock getters (length, deformation, force; length, velocity, force) of every axle and side of the compiled Duro_Vehicle, U401_Vehicle, Kraz_tractor with Kraz_trailer and MTV_Vehicle after Initialize and one update | [Rust](tests/models_trucks.rs) · [Wasm](tests/models_trucks.mjs) | [Generator](../src/tests/rust/models-trucks.sh) |
 | [models-trucks-wishbones](tests/models-trucks-wishbones.csv) | 2 × 89 | The geometry and inertia of the compiled mrole_DoubleWishboneFront and Rear, read from their descriptions | [Rust](tests/models_trucks.rs) · [Wasm](tests/models_trucks.mjs) | [Generator](../src/tests/rust/models-wishbones.sh) |
 | [models-trucks-wishbones-forces](tests/models-trucks-wishbones-forces.csv) | 120 × 6 | Spring and shock forces of the mrole double wishbones (linear spring with stops, degressive damper with one coefficient per stroke) against the class functors | [Rust](tests/models_trucks.rs) · [Wasm](tests/models_trucks.mjs) | [Generator](../src/tests/rust/models-wishbones.sh) |
 | [tire-rigid](tests/tire-rigid.csv) | 2600 × 15 | RigidTire cylinder and mesh on a fixed box floor: mass, deepest penetration and the rest height of a dropped wheel | [Rust](tests/tire_rigid.rs) · [Wasm](tests/tire_rigid.mjs) | [Generator](../src/tests/rust/tire-rigid.sh) |
