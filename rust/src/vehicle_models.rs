@@ -17,7 +17,8 @@
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`; the ARTcar classes, whose arms and uprights have
 //! products of inertia, in `artcar.tsv`) and the `DoubleWishboneReduced` of the HMMWV,
-//! mrole and Generic (`models-reduced.sh`; the Generic rows in `generic-reduced.tsv`), the `MultiLink` suspension
+//! mrole and Generic (`models-reduced.sh`; the Generic rows in `generic-reduced.tsv`), the `DoubleWishbone`
+//! suspensions of the mrole (`models-wishbones.sh trucks`, table `trucks.tsv`), the `MultiLink` suspension
 //! (`models-multilink.sh`), the tube axles `LeafspringAxle`,
 //! `ToeBarLeafspringAxle`, `SAELeafspringAxle`, `DeDionAxle`,
 //! `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle` and
@@ -95,6 +96,8 @@
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
+pub mod trucks;
+
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
@@ -103,7 +106,7 @@
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 24] = [
+const TABLES: [&str; 25] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -119,6 +122,7 @@ const TABLES: [&str; 24] = [
     include_str!("vehicle_models/vehicles.tsv"),
     include_str!("vehicle_models/artcar.tsv"),
     include_str!("vehicle_models/feda.tsv"),
+    include_str!("vehicle_models/trucks.tsv"),
     include_str!("vehicle_models/generic-reduced.tsv"),
     include_str!("vehicle_models/generic-powertrain.tsv"),
     include_str!("vehicle_models/generic-subsystems.tsv"),
@@ -507,7 +511,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 387);
+        assert_eq!(names.len(), 389);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

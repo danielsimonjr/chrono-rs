@@ -592,6 +592,8 @@ models-wrapper.csv	models-wrapper		run.csv
 models-wishbones-bodies.csv	models-wishbones		wishbones-bodies.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
+models-trucks-wishbones.csv	models-wishbones	trucks	wishbones.csv
+models-trucks-wishbones-forces.csv	models-wishbones	trucks	wishbones-forces.csv
 motor-linear.csv	motor-linear		cpp.csv
 motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
@@ -1008,3 +1010,7 @@ models-cars2-driveline.csv	models-cars2		cars2-driveline.csv
 models-cars2-vehicle.csv	models-cars2		cars2-vehicle.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-trucks-configs.csv	models-trucks		configs.csv
+models-trucks-defaults.csv	models-trucks		defaults.csv
+models-trucks-springs.csv	models-trucks		springs.csv
+models-trucks-stabilizer.csv	models-trucks		stabilizer.csv

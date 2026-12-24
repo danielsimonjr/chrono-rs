@@ -779,6 +779,7 @@ mod timer;
 mod tire_fea;
 mod track_contact;
 mod track_parts;
+mod trucks;
 mod urdf;
 mod validation;
 mod variables;

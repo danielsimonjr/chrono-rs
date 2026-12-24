@@ -4,7 +4,7 @@
 //! the ADAMS/Car TIR parameter reader, combined slip, overturning, rolling and
 //! aligning moments and a Dahl bristle at low speed.
 //!
-//! The compiled C++ loses information in four places. With
+//! The compiled C++ loses information in five places. With
 //! [Pac02Tire::compiled_quirks] false the documented behaviour applies:
 //! 1. `ChPac02Tire::Synchronize` clamps `m_states.gamma` but never assigns the
 //!    camber angle to it (the assignment was dropped in commit 744013c891), so
@@ -18,6 +18,11 @@
 //! 4. `GetNormalStiffnessForce` reads `dpi` of the previous step, which is
 //!    uninitialized before the first contact and 1 after a separation. Here the
 //!    pressure ratio follows from the parameters.
+//! 5. `LoadVerticalTable` and `LoadBottomingTable` (ChPac02Tire.cpp:1451-1478
+//!    and the function after it) skip comment lines but pass a blank line to
+//!    `std::stod`, which throws: the 70 psi file of `FEDA_Pac02Tire` ends its
+//!    `[DEFLECTION_LOAD_CURVE]` with one. Here a blank line carries no data
+//!    and is skipped; with `compiled_quirks` the file is refused.
 //!
 //! With `compiled_quirks` true the model reproduces the library as built.
 use super::handling::{
@@ -296,7 +301,7 @@ impl Tir {
     // Two-column table rows. The last row is lost when the file lacks a final
     // line feed, because the loader tests feof straight after fgets.
     // The outer None is a malformed row, the inner None an absent section.
-    fn table(&self, name: &str) -> Option<Option<Vec<[f64; 2]>>> {
+    fn table(&self, name: &str, compiled_quirks: bool) -> Option<Option<Vec<[f64; 2]>>> {
         let Some(first) = self.section(name) else {
             return Some(None);
         };
@@ -308,6 +313,7 @@ impl Tir {
             match row(chunk, true) {
                 Row::End => break,
                 Row::Skip => {}
+                Row::Data(s) if !compiled_quirks && s.trim().is_empty() => {}
                 Row::Data(s) => {
                     let (x, used) = stod(s)?;
                     let (y, _) = stod(&s[used..])?;
@@ -452,8 +458,8 @@ impl Pac02Tire {
                 }
             }
         }
-        let vertical = tir.table("[DEFLECTION_LOAD_CURVE]")?;
-        let bottom = tir.table("[BOTTOMING_CURVE]")?;
+        let vertical = tir.table("[DEFLECTION_LOAD_CURVE]", compiled_quirks)?;
+        let bottom = tir.table("[BOTTOMING_CURVE]", compiled_quirks)?;
         if let Some(rows) = &vertical {
             let rows: Vec<[f64; 2]> = rows
                 .iter()

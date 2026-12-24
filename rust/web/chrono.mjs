@@ -11408,6 +11408,40 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
+        // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
+        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer)
+        // or "MTV_Vehicle", options position, rotation, speed (m/s) and spin (front left, front right, then the
+        // speed of every rear left and rear right wheel, rad/s). Returns the chassis body, the stabilizer bodies
+        // (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer chassis of Kraz,
+        // the rear chassis of MTV, and suspension(axle, side), the spring and shock getters of the vehicle classes
+        // (m, m/s, N) of this vehicle; the axles of Kraz are the three of the tractor then the three of the trailer.
+        addTruckVehicle(model, options = {}) {
+            check(typeof wasm.truck_vehicle_add === "function");
+            const code = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle"].indexOf(model);
+            check(code >= 0);
+            const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
+            check(size === [19, 3, 4, 4][code]);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            refreshTrain();
+            const truck = data[size - 1], axles = [2, 2, 6, 3][code];
+            return {
+                chassis: data[1],
+                stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
+                trailerChassis: code === 2 ? data[2] : null,
+                rearChassis: code === 3 ? data[2] : null,
+                suspension(axle, side) {
+                    check(Number.isInteger(axle) && axle >= 0 && axle < axles && (side === 0 || side === 1));
+                    const n = wasm.truck_suspension_query(truck, axle, side);
+                    check(n === 6);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return {
+                        springLength: d[0], springDeformation: d[1], springForce: d[2],
+                        shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+            };
+        },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
         // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
@@ -11431,7 +11465,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, fields.join("\0"));
             return syncedVehicle(wasm.wheeled_sync_add(...motion));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced") with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
+        // refused until the wheeled vehicle builds shaft brakes) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
