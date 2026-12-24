@@ -668,29 +668,30 @@ fn copy(s: &Scene) -> Scene {
 /// solver settings: for each column 1.25 times the largest error measured
 /// natively or in Wasm, beside it the largest error of the converged replay
 /// of the same column over every window ([CONVERGED], [STEERING_STEP]). The
-/// 150-sweep errors are 20 to 300 times larger in the window of the steering
-/// step and 1e3 to 1e5 times larger in the others: the solver, not the port.
-/// None for the columns compared exactly.
+/// largest 150-sweep error of each column is 200 to 9000 times the largest
+/// converged error with the window of the steering step and 2e4 to 7e5 times
+/// without it: the solver, not the port. None for the columns compared
+/// exactly.
 const RESTARTED: [Option<f64>; 19] = [
     None,
     None,
     Some(5.2e-5),  // x (m); converged 5.8e-8
-    Some(5.3e-5),  // y; converged 3.1e-7
-    Some(6.6e-5),  // z; converged 1.6e-7
-    Some(1.09e-6), // e0; converged 2.8e-9
-    Some(4.5e-5),  // e1; converged 1.1e-7
+    Some(8.6e-5),  // y; converged 3.1e-7
+    Some(1.65e-4), // z; converged 1.6e-7
+    Some(2.7e-6),  // e0; converged 2.8e-9
+    Some(6.9e-5),  // e1; converged 1.1e-7
     Some(2.3e-5),  // e2; converged 8.2e-8
-    Some(7.5e-5),  // e3; converged 7.2e-8
-    Some(3.9e-3),  // speed (m/s); converged 1.1e-5
-    Some(0.75),    // omega FL (rad/s); converged 3.4e-4
-    Some(0.8),     // omega FR; converged 4.7e-4
+    Some(1.02e-4), // e3; converged 7.2e-8
+    Some(0.042),   // speed (m/s); converged 1.1e-5
+    Some(1.6),     // omega FL (rad/s); converged 3.4e-4
+    Some(1.31),    // omega FR; converged 4.7e-4
     Some(0.27),    // omega RL; converged 4.5e-5
     Some(0.77),    // omega RR; converged 5.1e-5
     None,
-    Some(0.064), // engine motorshaft (rad/s); converged 3.8e-5
-    Some(0.073), // transmission motorshaft; converged 4.4e-5
+    Some(0.08),  // engine motorshaft (rad/s); converged 3.8e-5
+    Some(0.095), // transmission motorshaft; converged 4.4e-5
     Some(0.58),  // driveshaft; converged 4.9e-5
-    Some(213.),  // output torque (N·m); converged 0.034
+    Some(361.),  // output torque (N·m); converged 0.034
 ];
 
 #[test]

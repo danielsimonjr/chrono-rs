@@ -201,7 +201,12 @@ impl ControlArm {
             // separation in the axes of the chassis marker and two quaternion rows, each clamped on its own at the
             // recovery speed.
             let id = trial.joints.len();
-            let pivot = Joint::lock_revolute(chassis, arm, Frame::new(center, Quat::from_axes(y, z, x)), trial.bodies())?;
+            let pivot = Joint::lock_revolute(
+                chassis,
+                arm,
+                Frame::new(center, Quat::from_axes(y, z, x)),
+                trial.bodies(),
+            )?;
             trial.joints.push(pivot);
             (Some(id), None)
         };
@@ -209,7 +214,8 @@ impl ControlArm {
         // ChDoubleWishbone.cpp:225-227, world axes (QUNIT) in ChMacPhersonStrut.cpp:233-234 and ChMultiLink.cpp:240-244.
         // The separation is measured in the axes of the upright marker.
         let ball = trial.joints.len();
-        let spherical = Joint::lock_spherical_frame(arm, upright, Frame::new(tip, ball_axes), trial.bodies())?;
+        let spherical =
+            Joint::lock_spherical_frame(arm, upright, Frame::new(tip, ball_axes), trial.bodies())?;
         trial.joints.push(spherical);
         Some(ArmAssembly {
             body: arm,
@@ -265,12 +271,22 @@ impl DoubleSpec {
             let (upright, hub) =
                 mount.add_upright_body(&mut trial, body, side, angles, speed, -1.)?;
             let frame = self.vehicle_frame_inertia;
-            let upper = self
-                .upper
-                .install(&mount, &mut trial, chassis, (upright, chassis_axes), side, frame)?;
-            let lower = self
-                .lower
-                .install(&mount, &mut trial, chassis, (upright, chassis_axes), side, frame)?;
+            let upper = self.upper.install(
+                &mount,
+                &mut trial,
+                chassis,
+                (upright, chassis_axes),
+                side,
+                frame,
+            )?;
+            let lower = self.lower.install(
+                &mount,
+                &mut trial,
+                chassis,
+                (upright, chassis_axes),
+                side,
+                frame,
+            )?;
             let (tierod, link) = if let Some(spec) = &self.tierod_body {
                 let points = self.tierod.map(|p| mirror(p, side));
                 let link = spec.install(&mount, &mut trial, tie_mount, upright, points)?;

@@ -127,9 +127,14 @@ impl StrutSpec {
             let pivot = Joint::universal(chassis, strut, top, x, y, trial.bodies())?;
             let cylinder = trial.joints.len();
             trial.joints.extend([guide, pivot]);
-            let arm = self
-                .lower
-                .install(&mount, &mut trial, chassis, (upright, Quat::IDENTITY), side, false)?;
+            let arm = self.lower.install(
+                &mount,
+                &mut trial,
+                chassis,
+                (upright, Quat::IDENTITY),
+                side,
+                false,
+            )?;
             let tierod = mount.rod(&mut trial, support, upright, side, self.tierod)?;
             let mut element = |e: &StrutElement| {
                 let anchor = mirror(e.upright - self.upright.com, side);

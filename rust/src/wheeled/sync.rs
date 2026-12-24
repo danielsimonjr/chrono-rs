@@ -1114,7 +1114,10 @@ impl WheeledVehicle {
                 converter: [r.f64()?, r.f64()?, r.f64()?],
             };
             // Torques exist only for a shaft powertrain, and only finite ones.
-            if self.power.is_none() || !t.engine.is_finite() || !t.converter.iter().all(|v| v.is_finite()) {
+            if self.power.is_none()
+                || !t.engine.is_finite()
+                || !t.converter.iter().all(|v| v.is_finite())
+            {
                 return None;
             }
             Some(t)

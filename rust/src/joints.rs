@@ -424,8 +424,16 @@ impl Joint {
         if !frame.rotation.norm().is_normal() {
             return None;
         }
-        let marker_b = (second.frame().rotation.normalized().conjugate() * frame.rotation.normalized()).normalized();
-        Self::anchored(a, b, frame.position, bodies, Rotation::LockSpherical { marker_b })
+        let marker_b = (second.frame().rotation.normalized().conjugate()
+            * frame.rotation.normalized())
+        .normalized();
+        Self::anchored(
+            a,
+            b,
+            frame.position,
+            bodies,
+            Rotation::LockSpherical { marker_b },
+        )
     }
 }
 
