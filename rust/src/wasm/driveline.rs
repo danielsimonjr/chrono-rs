@@ -61,17 +61,24 @@ pub extern "C" fn driveline_add(
 pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     let success = drive.is_some();
     // Past MAX_DRIVELINES the install still succeeds, without a handle.
+    register(drive.as_ref());
+    LAST.set(drive);
+    success
+}
+
+/// Add `line` to the drivelines of the current world and make it the last one; returns its handle, or -1 for None or
+/// once [MAX_DRIVELINES] are registered.
+fn register(line: Option<&ShaftDriveline>) -> i32 {
     LINES.with_borrow_mut(|(table, last)| {
         let source = world_source();
         table.retain(|(s, _)| *s == source);
         *last = -1;
-        if let Some(line) = drive.as_ref().filter(|_| table.len() < MAX_DRIVELINES) {
+        if let Some(line) = line.filter(|_| table.len() < MAX_DRIVELINES) {
             table.push((source, line.clone()));
             *last = table.len() as i32 - 1;
         }
-    });
-    LAST.set(drive);
-    success
+        *last
+    })
 }
 
 /// The handle of the shaft driveline installed last for [driveline_info] and the other run-time exports, or -1 after
@@ -79,6 +86,66 @@ pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
 #[no_mangle]
 pub extern "C" fn driveline_handle() -> i32 {
     LINES.with_borrow(|(_, last)| *last)
+}
+
+/// Register again a shaft driveline of the current train from its IDs, as after a restore of a checkpoint or in
+/// another instance that restored it: INPUT holds the driveshaft, then the branches, carriers, groups, differentials,
+/// locks and gears, each list as its length and its IDs, then the hang-on clutch or -1. Returns the handle for
+/// [driveline_info] and the other run-time exports, or -1 for IDs that do not form a driveline of the train
+/// (ShaftDriveline::matches) or once [MAX_DRIVELINES] are registered.
+#[no_mangle]
+pub extern "C" fn driveline_attach() -> i32 {
+    let input = super::geometry::Input::take();
+    let line = attached(&input).filter(|line| TRAIN.with_borrow(|train| line.matches(train)));
+    let Some(line) = line else {
+        return -1;
+    };
+    // The same IDs take the same handle, so that repeated calls do not fill the table.
+    let source = world_source();
+    let known =
+        LINES.with_borrow(|(table, _)| table.iter().position(|(s, l)| *s == source && *l == line));
+    match known {
+        Some(handle) => {
+            LINES.with_borrow_mut(|(_, last)| *last = handle as i32);
+            handle as i32
+        }
+        None => register(Some(&line)),
+    }
+}
+
+/// The driveline IDs in the layout of [driveline_attach], or None for another layout.
+fn attached(input: &[f64]) -> Option<ShaftDriveline> {
+    let id = super::geometry::index;
+    let mut values = input.iter().copied();
+    let list = |values: &mut dyn Iterator<Item = f64>| -> Option<Vec<usize>> {
+        let n = id(values.next()?)?;
+        if n > 8 {
+            return None;
+        }
+        (0..n).map(|_| id(values.next()?)).collect()
+    };
+    let drive = list(&mut values).filter(|d| d.len() == 1)?[0];
+    let mut lists = Vec::with_capacity(6);
+    for _ in 0..6 {
+        lists.push(list(&mut values)?);
+    }
+    let hang_on = match values.next()? {
+        -1. => None,
+        v => Some(id(v)?),
+    };
+    values.next().is_none().then_some(())?;
+    let [branches, carriers, groups, differentials, locks, gears]: [Vec<usize>; 6] =
+        lists.try_into().ok()?;
+    Some(ShaftDriveline {
+        drive,
+        branches,
+        carriers,
+        groups,
+        differentials,
+        locks,
+        gears,
+        hang_on,
+    })
 }
 
 fn with_line<T>(
@@ -384,62 +451,6 @@ pub extern "C" fn driveline_id(field: u32, index: usize) -> i32 {
         i32::try_from(id).ok()
     })
     .unwrap_or(-1)
-}
-
-/// `LockAxleDifferential` (`kind` 0), `LockCentralDifferential` (1) or `Disconnect`
-/// (2) of a shaft driveline with `axles` driven axles. DATA holds the hang-on
-/// clutch or -1, the differentials, the locking clutches and then the vehicle axle
-/// of each driven one. `which` is -1 for all. False leaves the train unchanged.
-#[no_mangle]
-pub extern "C" fn driveline_lock_ids(axles: usize, kind: u32, which: i32, lock: bool) -> bool {
-    let input = super::geometry::Input::take();
-    let Some(ids) = input.get(1..) else {
-        return false;
-    };
-    let id = |v: &f64| super::geometry::index(*v);
-    let Some(ids) = ids.iter().map(id).collect::<Option<Vec<usize>>>() else {
-        return false;
-    };
-    if !(1..=4).contains(&axles) || ids.len() < 3 * axles || !(ids.len() - axles).is_multiple_of(2)
-    {
-        return false;
-    }
-    let (links, driven) = ids.split_at(ids.len() - axles);
-    let (differentials, locks) = links.split_at(links.len() / 2);
-    // Only the clutches and differentials matter here.
-    let line = ShaftDriveline {
-        drive: 0,
-        branches: Vec::new(),
-        carriers: vec![0; axles],
-        groups: Vec::new(),
-        differentials: differentials.to_vec(),
-        locks: locks.to_vec(),
-        gears: Vec::new(),
-        hang_on: id(&input[0]),
-    };
-    let which = usize::try_from(which).ok();
-    TRAIN.with_borrow_mut(|train| {
-        let clutches = match kind {
-            0 => line.axle_locks(driven, which),
-            1 => line.central_locks(which),
-            2 => return line.disconnect_axles(train).is_some(),
-            _ => None,
-        };
-        clutches.is_some_and(|ids| ShaftDriveline::lock(train, &ids, lock).is_some())
-    })
-}
-
-/// Last spindle torque in N·m. Select the left (0) or right (1) wheel.
-#[no_mangle]
-pub extern "C" fn spindle_torque(differential: usize, clutch: usize, right: u32) -> f64 {
-    let right = match right {
-        0 => false,
-        1 => true,
-        _ => return f64::NAN,
-    };
-    TRAIN.with_borrow(|train| {
-        driveline::spindle_torque(train, differential, clutch, right).unwrap_or(f64::NAN)
-    })
 }
 
 #[no_mangle]

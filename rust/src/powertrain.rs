@@ -14,7 +14,7 @@ pub use queries::{ConverterQueries, EngineTemplate, PowertrainQueries, Transmiss
 pub(crate) use shafts::shaft_controls;
 pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec, ShaftTorques};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SimpleEngine {
     max_torque: f64,
     max_power: f64,
@@ -82,7 +82,7 @@ pub struct DriveOutput {
 }
 
 /// Continuously variable transmission. Ratio is shaft speed / motor speed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cvt {
     speed_start: f64,
     ratio_start: f64,

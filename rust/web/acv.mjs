@@ -60,7 +60,7 @@ for (let i = 0; i <= 480; i++) {
     // to the mean speed of the two front shafts, even as the chassis moves.
     const [a, b] = car.front.shafts.map(id => train.state(id).speed);
     near(train.state(line.carriers[0]).speed, (a + b) / 2, 1e-6);
-    const [left, right] = i ? sim.spindleTorques(line) : [0, 0];
+    const [left, right] = i ? sim.drivelineSpindleTorques(line) : [0, 0];
     near(left, right, 1e-8);
     const spin = car.wheels.map(id => world.wheelState(id).omega);
     if (i === 480) {

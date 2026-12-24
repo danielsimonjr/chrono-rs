@@ -549,15 +549,21 @@ function sliderControl(wasm, name, decode, width, stiffness) {
 }
 
 // Emit a serialized sensor_msgs/msg/Imu packet on each scheduled tick.
-export async function createRosImu(source, { rate = 100, frameId = "imu" } = {}) {
+// ChROSIMUHandler. It publishes only with a magnetometer handler, set by its
+// rate: magnetometerRate (default the IMU rate) or setMagnetometerHandler(rate);
+// null leaves it unset.
+export async function createRosImu(source, { rate = 100, frameId = "imu", magnetometerRate = rate } = {}) {
     check(Number.isFinite(rate) && typeof frameId === "string" && frameId.length <= 4096);
     // TextEncoder would otherwise replace an unpaired surrogate with U+FFFD.
     check(!/[\uD800-\uDFFF]/u.test(frameId));
     const wasm = await instantiate(source);
     writeText(wasm, frameId);
     check(wasm.ros_imu_init(rate));
+    if (magnetometerRate !== null) check(wasm.ros_imu_magnetometer(magnetometerRate));
     return {
         get tickCount() { return wasm.ros_imu_ticks(); },
+        /** False with no change for a rate below the IMU rate. */
+        setMagnetometerHandler: magnetometer => wasm.ros_imu_magnetometer(magnetometer) === 1,
         advance(time, dt, acceleration, angularVelocity) {
             check(Number.isFinite(time) && Number.isFinite(dt));
             const n = wasm.ros_imu_advance(time, dt, ...vector(acceleration), ...vector(angularVelocity));
@@ -10661,15 +10667,18 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     }
     // The handle of the vehicle that wheeled_sync_add or vehicle_model_add installed, from their `size` values.
     function syncedVehicle(size) {
-        check(size === 12);
+        check(size === 13);
         const data = Array.from(geometryResult(wasm, size));
         counts.bodies = data[0];
+        refreshTrain();
         return {
             chassis: data[1],
             wheels: data.slice(2, 6),
             brakes: data.slice(6, 10),
             actuator: data[10],
             powertrain: data[11] === 1,
+            // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train.
+            driveshaft: data[12],
             // Driver inputs as ChDriver clamps them; NaN is rejected.
             synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
                 check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
@@ -10766,9 +10775,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 check(length >= 0);
                 return length;
             },
-            // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs.
-            enableBrakeLocking(lock) {
-                check(typeof lock === "boolean" && wasm.wheeled_sync_switch(0, lock ? 1 : 0));
+            // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs. Disabling it
+            // releases a locked hub; with compiledQuirks a locked hub stays locked, as in ChBrakeSimple, until
+            // locking is enabled again and a braking input of at most 0.99 releases it.
+            enableBrakeLocking(lock, { compiledQuirks = false } = {}) {
+                check(typeof lock === "boolean" && typeof compiledQuirks === "boolean" &&
+                    wasm.wheeled_sync_switch(compiledQuirks ? 4 : 0, lock ? 1 : 0));
             },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
@@ -10793,6 +10805,26 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
                     outputTorque: v[16], mass: v[17],
                 };
+            },
+            // The simple engine and transmission after the last synchronize: gear, engine GetMotorSpeed (rad/s)
+            // and GetOutputMotorshaftTorque (N m), transmission GetOutputMotorshaftSpeed (rad/s) and
+            // GetOutputDriveshaftTorque (N m), and the gear ratio; null for a shaft powertrain or none.
+            simplePowertrain() {
+                const size = wasm.wheeled_sync_simple_powertrain();
+                if (size === 0) return null;
+                check(size === 6);
+                const v = Array.from(geometryResult(wasm, size));
+                return {
+                    gear: v[0], motorSpeed: v[1], motorTorque: v[2], motorshaftSpeed: v[3],
+                    driveshaftTorque: v[4], gearRatio: v[5],
+                };
+            },
+            // Set the state of the simple powertrain as a checkpoint restores it, with the fields that
+            // simplePowertrain() returns (gearRatio only for a CVT); the next synchronize continues from it.
+            setSimplePowertrainState({ gear, motorSpeed, motorTorque, motorshaftSpeed, driveshaftTorque, gearRatio = 1 }) {
+                check(Number.isInteger(gear));
+                check(wasm.wheeled_sync_simple_powertrain_state(gear, motorSpeed, motorTorque, motorshaftSpeed,
+                    driveshaftTorque, gearRatio));
             },
         };
     }
@@ -10886,19 +10918,21 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
-    function drivelineLock(driveline, kind, which, lock, driven) {
-        const n = driveline?.carriers?.length;
-        const axles = driven ?? Array.from({ length: n ?? 0 }, (_, i) => i);
-        check([1, 2, 3, 4].includes(n) && typeof lock === "boolean" && axles.length === n);
-        check(which === null || (Number.isInteger(which) && which >= 0 && which < 2 ** 31));
-        writeVectors(wasm, wasm.mesh_values, [driveline.hangOn ?? -1], driveline.differentials, driveline.locks, axles);
-        return wasm.driveline_lock_ids(n, kind, which ?? -1, lock) !== 0;
-    }
-    // The run-time handles of the shaft drivelines, keyed by the objects that addDriveline returns.
-    const lineHandles = new WeakMap();
+    // The run-time handles of the shaft drivelines, keyed by the objects that addDriveline returns. A restore makes a
+    // new world, so it empties the map; an object of IDs without a handle is registered again from its IDs.
+    let lineHandles = new WeakMap();
     function lineHandle(line) {
-        const handle = lineHandles.get(line);
-        check(handle !== undefined && handle >= 0);
+        let handle = lineHandles.get(line);
+        if (handle === undefined) {
+            check(line !== null && typeof line === "object");
+            const lists = ["branches", "carriers", "groups", "differentials", "locks", "gears"].map(key => line[key] ?? []);
+            check(lists.every(ids => Array.isArray(ids) && ids.length <= 8));
+            writeVectors(wasm, wasm.mesh_values, [1, line.drive], ...lists.flatMap(ids => [[ids.length], ids]),
+                [line.hangOn ?? -1]);
+            handle = wasm.driveline_attach();
+            if (handle >= 0) lineHandles.set(line, handle);
+        }
+        check(handle >= 0);
         return handle;
     }
     // Copy the IDs before another installation replaces the Wasm handle table.
@@ -11443,15 +11477,26 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             };
         },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
-        // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
-        // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
-        // restore of a checkpoint without the vehicle removes the first. checkpoint() saves the drive mode, the
+        // driveline and hub brakes, and optionally the texts of an engine and a transmission file for a
+        // ChPowertrainAssembly: EngineShafts with a shafts transmission, or EngineSimple or EngineSimpleMap with
+        // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
+        // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
+        // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the
+        // chassis moves and the driveline shafts start at rest) set the start. Options createPowertrain and
+        // createTires (create_powertrain, create_tires) build the powertrain of the manifest's Powertrain object and the
+        // TMeasy tires of its axle Tire Input File keys from parts, in place of engine and transmission and of
+        // fitTMeasy; without them the keys are ignored. checkpoint() saves the drive mode, the
         // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");
-            const { engine, transmission, ...pose } = options;
+            const { engine, transmission, spin = [0, 0, 0, 0], compiledQuirks = false, createPowertrain = false,
+                createTires = false, ...pose } = options;
             check((engine === undefined) === (transmission === undefined));
+            check(typeof createPowertrain === "boolean" && typeof createTires === "boolean" &&
+                !(engine !== undefined && (createPowertrain || createTires)));
+            check(Array.isArray(spin) && spin.length === 4 && spin.every(Number.isFinite) &&
+                typeof compiledQuirks === "boolean");
             const power = engine === undefined ? ["", ""] : [engine, transmission];
             check(power.every(t => typeof t === "string" && !t.includes("\0")));
             const motion = vehiclePose(pose);
@@ -11463,7 +11508,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 fields.push(name, text);
             }
             writeText(wasm, fields.join("\0"));
-            return syncedVehicle(wasm.wheeled_sync_add(...motion));
+            return syncedVehicle(wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
+                (createPowertrain ? 1 : 0) + (createTires ? 2 : 0)));
         },
         // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
         // refused until the wheeled vehicle builds shaft brakes) with the options of its
@@ -11776,29 +11822,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addHmmwv4WD(chassis, axles) {
             check(axles?.length === 4);
-            const { drive, branches, carriers, differentials, locks, gears } = addDriveline("hmmwv", chassis, axles);
-            return { drive, branches, carriers, differentials, locks, gears };
-        },
-        // LockAxleDifferential: `axle` is a vehicle axle or null for all; `driven` lists the driven vehicle axles, by
-        // default in order from 0. False, with nothing changed, for an axle that is not driven.
-        lockAxleDifferential(driveline, axle, lock, driven) { return drivelineLock(driveline, 0, axle, lock, driven); },
-        // LockCentralDifferential: `which` is null for all. Two axles: any index. Three: 0 the front hang-on clutch, 1 the
-        // center differential. Four: 0 and 1 the front and rear group, 2 the center.
-        lockCentralDifferential(driveline, which, lock) { return drivelineLock(driveline, 1, which, lock); },
-        // Disconnect: disable the axle differentials and their locking clutches. The wheels then turn free.
-        disconnectDriveline(driveline) { return drivelineLock(driveline, 2, null, false); },
-        spindleTorques(driveline) {
-            const n = driveline?.gears?.length;
-            check([1, 2, 3, 4].includes(n));
-            // Center and group links precede the axle differentials and clutches.
-            const start = n === 1 ? 0 : n === 4 ? 3 : 1;
-            check(driveline.differentials?.length === start + n && driveline.locks?.length === start + n);
-            const torques = [];
-            for (let i = start; i < start + n; i++) {
-                torques.push(...sample(wasm.spindle_torque, 2,
-                    index(driveline.differentials[i], counts.links), index(driveline.locks[i], counts.links)));
-            }
-            return torques;
+            const line = addDriveline("hmmwv", chassis, axles);
+            const { drive, branches, carriers, differentials, locks, gears } = line;
+            // The run-time calls (drivelineSpindleTorques, lockDrivelineAxle, ...) take the returned IDs.
+            const ids = { drive, branches, carriers, differentials, locks, gears };
+            lineHandles.set(ids, lineHandle(line));
+            return ids;
         },
         // ChLinkMotorRotationDriveline: the motor effort comes from the shafts that you connect to the two
         // inner shafts (shaft 1 on A, shaft 2 on B). Each frame is a world pose {position, rotation}. The motor
@@ -11834,6 +11863,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
             counts.scanGeneration = {};
+            lineHandles = new WeakMap();
             refreshTrain();
         },
     };
@@ -23092,6 +23122,25 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.
 export async function writeGnuPlot(source, operations) {
+    const wasm = await gnuPlotInput(source, operations);
+    check(typeof wasm.exchange_gnuplot === "function");
+    return exchangeText(wasm, wasm.exchange_gnuplot());
+}
+
+// What the destructor of ChGnuPlot does after the operations of writeGnuPlot (with
+// ["file", name] first for the constructor argument and ["persist", flag] for SetPersist):
+// { file, command, windowsCommand, script }; the caller writes the script to file and runs
+// the command.
+export async function runGnuPlot(source, operations) {
+    const wasm = await gnuPlotInput(source, operations);
+    check(typeof wasm.exchange_gnuplot_run === "function");
+    const text = exchangeText(wasm, wasm.exchange_gnuplot_run());
+    const [file, command, windowsCommand] = text.split("\n", 3);
+    const script = text.slice(file.length + command.length + windowsCommand.length + 3);
+    return { file, command, windowsCommand, script };
+}
+
+async function gnuPlotInput(source, operations) {
     check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100000);
     // String(-0) is "0": keep the sign that std::to_string prints.
     const number = v => Object.is(v, -0) ? "-0" : String(v);
@@ -23103,24 +23152,53 @@ export async function writeGnuPlot(source, operations) {
         return a;
     };
     check(operations.every(op => Array.isArray(op) && typeof op[0] === "string"));
-    const wasm = await geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
-    check(typeof wasm.exchange_gnuplot === "function");
-    return exchangeText(wasm, wasm.exchange_gnuplot());
+    return geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
 }
 
 // Build the files of postprocess::ChPovRay from a scene program (the CSV layout of
 // exchange-povray-program.csv: set rows, items with shapes, materials, meshes, cameras and
 // commands, contacts, then script and data rows). Returns { name: text } for the script,
 // ini, asset and frame files.
+// The file names of ChPovRay or ChBlender (SetBasePath, SetOutputScriptFile,
+// SetPictureFilebase, SetOutputDataFilebase, SetFramenumber) from a program of
+// chrono_postprocess::names_from_program: returns [kind, path] pairs, kind "script",
+// "picture", "render" or "data".
+export async function postProcessNames(source, program) {
+    check(typeof program === "string" && program.length > 0 && program.length <= 1 << 20 &&
+        !/[\0\uD800-\uDFFF]/u.test(program));
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_postprocess_names === "function");
+    return exchangeText(wasm, wasm.exchange_postprocess_names()).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        return [line.slice(0, comma), line.slice(comma + 1)];
+    });
+}
+
+// A "get" line of the program adds the settings of ChPovRay (SetBasePath,
+// SetOutputScriptFile, SetPictureFilebase, SetOutputDataFilebase, GetWireframeThickness,
+// GetCustomPOVcommandsScript, GetCustomPOVcommandsData and the frame number of
+// SetFramenumber) as the property settings, which is not one of the files.
 export async function writePovRay(source, program) {
     check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
     const wasm = await geometryInput(source, program);
     check(typeof wasm.exchange_povray === "function");
-    const text = exchangeText(wasm, wasm.exchange_povray());
+    const [text, ...gets] = exchangeText(wasm, wasm.exchange_povray()).split(/^\/\/ get\n/m);
     const files = {};
     for (const part of text.split(/^\/\/ file: /m).slice(1)) {
         const line = part.indexOf("\n");
         files[part.slice(0, line)] = part.slice(line + 1);
+    }
+    if (gets.length) {
+        const value = Object.fromEntries(gets.at(-1).split("\n").filter(Boolean).map(l => {
+            const comma = l.indexOf(",");
+            return [l.slice(0, comma), l.slice(comma + 1).replace(/\\n/g, "\n").replace(/\\t/g, "\t")];
+        }));
+        const settings = {
+            basePath: value.base_path, scriptFile: value.script_file, pictureFile: value.picture_file,
+            dataFile: value.data_file, wireframeThickness: Number(value.wireframe),
+            customScript: value.script_text, customData: value.data_text, frameNumber: Number(value.frame),
+        };
+        Object.defineProperty(files, "settings", { value: settings, enumerable: false });
     }
     return files;
 }
@@ -24667,15 +24745,19 @@ export async function createVisualModel(source) {
     function blenderScene(scene) {
         const object = (value, keys) => check(value && typeof value === "object" &&
             !Array.isArray(value) && !ArrayBuffer.isView(value) && Object.keys(value).every(k => keys.includes(k)));
-        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights"]);
-        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [] } = scene;
+        object(scene, ["resolution", "frame", "itemAxes", "assetAxes", "wireframeThickness", "cameras", "lights", "cogs"]);
+        const { resolution, frame, itemAxes, assetAxes, wireframeThickness = .001, cameras = [], lights = [],
+            cogs = { show: false, size: 0.04 } } = scene;
+        // SetShowCOGs: stored as the C++ class stores it; neither writes a COG symbol.
+        object(cogs, ["show", "size"]);
+        check(typeof cogs.show === "boolean" && Number.isFinite(cogs.size ?? 0.04));
         for (const list of [cameras, lights]) check(Array.isArray(list) && list.length <= 1024);
         if (resolution !== undefined) check(Array.isArray(resolution) && resolution.length === 2 &&
             resolution.every(x => Number.isInteger(x) && x >= 4 && x <= 65536));
         for (const size of [itemAxes, assetAxes, wireframeThickness])
             check(size === undefined || (Number.isFinite(size) && size > 0));
         const values = [...(resolution ?? [0, 0]), wireframeThickness, itemAxes ?? 0, assetAxes ?? 0,
-            Number(frame !== undefined), cameras.length, lights.length];
+            Number(frame !== undefined), cameras.length, lights.length, Number(cogs.show), cogs.size ?? 0.04];
         if (frame !== undefined) {
             object(frame, ["position", "rotation"]);
             values.push(...vector(frame.position ?? [0, 0, 0]), ...vehicleRotation(frame.rotation ?? [1, 0, 0, 0]));
@@ -26082,6 +26164,8 @@ export async function createSynMultiPath(source, paths, options = {}) {
     let current = lane;
     return {
         addPath,
+        // GetPath: the control points [x, y, z] of each path.
+        paths: () => synPaths(wasm, 0),
         lane: () => current,
         changePath(target) {
             check(Number.isInteger(target) && target >= 0 && wasm.syn_multipath_set(0, target));
@@ -26108,6 +26192,111 @@ export async function createSynMultiPath(source, paths, options = {}) {
                 raw: out[6], steering: out[7], error: out[8], integral: out[9], derivative: out[10],
             };
         },
+    };
+}
+
+function synPaths(wasm, acc) {
+    const out = [];
+    for (let n; (n = wasm.syn_multipath_points(acc, out.length)) > 0;) {
+        const v = Array.from(geometryResult(wasm, n));
+        out.push(Array.from({ length: n / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3)));
+    }
+    return out;
+}
+
+// ChMultiPathFollowerACCDriver of SynChrono: the adaptive speed controller
+// with a multi-path steering controller. paths and lane, lookahead, gains,
+// closed as createSynMultiPath; speedGains [Kp, Ki, Kd]; name (the POV-Ray
+// identifier, default "path"); targetSpeed (m/s), followingTime (s, positive),
+// minDistance and distance (m); reference { position, rotation wxyz,
+// velocity }, the vehicle frame at which the controllers are reset. advance
+// returns { steering, throttle, brake }. A refused call throws and changes
+// nothing. The C++ constructor crashes in Reset: this follows the documented
+// reset (rust/src/synchrono/multipath.rs).
+export async function createSynMultiPathDriver(source, paths, options = {}) {
+    const keys = ["lane", "lookahead", "gains", "speedGains", "closed", "name", "targetSpeed", "followingTime", "minDistance", "distance", "reference"];
+    check(Array.isArray(paths) && paths.length > 0 && options && typeof options === "object" && Object.keys(options).every(k => keys.includes(k)));
+    const { lane = 0, lookahead = 0, gains = [0, 0, 0], speedGains = [0, 0, 0], closed = false, name = "path",
+        targetSpeed = 0, followingTime = 1, minDistance = 0, distance = 0, reference } = options;
+    check(Number.isInteger(lane) && lane >= 0 && typeof closed === "boolean" && typeof name === "string" && name.length > 0);
+    const wasm = await instantiate(source);
+    const addPath = points => {
+        check(Array.isArray(points) && points.every(p => Array.isArray(p) && p.length === 3));
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        const index = wasm.syn_multipath_path(closed);
+        check(index >= 0);
+        return index;
+    };
+    const frame = r => {
+        check(r && typeof r === "object");
+        return [...packArmPose(r), ...vector(r.velocity ?? [0, 0, 0])];
+    };
+    paths.forEach(addPath);
+    writeText(wasm, name);
+    writeVectors(wasm, wasm.mesh_values, [lookahead, ...vector(gains), ...vector(speedGains), targetSpeed, followingTime, minDistance, distance], frame(reference));
+    check(wasm.syn_acc_init(lane));
+    const set = (what, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.syn_acc_set(what));
+    };
+    return {
+        addPath,
+        paths: () => synPaths(wasm, 1),
+        changePath(target) { check(Number.isInteger(target) && target >= 0); set(5, target); },
+        setDesiredSpeed(v) { set(0, v); },
+        setDesiredFollowingTime(v) { set(1, v); },
+        setDesiredFollowingMinDistance(v) { set(2, v); },
+        setCurrentDistance(v) { set(3, v); },
+        setThreshholdThrottle(v) { set(4, v); },
+        // GetSteeringController and GetSpeedController: their gains.
+        setSteeringGains(kp, ki, kd) { set(6, kp, ki, kd); },
+        setSpeedGains(kp, ki, kd) { set(7, kp, ki, kd); },
+        // The distance scaling of the compiled C++ speed controller (see createAdaptiveSpeedController).
+        setCompiledQuirks(compiledQuirks) { check(typeof compiledQuirks === "boolean"); set(8, Number(compiledQuirks)); },
+        // { targetSpeed, followingTime, minDistance, distance, throttleThreshold,
+        // speed (of the speed controller at its last reset or step), lane, pathCount }.
+        settings() {
+            const [targetSpeed, followingTime, minDistance, distance, throttleThreshold, speed, lane, pathCount] = geometryResult(wasm, wasm.syn_acc_settings());
+            return { targetSpeed, followingTime, minDistance, distance, throttleThreshold, speed, lane, pathCount };
+        },
+        reset(r) {
+            writeVectors(wasm, wasm.mesh_values, frame(r));
+            check(wasm.syn_acc_reset());
+        },
+        // The data collection of the speed controller (GetSpeedController): time, target speed, forward speed.
+        speedLog: dataCollection(wasm, op => wasm.syn_acc_speed_collect(op), () => wasm.syn_acc_speed_output()),
+        // `time` is the vehicle time in s (GetChTime), written by the data log of the speed controller.
+        advance(r, step, time = 0) {
+            check(Number.isFinite(step) && step > 0 && Number.isFinite(time));
+            writeVectors(wasm, wasm.mesh_values, frame(r));
+            const [steering, throttle, brake] = geometryResult(wasm, wasm.syn_acc_advance(time, step));
+            return { steering, throttle, brake };
+        },
+        // One POV-Ray include text per path; compiledQuirks keeps only the last,
+        // as the C++ code writes every path to the same file.
+        exportPathPovray({ compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const n = wasm.syn_acc_povray(Number(compiledQuirks));
+            check(n > 0);
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+        },
+    };
+}
+
+// SynLog of SynChrono: setLogNodeID(id) sets the node id; prefix() is what SynLog()
+// writes before the text ("[id]:\t", or "" before setLogNodeID) and line(text)
+// prepends it. nodeId is null until set.
+export async function createSynLog(source) {
+    const wasm = await instantiate(source);
+    const prefix = () => {
+        const n = wasm.syn_log_prefix();
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n));
+    };
+    return {
+        setLogNodeID(id) { check((id | 0) === id); wasm.syn_log_set(id); },
+        get nodeId() { const id = wasm.syn_log_node_id(); return Number.isNaN(id) ? null : id; },
+        prefix,
+        line(text) { check(typeof text === "string"); return prefix() + text; },
     };
 }
 
@@ -26146,6 +26335,12 @@ export async function createSynGps(source, origin) {
     const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
     return {
         toCartesian: (gps, height = 0.5, terrain = () => 0) => cartesian([gps], height, terrain)[0],
+        // GPScoord::lat_rad and lon_rad: [latitude, longitude] in radians.
+        radians(gps) {
+            check(gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lon));
+            writeVectors(wasm, wasm.mesh_values, [gps.lat, gps.lon]);
+            return Array.from(geometryResult(wasm, wasm.syn_gps_radians()));
+        },
         curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
             check(Array.isArray(points) && points.length > 0);
             const xyz = cartesian(points, offset, terrain);
@@ -26177,6 +26372,89 @@ export async function createSynGps(source, origin) {
 // zombies() lists { key, kind, bodies, nodes }: each body has part, index,
 // meshes ([file, name]), mirrored, comOffset and the absolute reference and
 // com frames as [x, y, z, qw, qx, qy, qz]; nodes are SCM [x, y, level].
+// AgentKey of SynChrono: keys are [node, agent] arrays; a key left out is the default
+// AgentKey() [-1, -1]. Returns { keyString, uniqueId (null past 32 bits), hash (decimal
+// text of operator()), equal and less (operator== and operator< against `other`, by
+// unique id, so [-1, -1] equals [0, -1]), flatbuffersKey (hexadecimal bytes) }.
+export async function synAgentKeys(source, key = [-1, -1], other = [-1, -1]) {
+    const int32 = (k) => {
+        check(Array.isArray(k) && k.length === 2 && k.every(v => (v | 0) === v));
+        return k;
+    };
+    const wasm = await instantiate(source);
+    const n = wasm.syn_agent_key(...int32(key), ...int32(other));
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+}
+
+// SynWheeledVehicleAgent, SynTrackedVehicleAgent and SynCopterAgent (description: a
+// description message in the JSON form of createSynMessages, source and destination
+// optional) or SynSCMTerrainAgent (description "scm"). Messages are those JSON objects.
+// The caller gives what Update reads from its model: setState(message) of a state agent,
+// record([[x, y, level]]) of the SCM agent after a terrain step. A refused call throws a
+// RangeError and changes nothing. At most 256 agents per instance, which hold at most
+// 48 MiB of messages and SCM nodes together.
+export async function createSynAgent(source, description) {
+    const wasm = await instantiate(source);
+    const message = (m) => {
+        check(m !== null && typeof m === "object" && !Array.isArray(m));
+        return { source: [-1, -1], destination: [-1, -1], ...m };
+    };
+    const scm = description === "scm";
+    if (!scm) writeText(wasm, JSON.stringify(message(description)));
+    const id = wasm.syn_agent_open(scm ? 1 : 0);
+    if (id < 0) throw new RangeError("not a wheeled, tracked or copter description, or 256 agents");
+    let callback = null;
+    let open = true;
+    function call(op, arg = null) {
+        check(open);
+        writeText(wasm, JSON.stringify(arg));
+        const n = wasm.syn_agent_call(id, op);
+        if (n < 0) throw new RangeError("refused");
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+    }
+    const key = (k) => {
+        check(Array.isArray(k) && k.length === 2);
+        return k;
+    };
+    return {
+        // SynAgent::GetKey: [node, agent], [0, 0] before setKey.
+        get key() { return call(0); },
+        setKey(k) { call(1, key(k)); },
+        update() { call(2); },
+        setState(m) { call(3, message(m)); },
+        record(nodes) { check(Array.isArray(nodes)); call(4, nodes); },
+        gatherMessages() { return call(5); },
+        gatherDescriptionMessages() { return call(6); },
+        // ProcessMessage, then the callback of setProcessMessageCallback.
+        processMessage(m) {
+            const full = message(m);
+            call(7, full);
+            if (callback) callback(full);
+        },
+        setProcessMessageCallback(fn) {
+            check(fn === null || typeof fn === "function");
+            callback = fn;
+        },
+        registerZombie(k) { call(8, key(k)); },
+        // SCM: SetTerrain (null detaches), the terrain levels, the changes waiting
+        // for the next message and the registered zombies.
+        setTerrain(levels) { check(levels === null || Array.isArray(levels)); call(9, levels); },
+        get terrain() { return call(10); },
+        get pending() { return call(11); },
+        get zombies() { return call(12); },
+        // SCMParameters: "soft", "mid", "hard" or the eight values of SetParameters
+        // [Kphi, Kc, n, cohesion, friction, Janosi, elastic K, damping R].
+        soilParameters(preset) { return call(14, preset); },
+        // SetZombieVisualizationFilesFromJSON: the description of a wheeled or
+        // tracked agent from the Zombie object of a vehicle JSON text.
+        setZombieVisualizationFilesFromJSON(text) { check(typeof text === "string"); call(15, text); },
+        close() {
+            if (open) call(13);
+            open = false;
+        },
+    };
+}
+
 export async function createSynZombies(source) {
     const wasm = await instantiate(source);
     function put(packet) {
@@ -26206,6 +26484,44 @@ export async function createSynZombies(source) {
     };
 }
 
+// SynFlatBuffersManager: messages in the JSON form of createSynMessages are added to
+// one builder; finish writes the buffer, which keeps the bytes of every earlier
+// finish until reset, as the C++ builder does (the constructor leaves a finished
+// empty buffer). toMessageBuffer() returns those bytes; processBuffer(bytes) returns
+// the messages of a size-prefixed buffer and appends them to messages. A refused call
+// throws a RangeError and changes nothing.
+export async function createSynFlatBuffersManager(source) {
+    const wasm = await instantiate(source);
+    function call(op, input) {
+        if (input !== undefined) {
+            check(input instanceof Uint8Array && input.length <= 16 * 1024 * 1024);
+            const at = wasm.input_buffer(input.length) >>> 0;
+            check(at !== 0 || input.length === 0);
+            new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+        }
+        const n = wasm.syn_fb_call(op);
+        if (n < 0) throw new RangeError("refused");
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n).slice();
+    }
+    const json = (op, input) => JSON.parse(new TextDecoder().decode(call(op, input)));
+    const text = (value) => new TextEncoder().encode(JSON.stringify(value));
+    check(wasm.syn_fb_call(0) === 0);
+    return {
+        addMessage(message) {
+            check(message !== null && typeof message === "object");
+            call(1, text({ source: [-1, -1], destination: [-1, -1], ...message }));
+        },
+        finish(sizePrefixed = true) { check(typeof sizePrefixed === "boolean"); call(2, text(sizePrefixed)); },
+        reset() { call(3); },
+        toMessageBuffer: () => call(4),
+        // GetSize: the byte count of the buffer.
+        get size() { return wasm.syn_fb_call(5); },
+        get flatBufferMessages() { return json(6); },
+        processBuffer(bytes) { return json(7, bytes); },
+        get messages() { return json(8); },
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
@@ -26229,6 +26545,35 @@ export async function createSynMessages(source) {
         decode(packet, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json(Number(compiledQuirks)))));
+        },
+        // SynMessageMap: { node: { agent: message } }, the last message of each source.
+        decodeMap(packet, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_map(Number(compiledQuirks)))));
+        },
+        // SetZombieVisualizationFilesFromJSON: a copy of a wheeled or tracked
+        // description with the files and counts of the Zombie object of `text`.
+        zombieFilesFromJson(message, text) {
+            check(message !== null && typeof message === "object" && typeof text === "string");
+            const input = new TextEncoder().encode(JSON.stringify({ message: { source: [-1, -1], destination: [-1, -1], ...message }, text }));
+            const at = wasm.input_buffer(input.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+            const n = wasm.syn_message_zombie_files();
+            if (n === 0) throw new RangeError("not a vehicle file for this description");
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n)));
+        },
+        // GetMessageType: the SynFlatBuffers::Type of the message once decoded
+        // (Agent_State 1 ... Simulation_State 7).
+        messageType(message) {
+            check(message !== null && typeof message === "object");
+            const text = new TextEncoder().encode(JSON.stringify({ source: [-1, -1], destination: [-1, -1], ...message }));
+            const at = wasm.input_buffer(text.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, text.length).set(text);
+            const type = wasm.syn_message_type();
+            if (type < 0) throw new RangeError("not a message");
+            return type;
         },
     };
 }
@@ -26318,6 +26663,14 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
     return run();
 }
+// A chrono_ros handler from a description { kind, rate, topic, frame, ... }: clock, body,
+// tf, sensor, gps, camera, lidar, robotModel, driverInputs or viper. Sensor, GPS, camera and
+// lidar handlers take `filters`, the class names of the filters of their sensor, which
+// initialize() checks for the access filter. A tf handler registers `bodyTransforms`
+// [{ parent, parentName, parentFrame, child, childName, childFrame }], `frameTransforms`
+// [{ parent, parentName, parentFrame, frame: { position, rotation }, childFrame }] and
+// `urdf` with `urdfBodies`, then takes `bodies` (frames) in advance. robotModel takes
+// `model`, or `urdf`, `directory` and `compiledQuirks` (RobotModelHandler::from_urdf).
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
     const call = (json, payload, run) => rosCall(wasm, json, payload, run);
@@ -26336,6 +26689,19 @@ export async function createRosHandler(source, description) {
                 at += p.length;
             }
             return result;
+        },
+        /**
+         * ChROSHandler::Initialize: the endpoints that the handler opens,
+         * [{ topic, type, subscribe, reliable, latched, depth }]. Throws a
+         * RangeError with the class name of the missing access filter (a
+         * sensor handler whose `filters` lack it) or "config".
+         */
+        initialize() {
+            const length = wasm.ros_handler_initialize(id);
+            check(length > 0);
+            const result = JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length)));
+            if (result.error) throw new RangeError(result.error);
+            return result.endpoints;
         },
         /** The CDR bytes of a sample of the subscribed topic (driver inputs, Viper commands). */
         receive(bytes) {
@@ -26380,6 +26746,8 @@ export async function createRosManager(source, { nodeName = "", ...config } = {}
             check(index >= 0);
             return index;
         },
+        /** ChROSManager::SetChannelCapacity in bytes; throws after initialize or for a limit that the node refuses. */
+        setChannelCapacity: (simToNode, nodeToSim) => check(wasm.ros_manager_capacity(id, simToNode, nodeToSim) === 1),
         initialize: () => check(wasm.ros_manager_initialize(id) === 1),
         get initialized() {
             return wasm.ros_manager_initialized(id) === 1;
@@ -26463,7 +26831,7 @@ function netNode(wasm, config) {
         tick: now => wasm.net_tick(id, now),
         join: () => wasm.net_join(id),
         get admitted() {
-            return wasm.net_admitted(id);
+            return wasm.net_admitted(id) === 1;
         },
         transmit() {
             const length = wasm.net_transmit(id);
@@ -26531,6 +26899,67 @@ function netNode(wasm, config) {
         members: () => Array.from(new Uint32Array(take(wasm.net_list(id, 0)).buffer)),
         peers: () => Array.from(new Uint32Array(take(wasm.net_list(id, 1)).buffer)),
         dropped: () => wasm.net_dropped(id),
+        /**
+         * ChROSBridge::SetChannelCapacity: bytes of frames that may wait to be
+         * sent and of topic samples that may wait to be taken, each at most
+         * 24 MiB (the default) in Wasm. Throws a RangeError (code 2) with the
+         * limits unchanged above that, below one frame or below the bytes
+         * that wait now.
+         */
+        setChannelCapacity(simToNode, nodeToSim) {
+            status(wasm.net_set_capacity(id, simToNode, nodeToSim));
+        },
+        channelCapacity: () => [wasm.net_capacity(id, 0), wasm.net_capacity(id, 1)],
+        /**
+         * ChROSBridge::CreateSubscription: a ChROSSubscription of `topic` with
+         * { topic, typeName, receivedCount, processIncoming(callback), waitForMessage(pump, callback), close() }.
+         * processIncoming gives each received sample { from, bytes } of the
+         * topic to the callback and returns their number. waitForMessage
+         * polls, then calls pump() (drive the links) until a sample arrived
+         * (true) or pump returns false (false); a pump that returns false at
+         * once polls once, as a timeout of zero.
+         */
+        subscription(topic, typeName, depth = 10) {
+            check(typeof topic === "string" && typeof typeName === "string" && Number.isInteger(depth) && depth >= 0);
+            const t = text.encode(topic), y = text.encode(typeName);
+            check(t.length <= 1024 && y.length <= 1024);
+            const all = new Uint8Array(2 + t.length + y.length);
+            new DataView(all.buffer).setUint16(0, t.length, true);
+            all.set(t, 2);
+            all.set(y, 2 + t.length);
+            put(all);
+            const sub = wasm.ros_subscription_open(id, depth);
+            check(sub !== 0);
+            function processIncoming(callback = () => {}) {
+                const length = wasm.ros_subscription_poll(sub);
+                check(length >= 4);
+                const bytes = take(length);
+                const view = new DataView(bytes.buffer);
+                let at = 4;
+                for (let i = 0; i < word(view, 0); i++) {
+                    const size = word(view, at + 4);
+                    callback({ from: word(view, at), bytes: bytes.slice(at + 8, at + 8 + size) });
+                    at += 8 + size;
+                }
+                return word(view, 0);
+            }
+            return {
+                topic,
+                typeName,
+                get receivedCount() {
+                    return wasm.ros_subscription_received(sub);
+                },
+                processIncoming,
+                waitForMessage(pump, callback) {
+                    check(typeof pump === "function");
+                    for (;;) {
+                        if (processIncoming(callback) > 0) return true;
+                        if (!pump()) return false;
+                    }
+                },
+                close: () => wasm.ros_subscription_close(sub),
+            };
+        },
         close: () => wasm.net_close(id),
     };
 }
@@ -27641,6 +28070,30 @@ export async function parseAdams(source, text) {
     return { name, gravity, parts, joints, world };
 }
 
+// ChParserAdams settings, visual shapes, lists and text: program lines as for
+// adams::report::run_program (visualization, verbose, quirks, then shapes,
+// lists, get,NAME, report or console). Returns the rows, each an array
+// [kind, ...fields]; report and console rows keep the rest of the line as one
+// text field, getbody and getjoint rows the name as text.
+export async function adamsShapes(source, text, program) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && typeof program === "string" &&
+        program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
+    const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
+    check(typeof wasm.adams_shapes === "function");
+    const size = wasm.adams_shapes();
+    check(Number.isInteger(size) && size >= 0);
+    return (size === 0 ? "" : exchangeText(wasm, size)).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        const kind = line.slice(0, comma), rest = line.slice(comma + 1);
+        if (kind === "report" || kind === "console") return [kind, rest];
+        if (kind === "getbody" || kind === "getjoint") {
+            const at = rest.lastIndexOf(",");
+            return [kind, rest.slice(0, at), Number(rest.slice(at + 1))];
+        }
+        return [kind, ...rest.split(",").map(Number)];
+    });
+}
+
 // OpenSim 30000 rigid tree. Reference and joint frames are initial world
 // poses. massCenter is expressed in the body's reference frame. actuators
 // names the point and torque actuators that applyActuators loads.
@@ -27685,6 +28138,32 @@ export async function parseOpenSim(source, text, { compiledQuirks = false } = {}
     const skipped = records.filter(r => r[0] === "skipped").map(([, type, name]) => ({ type, name }));
     return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, controllers,
         skipped, applyActuators, world };
+}
+
+// ChParserOpenSim settings, shapes and text: program lines as for
+// opensim::shapes::run_program (friction, restitution, properties,
+// coefficients, collision, families, visualization, verbose, method, file,
+// quirks, then shapes, report or console). Returns the rows, each an array
+// [kind, ...fields]; report, console and mesh rows keep the rest of the line
+// as one text field. A refused setting gives a row ["reject", line].
+export async function openSimShapes(source, text, program) {
+    check(typeof text === "string" && text.length <= 8 * 1024 * 1024 && typeof program === "string" &&
+        program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
+    const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
+    check(typeof wasm.opensim_shapes === "function");
+    const size = wasm.opensim_shapes();
+    check(Number.isInteger(size) && size >= 0);
+    return (size === 0 ? "" : exchangeText(wasm, size)).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        const kind = line.slice(0, comma);
+        const rest = line.slice(comma + 1);
+        if (kind === "report" || kind === "console" || kind === "reject") return [kind, rest];
+        if (kind === "mesh") {
+            const at = rest.indexOf(",");
+            return [kind, Number(rest.slice(0, at)), rest.slice(at + 1)];
+        }
+        return [kind, ...rest.split(",").map(Number)];
+    });
 }
 
 // Marker playback of absolute body poses, one array per fixed time step.
@@ -28171,6 +28650,9 @@ function fmiComponent(wasm, variables) {
             check(Number.isFinite(current) && Number.isFinite(interval) && wasm.fmi_drive_step(current, interval));
         },
         time() { return wasm.fmi_drive_time(); },
+        // FMU_WheeledVehicle and the dynamometer are co-simulation units only.
+        isCosimulationAvailable() { return true; },
+        isModelExchangeAvailable() { return false; },
         terminate() { check(wasm.fmi_drive_terminate()); },
         reset() { wasm.fmi_drive_reset(); },
     };
@@ -28250,6 +28732,33 @@ export async function readModelDescription(source, xml) {
     return fmiRows(fmiText(wasm, size));
 }
 
+// The model description of FmuChronoComponentBase (FMI 2 or 3) from operations, in order:
+// ["add", name, type ("real", "integer", "boolean", "string"), value, unit, description,
+// causality, variability, initial ("" for the default)] (AddFmuVariable), ["family", kind
+// ("vec", "quat", "csys", "framemoving"), name, values, unit, unitDt, description, causality,
+// variability, initial] (the families of variables_vec), ["derivative", name, state,
+// dependencies] (addDerivative) and ["dependencies", name, dependencies] (addDependencies).
+// Returns the rows of readModelDescription; a refusal throws with the C++ message.
+export async function fmiExportDescription(source, { version = 2, modelIdentifier = "model", token = "token",
+    cosimulation = true, modelExchange = false, compiledQuirks = false } = {}, operations = []) {
+    check([2, 3].includes(version) && [cosimulation, modelExchange, compiledQuirks].every(b => typeof b === "boolean"));
+    check(Array.isArray(operations) && operations.length <= 100000 && operations.every(Array.isArray));
+    const text = s => { check(typeof s === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(s)); return s; };
+    const cell = v => {
+        if (Array.isArray(v)) return v.map(x => typeof x === "number" ? (check(Number.isFinite(x)), String(x)) : text(x)).join(" ");
+        if (typeof v === "boolean") return v ? "1" : "0";
+        if (typeof v === "number") { check(Number.isFinite(v)); return String(v); }
+        return text(v);
+    };
+    const head = ["exporter", version, text(modelIdentifier), text(token), cosimulation, modelExchange, compiledQuirks];
+    const program = [head, ...operations].map(op => op.map(cell).join("\t")).join("\n");
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.fmi_export_rows === "function");
+    const size = wasm.fmi_export_rows();
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiRows(fmiText(wasm, size));
+}
+
 // The modelDescription.xml that the C++ build writes for a Chrono::Vehicle unit:
 // FMU2cs_PathFollowerDriver, FMU2me_PathFollowerDriver, FMU2cs_ForceElementTire,
 // FMU2cs_Powertrain or FMU2cs_WheeledVehiclePtrain. File parameters start with
@@ -28284,6 +28793,21 @@ export async function createFmiForceElementTire(source, tire, { compiledQuirks =
 
 function fmiUnit(wasm, kind, compiledQuirks) {
     check(wasm.fmi_unit_new(kind, compiledQuirks));
+    const familyName = name => {
+        check(typeof name === "string" && name.length > 0 && name.length <= 256 && !/[\t\n\0\uD800-\uDFFF]/u.test(name));
+        return name;
+    };
+    const family = (kind, name) => {
+        writeText(wasm, familyName(name));
+        const n = wasm.fmi_unit_get_family(kind);
+        check(n > 0);
+        return Array.from(geometryResult(wasm, n));
+    };
+    const setFamily = (kind, name, values) => {
+        check(Array.isArray(values) && values.length === [3, 4, 7, 14][kind] && values.every(Number.isFinite));
+        writeText(wasm, [familyName(name), ...values.map(v => Object.is(v, -0) ? "-0" : String(v))].join("\t"));
+        check(wasm.fmi_unit_set_family(kind));
+    };
     const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
     const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
     const reference = name => {
@@ -28300,6 +28824,21 @@ function fmiUnit(wasm, kind, compiledQuirks) {
             check(!Number.isNaN(value));
             return value;
         },
+        // FmuChronoUnit family accessors: Vec { x, y, z } as [x, y, z], Quat as [e0, e1, e2, e3],
+        // Coordsys and Frame as { pos, rot }, FrameMoving as { pos, rot, posDt, rotDt }.
+        getVecVariable(name) { return family(0, name); },
+        setVecVariable(name, v) { setFamily(0, name, v); },
+        getQuatVariable(name) { return family(1, name); },
+        setQuatVariable(name, q) { setFamily(1, name, q); },
+        getCoordsysVariable(name) { const v = family(2, name); return { pos: v.slice(0, 3), rot: v.slice(3) }; },
+        setCoordsysVariable(name, { pos, rot }) { setFamily(2, name, [...pos, ...rot]); },
+        getFrameVariable(name) { return this.getCoordsysVariable(name); },
+        setFrameVariable(name, frame) { this.setCoordsysVariable(name, frame); },
+        getFrameMovingVariable(name) {
+            const v = family(3, name);
+            return { pos: v.slice(0, 3), rot: v.slice(3, 7), posDt: v.slice(7, 10), rotDt: v.slice(10) };
+        },
+        setFrameMovingVariable(name, { pos, rot, posDt, rotDt }) { setFamily(3, name, [...pos, ...rot, ...posDt, ...rotDt]); },
         doStep(current, interval) { check(wasm.fmi_unit_step(current, interval)); },
         time() { return wasm.fmi_unit_time(); },
         setTime(time) { check(wasm.fmi_unit_set_time(time)); },
@@ -30372,6 +30911,43 @@ export async function createVehicleModels(source) {
         if (n < 0) throw new RangeError(`unknown vehicle model entry: ${name}`);
         return pathString(wasm, n);
     }
+    // The NUL-separated INPUT of the tracked wrapper exports: the name and the options of trackedModel.
+    function trackedFields(name, options) {
+        check(typeof wasm.vehicle_model_tracked === "function" && typeof name === "string" && name.length > 0);
+        check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+        const choices = {
+            contactMethod: ["contact", ["nsc", "smc"]],
+            chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+            brake: ["brake", ["simple", "shafts"]],
+            trackShoe: ["shoe", ["singlePin", "doublePin", "bandBushing", "bandAncf"]],
+            doublePinShoe: ["connectors", ["oneConnector", "twoConnectors"]],
+            driveline: ["driveline", ["bds", "simple"]],
+            engine: ["engine", ["shafts", "simpleMap", "simple"]],
+            transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
+                "manualShafts"]],
+        };
+        const numbers = { position: ["position", 3], rotation: ["rotation", 4], speed: ["speed", 1],
+            aerodynamicDrag: ["drag", 3] };
+        const flags = { chassisFixed: "fixed", trackBushings: "trackBushings",
+            suspensionBushings: "suspensionBushings", trackStiffness: "trackStiffness", gyration: "gyration",
+            createTrack: "track", compiledQuirks: "quirks" };
+        const fields = [name];
+        for (const [key, value] of Object.entries(options)) {
+            if (Object.hasOwn(choices, key)) {
+                const code = choices[key][1].indexOf(value);
+                check(code >= 0);
+                fields.push(`${choices[key][0]}=${code}`);
+            } else if (Object.hasOwn(numbers, key)) {
+                const list = numbers[key][1] === 1 ? [value] : value;
+                check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+                fields.push(`${numbers[key][0]}=${list.join(",")}`);
+            } else {
+                check(Object.hasOwn(flags, key) && typeof value === "boolean");
+                fields.push(`${flags[key]}=${value ? 1 : 0}`);
+            }
+        }
+        return fields;
+    }
     return {
         classes() {
             return get(0).trim().split("\n").map(line => {
@@ -30396,6 +30972,76 @@ export async function createVehicleModels(source) {
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
+        },
+        // The data of a tracked part class of the M113 and Marder models besides its template numbers:
+        // { side (GetVehicleSide: "LEFT", "RIGHT"), mesh (GetMeshFile, relative to data/vehicle), guidePin (GetType:
+        // "CENTRAL_PIN", "LATERAL_PIN"), treadMeshName, armBushing ([linear stiffness, linear damping, rotational
+        // stiffness, rotational damping] of getArmBushingData with use_bushings) }, null where the class has none.
+        trackedPart(name) { return JSON.parse(get(8, name)); },
+        // The shapes that AddVisualizationAssets(vis) of a sprocket, track wheel or band shoe class adds, per body
+        // (the gear, the wheel, or the tread and its web segments); vis is "none", "primitives", "mesh" or
+        // "collision". A shape is a primitive of the template ({ type: "cylinder", ends, radius }, "box",
+        // "outline", "sphere", "mesh" with vertices and faces), { type: "meshFile", file, name } or
+        // { type: "gearMesh", radius, width, delta, name } (ChSprocket::CreateVisualizationMesh).
+        trackedPartVisuals(name, vis) {
+            const kinds = ["none", "primitives", "mesh", "collision"];
+            check(kinds.includes(vis));
+            return JSON.parse(get(9 + kinds.indexOf(vis), name));
+        },
+        // The tracked wrapper M113 or Marder with the options of its setters, Initialize'd in a system of its own:
+        // contactMethod ("nsc", "smc"), chassisFixed, chassisCollision ("none", "primitives", "hulls", "mesh"), brake
+        // ("simple", "shafts"), trackShoe ("singlePin", "doublePin", "bandBushing", "bandAncf"), doublePinShoe
+        // ("oneConnector", "twoConnectors"), driveline ("bds", "simple"), engine ("shafts", "simpleMap", "simple"),
+        // transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt", "manualShafts"),
+        // trackBushings, suspensionBushings, trackStiffness, gyration, createTrack, compiledQuirks (the brake of the
+        // compiled assemblies), position, rotation, speed (m/s) and aerodynamicDrag [cd, area m^2, air density
+        // kg/m^3]. Returns { shoes [left, right], fixed, velocity, bds, gyration, brakes ["simple"|"shafts" per
+        // side], engine, transmission (null when none), trackBushings, trackRsda, connectors, dragForce (N along x),
+        // bodies: [{ side (-1 chassis, 0 left, 1 right), kind, index, mass, position, rotation }] } with kind
+        // "chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe", "connector0",
+        // "connector1" or "web" (index shoe * 1000 + web). Options the port does not build yet throw.
+        trackedModel(name, options = {}) {
+            const fields = trackedFields(name, options);
+            writeText(wasm, fields.join("\0"));
+            const n = wasm.vehicle_model_tracked();
+            if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
+            const d = geometryResult(wasm, n);
+            const kinds = ["chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
+                "connector0", "connector1", "web"];
+            const parts = ["shafts", "simpleMap", "simple"];
+            const bodies = [];
+            for (let i = 16; i + 11 <= n; i += 11) {
+                bodies.push({ side: d[i], kind: kinds[d[i + 1]], index: d[i + 2], mass: d[i + 3],
+                    position: [d[i + 4], d[i + 5], d[i + 6]], rotation: [d[i + 7], d[i + 8], d[i + 9], d[i + 10]] });
+            }
+            return { shoes: [d[0], d[1]], fixed: d[2] === 1, velocity: [d[3], d[4], d[5]], bds: d[6] === 1,
+                gyration: d[7] === 1, brakes: [d[8], d[9]].map(b => (b === 1 ? "shafts" : "simple")),
+                engine: parts[d[10]] ?? null, transmission: parts[d[11]] ?? null, trackBushings: d[12] === 1,
+                trackRsda: d[13] === 1, connectors: d[14], dragForce: d[15], bodies };
+        },
+        // InstalledTracked::visual_shapes: the shapes that the Set*VisualizationType methods of the wrapper add
+        // after Initialize, with visualization { chassis, sprocket, idler, suspension, idlerWheel, roadWheel,
+        // roller, trackShoe } each "none" (the default), "primitives", "mesh" or "collision". Returns
+        // [{ side, kind, index, shape }] with the body codes of trackedModel and the shapes of trackedPartVisuals.
+        // The chassis and single-pin or double-pin shoes take only "none"; other types throw.
+        trackedModelVisuals(name, options = {}, visualization = {}) {
+            check(typeof wasm.vehicle_model_tracked_visuals === "function");
+            check(visualization && typeof visualization === "object");
+            const fields = trackedFields(name, options);
+            const keys = { chassis: "visChassis", sprocket: "visSprocket", idler: "visIdler",
+                suspension: "visSuspension", idlerWheel: "visIdlerWheel", roadWheel: "visRoadWheel",
+                roller: "visRoller", trackShoe: "visTrackShoe" };
+            const types = ["none", "primitives", "mesh", "collision"];
+            for (const [key, value] of Object.entries(visualization)) {
+                check(Object.hasOwn(keys, key) && types.includes(value));
+                fields.push(`${keys[key]}=${types.indexOf(value)}`);
+            }
+            writeText(wasm, fields.join("\0"));
+            const n = wasm.vehicle_model_tracked_visuals();
+            if (n < 0) throw new RangeError(`tracked model ${name} refused its options`);
+            const kinds = ["chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
+                "connector0", "connector1", "web"];
+            return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
@@ -32345,6 +32991,11 @@ export async function createAdaptiveSpeedController(source, options = {}) {
         },
         // The log rows: time, target speed, forward speed.
         ...dataCollection(wasm, op => wasm.adaptive_speed_collect(false, op), () => wasm.adaptive_speed_output(false)),
+        // `true`: the distance scaling and the braking test of the compiled C++ code; `false` (the default): the
+        // documented scaling.
+        setCompiledQuirks(compiledQuirks) {
+            check(typeof compiledQuirks === "boolean" && wasm.adaptive_speed_quirks(false, compiledQuirks));
+        },
         // `time` is used only by the log.
         advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt, time = 0) {
             check([targetSpeed, followingTime, minDistance, distance, dt, time].every(Number.isFinite));
@@ -32390,6 +33041,10 @@ export async function createAccDriver(source, path, options = {}) {
         },
         // The data collection of the speed controller.
         speedLog: dataCollection(wasm, op => wasm.adaptive_speed_collect(true, op), () => wasm.adaptive_speed_output(true)),
+        // The compiled C++ distance scaling of the speed controller (see createAdaptiveSpeedController).
+        setCompiledQuirks(compiledQuirks) {
+            check(typeof compiledQuirks === "boolean" && wasm.adaptive_speed_quirks(true, compiledQuirks));
+        },
         reset(frame) {
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
             check(wasm.acc_driver_reset());

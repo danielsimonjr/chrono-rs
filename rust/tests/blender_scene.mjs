@@ -99,7 +99,8 @@ put([0,0,0, 1,0,0, 0,1,0, 0,1,2]);
 assert.equal(wasm.visual_mesh_add(3,1,0), 0);
 put(pose);
 assert.equal(wasm.visual_add_instance(0,0), 0);
-const packet = [96,64,.125,0,0,1,1,1, ...pose,
+// Header: resolution, wire, item and asset axes, frame flag, cameras, lights, COG show and size.
+const packet = [96,64,.125,0,0,1,1,1, 0,.04, ...pose,
     -1,0,0,4,0,0,0,0,1,0,50,0,
     0,1,2,3,1,1,1,200,1, ...pose, 0,0];
 function submit(values) {
@@ -108,9 +109,16 @@ function submit(values) {
     return wasm.visual_blender_scene(0,1,1,1);
 }
 for (let i=0; i<packet.length; i++) assert.equal(submit(packet.slice(0,i)), 0);
-for (const [i,v] of [[5,2], [6,1025], [7,-1], [15,-2], [26,2], [27,1.5], [31,1.00000001], [35,NaN]]) {
+for (const [i,v] of [[5,2], [6,1025], [7,-1], [8,2], [17,-2], [28,2], [29,1.5], [33,1.00000001], [37,NaN]]) {
     const invalid = packet.slice();
     invalid[i] = v;
     assert.equal(submit(invalid), 0);
 }
 assert.ok(submit(packet)>0);
+// SetShowCOGs: a shown COG needs a positive size; the stored setting writes nothing.
+const shown = packet.slice();
+shown[8] = 1;
+shown[9] = 0.1;
+assert.ok(submit(shown) > 0);
+shown[9] = -1;
+assert.equal(submit(shown), 0);

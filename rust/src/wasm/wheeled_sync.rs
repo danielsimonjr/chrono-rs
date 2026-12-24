@@ -12,7 +12,7 @@ use super::{
 use crate::{
     archive::{Reader, Writer},
     math::{Frame, Quat, Vec3},
-    powertrain::{DriveMode, ShaftPowertrainSpec},
+    powertrain::{ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::Side,
@@ -127,9 +127,17 @@ fn commit(c: crate::coupled::Couplings, world: crate::physics::System, train: Tr
     COUPLINGS.with(|slot| slot.replace(c));
 }
 
+/// The engine and transmission files of [wheeled_sync_add].
+enum Power {
+    /// ChEngineShafts with a shaft transmission.
+    Shafts(ShaftPowertrainSpec),
+    /// ChEngineSimple or ChEngineSimpleMap with a simple transmission.
+    Simple(ConfiguredPowertrain),
+}
+
 /// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs.
-pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>)> {
+fn read_any_vehicle() -> Option<(VehicleSpec, Option<Power>)> {
     INPUT.with_borrow(|bytes| {
         let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
         let manifest = fields.next()?;
@@ -138,19 +146,41 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
         let parts = read_parts(fields)?;
         let power = match (engine.is_empty(), transmission.is_empty()) {
             (true, true) => None,
-            (false, false) => Some(ShaftPowertrainSpec::from_json(engine, transmission)?),
+            (false, false) => Some(match ShaftPowertrainSpec::from_json(engine, transmission) {
+                Some(spec) => Power::Shafts(spec),
+                None => Power::Simple(ConfiguredPowertrain::from_json(engine, transmission)?),
+            }),
             _ => return None,
         };
         Some((VehicleSpec::from_json(manifest, &parts)?, power))
     })
 }
 
+/// [read_any_vehicle] for the readers that take a shaft powertrain only.
+pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>)> {
+    match read_any_vehicle()? {
+        (spec, None) => Some((spec, None)),
+        (spec, Some(Power::Shafts(power))) => Some((spec, Some(power))),
+        (_, Some(Power::Simple(_))) => None,
+    }
+}
+
 /// Install a vehicle from the NUL-separated input: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs
-/// of the part catalog. The reference frame is placed at the pose, moving
-/// forward at `speed` m/s; the spindles start at rest. DATA receives the
+/// of the part catalog. The engine and transmission are shaft files
+/// (ChEngineShafts and a shaft transmission) or simple files
+/// (ChEngineSimple or ChEngineSimpleMap with ChAutomaticTransmissionSimpleMap
+/// or ChAutomaticTransmissionSimpleCVT). The reference frame is placed at the pose, moving
+/// forward at `speed` m/s, with the wheel angular velocities `omega_*` in
+/// rad/s and `compiled_quirks` 0 or 1 ([WheeledVehicle::install_spinning]:
+/// `SetInitWheelAngVel`). `create` 1, 2 or 3 creates the powertrain
+/// (bit 1), the tires (bit 2) or both of the manifest's `Powertrain` and
+/// `Tire Input File` keys from the part catalog
+/// ([WheeledVehicle::from_manifest_spinning]); the engine and transmission
+/// fields are empty then. DATA receives the
 /// body count, the chassis body, the four wheels (front left to rear right),
-/// the four hub brakes, the steering actuator and 1 with a powertrain or 0.
+/// the four hub brakes, the steering actuator, 1 with a powertrain or 0 and
+/// the driveshaft of the driveline.
 /// Returns the number of values, or 0 with the system unchanged, also while
 /// the bodies of an installed vehicle are in the world.
 #[no_mangle]
@@ -163,19 +193,59 @@ pub extern "C" fn wheeled_sync_add(
     qy: f64,
     qz: f64,
     speed: f64,
+    omega_fl: f64,
+    omega_fr: f64,
+    omega_rl: f64,
+    omega_rr: f64,
+    compiled_quirks: u32,
+    create: u32,
 ) -> usize {
-    let Some((spec, power)) = read_vehicle() else {
+    if compiled_quirks > 1 || create > 3 {
         return 0;
-    };
+    }
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
+    let omega = [omega_fl, omega_fr, omega_rl, omega_rr];
+    let quirks = compiled_quirks == 1;
     install(|world, train, couplings| {
-        WheeledVehicle::install(
-            &spec,
-            power.as_ref(),
-            (world, train, couplings),
-            frame,
-            speed,
-        )
+        let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
+        let systems = (&mut w, &mut t, &mut c);
+        let car = if create == 0 {
+            let (spec, power) = read_any_vehicle()?;
+            let (shafts, simple) = match power {
+                Some(Power::Shafts(spec)) => (Some(spec), None),
+                Some(Power::Simple(p)) => (None, Some(p)),
+                None => (None, None),
+            };
+            let mut car = WheeledVehicle::install_spinning(
+                &spec,
+                shafts.as_ref(),
+                systems,
+                frame,
+                speed,
+                omega,
+                quirks,
+            )?;
+            if let Some(p) = simple {
+                car.initialize_simple_powertrain(p)?;
+            }
+            car
+        } else {
+            INPUT.with_borrow(|bytes| {
+                let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+                let manifest = fields.next()?;
+                let power = [fields.next()?, fields.next()?];
+                if power.iter().any(|f| !f.is_empty()) {
+                    return None;
+                }
+                let parts = read_parts(fields)?;
+                let flags = (create & 1 == 1, create & 2 == 2);
+                WheeledVehicle::from_manifest_spinning(
+                    manifest, &parts, flags, systems, frame, speed, omega, quirks,
+                )
+            })?
+        };
+        (*world, *train, *couplings) = (w, t, c);
+        Some(car)
     })
 }
 
@@ -213,7 +283,9 @@ pub(super) fn install(
         data.extend(car.car.wheels.map(|id| id as f64));
         data.extend(car.car.brakes.map(|id| id as f64));
         data.push(car.car.steering.actuator() as f64);
-        data.push(f64::from(u8::from(car.power.is_some())));
+        let power = car.power.is_some() || car.simple_powertrain().is_some();
+        data.push(f64::from(u8::from(power)));
+        data.push(car.car.line.drive as f64);
         let id = INSTALLS.get() + 1;
         INSTALLS.set(id);
         VEHICLE.set(Some(Installed {
@@ -422,12 +494,76 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
     .unwrap_or(0)
 }
 
+/// The queries of a simple powertrain after the last synchronization: the
+/// gear, the engine GetMotorSpeed (rad/s) and GetOutputMotorshaftTorque
+/// (N·m), the transmission GetOutputMotorshaftSpeed (rad/s) and
+/// GetOutputDriveshaftTorque (N·m) and the gear ratio. Returns the count 6,
+/// or 0 without a vehicle or a simple powertrain.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_simple_powertrain() -> usize {
+    let row = with_vehicle(|car| {
+        let p = car.simple_powertrain()?;
+        let q = p.queries();
+        Some([
+            f64::from(p.gear()),
+            q.motor_speed,
+            q.motorshaft_torque,
+            q.motorshaft_speed,
+            q.driveshaft_torque,
+            q.gear_ratio,
+        ])
+    })
+    .flatten();
+    let Some(row) = row else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(row);
+        data.len()
+    })
+}
+
+/// Set the state of the simple powertrain as a checkpoint restores it
+/// (WheeledVehicle::set_simple_powertrain_state): the gear, the engine
+/// motor speed (rad/s) and motorshaft torque (N·m), the transmission
+/// motorshaft speed (rad/s) and driveshaft torque (N·m) of an update. The
+/// gear must be a whole number. A CVT keeps the ratio of `ratio`; a map
+/// takes that of the gear. False, with the vehicle unchanged, without a
+/// simple powertrain or for a state that the powertrain refuses.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_simple_powertrain_state(
+    gear: f64,
+    motor_speed: f64,
+    motor_torque: f64,
+    motorshaft_speed: f64,
+    driveshaft_torque: f64,
+    ratio: f64,
+) -> bool {
+    if gear.fract() != 0. || gear.abs() > 64. {
+        return false;
+    }
+    let gear = gear as i32;
+    let last = PowertrainQueries {
+        motor_speed,
+        motorshaft_torque: motor_torque,
+        driveshaft_torque,
+        motorshaft_speed,
+        gear,
+        gear_ratio: ratio,
+        ..PowertrainQueries::default()
+    };
+    with_vehicle(|car| car.set_simple_powertrain_state(gear, last).is_some()).unwrap_or(false)
+}
+
 /// DATA receives the reference frame position (m) and rotation (w, x, y, z),
 /// the forward speed (m/s), the four spindle omegas (rad/s), the gear, the
 /// engine motorshaft, transmission motorshaft and driveline driveshaft
 /// speeds (rad/s), the powertrain output torque (N·m) and the vehicle mass
-/// (kg). Without a powertrain the gear, the two motorshaft speeds and the
-/// torque are 0. Returns the count, or 0 without a vehicle.
+/// (kg). A simple powertrain gives its queries of the last update: the
+/// engine GetMotorSpeed, the transmission GetOutputMotorshaftSpeed and the
+/// GetOutputTorque that the next synchronization applies. Without a
+/// powertrain the gear, the two motorshaft speeds and the torque are 0. Returns the count, or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_state() -> usize {
     with_vehicle(|car| {
@@ -438,15 +574,19 @@ pub extern "C" fn wheeled_sync_state() -> usize {
                     let (p, q) = (frame.position, frame.rotation);
                     let mut row = vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?];
                     row.extend(car.spindle_omegas(train)?);
-                    let (gear, engine, motor, torque) = match &car.power {
-                        Some(power) => (
+                    let (gear, engine, motor) = match (&car.power, car.simple_powertrain()) {
+                        (Some(power), _) => (
                             f64::from(power.gear(train)?),
                             train.shafts.get(power.engine_motor)?.speed,
                             train.shafts.get(power.motor)?.speed,
-                            power.output_torque(train)?,
                         ),
-                        None => (0., 0., 0., 0.),
+                        (None, Some(p)) => {
+                            let q = p.queries();
+                            (f64::from(p.gear()), q.motor_speed, q.motorshaft_speed)
+                        }
+                        (None, None) => (0., 0., 0.),
                     };
+                    let torque = car.powertrain_output_torque(train)?;
                     let drive = train.shafts.get(car.car.line.drive)?.speed;
                     row.extend([gear, engine, motor, drive, torque, car.mass(world)?]);
                     Some(row)
@@ -507,7 +647,9 @@ pub extern "C" fn wheeled_sync_wheelbase() -> f64 {
 
 /// Switch a property of the vehicle on (1) or off (0): `what` 0 brake
 /// locking, 1 chassis contact, 2 contact of the chassis with the wheels, 3
-/// wheel contact. Returns false, with the scene unchanged, for invalid input.
+/// wheel contact, 4 brake locking with the compiled quirks
+/// ([WheeledVehicle::enable_brake_locking_with]). Returns false, with the
+/// scene unchanged, for invalid input.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
     let on = match state {
@@ -521,6 +663,7 @@ pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
             1 => car.set_chassis_collide(world, on),
             2 => car.set_chassis_vehicle_collide(world, on),
             3 => car.set_wheel_collide(world, on),
+            4 => car.enable_brake_locking_with(world, on, true),
             _ => None,
         })
     })

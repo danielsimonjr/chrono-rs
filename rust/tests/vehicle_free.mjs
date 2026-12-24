@@ -126,7 +126,7 @@ for (const [fixture, amplitude, limit, road] of [
         if (line) {
             const bevel = system.gearboxReactions(line.gears[0]);
             const p = train.differentialPower(line.differentials[0], line.locks[0]);
-            const torque = system.spindleTorques(line);
+            const torque = system.drivelineSpindleTorques(line);
             if (!locking) {
                 assert.equal(torque[0], torque[1]);
                 assert.ok(p.lockLoss === 0);

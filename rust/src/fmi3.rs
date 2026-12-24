@@ -630,6 +630,13 @@ impl Exporter {
         self.version
     }
 
+    /// The family of each family name (`variables_vec` and its siblings of the C++
+    /// class: the names of the vector, quaternion, coordinate-system and moving-frame
+    /// variables), which `declare_derivative` and `declare_dependencies` expand.
+    pub fn families(&self) -> &BTreeMap<String, FamilyKind> {
+        &self.families
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -983,4 +990,124 @@ impl Description {
     pub fn to_xml(&self) -> String {
         write::xml(self)
     }
+}
+
+/// Most lines of a program of [exporter_from_program].
+pub const MAX_EXPORT_LINES: usize = 100_000;
+
+/// Build a model description from a line program, for hosts that cannot hold an
+/// [`Exporter`], such as the Wasm module. Fields are separated by tabs. The first line
+/// is `exporter version(2|3) model_identifier token cosim(0|1) modex(0|1)
+/// compiled_quirks(0|1)`; then `add name type(real|integer|boolean|string) value unit
+/// description causality variability initial` (`AddFmuVariable`; an empty initial is the
+/// default), `family kind(vec|quat|csys|framemoving) name values unit unit_dt description
+/// causality variability initial` (the values separated by spaces), `derivative name
+/// state dependencies` (`addDerivative`) and `dependencies name dependencies`
+/// (`addDependencies`), the dependencies separated by spaces. Returns the canonical rows
+/// of [`Description::rows_text`], or the message of the first refusal (a malformed line,
+/// a refused variable or declaration, more than [`MAX_TEXT`] bytes or
+/// [`MAX_EXPORT_LINES`] lines).
+pub fn exporter_from_program(program: &str) -> Result<String, String> {
+    if program.len() > MAX_TEXT || program.lines().nth(MAX_EXPORT_LINES).is_some() {
+        return Err("program above the limits".into());
+    }
+    let bad = |line: &str| format!("malformed line: {line}");
+    let mut lines = program.lines();
+    let first = lines.next().unwrap_or_default();
+    let flag = |s: &str| match s {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    };
+    let mut e = match first.split('\t').collect::<Vec<_>>().as_slice() {
+        ["exporter", version, model, token, cosim, modex, quirks] => {
+            let version = match *version {
+                "2" => Version::Fmi2,
+                "3" => Version::Fmi3,
+                _ => return Err(bad(first)),
+            };
+            let (Some(c), Some(m), Some(q)) = (flag(cosim), flag(modex), flag(quirks)) else {
+                return Err(bad(first));
+            };
+            let mut e = Exporter::new(version, model, token, c, m);
+            e.compiled_quirks = q;
+            e
+        }
+        _ => return Err(bad(first)),
+    };
+    let initial = |s: &str| -> Result<Option<Initial>, ()> {
+        if s.is_empty() {
+            Ok(None)
+        } else {
+            Initial::parse(s).map(Some).ok_or(())
+        }
+    };
+    for line in lines {
+        let f: Vec<&str> = line.split('\t').collect();
+        let list =
+            |s: &str| -> Vec<String> { s.split_ascii_whitespace().map(str::to_owned).collect() };
+        match f.as_slice() {
+            ["add", name, ty, value, unit, description, causality, variability, init] => {
+                let value = match *ty {
+                    "real" => value
+                        .parse()
+                        .ok()
+                        .filter(|x: &f64| x.is_finite())
+                        .map(Value::Real),
+                    "integer" => value.parse().ok().map(Value::Integer),
+                    "boolean" => flag(value).map(Value::Boolean),
+                    "string" => Some(Value::Text((*value).to_owned())),
+                    _ => None,
+                };
+                let (Some(value), Some(c), Some(v), Ok(i)) = (
+                    value,
+                    Causality::parse(causality),
+                    Variability::parse(variability),
+                    initial(init),
+                ) else {
+                    return Err(bad(line));
+                };
+                e.add(name, value, unit, description, c, v, i)?;
+            }
+            ["family", kind, name, values, unit, unit_dt, description, causality, variability, init] =>
+            {
+                let x: Option<Vec<f64>> = values
+                    .split_ascii_whitespace()
+                    .map(|s| s.parse().ok().filter(|x: &f64| x.is_finite()))
+                    .collect();
+                let x = x.ok_or_else(|| bad(line))?;
+                let v3 = |a: &[f64]| [a[0], a[1], a[2]];
+                let v4 = |a: &[f64]| [a[0], a[1], a[2], a[3]];
+                let family = match (*kind, x.len()) {
+                    ("vec", 3) => Family::Vector(v3(&x)),
+                    ("quat", 4) => Family::Quaternion(v4(&x)),
+                    ("csys", 7) => Family::Coordsys(v3(&x), v4(&x[3..])),
+                    ("framemoving", 14) => {
+                        Family::FrameMoving(v3(&x), v4(&x[3..]), v3(&x[7..]), v4(&x[10..]))
+                    }
+                    _ => return Err(bad(line)),
+                };
+                let (Some(c), Some(v), Ok(i)) = (
+                    Causality::parse(causality),
+                    Variability::parse(variability),
+                    initial(init),
+                ) else {
+                    return Err(bad(line));
+                };
+                e.add_family(&family, name, unit, unit_dt, description, c, v, i)?;
+            }
+            ["derivative", name, state, deps] => {
+                let deps = list(deps);
+                let refs: Vec<&str> = deps.iter().map(String::as_str).collect();
+                e.declare_derivative(name, state, &refs)?;
+            }
+            ["dependencies", name, deps] => {
+                let deps = list(deps);
+                let refs: Vec<&str> = deps.iter().map(String::as_str).collect();
+                e.declare_dependencies(name, &refs)?;
+            }
+            _ => return Err(bad(line)),
+        }
+    }
+    Ok(e.description()?.rows_text())
 }

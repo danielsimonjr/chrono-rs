@@ -9,7 +9,7 @@
 //! in registration order. The handlers take different simulation inputs,
 //! so the caller advances each handler in a closure and returns its
 //! publications; the manager publishes them.
-use super::handlers::{publish, HandlerError, Publication};
+use super::handlers::{publish, Endpoint, HandlerError, Publication};
 use crate::net::{NetError, Node};
 
 /// ChROSHandler: the part of a handler that the manager needs.
@@ -19,6 +19,10 @@ pub trait RosHandler {
     fn update_rate(&self) -> f64;
     /// ChROSHandler::GetTickCount.
     fn tick_count(&self) -> u64;
+    /// ChROSHandler::Initialize: the publishers and the subscription that
+    /// the handler opens, or the reason it cannot start (a sensor without
+    /// its access filter, an invalid topic).
+    fn initialize(&self) -> Result<Vec<Endpoint>, HandlerError>;
     /// The topic of a subscribing handler (the CreateSubscription of its
     /// Initialize).
     fn subscription(&self) -> Option<&str> {
@@ -36,6 +40,9 @@ impl<T: RosHandler + ?Sized> RosHandler for Box<T> {
     }
     fn tick_count(&self) -> u64 {
         (**self).tick_count()
+    }
+    fn initialize(&self) -> Result<Vec<Endpoint>, HandlerError> {
+        (**self).initialize()
     }
     fn subscription(&self) -> Option<&str> {
         (**self).subscription()
@@ -57,6 +64,8 @@ pub enum ManagerError {
     Publish(usize, NetError),
     /// The node refused the subscription of the handler with this index.
     Subscribe(usize, NetError),
+    /// The node refused a channel capacity.
+    Capacity(NetError),
 }
 
 /// Depth of the subscriptions, the default QoS of ChROSBridge::CreateSubscription.
@@ -70,6 +79,27 @@ pub struct RosManager<H> {
     name: String,
     handlers: Vec<H>,
     initialized: bool,
+}
+
+/// Subscribe the node to the subscription endpoints of the handlers. The
+/// topics are checked first, so that a refusal leaves the node as it was.
+fn subscribe(node: &mut Node, endpoints: &[(usize, Vec<Endpoint>)]) -> Result<(), ManagerError> {
+    let topics: Vec<(usize, &str)> = endpoints
+        .iter()
+        .flat_map(|(i, list)| {
+            list.iter()
+                .filter(|e| e.subscribe)
+                .map(|e| (*i, e.topic.as_str()))
+        })
+        .collect();
+    if let Some(&(i, _)) = topics.iter().find(|(_, t)| t.is_empty() || t.len() > 1024) {
+        return Err(ManagerError::Subscribe(i, NetError::Frame));
+    }
+    for (i, topic) in topics {
+        node.subscribe(topic, SUBSCRIPTION_DEPTH)
+            .map_err(|e| ManagerError::Subscribe(i, e))?;
+    }
+    Ok(())
 }
 
 /// ROS 2 node names: 1 to 255 bytes of ASCII letters, digits and
@@ -120,20 +150,38 @@ impl<H: RosHandler> RosManager<H> {
     }
 
     /// ChROSManager::RegisterHandler. Before initialize the handler waits
-    /// for it; after, it subscribes at once. Returns its index.
+    /// for it; after, it initializes at once and a handler that fails is not
+    /// kept (the C++ pops it and throws). Returns its index.
     pub fn register(&mut self, node: &mut Node, handler: H) -> Result<usize, ManagerError> {
         let index = self.handlers.len();
         if index >= Self::MAX_HANDLERS {
             return Err(ManagerError::Config);
         }
         if self.initialized {
-            if let Some(topic) = handler.subscription() {
-                node.subscribe(topic, SUBSCRIPTION_DEPTH)
-                    .map_err(|e| ManagerError::Subscribe(index, e))?;
-            }
+            let endpoints = handler
+                .initialize()
+                .map_err(|e| ManagerError::Handler(index, e))?;
+            subscribe(node, &[(index, endpoints)])?;
         }
         self.handlers.push(handler);
         Ok(index)
+    }
+
+    /// ChROSManager::SetChannelCapacity: the outbound and inbound byte
+    /// limits of the node ([Node::set_channel_capacity]). As in C++ only
+    /// before [Self::initialize]: `Err(ManagerError::Config)` then, and no
+    /// change; a limit that the node refuses is `ManagerError::Capacity`.
+    pub fn set_channel_capacity(
+        &self,
+        node: &mut Node,
+        sim_to_node: usize,
+        node_to_sim: usize,
+    ) -> Result<(), ManagerError> {
+        if self.initialized {
+            return Err(ManagerError::Config);
+        }
+        node.set_channel_capacity(sim_to_node, node_to_sim)
+            .map_err(ManagerError::Capacity)
     }
 
     /// ChROSManager::Initialize: subscribe the topics of the subscribing
@@ -143,21 +191,16 @@ impl<H: RosHandler> RosManager<H> {
         if self.initialized {
             return Ok(());
         }
-        let topics: Vec<(usize, &str)> = self
+        // Every handler initializes before the first subscription, so that a
+        // failure (C++: "handler i failed to initialize") leaves the node as
+        // it was.
+        let endpoints = self
             .handlers
             .iter()
             .enumerate()
-            .filter_map(|(i, h)| Some((i, h.subscription()?)))
-            .collect();
-        // Check all topics before the first subscription, so that a refusal
-        // leaves the node as it was.
-        if let Some(&(i, _)) = topics.iter().find(|(_, t)| t.is_empty() || t.len() > 1024) {
-            return Err(ManagerError::Subscribe(i, NetError::Frame));
-        }
-        for (i, topic) in topics {
-            node.subscribe(topic, SUBSCRIPTION_DEPTH)
-                .map_err(|e| ManagerError::Subscribe(i, e))?;
-        }
+            .map(|(i, h)| Ok((i, h.initialize().map_err(|e| ManagerError::Handler(i, e))?)))
+            .collect::<Result<Vec<_>, ManagerError>>()?;
+        subscribe(node, &endpoints)?;
         if !node.admitted() {
             node.join();
         }

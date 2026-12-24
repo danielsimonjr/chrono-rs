@@ -14,9 +14,12 @@ use crate::{controller::PathSteering, kinematics::MovingFrame, vehicle_json::Obj
 /// two values. This port evaluates `gap * (d - d_min) / (gap - d_min)`. A
 /// distance not above the minimum distance applies full braking, as the C++
 /// comment says. The C++ code compares the scaled distance instead.
+/// [Self::set_compiled_quirks] gives both C++ results
+/// (ChAdaptiveSpeedController.cpp:89 and :115).
 #[derive(Clone, Debug)]
 pub struct AdaptiveSpeedController {
     gains: [f64; 3],
+    compiled_quirks: bool,
     speed: f64,
     err: f64,
     integral: f64,
@@ -37,6 +40,7 @@ impl AdaptiveSpeedController {
     pub fn new(gains: [f64; 3]) -> Option<Self> {
         gains.into_iter().all(f64::is_finite).then_some(Self {
             gains,
+            compiled_quirks: false,
             speed: 0.,
             err: 0.,
             integral: 0.,
@@ -59,6 +63,19 @@ impl AdaptiveSpeedController {
             }
             None => false,
         }
+    }
+
+    /// With `true`, the distance scaling `(gap * d - d_min) / (gap - d_min)`
+    /// and the braking test on the scaled distance of the compiled C++ code;
+    /// with `false` (the default), the documented scaling and the test on
+    /// the measured distance.
+    pub fn set_compiled_quirks(&mut self, compiled_quirks: bool) {
+        self.compiled_quirks = compiled_quirks;
+    }
+
+    /// Whether the compiled C++ scaling is used.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// Forward speed at the last reset or advance.
@@ -124,7 +141,9 @@ impl AdaptiveSpeedController {
             return None;
         }
         let desired_gap = target_speed / time_gap;
-        let scaled = if desired_gap > min_distance {
+        let scaled = if desired_gap > min_distance && self.compiled_quirks {
+            (desired_gap * distance - min_distance) / (desired_gap - min_distance)
+        } else if desired_gap > min_distance {
             desired_gap * (distance - min_distance) / (desired_gap - min_distance)
         } else {
             distance
@@ -140,7 +159,12 @@ impl AdaptiveSpeedController {
         let derivative = (err - self.err) / step;
         let integral = self.integral + (err + self.err) * step / 2.;
         let [kp, ki, kd] = self.gains;
-        let output = if distance > min_distance {
+        let compared = if self.compiled_quirks {
+            scaled
+        } else {
+            distance
+        };
+        let output = if compared > min_distance {
             kp * err + ki * integral + kd * derivative
         } else {
             -1.
