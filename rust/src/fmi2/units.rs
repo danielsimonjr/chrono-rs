@@ -5,7 +5,8 @@
 //! state, the access rules of `FmuVariable::IsSetAllowed`, the pre- and post-step
 //! callbacks around `DoStep` and `GetDerivatives`, and the model description that
 //! the C++ writes at build time. Value references are those of that description.
-use crate::fmi3::{Description, Exporter, MachineState, Type, Value};
+use crate::fmi3::{Description, Exporter, FamilyKind, MachineState, Type, Value};
+use crate::math::{Frame, Quat, Vec3};
 
 /// Largest number of internal steps of one communication interval.
 pub const MAX_STEPS: f64 = 1e5;
@@ -191,5 +192,113 @@ impl<M: Model> Component<M> {
 
     pub fn terminate(&mut self) -> Option<()> {
         (self.state == MachineState::StepCompleted).then(|| self.state = MachineState::Terminated)
+    }
+}
+
+/// The family accessors of `FmuChronoUnit` (ChFmuForgeImport.h, FMI 2 and FMI 3): a
+/// ChVector3d is `name.x|y|z`, a ChQuaternion `name.e0..e3`, a ChCoordsys or ChFrame
+/// `name.pos` and `name.rot`, a ChFrameMoving also `name.pos_dt` and `name.rot_dt`, all
+/// Real (Float64) variables of the unit.
+impl<M: Model + Clone> Component<M> {
+    /// The values of a family member, in the order of [`FamilyKind::components`]. `None`
+    /// if a component is missing or not Real.
+    pub fn get_family(&self, kind: FamilyKind, name: &str) -> Option<Vec<f64>> {
+        self.description
+            .family_references(kind, name)?
+            .into_iter()
+            .map(|r| match self.get(Type::Float64, r)? {
+                Value::Real(x) => Some(x),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Set the components of a family member in order. A missing component, a refused
+    /// variable or a refused value leaves the component unchanged (the C++ class stops
+    /// at the first refusal with the earlier components set).
+    pub fn set_family(&mut self, kind: FamilyKind, name: &str, values: &[f64]) -> Option<()> {
+        let references = self.description.family_references(kind, name)?;
+        if values.len() != references.len() {
+            return None;
+        }
+        let saved = self.model.clone();
+        for (r, &x) in references.iter().zip(values) {
+            if self.set(Type::Float64, *r, Value::Real(x)).is_none() {
+                self.model = saved;
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// `GetVecVariable`.
+    pub fn get_vec(&self, name: &str) -> Option<Vec3> {
+        let v = self.get_family(FamilyKind::Vector, name)?;
+        Some(Vec3::new(v[0], v[1], v[2]))
+    }
+
+    /// `SetVecVariable`.
+    pub fn set_vec(&mut self, name: &str, v: Vec3) -> Option<()> {
+        self.set_family(FamilyKind::Vector, name, &[v.x, v.y, v.z])
+    }
+
+    /// `GetQuatVariable`.
+    pub fn get_quat(&self, name: &str) -> Option<Quat> {
+        let q = self.get_family(FamilyKind::Quaternion, name)?;
+        Some(Quat::new(q[0], q[1], q[2], q[3]))
+    }
+
+    /// `SetQuatVariable`.
+    pub fn set_quat(&mut self, name: &str, q: Quat) -> Option<()> {
+        self.set_family(FamilyKind::Quaternion, name, &[q.w, q.x, q.y, q.z])
+    }
+
+    /// `GetCoordsysVariable`; also `GetFrameVariable`, whose ChFrame is built from it.
+    pub fn get_coordsys(&self, name: &str) -> Option<Frame> {
+        let c = self.get_family(FamilyKind::Coordsys, name)?;
+        Some(Frame::new(
+            Vec3::new(c[0], c[1], c[2]),
+            Quat::new(c[3], c[4], c[5], c[6]),
+        ))
+    }
+
+    /// `SetCoordsysVariable`; also `SetFrameVariable`, which sets the coordinate system
+    /// of the frame.
+    pub fn set_coordsys(&mut self, name: &str, frame: Frame) -> Option<()> {
+        let (p, q) = (frame.position, frame.rotation);
+        self.set_family(
+            FamilyKind::Coordsys,
+            name,
+            &[p.x, p.y, p.z, q.w, q.x, q.y, q.z],
+        )
+    }
+
+    /// `GetFrameMovingVariable`: the frame, `pos_dt` and `rot_dt`.
+    pub fn get_frame_moving(&self, name: &str) -> Option<(Frame, Vec3, Quat)> {
+        let f = self.get_family(FamilyKind::FrameMoving, name)?;
+        Some((
+            Frame::new(
+                Vec3::new(f[0], f[1], f[2]),
+                Quat::new(f[3], f[4], f[5], f[6]),
+            ),
+            Vec3::new(f[7], f[8], f[9]),
+            Quat::new(f[10], f[11], f[12], f[13]),
+        ))
+    }
+
+    /// `SetFrameMovingVariable`: the frame, `pos_dt` and `rot_dt`.
+    pub fn set_frame_moving(
+        &mut self,
+        name: &str,
+        frame: Frame,
+        pos_dt: Vec3,
+        rot_dt: Quat,
+    ) -> Option<()> {
+        let (p, q) = (frame.position, frame.rotation);
+        let values = [
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, pos_dt.x, pos_dt.y, pos_dt.z, rot_dt.w, rot_dt.x,
+            rot_dt.y, rot_dt.z,
+        ];
+        self.set_family(FamilyKind::FrameMoving, name, &values)
     }
 }

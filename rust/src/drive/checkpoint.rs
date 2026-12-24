@@ -29,8 +29,15 @@ impl Drive {
                 max_torque,
                 modulation,
                 can_lock,
+                locked,
             } => {
-                w.u8(5)?;
+                // Tag 18: locked while locking is disabled, the one state in
+                // which the lock does not follow from the command.
+                w.u8(if locked == (can_lock && modulation > 0.99) {
+                    5
+                } else {
+                    18
+                })?;
                 w.f64(max_torque)?;
                 w.f64(modulation)?;
                 w.bool(can_lock)
@@ -220,16 +227,21 @@ impl Drive {
                     helix,
                 }
             }
-            5 if speed == 0. && limit.is_none() => {
+            tag @ (5 | 18) if speed == 0. && limit.is_none() => {
                 let max_torque = r.f64()?;
                 let modulation = r.f64()?;
                 if max_torque <= 0. || !(0.0..=1.).contains(&modulation) {
                     return None;
                 }
+                let can_lock = r.bool()?;
+                if tag == 18 && can_lock {
+                    return None;
+                }
                 Kind::Brake {
                     max_torque,
                     modulation,
-                    can_lock: r.bool()?,
+                    can_lock,
+                    locked: tag == 18 || (can_lock && modulation > 0.99),
                 }
             }
             tag @ (6 | 8 | 17) if speed == 0. && limit.is_none() => {
@@ -482,6 +494,44 @@ mod tests {
     }
 
     #[test]
+    fn a_brake_locked_with_locking_disabled_keeps_its_lock() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        let mut brake = Drive::brake(0, 1, Vec3::X, 500., true, &bodies).unwrap();
+        assert!(brake.set_braking(1.) && brake.set_can_lock(false));
+        assert!(brake.brake_state().unwrap().locked);
+        let restored = restore(brake, &bodies).unwrap();
+        assert_eq!(restored, brake);
+        assert!(brake.set_braking(0.5));
+        assert!(brake.brake_state().unwrap().locked);
+        assert_eq!(restore(brake, &bodies), Some(brake));
+        assert!(brake.set_can_lock(true) && brake.set_braking(0.5));
+        assert!(!brake.brake_state().unwrap().locked);
+        // The tag of that state is refused with locking enabled.
+        for can_lock in [false, true] {
+            let mut w = Writer::new(*b"TEST");
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.vec3(brake.axis_a).unwrap();
+            w.f64(0.).unwrap();
+            w.bool(false).unwrap();
+            w.u8(18).unwrap();
+            w.f64(500.).unwrap();
+            w.f64(0.5).unwrap();
+            w.bool(can_lock).unwrap();
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, *b"TEST").unwrap();
+            let read = Drive::read(&mut r, &bodies);
+            assert_eq!(read.is_some(), !can_lock);
+            if let Some(d) = read {
+                assert!(d.brake_state().unwrap().locked);
+            }
+        }
+    }
+
+    #[test]
     fn brake_records_validate_commands_and_motor_fields() {
         let bodies = [
             Body::new(1., Vec3::ZERO).unwrap(),
@@ -495,6 +545,7 @@ mod tests {
             max_torque,
             modulation,
             can_lock: true,
+            locked: false,
         };
         for invalid in [
             Drive { speed: 1., ..brake },

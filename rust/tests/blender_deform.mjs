@@ -98,7 +98,7 @@ load(identity);
 assert.equal(wasm.visual_add_instance(0,false),0);
 const packet = [1,0, 3,1,1,1, ...triangle, 1,0,0, 0,1,0, 0,0,1, 0,3,0, 0,0, 1,0, 0,1];
 function submit(update, size = update.length) {
-    load([...update, 0,0,.001,0,0,0,0,0, ...identity,0,0]);
+    load([...update, 0,0,.001,0,0,0,0,0, 0,.04, ...identity,0,0]);
     wasm.input_buffer(0);
     return wasm.visual_blender_dynamic(0,1,false,1,0,size);
 }

@@ -38,6 +38,9 @@ for (const row of csv) {
             assert.ok(e <= POINT_TOL, `${row}: ${a}`);
             pointErr = Math.max(pointErr, e);
         });
+    } else if (kind === "radians") {
+        // GPScoord::lat_rad and lon_rad, exactly.
+        assert.deepEqual(gps.radians({ lat: f[0], lon: f[1] }), [f[2], f[3]], row);
     } else if (kind === "count") {
         assert.equal(curves[f[0]].length, f[1], row);
     } else if (kind === "curve") {
@@ -48,7 +51,8 @@ for (const row of csv) {
         });
     } else assert.fail(row);
 }
-assert.equal(csv.length, 42);
+assert.equal(csv.length, 50);
+assert.throws(() => gps.radians({ lat: NaN, lon: 0 }));
 
 // The documented behaviour closes a Bezier file when asked.
 assert.equal(gps.curveFromText(three, 0, true).length, 4);

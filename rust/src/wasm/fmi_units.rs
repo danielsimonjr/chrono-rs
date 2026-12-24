@@ -9,7 +9,7 @@ use crate::{
         units::{Component, Model},
         vehicle_units,
     },
-    fmi3::{Description, Type, Value, MAX_TEXT},
+    fmi3::{Description, FamilyKind, Type, Value, MAX_TEXT},
 };
 use std::cell::RefCell;
 
@@ -149,6 +149,72 @@ pub extern "C" fn fmi_unit_derivatives() -> usize {
         }
         None => 0,
     }
+}
+
+/// The description rows of an exporter program (see
+/// `fmi3::exporter_from_program`) in the input buffer: the byte count, or minus
+/// the byte count of the refusal message.
+#[no_mangle]
+pub extern "C" fn fmi_export_rows() -> isize {
+    let built = match input_text(MAX_TEXT) {
+        Some(text) => crate::fmi3::exporter_from_program(&text),
+        None => Err("program is not UTF-8 or above 4 MiB".to_owned()),
+    };
+    match built {
+        Ok(rows) => put_text(rows) as isize,
+        Err(e) => -(put_text(e) as isize),
+    }
+}
+
+/// Longest family name of the family accessors, in bytes.
+const MAX_FAMILY_NAME: usize = 256;
+
+fn family_kind(kind: u32) -> Option<FamilyKind> {
+    [
+        FamilyKind::Vector,
+        FamilyKind::Quaternion,
+        FamilyKind::Coordsys,
+        FamilyKind::FrameMoving,
+    ]
+    .get(kind as usize)
+    .copied()
+}
+
+/// `GetVecVariable`, `GetQuatVariable`, `GetCoordsysVariable` and
+/// `GetFrameMovingVariable` (`kind` 0 to 3) of the family named in the input
+/// buffer (at most 256 bytes): the values in the output buffer and their count,
+/// 0 if refused.
+#[no_mangle]
+pub extern "C" fn fmi_unit_get_family(kind: u32) -> usize {
+    let (Some(kind), Some(name)) = (family_kind(kind), input_text(MAX_FAMILY_NAME)) else {
+        return 0;
+    };
+    match with_unit!(None, |c| c.get_family(kind, &name)) {
+        Some(v) => {
+            let n = v.len();
+            DATA.with(|b| b.replace(v));
+            n
+        }
+        None => 0,
+    }
+}
+
+/// The setters of the families (`kind` 0 to 3): the input buffer holds the name
+/// and the values separated by tabs. A refused call keeps the unit.
+#[no_mangle]
+pub extern "C" fn fmi_unit_set_family(kind: u32) -> bool {
+    let limit = MAX_FAMILY_NAME + 14 * 32;
+    let (Some(kind), Some(text)) = (family_kind(kind), input_text(limit)) else {
+        return false;
+    };
+    let mut fields = text.split('\t');
+    let name = fields.next().unwrap_or_default().to_owned();
+    let values: Option<Vec<f64>> = fields.map(|f| f.parse().ok()).collect();
+    let Some(values) = values.filter(|v| v.len() == kind.size() && name.len() <= MAX_FAMILY_NAME)
+    else {
+        return false;
+    };
+    with_unit!(false, |c| c.set_family(kind, &name, &values).is_some())
 }
 
 #[no_mangle]

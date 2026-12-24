@@ -5,14 +5,14 @@ use std::f64::consts::TAU;
 
 pub(super) const RPM_TO_RAD_S: f64 = TAU / 60.;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EngineModel {
     Simple(SimpleEngine),
     Map(EngineMap),
 }
 
 /// Validated zero- and full-throttle curves with speeds stored in rad/s.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EngineMap {
     max_speed: f64,
     zero: Vec<[f64; 2]>,
