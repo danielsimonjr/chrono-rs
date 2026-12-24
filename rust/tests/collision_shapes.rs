@@ -456,6 +456,29 @@ fn zero_sizes_are_kept() {
     assert!(CollisionShape::cylinder(None, 1., -1.).is_none());
 }
 
+/// An Arc2D shape with radius 0 or -1, which C++ builds and reads, reads its
+/// own archive back.
+#[test]
+fn arc_shapes_with_any_radius_read_back() {
+    for radius in [0., -1., 0.75] {
+        let arc = Piece::Arc {
+            origin: Frame::new(v(1., 2., 0.), Quat::IDENTITY),
+            radius,
+            angle1: 0.5,
+            angle2: 2.5,
+            counterclockwise: true,
+        };
+        let g = ShapeGeometry::Arc2D {
+            arc,
+            sweep_radius: 0.03,
+        };
+        let shape = CollisionShape::new(g, None).unwrap();
+        let text = shape.to_archive(false).unwrap();
+        let back = CollisionShape::from_archive(&text).expect("arc");
+        assert_eq!(back.to_archive(false).unwrap(), text);
+    }
+}
+
 #[test]
 fn invalid_shapes_are_rejected() {
     assert!(CollisionShape::sphere(None, f64::NAN).is_none());

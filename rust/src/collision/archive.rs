@@ -212,8 +212,8 @@ impl ShapeGeometry {
             G::Capsule(g) => ("gcapsule", AnyGeometry::Capsule(*g)),
             G::Cone(g) => ("gcone", AnyGeometry::Cone(*g)),
             G::Triangle(t) => ("gtriangle", AnyGeometry::Triangle(*t)),
-            G::Segment2D { segment, .. } => ("m_segment", AnyGeometry::Piece(*segment)),
-            G::Arc2D { arc, .. } => ("m_arc", AnyGeometry::Piece(*arc)),
+            G::Segment2D { segment, .. } => ("m_segment", AnyGeometry::Piece(*segment, false)),
+            G::Arc2D { arc, .. } => ("m_arc", AnyGeometry::Piece(*arc, false)),
             _ => return None,
         })
     }
@@ -323,7 +323,7 @@ fn write_shape(
             w.number("sradius", t.sphere_radius)
         }
         G::Path2D { path, sweep_radius } => {
-            let path = path.clone().map(|p| AnyGeometry::Path(Some(p)));
+            let path = path.clone().map(|p| AnyGeometry::Path(Some(p), false));
             write_pointer(w, "m_path", path)?;
             w.number("m_sweep_radius", *sweep_radius)
         }
@@ -350,11 +350,11 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: CollisionShapeType) -> Option<S
             (A::Capsule(g), _) => G::Capsule(g),
             (A::Cone(g), _) => G::Cone(g),
             (A::Triangle(t), _) => G::Triangle(t),
-            (A::Piece(segment), CollisionShapeType::Segment2D) => G::Segment2D {
+            (A::Piece(segment, false), CollisionShapeType::Segment2D) => G::Segment2D {
                 segment,
                 sweep_radius: n.number("m_sweep_radius")?,
             },
-            (A::Piece(arc), CollisionShapeType::Arc2D) => G::Arc2D {
+            (A::Piece(arc, false), CollisionShapeType::Arc2D) => G::Arc2D {
                 arc,
                 sweep_radius: n.number("m_sweep_radius")?,
             },
@@ -422,7 +422,7 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: CollisionShapeType) -> Option<S
         }
         CollisionShapeType::Path2D => G::Path2D {
             path: match read_pointer(r, n, "m_path", PATH)? {
-                Some(A::Path(path)) => path,
+                Some(A::Path(path, closed)) if path.is_some() || !closed => path,
                 None => None,
                 _ => return None,
             },

@@ -115,9 +115,12 @@ pub enum AnyGeometry {
     RoundedBox(Option<RoundedBox>),
     RoundedCylinder(Option<RoundedCylinder>),
     Triangle(Triangle),
-    /// `ChLineSegment` or `ChLineArc`.
-    Piece(Piece),
-    Path(Option<LinePath>),
+    /// `ChLineSegment` or `ChLineArc`, and the `closed` member of `ChLine`,
+    /// which C++ stores and reports but no segment or arc reads.
+    Piece(Piece, bool),
+    /// `ChLinePath`. The flag is the `closed` member of an empty path; a
+    /// path with lines keeps its own.
+    Path(Option<LinePath>, bool),
     Poly(LinePoly),
     Bezier(Option<LineBezier>),
     BSpline(LineBSpline),
@@ -173,12 +176,15 @@ impl AnyGeometry {
             "ChRoundedBox" => Self::RoundedBox(None),
             "ChRoundedCylinder" => Self::RoundedCylinder(None),
             "ChTriangle" => Self::Triangle(Triangle([Vec3::ZERO; 3])),
-            "ChLineSegment" => Self::Piece(Piece::Segment {
-                start: Vec3::ZERO,
-                end: Vec3::ZERO,
-            }),
-            "ChLineArc" => Self::Piece(Piece::DEFAULT_ARC),
-            "ChLinePath" => Self::Path(None),
+            "ChLineSegment" => Self::Piece(
+                Piece::Segment {
+                    start: Vec3::ZERO,
+                    end: Vec3::ZERO,
+                },
+                false,
+            ),
+            "ChLineArc" => Self::Piece(Piece::DEFAULT_ARC, false),
+            "ChLinePath" => Self::Path(None, false),
             "ChLinePoly" => Self::Poly(LinePoly::new(vec![Vec3::ZERO], false)?),
             "ChLineBezier" => Self::Bezier(None),
             "ChLineBSpline" => Self::BSpline(LineBSpline::default()),
@@ -202,9 +208,9 @@ impl AnyGeometry {
             Self::RoundedBox(_) => "ChRoundedBox",
             Self::RoundedCylinder(_) => "ChRoundedCylinder",
             Self::Triangle(_) => "ChTriangle",
-            Self::Piece(Piece::Segment { .. }) => "ChLineSegment",
-            Self::Piece(Piece::Arc { .. }) => "ChLineArc",
-            Self::Path(_) => "ChLinePath",
+            Self::Piece(Piece::Segment { .. }, _) => "ChLineSegment",
+            Self::Piece(Piece::Arc { .. }, _) => "ChLineArc",
+            Self::Path(..) => "ChLinePath",
             Self::Poly(_) => "ChLinePoly",
             Self::Bezier(_) => "ChLineBezier",
             Self::BSpline(_) => "ChLineBSpline",
@@ -236,9 +242,9 @@ impl AnyGeometry {
             Self::RoundedBox(_) => T::RoundedBox,
             Self::RoundedCylinder(_) => T::RoundedCylinder,
             Self::Triangle(_) => T::Triangle,
-            Self::Piece(Piece::Segment { .. }) => T::LineSegment,
-            Self::Piece(Piece::Arc { .. }) => T::LineArc,
-            Self::Path(_) => T::LinePath,
+            Self::Piece(Piece::Segment { .. }, _) => T::LineSegment,
+            Self::Piece(Piece::Arc { .. }, _) => T::LineArc,
+            Self::Path(..) => T::LinePath,
             Self::Poly(_) => T::LinePoly,
             Self::Bezier(_) => T::LineBezier,
             Self::BSpline(_) | Self::Nurbs(_) => T::Line,
@@ -262,8 +268,8 @@ impl AnyGeometry {
     fn is_line(&self) -> bool {
         matches!(
             self,
-            Self::Piece(_)
-                | Self::Path(_)
+            Self::Piece(..)
+                | Self::Path(..)
                 | Self::Poly(_)
                 | Self::Bezier(_)
                 | Self::BSpline(_)
@@ -276,8 +282,8 @@ impl AnyGeometry {
     /// path and Bezier line, and for a cam, whose motion law is separate.
     pub fn as_line(&self) -> Option<&dyn Line> {
         Some(match self {
-            Self::Piece(l) => l,
-            Self::Path(Some(l)) => l,
+            Self::Piece(l, _) => l,
+            Self::Path(Some(l), _) => l,
             Self::Poly(l) => l,
             Self::Bezier(Some(l)) => l,
             Self::BSpline(l) => l,
@@ -290,6 +296,7 @@ impl AnyGeometry {
     pub fn is_closed(&self) -> Option<bool> {
         match self {
             Self::Cam(cam) => Some(cam.is_closed()),
+            Self::Piece(_, closed) | Self::Path(None, closed) => Some(*closed),
             _ => self
                 .is_line()
                 .then(|| self.as_line().is_some_and(|line| line.is_closed())),
@@ -498,17 +505,20 @@ impl AnyGeometry {
                 .into_iter()
                 .zip(t.0)
                 .try_for_each(|(key, p)| w.vector(key, p)),
-            Self::Piece(Piece::Segment { start, end }) => {
+            Self::Piece(Piece::Segment { start, end }, _) => {
                 w.vector("pA", *start)?;
                 w.vector("pB", *end)
             }
-            Self::Piece(Piece::Arc {
-                origin,
-                radius,
-                angle1,
-                angle2,
-                counterclockwise,
-            }) => {
+            Self::Piece(
+                Piece::Arc {
+                    origin,
+                    radius,
+                    angle1,
+                    angle2,
+                    counterclockwise,
+                },
+                _,
+            ) => {
                 w.coordsys("origin", *origin)?;
                 w.number("radius", *radius)?;
                 w.number("angle1", *angle1)?;
@@ -529,11 +539,11 @@ impl AnyGeometry {
                 w.raw("m_p", line.degree());
                 Some(())
             }
-            Self::Path(path) => {
+            Self::Path(path, _) => {
                 let pieces = path.as_ref().map_or(&[][..], LinePath::elements);
                 w.objects("lines", pieces, |w, (element, _)| {
                     let line = match element {
-                        Element::Primitive(p) => Self::Piece(*p),
+                        Element::Primitive(p) => Self::Piece(*p, false),
                         Element::Spline(s) => Self::BSpline(s.clone()),
                     };
                     w.identity(line.class_name());
@@ -636,11 +646,14 @@ impl AnyGeometry {
                 }
                 Self::Triangle(Triangle(p))
             }
-            Self::Piece(Piece::Segment { .. }) => Self::Piece(Piece::Segment {
-                start: r.vector(n, "pA")?,
-                end: r.vector(n, "pB")?,
-            }),
-            Self::Piece(Piece::Arc { .. }) => {
+            Self::Piece(Piece::Segment { .. }, _) => {
+                let piece = Piece::Segment {
+                    start: r.vector(n, "pA")?,
+                    end: r.vector(n, "pB")?,
+                };
+                return Some(Self::Piece(piece, closed));
+            }
+            Self::Piece(Piece::Arc { .. }, _) => {
                 let piece = Piece::Arc {
                     origin: r.coordsys(n, "origin")?,
                     radius: n.number("radius")?,
@@ -648,9 +661,22 @@ impl AnyGeometry {
                     angle2: n.number("angle2")?,
                     counterclockwise: n.boolean("counterclockwise")?,
                 };
-                // A path of one piece applies the checks of a valid arc.
-                LinePath::new(vec![(piece, 1.)], false)?;
-                Self::Piece(piece)
+                let Piece::Arc {
+                    origin,
+                    radius,
+                    angle1,
+                    angle2,
+                    ..
+                } = piece
+                else {
+                    return None;
+                };
+                // C++ reads any radius, also zero or negative.
+                (origin.position.is_finite()
+                    && origin.rotation.is_finite()
+                    && [radius, angle1, angle2].iter().all(|x| x.is_finite()))
+                .then_some(())?;
+                return Some(Self::Piece(piece, closed));
             }
             Self::BSpline(_) => {
                 let points = r.vectors(n, "m_points")?;
@@ -667,12 +693,12 @@ impl AnyGeometry {
                 line.set_closed(closed);
                 return Some(Self::Nurbs(line));
             }
-            Self::Path(_) => {
+            Self::Path(..) => {
                 let lines = r.objects(n, "lines", |r, n| {
                     let class = n.text("_type")?;
                     r.identity(n)?;
                     match Self::read(r, n, class)? {
-                        Self::Piece(p) => Some(Element::from(p)),
+                        Self::Piece(p, false) => Some(Element::from(p)),
                         Self::BSpline(s) => Some(Element::from(s)),
                         _ => None,
                     }
@@ -682,7 +708,7 @@ impl AnyGeometry {
                     return None;
                 }
                 if lines.is_empty() {
-                    return (!closed).then_some(Self::Path(None));
+                    return Some(Self::Path(None, closed));
                 }
                 let pieces = lines.into_iter().zip(durations).collect();
                 let path = LinePath::from_elements(pieces, closed)?;
@@ -693,7 +719,7 @@ impl AnyGeometry {
                     .zip(&ends)
                     .all(agrees)
                     .then_some(())?;
-                return Some(Self::Path(Some(path)));
+                return Some(Self::Path(Some(path), closed));
             }
             Self::Mesh(_) => {
                 let vertices = r.vectors(n, "m_vertices")?;

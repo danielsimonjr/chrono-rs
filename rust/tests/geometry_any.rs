@@ -156,7 +156,7 @@ fn geometry_archives_match_cpp() {
     let spline = closed("closed-bspline");
     let ends = [0., 1.].map(|u| spline.evaluate(Vec3::new(u, 0., 0.)).unwrap());
     assert!((ends[0] - ends[1]).norm() < 1e-15);
-    let AnyGeometry::Path(Some(path)) = closed("item11") else {
+    let AnyGeometry::Path(Some(path), _) = closed("item11") else {
         panic!("path");
     };
     assert_eq!(path.end_times_raw(), [0.125, 0.625, 2.625]);
@@ -364,10 +364,13 @@ fn invalid_archives_and_calls_are_rejected() {
     assert!(AnyGeometry::empty("ChLine").is_none());
     let triangle = AnyGeometry::empty("ChTriangle").unwrap();
     assert!(triangle.evaluate(Vec3::ZERO).is_none() && triangle.complexity().is_none());
-    let segment = AnyGeometry::Piece(Piece::Segment {
-        start: Vec3::ZERO,
-        end: Vec3::X,
-    });
+    let segment = AnyGeometry::Piece(
+        Piece::Segment {
+            start: Vec3::ZERO,
+            end: Vec3::X,
+        },
+        false,
+    );
     assert!(segment.evaluate(Vec3::new(f64::NAN, 0., 0.)).is_none());
 
     let text = archive("cam0");
@@ -409,4 +412,39 @@ fn soup_bounding_box_with_compiled_quirks() {
     // Other classes do not change.
     let sphere = AnyGeometry::empty("ChSphere").unwrap();
     assert_eq!(sphere.bounding_box_quirks(true), sphere.bounding_box());
+}
+
+/// C++ stores the `closed` member of every ChLine and reads any arc radius:
+/// a segment, an arc or an empty path archived with `closed: true`, and an
+/// arc of radius 0 or -1, read back and write the same text.
+#[test]
+fn closed_lines_and_any_arc_radius_read_back() {
+    for class in ["ChLineSegment", "ChLineArc", "ChLinePath"] {
+        let open = AnyGeometry::empty(class).unwrap().to_archive().unwrap();
+        assert!(open.contains("\"closed\":false"), "{open}");
+        let text = open.replacen("\"closed\":false", "\"closed\":true", 1);
+        let g = AnyGeometry::from_archive(&text).expect(class);
+        assert_eq!(g.is_closed(), Some(true), "{class}");
+        assert_eq!(g.to_archive().unwrap(), text, "{class}");
+    }
+    let arc = AnyGeometry::empty("ChLineArc")
+        .unwrap()
+        .to_archive()
+        .unwrap();
+    let radius = arc
+        .split("\"radius\":")
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap();
+    for value in ["0", "-1"] {
+        let text = arc.replacen(
+            &format!("\"radius\":{radius}"),
+            &format!("\"radius\":{value}"),
+            1,
+        );
+        let g = AnyGeometry::from_archive(&text).expect(value);
+        assert_eq!(g.to_archive().unwrap(), text);
+    }
 }
