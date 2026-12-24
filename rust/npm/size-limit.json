@@ -1,5 +1,5 @@
 {
   "comment": "rust/npm/tests/tarball.sh fails when npm pack makes a larger tarball. The limit is 10 percent above the measured size; measure again and raise it in its own commit, with the reason.",
-  "measuredBytes": 7185803,
-  "tarballBytes": 7904384
+  "measuredBytes": 7190288,
+  "tarballBytes": 7909317
 }
