@@ -1303,6 +1303,16 @@ world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], sp
 console.log(world.conveyorState(belt).beltVelocity);
 ```
 
+### Load hooks
+
+`loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; the rigid step of `physics::System` takes its loads through `BodyLoad` and `Bushing`. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.
+
+```js
+const hooks = world.loadCustomHooks({ kind: "inertia", bodies: [{ x: [0, 0, 0, 1, 0, 0, 0], w: [0, 0, 0, 1, 2, 3], offset: 0 }],
+    offset: [0.05, 0, 0], mass: 0.7, inertiaXX: [0.02, 0.03, 0.04] }, { w: [0, 0, 0, 0, 0, 0], dw: [0, 0, 0, 0, 0, 0] });
+console.log(hooks.q, hooks.m);
+```
+
 ### External dynamics items
 
 `physics::ExternalOde` (ChExternalDynamicsODE) carries the ODE `y' = f(t, y)` of an `OdeModel`, and `physics::ExternalDae` (ChExternalDynamicsDAE) the index-3 DAE `M y'' + Cyᵀ λ = F(t, y, y')`, `C(t, y) = 0` of a `DaeModel`. `System::add_external_ode` and `add_external_dae` put them next to the bodies. Each step advances them with the method and step of the bodies (EULER_IMPLICIT_LINEARIZED and the explicit types) through the generic `timestepper::Timestepper`, and keeps them only when the bodies' step succeeds. A refused right side or a singular block fails the step with `Error::InvalidExternal` and the state unchanged. The [external-dynamics](tests/external-dynamics.csv) table compares eight models and five steppers with the compiled C++ items.

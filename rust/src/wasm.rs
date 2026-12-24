@@ -366,6 +366,7 @@ mod joint_trajectory;
 mod line_path;
 mod linear;
 mod links;
+mod load_hooks;
 mod loads;
 mod matrix;
 mod mbd_matrix;

@@ -1,0 +1,188 @@
+//! The hooks of ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia and ChLoadContainer on body loadables, with
+//! the built-in models of `loads::custom`. Parameters and results pass through the values buffer of `mesh_values`
+//! and `output_buffer`.
+use super::geometry::DATA;
+use crate::loads::{
+    BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadModel,
+    PairSpringLoad, MAX_LOADABLES,
+};
+use crate::math::Vec3;
+
+/// Largest system velocity size of these hooks.
+const MAX_SYSTEM: usize = 6 * 4096;
+
+fn flag(x: f64) -> Option<bool> {
+    match x {
+        0. => Some(false),
+        1. => Some(true),
+        _ => None,
+    }
+}
+
+fn vec3(d: &[f64]) -> Vec3 {
+    Vec3::new(d[0], d[1], d[2])
+}
+
+/// Read one load record from `d`: the number of bodies, 21 values per body (x 7, w 6, acceleration 3, angular
+/// acceleration 3, offset, active), then the parameters of model `kind` (0 inertia: offset 3, mass, xx 3, xy 3,
+/// gyroscopic, damping matrix, stiffness matrix; 1 center spring: rest 3, k, k3, c, kr, cr; 2 pair spring: rest 3,
+/// k, c). Returns the load and the values read.
+fn record(kind: f64, d: &[f64]) -> Option<(LoadCustom, usize)> {
+    let &n = d.first()?;
+    if !(1. ..=MAX_LOADABLES as f64).contains(&n) || n.fract() != 0. {
+        return None;
+    }
+    let n = n as usize;
+    let bodies = d.get(1..1 + 21 * n)?;
+    let mut loadables = Vec::with_capacity(n);
+    for b in bodies.as_chunks::<21>().0 {
+        let offset = b[19];
+        if !(0. ..=MAX_SYSTEM as f64).contains(&offset) || offset.fract() != 0. {
+            return None;
+        }
+        loadables.push(BodyLoadable::new(
+            b[0..7].try_into().ok()?,
+            b[7..13].try_into().ok()?,
+            b[13..16].try_into().ok()?,
+            b[16..19].try_into().ok()?,
+            offset as usize,
+            flag(b[20])?,
+        )?);
+    }
+    let p = &d[1 + 21 * n..];
+    let (model, used): (Box<dyn LoadModel>, usize) = match kind {
+        0. => {
+            let p = p.get(..13)?;
+            let mut m =
+                BodyInertiaLoad::new(vec3(&p[0..3]), p[3], vec3(&p[4..7]), vec3(&p[7..10]))?;
+            (m.gyroscopic_torque, m.damping_matrix, m.stiffness_matrix) =
+                (flag(p[10])?, flag(p[11])?, flag(p[12])?);
+            (Box::new(m), 13)
+        }
+        1. => {
+            let p = p.get(..8)?;
+            let m = CenterSpringLoad {
+                rest: vec3(&p[0..3]),
+                stiffness: p[3],
+                cubic: p[4],
+                damping: p[5],
+                rotational_stiffness: p[6],
+                rotational_damping: p[7],
+            };
+            (Box::new(m), 8)
+        }
+        2. => {
+            let p = p.get(..5)?;
+            let m = PairSpringLoad {
+                rest: vec3(&p[0..3]),
+                stiffness: p[3],
+                damping: p[4],
+            };
+            (Box::new(m), 5)
+        }
+        _ => return None,
+    };
+    if !p[..used].iter().all(|v| v.is_finite()) || (kind == 0. && n != 1) || (kind == 2. && n != 2)
+    {
+        return None;
+    }
+    Some((LoadCustom::new(loadables, model)?, 1 + 21 * n + used))
+}
+
+fn reply(out: Vec<f64>) -> i32 {
+    let n = out.len() as i32;
+    DATA.with(|d| d.replace(out));
+    n
+}
+
+/// The hooks of one load of model `kind` (see `record`) in a system of `size` velocity coordinates. The values
+/// buffer holds the record, then `w` (size), `dw` (velocity size of the load) and the factors c of the residual,
+/// c of Mv, c of Md, Kfactor, Rfactor, Mfactor. Writes the position, velocity and field coordinates and the stiff
+/// flag, Q, K, R, M, the residual, Mv, Md, the lumping error, the KRM block, the incremented state and the states x
+/// and w, after ComputeJacobian and ComputeQ at the state of the loadables. Returns the length, or -1.
+#[no_mangle]
+pub extern "C" fn load_custom_hooks(kind: f64, size: u32) -> i32 {
+    let size = size as usize;
+    if size > MAX_SYSTEM {
+        return -1;
+    }
+    let Some(out) = DATA.with_borrow(|d| {
+        let (mut load, used) = record(kind, d)?;
+        let nw = load.num_coords_vel_level();
+        let rest = d.get(used..)?;
+        if rest.len() != size + nw + 6 || !rest.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let (w, rest) = rest.split_at(size);
+        let (dw, f) = rest.split_at(nw);
+        let (x, v) = (load.state_block_x(), load.state_block_w());
+        load.create_jacobian_matrices();
+        load.compute_jacobian(&x, &v)?;
+        load.compute_q(&x, &v)?;
+        let mut out = vec![
+            x.len() as f64,
+            nw as f64,
+            load.num_field_coords() as f64,
+            f64::from(u8::from(load.is_stiff())),
+        ];
+        out.extend_from_slice(load.q());
+        let j = load.jacobians()?.clone();
+        out.extend(j.k.iter().chain(&j.r).chain(&j.m));
+        let mut residual = vec![0.; size];
+        load.load_residual_f(&mut residual, f[0])?;
+        let mut mv = vec![0.; size];
+        load.load_residual_mv(&mut mv, w, f[1])?;
+        let mut md = vec![0.; size];
+        let err = load.load_lumped_mass(&mut md, f[2])?;
+        out.extend(residual.iter().chain(&mv).chain(&md));
+        out.push(err);
+        out.extend(load.load_krm(f[3], f[4], f[5])?);
+        out.extend(load.state_increment(&x, dw)?);
+        out.extend(x.iter().chain(&v));
+        Some(out)
+    }) else {
+        return -1;
+    };
+    reply(out)
+}
+
+/// A ChLoadContainer of `count` loads in a system of `size` velocity coordinates: the values buffer holds, for each
+/// load, its kind and record (see `record`), then `w` (size) and the factors of the residual, Mv and Md. Each load
+/// computes Q and its Jacobians at the state of its loadables. Writes the residual, Mv, Md and the summed lumping
+/// error, and returns the length, or -1.
+#[no_mangle]
+pub extern "C" fn load_container_hooks(count: u32, size: u32) -> i32 {
+    let size = size as usize;
+    if size > MAX_SYSTEM || count as usize > LoadContainer::MAX_LOADS {
+        return -1;
+    }
+    let Some(out) = DATA.with_borrow(|d| {
+        let mut container = LoadContainer::default();
+        let mut at = 0;
+        for _ in 0..count {
+            let (mut load, used) = record(*d.get(at)?, d.get(at + 1..)?)?;
+            let (x, v) = (load.state_block_x(), load.state_block_w());
+            load.compute_jacobian(&x, &v)?;
+            container.add(load)?;
+            at += 1 + used;
+        }
+        let rest = d.get(at..)?;
+        if rest.len() != size + 3 || !rest.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let (w, f) = rest.split_at(size);
+        let mut residual = vec![0.; size];
+        container.load_residual_f(&mut residual, f[0])?;
+        let mut mv = vec![0.; size];
+        container.load_residual_mv(&mut mv, w, f[1])?;
+        let mut md = vec![0.; size];
+        let err = container.load_lumped_mass(&mut md, f[2])?;
+        let mut out = residual;
+        out.extend(mv.iter().chain(&md));
+        out.push(err);
+        Some(out)
+    }) else {
+        return -1;
+    };
+    reply(out)
+}

@@ -1,0 +1,303 @@
+//! The load hooks of ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia and ChLoadContainer, and the ChLoadable of
+//! ChBody, as [LoadCustom], [LoadContainer], [BodyInertiaLoad] and [BodyLoadable]. Reference:
+//! src/tests/rust/load-hooks.sh, which writes rust/tests/load-hooks.csv (rows: 0, load, hook, values).
+use chrono_rs::{
+    loads::{
+        BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadJacobians,
+        LoadModel, PairSpringLoad, LOAD_FD_DELTA,
+    },
+    math::Vec3,
+};
+
+const TABLE: &str = include_str!("load-hooks.csv");
+/// Relative bound (to max(1, |value|)) of the analytic hooks.
+const TOL: f64 = 1e-12;
+
+fn row(load: usize, hook: usize) -> Vec<f64> {
+    TABLE
+        .lines()
+        .map(|l| {
+            l.split(',')
+                .map(|v| v.parse().unwrap())
+                .collect::<Vec<f64>>()
+        })
+        .find(|r| r[1] == load as f64 && r[2] == hook as f64)
+        .unwrap()[3..]
+        .to_vec()
+}
+
+fn close(actual: &[f64], expected: &[f64], tol: f64, what: &str) -> f64 {
+    assert_eq!(actual.len(), expected.len(), "{what}");
+    let mut worst = 0f64;
+    for (a, e) in actual.iter().zip(expected) {
+        let error = (a - e).abs() / e.abs().max(1.);
+        assert!(error <= tol, "{what}: {a} against {e}");
+        worst = worst.max(error);
+    }
+    worst
+}
+
+/// The bodies of the generator: body i with the state of its load rows and the accelerations it sets.
+fn body(i: usize) -> BodyLoadable {
+    let load = [0, 2, 1][i];
+    let x: [f64; 7] = row(load, 11)[..7].try_into().unwrap();
+    let w: [f64; 6] = row(load, 12)[..6].try_into().unwrap();
+    let k = i as f64;
+    let acc = [0.3, 0.1, -0.4].map(|v| v * (1. + k));
+    let ang = [0.2, -0.5, 0.9].map(|v| v * (1. - 0.5 * k));
+    let info = row(10 + i, 0);
+    BodyLoadable::new(x, w, acc, ang, info[4] as usize, info[6] == 1.).unwrap()
+}
+
+fn inertia() -> BodyInertiaLoad {
+    BodyInertiaLoad::new(
+        Vec3::new(0.05, -0.1, 0.2),
+        0.7,
+        Vec3::new(0.02, 0.03, 0.04),
+        Vec3::new(0.002, -0.001, 0.003),
+    )
+    .unwrap()
+}
+
+fn spring() -> CenterSpringLoad {
+    CenterSpringLoad {
+        rest: Vec3::new(0.3, -0.1, 0.05),
+        stiffness: 40.,
+        cubic: 900.,
+        damping: 3.,
+        rotational_stiffness: 5.,
+        rotational_damping: 0.2,
+    }
+}
+
+fn pair() -> PairSpringLoad {
+    PairSpringLoad {
+        rest: Vec3::new(0.2, 0., 0.),
+        stiffness: 25.,
+        damping: 1.5,
+    }
+}
+
+fn loads() -> Vec<LoadCustom> {
+    vec![
+        LoadCustom::new(vec![body(0)], Box::new(inertia())).unwrap(),
+        LoadCustom::new(vec![body(2)], Box::new(inertia())).unwrap(),
+        LoadCustom::new(vec![body(1)], Box::new(spring())).unwrap(),
+        LoadCustom::new(vec![body(0), body(1)], Box::new(pair())).unwrap(),
+    ]
+}
+
+fn w12() -> Vec<f64> {
+    (0..12).map(|i| 0.1 * i as f64 - 0.4).collect()
+}
+
+/// Every hook of one load, with `fd` the bound of the finite-difference Jacobians.
+fn hooks(id: usize, load: &mut LoadCustom, fd: f64) -> f64 {
+    let mut worst = 0f64;
+    let counts = [
+        load.num_coords_pos_level(),
+        load.num_coords_vel_level(),
+        load.num_field_coords(),
+    ]
+    .map(|n| n as f64);
+    assert_eq!(
+        [
+            counts[0],
+            counts[1],
+            counts[2],
+            f64::from(u8::from(load.is_stiff()))
+        ],
+        row(id, 0)[..],
+        "load {id} counts"
+    );
+    let (x, w) = (load.state_block_x(), load.state_block_w());
+    worst = worst.max(close(&x, &row(id, 11), 0., "x"));
+    worst = worst.max(close(&w, &row(id, 12), 0., "w"));
+    load.create_jacobian_matrices();
+    load.compute_jacobian(&x, &w).unwrap();
+    let j = load.jacobians().unwrap().clone();
+    worst = worst.max(close(&j.k, &row(id, 2), fd, &format!("load {id} K")));
+    worst = worst.max(close(&j.r, &row(id, 3), fd, &format!("load {id} R")));
+    worst = worst.max(close(&j.m, &row(id, 4), TOL, &format!("load {id} M")));
+    // Q is restored after the Jacobian; the C++ keeps its last perturbed value (hook 10).
+    worst = worst.max(close(
+        load.q(),
+        &row(id, 1),
+        TOL,
+        &format!("load {id} Q after the Jacobian"),
+    ));
+    load.compute_q(&x, &w).unwrap();
+    worst = worst.max(close(load.q(), &row(id, 1), TOL, &format!("load {id} Q")));
+    let mut r = vec![0.; 12];
+    load.load_residual_f(&mut r, 0.7).unwrap();
+    worst = worst.max(close(&r, &row(id, 5), TOL, &format!("load {id} F")));
+    let mut mv = vec![0.; 12];
+    load.load_residual_mv(&mut mv, &w12(), 0.3).unwrap();
+    worst = worst.max(close(&mv, &row(id, 6), TOL, &format!("load {id} Mv")));
+    let mut md = vec![0.; 12];
+    let err = load.load_lumped_mass(&mut md, 0.5).unwrap();
+    md.push(err);
+    worst = worst.max(close(&md, &row(id, 7), TOL, &format!("load {id} Md")));
+    let krm = load.load_krm(0.9, -0.4, 1.3).unwrap();
+    worst = worst.max(close(&krm, &row(id, 8), fd, &format!("load {id} KRM")));
+    let dw: Vec<f64> = (0..w.len())
+        .map(|i| 0.01 * (i + 1) as f64 * if i % 2 == 1 { -1. } else { 1. })
+        .collect();
+    let moved = load.state_increment(&x, &dw).unwrap();
+    worst = worst.max(close(
+        &moved,
+        &row(id, 9),
+        TOL,
+        &format!("load {id} increment"),
+    ));
+    worst
+}
+
+#[test]
+fn load_hooks_match_the_compiled_loads() {
+    let mut all = loads();
+    // The finite-difference Jacobians of loads 2 and 3 take the steps and the order of ChLoadCustom::ComputeJacobian
+    // and match it bit for bit natively.
+    let bounds = [TOL; 4];
+    let worst: Vec<f64> = all
+        .iter_mut()
+        .enumerate()
+        .map(|(id, l)| hooks(id, l, bounds[id]))
+        .collect();
+    println!("largest relative deviation per load: {worst:?}");
+}
+
+#[test]
+fn loadable_of_a_body_matches_chbody() {
+    for i in 0..3 {
+        let b = body(i);
+        let actual = [
+            b.loadable_num_coords_pos_level(),
+            b.loadable_num_coords_vel_level(),
+            b.num_field_coords(),
+            b.num_sub_blocks(),
+            b.sub_block_offset(0),
+            b.sub_block_size(0),
+        ]
+        .map(|n| n as f64);
+        let expected = row(10 + i, 0);
+        assert_eq!(actual[..], expected[..6]);
+        assert_eq!(f64::from(u8::from(b.is_sub_block_active(0))), expected[6]);
+        assert_eq!(b.density(), expected[7]);
+        assert_eq!(b.loadable_state_block_x()[..], row([0, 2, 1][i], 11)[..]);
+        assert_eq!(b.loadable_state_block_w()[..], row([0, 2, 1][i], 12)[..]);
+        let moved = b.loadable_state_increment(
+            &b.loadable_state_block_x(),
+            &[0.01, -0.02, 0.03, -0.04, 0.05, -0.06],
+        );
+        if i != 1 {
+            close(&moved, &row([0, 2, 1][i], 9)[..7], TOL, "increment");
+        }
+    }
+}
+
+#[test]
+fn load_container_sums_its_loads() {
+    let mut container = LoadContainer::default();
+    for mut l in loads() {
+        let (x, w) = (l.state_block_x(), l.state_block_w());
+        l.compute_jacobian(&x, &w).unwrap();
+        container.add(l).unwrap();
+    }
+    assert_eq!(container.num_loads() as f64, row(9, 0)[0]);
+    assert_eq!(container.loads().len(), 4);
+    let mut r = vec![0.; 12];
+    container.load_residual_f(&mut r, 0.7).unwrap();
+    close(&r, &row(9, 5), 1e-12, "container F");
+    let mut mv = vec![0.; 12];
+    container.load_residual_mv(&mut mv, &w12(), 0.3).unwrap();
+    close(&mv, &row(9, 6), TOL, "container Mv");
+    let mut md = vec![0.; 12];
+    let err = container.load_lumped_mass(&mut md, 0.5).unwrap();
+    close(&md, &row(9, 7)[..12], TOL, "container Md");
+    // The C++ container reports the error of its last load (0); the sum of the errors of its loads is reported here.
+    let sum: f64 = (0..4).map(|id| row(id, 7)[12]).sum();
+    assert!((err - sum).abs() < 1e-15 && row(9, 7)[12] == 0. && sum > 0.);
+    // An update recomputes Q and the Jacobians of the stiff loads; Q stays Q(x, w), where the C++ keeps Q(x, w + δ e_n).
+    container.update().unwrap();
+    let spring = &container.loads()[2];
+    close(spring.q(), &row(2, 1), TOL, "updated Q");
+    let stale = row(2, 10);
+    assert!((stale[5] - spring.q()[5] - (-0.2 * LOAD_FD_DELTA)).abs() < 1e-15);
+    assert!(container.load_mut(2).is_some() && container.load_mut(4).is_none());
+}
+
+#[test]
+fn load_hooks_refuse_bad_inputs_without_change() {
+    let nan = f64::NAN;
+    assert!(BodyLoadable::new(
+        [0., 0., 0., 0., 0., 0., 0.],
+        [0.; 6],
+        [0.; 3],
+        [0.; 3],
+        0,
+        true
+    )
+    .is_none());
+    assert!(BodyLoadable::new(
+        [nan, 0., 0., 1., 0., 0., 0.],
+        [0.; 6],
+        [0.; 3],
+        [0.; 3],
+        0,
+        true
+    )
+    .is_none());
+    assert!(LoadCustom::new(vec![], Box::new(spring())).is_none());
+    assert!(LoadCustom::new(vec![body(0); 17], Box::new(spring())).is_none());
+    assert!(BodyInertiaLoad::new(Vec3::new(nan, 0., 0.), 1., Vec3::ZERO, Vec3::ZERO).is_none());
+    let mut load = LoadCustom::new(vec![body(1)], Box::new(spring())).unwrap();
+    let (x, w) = (load.state_block_x(), load.state_block_w());
+    load.compute_q(&x, &w).unwrap();
+    let before = format!("{load:?}");
+    assert!(load.compute_q(&x[..6], &w).is_none());
+    assert!(load.compute_q(&x, &[nan; 6]).is_none());
+    assert!(load.compute_jacobian(&x, &w[..5]).is_none());
+    assert!(load.state_increment(&x, &w[..5]).is_none());
+    assert!(load.load_residual_f(&mut [0.; 8], 1.).is_none());
+    assert!(load.load_lumped_mass(&mut [0.; 8], 1.).is_none());
+    assert!(load.set_loadables(vec![body(0), body(1)]).is_none());
+    assert_eq!(before, format!("{load:?}"));
+    assert!(load.load_krm(1., 1., 1.).is_none());
+    // Without Jacobians, Mv and Md load nothing.
+    let mut r = vec![0.; 12];
+    load.load_residual_mv(&mut r, &w12(), 1.).unwrap();
+    assert_eq!(load.load_lumped_mass(&mut r, 1.), Some(0.));
+    assert!(r.iter().all(|&v| v == 0.));
+    let mut container = LoadContainer::default();
+    container.add(load.clone()).unwrap();
+    assert!(container.load_residual_f(&mut [0.; 8], 1.).is_none());
+    // The inertia setters and getters, and the switches of the C++ static flags.
+    let mut i = inertia();
+    assert_eq!(
+        (i.inertia_xx(), i.inertia_xy()),
+        (Vec3::new(0.02, 0.03, 0.04), Vec3::new(0.002, -0.001, 0.003))
+    );
+    assert!(
+        i.set_inertia([[nan; 3]; 3]).is_none()
+            && i.set_inertia_xx(Vec3::new(nan, 0., 0.)).is_none()
+    );
+    assert!(i.set_inertia_xy(Vec3::new(0., nan, 0.)).is_none());
+    i.set_inertia_xy(Vec3::new(0.1, 0.2, 0.3)).unwrap();
+    assert_eq!(i.inertia_xy(), Vec3::new(0.1, 0.2, 0.3));
+    i.set_inertia([[1., 0.1, 0.2], [0.1, 2., 0.3], [0.2, 0.3, 3.]])
+        .unwrap();
+    assert_eq!(i.inertia()[1][2], 0.3);
+    i.gyroscopic_torque = false;
+    i.damping_matrix = false;
+    i.stiffness_matrix = false;
+    let mut l = LoadCustom::new(vec![body(0)], Box::new(i)).unwrap();
+    let (x, w) = (l.state_block_x(), l.state_block_w());
+    l.compute_jacobian(&x, &w).unwrap();
+    let j: &LoadJacobians = l.jacobians().unwrap();
+    assert!(j.k.iter().chain(&j.r).all(|&v| v == 0.));
+    assert!(l.q()[3..].iter().all(|&v| v == 0.));
+    assert!(l.model().is_stiff() && l.loadables().len() == 1);
+    let model: Box<dyn LoadModel> = Box::new(pair());
+    assert!(model.clone().is_stiff());
+}

@@ -458,6 +458,7 @@ hydraulic-implicit.csv	hydraulic-implicit		cpp.csv
 external-dynamics.csv	external-dynamics		cpp.csv
 particle-cloud.csv	particle-cloud		cpp.csv
 conveyor.csv	conveyor		cpp.csv
+load-hooks.csv	load-hooks		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv
 hydraulic-rack.csv	hydraulic-rack		cpp.csv
