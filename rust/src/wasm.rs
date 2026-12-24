@@ -182,6 +182,18 @@ pub extern "C" fn body_present(id: usize) -> bool {
     WORLD.with_borrow(|world| world.body(id).is_some())
 }
 
+/// Write ChAssembly::GetBodies as the indices of the bodies in the order of the C++ body list: one value for each body
+/// that was not removed.
+#[no_mangle]
+pub extern "C" fn system_body_list() -> usize {
+    let list = WORLD.with_borrow(System::body_list);
+    geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(list.into_iter().map(|i| i as f64));
+        out.len()
+    })
+}
+
 /// Write ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: 4 values.
 #[no_mangle]
 pub extern "C" fn system_shaft_counts() -> usize {

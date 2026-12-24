@@ -186,6 +186,16 @@ impl System {
         true
     }
 
+    /// ChAssembly::GetBodies: the indices of the bodies that were not removed, in the order in which they were added.
+    /// The position of a body in this list is its position in the C++ body list, which a removal before it moves
+    /// down by one (std::vector::erase in ChAssembly::RemoveBody); the indices themselves, like ChBody::GetIndex of
+    /// the bodies added before the removal, do not move.
+    pub fn body_list(&self) -> Vec<usize> {
+        (0..self.bodies.len())
+            .filter(|&i| !self.bodies[i].removed)
+            .collect()
+    }
+
     /// ChSystem::GetNumBodiesActive, GetNumBodiesSleeping and GetNumBodiesFixed at the current state.
     pub fn body_counts(&self) -> BodyCounts {
         let mut counts = BodyCounts::default();

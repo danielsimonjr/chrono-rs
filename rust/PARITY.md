@@ -35,9 +35,9 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 8878 | 3284 | 18703 | 67.8% |
+| Entries | 8877 | 3284 | 18704 | 67.8% |
 | Rust items | 7071 | 3289 | 20505 | 74.4% |
-| JavaScript items | 8080 | 3313 | 19472 | 70.7% |
+| JavaScript items | 8079 | 3313 | 19473 | 70.7% |
 | Tests | 8234 | 3351 | 19280 | 70.1% |
 
 The audits of 1528 headers have 30865 entries.
@@ -198,6 +198,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-body-inertia](tests/core-body-inertia.csv) | 404 × 36 | ChBody::GetInertiaXX, GetInertiaXY, GetInvInertia and ComputeQInertia of tensors with products of inertia; five bodies with such a tensor (no shape, sphere, box, capsule, cylinder) that spin and fall on a floor under ChSystemNSC, and ChBody::ForceToRest | [Rust](tests/core_body_inertia.rs) · [Wasm](tests/core_body_inertia.mjs) | [Generator](../src/tests/rust/core-body-inertia.sh) |
 | [core-remove](tests/core-remove.csv) | 470 × 21 | ChSystem::RemoveBody and RemoveLink during a run of ChSystemNSC with sleeping allowed: a sphere, a box and a hanging body, a rod, a spherical mate, a ChLinkTSDA and a ChLinkRSDA, a body added afterwards, and GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks | [Rust](tests/core_remove.rs) · [Wasm](tests/core_remove.mjs) | [Generator](../src/tests/rust/core-remove.sh) |
 | [core-remove-all](tests/core-remove-all.csv) | 30 × 16 | ChSystem::RemoveAllLinks and RemoveAllBodies on a ChSystemNSC: a rod pendulum and a body on a ChLinkTSDA lose their links after 10 steps and their bodies after 20, then an added body falls; time, GetNumBodies, GetNumLinks, positions and velocities | [Rust](tests/core_remove_all.rs) · [Wasm](tests/core_remove_all.mjs) | [Generator](../src/tests/rust/core-remove-all.sh) |
+| [core-remove-index](tests/core-remove-index.csv) | 27 × 5 | ChSystem::RemoveBody at the start, the middle and the end of the body list of a ChSystemNSC, then two AddBody calls: position in ChAssembly::GetBodies, mass, ChBody::GetIndex and GetNumBodies after each change | [Rust](tests/core_remove_index.rs) · [Wasm](tests/core_remove_index.mjs) | [Generator](../src/tests/rust/core-remove-index.sh) |
 | [core-inactive-load](tests/core-inactive-load.csv) | 1204 × 15 | A ChLoadBodyBodyBushingGeneric reads the stored velocity and angular velocity of a fixed body (ChLoadable::LoadableGetStateBlockVelLevel), which the solver keeps at rest: four scenes of 300 steps with ChSolverSparseQR | [Rust](tests/core_inactive_load.rs) · [Wasm](tests/core_inactive_load.mjs) | [Generator](../src/tests/rust/core-inactive-load.sh) |
 | [core-nsc-restitution](tests/core-nsc-restitution.csv) | 1500 × 15 | ChContactNSC::ContIntLoadConstraint_C restitution in a ChSystemNSC: a sphere of the default restitution 0.4f drops on, rests on and approaches a fixed floor within the envelope, minimum bounce speed 0.15 m/s and 0 (the value of the uninitialized container member in this build) | [Rust](tests/core_nsc_restitution.rs) · [Wasm](tests/core_nsc_restitution.mjs) | [Generator](../src/tests/rust/core-nsc-restitution.sh) |
 | [core-link-mask](tests/core-link-mask.csv) | 15 × 23/31/39/63 | ChLinkMask and ChLinkMaskLF rows through setters, counts, copies and resizing | [Rust](tests/core_link_mask.rs) · [Wasm](tests/core_link_mask.mjs) | [Generator](../src/tests/rust/core-link-mask.sh) |
@@ -1524,7 +1525,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 20244 samples from
+The [core reference tables](#reference-replays) contain 20271 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1842,6 +1843,7 @@ the C++ links when run in a full checkout.
 | [ChBody.cpp](../src/chrono/physics/ChBody.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-inertia](tests/core-body-inertia.csv) |
 | [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) · [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) | [physics](src/physics.rs) | `createSystem` | [core-remove](tests/core-remove.csv) |
 | [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) | [physics](src/physics.rs) | `createSystem` | [core-remove-all](tests/core-remove-all.csv) |
+| [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) · [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) | [physics](src/physics.rs) | `createSystem` | [core-remove-index](tests/core-remove-index.csv) |
 | [ChLoadsBody.cpp](../src/chrono/physics/ChLoadsBody.cpp) · [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) | [physics](src/physics.rs) | `createSystem` | [core-inactive-load](tests/core-inactive-load.csv) |
 | [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-nsc-restitution](tests/core-nsc-restitution.csv) |
 | [ChLinkMask.cpp](../src/chrono/physics/ChLinkMask.cpp) | [physics](src/physics.rs) | `createLinkMasks` | [core-link-mask](tests/core-link-mask.csv) |

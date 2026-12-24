@@ -3084,6 +3084,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.system_remove?.(4, 0));
             counts.removed = removedBodies(wasm, counts.bodies);
         },
+        // ChAssembly::GetBodies: the handles of the bodies that were not removed, in the order of the C++ body list.
+        // A removal moves the later bodies down one position in this list; their handles stay.
+        bodyList() {
+            const n = wasm.system_body_list();
+            return n === 0 ? [] : Array.from(geometryResult(wasm, n));
+        },
         // ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks (joints,
         // springs and torsion links).
         itemCounts() {

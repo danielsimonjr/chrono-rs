@@ -77,7 +77,7 @@ RemoveAllShafts()	436	missing	missing	missing — No shaft in the rigid world.
 RemoveAllLinks()	438	rust/src/physics/remove.rs System::remove_all_links	removeAllLinks	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a load reads a joint.
 RemoveAllMeshes()	441	missing	missing	missing — No FEA mesh in the rigid world.
 RemoveAllOtherPhysicsItems()	444	missing	missing	missing — No generic item list.
-GetBodies() const	447	rust/src/physics.rs System::bodies	missing	rust/tests/archive_anchor.rs — A slice of bodies.
+GetBodies() const	447	rust/src/physics/remove.rs System::body_list, rust/src/physics.rs System::bodies	bodyList	rust/tests/core_remove_index.rs + rust/tests/core_remove_index.mjs — The indices of the bodies in the order of the C++ list; System::bodies keeps a placeholder for a removed body.
 GetShafts() const	449	missing	missing	missing — No shaft in the rigid world.
 GetLinks() const	451	rust/src/physics.rs System::joints	missing	rust/tests/apgd_rigid.rs — Public Vec of joints; springs, torsion and other links are separate lists.
 GetMeshes() const	454	missing	missing	missing — No FEA mesh in the rigid world.
