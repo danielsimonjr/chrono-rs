@@ -16,7 +16,9 @@
 #   kind 1, the state before the Synchronize of step k, for k in [0, 20]: k, time, the braking input of step k, then per
 #     brake (front left to rear right) GetBrakeTorque and GetBrakeSpeed, then per body the COM position (3), the COM
 #     rotation e0..e3 (4), the COM velocity (3) and the angular velocity in world axes (3), then per shaft its angle
-#     and speed.
+#     and speed, then per brake the Z component of the relative angular velocity of its ChLinkLockBrake as the last
+#     Update left it (GetRelativeAngVel, in marker 2 axes): UpdateForces turns the brake torque against its sign
+#     (ChLinkLockBrake.cpp:66-82), which decides the direction of the step that releases a locked hub.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
@@ -32,6 +34,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
 #include <string>
+#include "chrono/physics/ChLinkLockBrake.h"
 #include "chrono/solver/ChIterativeSolverVI.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/terrain/RigidTerrain.h"
@@ -62,6 +65,17 @@ int main(int argc, char** argv) {
             vehicle.InitializeTire(tire, wheel, VisualizationType::NONE);
         }
     auto sys = vehicle.GetSystem();
+    // The ChLinkLockBrake of each brake: ChBrakeSimple builds it on the bodies of the hub, the spindle first.
+    std::shared_ptr<ChLinkLockBrake> links[4];
+    for (int i = 0; i < 2; i++)
+        for (auto side : {LEFT, RIGHT}) {
+            auto spindle = vehicle.GetAxle(i)->m_suspension->GetSpindle(side);
+            for (auto& link : sys->GetLinks())
+                if (auto brake = std::dynamic_pointer_cast<ChLinkLockBrake>(link); brake && brake->GetBody1() == spindle.get())
+                    links[2 * i + side] = brake;
+            if (!links[2 * i + side])
+                return 1;
+        }
     std::static_pointer_cast<ChIterativeSolverVI>(sys->GetSolver())->SetMaxIterations(3000);
     std::static_pointer_cast<ChIterativeSolverVI>(sys->GetSolver())->SetTolerance(0);
     RigidTerrain terrain(sys);
@@ -99,6 +113,8 @@ int main(int argc, char** argv) {
         }
         for (auto& shaft : sys->GetShafts())
             std::printf(",%.17g,%.17g", shaft->GetPos(), shaft->GetPosDt());
+        for (auto& link : links)
+            std::printf(",%.17g", link->GetRelativeAngVel().z());
         std::printf("\n");
         if (k == 20)
             break;

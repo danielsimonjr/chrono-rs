@@ -65,7 +65,9 @@ const root = new URL("../../data/vehicle/", import.meta.url);
 // Every JSON file of the M113, by its name relative to the vehicle data directory.
 const files = {};
 for (const name of readdirSync(new URL("M113/", root), { recursive: true })) {
-    if (name.endsWith(".json")) files[`M113/${name}`] = readFileSync(new URL(`M113/${name}`, root), "utf8");
+    // readdirSync gives the separator of the platform; the vehicle files name each other with "/".
+    const key = name.replaceAll("\\", "/");
+    if (key.endsWith(".json")) files[`M113/${key}`] = readFileSync(new URL(`M113/${key}`, root), "utf8");
 }
 const vehicle = files["M113/vehicle/M113_Vehicle_SinglePin.json"];
 const options = { location: [-5, 0, 0.5], stepSize: 1e-3, steps: 3 };

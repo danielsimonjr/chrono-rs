@@ -669,8 +669,9 @@ pub extern "C" fn wheeled_sync_wheelbase() -> f64 {
 /// locking, 1 chassis contact, 2 contact of the chassis with the wheels, 3
 /// wheel contact, 4 brake locking with the compiled quirks
 /// ([WheeledVehicle::enable_brake_locking_with]), 5 the brake torque of the
-/// last Update ([WheeledVehicle::set_brake_lag]). Returns false, with the
-/// scene unchanged, for invalid input.
+/// last Update ([WheeledVehicle::set_brake_lag]), 6 the engine and converter
+/// torques of the last Update ([WheeledVehicle::set_powertrain_lag]). Returns
+/// false, with the scene unchanged, for invalid input.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
     let on = match state {
@@ -686,6 +687,10 @@ pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
             3 => car.set_wheel_collide(world, on),
             4 => car.enable_brake_locking_with(world, on, true),
             5 => car.set_brake_lag(world, on),
+            6 => {
+                car.set_powertrain_lag(on);
+                Some(())
+            }
             _ => None,
         })
     })

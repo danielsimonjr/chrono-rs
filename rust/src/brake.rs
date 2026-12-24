@@ -13,7 +13,7 @@ mod simple;
 pub use crate::drive::BrakeState;
 pub use simple::{
     brake_lagged_command, brake_speed, brake_state, set_brake_lag, set_brake_lagged_command,
-    set_brake_locking, set_brake_locking_with, set_braking, SimpleBrakeSpec,
+    set_brake_locking, set_brake_locking_with, set_brake_tie, set_braking, SimpleBrakeSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]

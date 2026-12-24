@@ -86,12 +86,14 @@ fn mirrored_arm_axes_and_pivots_follow_a_moving_chassis() {
                 arm.velocity + arm.angular_velocity.cross(tip - arm.position),
                 upright.velocity + upright.angular_velocity.cross(tip - upright.position),
             );
+            // ChDoubleWishbone.cpp:219 and 241: ChJoint REVOLUTE, a ChLinkLockRevolute(chassis, arm) whose
+            // marker Z is the pivot axis.
             let Joint::Anchored {
                 a,
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Hinge { axis_a, axis_b },
+                rotation: Rotation::LockRevolute { marker_a, marker_b },
             } = world.joints[axle.hinges[i][j].unwrap()]
             else {
                 panic!("missing arm pivot")
@@ -99,21 +101,26 @@ fn mirrored_arm_axes_and_pivots_follow_a_moving_chassis() {
             assert_eq!((a, b), (0, id));
             near(chassis.point_to_world(local_a), pivot);
             near(arm.point_to_world(local_b), pivot);
-            near(rotation.rotate(axis_a), x);
-            near(axis_b, Vec3::X);
+            near((rotation * marker_a).rotate(Vec3::Z), x);
+            near((arm.orientation * marker_b).rotate(Vec3::Z), x);
+            // ChDoubleWishbone.cpp:226 and 248: ChJoint SPHERICAL, a ChLinkLockSpherical(arm, upright) on
+            // the chassis rotation.
             let Joint::Anchored {
                 a,
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { marker_b },
             } = world.joints[axle.balls[i][j]]
             else {
                 panic!("missing upright ball joint")
             };
-            assert_eq!((a, b), (axle.uprights[i], id));
-            near(upright.point_to_world(local_a), tip);
-            near(arm.point_to_world(local_b), tip);
+            assert_eq!((a, b), (id, axle.uprights[i]));
+            near(arm.point_to_world(local_a), tip);
+            near(upright.point_to_world(local_b), tip);
+            let marker = upright.orientation * marker_b;
+            near(marker.rotate(Vec3::X), rotation.rotate(Vec3::X));
+            near(marker.rotate(Vec3::Z), rotation.rotate(Vec3::Z));
         }
         close(world.spring_state(axle.springs[i]).unwrap().velocity, 0.);
         close(world.spring_state(axle.shocks[i]).unwrap().velocity, 0.);
@@ -287,7 +294,15 @@ fn rigid_tierods(world: &System, axle: &DoubleAxle) {
                 );
                 near(axis_b, Vec3::Y);
             } else {
-                assert_eq!(rotation, Rotation::Free);
+                // ChDoubleWishbone.cpp:271: ChJoint SPHERICAL, a ChLinkLockSpherical(upright, tierod) on the
+                // chassis rotation.
+                let Rotation::LockSpherical { marker_b } = rotation else {
+                    panic!("expected a lock spherical at the upright")
+                };
+                let chassis = world.body(0).unwrap().orientation;
+                let marker = body.orientation * marker_b;
+                near(marker.rotate(Vec3::X), chassis.rotate(Vec3::X));
+                near(marker.rotate(Vec3::Z), chassis.rotate(Vec3::Z));
             }
         }
     }

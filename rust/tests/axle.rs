@@ -101,17 +101,28 @@ fn all_four_suspensions_follow_rotating_chassis_and_mirror_only_spindle_y() {
                     axis: -Vec3::Y
                 }
             );
+            // ChRigidSuspension.cpp:84 and ChRigidPinnedAxle.cpp:118: a ChLinkLockRevolute(support, spindle) on
+            // chassisRot * QuatFromAngleX(pi / 2), whose Z axis is the hinge.
             let Joint::Anchored {
                 a,
                 b,
-                rotation: Rotation::Hinge { axis_b, .. },
-                ..
+                local_a,
+                local_b,
+                rotation: Rotation::LockRevolute { marker_a, marker_b },
             } = world.joints[axle.hubs[i]]
             else {
                 panic!()
             };
             assert_eq!((a, b), (axle.tube.unwrap_or(0), id));
-            close(axis_b.y.abs(), 1.);
+            let support = world.body(a).unwrap();
+            near(support.point_to_world(local_a), spindle.position);
+            near(spindle.point_to_world(local_b), spindle.position);
+            for marker in [
+                support.orientation * marker_a,
+                spindle.orientation * marker_b,
+            ] {
+                near(marker.rotate(Vec3::Z), Vec3::X);
+            }
         }
     }
 }

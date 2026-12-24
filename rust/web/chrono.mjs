@@ -3348,6 +3348,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [length, velocity, force] = geometryResult(wasm, size);
             return { length, velocity, force };
         },
+        // World end points of a spring-damper (first body, then second) in m and its rest length.
+        springGeometry(handle) {
+            const size = wasm.spring_geometry(index(handle, wasm.spring_count()));
+            check(size === 7);
+            const row = geometryResult(wasm, size);
+            return { points: [Array.from(row.subarray(0, 3)), Array.from(row.subarray(3, 6))], restLength: row[6] };
+        },
         // ChParticleCloud of spheres: { radius, envelope = 0, smc: { kn, kt, gn, gt }, friction, family = 0,
         // mask = 0xffff, mass = 1, inertiaXX = [1, 1, 1], inertiaXY = [0, 0, 0], collide = false, fixed = false,
         // limitSpeed = false, maxLinVel = 0.5, maxAngVel = 2 pi (as floats) }. Each particle is a body of this system
@@ -4318,6 +4325,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [modulation, capacity, locked] =
                 sample(wasm.simple_brake_read, 3, index(handle, wasm.joint_count()));
             return { modulation, capacity, locked: Boolean(locked) };
+        },
+        // The relative spin in rad/s that the compiled ChLinkLockBrake read in its last Update, whose sign sets the
+        // direction of the sliding torque in the next step only (a replay input of a compiled table); null reads the
+        // spin of the bodies again.
+        setBrakeTie(handle, slip) {
+            check(slip === null || Number.isFinite(slip));
+            check(wasm.simple_brake_tie(index(handle, wasm.joint_count()), slip !== null, slip ?? 0));
         },
         addPointLine(a, b, point, axis) {
             check(wasm.anchored_joint(4, id(a), id(b), ...vector(point), ...vector(axis)));
@@ -11517,30 +11531,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // outputTorque, the throttle of the last synchronize and the steering setpoint { value, rate, clock,
             // lastX, updated } or null). Throws, with the systems unchanged, for a state the vehicle refuses.
             restartFrom(state) {
-                const { bodies, shafts, tires, brakes = [], gear, shiftElapsed, outputTorque, throttle, steering } =
-                    state ?? {};
-                const MAX = 4096;
-                check([bodies, shafts, tires, brakes].every(list => Array.isArray(list) && list.length <= MAX));
-                const values = [bodies.length];
-                for (const b of bodies) {
-                    check(b?.rotation?.length === 4);
-                    values.push(b.id, ...vector(b.position), ...b.rotation, ...vector(b.velocity),
-                        ...vector(b.angularVelocity));
-                }
-                values.push(shafts.length);
-                for (const h of shafts) values.push(h.id, h.angle, h.speed);
-                values.push(tires.length);
-                for (const t of tires) {
-                    check(t?.bristles?.length === 2);
-                    const lag = t.lagged ?? null;
-                    values.push(...t.bristles, lag === null ? 0 : 1,
-                        ...(lag === null ? [0, 0, 0, 0, 0, 0] : [...vector(lag.force), ...vector(lag.moment)]));
-                }
-                values.push(brakes.length, ...brakes);
-                const s = steering ?? null;
-                const updated = s?.updated ?? null;
-                values.push(gear, shiftElapsed, outputTorque, throttle, s === null ? 0 : 1, s?.value ?? 0,
-                    s?.rate ?? 0, s?.clock ?? 0, s?.lastX ?? 0, updated === null ? 0 : 1, updated ?? 0);
+                const values = restartValues(state);
                 writeVectors(wasm, wasm.mesh_values, values);
                 check(wasm.wheeled_sync_restart(values.length));
             },
@@ -11612,6 +11603,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // ChLinkLockBrake does in a system without contacts; off by default.
             setBrakeLag(lag) {
                 check(typeof lag === "boolean" && wasm.wheeled_sync_switch(5, lag ? 1 : 0));
+            },
+            // WheeledVehicle::set_powertrain_lag: the shaft engine and torque converter apply the torques of the
+            // state after the previous step (engine speed before Synchronize, throttle of the synchronization
+            // before), as the compiled ChSystem does without contacts; off by default.
+            setPowertrainLag(lag) {
+                check(typeof lag === "boolean" && wasm.wheeled_sync_switch(6, lag ? 1 : 0));
             },
             // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
             // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
@@ -29298,6 +29295,26 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
                     if (e[0] < 0) return { call: -1 - e[0] };
                     return { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
                 },
+                // WheeledVehicleNode::restart_from: the state of restartFrom of a wheeled vehicle, without tires
+                // (they are on the tire nodes). Throws, with the replay unchanged, for a state the vehicle refuses.
+                restartFrom(state) {
+                    check(Array.isArray(state?.tires) && state.tires.length === 0);
+                    const values = restartValues(state);
+                    writeVectors(wasm, wasm.mesh_values, values);
+                    check(wasm.cosim_wheeled_replay_restart(values.length));
+                },
+                // The Barzilai-Borwein sweeps of the node system, 1 to 4096 (100 from initialize).
+                setMaxIterations(n) {
+                    check(Number.isInteger(n) && n >= 1 && n <= 4096 && wasm.cosim_wheeled_replay_sweeps(n));
+                },
+                // { throttle, bodies }: the throttle of the last step and each vehicle body { id, mass, position }.
+                census() {
+                    const v = Array.from(geometryResult(wasm, wasm.cosim_wheeled_replay_census()));
+                    check(v.length % 5 === 1);
+                    const bodies = [];
+                    for (let i = 1; i < v.length; i += 5) bodies.push({ id: v[i], mass: v[i + 1], position: v.slice(i + 2, i + 5) });
+                    return { throttle: v[0], bodies };
+                },
                 dbp() {
                     const v = [0, 1, 2, 3, 4, 5, 6].map(i => wasm.cosim_wheeled_replay_dbp(i));
                     return { location: v[0], linVel: v[1], dbp: v[2], slip: v[3], filteredSlip: v[4], filteredDbp: v[5], angVel: v[6] };
@@ -29319,6 +29336,39 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
+}
+
+// The flat values of VehicleState::from_values for restartFrom: bodies with their id, position, rotation [w, x, y, z],
+// velocity and angularVelocity in world axes; shafts with id, angle and speed; one tire history per wheel (or none),
+// bristles [brx, bry] and lagged { force, moment } or null; brakes, the braking input of the last synchronize of each
+// brake (an empty list keeps them); gear, shiftElapsed, outputTorque, the throttle of the last synchronize and the
+// steering setpoint { value, rate, clock, lastX, updated } or null.
+function restartValues(state) {
+    const { bodies, shafts, tires, brakes = [], gear, shiftElapsed, outputTorque, throttle, steering } =
+        state ?? {};
+    const MAX = 4096;
+    check([bodies, shafts, tires, brakes].every(list => Array.isArray(list) && list.length <= MAX));
+    const values = [bodies.length];
+    for (const b of bodies) {
+        check(b?.rotation?.length === 4);
+        values.push(b.id, ...vector(b.position), ...b.rotation, ...vector(b.velocity),
+            ...vector(b.angularVelocity));
+    }
+    values.push(shafts.length);
+    for (const h of shafts) values.push(h.id, h.angle, h.speed);
+    values.push(tires.length);
+    for (const t of tires) {
+        check(t?.bristles?.length === 2);
+        const lag = t.lagged ?? null;
+        values.push(...t.bristles, lag === null ? 0 : 1,
+            ...(lag === null ? [0, 0, 0, 0, 0, 0] : [...vector(lag.force), ...vector(lag.moment)]));
+    }
+    values.push(brakes.length, ...brakes);
+    const s = steering ?? null;
+    const updated = s?.updated ?? null;
+    values.push(gear, shiftElapsed, outputTorque, throttle, s === null ? 0 : 1, s?.value ?? 0,
+        s?.rate ?? 0, s?.clock ?? 0, s?.lastX ?? 0, updated === null ? 0 : 1, updated ?? 0);
+    return values;
 }
 
 function cosimWheeledState(v) {

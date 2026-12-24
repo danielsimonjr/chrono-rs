@@ -45,7 +45,7 @@ use crate::{
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
-    wheeled::{VehicleSpec, WheeledVehicle},
+    wheeled::{VehicleSpec, VehicleState, WheeledVehicle},
 };
 
 /// Throttle of `PreAdvance` without a driver.
@@ -201,7 +201,9 @@ pub struct WheeledVehicleNode {
     /// (`ChVehicleCosimWheeledVehicleNode.cpp` lines 54-55). The default
     /// turns them at `-speed`, so that the wheels roll forward at the rig's
     /// wheel speed, as the drawbar-pull rig documents. It also gives the
-    /// brakes the torque of the last Update ([WheeledVehicle::set_brake_lag]).
+    /// brakes, the engine and the torque converter the torques of the last
+    /// Update ([WheeledVehicle::set_brake_lag],
+    /// [WheeledVehicle::set_powertrain_lag]).
     pub compiled_quirks: bool,
     driver: NodeDriver,
     /// The inputs of the last `PreAdvance`.
@@ -261,6 +263,30 @@ impl WheeledVehicleNode {
     /// The installed vehicle and its systems, after `InitializeMBS`.
     pub fn vehicle(&self) -> Option<(&System, &Train, &WheeledVehicle)> {
         self.scene.as_ref().map(|s| (&s.world, &s.train, &s.car))
+    }
+
+    /// Restart the installed vehicle from a recorded state of the compiled
+    /// node ([WheeledVehicle::restart_from]) at the current time: its tires
+    /// are on the tire nodes, so `state.tires` is empty. The driver, the
+    /// inputs of the last step and the spindle forces stay. None, with the
+    /// node unchanged, before `InitializeMBS` or for a state that the
+    /// vehicle refuses.
+    pub fn restart_from(&mut self, state: &VehicleState) -> Option<()> {
+        let s = self.scene.as_mut()?;
+        if !state.tires.is_empty() {
+            return None;
+        }
+        s.car.restart_from(&mut s.world, &mut s.train, state)
+    }
+
+    /// The Barzilai-Borwein settings of the node system (100 sweeps from
+    /// `InitializeMBS`, as the compiled node); false, with the settings
+    /// unchanged, before `InitializeMBS` or for settings that the system
+    /// refuses ([System::set_bb_contact_settings]).
+    pub fn set_bb_contact_settings(&mut self, settings: BbContactSettings) -> bool {
+        self.scene
+            .as_mut()
+            .is_some_and(|s| s.world.set_bb_contact_settings(settings))
     }
 
     /// The records of `OnOutputData` at the current state; None before
@@ -333,7 +359,7 @@ impl WheeledMbs for WheeledVehicleNode {
         let mut train = Train::default();
         let mut links = Couplings::default();
         let frame = Frame::new(origin, Quat::from_axis_angle(Vec3::Z, self.init_yaw));
-        let car = WheeledVehicle::install(
+        let mut car = WheeledVehicle::install(
             &self.spec,
             self.power.as_ref(),
             (&mut world, &mut train, &mut links),
@@ -344,6 +370,9 @@ impl WheeledMbs for WheeledVehicleNode {
         if self.compiled_quirks {
             car.set_brake_lag(&mut world, true)
                 .ok_or(CosimError::Invalid("the brakes of the vehicle"))?;
+            // The node system is a ChSystemSMC (ChVehicleCosimWheeledMBSNode.cpp:40), which never updates before a
+            // step: the engine and the converter apply the torques of the last Update.
+            car.set_powertrain_lag(true);
         }
         let [fl, fr] = car.car.front.spindles();
         let [rl, rr] = car.car.rear.spindles();
