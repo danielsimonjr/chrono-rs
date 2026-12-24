@@ -28,30 +28,16 @@ jobs:
           cargo test --locked --test device --no-run 2> build.log || { cat build.log; exit 1; }
           bin=$(grep -oE '\(([^)]*device-[0-9a-f]+)\)' build.log | tr -d '()' | tail -1)
           echo "BIN=$PWD/$bin" >> "$GITHUB_ENV"; echo "binary $bin"
-      - name: A. The whole binary 200 times, tests in parallel
+      - name: The stack of the thread that crashes, 3 crashes
         run: |
-          crash=0; fail=0
-          for i in $(seq 1 200); do "$BIN" > out.txt 2>&1; c=$?; if [ $c -ge 128 ]; then crash=$((crash+1)); echo "run $i: exit $c"; tail -4 out.txt; elif [ $c -ne 0 ]; then fail=$((fail+1)); echo "run $i: exit $c"; grep -E 'panicked|FAILED' out.txt | head -4; fi; done
-          echo "A: 200 runs, $crash crashes, $fail failures"
-      - name: B. The whole binary 200 times, one test thread
-        if: always()
-        run: |
-          crash=0; fail=0
-          for i in $(seq 1 200); do "$BIN" --test-threads=1 > out.txt 2>&1; c=$?; if [ $c -ge 128 ]; then crash=$((crash+1)); echo "run $i: exit $c"; tail -4 out.txt; elif [ $c -ne 0 ]; then fail=$((fail+1)); fi; done
-          echo "B: 200 runs, $crash crashes, $fail failures"
-      - name: C. Each test alone 150 times
-        if: always()
-        run: |
-          for t in sum_matches_the_cpu failures_return_errors_and_keep_the_device an_empty_search_reports_no_adapter threads_compile_a_kernel_once threads_share_a_device; do
-            crash=0; fail=0
-            for i in $(seq 1 150); do "$BIN" --exact "$t" > out.txt 2>&1; c=$?; if [ $c -ge 128 ]; then crash=$((crash+1)); elif [ $c -ne 0 ]; then fail=$((fail+1)); fi; done
-            echo "C: $t: 150 runs, $crash crashes, $fail failures"
+          found=0
+          for i in $(seq 1 600); do
+            gdb -batch -ex run -ex 'bt 45' --args "$BIN" > gdb.txt 2>&1 || true
+            if grep -q 'SIGSEGV\|SIGABRT\|SIGBUS' gdb.txt; then
+              found=$((found+1)); echo "=== crash $found in gdb run $i"
+              grep -E 'received signal' gdb.txt | head -2
+              grep -E '^#' gdb.txt | sed -E 's/0x[0-9a-f]{16} in //' | cut -c1-260 | head -45
+              [ $found -ge 3 ] && break
+            fi
           done
-      - name: D. The stack of one crash
-        if: always()
-        run: |
-          for i in $(seq 1 300); do
-            gdb -batch -ex run -ex 'thread apply all bt 14' --args "$BIN" > gdb.txt 2>&1
-            if grep -q 'SIGSEGV\|SIGABRT\|SIGBUS' gdb.txt; then echo "crash in gdb run $i"; grep -nE 'SIGSEGV|SIGABRT|SIGBUS' gdb.txt | head -3; grep -E '^#|^Thread' gdb.txt | cut -c1-230 | head -150; exit 0; fi
-          done
-          echo "D: 300 gdb runs, no crash"
+          echo "gdb runs $i, crashes $found"
