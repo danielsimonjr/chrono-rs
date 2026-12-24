@@ -7,7 +7,8 @@
 // body at the sampled length, moving apart at the sampled speed; springState gives the force of the class.
 // Driveline: Gator_SimpleDriveline as the one-axle SimpleDrivelineXWD of its description, attached by
 // addSimpleDriveline to two shafts at the speeds of each case: driveshaft speed and spindle torques after
-// synchronize, and after disconnect (case 16) no torque and the speed of case 15.
+// synchronize, and after disconnect (case 16) no torque and the speed of case 15. Vehicle: the locations, limits
+// and driven axles of the Cherokee_Vehicle description against models-cars2-vehicle.csv.
 // Tolerance, declared before the comparison: 1e-15 relative to max(1, |value|) for the values, 1e-12 for the
 // forces, the driveline and the installed inertias.
 import assert from "node:assert/strict";
@@ -156,6 +157,18 @@ assert.equal(forces.length, 287);
     assert.throws(() => s.addVehicleModel("Cherokee", { position: [0, 0, 0.5] }), RangeError);
     assert.throws(() => s.addVehicleModel("Cherokee", { brake: "simple", tire: "pac02" }), RangeError);
     assert.equal(s.world.addBody(), 0);
+}
+
+// Cherokee_Vehicle of jeep.tsv against the compiled vehicle after Initialize (models-cars2-vehicle.csv).
+{
+    const [row] = await read("models-cars2-vehicle.csv");
+    const d = JSON.parse(models.json("Cherokee_Vehicle")), s = d["Steering Subsystems"][0];
+    const driven = d.Driveline["Suspension Indexes"];
+    const values = [...d.Axles[0]["Suspension Location"], ...d.Axles[1]["Suspension Location"], ...s.Location,
+        ...s.Orientation, d.Wheelbase, d["Minimum Turning Radius"], rad(d["Maximum Steering Angle (deg)"]),
+        driven.length, ...driven];
+    assert.equal(values.length, row.length);
+    values.forEach((x, i) => close(x, row[i], `Cherokee_Vehicle value ${i}`));
 }
 
 const xwd = models.json("Gator_SimpleDriveline");

@@ -7,7 +7,10 @@
 //! velocity and force of the class functor; models-cars2-driveline.csv:
 //! Gator_SimpleDriveline::Synchronize on two axle shafts (case, speeds,
 //! torque, driveshaft speed, spindle torques), replayed with [SimpleLine] on
-//! the SimpleDrivelineXWD description of the class.
+//! the SimpleDrivelineXWD description of the class; models-cars2-vehicle.csv:
+//! Cherokee_Vehicle after Initialize (axle and steering locations, steering
+//! orientation, wheelbase, turning radius, steering angle, driven axles)
+//! against its description in `jeep.tsv` and [ShaftVehicleSpec].
 //!
 //! One table test covers every class: the values of each row are read back
 //! from the description that [vehicle_models::json] gives, and through the
@@ -857,4 +860,56 @@ fn shaft_brakes_are_unsupported() {
         ))
     );
     assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
+}
+
+/// Cherokee_Vehicle of `jeep.tsv` against the compiled vehicle after
+/// Initialize: the description and the [ShaftVehicleSpec] that reads it.
+#[test]
+fn cherokee_vehicle_matches_cpp() {
+    let row: Vec<f64> = include_str!("models-cars2-vehicle.csv")
+        .trim()
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let driven = row[16] as usize;
+    assert_eq!(row.len(), 17 + driven);
+    let text = vehicle_models::json("Cherokee_Vehicle").unwrap();
+    let d = Value::parse(&text).unwrap();
+    // Entry `i` of the array `list`, then the key `key` in it.
+    let entry = |list: &str, i: usize, key: &str| -> Vec<f64> {
+        let item = &d.get(list).and_then(Value::as_array).unwrap()[i];
+        let v = item.get(key).and_then(Value::as_array).unwrap();
+        v.iter().map(|x| x.as_f64().unwrap()).collect()
+    };
+    let mut described = entry("Axles", 0, "Suspension Location");
+    described.extend(entry("Axles", 1, "Suspension Location"));
+    described.extend(entry("Steering Subsystems", 0, "Location"));
+    described.extend(entry("Steering Subsystems", 0, "Orientation"));
+    described.push(num(&d, "Wheelbase"));
+    described.push(num(&d, "Minimum Turning Radius"));
+    described.push(num(&d, "Maximum Steering Angle (deg)").to_radians());
+    let indexes = get(&d, "Driveline|Suspension Indexes")
+        .and_then(Value::as_array)
+        .unwrap();
+    described.push(indexes.len() as f64);
+    described.extend(indexes.iter().map(|x| x.as_f64().unwrap()));
+    let files = vehicle_models::input_files("Cherokee_Vehicle").unwrap();
+    let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let s = ShaftVehicleSpec::from_json(&text, &catalog).unwrap();
+    let mut read = Vec::new();
+    for x in [s.axles[0].location, s.axles[1].location, s.mount.position] {
+        read.extend(xyz(x));
+    }
+    let r = s.mount.rotation;
+    read.extend([r.w, r.x, r.y, r.z, s.wheelbase, s.turning_radius]);
+    read.push(s.steering_angle.unwrap());
+    read.push(s.driven.len() as f64);
+    read.extend(s.driven.iter().map(|&i| i as f64));
+    for values in [described, read] {
+        assert_eq!(values.len(), row.len());
+        for (i, (a, e)) in values.iter().zip(&row).enumerate() {
+            close(*a, *e, TOLERANCE);
+            assert!(a.is_finite(), "value {i}");
+        }
+    }
 }

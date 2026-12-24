@@ -83,6 +83,12 @@
 #    below to 0.2 m above their free length in steps of 0.025 m (lengths
 #    under 0.01 m left out), past both stops and stop curve ends; shocks at
 #    0.4 m and the speeds -2 to 2 m/s in steps of 0.25 and at -15 and 15 m/s.
+#  - cars2-vehicle.csv: Cherokee_Vehicle after Initialize, one row: the
+#    suspension locations of axles 0 and 1 [m], the steering location [m]
+#    and orientation (quaternion), GetWheelbase [m], GetMinTurningRadius [m],
+#    GetMaxSteeringAngle [rad], the number of driven axles and their indexes.
+#    The program checks that the part classes named in jeep.tsv are those of
+#    the compiled vehicle.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the values of the class and those of the C++
 #    JSON template built from the exported keys (the damper port keys left
@@ -129,6 +135,11 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/jeep/Cherokee_SolidAxleFront.h"
 #include "chrono_models/vehicle/jeep/Cherokee_SolidAxleRear.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Vehicle.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Chassis.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Steering.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Wheel.h"
+#include "chrono_models/vehicle/jeep/Cherokee_BrakeShafts.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Driveline4WD.h"
 #include "chrono_models/vehicle/citybus/CityBus_SolidAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/RigidPanhardAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarRigidPanhardAxle.h"
@@ -794,6 +805,36 @@ int main(int, char** argv) {
         // falls through to the shaft brakes), the axle and steering locations, the limits and the driven axles.
         jeep::Cherokee_Vehicle v(false, BrakeType::SHAFTS);
         v.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
+        // The class names written below are those of the compiled objects.
+        bool classes = dynamic_cast<jeep::Cherokee_Chassis*>(v.GetChassis().get()) &&
+                       dynamic_cast<jeep::Cherokee_SolidAxleFront*>(v.GetAxle(0)->m_suspension.get()) &&
+                       dynamic_cast<jeep::Cherokee_SolidAxleRear*>(v.GetAxle(1)->m_suspension.get()) &&
+                       dynamic_cast<jeep::Cherokee_Steering*>(v.GetSteering(0).get()) &&
+                       dynamic_cast<jeep::Cherokee_Driveline4WD*>(v.GetDriveline().get());
+        for (int i = 0; i < 2; i++)
+            for (auto side : {LEFT, RIGHT})
+                classes = classes && dynamic_cast<jeep::Cherokee_Wheel*>(v.GetAxle(i)->m_wheels[side].get()) &&
+                          dynamic_cast<jeep::Cherokee_BrakeShafts*>(v.GetAxle(i)->GetBrake(side).get());
+        if (!classes)
+            throw std::runtime_error("unexpected Cherokee_Vehicle part class");
+        // cars2-vehicle.csv: the numbers of the description, from the compiled vehicle.
+        std::ofstream numbers(dir + "/cars2-vehicle.csv");
+        numbers << std::setprecision(17);
+        std::vector<double> n;
+        for (int i = 0; i < 2; i++)
+            push(n, v.GetAxle(i)->m_suspension->GetRelPosition());
+        push(n, v.GetSteering(0)->GetRelTransform().GetPos());
+        const ChQuaternion<> r = v.GetSteering(0)->GetRelTransform().GetRot();
+        n.insert(n.end(), {r.e0(), r.e1(), r.e2(), r.e3(), v.GetWheelbase(), v.GetMinTurningRadius(),
+                           v.GetMaxSteeringAngle()});
+        const auto& axles = v.GetDriveline()->GetDrivenAxleIndexes();
+        n.push_back(double(axles.size()));
+        n.insert(n.end(), axles.begin(), axles.end());
+        for (size_t i = 0; i < n.size(); i++)
+            numbers << (i ? "," : "") << n[i];
+        numbers << '\n';
+        if (!numbers)
+            throw std::runtime_error("failed to write cars2-vehicle.csv");
         Doc d;
         modeldoc::header(d, "jeep", "Cherokee_Vehicle", "Vehicle", "WheeledVehicle");
         d.s("Chassis|Input File", "Cherokee_Chassis");

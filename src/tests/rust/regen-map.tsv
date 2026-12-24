@@ -1005,5 +1005,6 @@ models-subsystems.csv	models-subsystems		subsystems.csv
 models-cars2.csv	models-cars2		cars2.csv
 models-cars2-forces.csv	models-cars2		cars2-forces.csv
 models-cars2-driveline.csv	models-cars2		cars2-driveline.csv
+models-cars2-vehicle.csv	models-cars2		cars2-vehicle.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
