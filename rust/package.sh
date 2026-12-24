@@ -32,6 +32,8 @@ if [ "$runtime" = true ]; then
         rust/web/render.mjs rust/web/render-gpu.mjs rust/web/render-glsl.mjs rust/web/controls.mjs \
         rust/web/emitter.mjs rust/web/dem-gpu.mjs rust/web/matrix-gpu.mjs rust/web/ray-tracer.mjs rust/web/sph-gpu.mjs rust/web/scm-gpu.mjs \
         rust/web/*-shader.mjs "$out/"
+    # The same folder is the npm package @danielsimonjr/chronojs (rust/npm).
+    node rust/npm/assemble.mjs "$out"
     exit 0
 fi
 

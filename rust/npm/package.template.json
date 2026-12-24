@@ -1,0 +1,30 @@
+{
+  "name": "@danielsimonjr/chronojs",
+  "description": "Multibody, finite-element, vehicle, granular and fluid dynamics in WebAssembly: an independent Rust port of Project Chrono for Node.js, browsers and workers.",
+  "keywords": ["physics", "multibody", "simulation", "webassembly", "wasm", "fea", "vehicle", "chrono"],
+  "homepage": "https://github.com/danielsimonjr/chrono-rs/tree/main/rust",
+  "bugs": "https://github.com/danielsimonjr/chrono-rs/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/danielsimonjr/chrono-rs.git",
+    "directory": "rust/npm"
+  },
+  "license": "BSD-3-Clause AND MIT AND MPL-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./net": "./chrono-net.mjs",
+    "./render": "./render.mjs",
+    "./render-gpu": "./render-gpu.mjs",
+    "./controls": "./controls.mjs",
+    "./ray-tracer": "./ray-tracer.mjs",
+    "./sph-gpu": "./sph-gpu.mjs",
+    "./scm-gpu": "./scm-gpu.mjs",
+    "./chrono_rs.wasm": "./chrono_rs.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": ["*.mjs", "chrono_rs.wasm", "LICENSE", "README.md", "CHANGELOG.md"],
+  "engines": { "node": ">=20" },
+  "sideEffects": false,
+  "publishConfig": { "access": "public" }
+}

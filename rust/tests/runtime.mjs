@@ -10,7 +10,9 @@ assert.deepEqual((await readdir(dir)).sort(), [
     "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs", "matrix-shader.mjs", "ray-tracer.mjs",
     "rays-shader.mjs", "render-glsl.mjs", "render-gpu.mjs", "render-shader.mjs", "render.mjs",
     "scm-gpu.mjs", "scm-shader.mjs", "sph-gpu.mjs", "sph-shader.mjs",
-]);
+    // The npm package files of rust/npm.
+    "index.mjs", "load.mjs", "package.json",
+].sort());
 const notices = await readFile(join(dir, "LICENSE"), "utf8");
 assert.match(notices, /Project Chrono Development Team/);
 assert.match(notices, /libccd/);
