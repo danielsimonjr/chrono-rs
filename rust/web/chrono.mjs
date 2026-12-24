@@ -814,6 +814,39 @@ function rigidStateApi(wasm, counts) {
             const values = residual(3, md, scale, [], error);
             return { diagonal: values.slice(0, -1), error: values.at(-1) };
         },
+        // ChLoadCustom, ChLoadCustomMultiple and ChLoadBodyInertia hooks on body loadables { x: [7], w: [6],
+        // acceleration = [0, 0, 0], angularAcceleration = [0, 0, 0] (body axes), offset, active = true }. A load is
+        // { kind: "inertia", bodies: [b], offset, mass, inertiaXX, inertiaXY = [0, 0, 0], gyroscopicTorque = true,
+        // dampingMatrix = true, stiffnessMatrix = true }, { kind: "centerSpring", bodies: [b], rest, stiffness, cubic,
+        // damping, rotationalStiffness, rotationalDamping } or { kind: "pairSpring", bodies: [a, b], rest, stiffness,
+        // damping }. Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
+        // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ.
+        loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1] }) {
+            const record = loadRecord(load);
+            check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6);
+            writeVectors(wasm, wasm.mesh_values, record.slice(1), w, dw, factors);
+            const d = geometryResult(wasm, wasm.load_custom_hooks(record[0], w.length));
+            let at = 0;
+            const take = k => Array.from(d.slice(at, (at += k)));
+            const [nx, nw, field, stiff] = take(4);
+            check(dw.length === nw);
+            const out = { numCoordsPosLevel: nx, numCoordsVelLevel: nw, numFieldCoords: field, stiff: stiff === 1,
+                q: take(nw), k: take(nw * nw), r: take(nw * nw), m: take(nw * nw), residualF: take(w.length),
+                residualMv: take(w.length), lumpedMass: take(w.length) };
+            [out.lumpingError] = take(1);
+            Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw) });
+            return out;
+        },
+        // ChLoadContainer of loads (as loadCustomHooks takes them) in a system of w.length coordinates: the summed
+        // residual, Mv, Md and lumping error, each load at the state of its loadables.
+        loadContainerHooks(loads, { w, factors = [1, 1, 1] }) {
+            check(Array.isArray(loads) && loads.length <= 4096 && Array.isArray(w) && factors?.length === 3);
+            writeVectors(wasm, wasm.mesh_values, ...loads.map(loadRecord), w, factors);
+            const d = geometryResult(wasm, wasm.load_container_hooks(loads.length, w.length));
+            const n = w.length;
+            return { residualF: Array.from(d.slice(0, n)), residualMv: Array.from(d.slice(n, 2 * n)),
+                lumpedMass: Array.from(d.slice(2 * n, 3 * n)), lumpingError: d[3 * n] };
+        },
         stateGather() {
             const data = geometryResult(wasm, wasm.system_state_gather(false));
             return { time: data[0], x: data.slice(2, 2 + data[1]), v: data.slice(2 + data[1]) };
@@ -3283,39 +3316,6 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)),
                 materialSurface: { friction: d[15], kn: d[16], kt: d[17], gn: d[18], gt: d[19] },
                 beltVelocity: Array.from(d.slice(20, 23)) };
-        },
-        // ChLoadCustom, ChLoadCustomMultiple and ChLoadBodyInertia hooks on body loadables { x: [7], w: [6],
-        // acceleration = [0, 0, 0], angularAcceleration = [0, 0, 0] (body axes), offset, active = true }. A load is
-        // { kind: "inertia", bodies: [b], offset, mass, inertiaXX, inertiaXY = [0, 0, 0], gyroscopicTorque = true,
-        // dampingMatrix = true, stiffnessMatrix = true }, { kind: "centerSpring", bodies: [b], rest, stiffness, cubic,
-        // damping, rotationalStiffness, rotationalDamping } or { kind: "pairSpring", bodies: [a, b], rest, stiffness,
-        // damping }. Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
-        // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ.
-        loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1] }) {
-            const record = loadRecord(load);
-            check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6);
-            writeVectors(wasm, wasm.mesh_values, record.slice(1), w, dw, factors);
-            const d = geometryResult(wasm, wasm.load_custom_hooks(record[0], w.length));
-            let at = 0;
-            const take = k => Array.from(d.slice(at, (at += k)));
-            const [nx, nw, field, stiff] = take(4);
-            check(dw.length === nw);
-            const out = { numCoordsPosLevel: nx, numCoordsVelLevel: nw, numFieldCoords: field, stiff: stiff === 1,
-                q: take(nw), k: take(nw * nw), r: take(nw * nw), m: take(nw * nw), residualF: take(w.length),
-                residualMv: take(w.length), lumpedMass: take(w.length) };
-            [out.lumpingError] = take(1);
-            Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw) });
-            return out;
-        },
-        // ChLoadContainer of loads (as loadCustomHooks takes them) in a system of w.length coordinates: the summed
-        // residual, Mv, Md and lumping error, each load at the state of its loadables.
-        loadContainerHooks(loads, { w, factors = [1, 1, 1] }) {
-            check(Array.isArray(loads) && loads.length <= 4096 && Array.isArray(w) && factors?.length === 3);
-            writeVectors(wasm, wasm.mesh_values, ...loads.map(loadRecord), w, factors);
-            const d = geometryResult(wasm, wasm.load_container_hooks(loads.length, w.length));
-            const n = w.length;
-            return { residualF: Array.from(d.slice(0, n)), residualMv: Array.from(d.slice(n, 2 * n)),
-                lumpedMass: Array.from(d.slice(2 * n, 3 * n)), lumpingError: d[3 * n] };
         },
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
