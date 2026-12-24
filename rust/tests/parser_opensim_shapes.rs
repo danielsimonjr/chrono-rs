@@ -430,3 +430,15 @@ fn disabled_actuator_applies_nothing_by_default() {
         assert!(Model::parse(&text).is_none(), "{b}");
     }
 }
+
+/// The last `quirks` line of a program decides for the whole program, as for the other
+/// settings, where the last line wins.
+#[test]
+fn the_last_quirks_line_decides() {
+    let doc = deck("parser-opensim.osim");
+    let run =
+        |p: &str| shapes::run_program(&format!("{p}\ncollision,1\nshapes\ndeck\n{doc}")).unwrap();
+    assert_ne!(run("quirks,0"), run("quirks,1"));
+    assert_eq!(run("quirks,1\nquirks,0"), run("quirks,0"));
+    assert_eq!(run("quirks,0\nquirks,1"), run("quirks,1"));
+}

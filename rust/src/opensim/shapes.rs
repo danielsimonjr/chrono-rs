@@ -607,7 +607,8 @@ pub fn shape_rows(shapes: &[BodyShapes]) -> String {
 /// Run a settings program on a document: lines `friction,v`,
 /// `restitution,v`, `properties,young,poisson`, `coefficients,kn,gn,kt,gt`,
 /// `collision,0|1`, `families,a,b`, `visualization,none|primitives|mesh`,
-/// `verbose,0|1`, `method,nsc|smc`, `file,name`, `quirks,0|1`, then
+/// `verbose,0|1`, `method,nsc|smc`, `file,name`, `quirks,0|1` (the last
+/// one holds for the whole program), then
 /// `shapes`, `report` or `console` to print, and a line `deck` followed by
 /// the OpenSim document. A refused setter prints `reject,LINE` and changes
 /// nothing. Returns the printed text, or an error for a malformed line, a
@@ -618,7 +619,8 @@ pub fn run_program(text: &str) -> Result<String, String> {
     if program.len() > MAX_PROGRAM_LENGTH {
         return Err("program too long".into());
     }
-    let quirks = program.lines().any(|l| l == "quirks,1");
+    // The model is parsed once, so the last `quirks` line holds for the whole program.
+    let quirks = program.lines().rfind(|l| l.starts_with("quirks,")) == Some("quirks,1");
     let model = Model::parse_with(deck, quirks).ok_or("document refused")?;
     let mut settings = Settings::default();
     let (mut method, mut file) = (ContactMethod::Nsc, "model.osim".to_owned());
