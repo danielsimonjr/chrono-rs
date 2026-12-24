@@ -31,8 +31,11 @@ const LOCKING: [(usize, bool); 3] = [(0, true), (8, false), (14, true)];
 /// 4.7e-8 and in the brake speeds 9.8e-7, apart from the angular velocities after the step in which the hubs lock.
 const STEPPED: [f64; 6] = [2e-7, 1e-6, 2e-6, 4e-10, 1e-7, 2e-6];
 /// Bound of the angular velocities and the brake speeds after the locking step (row 4), the one step in which the
-/// locked hubs take up the spin: measured 2.0e-4, falling to 1.8e-7 in the next row. The cause of that departure is
-/// not isolated; the lock state and the brake torques match on every row.
+/// locked hubs take up the spin: measured 2.0e-4, falling to 1.8e-7 in the next row. This is not the solver floor:
+/// the compiled rows do not change with 30000 iterations and the Rust rows do not change with 4096. The departure is
+/// in the X and Z angular velocities of the two front spindles (1.2e-4 of 1.68e-2 and 2.0e-4 of 1.46e-2 rad/s, about
+/// one percent), the rear spindles depart by up to 8e-6. Its cause is not isolated; the lock state and the brake
+/// torques match on every row.
 const LOCK_STEP: f64 = 4e-4;
 
 fn data(path: &str) -> String {
