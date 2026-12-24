@@ -1,0 +1,44 @@
+gator	Gator_SingleWishbone	Name	s	Gator_SingleWishbone
+gator	Gator_SingleWishbone	Type	s	Suspension
+gator	Gator_SingleWishbone	Template	s	SingleWishbone
+gator	Gator_SingleWishbone	Camber Angle (deg)	n	0
+gator	Gator_SingleWishbone	Toe Angle (deg)	n	0
+gator	Gator_SingleWishbone	Spindle|Mass	n	3
+gator	Gator_SingleWishbone	Spindle|COM	v	0,0.56000000000000005,-0.02
+gator	Gator_SingleWishbone	Spindle|Inertia	v	0.001,0.0018,0.001
+gator	Gator_SingleWishbone	Spindle|Radius	n	0.059999999999999998
+gator	Gator_SingleWishbone	Spindle|Width	n	0.025000000000000001
+gator	Gator_SingleWishbone	Upright|Mass	n	1.5
+gator	Gator_SingleWishbone	Upright|COM	v	0,0.5,-0.02
+gator	Gator_SingleWishbone	Upright|Moments of Inertia	v	0.0138,0.0146,0.0028300000000000001
+gator	Gator_SingleWishbone	Upright|Products of Inertia	v	0,0,0
+gator	Gator_SingleWishbone	Upright|Radius	n	0.01
+gator	Gator_SingleWishbone	Control Arm|Mass	n	4
+gator	Gator_SingleWishbone	Control Arm|COM	v	0,0.20999999999999999,-0.01
+gator	Gator_SingleWishbone	Control Arm|Moments of Inertia	v	0.015100000000000001,0.0207,0.035499999999999997
+gator	Gator_SingleWishbone	Control Arm|Products of Inertia	v	0,0,0
+gator	Gator_SingleWishbone	Control Arm|Radius	n	0.029999999999999999
+gator	Gator_SingleWishbone	Control Arm|Location Chassis	v	0,0.059999999999999998,0
+gator	Gator_SingleWishbone	Control Arm|Location Upright	v	0,0.47999999999999998,-0.02
+gator	Gator_SingleWishbone	Tierod|Location Chassis	v	-0.050000000000000003,0.20999999999999999,0.080000000000000002
+gator	Gator_SingleWishbone	Tierod|Location Upright	v	-0.050000000000000003,0.47999999999999998,0.080000000000000002
+gator	Gator_SingleWishbone	Shock|Location Chassis	v	0,0.28000000000000003,0.34000000000000002
+gator	Gator_SingleWishbone	Shock|Location Arm	v	0,0.39000000000000001,-0.014999999999999999
+gator	Gator_SingleWishbone	Shock|Free Length	n	0.37169999999999997
+gator	Gator_SingleWishbone	Shock|Spring Coefficient	n	300000
+gator	Gator_SingleWishbone	Shock|Damping Coefficient	n	20000
+gator	Gator_SingleWishbone	Axle|Inertia	n	0.40000000000000002
+gator	Gator_RigidSuspension	Name	s	Gator_RigidSuspension
+gator	Gator_RigidSuspension	Type	s	Suspension
+gator	Gator_RigidSuspension	Template	s	RigidSuspension
+gator	Gator_RigidSuspension	Spindle|Mass	n	3
+gator	Gator_RigidSuspension	Spindle|COM	v	0,0.62,0
+gator	Gator_RigidSuspension	Spindle|Inertia	v	0.00047800000000000002,0.00049600000000000002,0.00047800000000000002
+gator	Gator_RigidSuspension	Spindle|Radius	n	0.059999999999999998
+gator	Gator_RigidSuspension	Spindle|Width	n	0.025000000000000001
+gator	Gator_RigidSuspension	Axle|Inertia	n	0.40000000000000002
+gator	Gator_SimpleDriveline	Name	s	Gator_SimpleDriveline
+gator	Gator_SimpleDriveline	Type	s	Driveline
+gator	Gator_SimpleDriveline	Template	s	SimpleDrivelineXWD
+gator	Gator_SimpleDriveline	Template Name	s	GatorCustomDriveline
+gator	Gator_SimpleDriveline	Differential Max Bias	n	2

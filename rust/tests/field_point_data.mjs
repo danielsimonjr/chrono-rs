@@ -17,9 +17,10 @@ import { createFieldStressMaterial } from "../web/chrono.mjs";
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm";
 const { newton } = await createFieldStressMaterial(await readFile(path));
-const rows = (await readFile(new URL("field-point-data.csv", import.meta.url), "utf8"))
+// field-plastic-newton.csv holds the same operations with the consistent tangent of the return map, the default;
+// the first table keeps the elastic C (elasticTangent).
+const table = async name => (await readFile(new URL(name, import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 65);
 const nodes = [];
 for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) for (let k = 0; k < 2; k++)
     nodes.push([0.5 * i + 0.02 * j * k, 0.3 * j + 0.01 * i * k, 0.25 * k - 0.015 * i * j]);
@@ -31,10 +32,14 @@ elements.push([id(2, 1, 0), id(2, 0, 0), id(2, 0, 1), 12]);
 const fixed = [0, 1, 2, 3];
 const plastic = { kind: "plastic", young: YOUNG, poisson: 0.3, density: 100, yieldStrain: 5e-3 };
 const visco = { kind: "visconewton", volumetric: 200, deviatoric: 80 };
-const materials = [plastic, { kind: "parallel", a: plastic, b: visco }, { kind: "parallel", a: visco, b: plastic }];
 const kinds = { 1: "static", 2: "residual", 3: "implicit", 5: "linear", 6: "linearized" };
 const gravity = { acceleration: [0, -9.81, 0], points: 1 };
 let compared = 0, worst = 0;
+for (const [name, elasticTangent] of [["field-point-data.csv", true], ["field-plastic-newton.csv", false]]) {
+const rows = await table(name);
+assert.equal(rows.length, 65);
+const law = { ...plastic, elasticTangent };
+const materials = [law, { kind: "parallel", a: law, b: visco }, { kind: "parallel", a: visco, b: law }];
 materials.forEach((material, kase) => {
     const expected = rows.filter(r => r[0] === kase);
     const operations = expected.slice(1).map(r => ({ kind: kinds[r[1]], maxIterations: r[4], tolerance: r[5], dt: r[6],
@@ -68,10 +73,12 @@ materials.forEach((material, kase) => {
         check(s.pointData, 129, sp, PLASTIC, "plastic");
     });
 });
+}
 // Rejections: a plastic material with a zero yield strain or an invalid
 // Poisson ratio, an unknown operation kind, and a linearized step of zero.
 const options = { gravity, fixed, operations: [{ kind: "linear" }] };
 assert.throws(() => newton({ ...plastic, yieldStrain: 0 }, nodes, elements, options));
+assert.throws(() => newton({ ...plastic, elasticTangent: 1 }, nodes, elements, options));
 assert.throws(() => newton({ ...plastic, poisson: 0.5 }, nodes, elements, options));
 assert.throws(() => newton(plastic, nodes, elements, { ...options, operations: [{ kind: "plastic" }] }));
 assert.throws(() => newton(plastic, nodes, elements, { ...options, operations: [{ kind: "linearized", dt: 0 }] }));

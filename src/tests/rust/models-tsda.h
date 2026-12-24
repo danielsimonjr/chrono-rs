@@ -55,13 +55,24 @@ inline bool spring(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f, do
     return true;
 }
 
-// Damper keys of the linear and tabulated dampers.
-inline void damper(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f) {
+// Damper keys of the linear, tabulated and degressive dampers.
+inline void damper(Doc& d, const std::string& p, ChLinkTSDA::ForceFunctor* f, bool port = true) {
     if (auto* l = dynamic_cast<utils::LinearDamperForce*>(f))
         d.n(p + "|Damping Coefficient", l->m_c);
     else if (auto* n = dynamic_cast<utils::NonlinearDamperForce*>(f))
         d.t(p + "|Damping Curve Data", table(n->m_mapC));
-    else
+    else if (auto* g = dynamic_cast<utils::DegressiveDamperForce*>(f)) {
+        // One coefficient as the key of the C++ template, two as the port keys of rust/src/tsda.rs. The C++
+        // template reads only one: without `port` the compression coefficient stands for both.
+        if (g->m_c_compression == g->m_c_expansion || !port)
+            d.n(p + "|Damping Coefficient", g->m_c_compression);
+        else {
+            d.n(p + "|Damping Coefficient Compression", g->m_c_compression);
+            d.n(p + "|Damping Coefficient Expansion", g->m_c_expansion);
+        }
+        d.n(p + "|Degressivity Compression", g->m_degr_compression);
+        d.n(p + "|Degressivity Expansion", g->m_degr_expansion);
+    } else
         throw std::runtime_error("unsupported damper functor");
 }
 }  // namespace modeldoc

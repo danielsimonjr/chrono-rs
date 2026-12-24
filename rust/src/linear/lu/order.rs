@@ -27,16 +27,26 @@ pub fn minimum_degree_order(
     n: usize,
     entries: impl IntoIterator<Item = (usize, usize)>,
 ) -> Result<Vec<usize>, LinearError> {
-    order_and_fill(n, entries).map(|(position, _)| position)
+    order_and_fill(n, entries, &[]).map(|(position, _)| position)
 }
 
 /// [`minimum_degree_order`] and the number of strictly lower entries of the Cholesky factor of the pattern in that
 /// order (exact without dense rows, which add only their own triangle): the fill of each triangle of an LU whose
 /// pivots stay on the diagonal.
+///
+/// A variable `i` with `deferred[i]` (a zero diagonal, as the constraint rows of a saddle point system have; an empty
+/// slice defers none) waits until every neighbour that is not deferred or dense is eliminated. Its diagonal entry has
+/// then received the fill `-cᵀ K⁻¹ c` of those neighbours, so the diagonal pivot of the order stays usable. Taken
+/// early, as its small degree suggests, it has no diagonal pivot: the pivot moves off the diagonal and every later
+/// column of its neighbours loses the order.
 pub(super) fn order_and_fill(
     n: usize,
     entries: impl IntoIterator<Item = (usize, usize)>,
+    deferred: &[bool],
 ) -> Result<(Vec<usize>, usize), LinearError> {
+    if !deferred.is_empty() && deferred.len() != n {
+        return Err(LinearError::InvalidInput);
+    }
     let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, j) in entries {
         if i >= n || j >= n {
@@ -51,7 +61,7 @@ pub(super) fn order_and_fill(
         list.sort_unstable();
         list.dedup();
     }
-    let (sequence, fill) = eliminate(n, neighbours);
+    let (sequence, fill) = eliminate(n, neighbours, deferred);
     let mut position = vec![0; n];
     for (k, &i) in sequence.iter().enumerate() {
         position[i] = k;
@@ -61,7 +71,8 @@ pub(super) fn order_and_fill(
 
 /// The elimination sequence of the graph `neighbours` (sorted, without self loops, symmetric) and the strictly lower
 /// fill of its Cholesky factor: each new element is the exact pattern of the columns of its supervariable.
-fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
+fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>, deferred: &[bool]) -> (Vec<usize>, usize) {
+    let is_deferred = |i: usize| deferred.get(i).copied().unwrap_or(false);
     let mut fill = 0usize;
     let dense = 16usize.max((10. * (n as f64).sqrt()) as usize);
     let mut sequence = Vec::with_capacity(n);
@@ -103,12 +114,36 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
                 continue;
             }
             for &j in &group[a + 1..] {
-                if kind[j] == Kind::Variable && closed_equal(&neighbours[i], i, &neighbours[j], j) {
+                if kind[j] == Kind::Variable
+                    && is_deferred(i) == is_deferred(j)
+                    && closed_equal(&neighbours[i], i, &neighbours[j], j)
+                {
                     kind[j] = Kind::Gone;
                     weight[i] += weight[j];
                     weight[j] = 0;
                     members[i].push(j);
                 }
+            }
+        }
+    }
+    // Deferred variables: the count of their neighbours that the loop has still to eliminate, and for each
+    // variable the deferred variables that wait for it.
+    let mut pending = vec![0usize; n];
+    let mut waiting: Vec<Vec<usize>> = vec![Vec::new(); if deferred.is_empty() { 0 } else { n }];
+    let mut dense_row = vec![false; if deferred.is_empty() { 0 } else { n }];
+    for &i in &last {
+        if let Some(flag) = dense_row.get_mut(i) {
+            *flag = true;
+        }
+    }
+    for d in 0..n {
+        if !is_deferred(d) || dense_row[d] {
+            continue;
+        }
+        for &j in &neighbours[d] {
+            if !is_deferred(j) && !dense_row[j] {
+                pending[d] += 1;
+                waiting[j].push(d);
             }
         }
     }
@@ -124,14 +159,29 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
     for i in 0..n {
         if kind[i] == Kind::Variable {
             degree[i] = adjacent_variables[i].iter().map(|&j| weight[j]).sum();
-            queue.insert((degree[i], i));
+            if pending[i] == 0 {
+                queue.insert((degree[i], i));
+            }
         }
     }
     // Tags: `mark` for set membership in the newest element, `outside` for |Le \ Lp| of each element.
     let mut mark = vec![usize::MAX; n];
     let mut outside: Vec<Option<usize>> = vec![None; n];
     let mut step = 0usize;
-    while let Some((_, p)) = queue.pop_first() {
+    loop {
+        let p = match queue.pop_first() {
+            Some((_, p)) => p,
+            None => {
+                // Deferred variables whose neighbours are all deferred or dense: none is left to wait for.
+                match (0..n).find(|&i| kind[i] == Kind::Variable) {
+                    Some(i) => {
+                        pending[i] = 0;
+                        i
+                    }
+                    None => break,
+                }
+            }
+        };
         step += 1;
         // The new element: every live variable reachable from p through a variable edge or an element.
         let absorbed = std::mem::take(&mut adjacent_elements[p]);
@@ -163,6 +213,16 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
         kind[p] = Kind::Element;
         remaining -= weight[p];
         sequence.push(p);
+        if !waiting.is_empty() {
+            for &v in std::iter::once(&p).chain(&members[p]) {
+                for &d in &waiting[v] {
+                    pending[d] -= 1;
+                    if pending[d] == 0 && kind[d] == Kind::Variable && mark[d] != step {
+                        queue.insert((degree[d], d));
+                    }
+                }
+            }
+        }
         sequence.append(&mut members[p]);
         let element_weight: usize = element.iter().map(|&j| weight[j]).sum();
         fill = fill.saturating_add(weight[p] * element_weight + weight[p] * (weight[p] - 1) / 2);
@@ -242,6 +302,7 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
                 }
                 for &y in &bucket[a + 1..] {
                     if kind[y] == Kind::Variable
+                        && is_deferred(x) == is_deferred(y)
                         && same_set(&adjacent_variables[x], &adjacent_variables[y], |_| true)
                         && same_set(&adjacent_elements[x], &adjacent_elements[y], |e| {
                             kind[e] == Kind::Element
@@ -262,7 +323,9 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
         }
         element.retain(|&j| kind[j] == Kind::Variable);
         for &i in &element {
-            queue.insert((degree[i], i));
+            if pending[i] == 0 {
+                queue.insert((degree[i], i));
+            }
         }
         element_variables[p] = element;
     }
@@ -356,7 +419,7 @@ mod tests {
         let natural: Vec<usize> = (0..n).collect();
         let reduced = fill(n, &entries, &position);
         // The count of the order is the symbolic fill (the diagonal aside).
-        let (_, counted) = order_and_fill(n, entries.iter().copied()).unwrap();
+        let (_, counted) = order_and_fill(n, entries.iter().copied(), &[]).unwrap();
         assert_eq!(counted + n, reduced);
         let banded = fill(n, &entries, &natural);
         assert!(reduced * 5 < banded * 3, "{reduced} {banded}");
@@ -402,5 +465,24 @@ mod tests {
         );
         assert_eq!(minimum_degree_order(0, []), Ok(Vec::new()));
         assert_eq!(minimum_degree_order(2, []), Ok(vec![0, 1]));
+    }
+
+    #[test]
+    fn deferred_variables_follow_their_neighbours() {
+        // A chain 0-1-2-3 and the zero-diagonal rows 4 (coupled to 0 and 3) and 5 (coupled to 4 only).
+        let entries = [(0, 1), (1, 2), (2, 3), (4, 0), (4, 3), (5, 4)];
+        let deferred = [false, false, false, false, true, true];
+        let (position, _) = order_and_fill(6, entries, &deferred).unwrap();
+        assert!(position[4] > position[0] && position[4] > position[3]);
+        // Row 5 waits for no one: its only neighbour is deferred too.
+        let mut seen = position.clone();
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1, 2, 3, 4, 5]);
+        // Without deferral the low degree of row 5 takes it first.
+        assert_eq!(minimum_degree_order(6, entries).unwrap()[5], 0);
+        assert_eq!(
+            order_and_fill(6, entries, &deferred[..5]),
+            Err(LinearError::InvalidInput)
+        );
     }
 }

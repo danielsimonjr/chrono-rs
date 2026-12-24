@@ -17,6 +17,7 @@ const kinds = { 0: ["xyz", 3, 3], 3: ["xyzrot", 7, 6], 4: ["xyzrot", 7, 6] };
 
 async function build(stiff = [true, true, false]) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     for (const r of rows.filter(r => r[0] === 1)) {
         const [kind, np, nv] = kinds[r[2]];
         assert.equal(mesh.addNode(kind, { x: r.slice(3, 3 + np), v: r.slice(3 + np, 3 + np + nv) }), r[1]);

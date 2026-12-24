@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ARTcar_PitmanArm(const std::string& name)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
-~ARTcar_PitmanArm()	40	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~ARTcar_PitmanArm()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getSteeringLinkMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
 getPitmanArmMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
 getSteeringLinkRadius()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.

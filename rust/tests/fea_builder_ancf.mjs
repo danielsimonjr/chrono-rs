@@ -24,6 +24,7 @@ for (const [name, options, kind, width, nodes, elements] of [
 ]) {
     const rows = await table(name);
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     assert.deepEqual(mesh.buildAncfBeam(options), { nodes, elements });
     let error = 0;
     for (const r of rows.filter(r => r[0] === 1)) {
@@ -45,6 +46,7 @@ for (const [name, options, kind, width, nodes, elements] of [
 
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     for (const bad of [{ count: 0 }, { count: 4097 }, { a: [NaN, 0, 0] }, { b: [0, 0, 0] }, { height: 0 },
         { width: NaN }, { gradients: [[1, 0, 0], [0, 1, 0]] }, { gradients: [[0, 0], [0, 1, 0], [0, 0, 1]] },
         { poisson: -1 }, { type: 3333 }, { type: 3242 }]) {

@@ -107,35 +107,34 @@ impl Joint {
     fn jacobians(&self, nodes: &[State]) -> Option<HingeSpringJacobians> {
         const STEP: f64 = 1e-8;
         let q = self.nodes.map(|i| nodes[i].rotation);
-        let mut spin = self.nodes.map(|i| nodes[i].spin);
+        let spin = self.nodes.map(|i| nodes[i].spin);
         let base = self.spring_torques(q, spin)?;
-        let mut stiffness = [[0.; 6]; 6];
-        let mut damping = [[0.; 6]; 6];
-        for (angular, block) in [(true, &mut stiffness), (false, &mut damping)] {
-            for j in 0..6 {
+        let flat = |t: [Vec3; 2]| -> Vec<f64> { t.iter().flat_map(|v| [v.x, v.y, v.z]).collect() };
+        // ChLinkRSDA::ComputeJacobians (ChLinkRSDA.cpp:330-336) adds and removes the increment in one perturbed speed
+        // vector, so each later column sees the speeds that the rounding of the earlier ones left.
+        let mut perturbed = spin;
+        let (k, r) =
+            crate::fea::jacobian::backward_jacobians(&flat(base), 6, true, STEP, |j, rate| {
                 let (body, component) = (j / 3, j % 3);
-                let sample = if angular {
+                let mut dv = Vec3::ZERO;
+                dv[component] = STEP;
+                let sample = if rate {
+                    perturbed[body][component] += STEP;
+                    let sample = self.spring_torques(q, perturbed);
+                    perturbed[body][component] -= STEP;
+                    sample?
+                } else {
+                    // ChBody::IntStateIncrement right multiplies by a rotation in the node's local velocity basis.
                     let mut displaced = q;
-                    let mut dv = Vec3::ZERO;
-                    dv[component] = STEP;
-                    // ChBody::IntStateIncrement right multiplies by
-                    // a rotation in the node's local velocity basis.
                     displaced[body] = q[body] * Quat::from_rotation_vector(dv)?;
                     self.spring_torques(displaced, spin)?
-                } else {
-                    spin[body][component] += STEP;
-                    let sample = self.spring_torques(q, spin)?;
-                    spin[body][component] -= STEP;
-                    sample
                 };
-                for (i, row) in block.iter_mut().enumerate() {
-                    row[j] = (base[i / 3][i % 3] - sample[i / 3][i % 3]) * (1. / STEP);
-                    if !row[j].is_finite() {
-                        return None;
-                    }
-                }
-            }
-        }
+                Some(flat(sample))
+            })?;
+        let square = |m: Vec<f64>| -> [[f64; 6]; 6] {
+            std::array::from_fn(|i| std::array::from_fn(|j| m[6 * i + j]))
+        };
+        let (stiffness, damping) = (square(k), square(r));
         Some(HingeSpringJacobians { stiffness, damping })
     }
 
@@ -249,5 +248,67 @@ impl Motion {
     /// and [Self::hinge_ends] remain separate from the spring torque.
     pub fn hinge_spring(&self, index: usize) -> Option<HingeSpringState> {
         self.hinges.get(index)?.spring_state(&self.nodes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::beam::euler::Load;
+
+    #[test]
+    fn damping_columns_follow_the_spin_that_the_previous_columns_left() {
+        // ChLinkRSDA::ComputeJacobians (ChLinkRSDA.cpp:330-336) adds and removes the increment in one perturbed
+        // speed vector: (w + 1e-8) - 1e-8 need not be w, and each later column sees the rounded speeds.
+        const STEP: f64 = 1e-8;
+        let joint = Joint {
+            nodes: [0, 1],
+            local: [Quat::IDENTITY; 2],
+            arms: [Vec3::ZERO; 2],
+            state: Default::default(),
+            spring: Spring {
+                law: HingeSpring {
+                    damping: 1.7,
+                    ..HingeSpring::default()
+                },
+                ..Spring::default()
+            },
+        };
+        // A damper alone, so that the torque is of the order of the speeds, and speeds below the increment: their
+        // sums with 1e-8 round, and the subtraction does not give them back.
+        let spin = [
+            Vec3::new(3.3e-9, 7.1e-9, -2.9e-9),
+            Vec3::new(1e-17, 2.9e-9, 3.3e-9),
+        ];
+        let rotation = [
+            Quat::from_rotation_vector(Vec3::new(0.2, -0.1, 0.4)).unwrap(),
+            Quat::from_rotation_vector(Vec3::new(-0.3, 0.5, 0.2)).unwrap(),
+        ];
+        let nodes: Vec<State> = (0..2)
+            .map(|i| State {
+                position: Vec3::ZERO,
+                rotation: rotation[i],
+                velocity: Vec3::ZERO,
+                spin: spin[i],
+                reaction: Load::default(),
+            })
+            .collect();
+        let j = joint.jacobians(&nodes).unwrap();
+        let base = joint.spring_torques(rotation, spin).unwrap();
+        let mut rounded = spin;
+        let mut changed = false;
+        for col in 0..6 {
+            let (body, c) = (col / 3, col % 3);
+            let mut moved = rounded;
+            moved[body][c] += STEP;
+            let sample = joint.spring_torques(rotation, moved).unwrap();
+            for (row, line) in j.damping.iter().enumerate() {
+                let expected = (base[row / 3][row % 3] - sample[row / 3][row % 3]) * (1. / STEP);
+                assert_eq!(line[col], expected, "{row} {col}");
+            }
+            rounded[body][c] = moved[body][c] - STEP;
+            changed |= rounded[body][c] != spin[body][c];
+        }
+        assert!(changed, "the speeds round back exactly: choose others");
     }
 }

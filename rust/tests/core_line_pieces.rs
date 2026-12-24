@@ -76,9 +76,8 @@ fn arcs_match_chrono() {
         let (case, t) = (r[1] as usize, r[2]);
         let arc = arcs[case];
         // ChLineArc() keeps CSYSNULL, whose zero quaternion negates the local point.
-        let sign = if case == 0 { -1. } else { 1. };
-        near(arc.evaluate(t).unwrap() * sign, &r[3..6], TOL);
-        near(arc.finite_tangent(t).unwrap() * sign, &r[6..9], TANGENT_TOL);
+        near(arc.evaluate(t).unwrap(), &r[3..6], TOL);
+        near(arc.finite_tangent(t).unwrap(), &r[6..9], TANGENT_TOL);
         assert!((arc.length(true) - r[9]).abs() < TOL, "{case}");
         assert!((arc.length(false) - swept[case]).abs() < TOL, "{case}");
         assert_eq!(arc.sampled_length(7), Some(arc.length(false)));
@@ -87,7 +86,7 @@ fn arcs_match_chrono() {
             // GetEndA and GetEndB are Evaluate(0) and Evaluate(1).
             let path = LinePath::new(vec![(arc, 1.)], false).unwrap();
             let ends = path.end_points().unwrap();
-            near(ends[t as usize] * sign, &r[3..6], TOL);
+            near(ends[t as usize], &r[3..6], TOL);
         }
     }
 }

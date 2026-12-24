@@ -47,10 +47,12 @@ near(circle.length(), 2 * Math.PI);
 near(circle.evaluate(0.25)[1], -1);
 for (const bad of [
     [], [{ type: "unknown" }], [{ type: "arc", radius: -1 }],
-    [{ type: "arc", rotation: [0, 0, 0, 0] }], [{ type: "arc", angle1: NaN }],
+    [{ type: "arc", rotation: [NaN, 0, 0, 0] }], [{ type: "arc", angle1: NaN }],
     [{ type: "arc", counterclockwise: 1 }], [{ ...pieces[0], duration: 0 }],
     [{ ...pieces[0], start: [1, 2] }], [{ ...pieces[0], duration: Number.MAX_VALUE }, pieces[1]],
 ]) {
     await assert.rejects(createLinePath(module, { pieces: bad }), RangeError);
 }
+// CSYSNULL, the origin of the default ChLineArc, is a valid origin.
+await createLinePath(module, { pieces: [{ type: "arc", rotation: [0, 0, 0, 0] }] });
 console.log("Timed paths matched 60 C++ samples");

@@ -287,9 +287,9 @@ fn scene_on(index: usize, sys: SystemNsc) -> SystemNsc {
         _ => spheres(sys),
     };
     match index {
-        3 | 4 => sys.change_solver_type(SolverType::Bb),
-        6 | 7 => sys.change_solver_type(SolverType::Spgqp),
-        8 => sys.change_solver_type(SolverType::GaussSeidel),
+        3 | 4 => assert!(sys.change_solver_type(SolverType::Bb)),
+        6 | 7 => assert!(sys.change_solver_type(SolverType::Spgqp)),
+        8 => assert!(sys.change_solver_type(SolverType::GaussSeidel)),
         _ => {}
     }
     let mut s = *sys.solver_settings();
@@ -515,4 +515,48 @@ fn a_settings_change_of_solver_type_restarts_the_power_vector_unless_compiled() 
     );
     // The compiled system keeps its solver object and the vector.
     assert_eq!(run(true, true), run(true, false));
+}
+
+#[test]
+fn solver_types_without_a_solver_are_refused_unchanged() {
+    // ChangeSolverType (ChIterativeSolverMulticoreNSC.cpp:371-397) deletes
+    // the solver, then creates one only for APGD, APGDREF, BB, SPGQP,
+    // JACOBI and GAUSS_SEIDEL: for every other SolverType value the step
+    // runs the deleted object. The seven values that name no solver here
+    // are refused with the system unchanged; CONJUGATE_GRADIENT and
+    // MINIMUM_RESIDUAL select ChSolverMulticoreCG and
+    // ChSolverMulticoreMinRes, which a C++ caller installs as the solver
+    // object itself.
+    let unnamed = [
+        SolverType::SteepestDescent,
+        SolverType::GradientDescent,
+        SolverType::ConjugateGradientSquared,
+        SolverType::BiconjugateGradient,
+        SolverType::BiconjugateGradientStab,
+        SolverType::QuasiMinimumResidual,
+        SolverType::Pdip,
+    ];
+    for quirks in [false, true] {
+        let mut sys = spheres(SystemNsc::with_quirks(quirks));
+        assert!(sys.change_solver_type(SolverType::Bb));
+        for kind in unnamed {
+            assert!(!kind.has_solver());
+            assert!(!sys.change_solver_type(kind));
+            assert_eq!(sys.solver_settings().solver_type, SolverType::Bb);
+        }
+        for kind in [SolverType::ConjugateGradient, SolverType::MinRes] {
+            assert!(kind.has_solver());
+            assert!(sys.change_solver_type(kind));
+        }
+        // The field of the settings alone: the step that reads it refuses
+        // with the state kept; the compiled step runs its solver object.
+        let before = state(&sys);
+        let mut s = *sys.solver_settings();
+        s.solver_type = SolverType::Pdip;
+        sys.set_solver_settings(s);
+        assert_eq!(sys.step(0.001).is_none(), !quirks);
+        if !quirks {
+            assert_eq!(state(&sys), before);
+        }
+    }
 }

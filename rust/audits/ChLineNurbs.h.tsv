@@ -3,7 +3,7 @@ class ChApi ChLineNurbs	30	rust/src/nurbs.rs Nurbs	createNurbs	rust/tests/core_l
 ChLineNurbs()	33	rust/src/nurbs.rs Nurbs::default	createNurbs(source)	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Linear from (-1,0,0) to (1,0,0), unit weights.
 ChLineNurbs(order,points,knots,weights)	38	rust/src/nurbs.rs Nurbs::new	createNurbs	rust/tests/core_nurbs.rs + rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs — Non-positive weights are rejected.
 ChLineNurbs(source)	44	rust/src/nurbs.rs Nurbs::Clone	definition	rust/tests/core_line_spline.rs
-~ChLineNurbs()	45	missing — Rust lifetime	missing — JS lifetime	missing — Destructor plumbing; not needed.
+~ChLineNurbs()	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Clone	48	rust/src/nurbs.rs Nurbs::Clone	definition	rust/tests/core_line_spline.rs
 GetComplexity	50	rust/src/nurbs.rs Line::complexity	layout().complexity	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
 Evaluate	53	rust/src/nurbs.rs Nurbs::evaluate	evaluate	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_nurbs.rs — Defined on [0,1]; C++ extrapolates outside, Rust returns None and JS throws. The four C++ samples at t = -0.25 and 1.25 (curves 4 and 5) are rejected by Nurbs and replayed as the ChLineNurbs sum over Basis::rational.
@@ -15,8 +15,8 @@ Weights	72	rust/src/nurbs/split.rs Nurbs::weights	definition().weights	rust/test
 Knots	75	rust/src/nurbs/split.rs Nurbs::basis + Basis::knots	layout().knots	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
 GetOrder	78	rust/src/bspline.rs Basis::degree	layout().degree	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
 Setup	83	rust/src/nurbs.rs Nurbs::new	createNurbs	rust/tests/core_nurbs.rs — Setup on an existing curve is a new value.
-ArchiveOut	90	missing — No curve archive	missing — No curve archive	missing — The curve is rebuilt from its definition.
-ArchiveIn	93	missing — No curve archive	missing — No curve archive	missing — The curve is rebuilt from its definition.
+ArchiveOut	90	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	93	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.
 m_points	96	rust/src/nurbs/split.rs Nurbs::points	definition().points	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs (not named)
 m_weights	97	rust/src/nurbs/split.rs Nurbs::weights	definition().weights	rust/tests/core_line_spline.rs
 m_knots	98	rust/src/bspline.rs Basis::knots	layout().knots	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs

@@ -119,6 +119,14 @@ impl MeshTree {
         valid(a) && valid(b)
     }
 
+    /// A single-face mesh is itself the collision object, so its Bullet
+    /// pair with a convex primitive exists only while the proxies overlap.
+    pub(crate) fn face_pair(a: &Body, b: &Body) -> bool {
+        let face = |body: &Body| body.mesh.as_ref().is_some_and(|m| m.faces().len() == 1);
+        let convex = |body: &Body| body.mesh.is_none() && Self::order_faces(body) == 1;
+        (face(a) && convex(b)) || (face(b) && convex(a))
+    }
+
     fn colliders(bodies: &[Body]) -> impl Iterator<Item = usize> + '_ {
         bodies
             .iter()
