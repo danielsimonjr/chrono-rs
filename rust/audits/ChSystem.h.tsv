@@ -106,7 +106,7 @@ GetNumOtherPhysicsItems() const	514	missing	missing	missing — No generic item 
 GetNumOtherPhysicsItemsActive() const	517	missing	missing	missing — No generic item list.
 ShowHierarchy(std::ostream& m_file, int level = 0) const	521	missing	missing	missing — No text dump.
 Clear()	525	rust/src/physics/remove.rs System::clear	missing	rust/tests/core_remove.rs — Keeps the time and the settings.
-GetContactMethod() const = 0	529	rust/src/physics.rs System::nsc and System::smc	missing	rust/tests/hertz.rs — Some value of nsc() or smc() names the method; Hertz and penalty contact have no C++ counterpart.
+GetContactMethod() const = 0	529	rust/src/physics.rs System::contact_method	contactMethod	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — NSC for a new system, SMC after set_smc, None or null for the linear penalty law.
 CustomEndOfStep()	535	missing	missing	missing — No end-of-step hook.
 ComputeCollisions()	542	missing	missing	missing — Collision runs inside System::step; no separate call.
 RegisterCustomCollisionCallback(std::shared_ptr<CustomCollisionCallback> callback)	552	rust/src/physics.rs System::set_custom_contacts	missing	rust/tests/collision_proximities.rs (not named) — A per-step list of contacts, not a callback.

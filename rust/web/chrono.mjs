@@ -3083,6 +3083,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof allowed === "boolean");
             check(wasm.body_set_sleep_limits(id(body), allowed, time, minSpeed, minAngularSpeed));
         },
+        // ChBody::IsSleepingAllowed, GetSleepTime, GetSleepMinLinVel and GetSleepMinAngVel, as stored in float32.
+        sleepLimits(body) {
+            const data = geometryResult(wasm, wasm.body_sleep_limits(id(body)));
+            check(data.length === 4);
+            return { allowed: data[0] === 1, time: data[1], minSpeed: data[2], minAngularSpeed: data[3] };
+        },
         // Move the center of mass in place, keeping velocities and orientation.
         setPosition: (i, v) => set(i, 8, v),
         setVelocity: (i, v) => set(i, 0, v),
@@ -3784,6 +3790,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setSmc(options = {}) {
             check(wasm.set_smc?.(...smcParameters(options)));
         },
+        // ChSystem::GetContactMethod: "nsc" (the default), "smc" after setSmc, null for setSpringDamper.
+        contactMethod: () => ["nsc", "smc", null][wasm.system_contact_method()],
         smc() {
             return smcResult(wasm, wasm.smc?.());
         },

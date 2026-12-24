@@ -1360,6 +1360,18 @@ impl System {
         self.nsc
     }
 
+    /// `ChSystem::GetContactMethod`: NSC for a ChSystemNSC (the default), SMC after [Self::set_smc]. None for the
+    /// linear penalty law of [Self::set_spring_damper], which is neither.
+    pub fn contact_method(&self) -> Option<contact_material::ContactMethod> {
+        if self.nsc.is_some() {
+            Some(contact_material::ContactMethod::Nsc)
+        } else if self.smc.is_some() {
+            Some(contact_material::ContactMethod::Smc)
+        } else {
+            None
+        }
+    }
+
     /// `ChSystem::SetMaxPenetrationRecoverySpeed`, in m/s: the clamp of C/dt in the linearized Euler step for the
     /// joint rows, the tracked drives and the rigid NSC contacts. It leaves the prescribed velocity and restitution
     /// terms intact. Some(0.) disables correction. None keeps the C++ default of the joint rows, 0.6 m/s

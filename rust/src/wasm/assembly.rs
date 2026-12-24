@@ -951,6 +951,17 @@ pub(super) fn decode_smc(
     Ok(Some(settings))
 }
 
+/// `ChSystem::GetContactMethod`: 0 for NSC, 1 for SMC, 2 for the linear penalty law, which is neither.
+#[no_mangle]
+pub extern "C" fn system_contact_method() -> u32 {
+    use crate::physics::contact_material::ContactMethod;
+    WORLD.with_borrow(|world| match world.contact_method() {
+        Some(ContactMethod::Nsc) => 0,
+        Some(ContactMethod::Smc) => 1,
+        None => 2,
+    })
+}
+
 /// `ChSystemSMC::SetContactForceTorqueAlgorithm`: 0 restores the default force, 1 installs
 /// ChContactForcePhysicalSMC with the Hooke law and 2 with the Hertz law. Rejected while SMC is disabled.
 #[no_mangle]
@@ -1892,6 +1903,25 @@ pub extern "C" fn body_set_asleep(id: usize, flag: u32) -> bool {
 #[no_mangle]
 pub extern "C" fn body_asleep(id: usize) -> i32 {
     WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| i32::from(b.sleep.asleep)))
+}
+
+/// `ChBody::IsSleepingAllowed`, GetSleepTime, GetSleepMinLinVel and GetSleepMinAngVel of body `id`: 4 values (the flag as 0
+/// or 1, then s, m/s and 1/s as stored in single precision). 0 for an unknown body.
+#[no_mangle]
+pub extern "C" fn body_sleep_limits(id: usize) -> usize {
+    let Some(sleep) = WORLD.with_borrow(|world| world.bodies().get(id).map(|b| b.sleep)) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(u8::from(sleep.allowed)),
+            f64::from(sleep.time),
+            f64::from(sleep.min_speed),
+            f64::from(sleep.min_angular_speed),
+        ]);
+        data.len()
+    })
 }
 
 /// `ChBody::SetSleepingAllowed`, `SetSleepTime` (s), `SetSleepMinLinVel` (m/s) and `SetSleepMinAngVel` (1/s) of
