@@ -5,6 +5,34 @@
 # fea-sections-cosserat.csv rows: case, sample, values. Sample -1 holds the
 # getters of the case; samples 0..2 hold strain6 (or rate6), stress6 and the
 # 6x6 tangent (or damping matrix) row major, at three strains.
+# fea-sections-tapered.csv rows: tag, values. Tag 0: default FPM section
+# stiffness36, mass36, damping bx by bz bt alpha, shear factor; tag 1: the
+# average FPM of a tapered section with two defaults; tag 2: its stiffness
+# and mass laws at eta = 0.3.
+# fea-sections-misc.csv rows: tag, values. Tag 0: rotutils SerCoeff (6 x 9
+# row major), SerTrunc (6) and SerThrsh (6). Tag 1: ChGaussPoint(3,
+# (0.1, -0.2, 0.3), 0.5): number, local, GetCoordinates before SetCoordinates,
+# after SetCoordinates(1.5, -2.5, 3.5) and after SetCoordinates(4, 5, 6),
+# weight, MatrB rows and columns (its entry is left uninitialised), Strain 6,
+# Stress 6. Tag 2: the sizes SetIntOnLine leaves in an empty vector for 0 to
+# 4 points. Tag 3: K (7 x 5, row major); tag 4: rotations R1 and R2 (row
+# major); tags 5..8: ComputeCK(K, R1, 2), ComputeKCt(K^T, R1, 2), ComputeCK
+# with [R1, R2] and ComputeKCt of K^T with [R1, R2], into zeroed results.
+# Tag 9: GetTetrahedronNode(0..3)->GetX0() of a ChElementTetraCorot_10 and
+# its Rotation() after UpdateRotation at moved positions; tag 10: the
+# Rotation() of a ChElementHexaCorot_8 after UpdateRotation. Tag 11:
+# ChElementSpring default GetSpringCoefficient and GetDampingCoefficient,
+# both after the setters, and GetNode(0..1)->GetX0(); tag 12: ChElementBar
+# default GetArea, GetDensity, GetYoungModulus and GetRayleighDamping, the
+# four after the setters, and GetNode(0..1)->GetX0().
+# fea-sections-builder.csv rows: case, N, then per node position and
+# quaternion (w x y z), then per element the mesh indices of its nodes and
+# the reference rotations of nodes A and B. Cases 0..4: TaperedTimoshenko
+# from points, from two nodes, from a node to a point, FPM from two nodes,
+# Euler from a node to a point. Cable rows (case 5, 6): N, rest length, per
+# node position and slope, per element its node indices; case 6 is the
+# connectivity builder on a mesh with two nodes, then the nodes and
+# node_nbrs lists (each a count and its entries).
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -22,6 +50,19 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/fea/ChBeamSection.h"
 #include "chrono/fea/ChBeamSectionShape.h"
 #include "chrono/fea/ChBeamSectionCosserat.h"
+#include "chrono/fea/ChBeamSectionTaperedTimoshenkoFPM.h"
+#include "chrono/fea/ChRotUtils.h"
+#include "chrono/fea/ChGaussIntegrationRule.h"
+#include "chrono/fea/ChMatrixCorotation.h"
+#include "chrono/fea/ChElementHexaCorot_8.h"
+#include "chrono/fea/ChElementSpring.h"
+#include "chrono/fea/ChElementBar.h"
+#include "chrono/fea/ChBuilderBeam.h"
+#include "chrono/fea/ChMesh.h"
+// SetupInitial of the tetrahedron is private, as in fea-tetra10-corot.sh.
+#define private public
+#include "chrono/fea/ChElementTetraCorot_10.h"
+#undef private
 using namespace chrono;
 using namespace chrono::fea;
 
@@ -286,20 +327,307 @@ static void cosserat(std::ostream& out) {
     }
 }
 
+static void tapered(std::ostream& out) {
+    out << std::setprecision(17);
+    auto put = [&](int tag, std::vector<double> v) {
+        out << tag;
+        for (double x : v)
+            out << ',' << x;
+        out << '\n';
+    };
+    auto flat = [](const ChMatrix66d& m) {
+        std::vector<double> v;
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j)
+                v.push_back(m(i, j));
+        return v;
+    };
+    auto a = std::make_shared<ChBeamSectionTimoshenkoAdvancedGenericFPM>();
+    auto b = std::make_shared<ChBeamSectionTimoshenkoAdvancedGenericFPM>();
+    auto v = cat(flat(a->GetStiffnessMatrixFPM()), flat(a->GetMassMatrixFPM()));
+    auto d = a->GetRayleighDamping();
+    v = cat(v, {d.bx, d.by, d.bz, d.bt, d.alpha, a->GetArtificialFactorForShearDamping()});
+    put(0, v);
+    ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM t;
+    t.SetSectionA(a);
+    t.SetSectionB(b);
+    t.SetLength(2.5);
+    t.ComputeAverageSectionParameters();
+    ChMatrixDynamic<> M(12, 12);
+    t.ComputeInertiaMatrix(M);  // the public path that computes the average FPM
+    put(1, flat(t.GetAverageFPM()));
+    put(2, cat(flat(t.GetKlawAtPoint(0.3)), flat(t.GetMlawAtPoint(0.3))));
+    put(3, {(double)(t.GetSectionA() == a), (double)(t.GetSectionB() == b)});
+}
+
+static void misc(std::ostream& out) {
+    out << std::setprecision(17) << 0;
+    for (int k = 0; k < 6; ++k)
+        for (int j = 0; j < 9; ++j)
+            out << ',' << rotutils::SerCoeff[k][j];
+    for (int k = 0; k < 6; ++k)
+        out << ',' << rotutils::SerTrunc[k];
+    for (int k = 0; k < 6; ++k)
+        out << ',' << rotutils::SerThrsh[k];
+    out << '\n';
+    ChVector3d local(0.1, -0.2, 0.3);
+    ChGaussPoint gp(3, &local, 0.5);
+    std::vector<double> v{(double)gp.GetNumber()};
+    auto add = [&](const ChVector3d& c) { v = cat(v, {c.x(), c.y(), c.z()}); };
+    add(gp.GetLocalCoordinates());
+    add(gp.GetCoordinates());
+    gp.SetCoordinates(ChVector3d(1.5, -2.5, 3.5));
+    add(gp.GetCoordinates());
+    gp.SetCoordinates(ChVector3d(4, 5, 6));
+    add(gp.GetCoordinates());
+    v = cat(v, {gp.GetWeight(), (double)gp.MatrB->rows(), (double)gp.MatrB->cols()});
+    for (int i = 0; i < 6; ++i)
+        v.push_back(gp.Strain(i));
+    for (int i = 0; i < 6; ++i)
+        v.push_back(gp.Stress(i));
+    out << 1;
+    for (double x : v)
+        out << ',' << x;
+    out << '\n' << 2;
+    ChGaussIntegrationRule rule;
+    for (int n = 0; n <= 4; ++n) {
+        std::vector<ChGaussPoint*> points;
+        rule.SetIntOnLine(n, &points);
+        out << ',' << points.size();
+    }
+    out << '\n';
+    auto put = [&](int tag, const ChMatrixDynamic<>& m) {
+        out << tag;
+        for (int i = 0; i < m.rows(); ++i)
+            for (int j = 0; j < m.cols(); ++j)
+                out << ',' << m(i, j);
+        out << '\n';
+    };
+    ChMatrixDynamic<> K(7, 5);
+    for (int i = 0; i < 7; ++i)
+        for (int j = 0; j < 5; ++j)
+            K(i, j) = 0.1 * (i + 1) - 0.07 * (j + 1) * (j + 1) + 0.013 * i * j;
+    put(3, K);
+    ChMatrix33<> R1(0.7, ChVector3d(1, 2, 3).GetNormalized());
+    ChMatrix33<> R2(-1.3, ChVector3d(-2, 0.5, 1).GetNormalized());
+    ChMatrixDynamic<> R(2, 9);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            R(0, 3 * i + j) = R1(i, j);
+            R(1, 3 * i + j) = R2(i, j);
+        }
+    put(4, R);
+    ChMatrixDynamic<> Kt = K.transpose();
+    std::vector<ChMatrix33<>*> list{&R1, &R2};
+    ChMatrixDynamic<> CK = ChMatrixDynamic<>::Zero(7, 5), KC = ChMatrixDynamic<>::Zero(5, 7);
+    ChMatrixCorotation::ComputeCK(K, R1, 2, CK);
+    put(5, CK);
+    ChMatrixCorotation::ComputeKCt(Kt, R1, 2, KC);
+    put(6, KC);
+    CK.setZero();
+    KC.setZero();
+    ChMatrixCorotation::ComputeCK(K, list, 2, CK);
+    put(7, CK);
+    ChMatrixCorotation::ComputeKCt(Kt, list, 2, KC);
+    put(8, KC);
+    // Current positions: a stretch, a shear and the rotation R1 of p0.
+    auto moved = [&](const ChVector3d& p) {
+        return R1 * ChVector3d(1.1 * p.x() + 0.05 * p.y(), 0.95 * p.y(), p.z() + 0.02 * p.x());
+    };
+    std::vector<ChVector3d> tp{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.5, 0, 0},
+                               {0.5, 0.5, 0}, {0, 0.5, 0}, {0, 0, 0.5}, {0.5, 0, 0.5}, {0, 0.5, 0.5}};
+    std::vector<std::shared_ptr<ChNodeFEAxyz>> tn;
+    for (auto& p : tp)
+        tn.push_back(std::make_shared<ChNodeFEAxyz>(p));
+    auto material = std::make_shared<ChContinuumElastic>(2e9, 0.3, 1000);
+    ChElementTetraCorot_10 tetra;
+    tetra.SetNodes(tn[0], tn[1], tn[2], tn[3], tn[4], tn[5], tn[6], tn[7], tn[8], tn[9]);
+    tetra.SetMaterial(material);
+    tetra.SetupInitial(nullptr);
+    std::vector<double> v9;
+    for (unsigned n = 0; n < 4; ++n) {
+        auto x = tetra.GetTetrahedronNode(n)->GetX0();
+        v9 = cat(v9, {x.x(), x.y(), x.z()});
+    }
+    for (auto& n : tn)
+        n->SetPos(moved(n->GetX0()));
+    tetra.UpdateRotation();
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            v9.push_back(tetra.Rotation()(i, j));
+    out << 9;
+    for (double x : v9)
+        out << ',' << x;
+    out << '\n';
+    std::vector<ChVector3d> hp{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}};
+    std::vector<std::shared_ptr<ChNodeFEAxyz>> hn;
+    for (auto& p : hp)
+        hn.push_back(std::make_shared<ChNodeFEAxyz>(p));
+    ChElementHexaCorot_8 hexa;
+    hexa.SetNodes(hn[0], hn[1], hn[2], hn[3], hn[4], hn[5], hn[6], hn[7]);
+    for (auto& n : hn)
+        n->SetPos(moved(n->GetX0()));
+    hexa.UpdateRotation();
+    out << 10;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            out << ',' << hexa.Rotation()(i, j);
+    out << '\n';
+    auto na = std::make_shared<ChNodeFEAxyz>(ChVector3d(0.1, 0.2, 0.3));
+    auto nb = std::make_shared<ChNodeFEAxyz>(ChVector3d(1.2, -0.4, 0.5));
+    auto ends = [&](std::vector<double> v, ChElementBase& e) {
+        for (unsigned n = 0; n < 2; ++n) {
+            auto x = std::static_pointer_cast<ChNodeFEAxyz>(e.GetNode(n))->GetX0();
+            v = cat(v, {x.x(), x.y(), x.z()});
+        }
+        return v;
+    };
+    ChElementSpring spring;
+    std::vector<double> v11{spring.GetSpringCoefficient(), spring.GetDampingCoefficient()};
+    spring.SetNodes(na, nb);
+    spring.SetSpringCoefficient(250);
+    spring.SetDampingCoefficient(0.3);
+    v11 = ends(cat(v11, {spring.GetSpringCoefficient(), spring.GetDampingCoefficient()}), spring);
+    out << 11;
+    for (double x : v11)
+        out << ',' << x;
+    out << '\n';
+    ChElementBar bar;
+    auto getters = [&] {
+        return std::vector<double>{bar.GetArea(), bar.GetDensity(), bar.GetYoungModulus(), bar.GetRayleighDamping()};
+    };
+    auto v12 = getters();
+    bar.SetNodes(na, nb);
+    bar.SetArea(0.02);
+    bar.SetDensity(7800);
+    bar.SetYoungModulus(2.1e11);
+    bar.SetRayleighDamping(0.015);
+    v12 = ends(cat(v12, getters()), bar);
+    out << 12;
+    for (double x : v12)
+        out << ',' << x;
+    out << '\n';
+}
+
+template <class Builder>
+static void frames(std::ostream& out, int tag, Builder& builder, int n) {
+    out << tag << ',' << n;
+    for (auto& node : builder.GetLastBeamNodes()) {
+        auto p = node->Frame().GetPos();
+        auto q = node->Frame().GetRot();
+        out << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ','
+            << q.e3();
+    }
+    for (auto& e : builder.GetLastBeamElements()) {
+        out << ',' << e->GetNodeA()->GetIndex() - 1 << ',' << e->GetNodeB()->GetIndex() - 1;
+        for (auto q : {e->GetNodeAreferenceRot(), e->GetNodeBreferenceRot()})
+            out << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+    }
+    out << '\n';
+}
+
+static void builders(std::ostream& out) {
+    out << std::setprecision(17);
+    const ChVector3d A(0.1, 0.2, -0.3), B(1.5, -0.4, 0.9), Y(0, 1, 0.2);
+    auto node = [](std::shared_ptr<ChMesh>& mesh, const ChVector3d& p, double angle, const ChVector3d& axis) {
+        auto n = std::make_shared<ChNodeFEAxyzrot>(ChFrame<>(p, QuatFromAngleAxis(angle, axis.GetNormalized())));
+        mesh->AddNode(n);
+        return n;
+    };
+    auto tsect = std::make_shared<ChBeamSectionTaperedTimoshenkoAdvancedGeneric>();
+    auto fsect = std::make_shared<ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM>();
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        ChBuilderBeamTaperedTimoshenko b;
+        b.BuildBeam(mesh, tsect, 3, A, B, Y);
+        frames(out, 0, b, 3);
+    }
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        auto na = node(mesh, A, 0.4, ChVector3d(1, -1, 2)), nb = node(mesh, B, -0.9, ChVector3d(0, 1, 1));
+        ChBuilderBeamTaperedTimoshenko b;
+        b.BuildBeam(mesh, tsect, 4, na, nb, Y);
+        frames(out, 1, b, 4);
+    }
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        auto na = node(mesh, A, 0.4, ChVector3d(1, -1, 2));
+        ChBuilderBeamTaperedTimoshenko b;
+        b.BuildBeam(mesh, tsect, 2, na, B, Y);
+        frames(out, 2, b, 2);
+    }
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        auto na = node(mesh, A, 0.4, ChVector3d(1, -1, 2)), nb = node(mesh, B, -0.9, ChVector3d(0, 1, 1));
+        ChBuilderBeamTaperedTimoshenkoFPM b;
+        b.BuildBeam(mesh, fsect, 4, na, nb, Y);
+        frames(out, 3, b, 4);
+    }
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        auto na = node(mesh, A, 0.4, ChVector3d(1, -1, 2));
+        ChBuilderBeamEuler b;
+        b.BuildBeam(mesh, std::make_shared<ChBeamSectionEulerSimple>(), 3, na, B, Y);
+        frames(out, 4, b, 3);
+    }
+    auto csect = std::make_shared<ChBeamSectionCableANCF>();
+    auto cable = [&](int tag, ChBuilderCableANCF& b, int n) {
+        out << tag << ',' << n << ',' << b.GetLastBeamElements()[0]->GetRestLength();
+        for (auto& node : b.GetLastBeamNodes()) {
+            auto p = node->GetPos();
+            auto d = node->GetSlope1();
+            out << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << d.x() << ',' << d.y() << ',' << d.z();
+        }
+        for (auto& e : b.GetLastBeamElements())
+            out << ',' << e->GetNodeA()->GetIndex() - 1 << ',' << e->GetNodeB()->GetIndex() - 1;
+    };
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        ChBuilderCableANCF b;
+        b.BuildBeam(mesh, csect, 4, A, B);
+        cable(5, b, 4);
+        out << '\n';
+    }
+    {
+        auto mesh = std::make_shared<ChMesh>();
+        mesh->AddNode(std::make_shared<ChNodeFEAxyzD>(ChVector3d(0, 0, 0)));
+        mesh->AddNode(std::make_shared<ChNodeFEAxyzD>(ChVector3d(1, 0, 0)));
+        std::vector<std::vector<int>> nodes{{0, 1}}, nbrs{{0}, {0}};
+        ChBuilderCableANCF b;
+        b.BuildBeam(mesh, csect, 3, A, B, nodes, nbrs);
+        cable(6, b, 3);
+        for (auto* lists : {&nodes, &nbrs}) {
+            out << ',' << lists->size();
+            for (auto& l : *lists) {
+                out << ',' << l.size();
+                for (int k : l)
+                    out << ',' << k;
+            }
+        }
+        out << '\n';
+    }
+}
+
 int main(int argc, char** argv) {
-    if (argc != 3)
+    if (argc != 6)
         return 1;
-    std::ofstream shape(argv[1]), cos(argv[2]);
-    if (!shape || !cos)
+    std::ofstream shape(argv[1]), cos(argv[2]), tap(argv[3]), oth(argv[4]), bld(argv[5]);
+    if (!shape || !cos || !tap || !oth || !bld)
         return 1;
+    builders(bld);
     shapes(shape);
     cosserat(cos);
+    tapered(tap);
+    misc(oth);
     return 0;
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" "$out/fea-sections-shape.csv" "$out/fea-sections-cosserat.csv"
+"$tmp/probe" "$out/fea-sections-shape.csv" "$out/fea-sections-cosserat.csv" "$out/fea-sections-tapered.csv" "$out/fea-sections-misc.csv" "$out/fea-sections-builder.csv"
 awk -F, 'NF!=7 || /nan|inf/ {exit 1}' "$out/fea-sections-shape.csv"
 awk -F, '/nan|inf/ || ($2>=0 && NF!=($1==23 ? 57 : 50)) {exit 1}' "$out/fea-sections-cosserat.csv"
+awk -F, '/nan|inf/ {exit 1} END {if (NR!=4) exit 1}' "$out/fea-sections-tapered.csv"
+awk -F, '/nan|inf/ {exit 1} END {if (NR!=13) exit 1}' "$out/fea-sections-misc.csv"
+awk -F, '/nan|inf/ {exit 1} END {if (NR!=7) exit 1}' "$out/fea-sections-builder.csv"

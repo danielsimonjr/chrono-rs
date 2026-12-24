@@ -2718,7 +2718,30 @@ inertia, plasticity})` is `ChBeamSectionCosserat` with the Easy shapes and
 `createBeamSection(module)` give the drawing profiles of
 `ChBeamSectionShape` and `ChBeamSection`. The polyline box takes the
 extremes of its points: the C++ base `GetAABB` increments the line index in
-its point loop. See the [replay](tests/fea_sections.mjs).
+its point loop. `createTaperedTimoshenko` fills an omitted section with
+the unit laws of the default FPM section and returns both ends from
+`sectionA()` and `sectionB()`. `createRotationUtils(module)` exposes the
+series tables `serCoeff`, `serTrunc` and `serThrsh`. `createGaussPoint`
+holds a `ChGaussPoint`: `getCoordinates()` gives the local coordinates
+until `setCoordinates` stores absolute ones, and `strain()`, `stress()`
+and `matrB()` start at zero (C++ leaves the 1 x 1 `MatrB` entry
+uninitialised). `gaussPoints(module, "line", n)` is the empty
+`SetIntOnLine`. `createMatrixCorotation(module)` gives `computeCK` and
+`computeKCt` with one shared rotation or one per block. The tetrahedron
+and hexahedron elements gain `updateRotation(positions)`
+(`ChElementCorotational`), and the 10-node tetrahedron
+`tetrahedronNode(n)` (`ChElementTetrahedron`). A spring of `createSpring`
+reports `getSpringCoefficient()`, `getDampingCoefficient()` and
+`getNode(n)`, and a mesh `barProperties(i)` with the node IDs, area,
+density, Young's modulus and Rayleigh damping of a bar.
+`buildBeamSegment(module, {elements, start, end, up})` returns the layout of
+the `ChBuilderBeamTaperedTimoshenko` (and FPM) and one-end
+`ChBuilderBeamEuler` builders: nodes with their frames and a created flag,
+element node pairs and reference rotations. `buildCableSegment(module,
+{elements, a, b, connect})` is `ChBuilderCableANCF`, with the `nodes` and
+`node_nbrs` lists of its connectivity overload. The layouts feed the beam
+elements, which take explicit frames. See the
+[replay](tests/fea_sections.mjs).
 
 ### Three-dimensional Euler beams
 
@@ -8219,8 +8242,11 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
   `Material::stress_with` and `Material::stiffness_with` with the `InternalData` of the point; without a model or data
   these give the elastic results, as `ChMaterialShellReissner` does. The default tangent is Chrono's forward
   difference with the step 1e-6 (`finite_difference_tangent`). `ChElementShellReissner4` never passes internal data
-  to its layers, so the element itself stays elastic, in Chrono and here. No model crosses the Wasm boundary: the
-  Wasm replay applies the test model in JavaScript on the elastic stress of the Wasm material.
+  to its layers, so the element itself stays elastic, in Chrono and here. `shell_reissner::StressCap` is the model
+  that the generator derives (the elastic stress scaled back to `yieldNorm (1 + hardening acc)`), and
+  `shell.plasticMaterial(spec, {zInf, zSup, angle, strain, plasticity: {yieldNorm, hardening}, data})` runs it in
+  Wasm: stress, updated `data`, the `plastic` flag, the elastoplastic `stiffness`, `createData(n)` and the Newton
+  defaults `returnTolerance` and `returnIterations`.
 - The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
   the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
   are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.

@@ -4,7 +4,10 @@
 
 use crate::{math::Vec3, tetra::Rayleigh};
 
+pub mod builder;
+pub mod corotation;
 mod edge;
+pub mod element_traits;
 pub mod elements;
 pub(crate) mod jacobian;
 pub mod lu;
@@ -90,6 +93,31 @@ pub(crate) struct Bar {
     pub(crate) young: f64,
     pub(crate) stiffness: f64,
     pub(crate) damping: f64,
+    area: f64,
+    density: f64,
+    rayleigh: f64,
+}
+
+/// The inputs of a `ChElementBar`: its nodes and its constants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarProperties {
+    /// Node IDs A and B.
+    pub nodes: [usize; 2],
+    /// `GetArea`, in m².
+    pub area: f64,
+    /// `GetDensity`, in kg/m³.
+    pub density: f64,
+    /// `GetYoungModulus`, in Pa.
+    pub young: f64,
+    /// `GetRayleighDamping`: the stiffness-proportional coefficient, in s.
+    pub rayleigh_damping: f64,
+}
+
+impl BarProperties {
+    /// `GetNode(n)`: the ID of node `n` (0 or 1); `None` beyond.
+    pub fn node(&self, n: usize) -> Option<usize> {
+        self.nodes.get(n).copied()
+    }
 }
 
 // Match ChVector3::Length for bar extensions and contact distances. Retain
@@ -142,6 +170,9 @@ impl Bar {
             young,
             stiffness,
             damping: viscous,
+            area,
+            density,
+            rayleigh: damping,
         })
     }
 
@@ -694,6 +725,18 @@ impl Mesh {
     pub fn bar_state(&self, id: usize) -> Result<BarState, Error> {
         let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
         Ok(bar.evaluate(&self.nodes)?.1)
+    }
+
+    /// The nodes and constants of a bar (`ChElementBar` getters).
+    pub fn bar_properties(&self, id: usize) -> Result<BarProperties, Error> {
+        let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
+        Ok(BarProperties {
+            nodes: [bar.a, bar.b],
+            area: bar.area,
+            density: bar.density,
+            young: bar.young,
+            rayleigh_damping: bar.rayleigh,
+        })
     }
 
     /// Internal forces on nodes A and B of a bar, `ChElementBar::ComputeInternalForces`:

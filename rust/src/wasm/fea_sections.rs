@@ -1,8 +1,10 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
-//! Beam section bases of `src/chrono/fea`: drawing profiles.
+//! Beam section bases of `src/chrono/fea`: drawing profiles, and the
+//! straight-segment beam builders.
 use super::geometry::DATA;
+use crate::fea::builder::{cable_segment, frame_segment, End};
 use crate::fea::sections::{BeamSection, SectionShape};
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 
 // Kind 0: circle [radius, resolution]; 1: rectangle [width_y, width_z];
 // 2: polylines [lines, then per line its point count and Y/Z pairs].
@@ -84,6 +86,140 @@ pub extern "C" fn beam_section_draw(mode: u32) -> usize {
         };
         match done {
             Some(()) => write_shape(data, base.draw_shape()),
+            None => 0,
+        }
+    })
+}
+
+fn end(kind: u32, v: &[f64]) -> Option<End> {
+    let p = Vec3::new(v[0], v[1], v[2]);
+    match kind {
+        0 => Some(End::Point(p)),
+        1 => Some(End::Node {
+            position: p,
+            rotation: Quat::new(v[3], v[4], v[5], v[6]),
+        }),
+        _ => None,
+    }
+}
+
+/// `BuildBeam` of the frame builders (`ChBuilderBeamTaperedTimoshenko`, its
+/// FPM twin and the one-end `ChBuilderBeamEuler`). Input: A (3), its
+/// rotation w x y z (4), B (3), its rotation (4) and Ydir (3); a kind is 0
+/// for a point (rotation ignored) and 1 for an existing node. Output: per
+/// node position, rotation and the created flag (8), per element its node
+/// pair and the two reference rotations (10), then the beam rotation (4).
+#[no_mangle]
+pub extern "C" fn fea_builder_frame(n: usize, start: u32, finish: u32) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let segment = (data.len() == 17)
+            .then(|| {
+                frame_segment(
+                    n,
+                    end(start, &data[0..7])?,
+                    end(finish, &data[7..14])?,
+                    Vec3::new(data[14], data[15], data[16]),
+                )
+            })
+            .flatten();
+        data.clear();
+        let Some(s) = segment else {
+            return 0;
+        };
+        for node in &s.nodes {
+            let (p, q) = (node.position, node.rotation);
+            data.extend([
+                p.x,
+                p.y,
+                p.z,
+                q.w,
+                q.x,
+                q.y,
+                q.z,
+                f64::from(u8::from(node.created)),
+            ]);
+        }
+        for (&[i, j], [a, b]) in s.elements.iter().zip(&s.reference_rotations) {
+            data.extend([i as f64, j as f64, a.w, a.x, a.y, a.z, b.w, b.x, b.y, b.z]);
+        }
+        let q = s.rotation;
+        data.extend([q.w, q.x, q.y, q.z]);
+        data.len()
+    })
+}
+
+// Lists as [count, then per list its length and entries], at most 2^20 lists.
+fn read_lists(data: &mut &[f64]) -> Option<Vec<Vec<usize>>> {
+    let index =
+        |x: f64| (x >= 0. && x.fract() == 0. && x < (1u64 << 32) as f64).then_some(x as usize);
+    let (&count, rest) = data.split_first()?;
+    let count = index(count).filter(|&c| c <= 1 << 20)?;
+    *data = rest;
+    let mut out = Vec::with_capacity(count.min(data.len()));
+    for _ in 0..count {
+        let (&len, rest) = data.split_first()?;
+        let (entries, rest) = rest.split_at_checked(index(len)?)?;
+        out.push(
+            entries
+                .iter()
+                .map(|&x| index(x))
+                .collect::<Option<Vec<_>>>()?,
+        );
+        *data = rest;
+    }
+    Some(out)
+}
+
+fn push_lists(data: &mut Vec<f64>, lists: &[Vec<usize>]) {
+    data.push(lists.len() as f64);
+    for l in lists {
+        data.push(l.len() as f64);
+        data.extend(l.iter().map(|&k| k as f64));
+    }
+}
+
+/// `ChBuilderCableANCF::BuildBeam`. Input: A (3), B (3); with `connect` 1
+/// also the `nodes` and `node_nbrs` lists (see `read_lists`) and `first`,
+/// the mesh index of node A. Output: the slope (3), the rest length, the
+/// node positions (3 each), the element node pairs, then with `connect` the
+/// updated `nodes` and `node_nbrs` lists.
+#[no_mangle]
+pub extern "C" fn fea_builder_cable(n: usize, connect: u32, first: usize) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let result = (|| {
+            let (head, mut rest) = data.split_at_checked(6)?;
+            let s = cable_segment(
+                n,
+                Vec3::new(head[0], head[1], head[2]),
+                Vec3::new(head[3], head[4], head[5]),
+            )?;
+            let lists = match connect {
+                0 if rest.is_empty() => None,
+                1 => {
+                    let (mut nodes, mut nbrs) = (read_lists(&mut rest)?, read_lists(&mut rest)?);
+                    if !rest.is_empty() {
+                        return None;
+                    }
+                    s.connect(first, &mut nodes, &mut nbrs)?;
+                    Some((nodes, nbrs))
+                }
+                _ => return None,
+            };
+            let mut out = vec![s.direction.x, s.direction.y, s.direction.z, s.rest_length];
+            out.extend(s.positions.iter().flat_map(|p| [p.x, p.y, p.z]));
+            out.extend(s.elements.iter().flat_map(|&[i, j]| [i as f64, j as f64]));
+            if let Some((nodes, nbrs)) = lists {
+                push_lists(&mut out, &nodes);
+                push_lists(&mut out, &nbrs);
+            }
+            Some(out)
+        })();
+        data.clear();
+        match result {
+            Some(out) => {
+                data.extend(out);
+                data.len()
+            }
             None => 0,
         }
     })

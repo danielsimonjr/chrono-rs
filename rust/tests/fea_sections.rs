@@ -554,3 +554,544 @@ mod cosserat {
         assert_eq!(s.base(), &base);
     }
 }
+
+mod tapered {
+    use super::rows;
+    use chrono_rs::beam::timoshenko::{Element, Section};
+
+    #[test]
+    fn default_fpm_sections_match_cpp() {
+        let table = rows(include_str!("fea-sections-tapered.csv"));
+        assert_eq!(table.len(), 4);
+        let s = Section::default();
+        let d = s.damping;
+        let mine = [
+            s.stiffness.0.as_flattened(),
+            s.mass.0.as_flattened(),
+            &d.coefficients,
+            &[d.alpha, d.shear_factor],
+        ]
+        .concat();
+        assert_eq!(table[0][1..], mine[..]);
+        assert_eq!(
+            (s.rotation, s.centroid, s.shear_center),
+            (0., [0.; 2], [0.; 2])
+        );
+        let element = Element::new(2.5, [Section::default(); 2], 4).unwrap();
+        let [a, b] = element.sections();
+        assert_eq!(a.stiffness.0, s.stiffness.0);
+        assert_eq!(b.mass.0, s.mass.0);
+        assert_eq!(table[3][1..], [1., 1.]);
+        // The C++ default object keeps GAyy = GAzz = 0 beside its unit Klaw,
+        // and ComputeAverageFPM reads those scalars for the diagonal. The
+        // port keeps one law: the diagonal of Klaw, as SetStiffnessMatrixFPM
+        // documents. Every other entry matches.
+        let average = element.average_stiffness().unwrap();
+        for (n, (x, c)) in average
+            .0
+            .as_flattened()
+            .iter()
+            .zip(&table[1][1..])
+            .enumerate()
+        {
+            if n == 7 || n == 14 {
+                assert_eq!((*x, *c), (1., 0.));
+            } else {
+                assert_eq!(x, c, "average {n}");
+            }
+        }
+        let station = element.station(0.3, [0.; 12]).unwrap();
+        let laws = [
+            station.stiffness.0.as_flattened(),
+            station.mass.0.as_flattened(),
+        ]
+        .concat();
+        for (n, (x, c)) in laws.iter().zip(&table[2][1..]).enumerate() {
+            assert!((x - c).abs() <= 1e-15, "law at 0.3, {n}: {x} vs {c}");
+        }
+    }
+}
+
+mod rotation_series {
+    use super::rows;
+    use chrono_rs::fea::rotutils::{SERIES, THRESHOLD, TRUNCATION};
+
+    // SerCoeff, SerTrunc and SerThrsh are exact constants of the header.
+    #[test]
+    fn ser_coeff_ser_trunc_and_ser_thrsh_match_cpp() {
+        let table = rows(include_str!("fea-sections-misc.csv"));
+        assert_eq!((table[0][0], table[0].len()), (0., 67));
+        assert_eq!(SERIES.as_flattened(), &table[0][1..55]);
+        assert_eq!(TRUNCATION.map(|n| n as f64)[..], table[0][55..61]);
+        assert_eq!(THRESHOLD[..], table[0][61..67]);
+    }
+}
+
+mod gauss_point {
+    use super::rows;
+    use chrono_rs::{
+        gauss_rule::{points, Domain, GaussPoint},
+        math::Vec3,
+    };
+
+    #[test]
+    fn gauss_point_coordinates_tensors_and_matr_b_match_cpp() {
+        let table = rows(include_str!("fea-sections-misc.csv"));
+        let c = &table[1];
+        assert_eq!((c[0], c.len()), (1., 29));
+        let v = |k: usize| Vec3::new(c[k], c[k + 1], c[k + 2]);
+        let mut p = GaussPoint::new(3, Vec3::new(0.1, -0.2, 0.3), 0.5).unwrap();
+        assert_eq!(p.number() as f64, c[1]);
+        // GetLocalCoordinates, and GetCoordinates before any SetCoordinates.
+        assert_eq!(p.local_coordinates(), v(2));
+        assert_eq!(p.absolute_coordinates(), v(5));
+        // SetCoordinates, twice.
+        p.set_absolute_coordinates(Vec3::new(1.5, -2.5, 3.5))
+            .unwrap();
+        assert_eq!(p.absolute_coordinates(), v(8));
+        p.set_absolute_coordinates(Vec3::new(4., 5., 6.)).unwrap();
+        assert_eq!(p.absolute_coordinates(), v(11));
+        assert_eq!(p.local_coordinates(), v(2));
+        assert_eq!(p.weight(), c[14]);
+        // MatrB is 1 x 1; C++ leaves its entry uninitialised, the port zero.
+        assert_eq!(
+            [p.matrix_b.rows() as f64, p.matrix_b.columns() as f64],
+            c[15..17]
+        );
+        assert_eq!(p.matrix_b.values(), [0.]);
+        // Strain and Stress are zero Voigt tensors.
+        assert_eq!(p.strain[..], c[17..23]);
+        assert_eq!(p.stress[..], c[23..29]);
+    }
+
+    #[test]
+    fn gauss_point_setters_reject_without_change() {
+        let nan = f64::NAN;
+        assert!(GaussPoint::new(1, Vec3::new(nan, 0., 0.), 1.).is_none());
+        assert!(GaussPoint::new(1, Vec3::ZERO, f64::INFINITY).is_none());
+        let mut p = GaussPoint::new(2, Vec3::new(1., 2., 3.), 0.25).unwrap();
+        let before = p.clone();
+        assert!(p.set_absolute_coordinates(Vec3::new(0., nan, 0.)).is_none());
+        assert!(p.set_local_coordinates(Vec3::new(0., 0., nan)).is_none());
+        assert!(p.set_weight(nan).is_none());
+        assert_eq!(p, before);
+        p.set_weight(0.75).unwrap();
+        p.set_local_coordinates(Vec3::new(-1., 0., 1.)).unwrap();
+        assert_eq!(
+            (p.weight(), p.absolute_coordinates()),
+            (0.75, Vec3::new(-1., 0., 1.))
+        );
+    }
+
+    // SetIntOnLine has an empty body: the line domain gives no points.
+    #[test]
+    fn set_int_on_line_is_empty() {
+        let table = rows(include_str!("fea-sections-misc.csv"));
+        assert_eq!(table[2], [2., 0., 0., 0., 0., 0.]);
+        for n in 0..=4 {
+            assert_eq!(points(Domain::Line, n).unwrap().len(), 0);
+        }
+    }
+}
+
+mod matrix_corotation {
+    use super::rows;
+    use chrono_rs::{
+        fea::corotation::{compute_ck, compute_ck_blocks, compute_kct, compute_kct_blocks, Block},
+        matrix::{DenseMatrix, StorageOrder},
+    };
+
+    fn dense(r: usize, c: usize, v: &[f64]) -> DenseMatrix {
+        DenseMatrix::new(r, c, v.to_vec(), StorageOrder::RowMajor).unwrap()
+    }
+
+    fn block(v: &[f64]) -> Block {
+        [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]]
+    }
+
+    // ComputeCK and ComputeKCt, both overloads, against compiled Chrono.
+    #[test]
+    fn compute_ck_and_compute_kct_match_cpp() {
+        let table = rows(include_str!("fea-sections-misc.csv"));
+        let k = dense(7, 5, &table[3][1..]);
+        let kt = k.clone().into_storage(StorageOrder::ColumnMajor);
+        let kt = dense(5, 7, &kt);
+        let (r1, r2) = (block(&table[4][1..10]), block(&table[4][10..19]));
+        let pairs = [
+            (compute_ck(&k, &r1, 2).unwrap(), 5),
+            (compute_kct(&kt, &r1, 2).unwrap(), 6),
+            (compute_ck_blocks(&k, &[r1, r2], 2).unwrap(), 7),
+            (compute_kct_blocks(&kt, &[r1, r2], 2).unwrap(), 8),
+        ];
+        for (m, tag) in pairs {
+            assert_eq!(table[tag][0], tag as f64);
+            for (n, (x, c)) in m.values().iter().zip(&table[tag][1..]).enumerate() {
+                assert!((x - c).abs() <= 1e-15, "tag {tag}, entry {n}: {x} vs {c}");
+            }
+        }
+        // The seventh row (C K) and column (K C^T) are outside both blocks.
+        assert_eq!(table[5][31..36], [0.; 5]);
+        assert!((0..5).all(|i| table[6][1 + 7 * i + 6] == 0.));
+    }
+
+    #[test]
+    fn corotation_rejects_bad_blocks() {
+        let k = dense(7, 5, &[1.; 35]);
+        let r = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let bad = [[f64::NAN, 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        assert!(compute_ck(&k, &r, 3).is_none());
+        assert!(compute_kct(&k, &r, 2).is_none());
+        assert!(compute_ck(&k, &bad, 1).is_none());
+        assert!(compute_ck_blocks(&k, &[r], 2).is_none());
+        assert!(compute_kct_blocks(&k, &[r, bad], 1).is_none());
+        assert_eq!(compute_ck(&k, &r, 0).unwrap().values(), [0.; 35]);
+        assert_eq!(compute_ck(&k, &r, 2).unwrap().values()[..30], [1.; 30]);
+    }
+}
+
+mod element_interfaces {
+    use super::rows;
+    use chrono_rs::{
+        fea::element_traits::{CorotationalElement, TetrahedronElement},
+        hexa,
+        math::Vec3,
+        tetra10,
+    };
+
+    // The stretch, shear and rotation R1 of the generator.
+    fn moved(r: &[f64], p: Vec3) -> Vec3 {
+        let q = [1.1 * p.x + 0.05 * p.y, 0.95 * p.y, p.z + 0.02 * p.x];
+        let row = |i: usize| r[3 * i] * q[0] + r[3 * i + 1] * q[1] + r[3 * i + 2] * q[2];
+        Vec3::new(row(0), row(1), row(2))
+    }
+
+    fn close(a: &[f64], b: &[f64], what: &str) {
+        assert_eq!(a.len(), b.len());
+        for (n, (x, c)) in a.iter().zip(b).enumerate() {
+            assert!((x - c).abs() <= 1e-14, "{what} {n}: {x} vs {c}");
+        }
+    }
+
+    fn tetra_reference() -> [Vec3; 10] {
+        let p = Vec3::new;
+        [
+            p(0., 0., 0.),
+            p(1., 0., 0.),
+            p(0., 1., 0.),
+            p(0., 0., 1.),
+            p(0.5, 0., 0.),
+            p(0.5, 0.5, 0.),
+            p(0., 0.5, 0.),
+            p(0., 0., 0.5),
+            p(0.5, 0., 0.5),
+            p(0., 0.5, 0.5),
+        ]
+    }
+
+    // GetTetrahedronNode and UpdateRotation of ChElementTetraCorot_10, and
+    // UpdateRotation of ChElementHexaCorot_8, against compiled Chrono.
+    #[test]
+    fn tetrahedron_node_and_update_rotation_match_cpp() {
+        let table = rows(include_str!("fea-sections-misc.csv"));
+        let r1 = &table[4][1..10];
+        let material = tetra10::Material {
+            young: 2e9,
+            poisson: 0.3,
+            density: 1000.,
+            rayleigh_alpha: 0.,
+            rayleigh_beta: 0.,
+        };
+        let reference = tetra_reference();
+        let tetra = tetra10::Corotational::new(reference, material, false).unwrap();
+        assert_eq!(table[9][0], 9.);
+        for n in 0..4 {
+            let x = tetra.tetrahedron_node(n).unwrap();
+            assert_eq!([x.x, x.y, x.z], table[9][1 + 3 * n..4 + 3 * n]);
+        }
+        assert_eq!(tetra.tetrahedron_node(4), None);
+        let positions: Vec<Vec3> = reference.iter().map(|&p| moved(r1, p)).collect();
+        let a = tetra.update_rotation(&positions).unwrap();
+        close(a.as_flattened(), &table[9][13..22], "tetra10 rotation");
+        assert!(tetra.update_rotation(&positions[..9]).is_none());
+        // The mesh element names its corner nodes by index.
+        let element = tetra10::Element {
+            nodes: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+            young: 2e9,
+            poisson: 0.3,
+            density: 1000.,
+        };
+        assert_eq!(
+            (0..5)
+                .map(|n| element.tetrahedron_node(n))
+                .collect::<Vec<_>>(),
+            [Some(9), Some(8), Some(7), Some(6), None]
+        );
+
+        let p = Vec3::new;
+        let hp = [
+            p(0., 0., 0.),
+            p(0., 0., 1.),
+            p(1., 0., 1.),
+            p(1., 0., 0.),
+            p(0., 1., 0.),
+            p(0., 1., 1.),
+            p(1., 1., 1.),
+            p(1., 1., 0.),
+        ];
+        let hexa = hexa::Element::new(
+            hexa::Kind::Hexa8,
+            &hp,
+            hexa::Material::new(2e9, 0.3, 1000.).unwrap(),
+            None,
+        )
+        .unwrap();
+        let current: Vec<Vec3> = hp.iter().map(|&q| moved(r1, q)).collect();
+        assert_eq!(table[10][0], 10.);
+        close(
+            hexa.update_rotation(&current).unwrap().as_flattened(),
+            &table[10][1..10],
+            "hexa8 rotation",
+        );
+        let mut bad = current.clone();
+        bad[3].y = f64::NAN;
+        assert!(hexa.update_rotation(&bad).is_none());
+        assert!(hexa.update_rotation(&current[..7]).is_none());
+    }
+}
+
+mod spring_and_bar_getters {
+    use super::rows;
+    use chrono_rs::{fea::Mesh, math::Vec3, spring::Spring};
+
+    // ChElementSpring GetSpringCoefficient, GetDampingCoefficient, GetNode.
+    #[test]
+    fn spring_getters_match_cpp() {
+        let c = &rows(include_str!("fea-sections-misc.csv"))[11];
+        assert_eq!((c[0], c.len()), (11., 11));
+        assert_eq!(
+            [Spring::DEFAULT_STIFFNESS, Spring::DEFAULT_DAMPING],
+            c[1..3]
+        );
+        let (a, b) = (Vec3::new(c[5], c[6], c[7]), Vec3::new(c[8], c[9], c[10]));
+        let spring = Spring::new(
+            [Vec3::new(0.1, 0.2, 0.3), Vec3::new(1.2, -0.4, 0.5)],
+            250.,
+            0.3,
+        )
+        .unwrap();
+        assert_eq!([spring.stiffness(), spring.damping()], c[3..5]);
+        assert_eq!(
+            (spring.node(0), spring.node(1), spring.node(2)),
+            (Some(a), Some(b), None)
+        );
+    }
+
+    // ChElementBar GetArea, GetDensity, GetYoungModulus, GetRayleighDamping
+    // and GetNode.
+    #[test]
+    fn bar_getters_match_cpp() {
+        let c = &rows(include_str!("fea-sections-misc.csv"))[12];
+        assert_eq!((c[0], c.len()), (12., 15));
+        let mut mesh = Mesh::new(Vec3::ZERO);
+        let a = mesh.add_node(Vec3::new(0.1, 0.2, 0.3), false).unwrap();
+        let b = mesh.add_node(Vec3::new(1.2, -0.4, 0.5), false).unwrap();
+        let bar = mesh.add_bar(a, b, 0.02, 7800., 2.1e11, 0.015).unwrap();
+        let p = mesh.bar_properties(bar).unwrap();
+        assert_eq!([p.area, p.density, p.young, p.rayleigh_damping], c[5..9]);
+        let x0 = |n: usize| mesh.node(p.node(n).unwrap()).unwrap().reference;
+        assert_eq!(
+            (x0(0), x0(1)),
+            (
+                Vec3::new(c[9], c[10], c[11]),
+                Vec3::new(c[12], c[13], c[14])
+            )
+        );
+        assert_eq!(p.node(2), None);
+        assert!(mesh.bar_properties(1).is_err());
+        // The C++ defaults: 1 cm² of a 1000 kg/m³, 10 MPa bar with 0.01 s damping.
+        assert_eq!(c[1..5], [1e-4, 1000., 1e7, 0.01]);
+    }
+}
+
+mod beam_builders {
+    use super::rows;
+    use chrono_rs::{
+        fea::builder::{cable_segment, frame_segment, End, FrameSegment, MAX_ELEMENTS},
+        math::{Quat, Vec3},
+    };
+
+    const TOL: f64 = 1e-15;
+    const A: Vec3 = Vec3::new(0.1, 0.2, -0.3);
+    const B: Vec3 = Vec3::new(1.5, -0.4, 0.9);
+    const Y: Vec3 = Vec3::new(0., 1., 0.2);
+
+    fn near(x: &[f64], c: &[f64], what: &str) {
+        assert_eq!(x.len(), c.len(), "{what}");
+        for (n, (a, b)) in x.iter().zip(c).enumerate() {
+            assert!((a - b).abs() <= TOL, "{what} {n}: {a} vs {b}");
+        }
+    }
+
+    // The mesh index of segment node k: the builders that take existing
+    // nodes add them to the mesh first, as the generator does.
+    fn check(segment: &FrameSegment, row: &[f64], index: impl Fn(usize) -> usize, what: &str) {
+        let n = row[1] as usize;
+        assert_eq!((segment.nodes.len(), segment.elements.len()), (n + 1, n));
+        for (k, node) in segment.nodes.iter().enumerate() {
+            let (p, q) = (node.position, node.rotation);
+            near(
+                &[p.x, p.y, p.z, q.w, q.x, q.y, q.z],
+                &row[2 + 7 * k..9 + 7 * k],
+                &format!("{what} node {k}"),
+            );
+        }
+        let base = 2 + 7 * (n + 1);
+        for (e, (&[i, j], [qa, qb])) in segment
+            .elements
+            .iter()
+            .zip(&segment.reference_rotations)
+            .enumerate()
+        {
+            let r = &row[base + 10 * e..base + 10 * e + 10];
+            assert_eq!(
+                [index(i) as f64, index(j) as f64],
+                r[..2],
+                "{what} element {e}"
+            );
+            near(
+                &[qa.w, qa.x, qa.y, qa.z, qb.w, qb.x, qb.y, qb.z],
+                &r[2..],
+                &format!("{what} element {e} rotations"),
+            );
+        }
+    }
+
+    // ChBuilderBeamTaperedTimoshenko, ChBuilderBeamTaperedTimoshenkoFPM and
+    // the one-end ChBuilderBeamEuler: BuildBeam, GetLastBeamNodes and
+    // GetLastBeamElements against compiled Chrono.
+    #[test]
+    fn frame_builders_match_cpp() {
+        let table = rows(include_str!("fea-sections-builder.csv"));
+        let qa = Quat::from_axis_angle(Vec3::new(1., -1., 2.).normalized(), 0.4);
+        let qb = Quat::from_axis_angle(Vec3::new(0., 1., 1.).normalized(), -0.9);
+        let na = End::Node {
+            position: A,
+            rotation: qa,
+        };
+        let nb = End::Node {
+            position: B,
+            rotation: qb,
+        };
+        // From two points: nodes 0..=N are mesh nodes 0..=N.
+        check(
+            &frame_segment(3, End::Point(A), End::Point(B), Y).unwrap(),
+            &table[0],
+            |k| k,
+            "points",
+        );
+        // From two nodes: A and B are mesh nodes 0 and 1, the new ones follow.
+        let two = |n: usize| {
+            move |k: usize| {
+                if k == 0 {
+                    0
+                } else if k == n {
+                    1
+                } else {
+                    k + 1
+                }
+            }
+        };
+        let segment = frame_segment(4, na, nb, Y).unwrap();
+        check(&segment, &table[1], two(4), "nodes");
+        assert!(!segment.nodes[0].created && segment.nodes[1].created && !segment.nodes[4].created);
+        // The FPM builder lays out the same nodes.
+        check(&segment, &table[3], two(4), "FPM nodes");
+        // From a node to a point (tapered and Euler).
+        check(
+            &frame_segment(2, na, End::Point(B), Y).unwrap(),
+            &table[2],
+            |k| k,
+            "node to point",
+        );
+        check(
+            &frame_segment(3, na, End::Point(B), Y).unwrap(),
+            &table[4],
+            |k| k,
+            "Euler node to point",
+        );
+    }
+
+    #[test]
+    fn frame_builders_reject_bad_layouts() {
+        let node = End::Node {
+            position: B,
+            rotation: Quat::IDENTITY,
+        };
+        assert!(frame_segment(0, End::Point(A), End::Point(B), Y).is_none());
+        assert!(frame_segment(MAX_ELEMENTS + 1, End::Point(A), End::Point(B), Y).is_none());
+        assert!(frame_segment(2, End::Point(A), node, Y).is_none());
+        // An up direction parallel to B - A takes the fallback axis of
+        // SetFromAxisX instead of failing, as in C++.
+        let parallel = frame_segment(2, End::Point(A), End::Point(A + Y), Y).unwrap();
+        assert!(parallel.rotation.is_finite());
+        assert!(
+            frame_segment(2, End::Point(A), End::Point(Vec3::new(f64::NAN, 0., 0.)), Y).is_none()
+        );
+        assert_eq!(
+            frame_segment(MAX_ELEMENTS, End::Point(A), End::Point(B), Y)
+                .unwrap()
+                .elements
+                .len(),
+            MAX_ELEMENTS
+        );
+    }
+
+    // ChBuilderCableANCF, both BuildBeam overloads.
+    #[test]
+    fn cable_builder_matches_cpp() {
+        let table = rows(include_str!("fea-sections-builder.csv"));
+        for (row, n, first) in [(&table[5], 4usize, 0usize), (&table[6], 3, 2)] {
+            let s = cable_segment(n, A, B).unwrap();
+            assert_eq!(row[1] as usize, n);
+            for (k, p) in s.positions.iter().enumerate() {
+                let d = s.direction;
+                near(
+                    &[p.x, p.y, p.z, d.x, d.y, d.z],
+                    &row[3 + 6 * k..9 + 6 * k],
+                    &format!("cable node {k}"),
+                );
+            }
+            let base = 3 + 6 * (n + 1);
+            for (e, &[i, j]) in s.elements.iter().enumerate() {
+                assert_eq!(
+                    [(first + i) as f64, (first + j) as f64],
+                    row[base + 2 * e..base + 2 * e + 2]
+                );
+            }
+            if first > 0 {
+                // SetRestLength of the connectivity overload; the plain one
+                // leaves the element default until its setup.
+                near(&[s.rest_length], &row[2..3], "rest length");
+                let (mut nodes, mut nbrs) = (vec![vec![0, 1]], vec![vec![0], vec![0]]);
+                s.connect(first, &mut nodes, &mut nbrs).unwrap();
+                let mut flat = vec![nodes.len() as f64];
+                for l in &nodes {
+                    flat.push(l.len() as f64);
+                    flat.extend(l.iter().map(|&k| k as f64));
+                }
+                flat.push(nbrs.len() as f64);
+                for l in &nbrs {
+                    flat.push(l.len() as f64);
+                    flat.extend(l.iter().map(|&k| k as f64));
+                }
+                assert_eq!(flat[..], row[base + 2 * n..]);
+                // A first index past the neighbour lists is refused unchanged.
+                let before = (nodes.clone(), nbrs.clone());
+                assert!(s.connect(nbrs.len() + 1, &mut nodes, &mut nbrs).is_none());
+                assert_eq!((nodes, nbrs), before);
+            }
+        }
+        assert!(cable_segment(0, A, B).is_none());
+        assert!(cable_segment(2, A, Vec3::new(0., f64::INFINITY, 0.)).is_none());
+    }
+}

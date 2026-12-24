@@ -2,8 +2,8 @@
 // compiled Chrono: ChBeamSectionShape variants and ChBeamSection profiles.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createBeamSection, createCosseratBeamSection, createCosseratInertia, createCosseratSection,
-    createCosseratSimple, createSectionShape } from "../web/chrono.mjs";
+import { buildBeamSegment, buildCableSegment, createBeamSection, createCosseratBeamSection, createCosseratInertia, createCosseratSection,
+    createCorotationalTetra10, createCosseratSimple, createGaussPoint, createHexahedra, createMesh, createMatrixCorotation, createRotationUtils, createSectionShape, createSpring, createTaperedTimoshenko, gaussPoints } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -213,4 +213,178 @@ const elastic = s => e => {
     await assert.rejects(createCosseratBeamSection(module, {section: {matrix: k}, inertia: {defaults: "uniform"},
         plasticity: {maxIterations: 0}}), RangeError);
 }
-console.log("fea_sections: shapes and Cosserat sections ok");
+{
+    // Default FPM sections of a tapered Timoshenko beam.
+    const tap = await table("fea-sections-tapered.csv");
+    const beam = await createTaperedTimoshenko(module, {length: 2.5, sections: [{}, {}]});
+    const flat = s => [...s.stiffness.flat(), ...s.mass.flat(), ...s.damping.coefficients, s.damping.alpha,
+        s.damping.shearFactor];
+    assert.deepEqual(flat(beam.sectionA()), tap[0].slice(1));
+    assert.deepEqual(flat(beam.sectionB()), tap[0].slice(1));
+    assert.deepEqual([beam.sectionA().rotation, ...beam.sectionB().centroid, ...beam.sectionA().shearCenter], [0, 0, 0, 0, 0]);
+    // C++ keeps GAyy = GAzz = 0 beside the unit Klaw of its default object
+    // (entries 7 and 14); the port takes the diagonal of Klaw.
+    beam.averageStiffness.flat().forEach((x, n) => assert.equal(x, n === 7 || n === 14 ? 1 : tap[1][1 + n], `average ${n}`));
+    assert.deepEqual([7, 14].map(n => tap[1][1 + n]), [0, 0]);
+    const station = beam.station(0.3);
+    [...station.stiffness.flat(), ...station.mass.flat()].forEach((x, n) =>
+        assert.ok(Math.abs(x - tap[2][1 + n]) <= 1e-15, `law at 0.3, ${n}`));
+    await assert.rejects(createTaperedTimoshenko(module, {length: 2.5, sections: [{stiffness: [[1]]}, {}]}), RangeError);
+}
+{
+    // The rotutils series tables: serCoeff, serTrunc, serThrsh.
+    const [misc] = await table("fea-sections-misc.csv");
+    const utils = await createRotationUtils(module);
+    assert.equal(misc.length, 67);
+    assert.deepEqual(utils.serCoeff.flat(), misc.slice(1, 55));
+    assert.deepEqual(utils.serTrunc, misc.slice(55, 61));
+    assert.deepEqual(utils.serThrsh, misc.slice(61, 67));
+}
+{
+    // ChGaussPoint: GetCoordinates, SetCoordinates, MatrB, Strain, Stress.
+    const [, gp, line] = await table("fea-sections-misc.csv");
+    assert.equal(gp.length, 29);
+    const p = await createGaussPoint(module, {number: 3, coordinates: [0.1, -0.2, 0.3], weight: 0.5});
+    assert.equal(p.getNumber(), gp[1]);
+    assert.deepEqual(p.getLocalCoordinates(), gp.slice(2, 5));
+    assert.deepEqual(p.getCoordinates(), gp.slice(5, 8));
+    p.setCoordinates([1.5, -2.5, 3.5]);
+    assert.deepEqual(p.getCoordinates(), gp.slice(8, 11));
+    p.setCoordinates([4, 5, 6]);
+    assert.deepEqual(p.getCoordinates(), gp.slice(11, 14));
+    assert.deepEqual(p.getLocalCoordinates(), gp.slice(2, 5));
+    assert.equal(p.getWeight(), gp[14]);
+    // MatrB is 1 x 1; C++ leaves its entry uninitialised, the port zero.
+    assert.deepEqual(p.matrB(), [[0]]);
+    assert.deepEqual([p.matrB().length, p.matrB()[0].length], gp.slice(15, 17));
+    assert.deepEqual(p.strain(), gp.slice(17, 23));
+    assert.deepEqual(p.stress(), gp.slice(23, 29));
+    assert.throws(() => p.setCoordinates([0, NaN, 0]), RangeError);
+    assert.throws(() => p.setLocalCoordinates([0, 0]), RangeError);
+    assert.throws(() => p.setWeight(Infinity), RangeError);
+    assert.deepEqual([...p.getCoordinates(), p.getWeight()], [4, 5, 6, 0.5]);
+    p.setWeight(0.75);
+    assert.equal(p.getWeight(), 0.75);
+    await assert.rejects(createGaussPoint(module, {coordinates: [0, 0, NaN]}), RangeError);
+    await assert.rejects(createGaussPoint(module, {number: 2 ** 31}), RangeError);
+    // SetIntOnLine has an empty body.
+    assert.deepEqual(line, [2, 0, 0, 0, 0, 0]);
+    for (let n = 0; n <= 4; ++n)
+        assert.deepEqual(await gaussPoints(module, "line", n), []);
+    await assert.rejects(gaussPoints(module, "line", 65), RangeError);
+    await assert.rejects(gaussPoints(module, "line", -1), RangeError);
+}
+{
+    // ChMatrixCorotation: computeCK and computeKCt, shared and per-block rotations.
+    const misc = await table("fea-sections-misc.csv");
+    const grid = (v, r, c) => Array.from({length: r}, (_, i) => v.slice(i * c, (i + 1) * c));
+    const k = grid(misc[3].slice(1), 7, 5);
+    const kt = k[0].map((_, j) => k.map(row => row[j]));
+    const r1 = grid(misc[4].slice(1, 10), 3, 3), r2 = grid(misc[4].slice(10, 19), 3, 3);
+    const c = await createMatrixCorotation(module);
+    const results = [[c.computeCK(k, r1, 2), 5], [c.computeKCt(kt, r1, 2), 6],
+        [c.computeCK(k, [r1, r2], 2), 7], [c.computeKCt(kt, [r1, r2], 2), 8]];
+    for (const [m, tag] of results)
+        m.flat().forEach((x, n) => assert.ok(Math.abs(x - misc[tag][1 + n]) <= 1e-15, `corotation ${tag}, ${n}`));
+    assert.throws(() => c.computeCK(k, r1, 3), RangeError);
+    assert.throws(() => c.computeKCt(k, r1, 2), RangeError);
+    assert.throws(() => c.computeCK(k, [r1], 2), RangeError);
+    assert.throws(() => c.computeCK(k, [[NaN, 0, 0], [0, 1, 0], [0, 0, 1]], 1), RangeError);
+    assert.throws(() => c.computeCK([], r1, 0), RangeError);
+    assert.throws(() => c.computeCK(Array.from({length: 3073}, () => [1]), r1, 1), RangeError);
+    assert.deepEqual(c.computeCK(k, r1, 0).flat(), Array(35).fill(0));
+}
+{
+    // ChElementTetrahedron::GetTetrahedronNode and ChElementCorotational::UpdateRotation.
+    const misc = await table("fea-sections-misc.csv");
+    const r = misc[4].slice(1, 10);
+    const moved = ([x, y, z]) => {
+        const q = [1.1 * x + 0.05 * y, 0.95 * y, z + 0.02 * x];
+        return [0, 1, 2].map(i => r[3 * i] * q[0] + r[3 * i + 1] * q[1] + r[3 * i + 2] * q[2]);
+    };
+    const near14 = (a, b, what) => {
+        assert.equal(a.length, b.length);
+        a.forEach((x, n) => assert.ok(Math.abs(x - b[n]) <= 1e-14, `${what} ${n}: ${x} vs ${b[n]}`));
+    };
+    const tp = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0, 0], [0.5, 0.5, 0], [0, 0.5, 0], [0, 0, 0.5],
+        [0.5, 0, 0.5], [0, 0.5, 0.5]];
+    const tetra = (await createCorotationalTetra10(module)).element(tp, {young: 2e9, poisson: 0.3, density: 1000});
+    for (let n = 0; n < 4; ++n)
+        assert.deepEqual(tetra.tetrahedronNode(n), misc[9].slice(1 + 3 * n, 4 + 3 * n));
+    assert.throws(() => tetra.tetrahedronNode(4), RangeError);
+    near14(tetra.updateRotation(tp.map(moved)), misc[9].slice(13, 22), "tetra10 rotation");
+    assert.throws(() => tetra.updateRotation(tp.slice(1).map(moved)), RangeError);
+    const hp = [[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 0, 0], [0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]];
+    const hexa = (await createHexahedra(module)).element("hexa8", hp, {young: 2e9, poisson: 0.3, density: 1000});
+    near14(Array.from(hexa.updateRotation(hp.map(moved))), misc[10].slice(1, 10), "hexa8 rotation");
+    assert.throws(() => hexa.updateRotation(hp.slice(1)), RangeError);
+    assert.throws(() => hexa.updateRotation(hp.map(p => [p[0], NaN, p[2]])), RangeError);
+}
+{
+    // ChElementSpring and ChElementBar getters.
+    const misc = await table("fea-sections-misc.csv");
+    const [s11, s12] = [misc[11], misc[12]];
+    const xa = [0.1, 0.2, 0.3], xb = [1.2, -0.4, 0.5];
+    const spring = (await createSpring(module)).spring(250, 0.3, [xa, xb]);
+    assert.deepEqual([spring.getSpringCoefficient(), spring.getDampingCoefficient()], s11.slice(3, 5));
+    assert.deepEqual([...spring.getNode(0), ...spring.getNode(1)], s11.slice(5, 11));
+    assert.throws(() => spring.getNode(2), RangeError);
+    const mesh = await createMesh(module);
+    const a = mesh.addNode(xa), b = mesh.addNode(xb);
+    const bar = mesh.addBar(a, b, {area: 0.02, density: 7800, young: 2.1e11, damping: 0.015});
+    const p = mesh.barProperties(bar);
+    assert.deepEqual([p.area, p.density, p.young, p.rayleighDamping], s12.slice(5, 9));
+    assert.deepEqual([...mesh.node(p.nodes[0]).position, ...mesh.node(p.nodes[1]).position], s12.slice(9, 15));
+    assert.throws(() => mesh.barProperties(bar + 1), RangeError);
+}
+{
+    // ChBuilderBeamTaperedTimoshenko, its FPM twin, the one-end ChBuilderBeamEuler and ChBuilderCableANCF.
+    const bld = await table("fea-sections-builder.csv");
+    const A = [0.1, 0.2, -0.3], B = [1.5, -0.4, 0.9], up = [0, 1, 0.2];
+    const axisAngle = (axis, angle) => {
+        const l = Math.sqrt(axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2), s = Math.sin(angle / 2);
+        return [Math.cos(angle / 2), ...axis.map(x => x / l * s)];
+    };
+    const na = { position: A, rotation: axisAngle([1, -1, 2], 0.4) };
+    const nb = { position: B, rotation: axisAngle([0, 1, 1], -0.9) };
+    const near15 = (a, b, what) => a.forEach((x, n) => assert.ok(Math.abs(x - b[n]) <= 1e-15, `${what} ${n}: ${x} vs ${b[n]}`));
+    const replay = (seg, row, index, what) => {
+        const n = row[1];
+        assert.equal(seg.nodes.length, n + 1);
+        seg.nodes.forEach((node, k) => near15([...node.position, ...node.rotation], row.slice(2 + 7 * k, 9 + 7 * k), `${what} node ${k}`));
+        const base = 2 + 7 * (n + 1);
+        seg.elements.forEach(([i, j], e) => {
+            const r = row.slice(base + 10 * e, base + 10 * e + 10);
+            assert.deepEqual([index(i), index(j)], r.slice(0, 2));
+            near15(seg.referenceRotations[e].flat(), r.slice(2), `${what} element ${e}`);
+        });
+    };
+    const two = n => k => k === 0 ? 0 : k === n ? 1 : k + 1;
+    replay(await buildBeamSegment(module, { elements: 3, start: A, end: B, up }), bld[0], k => k, "points");
+    const nodes = await buildBeamSegment(module, { elements: 4, start: na, end: nb, up });
+    replay(nodes, bld[1], two(4), "nodes");
+    replay(nodes, bld[3], two(4), "FPM nodes");
+    assert.deepEqual(nodes.nodes.map(x => x.created), [false, true, true, true, false]);
+    replay(await buildBeamSegment(module, { elements: 2, start: na, end: B, up }), bld[2], k => k, "node to point");
+    replay(await buildBeamSegment(module, { elements: 3, start: na, end: B, up }), bld[4], k => k, "Euler node to point");
+    await assert.rejects(buildBeamSegment(module, { elements: 2, start: A, end: nb, up }), RangeError);
+    await assert.rejects(buildBeamSegment(module, { elements: 0, start: A, end: B }), RangeError);
+    await assert.rejects(buildBeamSegment(module, { elements: 4097, start: A, end: B }), RangeError);
+    await assert.rejects(buildBeamSegment(module, { elements: 2, start: A, end: B, up: [0, NaN, 0] }), RangeError);
+    for (const [row, n, first] of [[bld[5], 4, 0], [bld[6], 3, 2]]) {
+        const c = await buildCableSegment(module, { elements: n, a: A, b: B,
+            connect: first ? { first, nodes: [[0, 1]], nodeNeighbours: [[0], [0]] } : null });
+        c.positions.forEach((p, k) => near15([...p, ...c.direction], row.slice(3 + 6 * k, 9 + 6 * k), `cable node ${k}`));
+        const base = 3 + 6 * (n + 1);
+        assert.deepEqual(c.elements.flat().map(k => k + first), row.slice(base, base + 2 * n));
+        if (first) {
+            near15([c.restLength], [row[2]], "rest length");
+            const flat = l => [l.length, ...l.flatMap(x => [x.length, ...x])];
+            assert.deepEqual([...flat(c.nodes), ...flat(c.nodeNeighbours)], row.slice(base + 2 * n));
+        }
+    }
+    await assert.rejects(buildCableSegment(module, { elements: 3, a: A, b: B,
+        connect: { first: 4, nodes: [], nodeNeighbours: [[0], [0]] } }), RangeError);
+    await assert.rejects(buildCableSegment(module, { elements: 3, a: A, b: [NaN, 0, 0] }), RangeError);
+}
+console.log("fea_sections: shapes, Cosserat, tapered sections, rotation series, Gauss points, corotation, element interfaces, getters and builders ok");
