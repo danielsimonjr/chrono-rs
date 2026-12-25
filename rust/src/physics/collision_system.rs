@@ -131,10 +131,15 @@ impl System {
 
     /// The narrow phase after [`Self::stage_contacts`], for the bodies as
     /// they were then. An error when another query or a step came between, or
-    /// when the number of bodies changed.
+    /// a body was added or removed.
     pub fn staged_contacts(&mut self) -> Result<&[Hit], Error> {
         let (bodies, dispatch) = (self.collision_engine.staged.take())
-            .filter(|(bodies, _)| bodies.len() == self.bodies.len())
+            .filter(|(bodies, _)| {
+                bodies
+                    .iter()
+                    .map(Body::is_removed)
+                    .eq(self.bodies.iter().map(Body::is_removed))
+            })
             .ok_or(Error::InvalidBody)?;
         self.hits.clear();
         contact::detect(
