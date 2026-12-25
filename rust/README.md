@@ -167,7 +167,29 @@ node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoad
 
 - The spring acts along B→A with `-K (|r| - d0) - R (v · r̂)`. Coincident nodes push along +X, as `ChVector3::GetNormalized` does.
 - Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
-- The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
+- The table replays bit for bit natively and in Wasm. These are force evaluations; the next section has the load objects.
+
+### Load objects on nodes
+
+`createNodeLoad(source, options)` is a load object of ChLoadsNodeXYZ.h: on one node, between two nodes (`nodeB`) or between a node and a body (`body`). In Rust use `loads::NodeLoad`.
+
+```js
+const load = await createNodeLoad(source, {
+    node: { position: [0, 0, 2] }, body: { position: [0, 0, 0] },
+    law: { type: "spring", stiffness: 100, restLength: 1 }, stiff: true,
+});
+load.setApplicationFrameB({ position: [0, 0, 0], rotation: [1, 0, 0, 0] });
+load.force();           // [0, 0, -100], GetForce on the node in N
+load.q();               // the force on the node, then the force and the body torque on the body
+load.jacobians().k[2];  // K = -dQ/dx by differences of 1e-8
+load.setLaw((position, velocity) => position.map((x, i) => -100 * x - 2 * velocity[i])); // ComputeForce
+```
+
+- The laws are the absolute force with a modulation, the spring, the bushing and a function, which is the `ComputeForce` of a derived class. It must give the same force for the same input.
+- Between a node and a body the application frame starts at the node with the world axes and stays on the body. `applicationFrameB()` and `absoluteFrameB()` read it.
+- `force()` is in world axes, as the header says. The compiled `ChLoadNodeXYZBody::GetForce` returns the force in the axes of the application frame (ChLoadsNodeXYZ.h:309): `localForce()`, or `force()` with `compiledQuirks: true`.
+- The nodes have a position alone; a node with gradients is refused, because the compiled classes read its slopes as the second participant.
+- `clone()` copies the load, and a refused change throws and leaves it as it was.
 
 ### FEA node objects
 

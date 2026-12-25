@@ -153,8 +153,10 @@ pub use loader::{
     FieldForce, ForceOnSurface, Load, Loader, LoaderForce, LoaderRule, MAX_LOADER_POINTS,
 };
 mod node;
+mod node_load;
 pub use link::LinkLoad;
 pub use node::{node_force, node_pair_loads, NodeBushing, NodeSpring};
+pub use node_load::{NodeForceFn, NodeLaw, NodeLoad, NodeLoadable};
 mod relative;
 mod step;
 pub use hydrodynamics::{HydrodynamicLoad, MAX_HYDRODYNAMIC_ENTRIES};

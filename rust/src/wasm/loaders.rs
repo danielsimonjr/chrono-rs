@@ -15,25 +15,29 @@ use crate::shell_material::{KirchhoffElasticity, KirchhoffMaterial};
 use std::rc::Rc;
 
 /// The numbers of a record, read in order.
-struct Reader<'a>(&'a [f64]);
+pub(super) struct Reader<'a>(pub(super) &'a [f64]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [f64]> {
+    pub(super) fn take(&mut self, n: usize) -> Option<&'a [f64]> {
         let (head, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
         Some(head)
     }
-    fn vec3(&mut self) -> Option<Vec3> {
+    pub(super) fn vec3(&mut self) -> Option<Vec3> {
         self.take(3).map(vec3)
     }
-    fn number(&mut self) -> Option<f64> {
+    pub(super) fn number(&mut self) -> Option<f64> {
         self.take(1).map(|d| d[0])
     }
 }
 
 /// `count` nodes, each a value and a rate of its position (and of one gradient with `slope`), its reference position,
 /// its velocity offset and whether it is free. Returns the nodes and the reference positions.
-fn nodes(r: &mut Reader, count: usize, slope: bool) -> Option<(Vec<FeaNode>, Vec<Vec3>)> {
+pub(super) fn nodes(
+    r: &mut Reader,
+    count: usize,
+    slope: bool,
+) -> Option<(Vec<FeaNode>, Vec<Vec3>)> {
     let mut out = Vec::with_capacity(count);
     let mut reference = Vec::with_capacity(count);
     for _ in 0..count {

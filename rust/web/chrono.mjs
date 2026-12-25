@@ -22570,6 +22570,147 @@ export async function createPointNodeLoads(source) {
     };
 }
 
+// A load object of ChLoadsNodeXYZ.h on ChNodeFEAxyz nodes { position, velocity = [0, 0, 0], offset = 0, fixed = false }: on
+// { node } (ChLoadNodeXYZForce), between { node, nodeB } (ChLoadNodeXYZNodeXYZ) or between { node, body }
+// (ChLoadNodeXYZBody) with body = { position, rotation = [1, 0, 0, 0], velocity, angularVelocity (body axes), offset = 0,
+// fixed = false }. The law is
+// - { type: "absolute", force, modulation = { type: "constant", values: [1] } } for one node (ChLoadNodeXYZForceAbs),
+// - { type: "spring", stiffness, damping = 0, restLength = 0 },
+// - { type: "bushing", laws = [], damping = [0, 0, 0] } with the laws of createPointNodeLoads, or
+// - a function (position, velocity) => force, the ComputeForce of a derived class: of the node, of node A relative to
+//   node B, or of the node relative to the application frame in the axes of that frame.
+// SI units. Each result is that of Update(time), by default at the time 0. compiledQuirks: true keeps the load of the last
+// difference in a stiff load and gives force() of a body load in the axes of the application frame, as compiled.
+export async function createNodeLoad(source, options) {
+    const wasm = await instantiate(source);
+    const vector = v => (check(v?.length === 3 && Array.from(v).every(Number.isFinite)), Array.from(v));
+    const known = (o, names) => check(isArchiveRecord(o) && Object.keys(o).every(k => names.includes(k)));
+    const modulation = law => {
+        known(law, ["type", "values"]);
+        const { type, values = [] } = law, code = nodeLaws.indexOf(type);
+        check(code >= 0 && values.length <= 4 && Array.from(values).every(Number.isFinite));
+        // The record has x1, x2, y1, y2 of a sine step.
+        const v = [...values, 0, 0, 0, 0].slice(0, 4);
+        return [code, ...(code === 3 ? [v[0], v[2], v[1], v[3]] : v)];
+    };
+    const lawRecord = law => {
+        if (typeof law === "function") return [3, Array(18).fill(0)];
+        const fill = v => [...v, ...Array(18 - v.length).fill(0)];
+        if (law?.type === "absolute") {
+            known(law, ["type", "force", "modulation"]);
+            return [0, fill([...vector(law.force), ...modulation(law.modulation ?? { type: "constant", values: [1] })])];
+        }
+        if (law?.type === "spring") {
+            known(law, ["type", "stiffness", "damping", "restLength"]);
+            return [1, fill([law.stiffness, law.damping ?? 0, law.restLength ?? 0])];
+        }
+        check(law?.type === "bushing");
+        known(law, ["type", "laws", "damping"]);
+        const { laws = [], damping = [0, 0, 0] } = law;
+        check(laws.length <= 3);
+        return [2, [...[0, 1, 2].flatMap(i => modulation(laws[i] ?? { type: "constant" })), ...vector(damping)]];
+    };
+    const nodeRecord = node => {
+        known(node, ["position", "velocity", "offset", "fixed"]);
+        const { position, velocity = [0, 0, 0], offset = 0, fixed = false } = node;
+        check(typeof fixed === "boolean");
+        return [...vector(position), ...vector(velocity), ...vector(position), offset, +!fixed];
+    };
+    const bodyRecord = body => {
+        known(body, ["position", "rotation", "velocity", "angularVelocity", "offset", "fixed"]);
+        const { position, rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0], offset = 0,
+            fixed = false } = body;
+        check(rotation.length === 4 && typeof fixed === "boolean");
+        return [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity), 0, 0, 0, 0, 0, 0, offset, +!fixed];
+    };
+    const own = value => (typeof value === "function" ? value : structuredClone(value));
+    function make(state) {
+        const evaluate = (s, { size = 0, scale = 1, factors = [1, 0, 0] } = {}) => {
+            const { node, nodeB, body, law, stiff, frame, time, compiledQuirks } = s;
+            check([stiff, compiledQuirks].every(b => typeof b === "boolean") && (nodeB === undefined || body === undefined));
+            check(frame === undefined || (body !== undefined && isArchiveRecord(frame) && frame.rotation?.length === 4));
+            const kind = body ? 2 : nodeB ? 1 : 0, [code, values] = lawRecord(law);
+            const record = [kind, code, +stiff, +compiledQuirks, time, +(frame !== undefined),
+                ...(frame ? [...vector(frame.position), ...frame.rotation] : [0, 0, 0, 1, 0, 0, 0]), ...values,
+                ...nodeRecord(node), ...(nodeB ? nodeRecord(nodeB) : []), ...(body ? bodyRecord(body) : []), size, scale, ...factors];
+            const call = (op, extra = []) => {
+                writeVectors(wasm, wasm.mesh_values, record, extra);
+                return Array.from(geometryResult(wasm, wasm.node_load_object(op)));
+            };
+            let forces = [];
+            if (code === 3) {
+                const d = call(0);
+                for (let i = 0; i < d.length; i += 6) forces.push(...vector(law(d.slice(i, i + 3), d.slice(i + 3, i + 6))));
+            }
+            const d = call(1, forces);
+            const take = n => d.splice(0, n);
+            const [numCoordsPosLevel, n, isStiff, supportsCheckpoint] = take(4);
+            const pose = () => ({ position: take(3), rotation: take(4) });
+            const application = pose(), absolute = { ...pose(), velocity: take(3), angularVelocity: take(3) };
+            const out = { numCoordsPosLevel, numCoordsVelLevel: n, stiff: isStiff === 1, supportsCheckpoint: supportsCheckpoint === 1,
+                application, absolute, force: take(3), localForce: take(3), q: take(n), residual: take(size) };
+            const square = () => Array.from({ length: n }, () => take(n));
+            if (d.length) Object.assign(out, { k: square(), r: square(), m: square(), krm: square() });
+            return out;
+        };
+        // A refused change throws and leaves the load.
+        const change = next => {
+            const s = { ...state, ...next };
+            evaluate(s);
+            state = s;
+        };
+        return {
+            // GetStiffness, GetDamping, GetRestLength and the setters: the whole law.
+            law: () => own(state.law),
+            setLaw(law) { change({ law: own(law) }); },
+            isStiff: () => evaluate(state).stiff,
+            setStiff(stiff) { change({ stiff }); },
+            supportsCheckpoint: () => evaluate(state).supportsCheckpoint,
+            // GetNode (node A), node B and GetBody.
+            node: () => own(state.node),
+            setNode(node) { change({ node: own(node) }); },
+            nodeB: () => own(state.nodeB),
+            setNodeB(nodeB) { check(state.nodeB && nodeB); change({ nodeB: own(nodeB) }); },
+            body: () => own(state.body),
+            // The application frame stays on the body.
+            setBody(body) {
+                check(state.body && body);
+                change({ body: own(body), frame: evaluate(state).application });
+            },
+            // GetApplicationFrameB { position, rotation } in body axes, SetApplicationFrameB and GetAbsoluteFrameB { position,
+            // rotation, velocity, angularVelocity } in world axes.
+            applicationFrameB() { check(state.body); return evaluate(state).application; },
+            setApplicationFrameB(frame) { check(state.body && frame); change({ frame: own(frame) }); },
+            absoluteFrameB() { check(state.body); return evaluate(state).absolute; },
+            // Update(time): the time of the modulation.
+            update(time) { change({ time }); },
+            // GetForce on the node (node A) in world axes, and in the axes of the application frame.
+            force: () => evaluate(state).force,
+            localForce: () => evaluate(state).localForce,
+            q: () => evaluate(state).q,
+            // K = -dQ/dx, R = -dQ/dw and M (rows) of a stiff load, null otherwise.
+            jacobians() {
+                const { k, r, m } = evaluate(state);
+                return k ? { k, r, m } : null;
+            },
+            // LoadIntLoadResidual_F: scale Q at the offsets of the free participants, in `size` rows.
+            residual(size, scale = 1) { check(size > 0); return evaluate(state, { size, scale }).residual; },
+            // LoadKRMMatrices of a stiff load: k K + r R + m M, null otherwise.
+            krm: (k, r, m) => evaluate(state, { factors: [k, r, m] }).krm ?? null,
+            // Clone.
+            clone: () => make({ ...state, law: own(state.law) }),
+        };
+    }
+    known(options, ["node", "nodeB", "body", "law", "stiff", "applicationFrameB", "compiledQuirks"]);
+    const { node, nodeB, body, law, stiff = false, applicationFrameB, compiledQuirks = false } = options;
+    const load = make({ node: own(node), nodeB: own(nodeB), body: own(body), law: own(law), stiff, time: 0, compiledQuirks,
+        // Without a frame it starts at the node, and stays on the body when the node moves.
+        frame: own(applicationFrameB) });
+    if (body && !applicationFrameB) load.setApplicationFrameB(load.applicationFrameB());
+    load.q();
+    return load;
+}
+
 // Dynamic f64 matrices are {rows, columns, data} with flat row-major values.
 // ChMatrix JSON lacks a storage-order field. Pass "column" when the C++
 // destination or source uses Eigen::ColMajor, such as ChMatrixDynamic_col.
