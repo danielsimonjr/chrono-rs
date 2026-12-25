@@ -175,12 +175,18 @@ const TYPES = ["none", "primitives", "mesh", "collision"], METHODS = ["nsc", "sm
             () => shapes.createCylindricalContainerFromBoxes({ ...o, radius: n(), height: n(), thickness: n(), numBoxes: n(),
                 collide: flag(), overlap: flag(), closed: flag(), isBoxBase: flag(), partialVisualization: flag(), bottom: flag() }),
             () => shapes.addVisualizationCylinder({ radius: n(), p1: values(3), p2: values(3), visual }),
+            () => {
+                const fine = flag(), lines = (type, base) => Array.from({ length: n() },
+                    () => `${type} ${values(3).map(x => x + base).join(" ")}\n`).join("");
+                const arch = { ...o, visual: { color }, name: "part", obj: lines("v", 0) + lines("f", 1), useOriginalAsset: false };
+                return fine ? shapes.addTriangleMeshConvexDecompositionV2(arch) : shapes.addTriangleMeshConvexDecomposition(arch);
+            },
         ][operation]();
         r.done();
         compare(bodyRows(index, shapes.bodies()), results, `creator case ${index}`);
         cases++;
     }
-    assert.equal(cases, 78);
+    assert.equal(cases, 80);
 }
 
 // The documented results, the default.
@@ -270,5 +276,5 @@ assert.throws(() => large.combine([{ geometry: hull([cloud, []]) }]), RangeError
 memory.push(large.memoryBytes());
 const bytes = Math.max(...memory);
 assert.ok(bytes < 96 * 2 ** 20, `${memory}`);
-console.log(`Wasm utils body shapes: 78 creators, 36 geometries, largest error ${worst.toExponential(3)}, ` +
+console.log(`Wasm utils body shapes: 80 creators, 36 geometries, largest error ${worst.toExponential(3)}, ` +
     `largest memory ${(bytes / 2 ** 20).toFixed(1)} MiB`);

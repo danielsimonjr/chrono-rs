@@ -14,6 +14,8 @@
 #   OUT/utils-creators.csv
 #     1,case,operation,compiled,method,visual,color[3],frame[7],arguments...   see body_shapes_add in
 #                               rust/src/wasm/body_shapes.rs for the operations
+#                               operation 23: AddTriangleMeshConvexDecomposition (version 0) or V2 (1) of a shallow
+#                               arch, with version, vertices counted, triangles counted
 #     6,quads...                LoadConvexHulls: the sizes of the hulls, then their points
 #   and in both files the bodies of a case
 #                               the text input is utils-body-shapes.obj, named part, or by its file in 18 and 19
@@ -322,10 +324,10 @@ void body_geometry(const std::string& obj) {
         std::vector<std::pair<ChFramed, G>> parts;
         if (set == 0) parts = {{F, g}, {A, straight}, {ChFramed(), mesh_only}};
         else parts = {{A, plain}, {F, empty}, {F, plain}};
-        for (auto& part : parts) input(part.second, 3, 0, 0, set == 0, part.first);
-        input(*G::Combine(parts), 4, 0, 0, set == 0);
         if (set == 0) parts[0].second.vis_boxes[0].matID = parts[2].second.vis_meshes[0].matID = 1;  // dropped
         if (set == 0) parts[2].second.materials = {m0, m1};
+        for (auto& part : parts) input(part.second, 3, 0, 0, set == 0, part.first);
+        input(*G::Combine(parts), 4, 0, 0, set == 0);
     }
     for (int k = 0; k < 4; k++) {
         current++;
@@ -340,7 +342,7 @@ void body_geometry(const std::string& obj) {
     }
 }
 
-void creators(const std::string& obj) {
+void creators(const std::string& obj, const std::string& folder) {
     ChContactMaterialData data;
     data.mu = 0.45f; data.cr = 0.2f; data.Y = 3e6f; data.nu = 0.25f; data.kn = 1e5f; data.gn = 30; data.kt = 5e4f; data.gt = 10;
     const ChFramed F = turned(0.3, -0.2, 0.7, 0.8, {1, 2, -1});
@@ -423,9 +425,48 @@ void creators(const std::string& obj) {
         }
         start(22, false, ChFramed(), {0.3, 1, 2, 3, -1, 0.5, 2}); G::AddVisualizationCylinder(b, ChVector3d(1, 2, 3), ChVector3d(-1, 0.5, 2), 0.3, vis ? look : nullptr); result(*b);
     }
+    // A shallow arch, whose parts depend on the concavity of the two decompositions.
+    std::vector<ChVector3d> v;
+    std::vector<ChVector3i> t;
+    const int n = 6;
+    for (int i = 0; i <= n; i++)
+        for (double r : {2.0, 2.25})
+            for (double y : {0.0, 0.5}) {
+                const double a = CH_PI * (0.25 + 0.5 * i / n);
+                v.push_back(ChVector3d(std::round(256 * r * std::cos(a)) / 256, y, std::round(256 * r * std::sin(a)) / 256));
+            }
+    auto quad = [&](int a, int b, int c, int d) { t.push_back({a, b, c}); t.push_back({a, c, d}); };
+    quad(0, 1, 3, 2);
+    for (int i = 0; i < n; i++) {
+        const int k = 4 * i;
+        quad(k, k + 4, k + 5, k + 1);
+        quad(k + 2, k + 3, k + 7, k + 6);
+        quad(k, k + 2, k + 6, k + 4);
+        quad(k + 1, k + 5, k + 7, k + 3);
+    }
+    quad(4 * n, 4 * n + 2, 4 * n + 3, 4 * n + 1);
+    std::ofstream arch(folder + "/arch.obj");
+    arch << std::setprecision(17);
+    for (auto& x : v) arch << "v " << x.x() << ' ' << x.y() << ' ' << x.z() << '\n';
+    for (auto& f : t) arch << "f " << f.x() + 1 << ' ' << f.y() + 1 << ' ' << f.z() + 1 << '\n';
+    arch.close();
+    auto m = data.CreateMaterial(ChContactMethod::NSC);
+    auto look = chrono_types::make_shared<ChVisualMaterial>();
+    look->SetDiffuseColor(ChColor(0.25f, 0.5f, 0.75f));
+    for (int version : {0, 1}) {
+        current++;
+        file << "1," << current << ",23,0,0,1"; p(ChColor(0.25f, 0.5f, 0.75f)); p(ChFramed()); p(double(version));
+        p(double(v.size())); for (auto& x : v) p(x);
+        p(double(t.size())); for (auto& f : t) { p(double(f.x())); p(double(f.y())); p(double(f.z())); }
+        file << '\n';
+        auto b = chrono_types::make_shared<ChBody>();
+        if (version) AddTriangleMeshConvexDecompositionV2(b.get(), m, folder + "/arch.obj", "part", VNULL, QUNIT, false, look);
+        else AddTriangleMeshConvexDecomposition(b.get(), m, folder + "/arch.obj", "part", VNULL, QUNIT, 0.f, false, look);
+        result(*b);
+    }
 }
 
-int main() {
+int main(int, char** argv) {
     const std::string obj = "utils-body-shapes.obj";  // the working folder is OUT
     file.open("utils-body-geometry.csv");
     file << std::setprecision(17);
@@ -433,9 +474,9 @@ int main() {
     file.close();
     file.open("utils-creators.csv");
     current = 0;
-    creators(obj);
+    creators(obj, argv[1]);
 }
 CPP
 "$compiler" -std=c++17 -g0 -O2 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-(cd "$out" && "$tmp/reference" > /dev/null)  # HACD prints its progress
+(cd "$out" && "$tmp/reference" "$tmp" > /dev/null)  # HACD prints its progress

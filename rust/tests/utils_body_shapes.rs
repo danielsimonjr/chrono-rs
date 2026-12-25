@@ -653,13 +653,34 @@ fn creators_match_chrono() {
                 let (radius, a, b) = (r.n(), r.v(), r.v());
                 s.add_visualization_cylinder(a, b, radius, visual)
             }
+            23 => {
+                let fine = r.flag();
+                let mut arch = String::new();
+                for _ in 0..r.u() {
+                    let v = r.v();
+                    arch += &format!("v {} {} {}\n", v.x, v.y, v.z);
+                }
+                for _ in 0..r.u() {
+                    let [a, b, c] = [r.u() + 1, r.u() + 1, r.u() + 1];
+                    arch += &format!("f {a} {b} {c}\n");
+                }
+                if fine {
+                    s.add_triangle_mesh_convex_decomposition_v2(
+                        m, &arch, "part", f, false, look, quirks,
+                    )
+                } else {
+                    s.add_triangle_mesh_convex_decomposition(
+                        m, &arch, "part", f, false, look, quirks,
+                    )
+                }
+            }
             _ => unreachable!(),
         }
         .unwrap();
         assert!(r.0.is_empty());
         worst = worst.max(compare(&dump(case, &bodies), results));
     }
-    assert_eq!(cases, 78);
+    assert_eq!(cases, 80);
     println!("{} rows, largest error {worst:.3e}", rows.len());
 }
 
