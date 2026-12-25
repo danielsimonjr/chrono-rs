@@ -433,6 +433,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(3).every(x => /^([a-z_]+\/)*[a-z_]*frame_[012]\.(png|csv)$/.test(x)), "Invalid save path row");
             continue;
         }
+        if (name === "utils-validation-state") {
+            // A row kind; file, path, norm and header rows hold text, the others numbers.
+            const [kind, ...values] = fields;
+            assert.ok(["file", "path", "norm", "header"].includes(kind) || (["empty", "size", "data"].includes(kind) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;

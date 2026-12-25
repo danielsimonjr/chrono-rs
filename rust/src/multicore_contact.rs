@@ -11,12 +11,14 @@ pub mod export;
 pub mod fluid_kernels;
 pub mod force_network;
 pub mod links;
+pub mod loads;
 pub mod particles;
 pub mod settings;
 pub mod shafts;
 pub mod smc;
 pub mod solver;
 pub mod spheres;
+pub mod step_timers;
 pub mod system;
 pub mod timers;
 
