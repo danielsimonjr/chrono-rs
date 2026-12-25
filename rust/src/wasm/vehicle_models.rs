@@ -532,7 +532,7 @@ pub extern "C" fn vehicle_model_tracked_record() -> i32 {
 // 6 roller, 7 track shoe) and the type.
 type VisSetting = (usize, crate::mbs_yaml::utils::VisualizationType);
 
-fn read_tracked(
+pub(super) fn read_tracked(
     text: &str,
 ) -> Option<(
     crate::vehicle_models::tracked_model::TrackedModel,

@@ -65,11 +65,11 @@ impl ChassisLoad {
 /// system that carry it, as `AddExternalForceTorque` adds a ChLoadBodyForce
 /// and a ChLoadBodyTorque.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ExternalLoad {
+pub(crate) struct ExternalLoad {
     /// `ChassisDragForce` with the drag coefficient, the area in m² and the
     /// air density in kg/m³, or values that the caller updates.
     kind: Result<[f64; 3], ChassisLoad>,
-    ids: [usize; 2],
+    pub(crate) ids: [usize; 2],
 }
 
 /// An installed wheeled vehicle stepped as ChWheeledVehicle does. Lengths
@@ -122,6 +122,76 @@ fn set_masks(world: &mut System, bodies: impl IntoIterator<Item = usize>, mask: 
         scene.set_collision_filter(id, family, mask).then_some(())?;
     }
     *world = scene;
+    Some(())
+}
+
+/// `ChChassis::AddExternalForceTorque`: add the load `kind` (a drag with its coefficient, area in m² and air
+/// density in kg/m³, or given values) of `chassis` to `loads` and its force and torque loads to `world`. Returns the
+/// index in `loads`, or None, with everything unchanged, with [MAX_CHASSIS_LOADS] loads or without the body.
+pub(crate) fn add_chassis_load(
+    loads: &mut Vec<ExternalLoad>,
+    chassis: &crate::chassis::Chassis,
+    world: &mut System,
+    kind: Result<[f64; 3], ChassisLoad>,
+) -> Option<usize> {
+    if loads.len() >= MAX_CHASSIS_LOADS {
+        return None;
+    }
+    let body = chassis.body;
+    let position = world.bodies().get(body)?.position;
+    let mut trial = world.clone();
+    let ids = [
+        trial.add_load(world_load(body, Some(position)))?,
+        trial.add_load(world_load(body, None))?,
+    ];
+    *world = trial;
+    loads.push(ExternalLoad { kind, ids });
+    Some(loads.len() - 1)
+}
+
+/// A zero force on `body` at the world point `point`, or a zero torque without a point, in world axes.
+pub(crate) fn world_load(body: usize, point: Option<Vec3>) -> BodyLoad {
+    BodyLoad {
+        body,
+        vector: Vec3::ZERO,
+        local: false,
+        point,
+        point_local: false,
+        reaction: None,
+        modulation: Modulation::Constant(1.),
+        compiled_frame: None,
+    }
+}
+
+/// `ChChassis::Synchronize`: evaluate each external load with the present motion of the chassis and set the force
+/// and torque loads that carry it, in world axes.
+pub(crate) fn update_chassis_loads(
+    loads: &[ExternalLoad],
+    chassis: &crate::chassis::Chassis,
+    world: &mut System,
+) -> Option<()> {
+    if loads.is_empty() {
+        return Some(());
+    }
+    let kinematics = chassis.kinematics(world)?;
+    let com = kinematics.com.frame;
+    for entry in loads {
+        let load = match entry.kind {
+            Ok([cd, area, density]) => ChassisLoad {
+                force: kinematics.drag_force(cd, area, density)?,
+                ..ChassisLoad::default()
+            },
+            Err(load) => load,
+        };
+        let [force, torque] = entry.ids;
+        let (f, t) = (world.loads.get(force)?, world.loads.get(torque)?);
+        if f.body != chassis.body || t.body != f.body || f.point.is_none() || t.point.is_some() {
+            return None;
+        }
+        world.loads[force].vector = com.rotation.rotate(load.force);
+        world.loads[force].point = Some(com.position + com.rotation.rotate(load.point));
+        world.loads[torque].vector = com.rotation.rotate(load.torque);
+    }
     Some(())
 }
 
@@ -501,62 +571,11 @@ impl WheeledVehicle {
         world: &mut System,
         kind: Result<[f64; 3], ChassisLoad>,
     ) -> Option<usize> {
-        if self.loads.len() >= MAX_CHASSIS_LOADS {
-            return None;
-        }
-        let body = self.car.chassis.body;
-        let position = world.bodies().get(body)?.position;
-        let load = |point| BodyLoad {
-            body,
-            vector: Vec3::ZERO,
-            local: false,
-            point,
-            point_local: false,
-            reaction: None,
-            modulation: Modulation::Constant(1.),
-            compiled_frame: None,
-        };
-        let mut trial = world.clone();
-        let ids = [
-            trial.add_load(load(Some(position)))?,
-            trial.add_load(load(None))?,
-        ];
-        *world = trial;
-        self.loads.push(ExternalLoad { kind, ids });
-        Some(self.loads.len() - 1)
+        add_chassis_load(&mut self.loads, &self.car.chassis, world, kind)
     }
 
-    /// `ChChassis::Synchronize`: evaluate each external load with the present
-    /// motion of the chassis and set the force and torque loads that carry
-    /// it, in world axes.
     fn update_loads(&self, world: &mut System) -> Option<()> {
-        if self.loads.is_empty() {
-            return Some(());
-        }
-        let kinematics = self.car.chassis.kinematics(world)?;
-        let com = kinematics.com.frame;
-        for entry in &self.loads {
-            let load = match entry.kind {
-                Ok([cd, area, density]) => ChassisLoad {
-                    force: kinematics.drag_force(cd, area, density)?,
-                    ..ChassisLoad::default()
-                },
-                Err(load) => load,
-            };
-            let [force, torque] = entry.ids;
-            let (f, t) = (world.loads.get(force)?, world.loads.get(torque)?);
-            if f.body != self.car.chassis.body
-                || t.body != f.body
-                || f.point.is_none()
-                || t.point.is_some()
-            {
-                return None;
-            }
-            world.loads[force].vector = com.rotation.rotate(load.force);
-            world.loads[force].point = Some(com.position + com.rotation.rotate(load.point));
-            world.loads[torque].vector = com.rotation.rotate(load.torque);
-        }
-        Some(())
+        update_chassis_loads(&self.loads, &self.car.chassis, world)
     }
 
     /// `ChVehicle::Relocate(xy, yaw)`: move the reference frame to the world

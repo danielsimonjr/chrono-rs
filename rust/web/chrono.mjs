@@ -13782,6 +13782,87 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, fields.join("\0"));
             return syncedVehicle(wasm.vehicle_model_add());
         },
+        // The tracked wrapper M113 or Marder with the options of trackedModel (createVehicleModels), Initialize'd in this
+        // world and stepped by synchronize and advance as a ChTrackedVehicle; motorBlockDirection and axleDirection are
+        // the unit vectors of ChTrackDrivelineBDS. One such vehicle exists in a world until reset() or restore(): a
+        // checkpoint does not hold it. The track-terrain forces are contacts of the world or the shoe forces of
+        // synchronize. compiledQuirks: a simple brake on a BDS driveline takes braking plus steering, up to twice its
+        // maximum torque, and the inertia properties are those of the compiled class.
+        addTrackedVehicleModel(name, options = {}) {
+            check(typeof wasm.tracked_sync_add === "function" && options && typeof options === "object");
+            const { motorBlockDirection = [1, 0, 0], axleDirection = [0, 1, 0], ...rest } = options;
+            const fields = trackedFields(wasm, name, rest);
+            const directions = [...vector(motorBlockDirection), ...vector(axleDirection)];
+            writeText(wasm, fields.join("\0"));
+            const size = wasm.tracked_sync_add(...directions);
+            check(size >= 8);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            refreshTrain();
+            const left = data[6];
+            const shoes = data.slice(8);
+            return {
+                chassis: data[1],
+                axles: data.slice(2, 4),
+                // The joints of the simple brakes (ChLinkLockBrake), null for shaft brakes.
+                brakes: data.slice(4, 6).map(id => id < 0 ? null : id),
+                shoes: [shoes.slice(0, left), shoes.slice(left)],
+                // Driver inputs as ChDriver clamps them; NaN is rejected. shoeForces [left, right] holds one
+                // { force (N), point (m), moment (N m) } in world axes per shoe; without it the last ones stay.
+                synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}, shoeForces = null) {
+                    let count = -1;
+                    if (shoeForces !== null) {
+                        check(Array.isArray(shoeForces) && shoeForces.length === 2);
+                        check(shoeForces[0]?.length === left && shoeForces[1]?.length === shoes.length - left);
+                        const values = shoeForces.flat().flatMap(f =>
+                            [...vector(f?.force), ...vector(f.point), ...vector(f.moment)]);
+                        count = shoes.length;
+                        writeVectors(wasm, wasm.mesh_values, values);
+                    }
+                    check(wasm.tracked_sync_synchronize(steering, throttle, braking, clutch, count));
+                },
+                advance(step) {
+                    check(Number.isFinite(step) && step > 0 && wasm.tracked_sync_advance(step));
+                },
+                // Solve the shared world and shafts as a direct solver (ChSolverSparseLU) does.
+                setDirectSolver() {
+                    check(wasm.tracked_sync_direct_solver());
+                },
+                // Apply the loads of synchronize one step later, as a compiled system without contacts does.
+                setLag(lag) {
+                    check(typeof lag === "boolean" && wasm.tracked_sync_lag(lag ? 1 : 0));
+                },
+                disconnectDriveline() {
+                    check(wasm.tracked_sync_disconnect());
+                },
+                // The locking clutch of a BDS driveline; a simple driveline throws.
+                lockDifferential(lock) {
+                    check(typeof lock === "boolean" && wasm.tracked_sync_lock_differential(lock ? 1 : 0));
+                },
+                setDriveMode(mode) {
+                    const code = ["forward", "neutral", "reverse"].indexOf(mode);
+                    check(code >= 0 && wasm.tracked_sync_drive_mode(code));
+                },
+                // The queries of the vehicle, its driveline (GetSprocketTorque, GetSprocketSpeed,
+                // GetOutputDriveshaftSpeed), brakes (GetBrakeTorque, GetBrakeSpeed: null for shaft brakes) and
+                // powertrain, and the inertia properties (GetMass, GetCOMFrame, GetInertia) at the present state.
+                state() {
+                    const size = wasm.tracked_sync_state();
+                    check(size === 42);
+                    const d = Array.from(geometryResult(wasm, size));
+                    return {
+                        position: d.slice(0, 3), rotation: d.slice(3, 7), axleSpeeds: d.slice(7, 9),
+                        sprocketTorques: d.slice(9, 11), sprocketSpeeds: d.slice(11, 13),
+                        brakeTorques: d.slice(13, 15), brakeSpeeds: d.slice(15, 17).map(v => v < 0 ? null : v),
+                        driveshaftSpeed: d[17], powertrainTorque: d[18], motorSpeed: d[19], motorshaftTorque: d[20],
+                        motorshaftSpeed: d[21], gear: d[22], driveMode: ["forward", "neutral", "reverse"][d[23]],
+                        disconnected: d[24] === 1, mass: d[25],
+                        com: { position: d.slice(26, 29), rotation: d.slice(29, 33) },
+                        inertia: [d.slice(33, 36), d.slice(36, 39), d.slice(39, 42)],
+                    };
+                },
+            };
+        },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");
         },
@@ -33002,8 +33083,8 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
 // ChVehicleCosimTrackedVehicleNode over the port's tracked vehicle at its initialized
 // configuration beside a replay of the terrain rank of `trace` (a two-rank PMPI trace), both
 // in this instance: `vehicleJSON` is a TrackedVehicle file and `files` maps the names it
-// refers to (relative to the vehicle data directory) to their texts. The port has no stepped
-// tracked vehicle, so the run stops after the exchange of step 0 (`stopped`). Returns the
+// refers to (relative to the vehicle data directory) to their texts. The node does not
+// step the vehicle, so the run stops after the exchange of step 0 (`stopped`). Returns the
 // calls of each rank, the largest differences with the trace ({ pose, velocity, force, other },
 // negative when a call differs otherwise), the shoes of each side, the shoe mass and the
 // sprocket addendum radius.
@@ -33029,7 +33110,7 @@ export async function replayTrackedVehicle(source, trace, vehicleJSON, files, { 
 // (as replayTrackedVehicle) at `location` with `yaw`, rank 1 the replay of the recorded terrain rank. It returns the
 // interface of createCosimReplay (initialize, synchronize, advance, poll, deliver, deliverGathered, errorsSoFar) and, on
 // rank 0, output(timers) with the text of OnOutputData. The
-// port has no stepped tracked vehicle: rank 0 refuses the advance after the exchange of step 0.
+// node does not step the vehicle: rank 0 refuses the advance after the exchange of step 0.
 export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3 } = {}) {
     const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
     check((rank === 0 || rank === 1) && text(trace) && text(vehicleJSON) && files && typeof files === "object");
@@ -36856,6 +36937,44 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
     };
 }
 
+// The NUL-separated INPUT of the tracked wrapper exports: the name and the options of trackedModel.
+function trackedFields(wasm, name, options) {
+    check(typeof wasm.vehicle_model_tracked === "function" && typeof name === "string" && name.length > 0);
+    check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
+    const choices = {
+        contactMethod: ["contact", ["nsc", "smc"]],
+        chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
+        brake: ["brake", ["simple", "shafts"]],
+        trackShoe: ["shoe", ["singlePin", "doublePin", "bandBushing", "bandAncf"]],
+        doublePinShoe: ["connectors", ["oneConnector", "twoConnectors"]],
+        driveline: ["driveline", ["bds", "simple"]],
+        engine: ["engine", ["shafts", "simpleMap", "simple"]],
+        transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
+            "manualShafts"]],
+    };
+    const numbers = { position: ["position", 3], rotation: ["rotation", 4], speed: ["speed", 1],
+        aerodynamicDrag: ["drag", 3] };
+    const flags = { chassisFixed: "fixed", trackBushings: "trackBushings",
+        suspensionBushings: "suspensionBushings", trackStiffness: "trackStiffness", gyration: "gyration",
+        createTrack: "track", compiledQuirks: "quirks" };
+    const fields = [name];
+    for (const [key, value] of Object.entries(options)) {
+        if (Object.hasOwn(choices, key)) {
+            const code = choices[key][1].indexOf(value);
+            check(code >= 0);
+            fields.push(`${choices[key][0]}=${code}`);
+        } else if (Object.hasOwn(numbers, key)) {
+            const list = numbers[key][1] === 1 ? [value] : value;
+            check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+            fields.push(`${numbers[key][0]}=${list.join(",")}`);
+        } else {
+            check(Object.hasOwn(flags, key) && typeof value === "boolean");
+            fields.push(`${flags[key]}=${value ? 1 : 0}`);
+        }
+    }
+    return fields;
+}
+
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
 // tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
 // Marder track parts, track assemblies and vehicles, whose "Input File" keys
@@ -36878,43 +36997,6 @@ export async function createVehicleModels(source) {
         const n = wasm.vehicle_model_get(kind);
         if (n < 0) throw new RangeError(`unknown vehicle model entry: ${name}`);
         return pathString(wasm, n);
-    }
-    // The NUL-separated INPUT of the tracked wrapper exports: the name and the options of trackedModel.
-    function trackedFields(name, options) {
-        check(typeof wasm.vehicle_model_tracked === "function" && typeof name === "string" && name.length > 0);
-        check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
-        const choices = {
-            contactMethod: ["contact", ["nsc", "smc"]],
-            chassisCollision: ["collision", ["none", "primitives", "hulls", "mesh"]],
-            brake: ["brake", ["simple", "shafts"]],
-            trackShoe: ["shoe", ["singlePin", "doublePin", "bandBushing", "bandAncf"]],
-            doublePinShoe: ["connectors", ["oneConnector", "twoConnectors"]],
-            driveline: ["driveline", ["bds", "simple"]],
-            engine: ["engine", ["shafts", "simpleMap", "simple"]],
-            transmission: ["transmission", ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
-                "manualShafts"]],
-        };
-        const numbers = { position: ["position", 3], rotation: ["rotation", 4], speed: ["speed", 1],
-            aerodynamicDrag: ["drag", 3] };
-        const flags = { chassisFixed: "fixed", trackBushings: "trackBushings",
-            suspensionBushings: "suspensionBushings", trackStiffness: "trackStiffness", gyration: "gyration",
-            createTrack: "track", compiledQuirks: "quirks" };
-        const fields = [name];
-        for (const [key, value] of Object.entries(options)) {
-            if (Object.hasOwn(choices, key)) {
-                const code = choices[key][1].indexOf(value);
-                check(code >= 0);
-                fields.push(`${choices[key][0]}=${code}`);
-            } else if (Object.hasOwn(numbers, key)) {
-                const list = numbers[key][1] === 1 ? [value] : value;
-                check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
-                fields.push(`${numbers[key][0]}=${list.join(",")}`);
-            } else {
-                check(Object.hasOwn(flags, key) && typeof value === "boolean");
-                fields.push(`${flags[key]}=${value ? 1 : 0}`);
-            }
-        }
-        return fields;
     }
     return {
         classes() {
@@ -36969,7 +37051,7 @@ export async function createVehicleModels(source) {
         // "chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe", "connector0",
         // "connector1" or "web" (index shoe * 1000 + web). Options the port does not build yet throw.
         trackedModel(name, options = {}) {
-            const fields = trackedFields(name, options);
+            const fields = trackedFields(wasm, name, options);
             writeText(wasm, fields.join("\0"));
             const n = wasm.vehicle_model_tracked();
             if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
@@ -36995,7 +37077,7 @@ export async function createVehicleModels(source) {
         trackedModelVisuals(name, options = {}, visualization = {}) {
             check(typeof wasm.vehicle_model_tracked_visuals === "function");
             check(visualization && typeof visualization === "object");
-            const fields = trackedFields(name, options);
+            const fields = trackedFields(wasm, name, options);
             const keys = { chassis: "visChassis", sprocket: "visSprocket", idler: "visIdler",
                 suspension: "visSuspension", idlerWheel: "visIdlerWheel", roadWheel: "visRoadWheel",
                 roller: "visRoller", trackShoe: "visTrackShoe" };
@@ -37017,7 +37099,7 @@ export async function createVehicleModels(source) {
         // suspension, road wheel and roller; "{}" in `shoe` stands for the index of the shoe.
         trackedModelRecord(name, options = {}, names) {
             check(typeof wasm.vehicle_model_tracked_record === "function" && Array.isArray(names));
-            writeText(wasm, `${trackedFields(name, options).join("\0")}\u0001${JSON.stringify(names)}`);
+            writeText(wasm, `${trackedFields(wasm, name, options).join("\0")}\u0001${JSON.stringify(names)}`);
             const n = wasm.vehicle_model_tracked_record();
             if (n < 0) throw new RangeError(`tracked model ${name} refused its options or names`);
             return JSON.parse(pathString(wasm, n));

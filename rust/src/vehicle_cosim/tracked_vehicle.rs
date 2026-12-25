@@ -17,10 +17,10 @@
 //! [TrackedVehicleModel] is what the node needs from `ChTrackedVehicle`.
 //! [InitialTrackedVehicle] provides it from the port's tracked vehicle parts
 //! (`TrackedVehicle` files) at its initialized configuration: the shoe states,
-//! geometry and mass, the sprocket radius and the chassis position. The port
-//! has no stepped tracked vehicle (the multibody system of both track
-//! assemblies, chassis, driveline and powertrain with the shoe-wheel contacts),
-//! so [InitialTrackedVehicle] refuses to step: a co-simulation runs its
+//! geometry and mass, the sprocket radius and the chassis position. The
+//! contacts of the shoes with the sprockets and wheels are not connected to the
+//! stepped vehicle ([crate::vehicle_models::tracked_sync::TrackedDrive]), so
+//! [InitialTrackedVehicle] refuses to step: a co-simulation runs its
 //! initialization and the exchange of step 0. Units are SI.
 
 use super::dbp::RampToConstant;
@@ -480,10 +480,10 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
         Ok(())
     }
 
-    /// Refused: the port has no stepped tracked vehicle.
+    /// Refused: this vehicle holds its initial state only.
     fn step(&mut self, _h: f64) -> Result<(), CosimError> {
         Err(CosimError::Invalid(
-            "the port has no stepped tracked vehicle (ChTrackedVehicle dynamics)",
+            "an initial tracked vehicle does not step",
         ))
     }
 

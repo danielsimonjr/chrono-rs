@@ -35,6 +35,7 @@ mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
 pub use json::ManifestFiles;
 pub use restart::{BodyMotion, TireHistory, VehicleState, MAX_RESTART_ITEMS};
+pub(crate) use sync::{add_chassis_load, update_chassis_loads, world_load, ExternalLoad};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
 pub use test_rig::{
     RigCylinder, RigPlot, RigPlotSample, RigVisualization, SuspensionRigAxle,

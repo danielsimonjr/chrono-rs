@@ -125,6 +125,7 @@ fn commit(c: crate::coupled::Couplings, world: crate::physics::System, train: Tr
     WORLD.with(|slot| slot.replace(world));
     TRAIN.with(|slot| slot.replace(train));
     COUPLINGS.with(|slot| slot.replace(c));
+    super::tracked_sync::forget();
 }
 
 /// The engine and transmission files of [wheeled_sync_add].

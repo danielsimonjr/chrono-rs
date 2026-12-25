@@ -99,6 +99,7 @@
 
 pub mod tracked;
 pub mod tracked_model;
+pub mod tracked_sync;
 pub mod trucks;
 
 /// The tables, one row per key: vehicle, class, key path with `|` between

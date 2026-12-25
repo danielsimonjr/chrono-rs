@@ -32,9 +32,8 @@
 //! (`SetSuspensionBushings`: [super::tracked::arm_bushing_data] gives their
 //! data, the track assembly installs revolute arms), the ANCF band track
 //! (`TrackShoeType::BAND_ANCF`), and two double-pin connectors without track
-//! bushings, which `ChTrackShoeDoublePin` asserts. The vehicle is not stepped:
-//! `Synchronize` and `Advance` wait for the stepped `ChTrackedVehicle` of the
-//! track lane. Units are SI.
+//! bushings, which `ChTrackShoeDoublePin` asserts. `Synchronize` and `Advance`
+//! are those of [TrackedDrive](super::tracked_sync::TrackedDrive). Units are SI.
 use super::{
     tracked::{part_visuals, ModelShape},
     tracked_json,
@@ -258,6 +257,11 @@ impl TrackedModel {
     /// of `SetBrakeType` (see the module documentation).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
+    }
+
+    /// The switch of [Self::set_compiled_quirks].
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     // Apply an M113 option: false, with the options unchanged, for the Marder.

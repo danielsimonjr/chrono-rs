@@ -3,6 +3,7 @@
 use super::{Parameters, ShaftDriveline};
 use crate::{
     coupled::Couplings,
+    math::Vec3,
     physics::System,
     shaft::{checkpoint::Train, Link},
 };
@@ -128,9 +129,28 @@ impl TrackSpec {
         chassis: usize,
         axles: [usize; 2],
     ) -> Option<ShaftDriveline> {
-        if !self.valid() {
+        let directions = [Vec3::X, Vec3::Y];
+        self.install_along(world, train, couplings, chassis, axles, directions)
+    }
+
+    /// [Self::install] with `SetMotorBlockDirection` and `SetAxleDirection`: the
+    /// directions of the driveshaft and of the axles, unit vectors in the chassis
+    /// frame (`[X, Y]` for a longitudinal engine, `[Y, Y]` for a transversal one),
+    /// about which the bevel gear passes its reaction to the chassis. `None`, with
+    /// the systems unchanged, for a direction that is not a unit vector.
+    pub fn install_along(
+        self,
+        world: &System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: usize,
+        axles: [usize; 2],
+        directions: [Vec3; 2],
+    ) -> Option<ShaftDriveline> {
+        if !self.valid() || !unit_directions(&directions) {
             return None;
         }
+        let [motor_axis, axle_axis] = directions;
         ShaftDriveline::assemble(
             world,
             train,
@@ -143,10 +163,33 @@ impl TrackSpec {
                 ratios: [-self.ratio; 4],
                 axle_limit: self.lock_limit,
                 center_limit: 0.,
+                motor_axis,
+                axle_axis,
                 ..super::WHEELED
             },
         )
     }
+}
+
+impl ShaftDriveline {
+    /// `ChTrackDrivelineBDS::Disconnect` of a driveline that [TrackSpec::install] built:
+    /// disable the differential, so that the sprockets turn free of the driveshaft. The
+    /// locking clutch stays between the two sprockets, as compiled. `None`, with the train
+    /// unchanged, for IDs that do not match it or a second call.
+    pub fn disconnect_sprockets(&self, train: &mut Train) -> Option<()> {
+        let &[differential] = self.differentials.as_slice() else {
+            return None;
+        };
+        let mut trial = train.clone();
+        super::control::disable_planetary(&mut trial, differential)?;
+        *train = trial;
+        Some(())
+    }
+}
+
+/// Unit vectors, as SetMotorBlockDirection and SetAxleDirection take them.
+pub(crate) fn unit_directions(directions: &[Vec3; 2]) -> bool {
+    directions.iter().all(|d| (d.norm() - 1.).abs() <= 1e-9)
 }
 
 /// Left and right differential contributions in N·m. Chrono's
