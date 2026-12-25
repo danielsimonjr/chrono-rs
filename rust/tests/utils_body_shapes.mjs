@@ -202,6 +202,8 @@ assert.equal(shapes.body().collisionShapes.length, 7);
 near(shapes.body().collisionShapes[0].frame.rotation, [1, 0, 0, 0]);
 shapes.addTriangleMeshConvexDecompositionSplit({ obj, totalMass: 6 });
 assert.ok(Math.abs(shapes.bodies().reduce((m, b) => m + b.mass, 0) - 6) < 1e-12);
+assert.ok(shapes.numBodies() > 1);
+assert.equal(shapes.numBodies(), shapes.bodies().length);
 const { mesh, hulls } = shapes.loadConvexMesh(obj);
 assert.equal(mesh.indices.length, 3 * 36);
 assert.ok(hulls.length >= 3 && hulls.every(h => h.length >= 4));

@@ -89,6 +89,9 @@ for (const [, kind, before, after, sum] of rows.filter(r => r[0] === 5)) {
     }
 }
 
+const spaced = await createSampler(module, { sampler: "grid", separation: [0.5, 0.25, 1] });
+assert.deepEqual(spaced.getSpacing(), [0.5, 0.25, 1]);
+
 const expected = rows.find(r => r[0] === 6);
 for (const compiledQuirks of [false, true]) {
     const grid = await createPoissonGrid(module);

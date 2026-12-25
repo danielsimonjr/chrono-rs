@@ -149,6 +149,12 @@ assert.equal(count, 1781);
     const state = g.engine.state();
     assert.throws(() => g.createObjectsBox(box), RangeError);
     assert.deepEqual([g.numBodies(), g.engine.state()], [9, state]);
+    // An NSC cohesion needs the step of the system.
+    const sticky = system.createGenerator({ sampler: { sampler: "grid", separation: 0.5 }, cohesionStep: 0.01 });
+    const glue = sticky.addMixtureIngredient("sphere", 1);
+    glue.setDefaultSize([0.1, 0, 0]);
+    glue.setDefaultMaterial({ cohesion: 2 });
+    assert.equal(sticky.createObjectsBox({ ...box, center: [0, 0, 9] }).length, 9);
     // An SMC generator does not fit this system.
     assert.throws(() => system.createGenerator({ contactMethod: "smc" })
         .createObjectsBoxGrid({ distances: [1, 1, 1], halfDimensions: [1, 1, 1] }), RangeError);
