@@ -16,7 +16,7 @@
 # of the node (ChMatterPeridynamics.h:225), and nothing resets its force and
 # volume accumulators any more. With ChMatterPeriLinearElastic or
 # ChMatterPeriLiquid the second step after it crashes: ComputeForces enters the node
-# again without its pointer (ChMatterPeriLinearElastic.cpp:62,
+# again without its pointer (ChMatterPeriLinearElastic.cpp:87,
 # ChMatterPeriLiquid.cpp:40), which ComputeForcesReset dereferences.
 # Scene 8: as scene 5 with max_stretch 0.002, so bonds break before and after
 # the removal, those of node 7 included.

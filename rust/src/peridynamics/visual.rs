@@ -96,7 +96,7 @@ pub struct NodeVisual {
     /// The compiled values. Accelerations: ChPeridynamics::
     /// IntStateScatterAcceleration skips the free nodes and gives the k-th
     /// fixed node the acceleration of the k-th free one
-    /// (ChPeridynamics.cpp:456). ChVisualPeriLiquid ignores its color and its
+    /// (ChPeridynamics.cpp:475). ChVisualPeriLiquid ignores its color and its
     /// AttachDensity writes the maximum and the name into the acceleration
     /// range (ChMatterPeriLiquid.h:109-111), which dereferences a null
     /// pointer without an attached acceleration: such a visual is rejected.

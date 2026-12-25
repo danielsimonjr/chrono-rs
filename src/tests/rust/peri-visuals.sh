@@ -15,7 +15,7 @@
 # into the acceleration property (ChMatterPeriLiquid.h:109-111).
 # Scene 4: ChMatterPeriSpringsBreakable on nine pairs of nodes 0.1 m apart on
 # x and 0.5 m on y, one spring per node: a break zeroes the forces of its
-# nodes in the order of the hash map (ChMatterPeriSprings.cpp:58).
+# nodes in the order of the hash map (ChMatterPeriSprings.cpp:62-63).
 # Scenes 1 and 4 stop at the step that breaks the first bond: the next one
 # erases it inside a range loop (ChMatterPeriBBimplicit.cpp:131,
 # ChMatterPeriSprings.cpp:71).

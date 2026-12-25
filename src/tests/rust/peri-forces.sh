@@ -13,7 +13,7 @@
 # Scene 2 ChMatterPeriSprings (no fracture in the class).
 # Scene 3 ChMatterPeriSpringsBreakable on nine pairs of nodes, 1 m apart, each
 #   pair 5 m from the next: a break zeroes the forces of its nodes in the order
-#   of the hash map (ChMatterPeriSprings.cpp:58), which one spring per node
+#   of the hash map (ChMatterPeriSprings.cpp:62-63), which one spring per node
 #   does not see.
 # Scene 4 ChMatterPeriLinearElastic. The class never breaks a bond
 #   (max_stretch is not read), so this file takes the bonds beyond the stretch
