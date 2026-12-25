@@ -3,7 +3,7 @@
 //! All dynamical state lives in the regular rigid and shaft systems.
 use crate::{
     coupled::{Coupling, Couplings},
-    joints::Joint,
+    joints::{Joint, Rotation},
     loads,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
@@ -198,11 +198,26 @@ impl JointType {
     }
 }
 
+/// ChLinkLockRevolute(body1, body2) about a world axis through a point. The templates choose the X axis of the marker,
+/// which does not change the constraint.
+fn lock_hinge(a: usize, b: usize, point: Vec3, axis: Vec3, bodies: &[Body]) -> Option<Joint> {
+    if !axis.is_finite() || !axis.norm().is_normal() {
+        return None;
+    }
+    let z = axis.normalized();
+    let y = z
+        .cross(if z.x.abs() < 0.6 { Vec3::X } else { Vec3::Y })
+        .normalized();
+    let frame = Frame::new(point, Quat::from_axes(y.cross(z), y, z));
+    Joint::lock_revolute(a, b, frame, bodies)
+}
+
 /// One ChJoint of a template (ChJoint::ChJoint(type, name, body1, body2, frame, bushing data)): without bushing data
-/// the kinematic link of ChJoint::CreateLink (ChLinkLockRevolute, ChLinkLockSpherical or ChLinkUniversal on `frame`),
+/// the kinematic link of ChJoint::CreateLink (ChLinkLockLock, ChLinkLockRevolute, ChLinkLockSpherical or
+/// ChLinkUniversal on `frame`),
 /// with bushing data a ChLoadBodyBodyBushingGeneric on `frame` with the diagonals of [JointType::bushing_matrix].
 /// Returns the joint ID or the bushing ID ([System::bushing]); the other is None. None when a body or the frame is
-/// invalid, and for a rigid lock, which no template builds here.
+/// invalid.
 pub(crate) fn add_vehicle_joint(
     trial: &mut System,
     kind: JointType,
@@ -228,7 +243,24 @@ pub(crate) fn add_vehicle_joint(
             let [x, y] = [Vec3::X, Vec3::Y].map(|v| frame.rotation.rotate(v));
             Joint::universal(a, b, frame.position, x, y, trial.bodies())?
         }
-        JointType::Lock => return None,
+        JointType::Lock => {
+            let mut joint = Joint::weld_at(a, b, frame.position, trial.bodies())?;
+            // ChLinkLockLock::Initialize takes the axes of the frame, Joint::weld_at the world axes.
+            let Joint::Anchored {
+                rotation: Rotation::LockFixed { marker_a, marker_b },
+                ..
+            } = &mut joint
+            else {
+                return None;
+            };
+            if !frame.rotation.norm().is_normal() {
+                return None;
+            }
+            for marker in [marker_a, marker_b] {
+                *marker = (*marker * frame.rotation.normalized()).normalized();
+            }
+            joint
+        }
     };
     let id = trial.joints.len();
     trial.joints.push(joint);
@@ -422,8 +454,9 @@ impl Mount<'_> {
         // `spindleRot * QuatFromAngleX(pi / 2)` (ChDoubleWishbone.cpp:202-205; -pi / 2 for ChMacPhersonStrut.cpp:178),
         // whose Z axis is the hinge. Its rows are the separation in the axes of the support marker and two
         // quaternion components, each clamped on its own at the recovery speed: after a drift that the clamp
-        // saturates they take it back with other velocities than world-axis rows and angle rows. A hinge that is not
-        // the spindle Y axis keeps a revolute about that axis.
+        // saturates they take it back with other velocities than world-axis rows and angle rows. Where toe or camber
+        // turns the hinge away from the spindle Y axis (ChToeBarLeafspringAxle.cpp:303, ChSolidAxle.cpp:327), the
+        // marker takes that axis.
         let along = orientation
             .normalized()
             .rotate(Vec3::Y)
@@ -438,7 +471,7 @@ impl Mount<'_> {
             };
             Joint::lock_revolute(first, second, Frame::new(point, marker), trial.bodies())?
         } else {
-            Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?
+            lock_hinge(spindle, support, point, hinge_axis, trial.bodies())?
         };
         trial.joints.push(hinge);
         Some(Hub {
@@ -511,7 +544,7 @@ impl RigidAxleSpec {
         let (tube, pin) = if let Some(t) = self.tube {
             let id = trial.add_body(mount.component(t.mass, t.inertia, t.com)?);
             let anchor = base.point_to_world(location + t.pin);
-            let joint = Joint::revolute(
+            let joint = lock_hinge(
                 id,
                 chassis,
                 anchor,

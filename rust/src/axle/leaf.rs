@@ -1,6 +1,8 @@
 //! Leaf spring suspensions with a rigid axle tube guided in heave and roll.
 //! ChToeBarLeafspringAxle adds steering knuckles, a tie rod and a drag link.
-use super::{connect, mirror, reference_base, Hub, Mount, Spindle, TierodSpec, Upright};
+use super::{
+    connect, lock_hinge, mirror, reference_base, Hub, Mount, Spindle, TierodSpec, Upright,
+};
 use crate::{
     chassis::Chassis,
     coupled::Couplings,
@@ -110,7 +112,7 @@ impl ToeBarSpec {
             let axis = mount
                 .base
                 .direction_to_world(mirror(self.lower - self.upper, side));
-            let joint = Joint::revolute(tube, knuckle, center, axis, trial.bodies())?;
+            let joint = lock_hinge(tube, knuckle, center, axis, trial.bodies())?;
             let kingpin = trial.joints.len();
             trial.joints.push(joint);
             Some((knuckle, kingpin))
@@ -123,7 +125,7 @@ impl ToeBarSpec {
         let center = mirror(self.tierod_knuckle, 0.);
         let tierod =
             trial.add_body(mount.component(self.tierod.mass, self.tierod.inertia, center)?);
-        let ball = Joint::spherical(tierod, left, point(self.tierod_knuckle), trial.bodies())?;
+        let ball = Joint::lock_spherical(tierod, left, point(self.tierod_knuckle), trial.bodies())?;
         let universal = Joint::universal(
             tierod,
             right,
@@ -163,9 +165,9 @@ impl ToeBarSpec {
         let mut body = mount.component(self.draglink.mass, self.draglink.inertia, center)?;
         body.orientation = Quat::from_axes(x, y, z);
         let draglink = trial.add_body(body);
-        let ball = Joint::spherical(draglink, support, inboard, trial.bodies())?;
+        let ball = Joint::lock_spherical(draglink, support, inboard, trial.bodies())?;
         let knuckle = if spherical_draglink {
-            Joint::spherical(draglink, knuckles[actuated], outboard, trial.bodies())?
+            Joint::lock_spherical(draglink, knuckles[actuated], outboard, trial.bodies())?
         } else {
             Joint::universal(draglink, knuckles[actuated], outboard, x, y, trial.bodies())?
         };

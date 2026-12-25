@@ -142,7 +142,7 @@ fn exercise(model: Model) {
     };
     assert_eq!((a, b), (bar.draglink, bar.knuckles[side]));
     if model == Model::Duro {
-        assert_eq!(rotation, Rotation::Free);
+        assert!(matches!(rotation, Rotation::LockSpherical { .. }));
     } else {
         assert!(matches!(rotation, Rotation::Universal { .. }));
     }

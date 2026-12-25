@@ -1,10 +1,11 @@
 //! GenericWheeledSuspension assemblies with named rigid bodies. The JSON reader
 //! expands mirrored parts and resolves their connections before installation.
-use super::{connect, positive, JointType, LinkShape, Mount, PivotSpec, Spindle, Upright};
+use super::{
+    add_vehicle_joint, connect, positive, JointType, LinkShape, Mount, PivotSpec, Spindle, Upright,
+};
 use crate::{
     coupled::Couplings,
-    joints::{Joint, Rotation},
-    loads::{Bushing, Matrix6},
+    joints::Joint,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::checkpoint::Train,
@@ -177,43 +178,28 @@ enum Kind {
 }
 
 impl Kind {
-    /// The diagonals of ChJoint::CreateBushing, from the linear, rotational and free rotational value. None for the
-    /// sliding joints, which Chrono refuses.
-    fn bushing(self, values: [f64; 3]) -> Option<Matrix6> {
-        let kind = match self {
-            Self::Lock => JointType::Lock,
-            Self::Spherical => JointType::Spherical,
-            Self::Revolute => JointType::Revolute,
-            Self::Universal => JointType::Universal,
-            _ => return None,
-        };
-        Some(kind.bushing_matrix(values))
+    /// The types that [add_vehicle_joint] builds. None for the sliding joints, which accept no bushing in Chrono.
+    fn vehicle_joint(self) -> Option<JointType> {
+        match self {
+            Self::Lock => Some(JointType::Lock),
+            Self::Spherical => Some(JointType::Spherical),
+            Self::Revolute => Some(JointType::Revolute),
+            Self::Universal => Some(JointType::Universal),
+            _ => None,
+        }
     }
 
-    fn joint(self, [a, b]: [usize; 2], frame: Frame, bodies: &[Body]) -> Option<Joint> {
+    /// ChLinkLock evaluates the first marker in the second marker's frame. Rust's sliding guides follow the first
+    /// argument.
+    fn slide(self, [a, b]: [usize; 2], frame: Frame, bodies: &[Body]) -> Option<Joint> {
         let p = frame.position;
-        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| frame.rotation.rotate(v));
+        let [x, z] = [Vec3::X, Vec3::Z].map(|v| frame.rotation.rotate(v));
         match self {
-            Self::Lock => {
-                // A generic lock specifies its own point, unlike Joint::weld.
-                let mut joint = Joint::spherical(a, b, p, bodies)?;
-                let Joint::Anchored { rotation, .. } = &mut joint else {
-                    return None;
-                };
-                *rotation = Rotation::Locked(
-                    bodies[a].frame().rotation.conjugate() * bodies[b].frame().rotation,
-                );
-                Some(joint)
-            }
-            Self::Revolute => Joint::revolute(a, b, p, z, bodies),
-            Self::Spherical => Joint::spherical(a, b, p, bodies),
-            Self::Universal => Joint::universal(a, b, p, x, y, bodies),
-            // ChLinkLock evaluates the first marker in the second marker's
-            // frame. Rust's sliding guides follow the first argument.
             Self::Prismatic => Joint::prismatic(b, a, p, z, bodies),
             Self::Cylindrical => Joint::cylindrical(b, a, p, z, bodies),
             Self::PointLine => Joint::point_line(b, a, p, x, bodies),
             Self::PointPlane => Joint::point_plane(b, a, p, z, bodies),
+            _ => None,
         }
     }
 }
@@ -367,22 +353,23 @@ impl GenericSpec {
             if pivot.world_axes {
                 frame.rotation = pivot.frame.rotation;
             }
-            if let Some(data) = pivot.bushing {
-                let bushing = Bushing::new(
-                    a,
-                    b,
-                    frame,
-                    pivot.kind.bushing(data.stiffness)?,
-                    pivot.kind.bushing(data.damping)?,
-                    trial.bodies(),
-                )?;
-                bushings.push(trial.add_bushing(bushing)?);
-                bushing_names.push(connection.key.clone());
+            let (joint, bushing) = if let Some(kind) = pivot.kind.vehicle_joint() {
+                add_vehicle_joint(&mut trial, kind, [a, b], frame, pivot.bushing.as_ref())?
             } else {
-                let joint = pivot.kind.joint([a, b], frame, trial.bodies())?;
-                joints.push(trial.joints.len());
-                joint_names.push(connection.key.clone());
+                if pivot.bushing.is_some() {
+                    return None;
+                }
+                let joint = pivot.kind.slide([a, b], frame, trial.bodies())?;
                 trial.joints.push(joint);
+                (Some(trial.joints.len() - 1), None)
+            };
+            if let Some(id) = joint {
+                joints.push(id);
+                joint_names.push(connection.key.clone());
+            }
+            if let Some(id) = bushing {
+                bushings.push(id);
+                bushing_names.push(connection.key.clone());
             }
         }
         let mut distances = Vec::with_capacity(self.distances.len());

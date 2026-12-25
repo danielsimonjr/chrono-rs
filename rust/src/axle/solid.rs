@@ -1,6 +1,6 @@
 //! ChSolidAxle with four longitudinal links, a transverse trackbar and
 //! a steering bell crank pivoted on the axle tube.
-use super::{connect, mirror, Hub, LeafElement, Mount};
+use super::{connect, lock_hinge, mirror, Hub, LeafElement, Mount};
 use crate::{
     coupled::Couplings,
     joints::Joint,
@@ -117,8 +117,8 @@ impl SolidSpec {
         )?);
         let first = trial.joints.len();
         let axle_ball =
-            Joint::spherical(trackbar, tube, point(self.trackbar_axle), trial.bodies())?;
-        let base_ball = Joint::spherical(
+            Joint::lock_spherical(trackbar, tube, point(self.trackbar_axle), trial.bodies())?;
+        let base_ball = Joint::lock_spherical(
             trackbar,
             chassis,
             point(self.trackbar_chassis),
@@ -148,7 +148,7 @@ impl SolidSpec {
                     frame.rotate(Vec3::Y),
                     trial.bodies(),
                 )?;
-                let ball = Joint::spherical(tube, id, point(m(spec.axle)), trial.bodies())?;
+                let ball = Joint::lock_spherical(tube, id, point(m(spec.axle)), trial.bodies())?;
                 let joint = trial.joints.len();
                 trial.joints.extend([universal, ball]);
                 Some((id, joint, joint + 1))
@@ -167,7 +167,7 @@ impl SolidSpec {
             let (lower, lower_pivot, lower_ball) = link(self.lower, rotation * lower_frame)?;
             let tip = point(m(self.tierod_knuckle));
             let tie = if side > 0. {
-                Joint::spherical(tierod, knuckle, tip, trial.bodies())?
+                Joint::lock_spherical(tierod, knuckle, tip, trial.bodies())?
             } else {
                 Joint::universal(
                     tierod,
@@ -179,7 +179,7 @@ impl SolidSpec {
                 )?
             };
             let [low, high] = self.kingpin.map(m);
-            let pin = Joint::revolute(
+            let pin = lock_hinge(
                 tube,
                 knuckle,
                 point((low + high) * 0.5),
@@ -240,7 +240,7 @@ impl SolidSpec {
         body.orientation = frame;
         let bell_crank = trial.add_body(body);
         let draglink_ball = trial.joints.len();
-        let ball = Joint::spherical(
+        let ball = Joint::lock_spherical(
             draglink,
             support,
             point(self.draglink_chassis),
@@ -256,7 +256,7 @@ impl SolidSpec {
         )?;
         // ChSolidAxle initializes the hinge with QUNIT, hence world Z.
         // The point-plane link's second marker puts the plane on the tie rod.
-        let hinge = Joint::revolute(
+        let hinge = lock_hinge(
             bell_crank,
             tube,
             point(self.bell_axle),

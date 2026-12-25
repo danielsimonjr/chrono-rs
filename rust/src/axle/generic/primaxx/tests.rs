@@ -76,12 +76,8 @@ fn rotated_primaxx_geometry_steering_and_spindle_drives() {
         near(body(a).point_to_world(local_a), point(p));
         near(body(b).point_to_world(local_b), point(p));
         match (rotation, axis) {
-            (Rotation::Free, None) => (),
-            (Rotation::Hinge { axis_a, axis_b }, Some(v)) => {
-                near(body(a).direction_to_world(axis_a), dir(v));
-                near(body(b).direction_to_world(axis_b), dir(v));
-            }
-            // The hub: a ChLinkLockRevolute(spindle, knuckle) whose marker Z is the hinge.
+            (Rotation::LockSpherical { .. }, None) => (),
+            // ChLinkLockRevolute, the hub (spindle, knuckle) included: marker Z is the hinge.
             (Rotation::LockRevolute { marker_a, marker_b }, Some(v)) => {
                 near(body(a).direction_to_world(marker_a.rotate(Vec3::Z)), dir(v));
                 near(body(b).direction_to_world(marker_b.rotate(Vec3::Z)), dir(v));

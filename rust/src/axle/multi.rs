@@ -150,7 +150,7 @@ impl MultiLinkSpec {
                 // and remove the small projection due to rounded JSON axes.
                 let x = direction(rod.axis_chassis.normalized());
                 let y = direction(rod.axis_link.normalized());
-                let ball = Joint::spherical(id, upright, point(rod.upright), trial.bodies())?;
+                let ball = Joint::lock_spherical(id, upright, point(rod.upright), trial.bodies())?;
                 let universal = Joint::universal(
                     id,
                     chassis,

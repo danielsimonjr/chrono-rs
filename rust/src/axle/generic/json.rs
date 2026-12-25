@@ -295,7 +295,7 @@ fn joint(part: &Object, side: Side) -> Option<Pivot> {
     };
     let bushing = if part.contains("Bushing Data") {
         let data = PivotSpec::from_object(part.object("Bushing Data")?)?;
-        kind.bushing([0.; 3])?;
+        kind.vehicle_joint()?;
         Some(data.valid().then_some(data)?)
     } else {
         None
