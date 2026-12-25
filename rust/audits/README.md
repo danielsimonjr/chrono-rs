@@ -80,14 +80,14 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/generic/steering | 2 | 22 | 0 | 2 | 20 | 100.0% |
 | src/chrono_models/vehicle/generic/suspension | 8 | 248 | 0 | 11 | 237 | 100.0% |
 | src/chrono_models/vehicle/generic/tire | 7 | 58 | 0 | 7 | 51 | 100.0% |
-| src/chrono_models/vehicle/hmmwv | 6 | 81 | 16 | 4 | 61 | 79.2% |
-| src/chrono_models/vehicle/hmmwv/brake | 2 | 7 | 0 | 1 | 6 | 100.0% |
+| src/chrono_models/vehicle/hmmwv | 6 | 81 | 15 | 7 | 59 | 79.7% |
+| src/chrono_models/vehicle/hmmwv/brake | 2 | 7 | 0 | 2 | 5 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/driveline | 3 | 25 | 0 | 3 | 22 | 100.0% |
-| src/chrono_models/vehicle/hmmwv/powertrain | 6 | 31 | 0 | 1 | 30 | 100.0% |
+| src/chrono_models/vehicle/hmmwv/powertrain | 6 | 31 | 0 | 5 | 26 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/steering | 3 | 38 | 0 | 3 | 35 | 100.0% |
-| src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 2 | 84 | 100.0% |
+| src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 4 | 82 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 4 | 9 | 68 | 94.4% |
-| src/chrono_models/vehicle/jeep | 15 | 133 | 31 | 15 | 87 | 73.7% |
+| src/chrono_models/vehicle/jeep | 15 | 133 | 30 | 15 | 88 | 74.6% |
 | src/chrono_models/vehicle/kraz | 18 | 184 | 36 | 1 | 147 | 80.3% |
 | src/chrono_models/vehicle/m113 | 9 | 128 | 17 | 14 | 97 | 85.1% |
 | src/chrono_models/vehicle/m113/driveline | 2 | 9 | 0 | 2 | 7 | 100.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1532 | 31109 | 2394 | 4399 | 24316 | 91.0% |
+| **All folders** | 1532 | 31109 | 2392 | 4409 | 24308 | 91.0% |
 
 ## Entries by header
 
@@ -937,26 +937,26 @@ item or a test that never names the item.
 | [Generic_TMsimpleTire.h](Generic_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV.h](HMMWV.h.tsv) | 46 | 14 | 2 | 30 | 14 / 2 / 30 | 14 / 2 / 30 | 14 / 2 / 30 | 68.2% | 68.2% | 68.2% |
 | [HMMWV_Chassis.h](HMMWV_Chassis.h.tsv) | 4 | 1 | 1 | 2 | 1 / 1 / 2 | 1 / 1 / 2 | 1 / 1 / 2 | 66.7% | 66.7% | 66.7% |
-| [HMMWV_Vehicle.h](HMMWV_Vehicle.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_VehicleFull.h](HMMWV_VehicleFull.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_VehicleReduced.h](HMMWV_VehicleReduced.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_Wheel.h](HMMWV_Wheel.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
-| [HMMWV_BrakeShafts.h](HMMWV_BrakeShafts.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_Vehicle.h](HMMWV_Vehicle.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_VehicleFull.h](HMMWV_VehicleFull.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_VehicleReduced.h](HMMWV_VehicleReduced.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_Wheel.h](HMMWV_Wheel.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_BrakeShafts.h](HMMWV_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_BrakeSimple.h](HMMWV_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Driveline2WD.h](HMMWV_Driveline2WD.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Driveline4WD.h](HMMWV_Driveline4WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_SimpleDriveline.h](HMMWV_SimpleDriveline.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_AutomaticTransmissionShafts.h](HMMWV_AutomaticTransmissionShafts.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_AutomaticTransmissionSimpleCVT.h](HMMWV_AutomaticTransmissionSimpleCVT.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_AutomaticTransmissionShafts.h](HMMWV_AutomaticTransmissionShafts.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_AutomaticTransmissionSimpleCVT.h](HMMWV_AutomaticTransmissionSimpleCVT.h.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_AutomaticTransmissionSimpleMap.h](HMMWV_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_EngineShafts.h](HMMWV_EngineShafts.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_EngineSimple.h](HMMWV_EngineSimple.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_EngineShafts.h](HMMWV_EngineShafts.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_EngineSimple.h](HMMWV_EngineSimple.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_EngineSimpleMap.h](HMMWV_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_PitmanArm.h](HMMWV_PitmanArm.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_PitmanArmShafts.h](HMMWV_PitmanArmShafts.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_RackPinion.h](HMMWV_RackPinion.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_DoubleWishbone.h](HMMWV_DoubleWishbone.h.tsv) | 58 | 0 | 2 | 56 | 0 / 2 / 56 | 0 / 2 / 56 | 0 / 2 / 56 | 100.0% | 100.0% | 100.0% |
-| [HMMWV_DoubleWishboneReduced.h](HMMWV_DoubleWishboneReduced.h.tsv) | 28 | 0 | 0 | 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 | 100.0% | 100.0% | 100.0% |
+| [HMMWV_DoubleWishboneReduced.h](HMMWV_DoubleWishboneReduced.h.tsv) | 28 | 0 | 2 | 26 | 0 / 2 / 26 | 0 / 2 / 26 | 0 / 2 / 26 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_ANCF4LumpedTire.h](HMMWV_ANCF4LumpedTire.h.tsv) | 11 | 2 | 1 | 8 | 1 / 1 / 9 | 2 / 1 / 8 | 2 / 1 / 8 | 90.0% | 80.0% | 80.0% |
 | [HMMWV_ANCFTire.h](HMMWV_ANCFTire.h.tsv) | 9 | 1 | 1 | 7 | 0 / 1 / 8 | 1 / 1 / 7 | 0 / 1 / 8 | 100.0% | 87.5% | 100.0% |
 | [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
@@ -980,7 +980,7 @@ item or a test that never names the item.
 | [Cherokee_Steering.h](Cherokee_Steering.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_TMeasyTire.h](Cherokee_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_Vehicle.h](Cherokee_Vehicle.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
-| [Cherokee_Wheel.h](Cherokee_Wheel.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
+| [Cherokee_Wheel.h](Cherokee_Wheel.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [Kraz.h](Kraz.h.tsv) | 25 | 24 | 1 | 0 | 24 / 1 / 0 | 24 / 1 / 0 | 24 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [Kraz_tractor.h](Kraz_tractor.h.tsv) | 17 | 2 | 0 | 15 | 2 / 0 / 15 | 2 / 0 / 15 | 2 / 0 / 15 | 88.2% | 88.2% | 88.2% |
 | [Kraz_tractor_AutomaticTransmissionSimpleMap.h](Kraz_tractor_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1734,7 +1734,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31109 | 2394 | 4399 | 24316 | 2031 / 4404 / 24674 | 2241 / 4433 / 24435 | 2258 / 4431 / 24420 | 92.4% | 91.6% | 91.5% |
+| **All reviewed declarations** | 31109 | 2392 | 4409 | 24308 | 2029 / 4414 / 24666 | 2239 / 4443 / 24427 | 2256 / 4441 / 24412 | 92.4% | 91.6% | 91.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

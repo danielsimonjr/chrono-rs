@@ -2,8 +2,9 @@
 //! G500, Gator, Cherokee and CityBus models and of the two ARTcar wheels against the compiled classes
 //! (src/tests/rust/models-cars3-visual.sh): models-cars3-visual.csv (GetVisualizationWidth, AddVisualizationAssets,
 //! RemoveVisualizationAssets, GetMeshName, GetMeshFile and the steady TMeasy forces) and models-cars3-plots.txt (the
-//! files of GenerateCharacteristicPlots).
+//! files of GenerateCharacteristicPlots). The rim shapes of HMMWV_Wheel and Cherokee_Wheel are in the first file.
 use chrono_rs::{
+    collision::{CollisionModel, ShapeGeometry},
     mbs_yaml::utils::VisualizationType,
     vehicle_models::{self, plots::characteristic_plots},
     wheel::{Side, SpindleShape, SpindleVisual, TireVisual, WheelVisual},
@@ -136,6 +137,19 @@ fn the_assets_of_the_tire_classes_match_cpp() {
 }
 
 #[test]
+fn the_mesh_names_match_cpp() {
+    let lines: Vec<&str> = include_str!("models-cars3-meshes.txt").lines().collect();
+    let tires = CLASSES.map(|c| (c, tire(c).meshes.unwrap()));
+    let wheels = WHEELS.map(|c| {
+        let w = wheel(c);
+        (c, [w.mesh.unwrap(), w.mesh_name.unwrap()])
+    });
+    let ours = tires.iter().chain(&wheels);
+    let ours: Vec<String> = ours.map(|(c, [a, b])| format!("{c} {a} {b}")).collect();
+    assert_eq!(ours, lines);
+}
+
+#[test]
 fn the_assets_of_the_artcar_wheels_match_cpp() {
     let (mut seen, mut worst) = (0, 0f64);
     let names = WHEELS.map(|c| {
@@ -162,6 +176,38 @@ fn the_assets_of_the_artcar_wheels_match_cpp() {
     }
     assert_eq!(seen, 32);
     println!("wheel assets: 32 records, largest frame error {worst:.1e}");
+}
+
+/// The collision cylinder of `Construct`. The compiled classes put the offset of the wheel on the Z axis of the spindle
+/// (HMMWV_Wheel.cpp:50, Cherokee_Wheel.cpp:51); by default it is on the wheel axis Y.
+#[test]
+fn the_rim_shapes_of_the_wheels_match_cpp() {
+    let rows = rows();
+    let list: Vec<_> = rows.iter().filter(|r| r[0] == 4.).collect();
+    assert_eq!(list.len(), 12);
+    for row in list {
+        let class = ["HMMWV_Wheel", "Cherokee_Wheel"][row[1] as usize];
+        let shape = |quirks| {
+            let mut model = CollisionModel::default();
+            assert!(wheel(class).add_rim_collision(&mut model, None, side(row[3]), row[2], quirks));
+            assert_eq!(model.num_shapes(), 1);
+            let rim = model.shape_instance(0).unwrap();
+            let ShapeGeometry::Cylinder(Some(c)) = rim.shape.geometry() else {
+                panic!("not a cylinder")
+            };
+            let (p, q) = (rim.frame.position, rim.frame.rotation);
+            [c.radius(), c.height(), p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+        };
+        let compiled = shape(true);
+        for (a, b) in compiled.iter().zip(&row[4..]) {
+            assert!((a - b).abs() <= FRAME, "{class}: {compiled:?} {row:?}");
+        }
+        let mut documented = compiled;
+        documented.swap(3, 4);
+        assert_eq!(shape(false), documented, "{class}");
+        let sign = [1., -1.][row[3] as usize];
+        assert_eq!(documented[3], sign * row[2], "{class}");
+    }
 }
 
 /// The files of models-cars3-plots.txt: class, path with DIR and NAME, text.

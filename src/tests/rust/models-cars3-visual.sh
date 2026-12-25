@@ -29,7 +29,10 @@
 #    3, TMeasy class, axis (0 longitudinal, 1 lateral), slip, steady force [N]
 #      at the nominal load and at twice that load, from InterpL, InterpQ and
 #      tmxy_combined of ChTMeasyTire: the curves that WritePlots describes and
-#      does not write.
+#      does not write;
+#    4, wheel (0 HMMWV_Wheel, 1 Cherokee_Wheel), offset, side and the collision
+#      cylinder that Construct adds to the spindle: radius and height [m],
+#      position (3) and quaternion.
 #    Classes, in this order: HMMWV_TMeasyTire, HMMWV_TMsimpleTire,
 #    HMMWV_FialaTire, HMMWV_Pac89Tire, HMMWV_Pac02Tire, Sedan_TMeasyTire,
 #    Sedan_TMsimpleTire, Sedan_Pac02Tire, BMW_E90_TMeasyTireFront,
@@ -38,6 +41,8 @@
 #    G500_TMeasyTireFront, G500_TMeasyTireRear, Gator_TMeasyTire_Front,
 #    Gator_TMeasyTire_Rear, Cherokee_TMeasyTire, CityBus_TMeasyTire,
 #    CityBus_Pac02Tire.
+#  - meshes.txt: GetMeshFilename of each tire class (left, right) and GetMeshFile
+#    and GetMeshName of each ARTcar wheel, after the class name.
 #  - plots.txt: for each TMsimple and TMeasy class "== CLASS", the path of the
 #    plot file with the folder argument written as DIR and the part name as
 #    NAME, and the text of the file. The slip velocity and the spin that
@@ -69,6 +74,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 
 #include "chrono/assets/ChVisualShapeCylinder.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
+#include "chrono/collision/ChCollisionShapeCylinder.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/wheeled_vehicle/ChSpindle.h"
@@ -84,12 +90,14 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/citybus/CityBus_TMeasyTire.h"
 #include "chrono_models/vehicle/gator/Gator_TMeasyTire.h"
 #include "chrono_models/vehicle/gclass/G500_TMeasyTire.h"
+#include "chrono_models/vehicle/hmmwv/HMMWV_Wheel.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_FialaTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_Pac02Tire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_Pac89Tire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_TMeasyTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_TMsimpleTire.h"
 #include "chrono_models/vehicle/jeep/Cherokee_TMeasyTire.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Wheel.h"
 #include "chrono_models/vehicle/sedan/Sedan_Pac02Tire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMeasyTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMsimpleTire.h"
@@ -174,7 +182,7 @@ int main(int, char** argv) {
             throw std::runtime_error("mesh outside of the vehicle data: " + f);
         return name;
     };
-    std::ofstream csv(dir + "/visual.csv"), table(dir + "/cars3-visual.tsv"), plots(dir + "/plots.txt");
+    std::ofstream csv(dir + "/visual.csv"), table(dir + "/cars3-visual.tsv"), plots(dir + "/plots.txt"), meshes(dir + "/meshes.txt");
     csv << std::setprecision(17);
     const std::vector<Entry> list = {
         tire<hmmwv::HMMWV_TMeasyTire>("hmmwv", "HMMWV_TMeasyTire"),
@@ -224,6 +232,7 @@ int main(int, char** argv) {
             t->AddVisualizationAssets(VisualizationType::MESH);
             files[side] = relative(t->GetMeshFilename());
         }
+        meshes << e.name << ' ' << files[0] << ' ' << files[1] << '\n';
         modeldoc::Doc doc{e.vehicle, e.name, {}};
         doc.s("Visualization|Mesh Filename Left", files[0]);
         doc.s("Visualization|Mesh Filename Right", files[1]);
@@ -302,6 +311,7 @@ int main(int, char** argv) {
             return chrono_types::make_shared<artcar::ARTcar_WheelRight>("ARTcar_WheelRight");
         };
         auto wheel = make();
+        meshes << wheel->GetName() << ' ' << relative(wheel->GetMeshFile()) << ' ' << wheel->GetMeshName() << '\n';
         modeldoc::Doc doc{"artcar", wheel->GetName(), {}};
         doc.s("Name", wheel->GetName());
         doc.s("Type", "Wheel");
@@ -337,7 +347,29 @@ int main(int, char** argv) {
         doc.n("Visualization|Mesh In Spindle Axes", own_axes);
         doc.tsv(table);
     }
-    if (!csv || !table || !plots)
+    for (int w = 0; w < 2; w++)
+        for (double offset : {0.0, 0.1, -0.25})
+            for (int side = 0; side < 2; side++) {
+                ChSystemNSC sys;
+                auto spindle = spindle_in(sys);
+                std::shared_ptr<ChWheel> wheel;
+                if (w == 0)
+                    wheel = chrono_types::make_shared<hmmwv::HMMWV_Wheel>("Wheel");
+                else
+                    wheel = chrono_types::make_shared<jeep::Cherokee_Wheel>("Wheel");
+                wheel->Initialize(nullptr, spindle, side == 0 ? LEFT : RIGHT, offset);
+                const auto& added = spindle->GetCollisionModel()->GetShapeInstances();
+                if (added.size() != 1)
+                    throw std::runtime_error("not one rim shape");
+                auto& c = dynamic_cast<ChCollisionShapeCylinder&>(*added[0].shape);
+                const auto& p = added[0].frame.GetPos();
+                const auto& q = added[0].frame.GetRot();
+                csv << 4 << ',' << w << ',' << offset << ',' << side;
+                for (double v : {c.GetRadius(), c.GetHeight(), p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3()})
+                    csv << ',' << v;
+                csv << '\n';
+            }
+    if (!csv || !table || !plots || !meshes)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
@@ -346,7 +378,7 @@ sources=()
 for class in artcar/ARTcar_{TMeasyTire,RigidTire,Wheel} \
     bmw/BMW_E90_{TMeasyTireFront,TMeasyTireRear,TMsimpleTireFront,TMsimpleTireRear} \
     citybus/CityBus_{TMeasy,Pac02}Tire gator/Gator_TMeasyTire gclass/G500_TMeasyTire \
-    hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02}Tire jeep/Cherokee_TMeasyTire \
+    hmmwv/HMMWV_Wheel hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02}Tire jeep/Cherokee_{TMeasyTire,Wheel} \
     sedan/Sedan_{TMeasy,TMsimple,Pac02}Tire; do
     sources+=("$models/$class.cpp")
 done
