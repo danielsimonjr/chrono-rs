@@ -34,6 +34,8 @@ const NAMES: [&str; 7] = [
 /// the units of the rows below are 1.2e-4 1.2e-4 1.1e-1 2.4e-1 1.2e-1 2.8e-7 after 4096 sweeps, the limit, above its
 /// bounds here. A build with a higher limit gives 5.4e-8 4.7e-7 5.4e-5 1.1e-4 8.1e-5 3.3e-10 after 16384 sweeps, within
 /// them, and 6.8e-10 3.2e-10 4.8e-8 7.1e-8 8.9e-8 3.3e-13 after 40000.
+/// The solver is slow because a hub brake that slides holds a row with equal bounds, beside the joint rows of the axle, where
+/// ChLinkLockBrake adds a torque and no constraint (ChLinkLockBrake.cpp:59). Both reach the same solution.
 const BOUNDS: [Errors; 7] = [
     // Sedan: 4.3e-13 1.6e-12 2.4e-11 1.8e-10 5.2e-11 3.1e-14
     [2e-12, 7e-12, 1e-10, 8e-10, 2e-10, 2e-13],
