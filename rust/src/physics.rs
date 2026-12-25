@@ -1738,7 +1738,7 @@ impl System {
         })
     }
 
-    fn add_link_load(&mut self, load: crate::loads::LinkLoad) -> Option<usize> {
+    pub(crate) fn add_link_load(&mut self, load: crate::loads::LinkLoad) -> Option<usize> {
         if !load.valid(&self.joints, &self.bodies) {
             return None;
         }
@@ -3281,6 +3281,7 @@ impl System {
                 _ => {}
             }
         }
+        crate::loads::link::follow_laws(&self.link_loads, &mut self.joints, time);
         self.reactions = projection.drives;
         self.hydraulic_samples.clear();
         self.hydraulic_reactions.clear();

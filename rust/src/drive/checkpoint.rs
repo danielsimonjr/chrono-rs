@@ -162,6 +162,18 @@ impl Drive {
                 }
                 Some(())
             }
+            Kind::AngularStop {
+                marker_a,
+                marker_b,
+                bound,
+                upper,
+            } => {
+                w.u8(27)?;
+                w.quat(marker_a)?;
+                w.quat(marker_b)?;
+                w.f64(bound)?;
+                w.bool(upper)
+            }
             Kind::Gear { axis_b, ratio } => {
                 w.u8(2)?;
                 w.vec3(axis_b)?;
@@ -416,6 +428,20 @@ impl Drive {
                     recovery_speed,
                 }
             }
+            27 if speed == 0. && limit.is_none() => {
+                let (marker_a, marker_b) = (r.quat()?, r.quat()?);
+                let bound = r.f64()?;
+                let unit = |q: crate::math::Quat| (q.norm() - 1.).abs() <= 1e-10;
+                if !unit(marker_a) || !unit(marker_b) || !(-1. ..=1.).contains(&bound) {
+                    return None;
+                }
+                Kind::AngularStop {
+                    marker_a,
+                    marker_b,
+                    bound,
+                    upper: r.bool()?,
+                }
+            }
             _ => return None,
         };
         Some(Self {
@@ -462,6 +488,28 @@ mod tests {
         for drive in drives {
             assert_eq!(restore(drive, &bodies), Some(drive));
         }
+    }
+
+    #[test]
+    fn angular_stops_are_restored_and_damaged_ones_refused() {
+        let mut bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, Vec3::Y).unwrap(),
+        ];
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::X, 0.3);
+        let frame = Quat::from_axis_angle(Vec3::Y, 0.7);
+        for upper in [false, true] {
+            let stop = Drive::angular_stop(0, 1, frame, 0.4, upper, &bodies).unwrap();
+            assert_eq!(restore(stop, &bodies), Some(stop));
+        }
+        for (frame, angle) in [(frame, f64::NAN), (Quat::new(0., 0., 0., 0.), 0.1)] {
+            assert!(Drive::angular_stop(0, 1, frame, angle, true, &bodies).is_none());
+        }
+        let mut stop = Drive::angular_stop(0, 1, frame, 0.4, true, &bodies).unwrap();
+        if let Kind::AngularStop { bound, .. } = &mut stop.kind {
+            *bound = 1.5;
+        }
+        assert_eq!(restore(stop, &bodies), None);
     }
 
     #[test]
