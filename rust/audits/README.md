@@ -136,7 +136,7 @@ item or a test that never names the item.
 | src/chrono_sensor/filters | 28 | 406 | 0 | 132 | 274 | 100.0% |
 | src/chrono_sensor/metal | 13 | 115 | 0 | 86 | 29 | 100.0% |
 | src/chrono_sensor/metal/shaders | 2 | 23 | 0 | 22 | 1 | 100.0% |
-| src/chrono_sensor/optix | 9 | 196 | 0 | 126 | 70 | 100.0% |
+| src/chrono_sensor/optix | 9 | 196 | 0 | 128 | 68 | 100.0% |
 | src/chrono_sensor/optix/shaders | 22 | 111 | 0 | 108 | 3 | 100.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 0 | 55 | 370 | 100.0% |
 | src/chrono_sensor/utils | 7 | 83 | 0 | 10 | 73 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4502 | 4282 | 22081 | 83.1% |
+| **All folders** | 1528 | 30865 | 4502 | 4284 | 22079 | 83.1% |
 
 ## Entries by header
 
@@ -1340,8 +1340,8 @@ item or a test that never names the item.
 | [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChNVDBVolume.h](ChNVDBVolume.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChOptixDefinitions.h](ChOptixDefinitions.h.tsv) | 32 | 0 | 25 | 7 | 0 / 25 / 7 | 0 / 25 / 7 | 0 / 25 / 7 | 100.0% | 100.0% | 100.0% |
-| [ChOptixEngine.h](ChOptixEngine.h.tsv) | 26 | 0 | 17 | 9 | 0 / 17 / 9 | 0 / 17 / 9 | 0 / 17 / 9 | 100.0% | 100.0% | 100.0% |
-| [ChOptixGeometry.h](ChOptixGeometry.h.tsv) | 24 | 0 | 15 | 9 | 0 / 15 / 9 | 0 / 15 / 9 | 0 / 15 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChOptixEngine.h](ChOptixEngine.h.tsv) | 26 | 0 | 18 | 8 | 0 / 18 / 8 | 0 / 18 / 8 | 0 / 18 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChOptixGeometry.h](ChOptixGeometry.h.tsv) | 24 | 0 | 16 | 8 | 0 / 16 / 8 | 0 / 16 / 8 | 0 / 16 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChOptixPipeline.h](ChOptixPipeline.h.tsv) | 31 | 0 | 30 | 1 | 0 / 30 / 1 | 0 / 30 / 1 | 0 / 30 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChOptixScene.h](ChOptixScene.h.tsv) | 47 | 0 | 11 | 36 | 0 / 11 / 36 | 0 / 11 / 36 | 0 / 11 / 36 | 100.0% | 100.0% | 100.0% |
 | [ChOptixUtils.h](ChOptixUtils.h.tsv) | 12 | 0 | 12 | 0 | 0 / 12 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | — | — | — |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4502 | 4282 | 22081 | 3669 / 4287 / 22909 | 4067 / 4311 / 22487 | 4184 / 4329 / 22352 | 86.2% | 84.7% | 84.2% |
+| **All reviewed declarations** | 30865 | 4502 | 4284 | 22079 | 3669 / 4289 / 22907 | 4067 / 4313 / 22485 | 4184 / 4331 / 22350 | 86.2% | 84.7% | 84.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
