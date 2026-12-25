@@ -5260,6 +5260,91 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { testHeight: d[0], cosimulation: d[1] === 1,
                 boundary: d[2] === 1 ? { min: d.slice(3, 6), max: d.slice(6, 9) } : null };
         },
+        // SetRayCastBackend and SetContactForceBackend, "auto", "cpu" or "gpu"; SetBackend sets both. The settings are
+        // kept, and every step of the module runs on the CPU, as in a C++ build without a GPU: gpuSoilContact of
+        // scm-gpu.mjs computes the stresses of hit nodes with WebGPU outside a step.
+        scmSetBackend({ rayCast, contactForce }) {
+            const kinds = ["auto", "cpu", "gpu"];
+            check(kinds.includes(rayCast) && kinds.includes(contactForce));
+            check(wasm.scm_set_backend(kinds.indexOf(rayCast), kinds.indexOf(contactForce)));
+        },
+        // SetGpuSettings; omitted fields keep their values.
+        scmSetGpuSettings(settings) {
+            const g = { ...this.scmBackend().gpuSettings, ...settings };
+            check([g.minHits, g.reserveHits].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 32));
+            check([g.async, g.profile, g.raycastFp64].every(on => typeof on === "boolean"));
+            check(wasm.scm_set_gpu_settings(g.minHits, g.reserveHits, g.async, g.profile, g.raycastFp64));
+        },
+        // GetRayCastBackend, GetContactForceBackend, GetGpuSettings, IsGpuAvailable (false: no step uses a GPU) and
+        // GetNumContactForceGpuSteps.
+        scmBackend() {
+            check(wasm.scm_backend?.() === 8);
+            const [ray, force, minHits, reserveHits, async, profile, fp64, contactForceGpuSteps] = geometryResult(wasm, 8);
+            const kinds = ["auto", "cpu", "gpu"];
+            return { rayCast: kinds[ray], contactForce: kinds[force], gpuAvailable: false, contactForceGpuSteps,
+                gpuSettings: { minHits, reserveHits, async: async === 1, profile: profile === 1, raycastFp64: fp64 === 1 } };
+        },
+        // The times of the soil work that step(dt) does from the present state, in ms (GetTimer...): the module does it
+        // phase by phase on copies and `clock`, a function that returns ms, is read between the phases. The system does
+        // not change. scmTimers and scmStatistics give these times until the next call. At most 131,072 grid nodes.
+        scmMeasureStep(dt, clock = () => performance.now()) {
+            check(typeof clock === "function" && Number.isFinite(dt) && dt > 0 && wasm.scm_phases_begin(dt));
+            const seconds = [];
+            try {
+                for (let i = 0; i < 9; i++) {
+                    const start = readTime(clock);
+                    check(wasm.scm_phase());
+                    seconds.push(Math.max(0, readTime(clock) - start) * 1e-3);
+                }
+            } finally {
+                wasm.scm_phases_end();
+            }
+            writeVectors(wasm, wasm.mesh_values, seconds);
+            check(wasm.scm_set_timers());
+            return this.scmTimers();
+        },
+        // The step timers in ms: rayCasting includes rayTesting, and bulldozing is the sum of its three parts.
+        scmTimers() {
+            check(wasm.scm_timers?.() === 10);
+            const d = Array.from(geometryResult(wasm, 10), v => v * 1e3);
+            return Object.fromEntries(SCM_TIMERS.map((name, i) => [name, d[i]]));
+        },
+        // Times in ms from another clock, for scmStatistics; an omitted one is 0.
+        scmSetTimers(timers) {
+            const values = SCM_TIMERS.map(name => (timers[name] ?? 0) * 1e-3);
+            check(values.every(v => Number.isFinite(v) && v >= 0));
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.scm_set_timers());
+        },
+        // The text of SCMTerrain::PrintStepStatistics.
+        scmStatistics() {
+            const n = wasm.scm_statistics();
+            check(n > 0);
+            return scmText(n);
+        },
+        // A deformable surface that the soil loads (ChContactSurfaceMesh): world vertices, triangles and the sweep
+        // radius of the faces in m. Returns its index. The loads act on no body; scmSurfaceForce gives them.
+        scmAddSurface({ vertices, triangles, sweep = 0 }) {
+            const { nv, nt, data } = indexedMesh({ vertices, triangles }, 2 ** 16);
+            check(Number.isFinite(sweep) && sweep >= 0);
+            writeVectors(wasm, wasm.mesh_values, ...data);
+            const surface = wasm.scm_add_surface(nv, nt, sweep);
+            check(surface >= 0);
+            return surface;
+        },
+        // Move the vertices of a surface, with their velocities in m/s.
+        scmMoveSurface(surface, { vertices, triangles, velocities }) {
+            const { nv, nt, data } = indexedMesh({ vertices, triangles }, 2 ** 16);
+            check(Number.isInteger(surface) && surface >= 0 && Array.isArray(velocities) && velocities.length === nv);
+            writeVectors(wasm, wasm.mesh_values, ...data, velocities.flatMap(v => [...vector(v)]));
+            check(wasm.scm_move_surface(surface, nv, nt));
+        },
+        // SCMTerrain::GetContactForceNode in N at the last step; null for a vertex without a load.
+        scmSurfaceForce(surface, vertex) {
+            check([surface, vertex].every(n => Number.isInteger(n) && n >= 0));
+            const n = wasm.scm_surface_force(surface, vertex);
+            return n === 3 ? Array.from(geometryResult(wasm, 3)) : null;
+        },
         // SCMTerrain::GetModifiedNodes: lattice indices x, y (node at x δ, y δ) and level, in grid order.
         scmModifiedNodes(all = false) {
             check(typeof all === "boolean");
@@ -16916,6 +17001,10 @@ function scmDomainData(domains) {
     }
     return values;
 }
+
+// The times of scmTimers in the order of the module.
+const SCM_TIMERS = ["activeDomains", "rayTesting", "rayCasting", "contactPatches", "contactForces", "bulldozing",
+    "bulldozingBoundary", "bulldozingDomain", "bulldozingErosion", "visualization"];
 
 function setScm(wasm, id, options) {
     if (options === null) {

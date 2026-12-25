@@ -110,6 +110,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono controller row");
             continue;
         }
+        if (name === "terrain-scm-report") {
+            // Lines of the compiled text, or a label and finite numbers.
+            const [label, ...values] = fields;
+            assert.ok(label === "text" ? /^ \s*[A-Z][A-Za-z ()]+:(\s+[\d.e-]+)?/.test(values.join(",")) :
+                /^(backend|gpu|available|force|timers|nodes)$/.test(label) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SCMTerrain report row");
+            continue;
+        }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
             assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
