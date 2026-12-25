@@ -180,3 +180,8 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Do not rewrite the two commits that exist. A later change of this kind goes in ONE commit with its files, so that each commit compiles. This replaces the "one file, pushed first" rule of 2026-12-24 22:00.
 - The lane system-mesh also changes `step_selected`. The pull request that merges second resolves it and runs the whole gate.
 - Keep the changes small and name each function in REPORT.md.
+
+### system-mesh: YES, add the read-only function (2026-12-25 04:15)
+
+- Add the one function to `rust/src/joints.rs` that returns the rows that `project_stiff` builds. No code moves, and no result of a step changes; prove it with the bit comparison that you named.
+- Put it in one commit with the code that uses it, and name it in REPORT.md. The lane physics-links2 owns that file: keep the function small and at the end of the file.
