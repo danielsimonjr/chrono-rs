@@ -72,6 +72,22 @@ impl Spring {
         }
     }
 
+    /// `GetSpringCoefficient`, in N/m.
+    pub fn stiffness(&self) -> f64 {
+        self.stiffness
+    }
+
+    /// `GetDampingCoefficient`, in N s/m.
+    pub fn damping(&self) -> f64 {
+        self.damping
+    }
+
+    /// `GetNode(n)`: the reference position of node `n` (0 or 1); `None`
+    /// beyond.
+    pub fn node(&self, n: usize) -> Option<Vec3> {
+        self.reference.get(n).copied()
+    }
+
     pub fn rest_length(&self) -> f64 {
         (self.reference[1] - self.reference[0]).norm()
     }
