@@ -184,6 +184,8 @@ impl System {
         self.state.insert(at, n, rpm, [Vec3::ZERO, Vec3::ZERO, pc]);
         self.derivatives
             .splice(at..at, std::iter::repeat_n(Vec3::ZERO, n));
+        self.free_surface
+            .splice(at..at, std::iter::repeat_n(false, n));
         self.neighbors = None;
         true
     }

@@ -8113,6 +8113,25 @@ function sphRunHandle(wasm, markers) {
         particleFile() {
             return readText(wasm, wasm.sph_run_output(4, 0));
         },
+        // FindParticlesInBox: the indices in state().markers of the markers of a MarkerGroup inside the box of edge lengths
+        // `size` (m) centered at `pos` along the axes of `rot`, its faces included.
+        findParticlesInBox({ pos = [0, 0, 0], rot = [1, 0, 0, 0], size }, group = "ALL") {
+            const n = wasm.sph_run_find_in_box(pick(MARKER_GROUPS, group), ...vector(pos), ...quaternionTuple(rot, 4), ...vector(size));
+            check(n >= 0);
+            return n === 0 ? [] : Array.from(geometryResult(wasm, n));
+        },
+        // GetFreeSurfaceFlags of a MarkerGroup: true for the active particles that the last force evaluation of an explicit
+        // scheme found close to the free surface.
+        freeSurfaceFlags(group = "ALL") {
+            const n = wasm.sph_run_free_surface(pick(MARKER_GROUPS, group));
+            check(n >= 0);
+            return n === 0 ? [] : Array.from(geometryResult(wasm, n), x => x === 1);
+        },
+        // GetPhysicsProblemString and GetSphIntegrationSchemeString: { problem, integrator }.
+        labels() {
+            const [problem, integrator] = readText(wasm, wasm.sph_run_labels()).split("\n");
+            return { problem, integrator };
+        },
         // GetParticleAccelerations (m/s^2, zero for boundary markers) and GetParticleForces (N, zero on the fixed walls) of
         // a MarkerGroup ("FLUID", "SOLID", "ALL") in the last force evaluation; `first` is its first marker of state().
         group(name = "ALL") {
@@ -8153,8 +8172,8 @@ const triplets = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(
 // [{ name, text }] of SaveAllCFD or SaveAllCRM; the markers stand in the order fluid, walls, bodies, meshes, each
 // { position, velocity, acceleration, rhoPresMu, tauDiag, tauOff, pcEvSv, strain }. compiledQuirks keeps the empty CFD_FULL
 // files and the header of the CRM_FULL file of a fluid that names other columns. particleFile(markers) is
-// writeParticleFileCSV; accelerations and forces are the getters of a MarkerGroup from the marker derivatives; bodyRow,
-// nodeRow, bodyHeader and nodeHeader give the lines of the solid files. At most 2^15 markers.
+// writeParticleFileCSV; accelerations and forces are the getters of a MarkerGroup from the marker derivatives; findInBox(
+// positions, { pos, rot, size, group, fluid, walls }) is FindParticlesInBox with its indices; bodyRow, nodeRow, bodyHeader and nodeHeader give the lines of the solid files. At most 2^15 markers.
 export async function createSphOutput(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_definitions === "function");
@@ -8172,6 +8191,12 @@ export async function createSphOutput(source) {
     };
     return {
         definitions,
+        findInBox(positions, { pos = [0, 0, 0], rot = [1, 0, 0, 0], size, group = "ALL", fluid, walls = 0 }) {
+            writeVectors(wasm, wasm.mesh_values, [...list(positions).flatMap(v => numbers(v, 3)), ...vector(pos), ...quaternionTuple(rot, 4), ...vector(size)]);
+            const n = wasm.sph_find_in_box(pick(MARKER_GROUPS, group), count(fluid), count(walls));
+            check(n >= 0);
+            return n === 0 ? [] : Array.from(geometryResult(wasm, n));
+        },
         boundaryConditions(sides) {
             check(Number.isInteger(sides) && sides >= 0 && sides < 2 ** 32);
             const code = wasm.sph_boundary_conditions(sides);

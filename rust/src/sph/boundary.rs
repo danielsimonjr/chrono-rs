@@ -73,6 +73,16 @@ pub enum Problem {
     Crm,
 }
 
+impl Problem {
+    /// `ChFsiFluidSystemSPH::GetPhysicsProblemString`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cfd => "CFD",
+            Self::Crm => "CRM",
+        }
+    }
+}
+
 /// Parameters read by the boundary kernels.
 #[derive(Clone, Copy, Debug)]
 pub struct Params {

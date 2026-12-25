@@ -2,13 +2,13 @@
 //! `sph::types`).
 use super::{geometry::DATA, mesh_io::text, sph::publish};
 use crate::{
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     mbs_yaml::sph::BcType,
     sph::{
         boundary::Problem,
         output::{
-            accelerations, body_row, forces, marker_files, node_row, particle_file_csv, Counts,
-            Markers, BODY_HEADER, MAX_MARKERS, NODE_HEADER,
+            accelerations, body_row, find_in_box, forces, marker_files, node_row,
+            particle_file_csv, Counts, Markers, BODY_HEADER, MAX_MARKERS, NODE_HEADER,
         },
         run::{Arrays, BodyState},
         types::{
@@ -222,6 +222,34 @@ pub extern "C" fn sph_group_derivatives(
     })();
     out.map_or(-1, |v| {
         publish(v.iter().flat_map(|p| [p.x, p.y, p.z]).collect()) as i32
+    })
+}
+
+/// `FsiDataManager::FindParticlesInBox`: the input block holds the position of each marker, the origin and the
+/// quaternion of the box frame and the edge lengths of the box (m); then the block receives the indices of the
+/// markers of `MarkerGroup` `group` in the box. Returns their number, or -1 for rejected input.
+#[no_mangle]
+pub extern "C" fn sph_find_in_box(group: usize, fluid: usize, walls: usize) -> i32 {
+    let input = DATA.with_borrow_mut(std::mem::take);
+    let out = (|| {
+        let (points, b) = input.split_at_checked(input.len().checked_sub(10)?)?;
+        let n = points.len() / 3;
+        if !points.len().is_multiple_of(3) || n > MAX_MARKERS {
+            return None;
+        }
+        let counts = Counts {
+            fluid,
+            walls,
+            bodies: n.checked_sub(fluid)?.checked_sub(walls)?,
+            meshes: 0,
+        };
+        let points: Vec<Vec3> = points.as_chunks::<3>().0.iter().map(|r| v3(r)).collect();
+        let frame = Frame::new(v3(b), Quat::new(b[3], b[4], b[5], b[6]));
+        let range = counts.range(*MarkerGroup::ALL.get(group)?)?;
+        find_in_box(&points, range, frame, v3(&b[7..]))
+    })();
+    out.map_or(-1, |v| {
+        publish(v.iter().map(|&i| i as f64).collect()) as i32
     })
 }
 

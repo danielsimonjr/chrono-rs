@@ -55,9 +55,9 @@ use super::grid::{self, SearchParams};
 use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
 use super::shifting;
 use super::types::{MarkerGroup, MarkerSet, OutputLevel};
-use super::{cfd, dynamics, is_bce, output, Eos, Kernel};
+use super::{cfd, dynamics, is_bce, is_fluid, output, Eos, Kernel};
 use crate::bce::{CablePattern, ShellPattern};
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::mbs_yaml::fsi::NodeDirections;
 
 mod meshes;
@@ -84,6 +84,19 @@ pub enum Integrator {
     Symplectic,
     /// `IMPLICIT_SPH`: one implicit step of [super::isph::force] (CFD only), with its settings.
     Implicit(Implicit),
+}
+
+impl Integrator {
+    /// The entry of the C++ enumeration.
+    pub fn scheme(&self) -> crate::mbs_yaml::sph::IntegrationScheme {
+        use crate::mbs_yaml::sph::IntegrationScheme;
+        match self {
+            Self::Euler => IntegrationScheme::Euler,
+            Self::Rk2 => IntegrationScheme::Rk2,
+            Self::Symplectic => IntegrationScheme::Symplectic,
+            Self::Implicit(_) => IntegrationScheme::ImplicitSph,
+        }
+    }
 }
 
 /// The settings of the implicit scheme in `ChFsiParamsSPH`, with the defaults of
@@ -348,6 +361,8 @@ pub struct System {
     /// `derivVelRhoOriginalD` without the density rate: the acceleration (m/s²) of each marker in
     /// the last force evaluation, or the force (N) of the implicit step.
     derivatives: Vec<Vec3>,
+    /// The particles that the last force evaluation found close to the free surface.
+    free_surface: Vec<bool>,
     /// The neighbor-search grid of the initialization; a domain translation moves its origin.
     search: SearchParams,
     compiled_quirks: bool,
@@ -715,6 +730,7 @@ impl System {
             config,
             marker_mass: mass,
             derivatives: vec![Vec3::ZERO; state.len()],
+            free_surface: vec![false; state.len()],
             num_fluid: particles.len(),
             num_wall: walls.len(),
             state,
@@ -857,6 +873,14 @@ impl System {
             a.tau_diag[k] = old.tau_diag[i];
             a.tau_off[k] = old.tau_off[i];
             a.pc_ev_sv[k] = old.pc_ev_sv[i];
+        }
+        // The C++ leaves the results of the last force evaluation in the old order.
+        if !compiled_quirks {
+            let (rates, flags) = (self.derivatives.clone(), self.free_surface.clone());
+            for (k, &i) in order.iter().enumerate() {
+                self.derivatives[k] = rates[i];
+                self.free_surface[k] = flags[i];
+            }
         }
         for k in 0..moved {
             self.state.position[k] = target(k);
@@ -1197,6 +1221,28 @@ impl System {
         .unwrap_or_default()
     }
 
+    /// `ChFsiFluidSystemSPH::FindParticlesInBox`: the indices in [System::state] of the markers of
+    /// `group` inside a box ([output::find_in_box]).
+    pub fn find_particles_in_box(
+        &self,
+        group: MarkerGroup,
+        frame: Frame,
+        size: Vec3,
+    ) -> Option<Vec<usize>> {
+        let range = self.counts().range(group)?;
+        output::find_in_box(&self.state.position, range, frame, size)
+    }
+
+    /// `ChFsiFluidSystemSPH::GetFreeSurfaceFlags`: for each marker of `group`, whether the divergence of
+    /// the position field in the last force evaluation of an explicit scheme was below
+    /// [Config::free_surface_threshold]. False for boundary markers, for particles that are not
+    /// active, for the implicit scheme and before the first step.
+    pub fn free_surface_flags(&self, group: MarkerGroup) -> Vec<bool> {
+        let range = self.counts().range(group);
+        let flags = range.and_then(|r| self.free_surface.get(r));
+        flags.map_or(Vec::new(), <[bool]>::to_vec)
+    }
+
     /// `ChFsiFluidSystemSPH::WriteParticleFile`: the text of [output::particle_file_csv] for the fluid
     /// particles.
     pub fn particle_file(&self) -> Option<String> {
@@ -1328,6 +1374,7 @@ impl System {
         let mut record = StepRecord::default();
         // The time steps of the last force evaluation (none for the implicit step).
         let mut last_steps = vec![(f64::MAX, f64::MAX); n];
+        let mut near_surface = vec![false; n];
         let mut counter = self.density_counter;
         let mut eval = |m: &mut Arrays, record: &mut StepRecord| -> Result<SortedRates, Error> {
             // ForceSPH: the re-initialisation passes the counter, not zero, to calcRho_kernel,
@@ -1441,6 +1488,7 @@ impl System {
                 record.half_step = Some(half.gather(&sorted_of_u32(&sorted_of)));
                 let r2 = eval(&mut half, &mut record)?;
                 last_steps.clone_from(&r2.time_steps);
+                near_surface.clone_from(&r2.free_surface);
                 let last = if c.integrator == Integrator::Symplectic {
                     dynamics::Step::Midpoint
                 } else {
@@ -1451,6 +1499,7 @@ impl System {
             Integrator::Euler => {
                 let r1 = eval(&mut y, &mut record)?;
                 last_steps.clone_from(&r1.time_steps);
+                near_surface.clone_from(&r1.free_surface);
                 self.euler(&mut y, &r1, dt, dynamics::Step::Euler, &moving)?;
             }
         }
@@ -1473,6 +1522,13 @@ impl System {
             next.tau_diag[k] = y.tau_diag[s];
             next.tau_off[k] = y.tau_off[s];
             next.pc_ev_sv[k] = y.pc_ev_sv[s];
+        }
+        // GetFreeSurfaceFlags: the active particles alone; a particle of the halo of an active domain
+        // has too few neighbors for the test.
+        self.free_surface.fill(false);
+        for (k, &i) in order.iter().enumerate() {
+            self.free_surface[i as usize] =
+                near_surface[k] && moving[k] && is_fluid(y.rho_pres_mu[k][3]);
         }
         let order_listed = order[..listed].to_vec();
         self.state = next;
@@ -2192,6 +2248,7 @@ mod tests {
         // Cam-Clay needs a positive pressure below the consolidation pressure.
         let mut mcc = c;
         mcc.problem = Problem::Crm;
+        mcc.viscosity = Viscosity::ArtificialUnilateral;
         mcc.granular.rheology = Rheology::Mcc;
         assert!(System::new(mcc, &[p], &[]).is_none());
         let loaded = Particle {

@@ -20,7 +20,7 @@ use super::length;
 use super::run::{Arrays, BodyState};
 use super::types::{MarkerGroup, OutputLevel};
 use crate::cxx_text::stream;
-use crate::math::Vec3;
+use crate::math::{Frame, Vec3};
 use std::ops::Range;
 
 /// Most markers of one file, as many as a system holds.
@@ -274,6 +274,38 @@ fn getter_range(
 ) -> Option<Range<usize>> {
     (counts.total()? == derivatives.len() && marker_mass.is_finite() && marker_mass > 0.)
         .then(|| counts.range(group))?
+}
+
+/// `FsiDataManager::FindParticlesInBox`: the indices of the markers of `range` inside the box of edge
+/// lengths `size` (m) around the origin of `frame`, along its axes; a marker on a face is inside.
+/// The indices count every marker, as [MarkerGroup::All]. None for a range outside of the
+/// markers, a frame that is not finite, or a size that is negative or not finite.
+pub fn find_in_box(
+    position: &[Vec3],
+    range: Range<usize>,
+    frame: Frame,
+    size: Vec3,
+) -> Option<Vec<usize>> {
+    let sizes = [size.x, size.y, size.z];
+    if !(frame.position.is_finite() && frame.rotation.is_finite())
+        || !sizes.iter().all(|s| s.is_finite() && *s >= 0.)
+    {
+        return None;
+    }
+    let q = frame.rotation.normalized();
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| q.rotate(a));
+    let start = range.start;
+    let inside = |p: Vec3| {
+        let d = p - frame.position;
+        (axes.iter().zip(sizes)).all(|(axis, s)| axis.dot(d).abs() <= 0.5 * s)
+    };
+    let markers = position.get(range)?.iter().enumerate();
+    Some(
+        markers
+            .filter(|(_, p)| inside(**p))
+            .map(|(i, _)| start + i)
+            .collect(),
+    )
 }
 
 /// `writeParticleFileCSV`: position, velocity, speed, density and pressure of the fluid particles

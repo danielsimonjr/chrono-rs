@@ -62,6 +62,7 @@ use chrono_rs::{
         },
         run::{BodyState, Config, Error, Granular, Implicit, Integrator, ProblemBody, System},
         shifting::Method,
+        types::MarkerGroup,
         Eos, Kernel,
     },
     terrain::crm::CrmTerrain,
@@ -1654,4 +1655,79 @@ fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
             assert_eq!(sys.num_fluid() as f64 * sys.marker_mass(), nf as f64 * mass);
         }
     }
+}
+
+/// GetFreeSurfaceFlags and FindParticlesInBox of case 17: the flags are the test of the kernel in the last
+/// force evaluation for the active particles, and zero for boundary markers and for the halo of the
+/// active box, whose neighborhood is cut. Both follow a particle that the relocator moves.
+#[test]
+fn free_surface_flags_skip_the_halo_and_follow_a_moved_particle() {
+    let all = rows();
+    let of = |tag: f64| all.iter().find(|r| r[0] == tag && r[1] == 17.);
+    let start = || build(of(1.).unwrap(), of(16.), of(15.), None, &[]).0;
+    let mut sys = start();
+    let none = |s: &System| s.free_surface_flags(MarkerGroup::All).iter().all(|f| !f);
+    assert!(none(&sys));
+    let dt = 1e-4;
+    sys.step(dt).unwrap();
+    let n = sys.num_fluid();
+    let flags = sys.free_surface_flags(MarkerGroup::All);
+    assert_eq!(flags.len(), sys.state().position.len());
+    assert!(!flags[n..].contains(&true));
+    assert_eq!(flags[..n], sys.free_surface_flags(MarkerGroup::Fluid));
+    // The top layer is flagged where no marker of the sphere completes the kernel support.
+    let top = (sys.state().position[..n].iter()).fold(f64::MIN, |t, p| t.max(p.z));
+    let d0 = sys.config().d0;
+    let place = |i: usize| sys.state().position[i];
+    assert!((0..n).any(|i| flags[i] && place(i).z > top - 0.5 * d0));
+    // So are particles in the gap between the grid and the markers of the sphere, and no others.
+    let center = Vec3::new(0., 0., 0.25);
+    let near = |p: Vec3| (p - center).norm() < 0.12 + 1.5 * d0;
+    assert!((0..n).any(|i| flags[i] && near(place(i))));
+    assert!((0..n).all(|i| !flags[i] || near(place(i)) || place(i).z > top - 0.5 * d0));
+    // The particles that sleep in the extended box have a cut neighborhood, but no flag.
+    for _ in 0..3 {
+        sys.step(dt).unwrap();
+    }
+    let domain = &sys.active_domains().unwrap()[0];
+    let inside = |p: Vec3| {
+        let (lo, hi) = (domain.active_min, domain.active_max);
+        p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z
+    };
+    let flags = sys.free_surface_flags(MarkerGroup::Fluid);
+    let asleep: Vec<usize> = (0..n)
+        .filter(|&i| !inside(sys.state().position[i]))
+        .collect();
+    assert!(!asleep.is_empty() && asleep.len() < n);
+    assert!(asleep.iter().all(|&i| !flags[i]));
+    // A particle of the group in a box; moving it brings it to the front with its flag.
+    let mut moved = start();
+    moved.step(dt).unwrap();
+    let flags = moved.free_surface_flags(MarkerGroup::Fluid);
+    let accelerations = moved.accelerations(MarkerGroup::Fluid);
+    let i = flags.iter().rposition(|f| *f).unwrap();
+    let at = moved.state().position[i];
+    let small = Frame::new(at, Quat::IDENTITY);
+    let find =
+        |s: &System, f| s.find_particles_in_box(MarkerGroup::Fluid, f, Vec3::splat(0.1 * d0));
+    assert_eq!(find(&moved, small), Some(vec![i]));
+    let half = Vec3::splat(0.05 * d0);
+    let goal = chrono_rs::geometry::IntAabb {
+        min: [40, 0, 0],
+        max: [40, 0, 0],
+    };
+    let mut compiled = moved.clone();
+    for (s, quirks) in [(&mut moved, false), (&mut compiled, true)] {
+        assert_eq!(
+            s.move_particles(at - half, at + half, goal, d0, quirks),
+            Some(1)
+        );
+        let there = Frame::new(Vec3::new(40. * d0, 0., 0.), Quat::IDENTITY);
+        assert_eq!(find(s, there), Some(vec![0]));
+    }
+    assert!(moved.free_surface_flags(MarkerGroup::Fluid)[0]);
+    assert_eq!(moved.accelerations(MarkerGroup::Fluid)[0], accelerations[i]);
+    // The C++ keeps the results of the last evaluation in the old order.
+    assert_eq!(compiled.free_surface_flags(MarkerGroup::Fluid), flags);
+    assert_eq!(compiled.accelerations(MarkerGroup::Fluid), accelerations);
 }

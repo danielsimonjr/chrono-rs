@@ -10243,7 +10243,10 @@ least one and at most 2^16 particles; the C++ reads the position at index -1 whe
 writeParticleFileCSV, `bodyRow` and `nodeRow` the lines of the solid files, `accelerations` and `forces` the getters of a
 `MarkerGroup`, `streamVector` and `printStruct` the text forms of Real2 to Real4, and `definitions` the enumerators of
 ChFsiDefinitionsSPH.h. A running system gives the same with `createSphRun(...).outputFiles(level, frame)`, `particleFile()`
-and `group(name)`. The caller stores the files and counts the frames, which the C++ counts in a static variable that all
+and `group(name)`; `findParticlesInBox({ pos, rot, size }, group)` gives the indices of the markers in a box
+(FindParticlesInBox; `findInBox` of `createSphOutput` for given positions), `freeSurfaceFlags(group)` the active particles
+close to the free surface in the last force evaluation (GetFreeSurfaceFlags) and `labels()` the names of the problem and of the
+integration scheme. The caller stores the files and counts the frames, which the C++ counts in a static variable that all
 systems share. Upstream, a fluid file at `CFD_FULL` has no header and empty lines, a granular file at that level is empty,
 and the `CRM_FULL` file of a fluid has a header of 16 names over 12 values and a separator without a value
 (SphUtilsPrint.cu:47, :55 and :258). By default both full levels of a fluid write its full rows under a header that names

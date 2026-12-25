@@ -13,7 +13,7 @@ use crate::physics;
 use crate::sph::relocator::DefaultProperties;
 use crate::terrain::crm::CrmTerrain;
 use crate::{
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     sph::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
@@ -1488,6 +1488,61 @@ pub extern "C" fn sph_run_output(level: usize, frame: u32) -> i32 {
         }
         let level = *OutputLevel::ALL.get(level)?;
         super::sph_output::files_text(s.output_files(level, frame)?)
+    })
+    .map_or(-1, super::mesh_io::text)
+}
+
+/// `ChFsiFluidSystemSPH::FindParticlesInBox`: publish the indices of the markers of `MarkerGroup` `group`
+/// inside the box of sizes `sx`, `sy` and `sz` (m) around (x, y, z), along the axes of the quaternion.
+/// Returns their number, or -1 without a system or for rejected input.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn sph_run_find_in_box(
+    group: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    q0: f64,
+    q1: f64,
+    q2: f64,
+    q3: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+) -> i32 {
+    RUN.with_borrow(|slot| {
+        let s = &slot.as_ref()?.0;
+        let frame = Frame::new(Vec3::new(x, y, z), Quat::new(q0, q1, q2, q3));
+        let size = Vec3::new(sx, sy, sz);
+        s.find_particles_in_box(*MarkerGroup::ALL.get(group)?, frame, size)
+    })
+    .map_or(-1, |v| {
+        publish(v.iter().map(|&i| i as f64).collect()) as i32
+    })
+}
+
+/// `ChFsiFluidSystemSPH::GetFreeSurfaceFlags`: publish the flags (0 or 1) of the markers of `MarkerGroup`
+/// `group`. Returns their number, or -1 without a system or for an unknown group.
+#[no_mangle]
+pub extern "C" fn sph_run_free_surface(group: usize) -> i32 {
+    RUN.with_borrow(|slot| {
+        let flags = (slot.as_ref()?.0).free_surface_flags(*MarkerGroup::ALL.get(group)?);
+        Some(publish(flags.into_iter().map(f64::from).collect()) as i32)
+    })
+    .unwrap_or(-1)
+}
+
+/// `GetPhysicsProblemString` and `GetSphIntegrationSchemeString`, separated by a line break, in the byte
+/// buffer. Returns the length, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn sph_run_labels() -> i32 {
+    RUN.with_borrow(|slot| {
+        let c = slot.as_ref()?.0.config();
+        Some(format!(
+            "{}\n{}",
+            c.problem.name(),
+            c.integrator.scheme().label()
+        ))
     })
     .map_or(-1, super::mesh_io::text)
 }

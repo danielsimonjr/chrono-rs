@@ -5,12 +5,12 @@
 //! Tolerance, declared before the comparison: texts, enumerators and numbers are equal bit for bit (the getters
 //! only copy or do one multiplication).
 use chrono_rs::{
-    math::{Quat, Vec3},
-    mbs_yaml::sph::BcType,
+    math::{Frame, Quat, Vec3},
+    mbs_yaml::sph::{BcType, IntegrationScheme},
     sph::{
         boundary::Problem,
         output::{
-            accelerations, body_row, forces, marker_file, marker_files, node_row,
+            accelerations, body_row, find_in_box, forces, marker_file, marker_files, node_row,
             particle_file_csv, Counts, Markers, BODY_HEADER, MAX_MARKERS, NODE_HEADER,
         },
         run::{Arrays, BodyState},
@@ -315,6 +315,64 @@ fn group_getters_match_the_data_manager() {
         seen += 1;
     }
     assert_eq!(seen, 42);
+}
+
+/// FindParticlesInBox for turned boxes, a box of zero size and markers on a corner of the box.
+#[test]
+fn box_search_matches_the_data_manager() {
+    let rows = rows();
+    let d = data(&rows);
+    let counts = Counts {
+        fluid: 5,
+        walls: 3,
+        bodies: 4,
+        meshes: 2,
+    };
+    let (mut boxes, mut found) = (0, 0);
+    for pair in rows.windows(2).filter(|p| p[0].0 == 16) {
+        let v = &pair[0].1;
+        let frame = Frame::new(vec3(&v[1..]), Quat::new(v[4], v[5], v[6], v[7]));
+        let range = counts.range(MarkerGroup::ALL[v[0] as usize]).unwrap();
+        let got = find_in_box(&d.state.position, range, frame, vec3(&v[8..])).unwrap();
+        assert_eq!(pair[1].0, 17);
+        let got: Vec<f64> = got.iter().map(|&i| i as f64).collect();
+        assert_eq!(got, pair[1].1, "box {boxes}");
+        boxes += 1;
+        found += got.len();
+    }
+    assert_eq!(boxes, 72);
+    assert!(found > 72, "{found}");
+    let at = |frame, size| find_in_box(&d.state.position, 0..14, frame, size);
+    let one = Vec3::new(1., 1., 1.);
+    assert!(at(Frame::IDENTITY, one).is_some());
+    for bad in [-1., f64::NAN, f64::INFINITY] {
+        assert_eq!(at(Frame::IDENTITY, Vec3::new(1., bad, 1.)), None);
+    }
+    let nan = Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY);
+    assert_eq!(at(nan, one), None);
+    assert_eq!(
+        find_in_box(&d.state.position, 0..15, Frame::IDENTITY, one),
+        None
+    );
+}
+
+/// GetPhysicsProblemString and GetSphIntegrationSchemeString.
+#[test]
+fn labels_match_the_fluid_system() {
+    let schemes = [
+        IntegrationScheme::Euler,
+        IntegrationScheme::Rk2,
+        IntegrationScheme::Verlet,
+        IntegrationScheme::Symplectic,
+        IntegrationScheme::ImplicitSph,
+    ];
+    let rows = rows();
+    let labels: Vec<(f64, String)> = (rows.iter().filter(|r| r.0 == 18))
+        .map(|(_, v)| (v[0], text(&v[2..])))
+        .collect();
+    let problems = [Problem::Cfd, Problem::Crm].map(|p| (0., p.name().to_owned()));
+    let schemes = schemes.map(|s| (1., s.label().to_owned()));
+    assert_eq!(labels, [&problems[..], &schemes[..]].concat());
 }
 
 #[test]

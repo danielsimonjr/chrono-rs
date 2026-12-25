@@ -4,7 +4,8 @@
 # ChFsiDefinitionsSPH.h are included unchanged (64-bit Real); SaveFileCFD, SaveAllCFD, SaveFileCRM, SaveAllCRM,
 # SaveAllSolid and writeParticleFileCSV of SphUtilsPrint.cu, and GetMarkerRange, GetPositions, GetVelocities,
 # GetSphAccelerations, GetForces, GetProperties, GetStressDiagonal and GetStressOffDiagonal of SphDataManager.cu are cut
-# out of the REAL sources with sed and compiled unchanged. Host vectors stand in for the thrust vectors.
+# out of the REAL sources with sed and compiled unchanged, as are in_box and FindParticlesInBox of SphDataManager.cu and
+# FindParticlesInBox, GetPhysicsProblemString and GetSphIntegrationSchemeString of ChFsiFluidSystemSPH.cpp. Host vectors stand in for the thrust vectors.
 # Rows (texts are written as their byte codes):
 #   1 group, values: 0 Rheology, 1 SolverType, 2 PeriodicSide, 3 OutputLevel, 4 MarkerGroup, 5 BCType, 6 bytes of Real,
 #     Real_max, largest uint
@@ -15,10 +16,13 @@
 #   10 bytes of the text of writeParticleFileCSV
 #   11 group, fluid, walls, marker mass, implicit, first, last marker of the range; then 12 what, values: 0 positions,
 #      1 velocities, 2 accelerations, 3 forces, 4 properties, 5 and 6 the stresses
+#   16 group, frame position (3) and quaternion (4), box size (3); then 17 the indices that FindParticlesInBox returns
+#   18 kind (0 physics problem, 1 integration scheme), value, bytes of its string
 #   13 kind (0 body, 1 1D node, 2 2D node), time, values; then 14 bytes of the header, 15 bytes of the line
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 print="$root/src/chrono_fsi/sph/utils/SphUtilsPrint.cu"
 {
 cat <<'CPP'
@@ -34,6 +38,7 @@ cat <<'CPP'
 #include <vector>
 using std::abs;
 using std::isfinite;
+#include "chrono/core/ChFrame.h"
 #include "chrono/utils/ChUtils.h"
 #include "chrono_fsi/sph/ChFsiDataTypesSPH.h"
 #include "chrono_fsi/sph/ChFsiDefinitionsSPH.h"
@@ -44,11 +49,23 @@ template <typename T> using host_vector = std::vector<T>;
 template <typename T> using device_vector = std::vector<T>;
 using std::copy;
 using std::transform;
+struct device_tag {};
+static const device_tag device;
+template <typename T> struct counting_iterator {
+    T i;
+    explicit counting_iterator(T i) : i(i) {}
+};
+template <typename T, typename S, typename O, typename P>
+O copy_if(device_tag, counting_iterator<T> first, counting_iterator<T> last, S stencil, O out, P pred) {
+    for (T i = first.i; i != last.i; ++i, ++stencil)
+        if (pred(*stencil)) *out++ = i;
+    return out;
+}
 }
 #undef __device__
 #define __device__
 namespace chrono { namespace fsi { namespace sph {
-struct Params { IntegrationScheme integration_scheme; Real markerMass; };
+struct Params { IntegrationScheme integration_scheme; Real markerMass; PhysicsProblem physics_problem = PhysicsProblem::CFD; };
 struct Counters { size_t numFluidMarkers, startBoundaryMarkers, startRigidMarkers, numAllMarkers; };
 struct Markers {
     thrust::device_vector<Real4> posRadD, rhoPresMuD;
@@ -64,13 +81,26 @@ class FsiDataManager {
     std::vector<Real3> GetProperties(MarkerGroup group);
     std::vector<Real3> GetStressDiagonal(MarkerGroup group);
     std::vector<Real3> GetStressOffDiagonal(MarkerGroup group);
+    std::vector<int> FindParticlesInBox(MarkerGroup group, const Real3& hsize, const Real3& pos, const Real3& ax, const Real3& ay, const Real3& az);
     Params* paramsH;
     Counters* countersH;
     Markers* sphMarkers_D;
     thrust::device_vector<Real4> derivVelRhoOriginalD;
 };
+struct ChFsiFluidSystemSPH {
+    std::vector<int> FindParticlesInBox(const ChFrame<>& frame, const ChVector3d& size, MarkerGroup group);
+    std::string GetPhysicsProblemString() const;
+    std::string GetSphIntegrationSchemeString() const;
+    FsiDataManager* m_data_mgr;
+    Params* m_paramsH;
+};
 CPP
 sed -n '/^struct extract_scale_functor {/,/^};/p; /^std::pair<size_t, size_t> FsiDataManager::GetMarkerRange/,/^\/\/ Predicate selecting the markers/p' "$sph/SphDataManager.cu"
+sed -n '/^struct in_box {/,/^};/p; /^std::vector<int> FsiDataManager::FindParticlesInBox/,/^}/p' "$sph/SphDataManager.cu"
+for f in 'std::vector<int> ChFsiFluidSystemSPH::FindParticlesInBox' 'std::string ChFsiFluidSystemSPH::GetPhysicsProblemString' \
+    'std::string ChFsiFluidSystemSPH::GetSphIntegrationSchemeString'; do
+    sed -n "/^$f(/,/^}/p" "$root/src/chrono_fsi/sph/ChFsiFluidSystemSPH.cpp"
+done
 for f in SaveFileCFD SaveAllCFD SaveFileCRM SaveAllCRM SaveAllSolid; do sed -n "/^void $f(/,/^}/p" "$print"; done
 sed -n '/^void writeParticleFileCSV(const std::string& outfilename,/,/^}/p' "$print"
 echo 'static void write_headers(const std::string& dir, size_t numRigids, size_t numNodes1D, size_t numNodes2D) {'
@@ -222,6 +252,44 @@ int main(int, char** argv) {
                 values(12, flat);
             }
         }
+    {
+        Params params{IntegrationScheme::RK2, 0.0375};
+        Counters counters{size_t(nf), size_t(nf), size_t(nf + nw), size_t(n)};
+        FsiDataManager d;
+        d.paramsH = &params;
+        d.countersH = &counters;
+        d.sphMarkers_D = &m;
+        ChFsiFluidSystemSPH sys{&d, &params};
+        Lcg box(77);
+        for (int k = 0; k < 24; k++) {
+            // Turned boxes, one of zero size, and boxes with marker k on a corner, which counts as inside.
+            chrono::ChVector3d at(box.in(-1, 1), box.in(-1, 1), box.in(-1, 1)), size(box.in(1, 4), box.in(1, 4), box.in(1, 4));
+            chrono::ChQuaternion<> q(box.in(-1, 1), box.in(-1, 1), box.in(-1, 1), box.in(-1, 1));
+            q.Normalize();
+            if (k == 0) size = chrono::ChVector3d(0, 0, 0);
+            if (k >= 12) {
+                const auto& p = m.posRadD[k - 12];
+                at = chrono::ChVector3d(0, 0, 0);
+                q = chrono::ChQuaternion<>(1, 0, 0, 0);
+                size = 2.0 * chrono::ChVector3d(std::abs(p.x), std::abs(p.y), std::abs(p.z));
+            }
+            for (int g = 0; g < 3; g++) {
+                values(16, {double(g), at.x(), at.y(), at.z(), q.e0(), q.e1(), q.e2(), q.e3(), size.x(), size.y(), size.z()});
+                auto found = sys.FindParticlesInBox(chrono::ChFrame<>(at, q), size, MarkerGroup(g));
+                values(17, std::vector<double>(found.begin(), found.end()));
+            }
+        }
+        auto label = [&](int kind, int value, const std::string& s) {
+            csv << "18," << kind << ',' << value;
+            for (unsigned char ch : s) csv << ',' << int(ch);
+            csv << '\n';
+        };
+        for (auto p : {PhysicsProblem::CFD, PhysicsProblem::CRM}) { params.physics_problem = p; label(0, int(p), sys.GetPhysicsProblemString()); }
+        for (auto s : {IntegrationScheme::EULER, IntegrationScheme::RK2, IntegrationScheme::VERLET, IntegrationScheme::SYMPLECTIC, IntegrationScheme::IMPLICIT_SPH}) {
+            params.integration_scheme = s;
+            label(1, int(s), sys.GetSphIntegrationSchemeString());
+        }
+    }
     // One body and one node of each kind per time.
     write_headers(dir, 1, 1, 1);
     std::vector<std::string> names = {"FSI_body0.csv", "FSI_1Dnode0.csv", "FSI_2Dnode0.csv"}, headers;
@@ -246,6 +314,6 @@ int main(int, char** argv) {
 }
 CPP
 } > "$tmp/host.cpp"
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" -I"$eigen" "$tmp/host.cpp" -o "$tmp/host" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
 mkdir "$tmp/files"
 "$tmp/host" "$out/sph-output.csv" "$tmp/files" > /dev/null

@@ -19,6 +19,7 @@ const markers = rows.filter(r => r.tag === 6).map(({ v }) => ({
     tauDiag: v.slice(15, 18), tauOff: v.slice(18, 21), pcEvSv: v.slice(21, 24), strain: v.slice(24, 28) }));
 const h = markers[0].h;
 const levels = Object.keys(d.OutputLevel);
+const labels = [[], []];  // of PhysicsProblem and of IntegrationScheme
 let fields, kind, checks = 0, files = 0, solid, getter;
 for (let i = 0; i < rows.length; i++) {
     const { tag, v } = rows[i];
@@ -59,11 +60,18 @@ for (let i = 0; i < rows.length; i++) {
             ? s.bodyRow({ time, position: x.slice(0, 3), orientation: x.slice(3, 7), velocity: x.slice(7, 10), force: x.slice(10, 13), torque: x.slice(13) })
             : s.nodeRow({ time, position: x.slice(0, 3), velocity: x.slice(3, 6), force: x.slice(6) });
         assert.equal(row, text(v));
-    } else continue;
+    } else if (tag === 16) {
+        const [group, ...b] = v;
+        const found = s.findInBox(markers.map(m => m.position), { pos: b.slice(0, 3), rot: b.slice(3, 7), size: b.slice(7),
+            group: Object.keys(d.MarkerGroup)[group], fluid: 5, walls: 3 });
+        assert.deepEqual([rows[i + 1].tag, ...found], [17, ...rows[i + 1].v]);
+    } else if (tag === 18) { labels[v[0]][v[1]] = text(v.slice(2)); continue; }
+    else continue;
     checks++;
 }
 assert.equal(files, 96);
-assert.equal(checks, 7 + 5 + 6 + 9 + 36 + 1 + 12 + 9 + 9);
+assert.equal(checks, 7 + 5 + 6 + 9 + 36 + 1 + 12 + 9 + 9 + 72);
+assert.deepEqual(labels.map(l => l.length), [2, 5]);
 
 // Rejections.
 for (const bad of [8, 0xfffe, -1, 1.5]) assert.throws(() => s.boundaryConditions(bad));
@@ -75,6 +83,8 @@ assert.throws(() => s.markerFiles(markers, { h, walls: 15 }));
 assert.throws(() => s.forces([[0, 0, 0]], { fluid: 2, markerMass: 1 }));
 assert.throws(() => s.accelerations([[0, 0, 0]], { fluid: 1, markerMass: 0 }));
 assert.throws(() => s.particleFile([]));
+for (const bad of [{ size: [-1, 1, 1] }, { size: [1, 1, NaN] }, { fluid: 2 }, { walls: 1 }, { pos: [0, 0, Infinity] }, { group: "WALLS" }])
+    assert.throws(() => s.findInBox([[0, 0, 0]], { size: [1, 1, 1], fluid: 1, ...bad }));
 
 // The largest accepted set of markers, one above it, and the memory of the largest file.
 const wasm = (await WebAssembly.instantiate(source, {})).instance.exports;
@@ -91,6 +101,7 @@ fill(2 ** 15 + 1, 10);
 assert.equal(wasm.sph_particle_file(), -1);
 fill(2 ** 15 + 1, 3);
 assert.equal(wasm.sph_group_derivatives(true, 2, 2 ** 15 + 1, 0, 1, false), -1);
+assert.equal(wasm.sph_find_in_box(2, 1, 0), -1);
 assert.equal(wasm.sph_run_output(1, 0), -1);
 assert.equal(wasm.sph_run_group(2, true), -1);
 
@@ -122,5 +133,22 @@ for (const integrator of ["rk2", "implicit"]) {
     assert.equal(run.particleFile(), s.particleFile(pack.slice(0, state.fluid)));
     assert.throws(() => run.outputFiles("ALL"));
     assert.throws(() => run.group("fluid"));
+    assert.deepEqual(run.labels(), { problem: labels[0][0], integrator: labels[1][integrator === "rk2" ? 1 : 4] });
+    // FindParticlesInBox: every marker, the lowest layer of particles with a turned box, and refusals.
+    const all = state.markers.map((_, i) => i), at = i => state.markers[i].position;
+    assert.deepEqual(run.findParticlesInBox({ size: [9, 9, 9] }), all);
+    assert.deepEqual(run.findParticlesInBox({ size: [9, 9, 9] }, "SOLID"), all.slice(solids));
+    assert.deepEqual(run.findParticlesInBox({ pos: [50, 0, 0], size: [1, 1, 1] }), []);
+    const low = Math.min(...all.slice(0, state.fluid).map(i => at(i)[2])), half = Math.SQRT1_2;
+    assert.deepEqual(run.findParticlesInBox({ pos: [0, 0, low], rot: [half, 0, half, 0], size: [0.04, 9, 9] }, "FLUID"),
+        all.slice(0, state.fluid).filter(i => at(i)[2] < low + 0.02));
+    for (const size of [[-1, 1, 1], [1, NaN, 1], [1, 1]]) assert.throws(() => run.findParticlesInBox({ size }));
+    assert.throws(() => run.findParticlesInBox({ size: [1, 1, 1] }, "WALLS"));
+    // GetFreeSurfaceFlags: the open top layer of the full tank; the implicit scheme does not compute the flags.
+    const flags = run.freeSurfaceFlags(), high = Math.max(...all.slice(0, state.fluid).map(i => at(i)[2]));
+    assert.equal(flags.length, state.markers.length);
+    assert.throws(() => run.freeSurfaceFlags("WALLS"));
+    if (integrator === "implicit") assert.ok(flags.every(f => !f));
+    else assert.deepEqual(flags, all.map(i => i < state.fluid && at(i)[2] > high - 0.02));
 }
 console.log(`sph_output: ${checks} rows and ${files} files equal`);
