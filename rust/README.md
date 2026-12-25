@@ -943,6 +943,7 @@ const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 }
 ```
 
 - The default strategy takes the smaller friction, cohesion, restitution, damping factor and adhesion multiplier, adds the NSC compliances in series and averages the SMC stiffness and damping coefficients. `E` and `G` invert the summed surface compliances `(1 - nu^2) / E` and `2 (2 - nu)(1 + nu) / E`.
+- `contactMaterialMethod(wasm, method, { created })` is GetContactMethod of a default or created material, and `defaultCompositeMaterial(wasm, method)` gives the all-zero members of the default composite constructors.
 - The SMC friction `mu` combines the static coefficients only.
 - The `laws` argument replaces the law of a group by `min`, `max`, `sum` or `mean`, as a derived ChContactMaterialCompositionStrategy would. In Rust, implement `CompositionStrategy` for any other law.
 - A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.
@@ -999,6 +1000,18 @@ The NSC contact row follows ChContactNSC::ContIntLoadConstraint_C. A contact bou
 ### Link constraint masks
 
 `physics::link_mask::LinkMask` and `createLinkMasks(source)` hold the ChLinkMask rows of a link with the ChConstraint flags. A row is active when it is valid and not disabled, redundant, broken or FREE; the flag is cached and recomputed by every setter, so a new row is active before it is valid, and `SetLockMask` on new rows leaves none active until `setValid`. Bilateral counts include FRICTION rows. A copy keeps every flag. The C++ copy leaves the active flags uninitialized, so the table holds no read of them. [core_link_mask.rs](tests/core_link_mask.rs) replays 15 steps.
+
+### General lock joints
+
+`joints::LinkLock` is ChLinkLock with its base ChLinkMarkers, and with `LinkLock::lock_lock` a ChLinkLockLock; `createLinkLock(source, { type, motion })` gives it to JavaScript. `LinkLock::with_type` takes any `LockType` of the C++ enum, `initialize_frames` places the two markers, and `update(time, body1, body2)` runs `ChLinkLock::Update` on two body states (pose, speed and acceleration, the angular terms in body axes): the relative coordinates of marker 1 in marker 2 and their derivatives, the residuals, Jacobians (`cq1`, `cqw1`, ...), `ct` and `qc` of the active rows, and the accumulated force and torque of the eight `LinkForce` terms (`force_x`, ..., `force_d`, `force_rp`) and eight `LinkLimit` terms (`limit_x`, ..., `limit_rp`). The motion functions of a ChLinkLockLock impose the relative coordinates; an active limit holds them, as in C++. `int_state_scatter_reactions`, `int_load_constraint_c`, `int_load_residual_cql` and `int_load_residual_f` give the solver terms, limit rows included. The [reference](tests/link-lock.csv) replays 36 compiled joints (every type, motion functions, angle sets, forces, each limit on both sides of its bounds and in both cushions, `SetDisabled`, `ChangeType`) and `Lock` of the 13 subclasses within 2.3e-12 natively and 3.6e-13 in Wasm. C++ `SetRotationRepresentation` throws for every value (ChLinkLock.cpp:2068: `!= A || != B` holds always); the port sets the representation by default and rejects every call with `compiled_quirks`. The markers are fixed on their bodies. The binary archive of `write_archive` keeps every setting, the imposed coordinates that an active limit holds and the last multipliers, so a restored joint gives the same bits. The C++ archive keeps the type, the mask, the rest length and the distance force of a ChLinkLock, and the rest length and the motion functions of a ChLinkLockLock.
+
+`set_compiled_quirks(true)` (JavaScript `setCompiledQuirks(true)`) evaluates three parts as the compiled class does: the limits of a FREE joint have no effect, because `LoadConstraintJacobians` returns when no lock row is active (ChLinkLock.cpp:1584); the reaction of a joint with a locked E0 row takes the rows E0, E1 and E2 for E1, E2 and E3, and each limit takes the multiplier before its own (ChLinkLock.cpp:854); and the derivatives of an imposed angle set are the finite differences of ChRotation.cpp, whose second one is near zero. By default each limit acts, each row takes its own multiplier, and the derivatives are exact.
+
+`lock_jacobians` computes the relative marker coordinates and the complete Jacobians of `ChLinkLock::UpdateState` in the operation order of the compiled Eigen products; the multicore link rows and the lock, prismatic and spherical rows of the archive reader call the same function. The screw and the lock joints with a law of a `System` (linear actuator, trajectory, point spline, pulley, clearance, gear) read their settings back with `Joint::link_parameters`, in JavaScript `world.linkParameters(handle)`: the thread and ratio of a screw, the law and offset of an actuator, the line of a trajectory, the radii and shafts of a pulley (world axes), the clearance, and the options and shaft frames of a gear.
+
+### Bushing links
+
+`joints::LinkBushing` is ChLinkBushing: a FREE `LinkLock` whose force terms hold the diagonal of the 6 × 6 stiffness and damping matrices of `initialize` (all six degrees of freedom for `BushingType::Mount`, the three translations for `BushingType::Spherical`; the coupling terms take no part, as in C++). `force` and `torque` are `GetForce` and `GetTorque` in the axes of marker 2; `link()` gives the lock joint with its accumulated loads and solver terms. JavaScript: `createLinkBushing(source, { type })`. The [reference](tests/link-bushing.csv) replays five compiled bushings within 8e-14 natively and 1.3e-13 in Wasm.
 
 ### Measuring contact forces and torques
 
@@ -1343,9 +1356,17 @@ world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], sp
 console.log(world.conveyorState(belt).beltVelocity);
 ```
 
+`physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A system with a feeder has no checkpoint. The [core-feeder](tests/core-feeder.csv) table compares eight scenes with the compiled feeder. The compiled feeder reads the speed at the witness point of body B and the sign along the normal from A to B, so the port takes the body order of the Bullet manifold: the body that was added first, a compound before a single shape, a capsule before a box. A vibration without a normal part therefore drives the object the other way when the bodies are added in the other order.
+
+```js
+const feeder = world.addFeeder(floor);
+world.configureFeeder(feeder, { vibration: { frame: { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
+    velocity: [0.3, 0, 0.05], angularVelocity: [0, 0, 0] } });
+```
+
 ### Load hooks
 
-`loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; the rigid step of `physics::System` takes its loads through `BodyLoad` and `Bushing`. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.
+`loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; `System::add_custom_load` steps such a load with the bodies. The compiled ChLoadBodyInertia computes its centrifugal force and the force rows of `M`, `R` and `K` in body axes and loads them as world forces (ChLoadsBody.cpp:221-227, 257-276). The default turns them to world axes, so that `Q`, `M`, `R` and `K` are the inertial force of the offset mass and its derivatives; `BodyInertiaLoad::compiled_quirks` keeps the compiled form. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.
 
 `LoadContainer` holds at most 2²⁰ Jacobian entries per matrix. `LoadCustom::set_compiled_quirks` keeps `Q` at the last finite-difference perturbation and `LoadContainer::set_compiled_quirks` reports the lumping error of the last load, as the compiled C++ does (option `compiledQuirks` of `loadCustomHooks` and `loadContainerHooks`); the defaults keep `Q(x, w)` and sum the errors.
 
@@ -3694,6 +3715,18 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
 - `createCarrierRig` models a wheel with free vertical motion and prescribed
   longitudinal slip. `createM113Track` simulates either the left or right
   full single-pin chain on a fixed chassis without terrain or gravity.
+- `chrono_io::checkpoint_block` ports ChCheckpointWriter and
+  ChCheckpointReader, the internal-state blocks of physics items, FEA
+  elements and nodes, with the one-line text of ChCheckpointASCII
+  (`to_text` is WriteBlock, `CheckpointReader::parse` is ParseBlock).
+  `createCheckpointWriter` and `createCheckpointReader` expose them; a
+  failed read throws an Error with the text of the C++ exception and
+  leaves the reader unchanged. A block holds at most 2^20 entries and
+  3 MiB of bytes, so its line stays within 32 MiB. ParseBlock with
+  std::stod refuses the subnormal numbers that WriteBlock writes;
+  the port reads them back, and `compiled_quirks` refuses them. The
+  replay io-checkpoint-block compares the line byte for byte and the
+  values to the bit.
 
 ### Sparse solves, vehicle drivers and broadcasts
 
@@ -4545,6 +4578,9 @@ Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation 
 - `compiledQuirks: true` (`Bushing::compiled_quirks`) evaluates the bushing where the compiled class leaves it. `ChLoadBase::Update` (ChLoad.cpp:45-51) calls `ComputeQ` at the state, then `ComputeJacobian`, whose last forward difference (ChLoad.cpp:449-457) calls `ComputeQ` at the angular velocity of B about its own z axis plus 1e-8 rad/s and is not undone. The step then applies that `Q`, and `bushingState` reports that wrench. The Jacobians are still taken at the state. The default evaluates at the state. The difference is the damping column of that coordinate times 1e-8, and it can be observed. [loads_update_state.rs](tests/loads_update_state.rs) and [loads_update_state.mjs](tests/loads_update_state.mjs) check it in closed form: a damper `c` about z between a fixed body and a body at rest turns the body by `-dt c 1e-8 / (I + dt c)` in one step (within 1e-12 relative), while the default leaves it at rest. The same offset in GetContactForce of a stepped ChShaftsElasticGear is matched against C++ in [shafts-elastic-gear-step](tests/shafts-elastic-gear-step.csv).
 - `system.bushingState(index)` returns copies of `displacement`, `rate`, `wrench` and accumulated translational `plastic` deformation. The wrench contains force and torque on B in B's attachment frame.
 - `system.bushingJacobians(index)` (`Bushing::jacobians` in Rust) returns `ChLoadCustomMultiple::ComputeJacobian` of the bushing at the current state: `q`, the generalized force (per body, the world force in N, then the torque in N·m in the body frame), and `stiffness` K = -dQ/dx and `damping` R = -dQ/dv as 12 rows of 12, by forward differences of 1e-8 with the rotation incremented in the body frame. The implicit step adds `dt R + dt² K` from the same matrices. The [replay](tests/loads_body_jacobian.rs) compares the spherical, mate, generic (coupled, with neutral force, torque and displacement) and plastic bushings with the compiled matrices in one moving state: Q within 1.9e-14 relative, K and R within 1.6% of a declared bound of `64 eps S L / 1e-8` (S the largest stiffness, L = 1 m), which is the rounding of Q divided by the difference step.
+- `system.bodyLoad(index)` returns a registered load: `force` (or `torque`), `local`, `point` and `pointLocal`, and `value`, `ChLoadBodyForce::GetForce` or `ChLoadBodyTorque::GetTorque`: the base vector times the modulation at the system time, or times 1 on a fixed body (`System::body_load_force`, `body_load_torque`, `body_load_application_point`). `system.setLoadForce(index, force, { local })`, `setLoadPoint(index, point, { local })` and `setLoadTorque(index, torque, { local })` change a registered load (`System::set_body_load_force`, `set_body_load_application_point`, `set_body_load_torque`). The next step applies the change. The compiled step loads the `Q` of the last update, so in C++ a change between steps acts one step later; `loads_body_access` replays that order and measures it.
+- `system.bushingParameters(index)` returns the application frames of a bushing in the axes of A and B, its bodies, neutral frame, preload, yield limit, plastic deformation and the stiffness and damping matrices. `system.bushingFrames(index)` returns `GetAbsoluteFrameA` and `GetAbsoluteFrameB` at the current state (`Bushing::absolute_frames`), and `system.setBushingFrames(index, { a, b })` sets `SetApplicationFrameA` and `SetApplicationFrameB` (`System::set_bushing_application_frames`). `system.setBushingLaw(index, { stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` changes the coefficients of a registered bushing (`System::set_bushing_law`); a value left out keeps its setting, and the plastic deformation stays. A setter acts in the next step. The compiled step reads the loads of the last `ChSystem::Update`, which runs before the accelerations are scattered (ChTimestepperImplicit.cpp:593-594), so there a setter acts one step late and the inertial stiffness of `ChLoadBodyInertia` reads the accelerations of the step before: 1 N on 2 kg changed to 4 N after the first of three steps of 0.5 s gives 1.5 m/s in place of 2.25 m/s. `CompiledQuirks { cached_loads: true }` (JavaScript `setCompiledQuirks({ cachedLoads: true })`) gives the compiled rule. Before the first update of a compiled system these getters hold their defaults (a scale of 1, identity frames); the port evaluates them at the state.
+- `system.addCustomLoad({ kind, bodies, ...parameters }, { compiledQuirks })` adds a load of a `ChLoadContainer` on one or two bodies (`System::add_custom_load` with a `loads::LoadCustom`): `inertia` (`ChLoadBodyInertia`), `centerSpring` or `pairSpring`, with the parameters of `loadCustomHooks`. Each step of the default stepper applies its `Q` and puts `M + dt R + dt² K` into the system matrix and `M w0` into the momentum, as `ChTimestepperEulerImplicitLinearized`; `system.customLoad(index)` returns `q` and, for a stiff load, `k`, `r` and `m` at the current state. `load_step` replays the three loads against the compiled container. The compiled inertial stiffness `K` of `ChLoadBodyInertia` reads the accelerations of the step before the last one, because the step updates the loads before it stores the new accelerations; the replay feeds those. The steppers, matrices and solves that hold only the masses of the bodies (`systemMatrix`, `loadResidualMv`, the explicit, implicit and hydraulic steps) refuse a system with a stiff custom load; a custom load without Jacobians works in all but the hydraulic step and the mesh impact step. A system with a custom load has no checkpoint.
 
 The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations. The matrices can be any finite linear matrices. The caller checks passivity.
 
@@ -11198,6 +11234,11 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   the arguments of the C++ constructors (`f.ellipsoid(ax, ay, az)` takes
   full axes) and returns objects with `getBoundingBox`, `getRadius` and
   the other C++ getters. The replay assets-shapes checks them.
+  `Shape::from_geometry` takes a `geometry::AnyGeometry` (ChVisualShapeBox(const
+  ChBox&) and the others) and `Shape::geometry` is GetGeometry; in JavaScript
+  `shapes.fromGeometry({ type: "box", lengths })` returns a shape with
+  `getGeometry()`. A geometry without sizes is the default one. The replay
+  assets-shape-geometry checks them against the compiled classes.
 - `color::Color` follows ChColor (`to_hsv`, `from_hsv`, `interp`, `mix`)
   and `color::Colormap` ChColormap (`sample_range`, `type_name`,
   `data_filename`, `image_filename`). `interp` clamps its fraction as
@@ -11220,6 +11261,15 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   shape of each kind (`properties`, `modelFile`, `line`, `path`, `mesh`,
   `camera`)
   with the C++ method names. The replay assets-data-shapes checks them.
+- `assets::point_point` holds ChVisualShapePointPoint as `PointPointShape`
+  (`segment()` for ChVisualShapeSegment, `spring(radius, resolution, turns)`
+  for ChVisualShapeSpring) and ChVisualShapeRotSpring as `RotSpringShape`.
+  `update` takes the absolute end points and the model frame (the RSDA angle
+  for the rotational spring), where C++ reads them from the link, and keeps
+  the line as segments in the frame of the shape; a spring with
+  `set_geometry_updates_disabled(true)` keeps its line. `createAssetShapes`
+  exposes them as `pointPoint`. The replay assets-point-point checks 61
+  updates against the compiled shapes.
 - `rays::Material` carries the appearance values of ChVisualMaterial
   with its setters (`set_ambient_color`, `set_fresnel_exp` and the
   others): a value the C++ setter ignores is refused with the material
@@ -11234,6 +11284,7 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   keeps texture names with `setTexture` and `texture`. The replay
   assets-material checks them.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
+- `enableWireframe(value)`, `erase(mesh)`, `clear()` and `addShapeFea(settings)` with `getNumShapesFea`, `getShapeFea` and `getShapesFea` complete ChVisualModel. `getNumShapes` counts the instances and, as AddShapeFEA does, two shapes for each FEA shape: its surface mesh and its glyphs. `erase` removes every instance of the mesh, as the C++ documentation says; ChVisualModel::Erase removes only the first (ChVisualModel.cpp:45-50), which `{ compiledQuirks: true }` reproduces. `clear` removes the instances and FEA shapes but keeps meshes and materials, whose IDs stay valid. The replay assets-visual-model compares the remaining instances, the flags, the shape counts and the FEA data types with the C++ text.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.
 - `precice::Adapter` is ChPreciceAdapter over a `precice::Participant` the caller supplies (the trait mirrors the calls the adapter makes on `precice::Participant`) and a `precice::Solver` that holds the virtual functions. Pass the preCICE XML text to `Adapter::new`, declare interfaces with `add_interface` or `read_configuration_yaml`, then `initialize`, `run` and `finalize`. `precice::partner::ScriptedPartner` is the in-memory participant of the C++ generator. A rejected call leaves the adapter unchanged. After a rollback with several solver steps per window, the C++ hands OnReadCheckpoint the start of the last step and keeps the loop time there; the default returns to the checkpoint time, `set_compiled_quirks(true)` keeps the C++ times. `await tracePreciceAdapter(source, { xml, yaml, participant, window, end, iterations, step, bodies, readTime, frame })` replays the generator runs in the browser and returns the event rows and the error code of a rejected run. `await readPrecicePoints(source, text, { dimensions, compiledQuirks })` is ReadPoints followed by SetVerticesToData (`read_points`, `vertices_to_data`, `vertices_to_data_2d`). The [test](tests/precice_adapter.rs) replays 236 rows of the compiled adapter, the point helpers in Wasm too.
 - The terminal messages and the output of ChPreciceAdapter: `Adapter::new_verbose(xml, model_name, file_name)` is the constructor with `verbose = true` (the ParseXML summary of meshes, participants, coupling schemes and added mass, in document order, kept in `Configuration::summary`), `set_verbose` is SetVerbose and `messages()` returns the lines that the C++ prints with `cout` (at most `MAX_MESSAGES`, more are counted by `dropped_messages`). `enable_output`, `set_output_dir`, `set_output_settings` / `set_output(format, mode, fps)` and `enable_visualization`, `set_visualization_settings` / `set_visualization(...)` are the C++ setters; initialization turns output off without a format and visualization off without rendering, and images go to `<output dir>/images`. Before each solver step the adapter writes the output frame due (time ≥ frame / fps) through `Solver::on_write_output(frame, time, db)` into an in-memory `OutputDb` (ASCII or HDF5 of `chrono_io`), whose file `output_file()` returns as `<dir>/mbs_results.<MODE>.txt|h5`, and schedules the render frames (`render_frames()`, images `img_<frame + 1, 5 digits>.<type>`; the drawing itself belongs to the run-time visualization). `output(solver, time)` (Output) writes the due frame and `render(time)` (Render) schedules one; `write_output` without a format returns `Error::State`, where the derived C++ adapters dereference a null database (ChPreciceAdapterMbs.cpp:1218). The C++ keeps the output and render frame counters in function-static variables (ChPreciceAdapter.cpp:988 and :999), shared by all adapters of a process, and prints the cumulative `Write data` / `Read data` list once per mesh (ChPreciceAdapter.cpp:922-950); by default each adapter counts its own frames and prints each list once, `set_compiled_quirks(true)` shares the counters within a thread (`reset_compiled_frame_counters`) and repeats the lists. `await tracePreciceOutput(source, { xml, yaml, participant, fileName, window, end, iterations, step, bodies, output, visualize, format, mode, fps, compiledQuirks })` runs the probe of the generator and returns the rows, the messages, the bytes of the output file and `adapter`, the state after initialization (names, read time, time step, settings, parsed configuration, coupling meshes and data). The [replay](tests/precice_output.rs) compares 852 rows of the compiled adapter (six runs in one process: 641 terminal lines and 29 lines of the ASCII files exactly, the output frames, including those an implicit run writes again in each of its three passes, and the exchanged data to 1e-12). Refused output leaves the frame counter unchanged. HDF5 output is checked for its file name and signature only, and the render schedule is not compared because the reference build has no VSG.
@@ -11342,13 +11393,17 @@ positive X toward Y. `plane.normalize([0, 0])` returns
 squares as in ChVector2d. Extreme magnitudes can underflow or overflow.
 Comparisons use both coordinates and a strict tolerance.
 
-`math::PlanarHull::jarvis` and `plane.jarvis(points)` return
-`{points, perimeter, area}`. Supply one or more XY pairs. Up to three
-inputs keep their order. Larger traversals repeat the starting point
-and retain collinear points in input order. On a straight line, Chrono
-can close the traversal before reaching the farthest point. Use this
-routine to reproduce its ordering. JS accepts up to 65,536 points.
-The search budget is 2²⁴ visits.
+`math::PlanarHull` is ChConvexHull2D. `plane.jarvis(points)` and
+`plane.graham(points)` return `{points, perimeter, area}`. Supply one or
+more XY pairs. Up to three inputs keep their order. Larger hulls start
+at the leftmost, lowest point, turn counterclockwise and repeat the
+starting point at the end. `jarvis` gives every point on the boundary
+and `graham` the vertices only. Both give repeated points once. The
+compiled C++ differs, and `{ compiledQuirks: true }` reproduces it: the
+JARVIS traversal can leave out vertices or close early when points
+repeat or lie on one line (ChConvexHull.cpp:121-125), and GRAHAM gives an
+empty hull for more than three points (ChConvexHull.cpp:87-89). JS
+accepts up to 65,536 points. The search budget of `jarvis` is 2²⁴ visits.
 
 For XYZ inputs use `math::Vec3` or `await createVector3Math(source)`.
 The JS methods include `min`, `max`, `cross`, `fromPolar`, `unitAngles`
