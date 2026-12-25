@@ -106,6 +106,7 @@ driveline-initial.csv	driveline-initial		initial.csv
 driveline-sync.csv	driveline-sync		driveline-sync.csv
 driveline-simple.csv	driveline-simple		driveline-simple.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
+system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 driver-outputs.csv	driver-outputs		outputs.csv
