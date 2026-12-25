@@ -267,3 +267,9 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Keep `System::multipliers` (all joints) as the one store. After `git merge origin/main` with physics-links2 in it, make `reports_multipliers` and `System::link_reaction` of that lane read from your store, and delete its own store.
 - The proof: `rust/tests/joint_lock_multipliers.rs` and `rust/tests/system_checkpoint.rs` pass with no change of a value. Scene "springs", 60 steps of 1e-3 s, gives [0, 9.8, 0, 0, 0].
 - Your new field of `CompiledQuirks`: check its bit and the checkpoint bit against main again after that merge.
+
+### ALL LANES AND REVIEWS: do not chase main (2026-12-25 16:45)
+
+- Main moves about once an hour today. Merge `origin/main` one time at the start of your last gate. When the gate passes on that commit, write READY. Do not merge main again and do not run the gate again because main moved during the gate.
+- The lead merges main into your branch when it builds the pull request, resolves the conflicts and runs the checks, and CI runs the whole gate on the result.
+- Exception: an answer in this file that names your lane and tells you to merge a given branch or main first.
