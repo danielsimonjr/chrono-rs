@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6548 | 3731 | 20586 | 75.9% |
-| Rust items | 5269 | 3736 | 21860 | 80.6% |
-| JavaScript items | 5881 | 3760 | 21224 | 78.3% |
-| Tests | 6116 | 3777 | 20972 | 77.4% |
+| Entries | 6480 | 3737 | 20648 | 76.1% |
+| Rust items | 5217 | 3742 | 21906 | 80.8% |
+| JavaScript items | 5817 | 3766 | 21282 | 78.5% |
+| Tests | 6056 | 3783 | 21026 | 77.6% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -304,6 +304,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [loads-body-jacobian](tests/loads-body-jacobian.csv) | 100 × 15 | ChLoadCustomMultiple::ComputeJacobian (Q, K = -dQ/dx and R = -dQ/dv by forward differences of 1e-8) of ChLoadBodyBodyBushingSpherical, ChLoadBodyBodyBushingMate, ChLoadBodyBodyBushingGeneric with coupled matrices and neutral offsets, and ChLoadBodyBodyBushingPlastic inside its limits, in one displaced, rotated and moving state; K and R within a declared bound of 64 eps S L / 1e-8; `Bushing::compiled_quirks` applies the Q that ChLoadBase::Update leaves (B's angular velocity about its z plus 1e-8), checked in closed form by [loads_update_state.rs](tests/loads_update_state.rs) and [.mjs](tests/loads_update_state.mjs) | [Rust](tests/loads_body_jacobian.rs) · [Wasm](tests/loads_body_jacobian.mjs) | [Generator](../src/tests/rust/loads-body-jacobian.sh) |
 | [loads-body-torque](tests/loads-body-torque.csv) | 400 × 17 | ChLoadBodyBodyTorque between two free spinning bodies, local and world torques, with body B rotated when the load is made and turned again after it: the compiled class turns the torque with R_B(t) R_B0^T (ChLoadsBody.cpp:304, :333, :385), replayed with compiled_quirks; largest error 9.4e-14 | [Rust](tests/loads_body_torque.rs) · [Wasm](tests/loads_body_torque.mjs) | [Generator](../src/tests/rust/loads-body-torque.sh) |
 | [loads-body-access](tests/loads-body-access.csv) | 46 × 5/6/10/39/124 | The accessors of registered ChLoadBodyForce, ChLoadBodyTorque and four ChLoadBodyBody bushings (spherical, mate, plastic, generic) (25 parameter rows, 21 step rows) through 20 implicit steps, with SetForce, SetTorque, SetApplicationPoint and SetApplicationFrameA/B between steps; each step restarts from the compiled state of the row before; getters 1.1e-16, stepped values 9.2e-8 relative above 1 (the noise of the compiled finite-difference damping) | [Rust](tests/loads_body_access.rs) · [Wasm](tests/loads_body_access.mjs) | [Generator](../src/tests/rust/loads-body-access.sh) |
+| [load-step](tests/load-step.csv) | 123 × 41 | ChLoadBodyInertia and stiff ChLoadCustom / ChLoadCustomMultiple loads of a ChLoadContainer in 40 steps of EULER_IMPLICIT_LINEARIZED with ChSolverSparseLU, three variants (all loads, the inertia load alone, the springs alone); each step restarts from the compiled state of the row before, with the accelerations that the compiled inertial stiffness reads (those of the step before the last one); inertia load 9.2e-14, springs with forward differences 1.03e-7 in the accelerations, relative above 1 | [Rust](tests/load_step.rs) · [Wasm](tests/load_step.mjs) | [Generator](../src/tests/rust/load-step.sh) |
 | [steering-rack](tests/steering-rack.csv) | 119 × 6/9/16/33 | ChRackPinion on seven data files: bodies, prismatic joint, then 160 steps of steering input under a force at a point of the rack | [Rust](tests/steering_replay.rs) · [Wasm](tests/steering_replay.mjs) | [Generator](../src/tests/rust/steering-assembly.sh) |
 | [steering-rack-stale](tests/steering-rack-stale.csv) | 119 × 6/9/16/33 | The racks of steering-rack without ChSystem::Update between Synchronize and DoStepDynamics: the ChLinkLockLinActuator corrects toward the input of the last step (`Drive::set_stale_residual`) | [Rust](tests/steering_replay.rs) · [Wasm](tests/steering_replay.mjs) | [Generator](../src/tests/rust/steering-assembly.sh) |
 | [steering-shafts-stale](tests/steering-shafts-stale.csv) | 38 × 6/9/16/49/50 | The columns of steering-shafts without ChSystem::Update between Synchronize and DoStepDynamics: ChShaftsMotorPosition evaluates its residual afresh, and the ChLoadBodyForce on the link acts with the load of the previous step | [Rust](tests/steering_replay.rs) · [Wasm](tests/steering_replay.mjs) | [Generator](../src/tests/rust/steering-assembly.sh) |

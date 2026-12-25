@@ -915,6 +915,30 @@ function rigidStateApi(wasm, counts) {
             Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw), qAfterJacobian: take(nw) });
             return out;
         },
+        // ChLoadContainer::Add of a custom load on one or two bodies of this world (System::add_custom_load): kind
+        // inertia (ChLoadBodyInertia), centerSpring or pairSpring with the parameters of loadCustomHooks. Each step
+        // applies its Q and puts M + dt R + dt^2 K in the system matrix. compiledQuirks leaves Q at the last forward
+        // difference, as the compiled ChLoadCustom::ComputeJacobian.
+        addCustomLoad({ kind, bodies, ...p }, { compiledQuirks = false } = {}) {
+            check(Array.isArray(bodies) && (bodies.length === 1 || bodies.length === 2) &&
+                typeof compiledQuirks === "boolean");
+            const [code, ...values] = loadParams(kind, p);
+            check(bodies.every(b => Number.isInteger(b) && b >= 0 && b <= 0xffffffff));
+            writeVectors(wasm, wasm.mesh_values, [bodies.length, ...bodies, ...values, +compiledQuirks]);
+            const handle = wasm.custom_load_add(code);
+            check(handle >= 0);
+            return handle;
+        },
+        // A custom load at the current body states: q, and k, r and m (rows of the velocity size) of a stiff load.
+        customLoad(index) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff);
+            const d = Array.from(geometryResult(wasm, wasm.custom_load_query(index)));
+            const n = Math.round((Math.sqrt(1 + 12 * d.length) - 1) / 6);
+            const nq = d.length === 6 || d.length === 12 ? d.length : n;
+            const rows = at => Array.from({ length: nq }, (_, i) => d.slice(at + nq * i, at + nq * (i + 1)));
+            return d.length === nq ? { q: d } : { q: d.slice(0, nq), k: rows(nq), r: rows(nq + nq * nq),
+                m: rows(nq + 2 * nq * nq) };
+        },
         // ChLoadContainer of loads (as loadCustomHooks takes them) in a system of w.length coordinates: the summed
         // residual, Mv, Md and lumping error (summed; with compiledQuirks that of the last load, as the compiled C++),
         // each load at the state of its loadables.
@@ -1448,6 +1472,12 @@ function loadRecord(load) {
             angularAcceleration?.length === 3 && typeof active === "boolean");
         return [...x, ...w, ...acceleration, ...angularAcceleration, offset, +active];
     };
+    return [...loadParams(kind, p).slice(0, 1), bodies.length, ...bodies.flatMap(body),
+        ...loadParams(kind, p).slice(1)];
+}
+
+// The model of a custom load as [kind code, ...parameters]: inertia (ChLoadBodyInertia), centerSpring or pairSpring.
+function loadParams(kind, p) {
     const flags = ["gyroscopicTorque", "dampingMatrix", "stiffnessMatrix"];
     const params = {
         inertia: () => {
@@ -1468,8 +1498,7 @@ function loadRecord(load) {
         },
     };
     check(Object.hasOwn(params, kind));
-    const [code, ...values] = params[kind]();
-    return [code, bodies.length, ...bodies.flatMap(body), ...values];
+    return params[kind]();
 }
 
 const removedBodies = (wasm, count) => new Set(
