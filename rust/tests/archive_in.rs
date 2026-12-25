@@ -510,6 +510,42 @@ fn reader_state_maps_and_limits() {
     assert!(reader.read(&mut archive, &mut value, &level).is_err());
     assert_eq!(archive, before);
 
+    // The deepest object is at the depth of the model: a chain of pointers, whose stream
+    // has no other limit.
+    let chain = |links: usize| {
+        let mut archive = Archive::default();
+        let next = NameValue::new("n", Value::Shared(Pointer::null("1M")));
+        let class = archive.add(ClassObject::new("1M", vec![next]));
+        archive.objects[class].registered = Some("M".into());
+        let number = |n: usize| (n as u64).to_le_bytes();
+        let text = |bytes: &mut Vec<u8>, t: &str| {
+            bytes.extend(number(t.len()));
+            bytes.extend(t.as_bytes());
+        };
+        let mut stream = Vec::new();
+        for id in 1..=links {
+            text(&mut stream, "typ");
+            text(&mut stream, "M");
+            text(&mut stream, "oID");
+            stream.extend(number(id));
+        }
+        text(&mut stream, "rID");
+        stream.extend(number(0));
+        let mut reader = ArchiveIn::binary();
+        reader.set_templates(&archive, &[class]).unwrap();
+        let mut value = NameValue::new("p", Value::Shared(Pointer::null("1M")));
+        let before = archive.clone();
+        let result = reader.read_binary(&mut archive, &mut value, &stream, LongWidth::Lp64);
+        assert_eq!(archive == before, result.is_err());
+        result.map(|used| assert_eq!(used, stream.len()))
+    };
+    let deepest = (1..100).take_while(|links| chain(*links).is_ok()).count();
+    assert_eq!(deepest, MAX_DEPTH);
+    assert_eq!(
+        chain(MAX_DEPTH + 1),
+        Err("the archive nests too deep".into())
+    );
+
     // Nesting beyond the depth of the model and a container with no item to read into.
     let mut deep = Archive::default();
     let mut grid = Value::list("v", vec![]);
