@@ -14,7 +14,7 @@ use crate::physics::{
     Body, ContactCompliance, ContactResistance, Error, HertzMaterial, Hit, Material, SmcMaterial,
     System,
 };
-use crate::sampling::{poisson, Volume};
+use crate::sampling::{RandomEngine, Sampler, Volume};
 use std::f64::consts::PI;
 
 /// Largest number of particles of one [GranularTerrain].
@@ -342,9 +342,8 @@ impl GranularTerrain {
 
     /// Initialize: layers of Poisson disk points, at least `layers` of them and
     /// until there are [Self::set_min_particles] particles. `center` is the
-    /// centre of the bottom, `density` in kg/m³. The points come from
-    /// [poisson] with one seed per layer; they are not those of the C++
-    /// standard library. Refused, with the system unchanged, for lengths that
+    /// centre of the bottom, `density` in kg/m³. The points are
+    /// those of ChPDSampler with the random engine of libstdc++. Refused, with the system unchanged, for lengths that
     /// leave no room for a particle, more than [MAX_GRANULAR_PARTICLES]
     /// particles, and a second call.
     #[allow(clippy::too_many_arguments)]
@@ -368,18 +367,27 @@ impl GranularTerrain {
             radius,
             density,
             velocity,
-            &mut Self::sampler(),
+            &mut Self::sampler(true),
         )
     }
 
     // ChPDSampler seeds its engine with 0 in every constructor and draws all
-    // the layers from one stream.
-    fn sampler() -> impl FnMut(Vec3, Vec3, f64) -> Option<Vec<Vec3>> {
-        let mut seed = 0;
+    // the layers from one stream. ChGenerator (`mixture`) also draws one number
+    // for each body, to choose its ingredient.
+    fn sampler(mixture: bool) -> impl FnMut(Vec3, Vec3, f64) -> Option<Vec<Vec3>> {
+        let mut engine = RandomEngine::new(0);
         move |center, half, separation| {
-            let points = poisson(center, Volume::Box(half), separation, seed);
-            seed += 1;
-            points
+            let points = Sampler::poisson_disk(separation, Sampler::POINTS_PER_ITERATION)?.sample(
+                &mut engine,
+                center,
+                Volume::Box(half),
+            )?;
+            if mixture {
+                for _ in &points {
+                    engine.canonical();
+                }
+            }
+            Some(points)
         }
     }
 
@@ -522,7 +530,7 @@ impl GranularTerrain {
     /// [Self::patch_moved], or None, with nothing changed, before
     /// [Self::initialize] and for a system without the bodies of the terrain.
     pub fn synchronize(&mut self, system: &mut System, time: f64) -> Option<bool> {
-        self.synchronize_with(system, time, &mut Self::sampler())
+        self.synchronize_with(system, time, &mut Self::sampler(false))
     }
 
     /// [Self::synchronize] with the points of `sample`, called once per layer

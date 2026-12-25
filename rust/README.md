@@ -4237,10 +4237,31 @@ ChHCPSampler and ChPDSampler for boxes, spheres and cylinders along X, Y or Z,
 with sizes measured from the center. The grid adjusts the spacing on each
 axis to reach both faces. The acceptance test uses the C++ fuzz and
 formulas, so the grid and HCP points equal the C++ points exactly. The
-Poisson sampler uses a local seeded generator, so its points differ from
-the C++ global engine. In JavaScript use `samplePoints(source, { sampler,
-center, volume, separation, seed })`; one call accepts at most 2²⁰ grid or
-HCP sites and 2¹⁶ Poisson cells in the bounding box.
+Poisson sampler draws from `RandomEngine`, the `std::default_random_engine`
+of libstdc++, and gives the C++ points in the C++ order: equal in Rust, within
+3.2e-16 in Wasm (1.2e-7 in `float`), over 34 calls and 2609 points. The caller
+owns the engine; C++ shares one and seeds it with 0 in each ChPDSampler. In
+JavaScript use `samplePoints(source, { sampler, center, volume, separation,
+seed })`; one call accepts at most 2²⁰ grid or HCP sites and 2¹⁶ Poisson cells
+in the bounding box.
+
+`sampling::Sampler` (`createSampler`) keeps a method, its separation and the
+engine for repeated calls, in `double` or `float`. `poisson_layers`
+(`samplePoissonLayers`) is ChPDLayerSamplerBox, `PdGrid` (`createPoissonGrid`)
+is ChPDGrid, and `NormalDistribution::sample_truncated`
+(`createRandomEngine(source, seed).sampleTruncated`) is sampleTruncatedDist.
+By default each call of a Poisson sampler starts with an empty grid, a thin Y
+cylinder is filled like the X and Z ones, and `separation` of a grid sampler
+follows `set_separation`. The compiled class keeps the points of earlier calls
+in its grid, fills only the axis of a Y cylinder thinner than the separation,
+and keeps the first separation of a grid sampler; `set_compiled_quirks`
+(`compiledQuirks`) selects that.
+
+```js
+const sampler = await createSampler(source, { sampler: "poisson", separation: 0.1 });
+const points = sampler.sample({ center: [0, 0, 1], volume: { cylinder: 0.5, halfHeight: 0.3, axis: "x" } });
+sampler.setSeparation(0.2);
+```
 
 ### Validating results against reference data
 
@@ -4977,7 +4998,7 @@ for (let i = 0; i < 1000; i++) { patch.synchronize(); patch.step(2e-4); }
 ```
 
 - The bottom, the walls and the fixed spheres have no collision shapes: `boundaryContacts()` lists their contacts with the particles, and `step` adds them as the custom collision callback of the C++ class does.
-- The Poisson disk points come from the sampler of the port, one seed per layer, and differ from those of the C++ standard library; `initialize({ ..., points })` and `synchronize(points)` take layers of `[x, y]` points instead. With the compiled points, 300 SMC steps match within 4.5e-16 m and 100 PSOR steps within 1.6e-14 m.
+- The Poisson disk points of every layer are those of ChPDSampler with libstdc++; `initialize({ ..., points })` and `synchronize(points)` take layers of `[x, y]` points instead. With the compiled points, 300 SMC steps match within 4.5e-16 m and 100 PSOR steps within 1.6e-14 m.
 - `getPoint` is the top of the highest particle, at `getHeight`, and the location on the bottom when no particle is above it. The compiled class returns the centre of the particle, and the origin with a height of one radius when there is none (GranularTerrain.cpp:491, 503). It also takes every body with a tag of 100 or more for a particle (GranularTerrain.cpp:160), and finds contacts with fixed spheres past the walls, where there are none (GranularTerrain.cpp:173). `setOptions({ compiledQuirks: true })` gives this behaviour.
 - `setContactMaterial` and the other settings are refused after `initialize`. The C++ class takes a later material for the boundary contacts only.
 - At most 4096 particles and 256 further bodies; 40 SMC steps of a full patch stay under 96 MiB of Wasm memory (24.9 MiB measured).

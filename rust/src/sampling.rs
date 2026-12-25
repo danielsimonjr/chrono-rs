@@ -2,12 +2,15 @@
 //! Particle distributions from `src/chrono/utils/ChUtilsSamplers.h`.
 //! All dimensions are measured from the center. A zero half-height gives
 //! a disk or rectangle. Invalid geometry or spacing returns None.
+//! [Sampler] holds a method and its separation for repeated calls.
 
-use crate::math::Vec3;
-use std::{
-    collections::HashMap,
-    f64::consts::TAU,
-    ops::{Add, Div, Mul, Sub},
+use crate::{math::Vec3, noise::Minstd0};
+use std::ops::{Add, Div, Mul, Sub};
+
+mod poisson;
+pub use poisson::{
+    poisson, poisson_layers, NormalDistribution, PdGrid, PointVector, RandomEngine, Sampler,
+    SamplingType, MAX_CELLS,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -32,19 +35,7 @@ pub enum Volume {
 
 impl Volume {
     fn bounds(self, center: Vec3) -> Option<Vec3> {
-        let s = match self {
-            Self::Box(s) => s,
-            Self::Sphere(r) => Vec3::new(r, r, r),
-            Self::Cylinder {
-                axis,
-                radius: r,
-                half_height: h,
-            } => match axis {
-                Axis::X => Vec3::new(h, r, r),
-                Axis::Y => Vec3::new(r, h, r),
-                Axis::Z => Vec3::new(r, r, h),
-            },
-        };
+        let s = self.half_dimensions();
         (s.x >= 0.0
             && s.y >= 0.0
             && s.z >= 0.0
@@ -52,12 +43,6 @@ impl Volume {
             && (center + s).is_finite()
             && (center - s).is_finite())
         .then_some(s)
-    }
-
-    /// `ChSampler::accept` for the offset `d` of a point from the center
-    /// and `half` the bounding half dimensions.
-    fn contains(self, d: Vec3, half: Vec3) -> bool {
-        accept(self.kind(), [d.x, d.y, d.z], [half.x, half.y, half.z])
     }
 
     fn kind(self) -> Kind {
@@ -83,6 +68,7 @@ trait Real:
     const ONE: Self;
     const TWO: Self;
     const THREE: Self;
+    const PI: Self;
     /// The C++ cast `(T)x` from `double`.
     fn of(x: f64) -> Self;
     /// The C++ conversion of a loop index in `int * T`.
@@ -94,15 +80,19 @@ trait Real:
     /// The C++ cast `(int)x` of a finite non-negative value.
     fn count(self) -> usize;
     fn is_finite(self) -> bool;
+    fn sin_cos(self) -> (Self, Self);
+    /// `std::generate_canonical` of libstdc++ with all digits of the type.
+    fn canonical(engine: &mut Minstd0) -> Self;
 }
 
 macro_rules! real {
-    ($t:ty) => {
+    ($t:ty, $canonical:path) => {
         impl Real for $t {
             const ZERO: Self = 0.;
             const ONE: Self = 1.;
             const TWO: Self = 2.;
             const THREE: Self = 3.;
+            const PI: Self = std::f64::consts::PI as $t;
             fn of(x: f64) -> Self {
                 x as $t
             }
@@ -127,11 +117,17 @@ macro_rules! real {
             fn is_finite(self) -> bool {
                 <$t>::is_finite(self)
             }
+            fn sin_cos(self) -> (Self, Self) {
+                <$t>::sin_cos(self)
+            }
+            fn canonical(engine: &mut Minstd0) -> Self {
+                $canonical(engine)
+            }
         }
     };
 }
-real!(f32);
-real!(f64);
+real!(f32, Minstd0::canonical_single);
+real!(f64, Minstd0::canonical);
 
 #[derive(Debug, Clone, Copy)]
 enum Kind {
@@ -142,13 +138,8 @@ enum Kind {
 
 /// `ChSampler::accept` against the half dimensions only, as the C++ reads
 /// them (a sphere radius is `half[0]`, a cylinder radius the half dimension
-/// of an axis across it), with `SetFuzz` in the same precision.
-fn accept<T: Real>(kind: Kind, d: [T; 3], half: [T; 3]) -> bool {
-    let fuzz = if half[0] < T::ONE {
-        T::of(1e-6) * half[0]
-    } else {
-        T::of(1e-6)
-    };
+/// of an axis across it).
+fn accept<T: Real>(kind: Kind, d: [T; 3], half: [T; 3], fuzz: T) -> bool {
     let within = |i: usize| d[i].abs() <= half[i] + fuzz;
     // The squared radial distance against the squared fuzzed radius.
     let disk = |a: usize, b: usize, r: usize| {
@@ -191,14 +182,24 @@ impl<T: Real> Domain<T> {
             })
     }
 
+    /// `ChSampler::SetFuzz`.
+    fn fuzz(&self) -> T {
+        if self.half[0] < T::ONE {
+            T::of(1e-6) * self.half[0]
+        } else {
+            T::of(1e-6)
+        }
+    }
+
+    fn contains(&self, p: [T; 3], fuzz: T) -> bool {
+        let c = self.center;
+        let d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+        accept(self.kind, d, self.half, fuzz)
+    }
+
     /// Appends `p` when accepted, widened to `double`.
     fn push(&self, out: &mut Vec<Vec3>, p: [T; 3]) {
-        let c = self.center;
-        if accept(
-            self.kind,
-            [p[0] - c[0], p[1] - c[1], p[2] - c[2]],
-            self.half,
-        ) {
+        if self.contains(p, self.fuzz()) {
             out.push(Vec3::new(p[0].wide(), p[1].wide(), p[2].wide()));
         }
     }
@@ -314,7 +315,7 @@ fn hcp_in<T: Real>(center: Vec3, volume: Volume, spacing: f64) -> Option<Vec<Vec
 }
 
 /// SplitMix64 gives a local reproducible stream, including for seed zero.
-/// The samplers and the particle emitter share this one definition.
+/// The particle emitter draws from it.
 #[derive(Clone, Debug)]
 pub(crate) struct SplitMix64(pub(crate) u64);
 impl SplitMix64 {
@@ -326,104 +327,6 @@ impl SplitMix64 {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
     }
-
-    fn offset(&mut self, plane: Option<Axis>, spacing: f64) -> Vec3 {
-        let r = spacing * (1.0 + self.unit());
-        let (s, c) = (TAU * self.unit()).sin_cos();
-        let direction = match plane {
-            Some(Axis::Z) => Vec3::new(c, s, 0.0),
-            Some(Axis::Y) => Vec3::new(c, 0.0, s),
-            Some(Axis::X) => Vec3::new(0.0, c, s),
-            None => {
-                let (sin, cos) = (TAU * self.unit()).sin_cos();
-                Vec3::new(c * sin, s * sin, cos)
-            }
-        };
-        direction * r
-    }
-}
-
-/// Bridson Poisson disk sampling with 30 attempts per active point.
-/// As in ChPDSampler the first thin axis (z, y, x) whose half dimension
-/// is below spacing is sampled through the center. Seeded point sequences
-/// use a local generator and need not match a specific C++ standard library.
-pub fn poisson(center: Vec3, volume: Volume, spacing: f64, seed: u64) -> Option<Vec<Vec3>> {
-    let half = volume.bounds(center)?;
-    if !spacing.is_finite() || spacing <= 0.0 {
-        return None;
-    }
-    let mut extent = half;
-    let plane = if half.z < spacing {
-        extent.z = 0.0;
-        Some(Axis::Z)
-    } else if half.y < spacing {
-        extent.y = 0.0;
-        Some(Axis::Y)
-    } else if half.x < spacing {
-        extent.x = 0.0;
-        Some(Axis::X)
-    } else {
-        None
-    };
-    let cell = spacing
-        / if plane.is_some() {
-            2.0_f64.sqrt()
-        } else {
-            3.0_f64.sqrt()
-        };
-    let count = |h: f64| ((2.0 * h / cell) as usize).saturating_add(1);
-    capacity([count(extent.x), count(extent.y), count(extent.z)])?;
-    let key = |p: Vec3| {
-        let q = (p - center) / cell;
-        [q.x.floor() as i64, q.y.floor() as i64, q.z.floor() as i64]
-    };
-
-    let mut rng = SplitMix64(seed);
-    let first = loop {
-        let p = center
-            + Vec3::new(
-                (2.0 * rng.unit() - 1.0) * extent.x,
-                (2.0 * rng.unit() - 1.0) * extent.y,
-                (2.0 * rng.unit() - 1.0) * extent.z,
-            );
-        if volume.contains(p - center, half) {
-            break p;
-        }
-    };
-    let mut cells = HashMap::from([(key(first), first)]);
-    let mut active = vec![first];
-    let mut points = vec![first];
-    while !active.is_empty() {
-        let index = (rng.unit() * active.len() as f64) as usize;
-        let before = points.len();
-        'attempt: for _ in 0..30 {
-            let p = active[index] + rng.offset(plane, spacing);
-            if !volume.contains(p - center, half) {
-                continue;
-            }
-            let [x, y, z] = key(p);
-            // The diagonal of one cell equals spacing. Check only cells
-            // within two indices on each axis, as in ChPDGrid.
-            for i in x - 2..=x + 2 {
-                for j in y - 2..=y + 2 {
-                    for k in z - 2..=z + 2 {
-                        if let Some(&other) = cells.get(&[i, j, k]) {
-                            if [i, j, k] == [x, y, z] || (p - other).norm() < spacing {
-                                continue 'attempt;
-                            }
-                        }
-                    }
-                }
-            }
-            cells.insert([x, y, z], p);
-            points.push(p);
-            active.push(p);
-        }
-        if points.len() == before {
-            active.swap_remove(index);
-        }
-    }
-    Some(points)
 }
 
 #[cfg(test)]
@@ -484,19 +387,37 @@ mod tests {
     fn accept_fuzz_scales_with_a_half_dimension_below_one() {
         // ChSampler::SetFuzz: 1e-6 times the first half dimension below 1,
         // else 1e-6, in the precision of the sampler.
+        let accept_in = |kind, d: [f64; 3], half: [f64; 3]| {
+            let fuzz = Domain {
+                center: [0.; 3],
+                half,
+                kind,
+            }
+            .fuzz();
+            accept(kind, d, half, fuzz)
+        };
+        let single = |d: [f32; 3], half: [f32; 3]| {
+            let fuzz = Domain {
+                center: [0.; 3],
+                half,
+                kind: Kind::Box,
+            }
+            .fuzz();
+            accept(Kind::Box, d, half, fuzz)
+        };
         let (small, large) = ([0.5; 3], [2.0; 3]);
-        assert!(accept(Kind::Box, [0.5 + 0.4e-6, 0., 0.], small));
-        assert!(!accept(Kind::Box, [0.5 + 0.75e-6, 0., 0.], small));
-        assert!(accept(Kind::Box, [2.0 + 0.75e-6, 0., 0.], large));
-        assert!(!accept(Kind::Box, [2.0 + 1.5e-6, 0., 0.], large));
-        assert!(!accept(Kind::Sphere, [0., 0.5 + 0.75e-6, 0.], small));
-        assert!(accept(
+        assert!(accept_in(Kind::Box, [0.5 + 0.4e-6, 0., 0.], small));
+        assert!(!accept_in(Kind::Box, [0.5 + 0.75e-6, 0., 0.], small));
+        assert!(accept_in(Kind::Box, [2.0 + 0.75e-6, 0., 0.], large));
+        assert!(!accept_in(Kind::Box, [2.0 + 1.5e-6, 0., 0.], large));
+        assert!(!accept_in(Kind::Sphere, [0., 0.5 + 0.75e-6, 0.], small));
+        assert!(accept_in(
             Kind::Cylinder(Axis::Z),
             [0., 2.0 + 0.75e-6, 0.],
             large
         ));
-        assert!(!accept::<f32>(Kind::Box, [0.5 + 1e-6, 0., 0.], [0.5; 3]));
-        assert!(accept::<f32>(Kind::Box, [2.0 + 0.5e-6, 0., 0.], [2.0; 3]));
+        assert!(!single([0.5 + 1e-6, 0., 0.], [0.5; 3]));
+        assert!(single([2.0 + 0.5e-6, 0., 0.], [2.0; 3]));
     }
 
     #[test]

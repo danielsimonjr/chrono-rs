@@ -582,6 +582,15 @@ export async function samplePoints(source, { sampler = "grid", center = [0, 0, 0
     check(kind >= 0 && volume && typeof volume === "object" && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
     const sep = typeof separation === "number" ? [separation, separation, separation] : vector(separation);
     check(kind === 0 || sep.every(s => s === sep[0]));
+    const shape = samplingVolume(volume);
+    const wasm = await instantiate(source);
+    const n = wasm.sample_points(kind, shape[0], ...vector(center), ...shape.slice(1), ...sep, seed);
+    check(n >= 0);
+    return sampledPoints(wasm, n);
+}
+
+function samplingVolume(volume) {
+    check(volume && typeof volume === "object");
     let shape;
     if (volume.box) shape = [0, ...vector(volume.box)];
     else if (volume.sphere !== undefined) shape = [1, volume.sphere, 0, 0];
@@ -591,11 +600,104 @@ export async function samplePoints(source, { sampler = "grid", center = [0, 0, 0
         shape = [2 + axis, volume.cylinder, volume.halfHeight, 0];
     }
     check(shape.every(Number.isFinite));
-    const wasm = await instantiate(source);
-    const n = wasm.sample_points(kind, shape[0], ...vector(center), ...shape.slice(1), ...sep, seed);
-    check(n >= 0);
+    return shape;
+}
+
+function sampledPoints(wasm, n) {
     const out = n ? geometryResult(wasm, n) : [];
     return Array.from({ length: n / 3 }, (_, i) => [out[3 * i], out[3 * i + 1], out[3 * i + 2]]);
+}
+
+const uint32 = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
+
+// rengine(): the std::default_random_engine of libstdc++, one for each Wasm instance.
+function randomEngine(wasm) {
+    return {
+        seed(seed) {
+            check(uint32(seed));
+            wasm.random_engine_seed(seed);
+        },
+        // Pass this value to seed() to go on from here.
+        state: () => wasm.random_engine_state() >>> 0,
+        // sampleTruncatedDist with a new normal distribution, of float with single: count values (at most 4096).
+        sampleTruncated({ mean, stddev, min, max, count = 1, single = false }) {
+            check([mean, stddev, min, max].every(Number.isFinite) && uint32(count) && count >= 1);
+            const n = wasm.random_truncated(Number(!!single), mean, stddev, min, max, count);
+            check(n === count);
+            return Array.from(geometryResult(wasm, n));
+        }
+    };
+}
+
+// ChGridSampler (one separation or three), ChHCPSampler or ChPDSampler as an object for repeated calls, with the random
+// engine that a Poisson disk draws from. As in the C++ constructor, a new Poisson disk sampler seeds it with 0.
+function pointSampler(wasm, { sampler = "grid", separation, pointsPerIteration = 30, single = false, compiledQuirks = false, seed }) {
+    const kind = ["grid", "hcp", "poisson"].indexOf(sampler);
+    const sep = typeof separation === "number" ? [separation, separation, separation] : vector(separation);
+    check(kind >= 0 && uint32(pointsPerIteration) && (seed === undefined || uint32(seed)));
+    check(kind === 0 || sep.every(s => s === sep[0]));
+    check(wasm.sampler_create(kind, ...sep, pointsPerIteration, Number(!!single) + 2 * Number(!!compiledQuirks)));
+    const engine = randomEngine(wasm);
+    if (seed !== undefined || kind === 2) engine.seed(seed ?? 0);
+    return {
+        samplingType: sampler,
+        engine,
+        getSeparation: () => wasm.sampler_separation(3),
+        getSpacing: () => [0, 1, 2].map(i => wasm.sampler_separation(i)),
+        setSeparation(value) {
+            check(Number.isFinite(value) && wasm.sampler_set_separation(value));
+        },
+        sample({ center = [0, 0, 0], volume }) {
+            const [code, ...size] = samplingVolume(volume);
+            const n = wasm.sampler_sample(code, ...vector(center), ...size);
+            check(n >= 0);
+            return sampledPoints(wasm, n);
+        }
+    };
+}
+
+export async function createSampler(source, options) {
+    return pointSampler(await instantiate(source), options);
+}
+
+export async function createRandomEngine(source, seed = 1) {
+    const engine = randomEngine(await instantiate(source));
+    engine.seed(seed);
+    return engine;
+}
+
+// utils::ChPDLayerSamplerBox: Poisson disk points in horizontal layers, paddingFactor * diameter apart, from the bottom of
+// the box to below its top.
+export async function samplePoissonLayers(source, { center = [0, 0, 0], halfDimensions, diameter, paddingFactor = 1.02, single = false }) {
+    check(Number.isFinite(diameter) && Number.isFinite(paddingFactor));
+    const args = [...vector(center), ...vector(halfDimensions), diameter, paddingFactor, Number(!!single)];
+    const wasm = await instantiate(source);
+    const n = wasm.sample_layers(...args);
+    check(n >= 0);
+    return sampledPoints(wasm, n);
+}
+
+// utils::ChPDGrid: a grid of at most 2^20 cells that hold one point each.
+export async function createPoissonGrid(source) {
+    const wasm = await instantiate(source);
+    const cell = c => {
+        check(c?.length === 3 && [...c].every(int32));
+        return c;
+    };
+    const cellPoint = c => wasm.pd_grid_point(...cell(c)) ? Array.from(geometryResult(wasm, 3)) : null;
+    return {
+        // Empties the cells; with compiledQuirks the values stay in the list, as in C++.
+        resize(dims, { compiledQuirks = false } = {}) {
+            check(dims?.length === 3 && [...dims].every(uint32) && wasm.pd_grid_resize(...dims, Number(!!compiledQuirks)));
+        },
+        dimensions: () => [0, 1, 2].map(i => wasm.pd_grid_dim(i)),
+        setCellPoint(c, point) {
+            check(wasm.pd_grid_set_point(...cell(c), ...vector(point)));
+        },
+        // null for an empty cell or one outside the grid.
+        cellPoint,
+        isCellEmpty: c => cellPoint(c) === null
+    };
 }
 
 export async function createEmitter(source, config) {
