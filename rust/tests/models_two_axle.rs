@@ -116,6 +116,7 @@ fn spec(variant: usize) -> CarSpec {
     );
     v.tierod_bodies = o[6] == 1;
     v.antiroll_bar = o[7] == 1;
+    v.compiled_quirks = true;
     v.spec().unwrap()
 }
 
@@ -245,9 +246,28 @@ fn installed_vehicles_match_cpp() {
             ours.extend(xyz(body.position));
             ours.extend([j[0][0], j[1][1], j[2][2], j[0][1], j[0][2], j[1][2]]);
             ours.extend(xyz(body.angular_velocity));
+            ours.extend(xyz(body.velocity));
             let context = format!("variant {variant} body {i}");
             largest = largest.max(check(&context, &ours, &row, 1., TOLERANCE));
             count += 1;
+        }
+        let mut left: Vec<_> = train.shafts.iter().collect();
+        let expected = rows(variant, "D");
+        assert_eq!(left.len(), expected.len(), "variant {variant}");
+        for (i, row) in expected.iter().enumerate() {
+            let row = numbers(row);
+            let distance =
+                |k: &usize| (left[*k].inertia - row[0]).abs() + (left[*k].speed - row[1]).abs();
+            let nearest = (0..left.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)));
+            let shaft = left.swap_remove(nearest.unwrap());
+            let context = format!("variant {variant} shaft {i}");
+            largest = largest.max(check(
+                &context,
+                &[shaft.inertia, shaft.speed],
+                &row,
+                1.,
+                TOLERANCE,
+            ));
         }
         for row in rows(variant, "W") {
             let expected = numbers(&row);
@@ -475,6 +495,35 @@ fn generic_constructor_rejects_what_the_class_cannot_build() {
     }
 }
 
+/// Without the quirks every body starts with the velocity of the chassis and each wheel with its own spin; with them the
+/// shafts of a driveline on one axle start at rest.
+#[test]
+fn the_default_start_moves_every_part() {
+    let feda = FedaVehicle::default().spec().unwrap();
+    let Stand { world, car, .. } = install(&feda, spin(0));
+    let velocity = SPEED * pose().rotation.rotate(Vec3::X);
+    assert_eq!(world.bodies().len(), rows(0, "B").len());
+    for body in world.bodies() {
+        assert!((body.velocity - velocity).norm() < 1e-14);
+    }
+    for (i, spin) in spin(0).into_iter().enumerate() {
+        let spindle = world.body(car.axles[i / 2].spindles()[i % 2]).unwrap();
+        assert!((spindle.angular_velocity.norm() - spin).abs() < 1e-14);
+    }
+    let kind = SuspensionKind::DoubleWishbone;
+    let (rack, rear) = (SteeringKind::RackPinion, DriveKind::Rwd);
+    let mut vehicle = GenericVehicle::new(kind, kind, rack, rear, BrakeType::Simple);
+    for quirks in [false, true] {
+        vehicle.compiled_quirks = quirks;
+        let Stand { train, car, .. } = install(&vehicle.spec().unwrap(), [5.; 4]);
+        let axles: Vec<usize> = car.axles.iter().flat_map(|a| a.shafts()).collect();
+        for (id, shaft) in train.shafts.iter().enumerate() {
+            let moves = axles.contains(&id) || !quirks;
+            assert_eq!(shaft.speed != 0., moves, "shaft {id}");
+        }
+    }
+}
+
 #[test]
 fn rejected_installations_change_nothing() {
     let mut spec = GenericVehicle::new(
@@ -601,7 +650,7 @@ fn powertrains_by_type_match_cpp() {
         let (mut train, mut links) = (Train::default(), Couplings::default());
         let bare = install(&spec(3), [0.; 4]).train.shafts.len();
         let systems = (&mut world, &mut train, &mut links);
-        let car = spec(3).install_powered(texts, systems, pose(), 0., [0.; 4], true);
+        let car = spec(3).install_powered(texts, systems, pose(), 0., [0.; 4]);
         // An engine on shafts goes with a transmission on shafts, and a simple engine with the maps.
         let maps = classes[1].ends_with("SimpleMap");
         if (engine == EngineKind::Shafts) == maps {
@@ -618,7 +667,7 @@ fn powertrains_by_type_match_cpp() {
             let systems = (&mut world, &mut train, &mut links);
             let other = spec(variant);
             assert!(other
-                .install_powered(texts, systems, pose(), 0., [0.; 4], true)
+                .install_powered(texts, systems, pose(), 0., [0.; 4])
                 .is_none());
         }
     }

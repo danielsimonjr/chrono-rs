@@ -86,6 +86,8 @@ pub struct GenericVehicle {
     pub antiroll_bar: bool,
     /// `fixed`: the chassis is fixed to the ground.
     pub fixed: bool,
+    /// Start as the compiled `Initialize`: [CarSpec::install].
+    pub compiled_quirks: bool,
 }
 
 impl GenericVehicle {
@@ -106,6 +108,7 @@ impl GenericVehicle {
             tierod_bodies: false,
             antiroll_bar: false,
             fixed: false,
+            compiled_quirks: false,
         }
     }
 
@@ -177,7 +180,7 @@ impl GenericVehicle {
             };
             files.insert(class.to_owned(), text);
         }
-        CarSpec::new(manifest, files, self.fixed)
+        CarSpec::new(manifest, files, self.fixed, self.compiled_quirks)
     }
 }
 

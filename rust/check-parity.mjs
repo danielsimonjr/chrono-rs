@@ -439,7 +439,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         if (name === "models-two-axle") {
             // Variant and row kind; rows of classes, hardpoints, joints, elements, tires and powertrains hold names.
             const [variant, kind, ...values] = fields;
-            assert.ok(/^[0-9]+$/.test(variant) && /^[OKQCBWSFVHTPR]$/.test(kind) && values.length > 0 && values.every(x => x.trim() &&
+            assert.ok(/^[0-9]+$/.test(variant) && /^[OKQCBDWSFVHTPR]$/.test(kind) && values.length > 0 && values.every(x => x.trim() &&
                 (Number.isFinite(Number(x)) || (/[KVHFTPR]/.test(kind) && /^[A-Za-z][\w ().,/-]*$/.test(x) && !/^(nan|inf)$/i.test(x)))),
                 "Invalid two-axle vehicle row");
             continue;

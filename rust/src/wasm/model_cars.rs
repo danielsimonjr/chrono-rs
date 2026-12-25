@@ -107,7 +107,10 @@ fn spec(model: u32, o: [i32; 8]) -> Option<CarSpec> {
             );
             v.tierod_bodies = pick(&FLAGS, o[5])?;
             v.antiroll_bar = pick(&FLAGS, o[6])?;
-            v.fixed = pick(&FLAGS, o[7])?;
+            (v.fixed, v.compiled_quirks) = pick(
+                &[(false, false), (true, false), (false, true), (true, true)],
+                o[7],
+            )?;
             v.spec()
         }
         _ => None,
@@ -158,7 +161,8 @@ pub extern "C" fn model_car_files(
 /// `compiled_quirks`. `model` 1 is `Generic_Vehicle`: `o0` and `o1` the front and rear suspension (0 double wishbone, 1
 /// reduced double wishbone, 2 solid axle, 3 multi-link, 4 Hendrickson PRIMAXX, 5 MacPherson strut, 6 rigid suspension, 7
 /// rigid pinned axle), `o2` the steering (0 Pitman arm, 2 rack and pinion), `o3` the driveline (0 front, 1 rear, 2 all
-/// wheels, 5 simple), `o4` the brake, `o5` tierod bodies, `o6` the anti-roll bar and `o7` a fixed chassis. Then the
+/// wheels, 5 simple), `o4` the brake, `o5` tierod bodies, `o6` the anti-roll bar and `o7` 1 for a fixed chassis plus 2 for
+/// `compiled_quirks`. Then the
 /// position (m) and unit quaternion of the reference frame, the forward speed (m/s) and the wheel speeds (rad/s) from
 /// front left to rear right. DATA: the body count, the index of the vehicle for the other functions here, the chassis
 /// body, the steering link and its actuator, four spindles, four wheels, the number of axles, the wheelbase (m), the

@@ -5471,7 +5471,9 @@ The same generators then cover the Duro, Kraz (tractor and trailer), MTV (FMTV f
   `addSyncedWheeledVehicle`, and `addTwoAxleModel(model, options)` of `createShaftCoupledSystem` installs the vehicle with
   `suspension`, `debugLog` and `fitTires`. `tests/models_two_axle.{rs,mjs}` compare 12 vehicles with the compiled classes
   (bodies within 1.7e-15, forces within 5.3e-14 of 1 kN or more). `SetRideHeight` of the C++ class has no effect after the
-  constructor; the port applies it, unless `compiled_quirks` is set.
+  constructor, and its `Initialize` gives the speed to the chassis body only; the port applies the first and moves every
+  part, unless `compiled_quirks` is set. The compiled `ChShaftsDriveline4WD` also starts its driveshafts against the
+  sense of its gears.
   `generic::powertrain_classes` (`models.genericPowertrain`) names the parts of the 12 pairs of engine and transmission
   types. `install_powered` and `addSyncedWheeledVehicle` build five of them: `Generic_EngineShafts` with the automatic or
   manual transmission on shafts (the type AUTOMATIC_SIMPLE_CVT takes the automatic one), and `Generic_EngineSimple` or
