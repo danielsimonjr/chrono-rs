@@ -157,6 +157,10 @@ for (const [kind, create, spec] of solids) {
     const w = c.sectionForceTorque(-0.4, straight(1.1));
     near("cable", [w.force[0] / 1e5], [c.forces(straight(1.1), zero)[0] / 1e5], 1e-15);
     assert.deepEqual([...w.force.slice(1), ...w.torque], [0, 0, 0, 0, 0]);
+    // The apex of the parabola y = c x^2 / 2 has no stretch: the moment is E I c and the traction -E I c^2.
+    const bend = 0.1, ei = 1e8 * Math.PI / 4 * 1e-8;
+    const arc = c.sectionForceTorque(0, [[-1, bend / 2, 0], [1, -bend, 0], [1, bend / 2, 0], [1, bend, 0]]);
+    near("cable", [arc.torque[2] / ei, arc.force[0] / ei], [bend, -bend * bend], 1e-15);
     assert.throws(() => c.sectionForceTorque(2, straight(1)));
     assert.throws(() => c.sectionForceTorque(0, zero));
     assert.throws(() => c.currentLength(straight(NaN)));

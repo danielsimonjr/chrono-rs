@@ -560,8 +560,9 @@ impl CableElement {
     /// Elastic force in N (traction x, shear y, shear z) and moment in N·m (torsion x, bending y, bending z) of the section
     /// at `eta`, in the axes of [`CableElement::section_frame`] (`EvaluateSectionForceTorque`). Both follow from the strain
     /// energy of the element, `E A strain^2 / 2 + E I curvature^2 / 2` for each metre of the reference length, with the
-    /// strain and the curvature measured from the reference coordinates: the traction is `E A strain |r'|` and the moment
-    /// `E I curvature / |r'|` about the axis `r' x r''`. A cable has no shear force and no torsion. `incoming` holds
+    /// strain and the curvature measured from the reference coordinates: the moment is
+    /// `M = E I curvature / |r'|` about the axis `r' x r''`, and the traction `E A strain |r'| - M . curvature`, with the
+    /// whole curvature in the last term. They do the work of [`CableElement::internal_forces`]. A cable has no shear force and no torsion. `incoming` holds
     /// the values of the two output arguments before the call: the compiled body is empty ("To be completed"), so
     /// [`CableElement::with_compiled_quirks`] returns them unchanged.
     pub fn section_force_torque(
@@ -587,9 +588,11 @@ impl CableElement {
             strains(self.reference, self.reference_length())?,
         );
         let s = &self.section;
-        let force = Vec3::new(s.young * s.area * (e - e0) * speed, 0., 0.);
         let bending = (k - k0) * (s.young * s.inertia / speed);
         let torque = Vec3::new(0., bending.y, bending.z);
+        // A stretch at a constant turn for each metre of the reference lowers the curvature.
+        let axial = s.young * s.area * (e - e0) * speed - torque.dot(k);
+        let force = Vec3::new(axial, 0., 0.);
         (force.is_finite() && torque.is_finite()).then_some([force, torque])
     }
 

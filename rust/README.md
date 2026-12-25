@@ -8324,7 +8324,7 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 
 - `alpha` is `SetAlphaDamp`; damping is active when `|alpha| > 1e-10`, so a negative value gives negative damping, as compiled.
 - `rayleighDamping` is stored but, as in Chrono, never used by the element.
-- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros. `EvaluateSectionForceTorque` is empty in Chrono (ChElementCableANCF.cpp:712): `section_force_torque` gives the elastic traction `E A ε |r'|` and moment `E I κ / |r'|` of the strain energy in the section axes, measured from the reference, and the compiled result with `compiled_quirks`.
+- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros. `EvaluateSectionForceTorque` is empty in Chrono (ChElementCableANCF.cpp:712): `section_force_torque` gives the elastic moment `M = E I κ / |r'|` and traction `E A ε |r'| - M κ` of the strain energy in the section axes, measured from the reference, and the compiled result with `compiled_quirks`.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
 ### Gravity and pressure loaders on tetrahedra

@@ -410,6 +410,70 @@ fn the_section_force_of_the_cable_balances_its_ends() {
     Error::default().check(&couple, &[1., 1.], 1e-4);
 }
 
+// Virtual work of a bent and stretched cable in the plane x y: the internal forces do `-(N ds' + M dphi')` over the
+// reference length for every nodal displacement, with the stretch s' = |r'| and the turn phi' = |r' x r''| / |r'|^2.
+#[test]
+fn the_section_force_of_a_bent_cable_does_the_work_of_its_ends() {
+    let v = |x: f64, y: f64| Vec3::new(x, y, 0.);
+    let q0 = [v(0., 0.), v(1., 0.), v(2., 0.), v(1., 0.)];
+    let section = CableSection {
+        young: 1e8,
+        ..CableSection::with_diameter(0.2)
+    };
+    let e = CableElement::new(&section, q0).unwrap();
+    let q = [v(0., 0.), v(1.04, -0.1), v(2.06, 0.03), v(1.03, 0.12)];
+    let ends = e.internal_forces(q, [Vec3::ZERO; 4]).unwrap();
+    let measures = |q: [Vec3; 4], x: f64| {
+        let l = 2.;
+        let sum = |n: [f64; 4]| (0..4).fold(Vec3::ZERO, |a, i| a + q[i] * n[i]);
+        let r = sum([
+            (6. * x * x - 6. * x) / l,
+            1. - 4. * x + 3. * x * x,
+            (6. * x - 6. * x * x) / l,
+            3. * x * x - 2. * x,
+        ]);
+        let rr = sum([
+            (12. * x - 6.) / (l * l),
+            (6. * x - 4.) / l,
+            (6. - 12. * x) / (l * l),
+            (6. * x - 2.) / l,
+        ]);
+        [r.norm(), r.cross(rr).z / r.norm_squared()]
+    };
+    let mut worst = 0_f64;
+    let n = 400;
+    for i in 0..8 {
+        let (block, axis) = (i / 2, i % 2);
+        let mut work = 0.;
+        for k in 0..=n {
+            let x = f64::from(k) / f64::from(n);
+            let weight = if k == 0 || k == n {
+                1.
+            } else {
+                f64::from(2 + 2 * (k % 2))
+            } * 2.
+                / f64::from(3 * n);
+            let eta = 2. * x - 1.;
+            let [force, torque] = e.section_force_torque(eta, q, [Vec3::ZERO; 2]).unwrap();
+            let (_, rotation) = e.section_frame(eta, q).unwrap();
+            let h = 1e-6;
+            let at = |step: f64| {
+                let mut p = q;
+                p[block][axis] += step;
+                measures(p, x)
+            };
+            let ([s1, t1], [s0, t0]) = (at(h), at(-h));
+            let moment = rotation.rotate(torque).z;
+            work += weight * (force.x * (s1 - s0) + moment * (t1 - t0)) / (2. * h);
+        }
+        worst = worst.max((ends[3 * block + axis] + work).abs());
+    }
+    let scale = ends.iter().fold(0_f64, |m, f| m.max(f.abs()));
+    // Measured 8.5e-7: the element integrates the bending with three points.
+    println!("cable virtual work: {:e}", worst / scale);
+    assert!(worst / scale < 1e-6, "{:e}", worst / scale);
+}
+
 #[test]
 fn invalid_input_is_refused() {
     let rows = rows();
