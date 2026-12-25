@@ -143,7 +143,7 @@ impl System {
     /// holds. It is rejected for a linear elastic or liquid part, where the
     /// second step after it dereferences a null pointer in C++. Before the
     /// first step it is rejected too: the C++ adds to a volume that the
-    /// ChNodePeri constructor leaves uninitialized (ChNodePeri.cpp:26).
+    /// ChNodePeri constructor leaves uninitialized (ChNodePeri.cpp:27).
     ///
     /// Rejected, with the system unchanged, for an unknown part, a node that
     /// the part does not hold, or forces that are not finite without it.

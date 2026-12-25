@@ -21,7 +21,7 @@
 # Scene 8: as scene 5 with max_stretch 0.002, so bonds break before and after
 # the removal, those of node 7 included.
 # A removal before step 1 has no defined result: the ChNodePeri constructor
-# leaves vol_accumulator uninitialized (ChNodePeri.cpp:26).
+# leaves vol_accumulator uninitialized (ChNodePeri.cpp:27).
 # Rows of 11 columns (unused ones 0): scene, step, kind, then
 # kind 0: GetNnodes, GetNumCoordsPosLevel, GetNumConstraints,
 #   GetNproximities, bonds in the map, GetNnodes of the matter;
