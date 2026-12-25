@@ -1048,6 +1048,7 @@ tdpf-hydro.csv	tdpf-hydro		tdpf-hydro.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
 terrain-random-surface.csv	terrain-random-surface		terrain-random-surface.csv
+terrain-road-ground.csv	terrain-road-ground		terrain-road-ground.csv
 terrain-rigid.csv	terrain-rigid		terrain-rigid.csv
 terrain-crg.csv	terrain-crg		terrain-crg.csv
 terrain-fea.csv	terrain-fea		terrain-fea.csv

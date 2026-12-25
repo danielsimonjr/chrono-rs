@@ -118,6 +118,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SCMTerrain report row");
             continue;
         }
+        if (name === "terrain-road-ground") {
+            // The case, the kind of row, then finite numbers.
+            const [test, label, ...values] = fields;
+            assert.ok(/^[0-7]$/.test(test) && /^(shape|visual|knot|vertex|face|sphere|contact)$/.test(label) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid road ground row");
+            continue;
+        }
         if (name === "synchrono-gps") {
             const [label, ...numbers] = fields;
             assert.ok(/^(point|count|curve|radians)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),

@@ -16,6 +16,7 @@ mod patches;
 mod point_cloud;
 mod random_surface;
 mod rigid;
+mod road_ground;
 pub use crg::{
     CrgRoad, CrgTerrain, CRG_CURVE_SPACING, CRG_NORMAL_DELTA, MAX_CRG_BYTES, MAX_CRG_HEADER,
     MAX_CRG_MESH_VERTICES, MAX_CRG_NODES, MAX_CRG_VALUES,
@@ -37,6 +38,7 @@ pub use random_surface::{
 };
 use rigid::MeshPatch;
 pub use rigid::GRAY_RANGE;
+pub use road_ground::{RoadBox, RoadCollision, RoadGround, RoadShape, RoadVisual};
 
 /// Vertical intersection and material at one horizontal location.
 #[derive(Clone, Copy, Debug, PartialEq)]

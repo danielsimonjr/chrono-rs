@@ -149,6 +149,8 @@ pub struct RandomSurfaceMesh {
 #[derive(Clone, Debug)]
 pub struct RandomSurface {
     height: f64,
+    /// The width argument; the lane is `y[6] − y[0]` wide.
+    width: f64,
     friction: f32,
     xmax: f64,
     y: [f64; 7],
@@ -194,6 +196,7 @@ impl RandomSurface {
         let p = (-(f_min * DX).ln() / 2f64.ln()).ceil() as u32;
         Some(Self {
             height,
+            width,
             friction,
             xmax,
             y: [ymin, ymin + 0.2, -0.2, 0.0, 0.2, ymax - 0.2, ymax],
@@ -485,6 +488,19 @@ impl RandomSurface {
     /// Node count along X.
     pub fn nodes(&self) -> usize {
         self.nx
+    }
+
+    pub(super) fn compiled_quirks(&self) -> bool {
+        self.quirks
+    }
+
+    pub(super) fn is_generated(&self) -> bool {
+        !self.coef.is_empty()
+    }
+
+    // The width of the start lane and the height of the plane.
+    pub(super) fn lane_size(&self) -> (f64, f64) {
+        (self.width, self.height)
     }
 
     /// `GenerateMesh`: node grid with per-vertex normals from

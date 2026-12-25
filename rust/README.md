@@ -5399,7 +5399,10 @@ console.log(road.summary().rms); // RMS of the node heights of both tracks, metr
 - `mesh()` vertices and `curves()` knots include the height offset; the left curve lies on the +Y edge, with one knot per node.
 - Each generation starts a new spectrum, and FLAT clears the RMS and IRI. `compiledQuirks: true` (or `setCompiledQuirks(true)`) reproduces the compiled class instead: spectral lines accumulate across generations, the correlated unevenness overload uses the previously stored unevenness and waviness, FLAT keeps the old statistics, and the mesh and curves drop the offset (the curves also swap sides and drop the end node). With compiled quirks a generation that would pass 32768 spectral lines or 10⁸ cosine terms (lines × nodes) is rejected, so repeated calls stay bounded.
 
-Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
+- `ground({visual, collision: {startLength, sweepRadius}})` returns the ground body: the visual shapes (`"mesh"`, `"lines"` or `"none"`) and, with `collision`, the bodies for `addBody`: the road as a fixed triangle mesh of at most 65,536 faces (546 m) and a flat start lane. `wheelObstacleGround` does the same for the mound or trench of `addWheelObstacle`, with a 10 m lane behind it. Give the mesh a positive `sweepRadius`: with zero radius and zero envelopes Bullet loses contacts to rounding.
+- With `compiledQuirks` the ground repeats the compiled classes: the mesh lies below or above its lanes by the terrain height (RandomSurfaceTerrain.cpp:475, ObsModTerrain.cpp:221), the left contour has the name of the right one, and an obstacle with a collision mesh draws its mesh once more.
+
+Native Rust provides `terrain::RandomSurface`, with `RandomSurface::ground` and `Terrain::obstacle_ground` for the ground bodies (`rust/tests/terrain_road_ground.{rs,mjs}`). `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
 
 ### Tire inertia estimate
 

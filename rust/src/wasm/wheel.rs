@@ -498,6 +498,27 @@ pub extern "C" fn wheel_terrain_obstacle(
     })
 }
 
+/// The ground body of `ObsModTerrain::Initialize` for the obstacle of the
+/// wheel terrain, in the layout of [super::terrain::road_ground_output].
+#[no_mangle]
+pub extern "C" fn wheel_terrain_obstacle_ground(
+    visual_mesh: bool,
+    collision: bool,
+    start_length: f64,
+    sweep_radius: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let collision = super::terrain::road_collision(collision, start_length, sweep_radius);
+    WORLD
+        .with_borrow_mut(|world| {
+            world
+                .wheel_terrain_mut()
+                .obstacle_ground(visual_mesh, collision, compiled_quirks)
+        })
+        .and_then(|ground| super::terrain::road_ground_output(&ground))
+        .unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "C" fn wheel_terrain_sample(x: f64, y: f64) -> usize {
     WORLD.with_borrow(|world| sample_terrain(world.wheel_terrain(), x, y))

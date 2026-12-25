@@ -3889,6 +3889,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [endX, effectiveLength] = geometryResult(wasm, size);
             return { endX, effectiveLength };
         },
+        // The ground body of ObsModTerrain for the obstacle of
+        // addWheelObstacle, see roadGround. `visual` is "mesh" or "none".
+        // compiledQuirks: the mesh without the height of the origin, and one more
+        // visual mesh with a collision mesh, as in the compiled class.
+        wheelObstacleGround(options = {}) {
+            const { compiledQuirks = false, ...rest } = options;
+            check(typeof compiledQuirks === "boolean");
+            return roadGround(wasm, ["none", "mesh"], rest, (...a) => wasm.wheel_terrain_obstacle_ground(...a, compiledQuirks));
+        },
         wheelTerrain(x, y) {
             return sampleTerrain(wasm, wasm.wheel_terrain_sample, x, y);
         },
@@ -17677,6 +17686,40 @@ export function withTerrainFunctors(terrain, functors) {
     };
 }
 
+// The ground of a road, { visual, collision: { startLength, sweepRadius } }.
+// `startLength` (m) adds a flat lane before the road (EnableCollisionMesh).
+// The result: { mesh: { vertices, normals, faces }, shapes, bodies }. A visual shape is
+// { type: "mesh" | "line" | "box", name, color } with the renderPoints and knots
+// of a line or the center and lengths of a box. `bodies` are arguments of
+// addBody: the fixed collision shapes, the mesh first and then each lane.
+function roadGround(wasm, visuals, options, read) {
+    check(options && typeof options === "object" && Object.keys(options).every(k => k === "visual" || k === "collision"));
+    const { visual = "mesh", collision } = options;
+    const kind = visuals.indexOf(visual);
+    check(kind >= 0 && (collision === undefined || (collision && typeof collision === "object")));
+    const { startLength = 0, sweepRadius = 0, ...unknown } = collision ?? {};
+    check(!Object.keys(unknown).length && [startLength, sweepRadius].every(Number.isFinite));
+    const d = geometryResult(wasm, read(kind, collision !== undefined, startLength, sweepRadius));
+    let at = 6;
+    const take = n => Array.from(d.subarray(at, at += n));
+    const [nv, nf, nb, ns, collides, radius] = d;
+    const rows = Array.from({ length: nv }, () => take(6));
+    const mesh = nv === 0 ? undefined : { vertices: rows.map(r => r.slice(0, 3)), normals: rows.map(r => r.slice(3)),
+        faces: Array.from({ length: nf }, () => take(3)) };
+    const boxes = Array.from({ length: nb }, () => ({ fixed: true, position: take(3), box: take(3) }));
+    const shapes = Array.from({ length: ns }, () => {
+        const [type, r, g, b, renderPoints, nameLength, size] = take(7);
+        const name = String.fromCharCode(...take(nameLength)), color = [r, g, b];
+        const data = take(size);
+        return type === 0 ? { type: "mesh", name, color }
+            : type === 1 ? { type: "line", name, color, renderPoints,
+                knots: Array.from({ length: size / 3 }, (_, i) => data.slice(3 * i, 3 * i + 3)) }
+            : { type: "box", name, color, center: data.slice(0, 3), lengths: data.slice(3) };
+    });
+    const road = () => ({ fixed: true, mesh: { vertices: mesh.vertices, triangles: mesh.faces, sweepRadius: radius } });
+    return { mesh, shapes, bodies: collides ? [road(), ...boxes] : [] };
+}
+
 // RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
 // plane at `height`, with length and width at most 1000 m. `preset` is a SurfaceType name or index; otherwise give
 // `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.
@@ -17736,6 +17779,11 @@ export async function createRandomSurfaceTerrain(source, options = {}) {
                 normals: Array.from({ length: nv }, (_, i) => Array.from(v.subarray(6 * i + 3, 6 * i + 6))),
                 faces: Array.from({ length: nf }, (_, i) => Array.from(data.subarray(2 + 6 * nv + 3 * i, 5 + 6 * nv + 3 * i))),
             };
+        },
+        // The ground body that Initialize builds, see roadGround. `visual` is
+        // "mesh", "lines" (the two track edges) or "none".
+        ground(options = {}) {
+            return roadGround(wasm, ["none", "lines", "mesh"], options, wasm.random_surface_ground);
         },
         // Boundary knots as [left, right] point pairs, left on +Y (on -Y and
         // without the end node under compiled quirks).

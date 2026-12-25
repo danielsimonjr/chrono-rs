@@ -1,10 +1,14 @@
 //! Terrain classes of `src/chrono_vehicle/terrain` that stand alone, one
 //! instance per module instance. Results go to the shared output buffer.
 use super::geometry::{DATA, INPUT};
+use crate::assets::shape::ShapeLine;
 use crate::geometry::CollisionMesh;
 use crate::math::{Frame, Quat, Vec3};
 use crate::surface::ConnectedAsset;
-use crate::terrain::{PointCloudOptions, RandomSurface, RandomSurfacePreset, Terrain};
+use crate::terrain::{
+    PointCloudOptions, RandomSurface, RandomSurfacePreset, RoadCollision, RoadGround, RoadShape,
+    RoadVisual, Terrain,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -111,6 +115,86 @@ pub extern "C" fn random_surface_mesh() -> usize {
             .flat_map(|(v, n)| [v.x, v.y, v.z, n.x, n.y, n.z]);
         let faces = mesh.faces.iter().flat_map(|f| f.map(|i| i as f64));
         Some(output(header.into_iter().chain(vertices).chain(faces)))
+    })
+    .unwrap_or(0)
+}
+
+/// The arguments of `EnableCollisionMesh`, None when `on` is false.
+pub(super) fn road_collision(on: bool, start: f64, radius: f64) -> Option<RoadCollision> {
+    on.then(|| RoadCollision {
+        start_length: start,
+        sweep_radius: radius,
+        ..RoadCollision::default()
+    })
+}
+
+/// A road ground as numbers: the counts of vertices, faces, collision boxes
+/// and visual shapes, whether it collides and the sweep radius; the mesh as in
+/// [random_surface_mesh]; six values for each box; then for each shape its
+/// kind (0 mesh, 1 line, 2 box), color, number of render points, the lengths
+/// of its name and of its data, the name in UTF-8 bytes and the data: the
+/// knots of a line or the center and lengths of a box.
+pub(super) fn road_ground_output(ground: &RoadGround) -> Option<usize> {
+    // The collision model must be one that a world accepts.
+    ground.bodies()?;
+    let xyz = |v: Vec3| [v.x, v.y, v.z];
+    let mut out = vec![
+        ground.mesh.as_ref().map_or(0, |m| m.vertices.len()) as f64,
+        ground.mesh.as_ref().map_or(0, |m| m.faces.len()) as f64,
+        ground.boxes.len() as f64,
+        ground.shapes.len() as f64,
+        f64::from(u8::from(ground.collision.is_some())),
+        ground.collision.map_or(0., |c| c.sweep_radius),
+    ];
+    if let Some(mesh) = &ground.mesh {
+        for (v, n) in mesh.vertices.iter().zip(&mesh.normals) {
+            out.extend(xyz(*v).into_iter().chain(xyz(*n)));
+        }
+        out.extend(mesh.faces.iter().flat_map(|f| f.map(|i| i as f64)));
+    }
+    for lane in &ground.boxes {
+        out.extend(xyz(lane.center).into_iter().chain(xyz(lane.lengths)));
+    }
+    for shape in &ground.shapes {
+        let (kind, properties, points, name, data) = match shape {
+            RoadShape::Mesh(m) => (0., Some(&m.properties), 0, m.name(), Vec::new()),
+            RoadShape::Line(l) => {
+                let ShapeLine::Bezier(curve) = l.line_geometry()? else {
+                    return None;
+                };
+                let knots = curve.path().points().flat_map(xyz).collect();
+                let points = l.num_render_points();
+                (1., Some(&l.properties), points, l.name(), knots)
+            }
+            RoadShape::Box(b) => {
+                let data = xyz(b.center).into_iter().chain(xyz(b.lengths)).collect();
+                (2., None, 0, "", data)
+            }
+        };
+        let color = properties
+            .and_then(|p| p.material(0))
+            .map_or(Vec3::new(1., 1., 1.), |m| m.diffuse);
+        out.push(kind);
+        out.extend(xyz(color));
+        out.extend([f64::from(points), name.len() as f64, data.len() as f64]);
+        out.extend(name.bytes().map(f64::from));
+        out.extend(data);
+    }
+    Some(output(out))
+}
+
+/// The ground body of `RandomSurfaceTerrain::Initialize`: visualization 0
+/// none, 1 lines, 2 mesh; with `collision` that of `EnableCollisionMesh`.
+#[no_mangle]
+pub extern "C" fn random_surface_ground(
+    visual: u32,
+    collision: bool,
+    start_length: f64,
+    sweep_radius: f64,
+) -> usize {
+    with_surface(|s| {
+        let collision = road_collision(collision, start_length, sweep_radius);
+        road_ground_output(&s.ground(RoadVisual::from_index(visual)?, collision)?)
     })
     .unwrap_or(0)
 }
