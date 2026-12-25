@@ -3,7 +3,7 @@ class ChFieldData	26	missing — n/a: header guard/export macro: a forward decla
 class ChElementData	27	missing — n/a: header guard/export macro: an unused forward declaration of the class that rust/src/field/generic_model.rs ElementData ports	missing — n/a: header guard/export macro: an unused forward declaration of the class that rust/src/field/generic_model.rs ElementData ports	missing — n/a: header guard/export macro: an unused forward declaration of the class that rust/src/field/generic_model.rs ElementData ports
 class ChMaterial3DStressViscoNewton	38	rust/src/field/stress.rs StressMaterial::ViscoNewton	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Variant.
 ChMaterial3DStressViscoNewton()	41	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Any finite coefficients.
-~ChMaterial3DStressViscoNewton()	43	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
+~ChMaterial3DStressViscoNewton()	43	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetDeviatoricDamping(double mdamp)	47	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Public field deviatoric.
 GetDeviatoricDamping()	48	rust/src/field/stress.rs Viscous::deviatoric	createFieldStressMaterial properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — 0.5 Pa s.
 SetVolumetricDamping(double mdamp)	52	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Public field volumetric.
