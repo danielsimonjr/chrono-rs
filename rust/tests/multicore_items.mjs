@@ -122,7 +122,7 @@ for (const create of [createMulticoreSystem, createMulticoreSmcSystem]) {
         const s = await create(module, { bodies: [
             { position: [0, 0, 1], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], collide: false }, { position: [0, 0, 3], collide: false }] });
         s.addBodyLoad(0, { reaction: 1, ...load });
-        return s.step(.01).bodies.flatMap(b => b.velocity);
+        return s.step(.01).bodies.flatMap(b => b.angularVelocity);
     };
     const near = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-15);
     const [x, y] = [await turned({ torque: [1, 0, 0] }), await turned({ torque: [0, 1, 0] })];
