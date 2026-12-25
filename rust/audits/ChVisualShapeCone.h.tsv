@@ -8,5 +8,5 @@ GetGeometry	34	rust/src/render/model.rs Shape::geometry	createVisualShape shape.
 GetRadius	37	rust/src/render/model.rs Shape::radius	createVisualShape shape.getRadius	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Radius against C++.
 GetHeight	40	rust/src/render/model.rs Shape::height	createVisualShape shape.getHeight	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Height against C++.
 GetBoundingBox	43	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
-ArchiveOut	46	missing	missing	missing — Visual asset serialization.
-ArchiveIn	49	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	46	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	49	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

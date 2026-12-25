@@ -175,10 +175,8 @@ fn geometry_archives_match_cpp() {
     // Every default constructor with an archive here survives a round trip.
     for class in GEOMETRY_CLASSES {
         let g = AnyGeometry::empty(class).unwrap();
-        let line = g.as_line().is_some() && !matches!(class, "ChLinePoly");
-        let own = matches!(class, "ChLinePoly" | "ChLineBezier" | "ChSurfaceNurbs")
-            || class == "ChTriangleMeshSoup"
-            || class.contains("Cam");
+        let line = g.as_line().is_some();
+        let own = class == "ChTriangleMeshSoup" || class.contains("Cam");
         let Some(text) = g.to_archive() else {
             assert!(own, "{class}");
             continue;

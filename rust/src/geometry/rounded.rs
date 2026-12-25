@@ -3,7 +3,7 @@
 //! All dimensions are outer dimensions, with the local center at the origin.
 //! Integrate at unit scale to avoid overflow in the fifth-order moments.
 
-use super::{any::AnyGeometry, splat, Aabb, Cuboid, Cylinder};
+use super::{any::AnyGeometry, archive::MAX_BYTES, splat, Aabb, Cuboid, Cylinder};
 use crate::math::Vec3;
 use std::f64::consts::{PI, TAU};
 
@@ -174,14 +174,14 @@ impl RoundedBox {
     /// The ChArchiveJSON document `{"solid": {...}}` of ChRoundedBox.
     pub fn to_archive(self) -> String {
         AnyGeometry::RoundedBox(Some(self))
-            .to_named_archive("solid")
+            .to_named_archive("solid", MAX_BYTES)
             .unwrap_or_default()
     }
 
     /// Read the class archive. None for dimensions that `new` refuses, such
     /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
-        match AnyGeometry::of_class(text, "ChRoundedBox")? {
+        match AnyGeometry::of_class(text, MAX_BYTES, "solid", "ChRoundedBox")? {
             AnyGeometry::RoundedBox(solid) => {
                 solid.filter(|s| Self::new(s.lengths(), s.sphere_radius()).is_some())
             }
@@ -277,14 +277,14 @@ impl RoundedCylinder {
     /// The ChArchiveJSON document `{"solid": {...}}` of ChRoundedCylinder.
     pub fn to_archive(self) -> String {
         AnyGeometry::RoundedCylinder(Some(self))
-            .to_named_archive("solid")
+            .to_named_archive("solid", MAX_BYTES)
             .unwrap_or_default()
     }
 
     /// Read the class archive. None for dimensions that `new` refuses, such
     /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
-        match AnyGeometry::of_class(text, "ChRoundedCylinder")? {
+        match AnyGeometry::of_class(text, MAX_BYTES, "solid", "ChRoundedCylinder")? {
             AnyGeometry::RoundedCylinder(solid) => {
                 solid.filter(|s| Self::new(s.radius(), s.height(), s.sphere_radius()).is_some())
             }

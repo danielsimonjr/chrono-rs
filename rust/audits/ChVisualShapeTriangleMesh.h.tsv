@@ -18,5 +18,5 @@ SetFixedConnectivity	59	rust/src/surface/display.rs ConnectedAsset::irrlicht_mes
 GetModifiedVertices	61	rust/src/assets/shape.rs TriangleMeshShape::modified_vertices	createAssetShapes mesh.getModifiedVertices	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Indices kept in order, unchecked as in C++, at most 2^20.
 SetModifiedVertices	62	rust/src/surface/display.rs IrrlichtMesh::update	createIrrlichtMesh.update	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Apply IDs immediately.
 GetBoundingBox	65	rust/src/assets/shape.rs TriangleMeshShape::bounding_box	createAssetShapes mesh.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Box of the mesh vertices, unscaled; empty for the default mesh.
-ArchiveOut	68	missing	missing	missing — No visual shape serialization.
-ArchiveIn	71	missing	missing	missing — No visual shape deserialization.
+ArchiveOut	68	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	71	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

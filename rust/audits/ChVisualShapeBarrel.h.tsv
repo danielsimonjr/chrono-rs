@@ -14,5 +14,5 @@ SetRhor	43	rust/src/render/shapes.rs Barrel.horizontal	createRenderScene.shape b
 GetRoffset	45	rust/src/render/shapes.rs Barrel.offset	createVisualShape shape.getRoffset	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Read back against C++; the vertical and horizontal values are half the constructor axes.
 SetRoffset	46	rust/src/render/shapes.rs Barrel.offset	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Fifth size.
 GetBoundingBox	49	rust/src/render/shapes.rs Barrel::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Ends inside and outside the ellipse.
-ArchiveOut	52	missing	missing	missing — Visual asset serialization.
-ArchiveIn	55	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	52	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	55	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

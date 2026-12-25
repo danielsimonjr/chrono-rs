@@ -6,7 +6,6 @@ use std::fmt::Write;
 
 pub(crate) mod archive_binary;
 pub(crate) mod archive_xml;
-pub(crate) mod points;
 pub(crate) mod sparse;
 
 const MAX_OBJECT_DEPTH: usize = 16;

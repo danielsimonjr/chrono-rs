@@ -13,7 +13,9 @@ pub mod scene;
 pub mod shapes;
 pub mod symbols;
 pub mod view;
+pub mod visual_system;
 
 pub use model::Shape;
 pub use scene::{Material, Object, Packed, Particle, Scene, Texture};
 pub use view::{Camera, Lens, Light, Sun, View};
+pub use visual_system::VisualSystem;

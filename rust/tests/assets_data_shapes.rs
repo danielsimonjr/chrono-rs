@@ -3,8 +3,8 @@
 //! src/tests/rust/assets-data-shapes.sh, to the bit.
 use chrono_rs::{
     assets::shape::{
-        Camera, LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties,
-        TriangleMeshShape, MAX_MATERIALS, MAX_MODIFIED_VERTICES, MAX_NAME, MAX_RENDER_POINTS,
+        Camera, LineShape, ModelFileShape, PathShape, ShapeProperties, TriangleMeshShape,
+        MAX_MATERIALS, MAX_MODIFIED_VERTICES, MAX_NAME, MAX_RENDER_POINTS,
     },
     curve::BezierCurve,
     geometry::Aabb,
@@ -177,7 +177,7 @@ fn shapes_match_chrono() {
         false,
     )
     .unwrap();
-    line.set_line_geometry(ShapeLine::Bezier(Arc::new(LineBezier::new(curve))));
+    line.set_line_geometry(LineBezier::new(curve).into());
     let mut got = vec![line.num_render_points() as f64, line.thickness()];
     got.extend(aabb(line.bounding_box()));
     assert_eq!(got, find(&rows, 3., 1.));
@@ -185,9 +185,15 @@ fn shapes_match_chrono() {
         start: Vec3::new(1., 2., 3.),
         end: Vec3::new(4., 5., 6.),
     };
-    line.set_line_geometry(ShapeLine::Other(Arc::new(segment)));
+    line.set_line_geometry(segment.into());
     assert_eq!(aabb(line.bounding_box()), find(&rows, 3., 2.));
-    assert!(line.line_geometry().unwrap().line().evaluate(0.5).is_some());
+    assert!(line
+        .line_geometry()
+        .unwrap()
+        .line()
+        .unwrap()
+        .evaluate(0.5)
+        .is_some());
     assert_eq!(line.name(), text(1.));
 
     let mut path = PathShape::default();

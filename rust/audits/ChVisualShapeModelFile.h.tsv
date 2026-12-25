@@ -9,5 +9,5 @@ GetScale	35	rust/src/assets/shape.rs ModelFileShape::scale	createAssetShapes mod
 SetScale(const ChVector3d& s)	36	rust/src/assets/shape.rs ModelFileShape::set_scale	createAssetShapes modelFile.setScale	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite factors only.
 SetScale(double s)	37	rust/src/assets/shape.rs ModelFileShape::set_scale_uniform	createAssetShapes modelFile.setScale	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — A number sets the three factors.
 GetBoundingBox	41	rust/src/assets/shape.rs ModelFileShape::bounding_box	createAssetShapes modelFile.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — OBJ and binary STL boxes, the empty box for another extension or a missing file; the scale is not applied, as in C++. C++ reads an ASCII STL as binary and returns the empty box; the port reads it.
-ArchiveOut	44	missing	missing	missing — Visual asset serialization.
-ArchiveIn	47	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	44	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	47	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

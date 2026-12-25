@@ -4,8 +4,13 @@
 //! ChVisualShapeLine, ChVisualShapePath and ChVisualShapeTriangleMesh.
 //! Rejected input returns None and leaves the shape unchanged.
 use crate::{
-    geometry::Aabb, line_bezier::LineBezier, line_path::LinePath, line_spline::Line, math::Vec3,
-    rays::Material, surface::ConnectedAsset,
+    geometry::{Aabb, AnyGeometry},
+    line_bezier::LineBezier,
+    line_path::{LinePath, Piece},
+    line_spline::Line,
+    math::Vec3,
+    rays::Material,
+    surface::ConnectedAsset,
 };
 use std::sync::Arc;
 
@@ -29,7 +34,7 @@ pub struct ShapeProperties {
     visible: bool,
     mutable: bool,
     double_faced: bool,
-    materials: Vec<Material>,
+    materials: Vec<Arc<Material>>,
 }
 
 impl Default for ShapeProperties {
@@ -68,18 +73,19 @@ impl ShapeProperties {
     pub fn is_double_faced(&self) -> bool {
         self.double_faced
     }
-    /// AddMaterial: returns the new number of materials, None at
-    /// [MAX_MATERIALS].
-    pub fn add_material(&mut self, material: Material) -> Option<usize> {
+    /// AddMaterial: shapes that get the same `Arc` share the material. Returns
+    /// the new number of materials, None at [MAX_MATERIALS].
+    pub fn add_material(&mut self, material: impl Into<Arc<Material>>) -> Option<usize> {
         (self.materials.len() < MAX_MATERIALS).then(|| {
-            self.materials.push(material);
+            self.materials.push(material.into());
             self.materials.len()
         })
     }
     /// SetMaterial: replaces material `i`, or adds the first one when the
     /// list is empty and `i` is 0. C++ ignores any other index; the port
     /// returns None.
-    pub fn set_material(&mut self, i: usize, material: Material) -> Option<()> {
+    pub fn set_material(&mut self, i: usize, material: impl Into<Arc<Material>>) -> Option<()> {
+        let material = material.into();
         if i == 0 && self.materials.is_empty() {
             self.materials.push(material);
             return Some(());
@@ -89,10 +95,10 @@ impl ShapeProperties {
     }
     /// GetMaterial: None past the end, where C++ reads out of bounds.
     pub fn material(&self, i: usize) -> Option<&Material> {
-        self.materials.get(i)
+        self.materials.get(i).map(Arc::as_ref)
     }
     /// GetMaterials.
-    pub fn materials(&self) -> &[Material] {
+    pub fn materials(&self) -> &[Arc<Material>] {
         &self.materials
     }
     /// GetNumMaterials.
@@ -190,35 +196,43 @@ impl ModelFileShape {
 
 /// The curve of a [LineShape]. ChLineBezier bounds its knots; every other
 /// ChLine keeps the empty box of ChGeometry::GetBoundingBox.
-#[derive(Clone)]
-pub enum ShapeLine {
-    Bezier(Arc<LineBezier>),
-    Other(Arc<dyn Line + Send + Sync>),
-}
-
-impl std::fmt::Debug for ShapeLine {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            Self::Bezier(line) => f.debug_tuple("Bezier").field(line).finish(),
-            Self::Other(_) => f.write_str("Other"),
-        }
-    }
-}
+#[derive(Clone, Debug)]
+pub struct ShapeLine(Arc<AnyGeometry>);
 
 impl ShapeLine {
-    /// The curve as a ChLine.
-    pub fn line(&self) -> &(dyn Line + Send + Sync) {
-        match self {
-            Self::Bezier(line) => line.as_ref(),
-            Self::Other(line) => line.as_ref(),
-        }
+    /// None for a geometry that is not a ChLine.
+    pub fn new(line: impl Into<Arc<AnyGeometry>>) -> Option<Self> {
+        let line = line.into();
+        line.is_closed()?;
+        Some(Self(line))
+    }
+    /// The curve with its class.
+    pub fn geometry(&self) -> &Arc<AnyGeometry> {
+        &self.0
+    }
+    /// The curve as a ChLine; None for an empty path or Bezier line and for a
+    /// cam, whose motion law the geometry does not hold.
+    pub fn line(&self) -> Option<&dyn Line> {
+        self.0.as_line()
     }
     /// GetBoundingBox of the curve.
     pub fn bounding_box(&self) -> Aabb {
-        match self {
-            Self::Bezier(line) => line.knot_bounds(),
-            Self::Other(_) => Aabb::default(),
+        match self.0.as_ref() {
+            AnyGeometry::Bezier(Some(line)) => line.knot_bounds(),
+            _ => Aabb::default(),
         }
+    }
+}
+
+impl From<LineBezier> for ShapeLine {
+    fn from(line: LineBezier) -> Self {
+        Self(AnyGeometry::Bezier(Some(line)).into())
+    }
+}
+
+impl From<Piece> for ShapeLine {
+    fn from(piece: Piece) -> Self {
+        Self(AnyGeometry::Piece(piece, false).into())
     }
 }
 
@@ -469,7 +483,7 @@ impl TriangleMeshShape {
 pub struct Camera {
     position: Vec3,
     aim_point: Vec3,
-    up_vector: Vec3,
+    pub(super) up_vector: Vec3,
     angle: f64,
     fov: f64,
     hv_ratio: f64,
