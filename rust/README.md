@@ -2150,8 +2150,8 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   tables they do too, except near the fastest swing of the pose phase and
   at the change from Hold to Start, where they stay within 7.0e-10.
   `motorAngles()` gives `GetMotorAngles` and `GetMotorOmegas`. The angles
-  have no limit, so a wheel in angle mode turns on; an angle may change by up
-  to 3/4 of pi in a step.
+  have no limit, so a wheel in angle mode turns on; a setpoint that jumps by
+  more than pi in a step turns it the short way, as compiled.
 - `limbs()` gives the bodies, the wheel position and angular velocity, the
   contact force on the wheel and the eight motor torques of each limb. The
   C++ torques also hold the moment of the joint force about the position

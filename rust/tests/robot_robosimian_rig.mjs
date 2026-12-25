@@ -139,18 +139,21 @@ for (const [kind, friction, bounds] of [[2, 0.6, [1e-7, 1e-4, 0.1]], [6, 0.1, [7
     console.log(`robot-robosimian-rig ${kind === 2 ? "smooth" : "rigid"}: ${expected.length} samples, largest errors ${worst}`);
 }
 
-{
-    const robot = await flying("angle"), worst = [0], expected = rows(3);
-    for (const v of expected) {
+// The motor of wheel FR in angle mode: 100 and -100 rad/s, then setpoints that jump by up to 1.3 pi in a step.
+const jumps = [0, 2.8, 0, -2.8, 1.2, -2.8, 1.5, 5];
+for (const [kind, count, angle] of [[3, 90, (_, t) => 100 * t], [7, 90, (_, t) => -100 * t], [8, 40, i => jumps[Math.floor(i / 5)]]]) {
+    const robot = await flying("angle"), worst = [0], expected = rows(kind);
+    assert.equal(expected.length, count);
+    expected.forEach((v, i) => {
         const { time } = robot.state();
-        robot.activate("FR", 7, time, 100 * time);
+        robot.activate("FR", 7, time, angle(i, time));
         robot.step(1e-3);
         const { bodies } = robot.state();
         near("turns", [...bodies[0].position, ...sign(bodies[11].rotation, v.slice(5, 9)), robot.motorAngles().angles[0][7]],
             v.slice(2), 1e-10, worst, 0);
-    }
-    assert.ok(Math.abs(expected.at(-1)[9]) > 8.8);
-    console.log(`robot-robosimian-rig turns: ${expected.length} samples, largest error ${worst}`);
+    });
+    if (kind < 8) assert.ok(Math.abs(expected.at(-1)[9]) > 8.8);
+    console.log(`robot-robosimian-rig turns, kind ${kind}: ${count} samples, largest error ${worst}`);
 }
 
 {

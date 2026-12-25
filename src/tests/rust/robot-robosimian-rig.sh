@@ -16,6 +16,8 @@
 #     then the position and the contact force of each wheel.
 #   kind 3, ANGLE wheels in the air: wheel motor of limb FR at 100 rad/s times the time, 90 steps of 1 ms: 3, step, chassis
 #     position, wheel rotation wxyz (REF), wheel motor angle.
+#   kind 7, as kind 3 with -100 rad/s.
+#   kind 8, as kind 3 with a setpoint that jumps by up to 1.3 pi in a step and rests for 5 steps, 40 steps.
 #   kind 4, RS_WheelDD "dd" at (-0.42943, -0.19252, 0.0638), rpy (0, 1.5708, -1.5708) on the falling robot, chassis turned as in
 #     kind 0 and spinning at 1 rad/s about its X axis, 20 steps of 1 ms: 4, step, mass, position and rotation wxyz (REF),
 #     velocity, angular velocity.
@@ -175,7 +177,14 @@ void Drop(ChSystem& sys, int kind, double top, float friction) {
     }
 }
 
-void Turns() {
+double Ramp(int, double t) { return 100 * t; }
+double Back(int, double t) { return -100 * t; }
+double Jump(int step, double) {
+    const double values[] = {0, 2.8, 0, -2.8, 1.2, -2.8, 1.5, 5};
+    return values[step / 5];
+}
+
+void Turns(int kind, int steps, double (*angle)(int, double)) {
     ChSystemNSC sys;
     Setup(sys);
     RoboSimian robot(&sys, true, false);
@@ -183,10 +192,10 @@ void Turns() {
     robot.SetMotorActuationMode(ActuationMode::ANGLE);
     robot.Initialize(flight);
     robot.EnableCollision(CollisionFlags::NONE);
-    for (int step = 0; step < 90; ++step) {
-        robot.Activate(FR, "joint8", sys.GetChTime(), 100 * sys.GetChTime());
+    for (int step = 0; step < steps; ++step) {
+        robot.Activate(FR, "joint8", sys.GetChTime(), angle(step, sys.GetChTime()));
         robot.DoStepDynamics(dt);
-        std::cout << "3," << step;
+        std::cout << kind << ',' << step;
         Put(robot.GetChassisPos());
         Put(robot.GetWheelBody(FR)->GetFrameRefToAbs().GetRot());
         std::cout << ',' << robot.GetWheelAngle(FR) << '\n';
@@ -232,7 +241,9 @@ int main() {
     Drop(smooth, 2, -1.218, 0.6f);
     ChSystemNSC rigid;
     Drop(rigid, 6, -1.218, 0.1f);
-    Turns();
+    Turns(3, 90, Ramp);
+    Turns(7, 90, Back);
+    Turns(8, 40, Jump);
     DirectDrive();
 }
 CPP

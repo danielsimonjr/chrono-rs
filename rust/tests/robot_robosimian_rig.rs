@@ -327,16 +327,16 @@ fn non_smooth_contacts_match_the_compiled_steps() {
     println!("robot-robosimian-rig rigid: 10 samples, largest errors {worst:?}");
 }
 
-#[test]
-fn wheel_angle_over_several_turns_matches_the_compiled_motor() {
+// The motor of wheel FR follows `setpoint(step, time)`; the rows of `kind` hold the compiled wheel.
+fn turn_the_wheel(kind: f64, setpoint: impl Fn(usize, f64) -> f64) -> (Vec<f64>, [f64; 3]) {
     let mut robot = flying(ActuationMode::Angle);
     let groups = [(0, 1e-11), (3, 1e-10), (7, 1e-10)];
     let mut worst = [0.; 3];
-    let expected = rows(3.);
-    for v in &expected {
+    let mut angles = Vec::new();
+    for (step, v) in rows(kind).iter().enumerate() {
         let time = robot.time();
         robot
-            .activate(Limb::FrontRight, 7, time, 100. * time)
+            .activate(Limb::FrontRight, 7, time, setpoint(step, time))
             .unwrap();
         robot.step(STEP).unwrap();
         let wheel = robot.wheel_body(Limb::FrontRight);
@@ -352,12 +352,34 @@ fn wheel_angle_over_several_turns_matches_the_compiled_motor() {
         );
         row.push(robot.motor_angles(Limb::FrontRight)[7]);
         check("turns", &row, &v[2..], &groups, &mut worst);
+        angles.push(v[9]);
     }
-    assert!(expected.last().unwrap()[9].abs() > 8.8);
-    println!(
-        "robot-robosimian-rig turns: {} samples, largest errors {worst:?}",
-        expected.len()
-    );
+    (angles, worst)
+}
+
+#[test]
+fn wheel_angle_over_several_turns_matches_the_compiled_motor() {
+    for (kind, rate) in [(3., 100.), (7., -100.)] {
+        let (angles, worst) = turn_the_wheel(kind, |_, time| rate * time);
+        assert_eq!(angles.len(), 90);
+        assert!(-angles[89] * rate.signum() > 8.8);
+        println!("robot-robosimian-rig {rate} rad/s: 90 samples, largest errors {worst:?}");
+    }
+}
+
+// A setpoint that jumps by more than pi in one step turns the wheel the short way, as compiled: the
+// angle then differs from the setpoint by whole turns.
+#[test]
+fn a_jump_of_the_wheel_angle_matches_the_compiled_motor() {
+    const VALUES: [f64; 8] = [0., 2.8, 0., -2.8, 1.2, -2.8, 1.5, 5.];
+    let (angles, worst) = turn_the_wheel(8., |step, _| VALUES[step / 5]);
+    assert_eq!(angles.len(), 40);
+    let turns = [0, 0, 0, 0, 1, 0, 1, 2];
+    for (i, (value, turns)) in VALUES.iter().zip(turns).enumerate() {
+        let angle = f64::from(turns) * std::f64::consts::TAU - value;
+        assert!((angles[5 * i + 4] - angle).abs() < 1e-12);
+    }
+    println!("robot-robosimian-rig jumps: 40 samples, largest errors {worst:?}");
 }
 
 // The C++ gives pi/2 to four digits.

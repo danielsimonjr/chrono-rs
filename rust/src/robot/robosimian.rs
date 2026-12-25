@@ -766,8 +766,9 @@ impl RoboSimian {
     /// the drives, then one step of `step` seconds. An angle motor takes
     /// the setpoint value as its angle and the backward difference as its
     /// rate; a speed motor takes the value as its speed. The angles have no
-    /// limit. Rejects a step that is not positive and finite, an angle that changes by more
-    /// than 3/4 of pi in the step or a failed solve, and keeps the state.
+    /// limit; a setpoint that changes by more than pi in a step turns the motor the short way,
+    /// whole turns away from the setpoint, as compiled. Rejects a step that is not positive and
+    /// finite or a failed solve, and keeps the state.
     pub fn step(&mut self, step: f64) -> Result<(), RoboSimianError> {
         if !(step.is_finite() && step > 0.) {
             return Err(RoboSimianError::Step);
