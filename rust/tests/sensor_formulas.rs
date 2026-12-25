@@ -207,6 +207,14 @@ fn camera_filters_match_both_branches() {
     assert_eq!(Formulas::Cuda.grayscale(&input), image::grayscale(&input));
     for formulas in FORMULAS {
         assert!(formulas.grayscale(&input[1..]).is_none());
+        let mut frame = input.clone();
+        formulas
+            .camera_noise(CameraNoise::None, &mut frame, 1)
+            .unwrap();
+        assert_eq!(frame, input);
+        assert!(formulas
+            .camera_noise(CameraNoise::None, &mut frame[1..], 1)
+            .is_none());
         let noise = CameraNoise::Gaussian {
             mean: 0.,
             stdev: -1.,

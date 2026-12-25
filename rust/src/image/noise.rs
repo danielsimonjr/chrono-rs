@@ -4,6 +4,8 @@ use crate::noise::Generator;
 /// Independent noise on RGB channels scaled to the interval 0..=1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CameraNoise {
+    /// `NONE`: the image stays as it is.
+    None,
     /// Constant mean and nonnegative standard deviation.
     Gaussian { mean: f32, stdev: f32 },
     /// Zero mean, with variance `slope * channel + intercept`.
@@ -21,6 +23,7 @@ impl CameraNoise {
     pub fn apply(self, rgba: &mut [u8], seed: u32) -> Option<()> {
         super::pixels(rgba.len(), 4)?;
         let identity = match self {
+            Self::None => true,
             Self::Gaussian { mean, stdev } => {
                 if !mean.is_finite() || !stdev.is_finite() || stdev < 0. {
                     return None;
@@ -45,6 +48,7 @@ impl CameraNoise {
                 // A zero-variance channel still occupies its place in the stream.
                 let draw = rng.gaussian() as f32;
                 let noisy = match self {
+                    Self::None => f32::from(*channel) / 255.,
                     Self::Gaussian { mean, stdev } => {
                         let noise = draw * stdev + mean;
                         // The constant-noise kernel uses a double denominator.
