@@ -24,7 +24,7 @@ async function open(type, text, options) {
 }
 
 // Whole systems.
-for (const [name, constraints, stepper] of [["system-start", 11, 7], ["system-rigid", 11, 7], ["system-newmark", 2, 11], ["system-hht", 2, 12],
+for (const [name, constraints, stepper] of [["system-start", 11, 7], ["system-rigid", 11, 7], ["system-newmark", 2, 11], ["system-hht", 2, 12], ["system-springs", 5, 7],
     ["system-mixed", 3 * 5 + (6 + 6 + 7) + (6 + 6 + 8) + 2 + 2, 7], ["old-states"], ["old-internal"]]) {
     const file = await open("SYSTEM", cases[name]);
     const state = file.loadState();
@@ -223,4 +223,4 @@ for (const [name, text, c] of [["missing-item", cut(1), components()], ["missing
         console.log(`options of ${bytes.length} bytes: ${mebibytes.toFixed(1)} MiB`);
     }
 }
-console.log("io_checkpoint_ascii: 11 files equal byte for byte, 14 messages");
+console.log("io_checkpoint_ascii: 12 files equal byte for byte, 14 messages");

@@ -1301,6 +1301,13 @@ export async function createSystem(source, gravity = [0, 0, 0]) {
     return rigidApi(await instantiate(source), gravity, { standalone: true });
 }
 
+// The value of a { value } or { error } record.
+function recordValue(wasm, size) {
+    const { value, error } = JSON.parse(exchangeText(wasm, size));
+    if (error !== undefined) throw new RangeError(error);
+    return value;
+}
+
 function saveCheckpoint(wasm, kind) {
     return readBytes(wasm, wasm.checkpoint_save(kind));
 }
@@ -2346,6 +2353,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 counts.removed = removedBodies(wasm, counts.bodies);
                 registeredPair = registeredPoint = display = onProximity = null;
                 counts.scanGeneration = {};
+            },
+        } : {}),
+        // ChCheckpoint::Save(ChSystem*) and Load(ChSystem*): the state of the system as the text of the SYSTEM file of
+        // ChCheckpointASCII, which a ChSystem of the same model reads, and the state of such a file in this system. The
+        // file holds no model: build the same bodies, joints and links first, at most 8192 together. The error of a
+        // refused system or file has the text of the C++ exception, and the system is unchanged.
+        ...(typeof wasm.system_save_checkpoint === "function" ? {
+            saveSystemCheckpoint: () => recordValue(wasm, wasm.system_save_checkpoint()),
+            loadSystemCheckpoint(text) {
+                check(typeof text === "string" && text.length > 0 && text.length <= 16 * 1024 * 1024);
+                writeText(wasm, text);
+                recordValue(wasm, wasm.system_load_checkpoint());
             },
         } : {}),
         get time() { return wasm.time(); },
@@ -27604,9 +27623,7 @@ export async function createCheckpointFile(source, type, { compiledQuirks = fals
             (_, v) => (Object.is(v, -0) ? "-0" : v));
         const head = encoder.encode(options);
         writeBytes(wasm, head, encoder.encode(text));
-        const { value: result, error } = JSON.parse(exchangeText(wasm, wasm.chrono_io_checkpoint(head.length)));
-        if (error !== undefined) throw new RangeError(error);
-        return result;
+        return recordValue(wasm, wasm.chrono_io_checkpoint(head.length));
     }
     const save = method => value => {
         const added = call(`Save${method}`, value);

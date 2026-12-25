@@ -3913,6 +3913,29 @@ states of a `ChLinkTSDA` in a column that it cannot read back (ChCheckpointASCII
 are written on one line and read in both forms; `compiledQuirks: true` keeps the column. A native file has
 at most 64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
 
+`System::save_checkpoint` and `load_checkpoint`, `saveSystemCheckpoint` and `loadSystemCheckpoint` in
+JavaScript, are `Save(ChSystem*)` and `Load(ChSystem*)`: the `SYSTEM` file of a real system.
+
+```js
+const text = system.saveSystemCheckpoint();
+const next = await build();               // the same bodies, joints and links in the same order
+next.loadSystemCheckpoint(text);          // the next steps are those of system, to the bit
+```
+
+The files of C++ load, are written again byte for byte and continue as C++ does. The file holds the
+states and accelerations, the quaternion derivatives of the bodies, the turns of the torsion links, the
+multipliers and the history of an implicit timestepper. It holds no model, no contacts and no body
+accumulators, as in C++: use `checkpoint` to continue a run with contacts to the bit. A body of the port stores its
+angular velocity and acceleration in world axes. Where rounding does not give them back from the
+derivatives, one more line holds them, which C++ skips.
+
+Bodies, springs, torsion links, body loads, elastic bushings, markers, forces, and distance, ball,
+revolute, universal, fixed and prismatic joints are supported. Other content is refused by name:
+drives and other joints, shafts, hydraulics, wheels, SCM terrain, external dynamics, feeders, custom
+loads, plastic bushings, allowed sleeping and compiled quirks. After a step the port keeps the multipliers
+of rods, `ChLinkLockLock` and `ChLinkLockSpherical` only, so the file has zeros for the other joints; no
+step reads them. In JavaScript a system has at most 8192 bodies and links and a text at most 16 MiB.
+
 ### Sparse solves, vehicle drivers and broadcasts
 
 - `createDirectSolver` accepts `symmetricLower: true` to mirror lower

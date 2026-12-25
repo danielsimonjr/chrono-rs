@@ -50,6 +50,7 @@ fn system_files_are_equal_byte_for_byte() {
         ("system-rigid", 35, 11, 7),
         ("system-newmark", 21, 2, 11),
         ("system-hht", 21, 2, 12),
+        ("system-springs", 14, 5, 7),
         ("system-mixed", 85, mixed, 7),
         ("old-states", 35, 0, -1),
         ("old-internal", 35, 0, -1),

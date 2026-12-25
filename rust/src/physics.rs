@@ -1260,6 +1260,7 @@ pub struct System {
     // (ChBody::IntStateScatterAcceleration); empty otherwise.
     step_qddot: Vec<Option<Quat>>,
     collision_engine: collision_system::Engine,
+    loaded_multipliers: Option<system_checkpoint::LoadedMultipliers>,
 }
 
 impl Default for System {
@@ -1348,6 +1349,7 @@ impl System {
             forces: Vec::new(),
             step_qddot: Vec::new(),
             collision_engine: collision_system::Engine::default(),
+            loaded_multipliers: None,
         }
     }
 
@@ -3287,6 +3289,7 @@ impl System {
 mod body_frame;
 mod checkpoint;
 mod shafts;
+mod system_checkpoint;
 pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
 mod force;
 pub use force::{

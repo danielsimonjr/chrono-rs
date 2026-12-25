@@ -3,6 +3,7 @@
 # The files that ChCheckpointASCII writes for whole systems and for lists of components, from the real classes.
 # cases.txt holds blocks "@ NAME" and the text of the file, or of the record, up to the next "@" line:
 #   system-NAME        SYSTEM file: rigid (at time 0 and after 40 steps), newmark (rods, 12 steps), hht (rods, 25 steps),
+#                      springs (a spring, a rotational spring after more than one turn and a revolute joint, 60 steps),
 #                      mixed (springs, motors, gear and pulley, 60 steps)
 #   end-NAME           the bodies of the uninterrupted run 20 steps later: position, rotation, velocity, local spin.
 #                      The generator fails when the run that continues from the file has other values
@@ -166,6 +167,29 @@ void Rigid(ChSystem& sys) {
     auto weld = chrono_types::make_shared<ChLinkLockLock>();
     weld->Initialize(arm, tip, ChFramed(ChVector3d(0.1, 0.9, 2.2), QuatFromAngleY(-0.6)));
     sys.AddLink(weld);
+}
+
+// A turning wheel with a rotational spring, between a spring and a joint in the list of links, and a body on the spring.
+void Springs(ChSystem& sys) {
+    sys.SetGravitationalAcceleration(ChVector3d(0, -9.8, 0));
+    auto ground = Add(sys, 1, VNULL);
+    ground->SetFixed(true);
+    auto wheel = Add(sys, 1, VNULL);
+    wheel->SetAngVelLocal(ChVector3d(0, 0, 130));
+    auto bob = Add(sys, 1, ChVector3d(1.2, -0.5, 0.3));
+    bob->SetAngVelLocal(ChVector3d(0.5, 0.25, -1));
+    auto spring = chrono_types::make_shared<ChLinkTSDA>();
+    spring->Initialize(bob, ground, false, bob->GetPos(), ChVector3d(1, 1, 0));
+    spring->SetRestLength(1);
+    spring->SetSpringCoefficient(50);
+    sys.AddLink(spring);
+    auto rsda = chrono_types::make_shared<ChLinkRSDA>();
+    rsda->Initialize(wheel, ground, ChFramed());
+    rsda->SetSpringCoefficient(1);
+    sys.AddLink(rsda);
+    auto revolute = chrono_types::make_shared<ChLinkLockRevolute>();
+    revolute->Initialize(wheel, ground, ChFramed());
+    sys.AddLink(revolute);
 }
 
 // The number of states of the spring in Mixed, 1 or 2.
@@ -433,6 +457,7 @@ int main(int argc, char** argv) {
     RunSystem("rigid", Rigid, 40, h, Stepper::EULER_IMPLICIT_LINEARIZED);
     RunSystem("newmark", Rods, 12, h, Stepper::NEWMARK);
     RunSystem("hht", Rods, 25, h, Stepper::HHT);
+    RunSystem("springs", Springs, 60, 1e-3, Stepper::EULER_IMPLICIT_LINEARIZED);
     RunSystem("mixed", [](ChSystem& s) { Mixed(s); }, 60, 1e-3, Stepper::EULER_IMPLICIT_LINEARIZED);
 
     // Older files.
@@ -638,6 +663,10 @@ int main(int argc, char** argv) {
         std::string t = Slurp(File("rigid"));
         Spill("short", t.substr(0, t.rfind(' ')) + "\n");
         Load("short", Rigid);
+    });
+    Error("further-line", [&]() {
+        Spill("further", Slurp(File("rigid")) + "3 1 2 3\n");
+        Load("further", Rigid);
     });
     Error("format", [&]() { throw std::runtime_error(ChCheckpoint::GetFormatAsString(ChCheckpoint::Format::ASCII)); });
     Error("system", [&]() { throw std::runtime_error(ChCheckpoint::GetTypeAsString(Type::SYSTEM)); });

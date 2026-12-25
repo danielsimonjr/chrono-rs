@@ -1,0 +1,634 @@
+//! ChCheckpoint::Save and Load of a whole system against the SYSTEM files of src/tests/rust/io-checkpoint-ascii.sh.
+//! Tolerance, declared before the comparison: files are equal byte for byte and continued runs to the bit.
+use chrono_rs::{
+    chrono_checkpoint::BodyState,
+    chrono_io::{
+        checkpoint::{Checkpoint, Error, SystemState, Type as FileType},
+        checkpoint_block::{CheckpointEntry, CheckpointWriter},
+    },
+    drive::Drive,
+    joints::{Joint, Mode, Rotation},
+    loads::{Bushing, Modulation},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, CompiledQuirks, Force, Marker, System},
+    timestepper::{ImplicitControls, TimestepperKind, Type},
+};
+
+const TABLE: &str = include_str!("io-checkpoint-ascii.txt");
+
+fn case(name: &str) -> &'static str {
+    let head = format!("@ {name}\n");
+    let start = TABLE.find(&head).unwrap() + head.len();
+    let end = TABLE[start..].find("@ ").map_or(TABLE.len(), |n| start + n);
+    &TABLE[start..end]
+}
+
+fn turn(angle: f64, x: f64, y: f64, z: f64) -> Quat {
+    let axis = Vec3::new(x, y, z);
+    Quat::from_axis_angle(axis * (1. / axis.norm()), angle)
+}
+
+/// ChQuaternion::Cross with its order of the sums, which decides the last digit of a file.
+fn cross(a: Quat, b: Quat) -> Quat {
+    Quat::new(
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,
+        a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z,
+        a.w * b.z + a.z * b.w - a.y * b.x + a.x * b.y,
+    )
+}
+
+/// `rate` is twice the derivative of the quaternion.
+fn add(sys: &mut System, mass: f64, position: Vec3, rotation: Quat, velocity: Vec3, rate: Quat) {
+    let mut body = Body::new(mass, position).unwrap();
+    body.inertia = Vec3::new(0.2, 0.3, 0.45) * mass;
+    // As in ChBody, the second derivative stays zero until the first step.
+    body.set_rot_dt(rate).unwrap();
+    let state = BodyState {
+        position,
+        orientation: rotation,
+        velocity,
+        orientation_rate: Quat::new(0.5 * rate.w, 0.5 * rate.x, 0.5 * rate.y, 0.5 * rate.z),
+    };
+    state.apply(&mut body).unwrap();
+    sys.add_body(body);
+}
+
+/// A body with the angular velocity `spin` in its own axes, in rad/s.
+fn local(sys: &mut System, mass: f64, p: Vec3, q: Quat, v: Vec3, spin: Vec3) {
+    let rate = cross(q, Quat::from_scalar_vector(0., spin));
+    add(sys, mass, p, q, v, rate);
+}
+
+fn rods() -> System {
+    let v = Vec3::new;
+    let none = Quat::IDENTITY;
+    let mut sys = System::new(v(0.3, -9.81, 0.7));
+    local(&mut sys, 1., Vec3::ZERO, none, Vec3::ZERO, Vec3::ZERO);
+    sys.body_mut(0).unwrap().fixed = true;
+    let (p, q) = (v(0.8, -0.1, 0.2), turn(0.7, 1., 2., -1.));
+    local(&mut sys, 1.5, p, q, v(0., 0.4, 0.8), v(1.5, -0.5, 2.5));
+    let (p, q) = (v(-2., 1., 0.5), turn(-1.1, 0., 1., 3.));
+    local(&mut sys, 2., p, q, v(0.1, 3., -0.2), v(3., 0.2, -0.4));
+    let p = v(1.9, -0.4, 0.1);
+    local(&mut sys, 0.7, p, none, Vec3::ZERO, v(-1., 2., 0.5));
+    for (a, b, pa, pb) in [
+        (0, 1, Vec3::ZERO, v(0.8, -0.1, 0.2)),
+        (1, 3, v(0.9, -0.1, 0.2), v(1.8, -0.4, 0.1)),
+    ] {
+        let length = (pa - pb).norm();
+        let rod = Joint::distance_at(a, b, pa, pb, length, Mode::Rod, sys.bodies()).unwrap();
+        sys.joints.push(rod);
+    }
+    sys
+}
+
+fn rigid() -> System {
+    let v = Vec3::new;
+    let mut sys = rods();
+    let q = turn(0.4, 2., -1., 1.);
+    local(
+        &mut sys,
+        1.2,
+        v(0., 0.5, 2.),
+        q,
+        Vec3::ZERO,
+        v(0.5, 1., -0.25),
+    );
+    let w = sys.bodies()[4].angular_velocity;
+    sys.body_mut(4).unwrap().velocity = w.cross(v(0., 0.5, 0.));
+    let q = turn(-0.9, 1., 1., 5.);
+    let rate = cross(Quat::from_scalar_vector(0., w), q);
+    add(
+        &mut sys,
+        0.4,
+        v(0.1, 1., 2.3),
+        q,
+        w.cross(v(0.1, 1., 0.3)),
+        rate,
+    );
+    let frame = Frame::new(v(0., 0., 2.), turn(0.3, 1., 0., 0.));
+    let ball = Joint::lock_spherical_frame(4, 0, frame, sys.bodies()).unwrap();
+    let mut lock = Joint::weld_at(4, 5, v(0.1, 0.9, 2.2), sys.bodies()).unwrap();
+    if let Joint::Anchored { rotation, .. } = &mut lock {
+        let axes = turn(-0.6, 0., 1., 0.);
+        let local = |i: usize| sys.bodies()[i].orientation.conjugate() * axes;
+        *rotation = Rotation::LockFixed {
+            marker_a: local(4),
+            marker_b: local(5),
+        };
+    }
+    sys.joints.extend([ball, lock]);
+    sys
+}
+
+/// A spring, a torsion link and a revolute joint, added in this order.
+fn springs() -> System {
+    let v = Vec3::new;
+    let none = Quat::IDENTITY;
+    let mut sys = System::new(v(0., -9.8, 0.));
+    local(&mut sys, 1., Vec3::ZERO, none, Vec3::ZERO, Vec3::ZERO);
+    sys.body_mut(0).unwrap().fixed = true;
+    local(&mut sys, 1., Vec3::ZERO, none, Vec3::ZERO, v(0., 0., 130.));
+    let p = v(1.2, -0.5, 0.3);
+    local(&mut sys, 1., p, none, Vec3::ZERO, v(0.5, 0.25, -1.));
+    sys.add_link(chrono_rs::physics::Spring {
+        a: 2,
+        b: 0,
+        local_a: Vec3::ZERO,
+        local_b: v(1., 1., 0.),
+        rest_length: 1.,
+        stiffness: 50.,
+        damping: 0.,
+    })
+    .unwrap();
+    let z = v(0., 0., 1.);
+    sys.add_torsion(1, 0, z, 1., 0., 0.).unwrap();
+    let hinge = Joint::lock_revolute(1, 0, Frame::IDENTITY, sys.bodies()).unwrap();
+    sys.joints.push(hinge);
+    sys
+}
+
+fn with(mut sys: System, kind: Type) -> System {
+    sys.set_timestepper_type(kind).unwrap();
+    if kind == Type::Hht {
+        let controls = ImplicitControls {
+            max_iterations: 50,
+            state_tolerance: 1e-7,
+            multiplier_tolerance: 1e-7,
+            ..Default::default()
+        };
+        let kind = TimestepperKind::Hht { alpha: -0.2 };
+        sys.set_implicit_stepper(kind, controls).unwrap();
+    }
+    sys
+}
+
+struct Scene {
+    name: &'static str,
+    make: fn() -> System,
+    steps: usize,
+    h: f64,
+}
+
+const SCENES: [Scene; 5] = [
+    Scene {
+        name: "start",
+        make: rigid,
+        steps: 0,
+        h: 1e-2,
+    },
+    Scene {
+        name: "rigid",
+        make: rigid,
+        steps: 40,
+        h: 1e-2,
+    },
+    Scene {
+        name: "newmark",
+        make: || with(rods(), Type::Newmark),
+        steps: 12,
+        h: 1e-2,
+    },
+    Scene {
+        name: "hht",
+        make: || with(rods(), Type::Hht),
+        steps: 25,
+        h: 1e-2,
+    },
+    Scene {
+        name: "springs",
+        make: springs,
+        steps: 60,
+        h: 1e-3,
+    },
+];
+
+fn state_bits(sys: &System) -> Vec<u64> {
+    let body = |b: &Body| {
+        let (p, q, v) = (b.position, b.orientation, b.velocity);
+        let (w, a, e) = (b.angular_velocity, b.acceleration, b.angular_acceleration);
+        [
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z, a.x, a.y, a.z, e.x,
+            e.y, e.z,
+        ]
+    };
+    let mut out: Vec<f64> = sys.bodies().iter().flat_map(body).collect();
+    out.push(sys.time());
+    out.into_iter().map(f64::to_bits).collect()
+}
+
+fn run(sys: &mut System, steps: usize, h: f64) {
+    for _ in 0..steps {
+        sys.step(h).unwrap();
+    }
+}
+
+#[test]
+fn a_loaded_file_of_cpp_is_written_again_byte_for_byte() {
+    for scene in SCENES {
+        let text = case(&format!("system-{}", scene.name));
+        let mut sys = (scene.make)();
+        sys.load_checkpoint(text).unwrap();
+        assert_eq!(sys.save_checkpoint().unwrap(), text, "{}", scene.name);
+    }
+}
+
+#[test]
+fn a_new_system_writes_the_file_of_cpp() {
+    assert_eq!(rigid().save_checkpoint().unwrap(), case("system-start"));
+}
+
+#[test]
+fn a_restored_system_continues_to_the_bit() {
+    for Scene {
+        name,
+        make,
+        steps,
+        h,
+    } in SCENES
+    {
+        for before in [1, steps] {
+            let mut sys = make();
+            run(&mut sys, before, h);
+            let text = sys.save_checkpoint().unwrap();
+            let mut copy = make();
+            copy.load_checkpoint(&text).unwrap();
+            assert_eq!(state_bits(&copy), state_bits(&sys), "{name} {before}");
+            assert_eq!(copy.save_checkpoint().unwrap(), text, "{name} {before}");
+            for step in 0..20 {
+                run(&mut sys, 1, h);
+                run(&mut copy, 1, h);
+                assert_eq!(
+                    state_bits(&copy),
+                    state_bits(&sys),
+                    "{name} {before} {step}"
+                );
+            }
+            assert_eq!(
+                copy.save_checkpoint().unwrap(),
+                sys.save_checkpoint().unwrap()
+            );
+        }
+    }
+}
+
+/// The largest relative difference, or the absolute one below 1.
+fn far(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let far = |(a, b): (&f64, &f64)| (a - b).abs() / b.abs().max(1.);
+    a.iter().zip(b).map(far).fold(0., f64::max)
+}
+
+#[test]
+fn a_loaded_file_of_cpp_continues_as_cpp() {
+    // Measured: 6.1e-14 (the rods with Newmark).
+    const TOLERANCE: f64 = 6e-13;
+    for Scene { name, make, h, .. } in SCENES {
+        let mut sys = make();
+        sys.load_checkpoint(case(&format!("system-{name}")))
+            .unwrap();
+        run(&mut sys, 20, h);
+        for (body, row) in sys
+            .bodies()
+            .iter()
+            .zip(case(&format!("end-{name}")).lines())
+        {
+            let c: Vec<f64> = row.split(' ').map(|w| w.parse().unwrap()).collect();
+            let (p, q, v) = (body.position, body.orientation, body.velocity);
+            let w = q.conjugate().rotate(body.angular_velocity);
+            let own = [
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+            ];
+            let error = far(&own, &c);
+            assert!(error <= TOLERANCE, "{name} {error:e}");
+        }
+    }
+}
+
+fn read(text: &str) -> SystemState {
+    let mut file = Checkpoint::new(FileType::System, false);
+    file.read_file(text).unwrap();
+    let [np, nv] = file.counts();
+    file.load_state(np, nv).unwrap()
+}
+
+#[test]
+fn a_run_reaches_the_values_of_the_file_of_cpp() {
+    for Scene {
+        name,
+        make,
+        steps,
+        h,
+    } in SCENES
+    {
+        let mut sys = make();
+        run(&mut sys, steps, h);
+        let own = read(&sys.save_checkpoint().unwrap());
+        let cpp = read(case(&format!("system-{name}")));
+        let (a, b) = (own.internal.unwrap(), cpp.internal.unwrap());
+        let (ha, mut hb) = (a.history.unwrap(), b.history.unwrap());
+        if name == "springs" {
+            // The port keeps no multipliers of a revolute joint: C++ has the weight of the wheel.
+            assert_eq!(hb.multipliers, [0., 9.8, 0., 0., 0.]);
+            hb.multipliers.fill(0.);
+        }
+        // Measured: 1.5e-14, 2.0e-13, 3.1e-12 and 5.3e-12.
+        for (what, error, tolerance) in [
+            ("x", far(&own.x, &cpp.x), 1.5e-13),
+            ("v", far(&own.v, &cpp.v), 2e-12),
+            ("a", far(&a.acceleration, &b.acceleration), 3e-11),
+            ("L", far(&ha.multipliers, &hb.multipliers), 5e-11),
+        ] {
+            assert!(error <= tolerance, "{name} {what} {error:e}");
+        }
+        // The turns of the torsion link and the history of HHT.
+        assert_eq!(
+            (ha.timestepper, ha.stepper),
+            (hb.timestepper, hb.stepper),
+            "{name}"
+        );
+        let [own, cpp] = [&a.items, &b.items].map(|items| {
+            let number = |e: &CheckpointEntry| match e {
+                CheckpointEntry::Number(v) => *v,
+                other => panic!("{other:?}"),
+            };
+            items.entries().iter().map(number).collect::<Vec<_>>()
+        });
+        // Measured: 3.8e-12, a second derivative of a quaternion.
+        let error = far(&own, &cpp);
+        assert!(error <= 3e-11, "{name} items {error:e}");
+    }
+}
+
+/// An elastic bushing between body `a` and the ground.
+fn elastic(sys: &System, a: usize) -> Bushing {
+    let diagonal =
+        |v: f64| std::array::from_fn(|i| std::array::from_fn(|j| if i == j { v } else { 0. }));
+    let frame = Frame::new(Vec3::new(0.5, 0., 0.), Quat::IDENTITY);
+    Bushing::new(a, 0, frame, diagonal(1e2), diagonal(1.), sys.bodies()).unwrap()
+}
+
+/// Every supported kind of content, some of it removed again.
+fn every() -> System {
+    let v = Vec3::new;
+    let mut sys = springs();
+    let (x, y, z) = (v(1., 0., 0.), v(0., 1., 0.), v(0., 0., 1.));
+    // Bodies 3 to 9, one of them fixed and turning, and one removed.
+    for i in 0..7 {
+        let p = v(3. + f64::from(i), 0., 0.2);
+        let spin = v(0.3, -0.2, 0.1 * f64::from(i));
+        local(
+            &mut sys,
+            1.5,
+            p,
+            turn(0.3, 1., 2., f64::from(i)),
+            v(0., 0.1, 0.),
+            spin,
+        );
+    }
+    sys.body_mut(6).unwrap().fixed = true;
+    let at = |i: usize| v(i as f64, 0.1, 0.2);
+    let b = sys.bodies().to_vec();
+    let max = Joint::distance_at(9, 0, at(9), at(8), 1., Mode::MaxDistance, &b);
+    sys.add_torsion(3, 0, y, 2., 0.1, 0.).unwrap();
+    for joint in [
+        Joint::spherical(3, 0, at(3), &b),
+        Joint::revolute(3, 4, at(4), z, &b),
+        Joint::universal(4, 5, at(5), y, z, &b),
+        Joint::weld(8, 6, &b),
+        Joint::prismatic(5, 6, at(6), x, &b),
+        max,
+    ] {
+        sys.joints.push(joint.unwrap());
+    }
+    sys.add_torsion(5, 0, x, 1., 0.2, 0.3).unwrap();
+    sys.add_spring(9, 0, 5., 20., 0.5).unwrap();
+    assert!(sys.remove_torsion(1) && sys.remove_joint(4) && sys.remove_body(8));
+
+    let mount = elastic(&sys, 7);
+    sys.add_bushing(mount).unwrap();
+    let mut marker = Marker::new();
+    let ramp = Modulation::Ramp {
+        intercept: 0.1,
+        slope: 0.5,
+    };
+    assert!(marker.set_motion_law(0, ramp));
+    sys.add_marker(9, marker).unwrap();
+    let mut force = Force::new();
+    assert!(force.set_law(6, ramp));
+    let force = sys.add_force(9, force).unwrap();
+    assert!(sys.set_force_magnitude(force, 3.));
+    sys
+}
+
+#[test]
+fn every_supported_content_continues_to_the_bit() {
+    let (h, steps) = (1e-3, 30);
+    let mut sys = every();
+    run(&mut sys, steps, h);
+    let text = sys.save_checkpoint().unwrap();
+    // Bodies 1, 2, 3, 4, 5, 7 and 9 of 10; 5 + 3 + 5 + 4 + 5 + 1 constraints.
+    let state = read(&text);
+    assert_eq!((state.x.len(), state.v.len()), (49, 42));
+    let internal = state.internal.unwrap();
+    assert_eq!(internal.history.unwrap().multipliers.len(), 23);
+    // 9 bodies, and the first and the third torsion link at the places 1 and 8 of the list.
+    let entries = internal.items.entries();
+    let number = |i: usize| match entries[i] {
+        CheckpointEntry::Number(v) => v,
+        ref other => panic!("{other:?}"),
+    };
+    assert_eq!(number(0), 11.);
+    assert_eq!([number(1 + 90), number(1 + 94)], [10., 17.]);
+
+    let mut copy = every();
+    copy.load_checkpoint(&text).unwrap();
+    let marker = |s: &System| s.marker(0).unwrap().abs_frame();
+    let force = |s: &System| s.force(0).unwrap().state();
+    for step in 0..30 {
+        assert_eq!(state_bits(&copy), state_bits(&sys), "{step}");
+        assert_eq!(marker(&copy), marker(&sys), "{step}");
+        assert_eq!(force(&copy), force(&sys), "{step}");
+        run(&mut sys, 1, h);
+        run(&mut copy, 1, h);
+    }
+}
+
+#[test]
+fn every_timestepper_continues_to_the_bit() {
+    for kind in [
+        Type::EulerExplicitII,
+        Type::RungeKutta,
+        Type::Heun,
+        Type::Leapfrog,
+        Type::EulerImplicit,
+        Type::EulerImplicitLinearized,
+        Type::EulerImplicitProjected,
+        Type::Trapezoidal,
+        Type::TrapezoidalLinearized,
+        Type::Newmark,
+        Type::Hht,
+    ] {
+        let mut sys = with(rods(), kind);
+        run(&mut sys, 12, 1e-3);
+        let text = sys.save_checkpoint().unwrap();
+        let mut copy = with(rods(), kind);
+        copy.load_checkpoint(&text).unwrap();
+        run(&mut sys, 12, 1e-3);
+        run(&mut copy, 12, 1e-3);
+        assert_eq!(state_bits(&copy), state_bits(&sys), "{kind:?}");
+        // Another type takes the states and starts its own history.
+        let mut other = rods();
+        other.load_checkpoint(&text).unwrap();
+        run(&mut other, 1, 1e-3);
+    }
+}
+
+#[test]
+fn older_files_and_further_lines() {
+    let new = read(case("system-rigid"));
+    for name in ["old-states", "old-internal"] {
+        let mut sys = rigid();
+        sys.load_checkpoint(case(name)).unwrap();
+        let own = read(&sys.save_checkpoint().unwrap());
+        assert_eq!(own.x, new.x, "{name}");
+        // Measured: 4.4e-16 without the derivatives of the quaternions.
+        assert!(far(&own.v, &new.v) <= 4e-15, "{name}");
+        let a = |s: &SystemState| s.internal.as_ref().unwrap().acceleration.clone();
+        assert_eq!(a(&own) == a(&new), name == "old-internal");
+    }
+    // The port adds a line that C++ does not read. Without it the state is as close as rounding allows.
+    assert!(case("errors").contains("\nfurther-line none\n"));
+    let mut sys = rigid();
+    run(&mut sys, 40, 1e-2);
+    let text = sys.save_checkpoint().unwrap();
+    let end = text.trim_end().rfind('\n').unwrap() + 1;
+    assert_eq!(
+        text.lines().count(),
+        case("system-rigid").lines().count() + 1
+    );
+    let mut copy = rigid();
+    copy.load_checkpoint(&text[..end]).unwrap();
+    assert_ne!(state_bits(&copy), state_bits(&sys));
+    let [a, b] = [&copy, &sys].map(|s| {
+        let bits = state_bits(s);
+        bits.into_iter().map(f64::from_bits).collect::<Vec<_>>()
+    });
+    assert!(far(&a, &b) <= 1e-14);
+}
+
+#[test]
+fn refused_files_leave_the_system() {
+    let good = case("system-rigid");
+    let mut sys = rigid();
+    run(&mut sys, 3, 1e-2);
+    let before = (state_bits(&sys), sys.save_checkpoint().unwrap());
+    let mut refuse = |text: &str, message: Option<&str>| {
+        let error = sys.load_checkpoint(text).unwrap_err();
+        if let Some(name) = message {
+            let line = case("errors")
+                .lines()
+                .find(|l| l.split(' ').next() == Some(name));
+            assert_eq!(error.to_string(), line.unwrap()[name.len() + 1..]);
+        }
+        assert_eq!((state_bits(&sys), sys.save_checkpoint().unwrap()), before);
+    };
+    refuse(case("system-hht"), Some("states"));
+    refuse(case("component-every"), Some("file-type"));
+    refuse("", None);
+    refuse(
+        &good[..good.trim_end().rfind(' ').unwrap()],
+        Some("truncated"),
+    );
+    // A quaternion that has no unit length, a negative time and a value that is not finite.
+    refuse(&good.replacen("0.93", "0.13", 1), None);
+    let time = good.lines().nth(1).unwrap();
+    refuse(&good.replacen(time, "-1", 1), None);
+    let speed = good.lines().nth(38).unwrap();
+    refuse(&good.replacen(speed, "nan", 1), None);
+    // A derivative of the quaternion of body 1 that is not tangent to it.
+    for rate in [1e300, 1.] {
+        let mut state = read(good);
+        let items = &mut state.internal.as_mut().unwrap().items;
+        let mut entries = items.entries().to_vec();
+        entries[13] = CheckpointEntry::Number(rate);
+        *items = CheckpointWriter::from_entries(entries).unwrap();
+        let mut file = Checkpoint::new(FileType::System, false);
+        file.save_state(&state).unwrap();
+        refuse(&file.write_file(), None);
+    }
+    // The further line: malformed, another count of bodies, a flag that is none, a spin of another state.
+    let own = &before.1;
+    let end = own.trim_end().rfind('\n').unwrap() + 1;
+    let line = &own[end..];
+    for bad in [
+        "x\n".to_owned(),
+        "1 5\n".to_owned(),
+        line.replacen("12 ", "11 ", 1),
+    ] {
+        refuse(&format!("{}{bad}", &own[..end]), None);
+    }
+    refuse(&format!("{good}{line}"), None);
+
+    // One constraint less.
+    let mut sys = rigid();
+    assert!(sys.remove_joint(3));
+    let error = sys.load_checkpoint(good).unwrap_err();
+    assert_eq!(error, Error::Constraints);
+    // The winding of a torsion link.
+    let turned = case("system-springs");
+    let mut sys = springs();
+    let angle = "-1.5064217351435454";
+    assert!(turned.contains(&format!("4 2 -1 {angle} ")));
+    let before = state_bits(&sys);
+    assert!(sys
+        .load_checkpoint(&turned.replacen(angle, "-3.2", 1))
+        .is_err());
+    for turns in ["2147483648", "-1e300"] {
+        let bad = turned.replacen("4 2 -1 ", &format!("4 2 {turns} "), 1);
+        assert!(sys.load_checkpoint(&bad).is_err(), "{turns}");
+    }
+    assert_eq!(state_bits(&sys), before);
+    // The history of an implicit timestepper.
+    let mut sys = with(rods(), Type::Hht);
+    let hht = case("system-hht");
+    let at = hht.rfind(" 12 2 ").unwrap() + 6;
+    for bad in ["0 8", "-1 8", "0.01 -1", "0.01 1e300", "0.01"] {
+        let bad = format!("{}{bad}\n", &hht[..at]);
+        assert!(sys.load_checkpoint(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn content_without_a_place_in_the_file_is_refused() {
+    let refuse = |name: &str, change: &dyn Fn(&mut System)| {
+        let mut sys = rods();
+        let text = sys.save_checkpoint().unwrap();
+        change(&mut sys);
+        let error = Error::Unsupported(name.to_owned());
+        assert_eq!(sys.save_checkpoint(), Err(error.clone()));
+        assert_eq!(sys.load_checkpoint(&text), Err(error));
+    };
+    refuse("Sleeping body", &|s| s.set_sleeping_allowed(true));
+    refuse("Feeder", &|s| assert!(s.add_feeder(1).is_some()));
+    refuse("Compiled quirk", &|s| {
+        s.set_compiled_quirks(CompiledQuirks {
+            cached_weight: true,
+            ..Default::default()
+        });
+    });
+    refuse("Joint", &|s| {
+        let (z, b) = (Vec3::new(0., 0., 1.), s.bodies().to_vec());
+        let drive = Drive::rotation(2, 0, z, 1., None, &b).unwrap();
+        s.joints.push(Joint::Drive(drive));
+    });
+    refuse("Plastic bushing", &|s| {
+        let mut mount = elastic(s, 2);
+        for i in 3..6 {
+            (mount.stiffness[i][i], mount.damping[i][i]) = (0., 0.);
+        }
+        mount.yield_force = Some(Vec3::new(1., 1., 1.));
+        assert!(s.add_bushing(mount).is_some());
+    });
+}
