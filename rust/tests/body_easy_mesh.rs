@@ -72,8 +72,7 @@ fn easy_mesh_bodies_match_chrono() {
                 + i.y * a(axes[1]) * b(axes[1])
                 + i.z * a(axes[2]) * b(axes[2])
         };
-        let (x, y, z): (fn(Vec3) -> f64, fn(Vec3) -> f64, fn(Vec3) -> f64) =
-            (|v| v.x, |v| v.y, |v| v.z);
+        let [x, y, z]: [fn(Vec3) -> f64; 3] = [|v| v.x, |v| v.y, |v| v.z];
         let p = local.position;
         let mut got = vec![body.mass(), p.x, p.y, p.z];
         got.extend([(x, x), (y, y), (z, z), (x, y), (x, z), (y, z)].map(|(a, b)| moment(a, b)));

@@ -140,6 +140,11 @@ fn damaged_records_are_refused() {
         r#""_version_ChBodyEasySphere":1"#,
     );
     refused(0, r#""_version_ChBodyAuxRef":0,"#, "");
+    refused(
+        0,
+        r#""_version_ChSystemNSC":0"#,
+        r#""_version_ChSystemNSC":1"#,
+    );
     refused(1, r#""_version_ChTriangleMeshConnected":0,"#, "");
     refused(
         0,
@@ -158,6 +163,12 @@ fn damaged_records_are_refused() {
         r#""_version_ChBodyEasySphere":0,"m_mesh":{"_reference_ID":0},"#,
     );
     refused(1, r#""m_mesh":"#, r#""mesh":"#);
+    let sphere = INITIAL[1].replace("ChBodyEasyConvexHull\"", "ChBodyEasySphere\"");
+    assert_ne!(sphere, INITIAL[1]);
+    assert!(
+        SystemArchive::parse(&sphere).is_none(),
+        "a sphere with a mesh"
+    );
     refused(
         1,
         r#""m_face_v_indices":[{"x":"#,
