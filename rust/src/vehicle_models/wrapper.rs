@@ -624,6 +624,11 @@ impl VehicleModel {
             self.tire_model(parts.tire)?,
             self.tire_model(super::car_wrappers::rear_tire(parts.tire))?,
         ];
+        // Its Initialize adds bodies that the description does not hold:
+        // [super::trucks::install_duro].
+        if parts.vehicle == "Duro_Vehicle" {
+            return Err(ModelError::Unsupported("roll stabilizer of Duro_Vehicle"));
+        }
         let text = super::json(parts.vehicle).ok_or(ModelError::Invalid)?;
         let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();

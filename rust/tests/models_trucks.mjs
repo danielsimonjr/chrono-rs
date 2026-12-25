@@ -117,8 +117,8 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.equal(count, 64);
 }
 
-// The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), whose wheeled vehicle has no
-// shaft brakes: Initialize is refused with the defaults (models-trucks-defaults.csv) and with each option set of
+// The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), which builds
+// neither the roll stabilizer of Duro nor the rigid tire or the simple-map powertrain of U401: Initialize is refused with the defaults (models-trucks-defaults.csv) and with each option set of
 // models-trucks-configs.csv, which the compiled wrappers build, and leaves the world empty.
 {
     const defaults = await table("models-trucks-defaults.csv");
