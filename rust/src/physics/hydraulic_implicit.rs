@@ -177,6 +177,7 @@ impl System {
         // The external items advance only in the steps of the bodies (physics/external_dynamics.rs).
         if self.hydraulics.is_empty()
             || !self.external_items().is_empty()
+            || self.has_mesh_or_shaft()
             || self.scm.is_some()
             || !self.gravity.is_finite()
             || !self.wheels.is_empty()

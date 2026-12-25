@@ -28,6 +28,7 @@ impl System {
             || !self.wheels.is_empty()
             || self.scm.is_some()
             || !self.contact_reports.is_empty()
+            || self.has_mesh_or_shaft()
             || self
                 .bodies
                 .iter()
@@ -44,6 +45,11 @@ impl System {
             return Err(Error::ConstraintFailure);
         }
         Ok(())
+    }
+
+    /// Whether the system holds a mesh or a shaft: the steps and solves of the rigid bodies alone would leave it behind.
+    pub(super) fn has_mesh_or_shaft(&self) -> bool {
+        self.mesh_count() != 0 || self.live_shaft_counts() != (0, 0)
     }
 
     /// Mass-only correction with zero constraint RHS.

@@ -13,7 +13,7 @@ use chrono_rs::{
     physics::{Body, Error, Nsc, Smc, StepFailure, System, MAX_MESHES},
     shaft::Shaft,
     tetra::Rayleigh,
-    timestepper::Type,
+    timestepper::{ExplicitMethod, ExplicitStepper, Projection, Type},
 };
 
 #[path = "common/csv.rs"]
@@ -460,5 +460,40 @@ fn a_system_without_its_mesh_steps_as_before() {
     ] {
         let with = step(true, kind, solver);
         assert_eq!(with, step(false, kind, solver), "{kind:?} {solver:?}");
+    }
+}
+
+/// The steps and solves of the rigid bodies alone refuse a system with a mesh or a shaft, which they would leave behind,
+/// and change nothing.
+#[test]
+fn the_steps_of_rigid_bodies_refuse_a_mesh_and_a_shaft() {
+    let mut plain = System::new(Vec3::new(0., 0., -10.));
+    plain.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let stepper = ExplicitStepper {
+        method: ExplicitMethod::EulerII,
+        penalty: None,
+    };
+    let mut with_mesh = plain.clone();
+    with_mesh.add_mesh(tetra(3.).0).unwrap();
+    let mut with_shaft = plain.clone();
+    with_shaft.add_shaft(Shaft::default()).unwrap();
+    assert!(plain.state_solve_correction(&[0.; 6], 1.).is_ok());
+    assert!(plain.constraint_jacobian_matrix().is_ok());
+    plain.step_explicit(1e-3, stepper).unwrap();
+    for (name, world) in [("mesh", &mut with_mesh), ("shaft", &mut with_shaft)] {
+        let before = world.bodies()[0].velocity;
+        assert!(
+            world.state_solve_correction(&[0.; 6], 1.).is_err(),
+            "{name}"
+        );
+        assert!(world.constraint_jacobian_matrix().is_err(), "{name}");
+        assert!(world.step_explicit(1e-3, stepper).is_err(), "{name}");
+        let projected = world.step_projected(1e-3, stepper, Projection::default());
+        assert!(projected.is_err(), "{name}");
+        assert_eq!(
+            (world.time(), world.bodies()[0].velocity),
+            (0., before),
+            "{name}"
+        );
     }
 }
