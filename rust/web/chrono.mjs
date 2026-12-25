@@ -2354,12 +2354,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 registeredPair = registeredPoint = display = onProximity = null;
                 counts.scanGeneration = {};
             },
-        } : {}),
-        // ChCheckpoint::Save(ChSystem*) and Load(ChSystem*): the state of the system as the text of the SYSTEM file of
-        // ChCheckpointASCII, which a ChSystem of the same model reads, and the state of such a file in this system. The
-        // file holds no model: build the same bodies, joints and links first, at most 8192 together. The error of a
-        // refused system or file has the text of the C++ exception, and the system is unchanged.
-        ...(typeof wasm.system_save_checkpoint === "function" ? {
+            // ChCheckpoint::Save(ChSystem*) and Load(ChSystem*): the state of the system as the text of the SYSTEM file
+            // of ChCheckpointASCII, which a ChSystem of the same model reads, and the state of such a file in this
+            // system. The file holds no model: build the same bodies, joints and links first, at most 8192 together.
+            // The error of a refused system or file has the text of the C++ exception, and the system is unchanged.
             saveSystemCheckpoint: () => recordValue(wasm, wasm.system_save_checkpoint()),
             loadSystemCheckpoint(text) {
                 check(typeof text === "string" && text.length > 0 && text.length <= 16 * 1024 * 1024);

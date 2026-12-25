@@ -56,10 +56,22 @@ async function springs() {
     sys.addLockRevolute(1, 0, zero, none);
     return sys;
 }
+// The rods with a ball joint and a rigid joint, whose multipliers a step keeps.
+async function rigid() {
+    const sys = await rods("EULER_IMPLICIT_LINEARIZED");
+    add(sys, 1.2, [0, 0.5, 2], turn(0.4, [2, -1, 1]), zero, zero);
+    add(sys, 0.4, [0.1, 1, 2.3], turn(-0.9, [1, 1, 5]), zero, zero);
+    sys.addLockSpherical(4, 0, [0, 0, 2]);
+    sys.addWeld(4, 5, [0.1, 0.9, 2.2]);
+    return sys;
+}
 const scenes = {
     newmark: [() => rods("NEWMARK"), 12, 1e-2, 4],
     hht: [() => rods("HHT", { alpha: -0.2, maxIterations: 50, stateTolerance: 1e-7, multiplierTolerance: 1e-7, stepControl: true }), 25, 1e-2, 4],
     springs: [springs, 60, 1e-3, 3],
+    // The file of C++ has the same states and constraints; its joints start with turned markers, so only the bytes compare.
+    rigid: [rigid, 40, 1e-2, 6],
+    start: [rigid, 0, 1e-2, 6],
 };
 const run = (sys, steps, h) => { for (let i = 0; i < steps; i++) sys.step(h); };
 const state = (sys, n) => [sys.time, ...Array.from({ length: n }, (_, i) => [sys.state(i), sys.acceleration(i)])];
@@ -71,8 +83,8 @@ for (const [name, [make, steps, h, bodies]] of Object.entries(scenes)) {
     const sys = await make();
     sys.loadSystemCheckpoint(file);
     assert.equal(sys.saveSystemCheckpoint(), file, name);
-    run(sys, 20, h);
-    cases[`end-${name}`].trimEnd().split("\n").forEach((line, i) => {
+    if (make !== rigid) run(sys, 20, h);
+    if (make !== rigid) cases[`end-${name}`].trimEnd().split("\n").forEach((line, i) => {
         const expected = line.split(" ").map(Number);
         const { position, orientation, velocity } = sys.state(i);
         for (const [k, value] of [...position, ...orientation, ...velocity].entries())
@@ -83,6 +95,12 @@ for (const [name, [make, steps, h, bodies]] of Object.entries(scenes)) {
     const own = await make();
     run(own, steps, h);
     const text = own.saveSystemCheckpoint();
+    if (name === "rigid") {
+        // The multipliers of the ball and of the rigid joint are behind those of the two rods.
+        const line = text.split("\n")[3 + 35 + 30].split(" ").map(Number);
+        const at = line.indexOf(11, 31 + line[31]);
+        assert.ok(line.slice(at + 1, at + 12).every(l => l !== 0));
+    }
     const copy = await make();
     copy.loadSystemCheckpoint(text);
     for (let i = 0; i < 20; i++) {

@@ -327,18 +327,21 @@ fn a_run_reaches_the_values_of_the_file_of_cpp() {
         let own = read(&sys.save_checkpoint().unwrap());
         let cpp = read(case(&format!("system-{name}")));
         let (a, b) = (own.internal.unwrap(), cpp.internal.unwrap());
-        let (ha, mut hb) = (a.history.unwrap(), b.history.unwrap());
-        if name == "springs" {
-            // The port keeps no multipliers of a revolute joint: C++ has the weight of the wheel.
+        let (ha, hb) = (a.history.unwrap(), b.history.unwrap());
+        // A gap of the port: a step keeps no multipliers of a revolute joint, where C++ has the weight of the wheel.
+        // This fails when the joint reports them, and the general comparison below then takes its place.
+        let gap = name == "springs";
+        if gap {
             assert_eq!(hb.multipliers, [0., 9.8, 0., 0., 0.]);
-            hb.multipliers.fill(0.);
+            assert_eq!(ha.multipliers, [0.; 5]);
         }
+        let multipliers = (!gap).then(|| far(&ha.multipliers, &hb.multipliers));
         // Measured: 1.5e-14, 2.0e-13, 3.1e-12 and 5.3e-12.
         for (what, error, tolerance) in [
             ("x", far(&own.x, &cpp.x), 1.5e-13),
             ("v", far(&own.v, &cpp.v), 2e-12),
             ("a", far(&a.acceleration, &b.acceleration), 3e-11),
-            ("L", far(&ha.multipliers, &hb.multipliers), 5e-11),
+            ("L", multipliers.unwrap_or(0.), 5e-11),
         ] {
             assert!(error <= tolerance, "{name} {what} {error:e}");
         }
@@ -453,6 +456,55 @@ fn every_supported_content_continues_to_the_bit() {
         run(&mut sys, 1, h);
         run(&mut copy, 1, h);
     }
+}
+
+/// Two spheres that fall on a fixed one. The file has no contacts, as in C++, and no step starts from the last ones.
+#[test]
+fn a_system_with_contacts() {
+    let make = || {
+        let mut sys = System::new(Vec3::new(0., -9.81, 0.));
+        for (i, y) in [0., 0.99, 1.985].into_iter().enumerate() {
+            let mut body = Body::new(1., Vec3::new(0.1 * i as f64, y, 0.)).unwrap();
+            body.radius = 0.5;
+            body.fixed = i == 0;
+            body.angular_velocity = Vec3::new(0., 0.3 * i as f64, 1.);
+            sys.add_body(body);
+        }
+        sys
+    };
+    let mut sys = make();
+    run(&mut sys, 15, 1e-3);
+    assert!(sys.contacts().unwrap().len() >= 2);
+    let mut copy = make();
+    copy.load_checkpoint(&sys.save_checkpoint().unwrap())
+        .unwrap();
+    for step in 0..20 {
+        assert_eq!(state_bits(&copy), state_bits(&sys), "{step}");
+        run(&mut sys, 1, 1e-3);
+        run(&mut copy, 1, 1e-3);
+    }
+}
+
+/// A body may hold a rotation of another length than 1, and a load of a mesh on a body stays with the system.
+#[test]
+fn a_rotation_without_unit_length_and_a_mesh() {
+    let make = || {
+        let mut sys = rods();
+        let body = sys.body_mut(2).unwrap();
+        let Quat { w, x, y, z } = body.orientation;
+        body.orientation = Quat::new(2. * w, 2. * x, 2. * y, 2. * z);
+        let corners = vec![Vec3::ZERO, Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.)];
+        sys.add_body_mesh(1, corners, vec![[0, 1, 2]]).unwrap();
+        sys
+    };
+    let sys = make();
+    let text = sys.save_checkpoint().unwrap();
+    let mut copy = make();
+    copy.load_checkpoint(&text).unwrap();
+    assert_eq!(state_bits(&copy), state_bits(&sys));
+    assert!(copy.mesh_state(0).is_some() && copy.mesh_state(0) == sys.mesh_state(0));
+    assert!(copy.load_checkpoint("SYSTEM").is_err());
+    assert_eq!(copy.mesh_state(0), sys.mesh_state(0));
 }
 
 #[test]

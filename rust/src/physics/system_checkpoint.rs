@@ -398,20 +398,25 @@ impl System {
     /// the two older layouts. The system must be the same model: the same bodies, joints and links in the same order, with
     /// the settings of the timestepper. The history of the timestepper is taken when the file has the type of this system.
     ///
-    /// The next steps are then those of the saved system, to the bit, unless there are contacts. A file that does not
+    /// The next steps are then those of the saved system, to the bit; contacts are found again, without their history. A file that does not
     /// fit is refused and the system unchanged.
     pub fn load_checkpoint(&mut self, text: &str) -> Done {
+        if let Some(what) = self.checkpoint_obstacle() {
+            return Err(Error::Unsupported(what.to_owned()));
+        }
+        // The meshes of the loads can be large and no load of a file reads them: they stay out of the copy.
+        let loads = std::mem::take(&mut self.link_loads);
         let mut next = self.clone();
-        next.read_checkpoint(text)?;
-        *self = next;
-        Ok(())
+        let result = next.read_checkpoint(text);
+        if result.is_ok() {
+            *self = next;
+        }
+        self.link_loads = loads;
+        result
     }
 
     /// [Self::load_checkpoint] on a copy, which an error leaves half loaded.
     fn read_checkpoint(&mut self, text: &str) -> Done {
-        if let Some(what) = self.checkpoint_obstacle() {
-            return Err(Error::Unsupported(what.to_owned()));
-        }
         let ids = self.live_bodies();
         let bodies = &self.bodies;
         let active: Vec<usize> = ids.iter().copied().filter(|&i| !bodies[i].fixed).collect();

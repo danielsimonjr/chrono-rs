@@ -3924,8 +3924,8 @@ next.loadSystemCheckpoint(text);          // the next steps are those of system,
 
 The files of C++ load, are written again byte for byte and continue as C++ does. The file holds the
 states and accelerations, the quaternion derivatives of the bodies, the turns of the torsion links, the
-multipliers and the history of an implicit timestepper. It holds no model, no contacts and no body
-accumulators, as in C++: use `checkpoint` to continue a run with contacts to the bit. A body of the port stores its
+multipliers and the history of an implicit timestepper. It holds no model, no contact history and no
+body accumulators, as in C++; `checkpoint` keeps them. A body of the port stores its
 angular velocity and acceleration in world axes. Where rounding does not give them back from the
 derivatives, one more line holds them, which C++ skips.
 
