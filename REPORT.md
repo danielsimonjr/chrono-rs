@@ -25,7 +25,7 @@ Branch `rust-physics-links`, last pushed commit `5e8af49c` (merge of origin/main
 
 | C++ class | Rust / JavaScript | Fixture (generator) | Samples | Largest error native / Wasm |
 | --- | --- | --- | --- | --- |
-| ChLinkLock, ChLinkMarkers, ChLinkLockLock, ChLinkMask (every lock type, motion functions, force and limit terms per DOF, Lock, SetDisabled, ChangeType, solver terms, archive) | `joints::LinkLock`, `createLinkLock` | `rust/tests/link-lock.csv` (`src/tests/rust/link-lock.sh`, 23 cases) | 240 rows × 7/23/32/34/54 | 1.48e-12 / 1.59e-12 (measured at da9b0270; still within the declared 1e-11 after the shared Eigen-order Jacobians of d276ea45) |
+| ChLinkLock, ChLinkMarkers, ChLinkLockLock, ChLinkMask (every lock type, motion functions, force and limit terms per DOF, Lock, SetDisabled, ChangeType, solver terms, archive) | `joints::LinkLock`, `createLinkLock` | `rust/tests/link-lock.csv` (`src/tests/rust/link-lock.sh`, 23 cases) | 240 rows × 7/23/32/34/54 | 1.48e-12 / 1.59e-12 measured at da9b0270; after d276ea45 both replays pass the declared 1e-11, worst not measured again |
 | ChLinkForce, ChLinkLimit (getters to JavaScript, archive round trips) | `createLinkForce`, `createLinkLimit` getters | existing `link-force.csv` | read back | exact |
 | ChLinkBushing | `joints::LinkBushing`, `createLinkBushing` | `rust/tests/link-bushing.csv` (`src/tests/rust/link-bushing.sh`, Mount, Spherical, coupling terms, rest) | 5 rows × 27 | 8.0e-14 / 1.27e-13 |
 | Getters of ChLinkLockScrew, ChLinkLockLinActuator, ChLinkLockTrajectory, ChLinkLockPointSpline, ChLinkLockPulley, ChLinkLockClearance, ChLinkLockGear; their archive rows | `Joint::link_parameters`, `world.linkParameters` | analytic (stored inputs; shafts transformed to world axes) and checkpoint restarts bit for bit | 7 joint kinds | exact |
@@ -51,6 +51,19 @@ Branch `rust-physics-links`, last pushed commit `5e8af49c` (merge of origin/main
   input (for example `RotRepresentation::ANGLE_AXIS`). The port sets the documented representation; with
   `compiled_quirks` it rejects every call as compiled. `ChLinkLockLock::UpdateTime` leaves the imposed rotation unchanged for RODRIGUES (the `default` branch at
   ChLinkLock.cpp:2145); the port rejects RODRIGUES.
+
+## Known weak points
+
+- `world.linkParameters` decodes a law with the modulation table: kinds 0-2 (constant, ramp, sine) agree with
+  `MotorFunction::packed`; a setpoint law (packed kinds 3, 6-8) would come back mislabelled or undefined.
+- The shaft world transform of `link_parameters` is tested with shafts along the turn axis only; the Wasm test
+  uses unrotated bodies.
+- The `UpdateTime` rows of the linear actuator, trajectory and point spline name `System::step`, which runs the
+  marker rows; the archive rows of the screw, pulley and gear cite only the native checkpoint test.
+- No mutation run was made on the bushing or on `link_parameters` (the link-lock replay failed on each mutated
+  sign, factor and branch that was tried).
+- Unverified, for the owner of `rotation`: `quat_from_angles` with the Cardan XYZ set and angles (0.3, 0, 0) did
+  not look like a pure rotation about X.
 
 ## Open rows per header (before → after)
 
@@ -78,8 +91,10 @@ the general joint evaluates rows and solver terms standalone.
 - Reused: `links::LinkForce` / `LinkLimit`, `physics::link_mask::LinkMask`, `functions` for the motion laws,
   `mbd_matrix` Gl/Gw and the Eigen-order products, `rotation` angle sets, the binary `archive`, `Joint` and the
   marker rules of the system joints.
-- Removed: the Eigen-order Jacobian code and the `to_cqw` / `cross_q` copies of `multicore_contact/links.rs`; the
-  hand-written lock rows of the archive anchor (lock, prismatic, spherical formulations).
+- Removed: the Eigen-order Jacobian code and the `to_cqw` / `cross_q` copies of `multicore_contact/links.rs`.
+- Rerouted: the lock, prismatic and spherical formulations of the archive anchor now build their rows from
+  `lock_jacobians`; the older row loops stay for the mate, revolute and motor formulations, which are not
+  ChLinkLock rows.
 - New: `joints/lock.rs`, `joints/bushing.rs`, `Joint::link_parameters` / `LinkParameters`, Wasm `link_lock_*`,
   `link_bushing_*`, `link_parameters`, JavaScript `createLinkLock`, `createLinkBushing`, `world.linkParameters` and
   the getters of `createLinkForce` / `createLinkLimit`; generators `link-lock.sh`, `link-bushing.sh`.
