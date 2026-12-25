@@ -1,0 +1,2 @@
+ChCollisionSystemBullet	{ "collision_system"	: {"_version_ChCollisionSystemBullet"	: 0,"_version_N6chrono17ChCollisionSystemE"	: 0}}
+ChCollisionSystemMulticore	{ "collision_system"	: {"_version_ChCollisionSystemMulticore"	: 0,"_version_N6chrono17ChCollisionSystemE"	: 0}}

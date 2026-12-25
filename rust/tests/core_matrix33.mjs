@@ -36,6 +36,8 @@ for (const [i, row] of rows.entries()) {
 
 const x = [1, 0, 0], y = [0, 1, 0], z = [0, 0, 1];
 assert.deepEqual(m.fromColumns(x, y, z), m.scale(1));
+// ChMatrix33() leaves its numbers unset; the zero matrix takes its place.
+assert.deepEqual(m.scale(0).flat(), Array(9).fill(0));
 const halfTurn = m.diagonal([-1, -1, 1]);
 assert.deepEqual(m.quaternion(halfTurn), [0, 0, 0, 1]);
 assert.throws(() => m.rodrigues(halfTurn), RangeError);

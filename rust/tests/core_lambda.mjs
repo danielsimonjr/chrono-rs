@@ -16,6 +16,14 @@ await assert.rejects(createFunctionLambda(source, 0), RangeError);
 const bad = await createFunctionLambda(source, () => NaN);
 assert.throws(() => bad.sample(0), RangeError);
 assert.throws(() => fs[0](Infinity), RangeError);
+// ChFunctionLambda(), SetFunction and GetFunction: the rows of |x| through one object.
+const lambda = await createFunctionLambda(source);
+assert.equal(lambda.getFunction(), null);
+assert.throws(() => lambda(0), RangeError);
+lambda.setFunction(Math.abs);
+assert.throws(() => lambda.setFunction(1), RangeError);
+assert.equal(lambda.getFunction(), Math.abs);
+for (const [id, x, ...expected] of data) if (id === 1) assert.deepEqual(lambda.sample(x), expected);
 
 // Switching between two interpolators or an invalid setup must preserve both.
 const scalar = await createScalarFunctions(source);

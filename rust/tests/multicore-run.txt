@@ -1,0 +1,48 @@
+
+System Information
+------------------
+  Number of bodies     2
+  Number of contacts   1
+  Number of bilaterals 1
+
+Timing Information
+------------------
+Simulation time        0.483
+  Collision detection  0.065
+    broad phase        0.011
+    narrow phase       0.015
+  Update               0.046
+  Advance              0.261
+    contact force calc 0.023
+    LS setup           0.027
+    LS solve           0
+    stabilization      0.035
+
+==========
+Timer Report:
+------------
+Name:	ChIterativeSolverMulticore_D	0
+Name:	ChIterativeSolverMulticore_E	0
+Name:	ChIterativeSolverMulticore_Matrices	0.027
+Name:	ChIterativeSolverMulticore_N	0
+Name:	ChIterativeSolverMulticore_R	0
+Name:	ChIterativeSolverMulticore_Setup	0.023
+Name:	ChIterativeSolverMulticore_Solve	0.099
+Name:	ChIterativeSolverMulticore_Stab	0.033
+Name:	ChSolverMulticore_Project	0
+Name:	ChSolverMulticore_Solve	0
+Name:	ChSolverMulticore_solverA	0
+Name:	ChSolverMulticore_solverB	0
+Name:	ChSolverMulticore_solverC	0
+Name:	ChSolverMulticore_solverD	0
+Name:	ChSolverMulticore_solverE	0
+Name:	ChSolverMulticore_solverF	0
+Name:	ChSolverMulticore_solverG	0
+Name:	SchurProduct	0
+Name:	advance	0.261
+Name:	collision	0.065
+Name:	collision_broad	0.011
+Name:	collision_narrow	0.015
+Name:	step	0.483
+Name:	update	0.046
+------------

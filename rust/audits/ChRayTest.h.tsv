@@ -8,8 +8,8 @@ t	37	rust/src/collision/ray.rs RayHit::fraction	collisionSystem	rust/tests/colli
 dist	38	rust/src/collision/ray.rs RayHit::distance	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Distance from the start.
 ChRayTest(std::shared_ptr<ChCollisionData> data)	41	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — System and outcome of a run.
 Check(const real3& start,	46	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Grid traversal; zero-length segments miss instead of hanging.
-GetNumBinTests()	52	missing	missing	missing — No traversal counters.
-GetNumShapeTests()	55	missing	missing	missing — No traversal counters.
+GetNumBinTests()	52	rust/src/collision/ray.rs RayCounts.bins	createCollisionSystem rays binTests	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — ray_counters_match_cpp
+GetNumShapeTests()	55	rust/src/collision/ray.rs RayCounts.shapes	createCollisionSystem rays shapeTests	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — ray_counters_match_cpp
 CheckShape(const ConvexBase& shape,	59	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Sphere, box, cylinder, capsule, triangle; others never hit, as in C++.
-num_bin_tests	67	missing	missing	missing — No traversal counters.
-num_shape_tests	68	missing	missing	missing — No traversal counters.
+num_bin_tests	67	rust/src/collision/ray.rs RayCounts.bins	createCollisionSystem rays binTests	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — ray_counters_match_cpp: runs on over the rays.
+num_shape_tests	68	rust/src/collision/ray.rs RayCounts.shapes	createCollisionSystem rays shapeTests	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — ray_counters_match_cpp: runs on over the rays.

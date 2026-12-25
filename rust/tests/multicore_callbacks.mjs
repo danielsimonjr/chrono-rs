@@ -131,7 +131,7 @@ for (const smooth of [false, true]) {
     assert.equal(sim.step(dt).contacts, 2);
     // Empty in C++: no effect and no pair.
     sim.setNumThreads(8);
-    assert.throws(() => sim.setNumThreads(0), RangeError);
+    assert.throws(() => sim.setNumThreads(.5), RangeError);
     assert.deepEqual(sim.proximities(), []);
 }
 

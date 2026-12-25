@@ -1,0 +1,367 @@
+class,Shape,N6chrono5ShapeE,0,1,0,1,0,1,0,1,0
+class,Square,N6chrono6SquareE,3,1,1,0,0,1,0,1,0
+class,Disk,N6chrono4DiskE,0,1,0,0,1,1,1,1,0
+class,Fixed,N6chrono5FixedE,0,1,0,0,0,1,0,1,0
+class,Plain,N6chrono5PlainE,0,1,1,0,0,0,0,0,0
+class,WriteOnly,N6chrono9WriteOnlyE,0,1,1,0,0,0,0,1,1
+class,ReadOnly,N6chrono8ReadOnlyE,0,1,1,0,0,1,0,0,0
+class,Holder,N6chrono6HolderE,0,1,1,0,0,1,0,1,0
+step,0,none,,v,A,0,0,
+step,0,none,,v,B,0,0,
+step,0,none,,v,C,0,0,
+step,0,none,,v,N6chrono5Late1E,1,0,
+step,0,none,,v,N6chrono5Late2E,1,0,
+step,0,none,,v,N6chrono5Late3E,1,0,
+step,1,register,A,N6chrono5Late1E,A,0,1,
+step,1,register,A,N6chrono5Late1E,B,0,0,
+step,1,register,A,N6chrono5Late1E,C,0,0,
+step,1,register,A,N6chrono5Late1E,N6chrono5Late1E,1,1,A
+step,1,register,A,N6chrono5Late1E,N6chrono5Late2E,1,0,
+step,1,register,A,N6chrono5Late1E,N6chrono5Late3E,1,0,
+step,2,register,A,N6chrono5Late2E,A,0,1,
+step,2,register,A,N6chrono5Late2E,B,0,0,
+step,2,register,A,N6chrono5Late2E,C,0,0,
+step,2,register,A,N6chrono5Late2E,N6chrono5Late1E,1,1,A
+step,2,register,A,N6chrono5Late2E,N6chrono5Late2E,1,1,A
+step,2,register,A,N6chrono5Late2E,N6chrono5Late3E,1,0,
+step,3,unregister,A,N6chrono5Late2E,A,0,0,
+step,3,unregister,A,N6chrono5Late2E,B,0,0,
+step,3,unregister,A,N6chrono5Late2E,C,0,0,
+step,3,unregister,A,N6chrono5Late2E,N6chrono5Late1E,1,1,A
+step,3,unregister,A,N6chrono5Late2E,N6chrono5Late2E,1,0,
+step,3,unregister,A,N6chrono5Late2E,N6chrono5Late3E,1,0,
+step,4,register,B,N6chrono5Late3E,A,0,0,
+step,4,register,B,N6chrono5Late3E,B,0,1,
+step,4,register,B,N6chrono5Late3E,C,0,0,
+step,4,register,B,N6chrono5Late3E,N6chrono5Late1E,1,1,A
+step,4,register,B,N6chrono5Late3E,N6chrono5Late2E,1,0,
+step,4,register,B,N6chrono5Late3E,N6chrono5Late3E,1,1,B
+step,5,register,C,N6chrono5Late3E,A,0,0,
+step,5,register,C,N6chrono5Late3E,B,0,1,
+step,5,register,C,N6chrono5Late3E,C,0,1,
+step,5,register,C,N6chrono5Late3E,N6chrono5Late1E,1,1,A
+step,5,register,C,N6chrono5Late3E,N6chrono5Late2E,1,0,
+step,5,register,C,N6chrono5Late3E,N6chrono5Late3E,1,1,C
+step,6,unregister,B,N6chrono5Late3E,A,0,0,
+step,6,unregister,B,N6chrono5Late3E,B,0,0,
+step,6,unregister,B,N6chrono5Late3E,C,0,1,
+step,6,unregister,B,N6chrono5Late3E,N6chrono5Late1E,1,1,A
+step,6,unregister,B,N6chrono5Late3E,N6chrono5Late2E,1,0,
+step,6,unregister,B,N6chrono5Late3E,N6chrono5Late3E,1,0,
+step,7,unregister,C,N6chrono5Late3E,A,0,0,
+step,7,unregister,C,N6chrono5Late3E,B,0,0,
+step,7,unregister,C,N6chrono5Late3E,C,0,0,
+step,7,unregister,C,N6chrono5Late3E,N6chrono5Late1E,1,1,A
+step,7,unregister,C,N6chrono5Late3E,N6chrono5Late2E,1,0,
+step,7,unregister,C,N6chrono5Late3E,N6chrono5Late3E,1,0,
+refused,create,NoSuchClass,ChClassFactory::create() cannot find the class with name NoSuchClass. Please register it.~
+refused,archive_in_create,NoSuchClass,ChClassFactory::create() cannot find the class with name NoSuchClass. Please register it.~
+refused,archive_in,NoSuchClass,ChClassFactory::archive_in() cannot find the class with name NoSuchClass. Please register it.~
+refused,archive_out,NoSuchClass,ChClassFactory::archive_out() cannot find the class with name NoSuchClass. Please register it.~
+refused,archive_out_constructor,NoSuchClass,ChClassFactory::archive_out() cannot find the class with name NoSuchClass. Please register it.~
+refused,create,square,ChClassFactory::create() cannot find the class with name square. Please register it.~
+refused,archive_in_create,square,ChClassFactory::create() cannot find the class with name square. Please register it.~
+refused,archive_in,square,ChClassFactory::archive_in() cannot find the class with name square. Please register it.~
+refused,archive_out,square,ChClassFactory::archive_out() cannot find the class with name square. Please register it.~
+refused,archive_out_constructor,square,ChClassFactory::archive_out() cannot find the class with name square. Please register it.~
+refused,create,,ChClassFactory::create() cannot find the class with name . Please register it.~
+refused,archive_in_create,,ChClassFactory::create() cannot find the class with name . Please register it.~
+refused,archive_in,,ChClassFactory::archive_in() cannot find the class with name . Please register it.~
+refused,archive_out,,ChClassFactory::archive_out() cannot find the class with name . Please register it.~
+refused,archive_out_constructor,,ChClassFactory::archive_out() cannot find the class with name . Please register it.~
+refused,tag_name,N6chrono4BothE,ChClassFactory::GetClassTagName() cannot find the class with type_index::name: N6chrono4BothE. Please register it.~
+refused,create,Fixed,ChClassFactory::create() failed for class N6chrono5FixedE: it has no default constructor nor archive constructor.~
+refused,archive_in_create,Fixed,ChClassFactory::create() failed for class N6chrono5FixedE: it has no default constructor nor archive constructor.~
+refused,create,Shape,ChClassFactory::create() failed for class N6chrono5ShapeE: it has no default constructor nor archive constructor.~
+refused,create,Disk,ChClassFactory::create() failed for class N6chrono4DiskE: it has no default constructor nor archive constructor.~
+refused,archive_in_create,Disk,Cannot find 'radius'
+upcast,Square,PN6chrono6SquareE,Shape,PN6chrono5ShapeE
+upcast,Disk,PN6chrono4DiskE,Shape,PN6chrono5ShapeE
+upcast,Both,PN6chrono4BothE,Square,PN6chrono6SquareE
+upcast,Both,PN6chrono4BothE,Second,PN6chrono6SecondE
+upcast,Second,PN6chrono6SecondE,Root,PN6chrono4RootE
+upcast,ChBody,PN6chrono6ChBodyE,ChPhysicsItem,PN6chrono13ChPhysicsItemE
+upcast,ChBodyEasySphere,PN6chrono16ChBodyEasySphereE,ChBody,PN6chrono6ChBodyE
+upcast,ChMarker,PN6chrono8ChMarkerE,ChFrameMoving<double>,PN6chrono13ChFrameMovingIdEE
+cast,Both,0,Square,0,1,1
+cast,Both,0,PN6chrono6SquareE,1,1,1
+cast,PN6chrono4BothE,1,Square,0,1,1
+cast,PN6chrono4BothE,1,PN6chrono6SquareE,1,1,1
+cast,Both,0,Second,0,1,0
+cast,Both,0,PN6chrono6SecondE,1,1,0
+cast,PN6chrono4BothE,1,Second,0,1,0
+cast,PN6chrono4BothE,1,PN6chrono6SecondE,1,1,0
+cast,Both,0,Shape,0,1,1
+cast,Both,0,PN6chrono5ShapeE,1,1,1
+cast,PN6chrono4BothE,1,Shape,0,1,1
+cast,PN6chrono4BothE,1,PN6chrono5ShapeE,1,1,1
+cast,Both,0,Root,0,1,0
+cast,Both,0,PN6chrono4RootE,1,1,0
+cast,PN6chrono4BothE,1,Root,0,1,0
+cast,PN6chrono4BothE,1,PN6chrono4RootE,1,1,0
+cast,Both,0,Both,0,1,1
+cast,Both,0,PN6chrono4BothE,1,1,1
+cast,PN6chrono4BothE,1,Both,0,1,1
+cast,PN6chrono4BothE,1,PN6chrono4BothE,1,1,1
+cast,Second,0,Shape,0,0,1
+cast,Second,0,PN6chrono5ShapeE,1,0,1
+cast,PN6chrono6SecondE,1,Shape,0,0,1
+cast,PN6chrono6SecondE,1,PN6chrono5ShapeE,1,0,1
+cast,Square,0,Both,0,0,1
+cast,Square,0,PN6chrono4BothE,1,0,1
+cast,PN6chrono6SquareE,1,Both,0,0,1
+cast,PN6chrono6SquareE,1,PN6chrono4BothE,1,0,1
+cast,Late1,0,Late2,0,0,1
+cast,Late1,0,PN6chrono5Late2E,1,0,1
+cast,PN6chrono5Late1E,1,Late2,0,0,1
+cast,PN6chrono5Late1E,1,PN6chrono5Late2E,1,0,1
+cast,ChBodyEasySphere,0,ChPhysicsItem,0,1,1
+cast,ChBodyEasySphere,0,PN6chrono13ChPhysicsItemE,1,1,1
+cast,PN6chrono16ChBodyEasySphereE,1,ChPhysicsItem,0,1,1
+cast,PN6chrono16ChBodyEasySphereE,1,PN6chrono13ChPhysicsItemE,1,1,1
+cast,ChBodyEasySphere,0,ChContactable,0,1,0
+cast,ChBodyEasySphere,0,PN6chrono13ChContactableE,1,1,0
+cast,PN6chrono16ChBodyEasySphereE,1,ChContactable,0,1,0
+cast,PN6chrono16ChBodyEasySphereE,1,PN6chrono13ChContactableE,1,1,0
+cast,ChMarker,0,ChFrameMoving<double>,0,1,0
+cast,ChMarker,0,PN6chrono13ChFrameMovingIdEE,1,1,0
+cast,PN6chrono8ChMarkerE,1,ChFrameMoving<double>,0,1,0
+cast,PN6chrono8ChMarkerE,1,PN6chrono13ChFrameMovingIdEE,1,1,0
+json,Square,0,{ 
+json,Square,1,	"p"	: 
+json,Square,2,	{ 
+json,Square,3,		"_type"	: "Square",
+json,Square,4,		"_object_ID"	: 1000000001,
+json,Square,5,		"_version_Square"	: 3,
+json,Square,6,		"_version_Shape"	: 0,
+json,Square,7,		"id"	: 1,
+json,Square,8,		"side"	: 0.5
+json,Square,9,	}
+json,Square,10,}
+binary,Square,0300000000000000747970060000000000000053717561726503000000000000006f494401ca9a3b00000000030000000000000001000000000000000000e03f
+ascii,Square,0,p-> [Square] (registered type)  ID=1000000001
+ascii,Square,1,	id	1
+ascii,Square,2,	side	0.5
+json,Square.archive_out,0,{ 
+json,Square.archive_out,1,	"_version_Square"	: 3,
+json,Square.archive_out,2,	"_version_Shape"	: 0,
+json,Square.archive_out,3,	"id"	: 1,
+json,Square.archive_out,4,	"side"	: 0.5
+json,Square.archive_out,5,}
+binary,Square.archive_out,030000000000000001000000000000000000e03f
+ascii,Square.archive_out,0,id	1
+ascii,Square.archive_out,1,side	0.5
+json,Square.archive_out_constructor,0,{ 
+json,Square.archive_out_constructor,1,}
+binary,Square.archive_out_constructor,
+json,Disk,0,{ 
+json,Disk,1,	"p"	: 
+json,Disk,2,	{ 
+json,Disk,3,		"_type"	: "Disk",
+json,Disk,4,		"_object_ID"	: 1000000001,
+json,Disk,5,		"radius"	: 1.5,
+json,Disk,6,		"_version_Disk"	: 0,
+json,Disk,7,		"_version_Shape"	: 0,
+json,Disk,8,		"id"	: 1,
+json,Disk,9,		"scale"	: 0.25
+json,Disk,10,	}
+json,Disk,11,}
+binary,Disk,030000000000000074797004000000000000004469736b03000000000000006f494401ca9a3b00000000000000000000f83f000000000000000001000000000000000000d03f
+ascii,Disk,0,p-> [Disk] (registered type)  ID=1000000001
+ascii,Disk,1,	id	1
+ascii,Disk,2,	scale	0.25
+json,Disk.archive_out,0,{ 
+json,Disk.archive_out,1,	"_version_Disk"	: 0,
+json,Disk.archive_out,2,	"_version_Shape"	: 0,
+json,Disk.archive_out,3,	"id"	: 1,
+json,Disk.archive_out,4,	"scale"	: 0.25
+json,Disk.archive_out,5,}
+binary,Disk.archive_out,000000000000000001000000000000000000d03f
+ascii,Disk.archive_out,0,id	1
+ascii,Disk.archive_out,1,scale	0.25
+json,Disk.archive_out_constructor,0,{ 
+json,Disk.archive_out_constructor,1,	"radius"	: 1.5
+json,Disk.archive_out_constructor,2,}
+binary,Disk.archive_out_constructor,000000000000f83f
+ascii,Disk.archive_out_constructor,0,radius	1.5
+json,Fixed,0,{ 
+json,Fixed,1,	"p"	: 
+json,Fixed,2,	{ 
+json,Fixed,3,		"_type"	: "Fixed",
+json,Fixed,4,		"_object_ID"	: 1000000001,
+json,Fixed,5,		"k"	: 7
+json,Fixed,6,	}
+json,Fixed,7,}
+binary,Fixed,03000000000000007479700500000000000000466978656403000000000000006f494401ca9a3b0000000007000000
+ascii,Fixed,0,p-> [Fixed] (registered type)  ID=1000000001
+ascii,Fixed,1,	k	7
+json,Fixed.archive_out,0,{ 
+json,Fixed.archive_out,1,	"k"	: 7
+json,Fixed.archive_out,2,}
+binary,Fixed.archive_out,07000000
+ascii,Fixed.archive_out,0,k	7
+json,Fixed.archive_out_constructor,0,{ 
+json,Fixed.archive_out_constructor,1,}
+binary,Fixed.archive_out_constructor,
+json,Plain,0,{ 
+json,Plain,1,	"p"	: 
+json,Plain,2,	{ 
+json,Plain,3,		"_type"	: "Plain",
+json,Plain,4,		"_object_ID"	: 1000000001
+json,Plain,5,	}
+json,Plain,6,}
+binary,Plain,03000000000000007479700500000000000000506c61696e03000000000000006f494401ca9a3b00000000
+ascii,Plain,0,p-> [Plain] (registered type)  ID=1000000001
+json,Plain.archive_out,0,{ 
+json,Plain.archive_out,1,}
+binary,Plain.archive_out,
+json,Plain.archive_out_constructor,0,{ 
+json,Plain.archive_out_constructor,1,}
+binary,Plain.archive_out_constructor,
+json,WriteOnly,0,{ 
+json,WriteOnly,1,	"p"	: 
+json,WriteOnly,2,	{ 
+json,WriteOnly,3,		"_type"	: "WriteOnly",
+json,WriteOnly,4,		"_object_ID"	: 1000000001,
+json,WriteOnly,5,		"n"	: 4
+json,WriteOnly,6,	}
+json,WriteOnly,7,}
+binary,WriteOnly,0300000000000000747970090000000000000057726974654f6e6c7903000000000000006f494401ca9a3b0000000004000000
+ascii,WriteOnly,0,p-> [WriteOnly] (registered type)  ID=1000000001
+ascii,WriteOnly,1,	n	4
+json,WriteOnly.archive_out,0,{ 
+json,WriteOnly.archive_out,1,	"n"	: 4
+json,WriteOnly.archive_out,2,}
+binary,WriteOnly.archive_out,04000000
+ascii,WriteOnly.archive_out,0,n	4
+json,WriteOnly.archive_out_constructor,0,{ 
+json,WriteOnly.archive_out_constructor,1,}
+binary,WriteOnly.archive_out_constructor,
+json,ReadOnly,0,{ 
+json,ReadOnly,1,	"p"	: 
+json,ReadOnly,2,	{ 
+json,ReadOnly,3,		"_type"	: "ReadOnly",
+json,ReadOnly,4,		"_object_ID"	: 1000000001
+json,ReadOnly,5,	}
+json,ReadOnly,6,}
+binary,ReadOnly,03000000000000007479700800000000000000526561644f6e6c7903000000000000006f494401ca9a3b00000000
+ascii,ReadOnly,0,p-> [ReadOnly] (registered type)  ID=1000000001
+json,ReadOnly.archive_out,0,{ 
+json,ReadOnly.archive_out,1,}
+binary,ReadOnly.archive_out,
+json,ReadOnly.archive_out_constructor,0,{ 
+json,ReadOnly.archive_out_constructor,1,}
+binary,ReadOnly.archive_out_constructor,
+json,Holder,0,{ 
+json,Holder,1,	"p"	: 
+json,Holder,2,	{ 
+json,Holder,3,		"_type"	: "Holder",
+json,Holder,4,		"_object_ID"	: 1000000001,
+json,Holder,5,		"disk"	: 
+json,Holder,6,		{
+json,Holder,7,			"_version_Disk"	: 0,
+json,Holder,8,			"_version_Shape"	: 0,
+json,Holder,9,			"id"	: 1,
+json,Holder,10,			"scale"	: 0.25
+json,Holder,11,		},
+json,Holder,12,		"first"	: 
+json,Holder,13,		{ 
+json,Holder,14,			"_type"	: "Disk",
+json,Holder,15,			"_object_ID"	: 1000000002,
+json,Holder,16,			"radius"	: 1.5,
+json,Holder,17,			"id"	: 1,
+json,Holder,18,			"scale"	: 0.25
+json,Holder,19,		},
+json,Holder,20,		"again"	: 
+json,Holder,21,		{ 
+json,Holder,22,			"_type"	: "Disk",
+json,Holder,23,			"_reference_ID"	: 1000000002
+json,Holder,24,		}
+json,Holder,25,	}
+json,Holder,26,}
+binary,Holder,03000000000000007479700600000000000000486f6c64657203000000000000006f494401ca9a3b00000000000000000000000001000000000000000000d03f030000000000000074797004000000000000004469736b03000000000000006f494402ca9a3b00000000000000000000f83f01000000000000000000d03f030000000000000074797004000000000000004469736b030000000000000072494402ca9a3b00000000
+ascii,Holder,0,p-> [Holder] (registered type)  ID=1000000001
+ascii,Holder,1,	disk  [N6chrono4DiskE] 
+ascii,Holder,2,		id	1
+ascii,Holder,3,		scale	0.25
+ascii,Holder,4,	first-> [Disk] (registered type)  ID=1000000002
+ascii,Holder,5,		id	1
+ascii,Holder,6,		scale	0.25
+ascii,Holder,7,	again-> [Disk] (registered type)  ID=1000000002
+json,Holder.archive_out,0,{ 
+json,Holder.archive_out,1,	"disk"	: 
+json,Holder.archive_out,2,	{
+json,Holder.archive_out,3,		"_version_Disk"	: 0,
+json,Holder.archive_out,4,		"_version_Shape"	: 0,
+json,Holder.archive_out,5,		"id"	: 1,
+json,Holder.archive_out,6,		"scale"	: 0.25
+json,Holder.archive_out,7,	},
+json,Holder.archive_out,8,	"first"	: 
+json,Holder.archive_out,9,	{ 
+json,Holder.archive_out,10,		"_type"	: "Disk",
+json,Holder.archive_out,11,		"_object_ID"	: 1000000001,
+json,Holder.archive_out,12,		"radius"	: 1.5,
+json,Holder.archive_out,13,		"id"	: 1,
+json,Holder.archive_out,14,		"scale"	: 0.25
+json,Holder.archive_out,15,	},
+json,Holder.archive_out,16,	"again"	: 
+json,Holder.archive_out,17,	{ 
+json,Holder.archive_out,18,		"_type"	: "Disk",
+json,Holder.archive_out,19,		"_reference_ID"	: 1000000001
+json,Holder.archive_out,20,	}
+json,Holder.archive_out,21,}
+binary,Holder.archive_out,000000000000000001000000000000000000d03f030000000000000074797004000000000000004469736b03000000000000006f494401ca9a3b00000000000000000000f83f01000000000000000000d03f030000000000000074797004000000000000004469736b030000000000000072494401ca9a3b00000000
+ascii,Holder.archive_out,0,disk  [N6chrono4DiskE] 
+ascii,Holder.archive_out,1,	id	1
+ascii,Holder.archive_out,2,	scale	0.25
+ascii,Holder.archive_out,3,first-> [Disk] (registered type)  ID=1000000001
+ascii,Holder.archive_out,4,	id	1
+ascii,Holder.archive_out,5,	scale	0.25
+ascii,Holder.archive_out,6,again-> [Disk] (registered type)  ID=1000000001
+json,Holder.archive_out_constructor,0,{ 
+json,Holder.archive_out_constructor,1,}
+binary,Holder.archive_out_constructor,
+input,square,pointer,Shape,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a22537175617265222c225f76657273696f6e5f537175617265223a332c225f76657273696f6e5f5368617065223a302c226964223a382c2273696465223a302e37357d7d
+read,square,ok,Square,8,0.75
+input,disk,pointer,Shape,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224469736b222c22726164697573223a332e352c225f76657273696f6e5f4469736b223a302c225f76657273696f6e5f5368617065223a302c226964223a392c227363616c65223a2d327d7d
+read,disk,ok,Disk,3.5,9,-2
+input,disk-without-radius,pointer,Shape,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224469736b222c225f76657273696f6e5f4469736b223a302c225f76657273696f6e5f5368617065223a302c226964223a392c227363616c65223a2d327d7d
+read,disk-without-radius,Cannot find 'radius'
+input,fixed,pointer,Shape,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224669786564222c226b223a327d7d
+read,fixed,ChClassFactory::create() failed for class N6chrono5FixedE: it has no default constructor nor archive constructor.~
+input,abstract,pointer,Shape,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a225368617065222c225f76657273696f6e5f5368617065223a302c226964223a327d7d
+read,abstract,ChClassFactory::create() failed for class N6chrono5ShapeE: it has no default constructor nor archive constructor.~
+input,unknown-abstract,pointer,Shape,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224e6f53756368436c617373222c225f76657273696f6e5f537175617265223a332c225f76657273696f6e5f5368617065223a302c226964223a382c2273696465223a302e37357d7d
+read,unknown-abstract,Cannot call CallConstructorDefault(). Class NoSuchClass not registered, and is without default constructor.
+input,unknown-default,pointer,Square,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224e6f53756368436c617373222c225f76657273696f6e5f537175617265223a332c225f76657273696f6e5f5368617065223a302c226964223a382c2273696465223a302e37357d7d
+read,unknown-default,ok,Square,8,0.75
+input,unknown-constructor,pointer,Disk,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224e6f53756368436c617373222c22726164697573223a332e352c225f76657273696f6e5f4469736b223a302c225f76657273696f6e5f5368617065223a302c226964223a392c227363616c65223a2d327d7d
+read,unknown-constructor,ok,Disk,3.5,9,-2
+input,unknown-fixed,pointer,Fixed,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a224e6f53756368436c617373222c226b223a327d7d
+read,unknown-fixed,Cannot call CallConstructorDefault(). Class NoSuchClass not registered, and is without default constructor.
+input,read-only,pointer,ReadOnly,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a22526561644f6e6c79222c226e223a39397d7d
+read,read-only,ok,ReadOnly,99
+input,holder,pointer,Holder,json,7b2270223a7b225f6f626a6563745f4944223a352c225f74797065223a22486f6c646572222c226469736b223a7b225f76657273696f6e5f4469736b223a302c225f76657273696f6e5f5368617065223a302c226964223a332c227363616c65223a347d2c226669727374223a7b225f74797065223a224469736b222c225f6f626a6563745f4944223a362c22726164697573223a332e352c226964223a392c227363616c65223a2d327d2c22616761696e223a7b225f74797065223a224469736b222c225f7265666572656e63655f4944223a367d7d7d
+read,holder,ok,Holder,2.5,3,4,1,Disk,3.5,9,-2
+input,binary-square,pointer,Shape,binary,0300000000000000747970060000000000000053717561726503000000000000006f494401ca9a3b00000000030000000000000001000000000000000000e03f
+read,binary-square,ok,Square,1,0.5
+input,binary-disk,pointer,Shape,binary,030000000000000074797004000000000000004469736b03000000000000006f494401ca9a3b00000000000000000000f83f000000000000000001000000000000000000d03f
+read,binary-disk,ok,Disk,1.5,1,0.25
+input,binary-fixed,pointer,Shape,binary,03000000000000007479700500000000000000466978656403000000000000006f494401ca9a3b0000000007000000
+read,binary-fixed,ChClassFactory::create() failed for class N6chrono5FixedE: it has no default constructor nor archive constructor.~
+input,binary-holder,pointer,Holder,binary,03000000000000007479700600000000000000486f6c64657203000000000000006f494401ca9a3b00000000000000000000000001000000000000000000d03f030000000000000074797004000000000000004469736b03000000000000006f494402ca9a3b00000000000000000000f83f01000000000000000000d03f030000000000000074797004000000000000004469736b030000000000000072494402ca9a3b00000000
+read,binary-holder,ok,Holder,2.5,1,0.25,1,Disk,1.5,1,0.25
+input,archive_in-square,archive_in,Square,json,7b225f76657273696f6e5f537175617265223a332c225f76657273696f6e5f5368617065223a302c226964223a382c2273696465223a302e37357d
+read,archive_in-square,ok,Square,8,0.75
+input,archive_in-disk,archive_in,Disk,json,7b22726164697573223a332e352c225f76657273696f6e5f4469736b223a302c225f76657273696f6e5f5368617065223a302c226964223a392c227363616c65223a2d327d
+read,archive_in-disk,ok,Disk,1.5,9,-2
+input,archive_in_create-disk,archive_in_create,Disk,json,7b22726164697573223a332e352c225f76657273696f6e5f4469736b223a302c225f76657273696f6e5f5368617065223a302c226964223a392c227363616c65223a2d327d
+read,archive_in_create-disk,ok,Disk,3.5,1,0.25
+input,archive_in_create-square,archive_in_create,Square,json,7b225f76657273696f6e5f537175617265223a332c225f76657273696f6e5f5368617065223a302c226964223a382c2273696465223a302e37357d
+read,archive_in_create-square,ok,Square,1,0.5
+input,create-square,create,Square,json,
+read,create-square,ok,Square,1,0.5
+input,archive_in-write-only,archive_in,WriteOnly,json,7b226e223a39397d
+read,archive_in-write-only,ok,WriteOnly,4
+input,archive_in-read-only,archive_in,ReadOnly,json,7b226e223a39397d
+read,archive_in-read-only,ok,ReadOnly,99
