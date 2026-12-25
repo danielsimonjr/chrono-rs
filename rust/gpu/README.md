@@ -85,6 +85,8 @@ The shader of the display scenes also runs with WebGL2. `tests/glsl.rs` derives
 
 The device always gets the default WebGPU limits, also when the adapter has more. A kernel that runs here thus fits each browser with a core WebGPU adapter.
 
+Threads can call `Gpu::new` at the same time. The crate opens one device at a time, because the Vulkan loader reads its list of devices without a lock while it loads the functions of a new device.
+
 | Limit | Value |
 | --- | ---: |
 | Bind groups | 4 |
