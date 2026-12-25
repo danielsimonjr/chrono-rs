@@ -6,6 +6,8 @@ use std::{collections::BTreeMap, fmt};
 mod abaqus;
 mod boundary;
 mod medit;
+mod shells;
+pub use shells::{AncfShellMesh, BstShellMesh, Placement};
 mod tetgen;
 mod vibration;
 pub use vibration::{HarmonicFactor, HarmonicOptions};
@@ -66,7 +68,7 @@ impl MeshData {
 
     /// Read a Medit ASCII mesh, splitting quadrilateral faces into triangles.
     pub fn medit(text: &str) -> Result<Self, Error> {
-        medit::parse(text)?.compact()
+        medit::parse(text, None)?.0.compact()
     }
 
     fn compact(mut self) -> Result<Self, Error> {

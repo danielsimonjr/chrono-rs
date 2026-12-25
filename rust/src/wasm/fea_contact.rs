@@ -5,6 +5,7 @@
 //! export returns their count, 0 for invalid input with the state unchanged.
 use super::geometry::{index, Input};
 use crate::fea::contact::{
+    boundary::{BoundaryOptions, Outline, SkinElement, MAX_ELEMENTS},
     load::{ContactMeshLoad, MAX_FORCES},
     mesh_surface::{MeshFace, MeshSurface, SurfaceElement, MAX_FACES},
     surface::{BeamElement, ContactSurface, SimpleMesh, SurfaceKind, MAX_NODES},
@@ -505,6 +506,79 @@ pub extern "C" fn fea_contact_add_faces(triplets: bool, radius: f64) -> bool {
         return false;
     };
     with(|s| s.construct_from_trimesh(&vertices, &f, radius).ok()).is_some()
+}
+
+/// `AddFacesFromBoundary` with the elements in DATA, each as its type (the
+/// order of [`SkinElement`]), its nodes and, for a beam or cable, its numbers:
+/// two thicknesses of an ANCF beam, else the outline code (0 none, 1 box, 2
+/// circle) and four numbers.
+#[no_mangle]
+pub extern "C" fn fea_contact_add_boundary(
+    sphere_swept: f64,
+    ccw: bool,
+    include_cable_elements: bool,
+    include_beam_elements: bool,
+    default_margin: f64,
+) -> bool {
+    let input = Input::take();
+    let mut d = &input[..];
+    fn nodes<const N: usize>(d: &mut &[f64]) -> Option<[usize; N]> {
+        let (n, rest) = d.split_first_chunk::<N>()?;
+        *d = rest;
+        let mut out = [0; N];
+        for (o, &x) in out.iter_mut().zip(n) {
+            *o = index(x)?;
+        }
+        Some(out)
+    }
+    fn numbers<const N: usize>(d: &mut &[f64]) -> Option<[f64; N]> {
+        let (n, rest) = d.split_first_chunk::<N>()?;
+        *d = rest;
+        Some(*n)
+    }
+    let outline = |d: &mut &[f64]| {
+        let [code, a, b, c, e] = numbers(d)?;
+        Some(match index(code)? {
+            0 => Outline::None,
+            1 => Outline::Box([a, b, c, e]),
+            2 => Outline::Circle([a, b, c, e]),
+            _ => return None,
+        })
+    };
+    let read = |d: &mut &[f64]| {
+        let [code] = nodes(d)?;
+        Some(match code {
+            0 => SkinElement::Tetrahedron(nodes(d)?),
+            1 => SkinElement::Hexahedron(nodes(d)?),
+            2 => SkinElement::Shell3423(nodes(d)?),
+            3 => SkinElement::Shell3443(nodes(d)?),
+            4 => SkinElement::Shell3833(nodes(d)?),
+            5 => SkinElement::Reissner(nodes(d)?),
+            6 => SkinElement::Bst(nodes(d)?),
+            7 => SkinElement::Euler(nodes(d)?, outline(d)?),
+            8 => SkinElement::Ancf3243(nodes(d)?, numbers(d)?),
+            9 => SkinElement::Ancf3333(nodes(d)?, numbers(d)?),
+            10 => SkinElement::Cable(nodes(d)?, outline(d)?),
+            11 => SkinElement::FieldTetrahedron(nodes(d)?),
+            12 => SkinElement::FieldHexahedron(nodes(d)?),
+            _ => return None,
+        })
+    };
+    let mut elements = Vec::new();
+    while !d.is_empty() {
+        let Some(e) = read(&mut d).filter(|_| elements.len() < MAX_ELEMENTS) else {
+            return false;
+        };
+        elements.push(e);
+    }
+    let options = BoundaryOptions {
+        sphere_swept,
+        ccw,
+        include_cable_elements,
+        include_beam_elements,
+        default_margin,
+    };
+    with(|s| s.add_faces_from_boundary(&elements, options).ok()).is_some()
 }
 
 fn bits(b: [bool; 3]) -> [f64; 3] {

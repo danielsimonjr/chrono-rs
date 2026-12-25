@@ -5,7 +5,7 @@
 //! rejected call, which changes nothing). Vectors are passed as a length
 //! followed by the entries.
 use super::geometry::{index, Input, INPUT};
-use crate::fea::elements::{FeaFrameNode, FeaNode, NodeKind};
+use crate::fea::elements::{ElementClass, ElementNodes, FeaFrameNode, FeaNode, NodeKind, NodeRef};
 use crate::math::{Frame, Quat, Vec3};
 use std::cell::RefCell;
 
@@ -776,4 +776,84 @@ pub extern "C" fn fea_rot_node_read_archive(handle: u32, name_len: usize) -> boo
                 .is_some_and(|n| n.read_archive(text, name).is_some())
         })
     })
+}
+
+fn element_op(el: &ElementNodes, op: u32, a: &mut Args) -> Option<Vec<f64>> {
+    let out = match op {
+        0 => vec![
+            el.num_nodes() as f64,
+            el.num_coords_pos_level() as f64,
+            el.num_coords_pos_level_active() as f64,
+            el.loadable_num_coords_pos_level() as f64,
+            el.loadable_num_coords_vel_level() as f64,
+            el.num_field_coords() as f64,
+            el.num_sub_blocks() as f64,
+        ],
+        1 => {
+            let n = a.idx()?;
+            vec![
+                el.node_num_coords_pos_level(n)? as f64,
+                el.node_num_coords_pos_level_active(n)? as f64,
+                f64::from(el.sub_block_offset(n)?),
+                el.sub_block_size(n)? as f64,
+                b(el.is_sub_block_active(n)?),
+            ]
+        }
+        2 | 3 => {
+            let (offset, mut s) = (a.idx()?, a.vec()?);
+            if op == 2 {
+                el.loadable_get_state_block_pos_level(offset, &mut s)?;
+            } else {
+                el.loadable_get_state_block_vel_level(offset, &mut s)?;
+            }
+            s
+        }
+        4 => {
+            let (off_x, mut x_new, x) = (a.idx()?, a.vec()?, a.vec()?);
+            let (off_v, dv) = (a.idx()?, a.vec()?);
+            el.loadable_state_increment(off_x, &mut x_new, &x, off_v, &dv)?;
+            x_new
+        }
+        5 => el
+            .loadable_get_variables()
+            .into_iter()
+            .flat_map(|(n, k)| [n as f64, k as f64])
+            .collect(),
+        6 => vec![
+            b(el.is_tetrahedron_integration_needed()),
+            el.loadable_density(a.num()?),
+        ],
+        _ => return None,
+    };
+    a.done()?;
+    Some(out)
+}
+
+/// Run query `op` of the nodes of one element (crate::fea::elements::ElementNodes): `class` is the position in
+/// `ElementClass::ALL`; `mesh_values` holds the number of nodes, their handles (frame nodes for the beam and
+/// Reissner classes, other nodes otherwise) and the arguments. 0 the seven counts, 1 the counts of node n, 2 and 3
+/// the position and velocity block, 4 the increment, 5 the solver proxies as (node, proxy) pairs, 6 whether loads
+/// integrate over a tetrahedron and the density of the loads for that of the material. Returns the number of outputs in `output_buffer`, or 0 for a rejected call. No node changes.
+#[no_mangle]
+pub extern "C" fn fea_element_nodes_op(class: u32, op: u32, compiled_quirks: bool) -> usize {
+    let input = Input::take();
+    let out = NODES.with_borrow(|nodes| {
+        ROT_NODES.with_borrow(|frames| {
+            let class = *ElementClass::ALL.get(class as usize)?;
+            let mut a = Args(&input);
+            let count = a.idx()?;
+            (count <= class.node_range().1).then_some(())?;
+            let refs = (0..count).map(|i| {
+                let handle = a.idx()?;
+                Some(match class.node_kind(i) {
+                    Some(_) => NodeRef::Point(nodes.get(handle)?),
+                    None => NodeRef::Frame(frames.get(handle)?),
+                })
+            });
+            let refs = refs.collect::<Option<Vec<_>>>()?;
+            let el = ElementNodes::new(class, refs)?.with_compiled_quirks(compiled_quirks);
+            element_op(&el, op, &mut a)
+        })
+    });
+    out.map_or(0, |o| input.publish_within(o, MAX_VECTOR))
 }

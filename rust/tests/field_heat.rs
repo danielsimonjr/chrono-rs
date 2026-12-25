@@ -56,6 +56,9 @@ fn heat_replay() {
         ThermalMaterial::default(),
     ];
     let (mut compared, mut worst) = (0, 0f64);
+    // A tabulated material gives its values at 0 degrees, not at another temperature.
+    let table = Continuum::Thermal(materials[1].clone());
+    assert_eq!([table.constant(), table.specific_heat()], [1.5, 800.]);
     let rows = rows();
     let count = |k: f64| rows.iter().filter(|r| r[0] == k).count();
     assert_eq!(
@@ -88,6 +91,15 @@ fn heat_replay() {
                     Continuum::Electrostatics { permittivity, .. } => *permittivity,
                     Continuum::Poisson { .. } => 0.,
                 };
+                // The absolute permittivity gives the continuum of the compiled relative one.
+                if row[1] == 3. {
+                    let absolute = Continuum::electrostatics(scalar).unwrap();
+                    assert_eq!(absolute.matrix(), c.matrix());
+                    assert!(Continuum::electrostatics(0.).is_err());
+                }
+                assert!(row[1] == 1. && c.constant().is_nan() || c.constant() == scalar);
+                let heat = c.specific_heat();
+                assert!(row[1] != 2. && heat.is_nan() || heat == 450.);
                 let mut v = vec![c.density()];
                 v.extend(c.matrix().iter().flatten());
                 v.extend([c.dt_multiplier(), scalar]);

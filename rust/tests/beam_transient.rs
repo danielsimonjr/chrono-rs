@@ -20,6 +20,8 @@ const MASS: SectionMass = SectionMass {
     polar_inertia_per_length: 0.03,
     mass_center: [0.05, -0.06],
     transverse_inertia_per_length: None,
+    artificial_inertia: SectionMass::ARTIFICIAL_INERTIA,
+    quadratic_terms: true,
 };
 
 fn near(a: f64, b: f64, tolerance: f64) {
@@ -69,6 +71,7 @@ fn pulsed_and_reversed_wrench_then_free_ringdown() {
                 0.02 * c * c + 0.01 * s * s,
                 0.01 * s * c,
             ]);
+            mass.artificial_inertia = 0.;
         }
         let (k, m) = assemble_lumped(&nodes, &beams, &sections, &[mass; 3]).unwrap();
         let beta = 0.0005;

@@ -1,6 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Sectional mass and local inertial response of ChInertiaCosserat.
 use super::{Shape, Vec3};
+pub use crate::beam::InertiaOptions;
 use crate::beam::{SectionInertia, SectionMass};
 
 /// Mass per unit length and transverse moments of a planar cut.
@@ -20,25 +21,6 @@ impl Default for Inertia {
     /// 1 kg/m on the reference line with unit moments.
     fn default() -> Self {
         Self::from_reference(1., [0.; 2], [1., 1., 0.]).expect("unit inertia")
-    }
-}
-
-/// Control assembly of gyroscopic damping and inertial stiffness.
-#[derive(Clone, Copy, Debug)]
-pub struct InertiaOptions {
-    pub damping: bool,
-    pub stiffness: bool,
-    /// Use Chrono's forward differences of size 1e-8 instead of analytic tangents.
-    pub numerical: bool,
-}
-
-impl Default for InertiaOptions {
-    fn default() -> Self {
-        Self {
-            damping: true,
-            stiffness: true,
-            numerical: false,
-        }
     }
 }
 
@@ -174,6 +156,8 @@ impl Inertia {
             mass_center: center,
             transverse_inertia_per_length: Some(com),
             polar_inertia_per_length: com[0] + com[1],
+            artificial_inertia: 0.,
+            quadratic_terms: true,
         };
         // Reuse the beam's checks on positive definite centroidal moments
         // and finite transport terms.
@@ -210,51 +194,6 @@ impl Inertia {
         options: InertiaOptions,
     ) -> Option<SectionInertia> {
         // The Rayleigh path uses the same full inertia tensor as Cosserat.
-        let mut r = self.mass.inertia(w, alpha, a).ok()?;
-        if !options.damping {
-            r.damping = [[0.; 6]; 6];
-        }
-        if !options.stiffness {
-            r.stiffness = [[0.; 6]; 6];
-        }
-        if options.numerical {
-            let h = 1e-8;
-            let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-            for (j, axis) in axes.into_iter().enumerate() {
-                let d = axis * h;
-                if options.damping {
-                    let q = self
-                        .mass
-                        .inertia(w + d, Vec3::ZERO, Vec3::ZERO)
-                        .ok()?
-                        .quadratic;
-                    for (i, v) in axes.into_iter().enumerate() {
-                        r.damping[i][j + 3] = v.dot(q.force - r.quadratic.force) / h;
-                        r.damping[i + 3][j + 3] = v.dot(q.torque - r.quadratic.torque) / h;
-                    }
-                }
-                if options.stiffness {
-                    // Mixed bases: hold local angular rates fixed, rotate
-                    // the linear acceleration back and total force forward.
-                    let p = self.mass.inertia(w, alpha, a - d.cross(a)).ok()?.total;
-                    let rotated = r.total.force + d.cross(r.total.force);
-                    for (i, v) in axes.into_iter().enumerate() {
-                        r.stiffness[i][j + 3] =
-                            v.dot(p.force - r.total.force) / h + v.dot(rotated - r.total.force) / h;
-                        r.stiffness[i + 3][j + 3] = v.dot(p.torque - r.total.torque) / h;
-                    }
-                }
-            }
-            if !r
-                .damping
-                .iter()
-                .chain(&r.stiffness)
-                .flatten()
-                .all(|x| x.is_finite())
-            {
-                return None;
-            }
-        }
-        Some(r)
+        self.mass.inertia_with(w, alpha, a, options).ok()
     }
 }
