@@ -1,7 +1,7 @@
 //! Multipliers and reactions of ChLinkLockRevolute after each step (`System::link_reaction` on `Joint::lock_revolute`)
 //! against the compiled hinge: a tilted hinge on a truss, a double pendulum, and the pendulum with a residual in its
 //! second hinge. Reference: src/tests/rust/joint-lock-multipliers.sh.
-//! Tolerance, relative above one: 1e-9 (measured 5.0e-10): the multipliers are the impulses of the iterative solve
+//! Tolerance, relative above one: 1e-9 (measured 5.5e-10, native and Wasm): the multipliers are the impulses of the iterative solve
 //! divided by the step, which multiplies their rounding by 1e3.
 use chrono_rs::{
     joints::{Joint, Solver},

@@ -209,8 +209,7 @@ fn checkpoints_keep_the_markers() {
 /// 13ffe166): one row per scene with the scene number, the checkpoint bytes in hex and the 39 bits of the three body
 /// states after one more step of 1 ms. Scene 0 holds a `Joint::weld` (anchored subtag 2), scene 1 a `Joint::prismatic`,
 /// scenes 2 to 4 an angle drive with the drive tags 7, 11 and 12, scene 5 a linear position drive with a setpoint law
-/// (tag 10). The states of scenes 2 to 4 are those of the lock rows of `lock_jacobians`. A reader must
-/// take the same next step to the last bit, and refuse every cut file.
+/// (tag 10). A reader must take the same next step to the last bit, and refuse every cut file.
 const BEFORE: &str = include_str!("checkpoints-before-lock-fixed.txt");
 
 #[test]

@@ -511,30 +511,26 @@ fn perpendiculars(axis: Vec3) -> [Vec3; 2] {
     [u, axis.cross(u)]
 }
 
-/// The first `count` of the ChLinkLock rotation rows E1, E2 and E3 of [LinkLock]: the vector components of the quaternion
+/// ChLinkLock rotation rows: the listed vector components of the quaternion
 /// of marker A in marker B axes, which is the identity when the markers agree.
 fn lock_rows(
     markers: [Quat; 2],
-    count: usize,
+    axes: &[Vec3],
     indices: [usize; 2],
     orientations: [Quat; 2],
     dt: f64,
     constraints: &mut Vec<Constraint>,
 ) {
     let ([a, b], [qa, qb], [marker_a, marker_b]) = (indices, orientations, markers);
-    let at = |q: Quat| (Vec3::ZERO, q);
-    let lock = lock::lock_jacobians([at(marker_a), at(marker_b)], at(qa), at(qb), None);
-    let gl = [qa, qb].map(|q| crate::mbd_matrix::gl(q).0);
-    let values = [lock.rel_rot.x, lock.rel_rot.y, lock.rel_rot.z];
-    for (i, value) in values.into_iter().enumerate().take(count) {
-        // The rows X, Y, Z and E0 come first.
-        let turn = |cq: &[f64; 7], gl| {
-            let w = lock::cqw_row(cq, gl);
-            Vec3::new(w[3], w[4], w[5])
-        };
-        let mut jac = components(6 * a + 3, turn(&lock.cq1[4 + i], &gl[0])).to_vec();
-        jac.extend(components(6 * b + 3, turn(&lock.cq2[4 + i], &gl[1])));
-        constraints.push(Constraint::bilateral(jac, value / dt));
+    let basis = qb * marker_b;
+    let delta = basis.conjugate() * (qa * marker_a);
+    // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
+    for &axis in axes {
+        let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
+        let n = basis.rotate(gradient);
+        let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
+        jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
+        constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
     }
 }
 
@@ -557,7 +553,7 @@ fn angular_rows(
         Rotation::LockFixed { marker_a, marker_b } => {
             lock_rows(
                 [marker_a, marker_b],
-                3,
+                &[Vec3::X, Vec3::Y, Vec3::Z],
                 indices,
                 orientations,
                 dt,
@@ -594,7 +590,7 @@ fn angular_rows(
         Rotation::LockRevolute { marker_a, marker_b } => {
             lock_rows(
                 [marker_a, marker_b],
-                2,
+                &[Vec3::X, Vec3::Y],
                 indices,
                 orientations,
                 dt,
