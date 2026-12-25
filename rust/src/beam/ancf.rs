@@ -44,6 +44,7 @@ pub struct State {
 
 type Block = [Vec3; 4];
 
+#[derive(Clone, Debug)]
 pub(crate) struct Element {
     length: f64,
     axial: f64,
@@ -54,6 +55,7 @@ pub(crate) struct Element {
     reference: Block,
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct Rules {
     axial: GaussLegendre,
     bending: GaussLegendre,
@@ -342,6 +344,7 @@ impl CableSection {
 /// ordered position A, slope A, position B, slope B (12 values); the
 /// reference configuration fixes the rest length and the force that
 /// `SetupInitial` subtracts.
+#[derive(Clone, Debug)]
 pub struct CableElement {
     element: Element,
     rules: Rules,

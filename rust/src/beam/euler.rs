@@ -18,6 +18,8 @@ mod hinge;
 pub use hinge::{
     Hinge, HingeEnd, HingeSpring, HingeSpringJacobians, HingeSpringState, HingeState, OffsetHinge,
 };
+mod member;
+pub use member::EulerBeam;
 mod recovery;
 pub use recovery::Station;
 
@@ -154,6 +156,29 @@ impl Default for MemberOptions {
     }
 }
 
+/// Factors of the stiffness, damping and mass matrices in the sum that `ComputeKRMmatricesGlobal` returns.
+#[derive(Clone, Copy)]
+struct Factors {
+    k: f64,
+    r: f64,
+    m: f64,
+    /// The step of [`Motion`], whose sums keep the order of `dt (R + dt K)`.
+    dt: Option<f64>,
+}
+
+impl Factors {
+    /// `M + dt R + dt² K`.
+    fn step(dt: f64) -> Self {
+        Self {
+            k: dt * dt,
+            r: dt,
+            m: 1.,
+            dt: Some(dt),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Element {
     options: MemberOptions,
     ids: [usize; 2],
@@ -167,6 +192,7 @@ struct Element {
     length: f64,
     mass: [[f64; 6]; 6],
 }
+#[derive(Clone, Debug)]
 struct Response {
     // Four maps from element-local vectors into the mixed world and
     // material coordinates of the velocity unknowns.
@@ -454,7 +480,7 @@ impl Element {
         })
     }
 
-    fn analytic_tangent(&self, r: &Response, dt: f64) -> Matrix12 {
+    fn analytic_tangent(&self, r: &Response, f: Factors) -> Matrix12 {
         let s = &self.section;
         let tension = if self.options.geometric_stiffness {
             r.tension
@@ -471,8 +497,11 @@ impl Element {
                     .map(|a| {
                         let b = 3 * (j / 3) + a;
                         col[a]
-                            * (self.k[i][b] * (dt * dt + dt * s.beta)
-                                + self.geometric[i][b] * tension * dt * dt)
+                            * (self.k[i][b] * (f.k + f.r * s.beta)
+                                + match f.dt {
+                                    Some(dt) => self.geometric[i][b] * tension * dt * dt,
+                                    None => self.geometric[i][b] * tension * f.k,
+                                })
                     })
                     .sum()
             };
@@ -498,7 +527,7 @@ impl Element {
         tangent
     }
 
-    fn numerical_tangent(&self, nodes: &[State], r: &Response, dt: f64) -> Option<Matrix12> {
+    fn numerical_tangent(&self, nodes: &[State], r: &Response, f: Factors) -> Option<Matrix12> {
         // ComputeKRMmatricesGlobal perturbs the nodal state without
         // calling UpdateRotation. Keep the incoming element axes fixed
         // for all 24 probes, including rotational perturbations.
@@ -508,7 +537,7 @@ impl Element {
             let angular = j % 6 >= 3;
             let h = if angular { 1e-3 } else { 1e-5 };
             let delta = AXES[j % 3] * h;
-            for (velocity, factor) in [(false, dt * dt), (true, dt)] {
+            for (velocity, factor) in [(false, f.k), (true, f.r)] {
                 let mut probe = ends;
                 let node = &mut probe[j / 6];
                 match (velocity, angular) {
@@ -537,25 +566,27 @@ impl Element {
         Some(tangent)
     }
 
-    fn equation(
+    /// The sum `f.k K + f.r R + f.m M` of `ComputeKRMmatricesGlobal`, and the mass matrix of each end in the mixed
+    /// coordinates of the velocities. `accel` holds the world acceleration and the local angular acceleration of the
+    /// nodes.
+    fn matrices(
         &self,
         nodes: &[State],
         r: &Response,
         accel: &[(Vec3, Vec3)],
-        dt: f64,
-        g: Vec3,
-    ) -> Option<Equation> {
+        f: Factors,
+    ) -> Option<(Matrix12, [[[f64; 6]; 6]; 2])> {
         let s = &self.section;
         let mut tangent = if self.options.numerical_tangent {
-            self.numerical_tangent(nodes, r, dt)?
+            self.numerical_tangent(nodes, r, f)?
         } else {
-            self.analytic_tangent(r, dt)
+            self.analytic_tangent(r, f)
         };
-        let mut rhs = [Vec3::ZERO; 4];
+        let mut masses = [self.mass; 2];
         // Chrono accumulates the inertial tangents over both ends, so
         // the second diagonal block includes the first node's terms.
         let mut kr = [[0.; 3]; 6];
-        for (i, id) in self.ids.into_iter().enumerate() {
+        for (i, (id, mass)) in self.ids.into_iter().zip(&mut masses).enumerate() {
             let n = &nodes[id];
             let k = 6 * i;
             // Numerical differentiation already includes the velocity
@@ -568,14 +599,14 @@ impl Element {
                     .ok()?;
                 for (a, row) in kr.iter_mut().enumerate() {
                     for (b, entry) in row.iter_mut().enumerate() {
-                        *entry += 0.5
-                            * self.length
-                            * dt
-                            * (inertia.damping[a][3 + b] + dt * inertia.stiffness[a][3 + b]);
+                        let (d, k) = (inertia.damping[a][3 + b], inertia.stiffness[a][3 + b]);
+                        *entry += match f.dt {
+                            Some(dt) => 0.5 * self.length * dt * (d + dt * k),
+                            None => 0.5 * self.length * (f.r * d + f.k * k),
+                        };
                     }
                 }
             }
-            let mut mass = self.mass;
             // Only translations are world vectors. Rotate the mass coupling
             // into the mixed frame and retain the transpose in the lower block.
             for b in 0..3 {
@@ -592,14 +623,34 @@ impl Element {
                     tangent[k + 3 + a][k + 3 + b] += kr[a + 3][b];
                 }
             }
+            for (a, row) in mass.iter().enumerate() {
+                for (b, m) in row.iter().enumerate() {
+                    // Chrono adds the alpha mass term in both modes,
+                    // even though the numerical probe sees it in Fi.
+                    tangent[k + a][k + b] += m * (f.m + f.r * s.alpha);
+                }
+            }
+        }
+        Some((tangent, masses))
+    }
+
+    fn equation(
+        &self,
+        nodes: &[State],
+        r: &Response,
+        accel: &[(Vec3, Vec3)],
+        dt: f64,
+        g: Vec3,
+    ) -> Option<Equation> {
+        let (tangent, masses) = self.matrices(nodes, r, accel, Factors::step(dt))?;
+        let mut rhs = [Vec3::ZERO; 4];
+        for (i, (id, mass)) in self.ids.into_iter().zip(&masses).enumerate() {
+            let n = &nodes[id];
             let velocity = [n.velocity + dt * g, n.spin];
             let loads = [r.internal[i].force, r.internal[i].torque];
             for (a, row) in mass.iter().enumerate() {
                 let mut momentum = 0.;
                 for (b, m) in row.iter().enumerate() {
-                    // Chrono adds the alpha mass term in both modes,
-                    // even though the numerical probe sees it in Fi.
-                    tangent[k + a][k + b] += m * (1. + dt * s.alpha);
                     momentum += m * velocity[b / 3][b % 3];
                 }
                 rhs[2 * i + a / 3][a % 3] = momentum + dt * loads[a / 3][a % 3];

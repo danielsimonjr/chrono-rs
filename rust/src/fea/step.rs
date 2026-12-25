@@ -13,6 +13,8 @@
 //!   one point per axis, as `ChMesh` applies it automatically;
 //! - [`Element::Bar`]: `ChElementBar`, the axial bar of [`crate::fea::Mesh`] with its viscous force, its geometric
 //!   stiffness and a lumped mass. It has no weight, as in Chrono, where it is no `ChLoadableUVW`;
+//! - [`Element::Cable`]: `ChElementCableANCF`, with its own gravity;
+//! - [`Element::Euler`]: `ChElementBeamEuler` with its lumped mass and the gravity `M g` of `ComputeGravityForces`;
 //! - [`Element::Reissner`]: the Reissner shell, whose nodes have the position and rotation (seven coordinates) and
 //!   the velocity and angular velocity in the node frame (six), with the gravity of
 //!   [`shell_reissner::Element::gravity_forces`]: its weight by default, twice its weight as compiled
@@ -20,6 +22,10 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, pascals.
 use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
+use crate::beam::{
+    ancf::{CableElement, CableSection},
+    euler::EulerBeam,
+};
 use crate::fea::{self, Bar, BarState};
 use crate::hexa;
 use crate::math::{Quat, Vec3};
@@ -44,6 +50,31 @@ pub enum Element {
     Solid(Box<Solid>),
     /// `ChElementShellReissner4` on four `ChNodeFEAxyzrot` nodes.
     Reissner(Box<ReissnerShell>),
+    /// `ChElementCableANCF` on two `ChNodeFEAxyzD` nodes.
+    Cable(Box<AncfCable>),
+    /// `ChElementBeamEuler` on two `ChNodeFEAxyzrot` nodes.
+    Euler(Box<EulerBeam>),
+}
+
+/// `ChElementCableANCF` with the state of its last force evaluation.
+#[derive(Clone, Debug)]
+pub struct AncfCable {
+    cable: CableElement,
+    state: Option<([Vec3; 4], [Vec3; 4])>,
+}
+
+impl AncfCable {
+    /// A cable on the reference coordinates `[position A, slope A, position B, slope B]`; the errors of
+    /// [`CableElement::new`].
+    pub fn new(section: &CableSection, reference: [Vec3; 4]) -> Result<Self, Error> {
+        let cable = CableElement::new(section, reference).ok_or(Error::InvalidInput)?;
+        Ok(Self { cable, state: None })
+    }
+
+    /// The element, for its section frames, strains and lengths.
+    pub fn cable(&self) -> &CableElement {
+        &self.cable
+    }
 }
 
 /// `ChElementTetraCorot_4` with Rayleigh damping, as the mesh steps it.
@@ -348,7 +379,7 @@ impl ancf_core::Element for Element {
         match self {
             Self::Tetra(_) | Self::Reissner(_) => 4,
             Self::Hexa(h) => h.element.kind().nodes(),
-            Self::Bar(_) => 2,
+            Self::Bar(_) | Self::Cable(_) | Self::Euler(_) => 2,
             Self::ShellAncf(e) => MeshElement::node_count(&**e),
             Self::Solid(e) => MeshElement::node_count(&**e),
         }
@@ -357,7 +388,8 @@ impl ancf_core::Element for Element {
     fn node_dofs(&self) -> usize {
         match self {
             Self::Tetra(_) | Self::Hexa(_) | Self::Bar(_) => 3,
-            Self::Reissner(_) => 7,
+            Self::Cable(_) => 6,
+            Self::Reissner(_) | Self::Euler(_) => 7,
             Self::ShellAncf(e) => MeshElement::node_dofs(&**e),
             Self::Solid(e) => MeshElement::node_dofs(&**e),
         }
@@ -372,7 +404,17 @@ impl ancf_core::Element for Element {
     }
 
     fn slot_rotates(&self, _slot: usize) -> bool {
-        matches!(self, Self::Reissner(_))
+        matches!(self, Self::Reissner(_) | Self::Euler(_))
+    }
+
+    fn uses_accelerations(&self) -> bool {
+        matches!(self, Self::Euler(_))
+    }
+
+    fn set_accelerations(&mut self, a: &[f64]) {
+        if let Self::Euler(e) = self {
+            e.set_accelerations(a);
+        }
     }
 
     fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error> {
@@ -429,6 +471,16 @@ impl ancf_core::Element for Element {
                 s.matrices = Some(s.element.matrices(&nodes).map_err(from_reissner)?);
                 Ok(forces.to_vec())
             }
+            Self::Cable(c) => {
+                if x.len() != 12 || v.len() != 12 {
+                    return Err(Error::InvalidInput);
+                }
+                let (q, w) = (vec3s::<4>(x), vec3s::<4>(v));
+                let f = c.cable.internal_forces(q, w);
+                c.state = Some((q, w));
+                Ok(f.ok_or(Error::NumericalFailure)?.to_vec())
+            }
+            Self::Euler(e) => e.internal_forces(x, v),
         }
     }
 
@@ -474,6 +526,12 @@ impl ancf_core::Element for Element {
                 }
                 Ok(h)
             }
+            Self::Cable(c) => {
+                let (q, w) = c.state.ok_or(Error::NotEvaluated)?;
+                let h = c.cable.krm(q, w, k, r, m);
+                Ok(h.ok_or(Error::NumericalFailure)?.concat())
+            }
+            Self::Euler(e) => e.krm(k, r, m),
         }
     }
 
@@ -587,6 +645,11 @@ impl ancf_core::Element for Element {
                 let g = Vec3::new(g[0], g[1], g[2]);
                 Ok(s.element.gravity_forces(g, s.compiled_quirks).to_vec())
             }
+            Self::Cable(c) => {
+                let f = c.cable.gravity_forces(Vec3::new(g[0], g[1], g[2]));
+                Ok(f.ok_or(Error::NumericalFailure)?.to_vec())
+            }
+            Self::Euler(e) => e.gravity_forces(g),
         }
     }
 }

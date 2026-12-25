@@ -293,6 +293,12 @@ pub trait Element {
     /// Internal forces `Fi` (the negative of the elastic and damping force) for the element coordinates `x` and
     /// velocities `v`, in velocity coordinates; caches what `krm` needs.
     fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error>;
+    /// Whether the matrices depend on the accelerations of the nodes, which the mesh then gives before the forces.
+    fn uses_accelerations(&self) -> bool {
+        false
+    }
+    /// The accelerations of the nodes in the last step (`GetPosDt2`, `GetAngAccLocal`), in velocity coordinates.
+    fn set_accelerations(&mut self, _a: &[f64]) {}
     /// `Kfactor K + Rfactor R + Mfactor M`, row-major in velocity coordinates, for the last evaluated state.
     fn krm(&self, k: f64, r: f64, m: f64) -> Result<Vec<f64>, Error>;
     /// Generalised gravity force for the acceleration `g`, in velocity coordinates.
@@ -1088,6 +1094,43 @@ impl<E: Element> Mesh<E> {
         Ok(out)
     }
 
+    /// Set the position-level coordinates `x`, the velocities `v` and the accelerations `a` of a node, each with as many
+    /// values as the node has (`NodeIntStateScatter` and `NodeIntStateScatterAcceleration`). The quaternion of a rotation
+    /// node has a norm within 1e-9 of one. A refusal leaves the node unchanged.
+    pub fn set_node_state(
+        &mut self,
+        id: usize,
+        x: &[f64],
+        v: &[f64],
+        a: &[f64],
+    ) -> Result<(), Error> {
+        let node = self.nodes.get_mut(id).ok_or(Error::InvalidInput)?;
+        let unit = |x: &[f64]| unit_quaternion([x[3], x[4], x[5], x[6]]).is_some();
+        if x.len() != node.x.len()
+            || v.len() != node.v.len()
+            || a.len() != node.v.len()
+            || !x.iter().chain(v).chain(a).all(|a| a.is_finite())
+            || (node.rotates && !unit(x))
+        {
+            return Err(Error::InvalidInput);
+        }
+        node.x.copy_from_slice(x);
+        node.v.copy_from_slice(v);
+        node.a = a.to_vec();
+        Ok(())
+    }
+
+    /// The accelerations of a node in the last step, in velocity coordinates (`GetPosDt2`, `GetAngAccLocal`): zero before
+    /// the first one.
+    pub fn node_acceleration(&self, id: usize) -> Option<Vec<f64>> {
+        let node = self.nodes.get(id)?;
+        Some(if node.a.is_empty() {
+            vec![0.; node.v.len()]
+        } else {
+            node.a.clone()
+        })
+    }
+
     /// Set the velocities of a node (as many values as the node has velocity coordinates).
     pub fn set_velocity(&mut self, id: usize, v: &[f64]) -> Result<(), Error> {
         let node = self.nodes.get_mut(id).ok_or(Error::InvalidInput)?;
@@ -1598,6 +1641,17 @@ impl<E: Element> Mesh<E> {
             .map(|(ids, _)| self.element_state(ids))
             .collect();
         for ((ids, element), (x, v)) in self.elements.iter_mut().zip(states) {
+            if element.uses_accelerations() {
+                let mut a = Vec::with_capacity(v.len());
+                for node in ids.iter().map(|&id| &self.nodes[id]) {
+                    if node.a.is_empty() {
+                        a.resize(a.len() + node.v.len(), 0.);
+                    } else {
+                        a.extend_from_slice(&node.a);
+                    }
+                }
+                element.set_accelerations(&a);
+            }
             let internal = element.internal_forces(&x, &v)?;
             let weight = element.gravity_forces(gravity)?;
             let mut local = 0;
