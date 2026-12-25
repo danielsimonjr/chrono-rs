@@ -13,7 +13,10 @@ use crate::{
     archive::{Reader, Writer},
     chrono_checkpoint::BodyState,
     chrono_io::{
-        checkpoint::{Checkpoint, Error, History, InternalState, RotSpring, SystemState, Type},
+        checkpoint::{
+            parse_block, read_whole, Checkpoint, Error, History, InternalState, RotSpring,
+            SystemState, Type,
+        },
         checkpoint_block::{CheckpointError, CheckpointReader, CheckpointWriter},
     },
     joints::{DistanceSample, Joint, Mode, Rotation},
@@ -478,15 +481,16 @@ impl System {
                 return assign(body, &motion, second).map_err(|_| CheckpointError::Malformed);
             }
             if let Item::Torsion(id) = links[i - ids.len()] {
-                let turns = block.read_int()?;
+                let turns = read_whole(block, false)?;
                 let last_angle = block.read()?;
                 windings.push((id, RotSpring { turns, last_angle }));
             }
             Ok(())
         })?;
         items.check_at_end()?;
-        if let Some(line) = rest.and_then(|r| r.lines().next()) {
-            let mut line = CheckpointReader::parse(line, false)?;
+        let mut rest = rest.unwrap_or_default().lines();
+        if let Some(line) = rest.next().filter(|l| !l.trim_ascii().is_empty()) {
+            let mut line = parse_block(line, false)?;
             line.read_indexed_blocks(ids.len(), |i, block| {
                 read_exact(&mut self.bodies[ids[i]], block)
             })?;
@@ -524,15 +528,18 @@ impl System {
             time: self.time,
             values: l,
         });
-        if let Some(stepper) = &mut self.implicit {
-            if history.timestepper == self.timestepper.id() as i64 {
-                let mut block = CheckpointReader::new(history.stepper.entries().to_vec());
-                let (h, successes) = (block.read()?, block.read_int()?);
-                block.check_at_end()?;
+        if history.timestepper == self.timestepper.id() as i64 {
+            let mut block = CheckpointReader::new(history.stepper.entries().to_vec());
+            let linearized = self.timestepper == Timestepper::EulerImplicitLinearized;
+            if self.implicit.is_some() || linearized {
+                let (h, successes) = (block.read()?, read_whole(&mut block, false)?);
                 let successes = usize::try_from(successes).map_err(|_| Error::Value)?;
-                let loaded = stepper_history(stepper, self.timestepper, Some((h, successes)));
-                *stepper = loaded.ok_or(Error::Value)?.1;
+                if let Some(stepper) = &mut self.implicit {
+                    let loaded = stepper_history(stepper, self.timestepper, Some((h, successes)));
+                    *stepper = loaded.ok_or(Error::Value)?.1;
+                }
             }
+            block.check_at_end()?;
         }
         Ok(())
     }

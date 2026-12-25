@@ -315,8 +315,8 @@ fn refused_files_have_the_messages_of_cpp_and_change_nothing() {
     let error = file.load_state(21, 18).unwrap_err();
     assert_eq!(error.to_string(), message("states"));
     assert!(file.load_state(35, 30).is_ok());
-    let short = &rigid[..rigid.trim_end().rfind(' ').unwrap()];
-    assert_eq!(load(short).unwrap_err().to_string(), message("truncated"));
+    let short = rigid[..rigid.trim_end().rfind(' ').unwrap()].to_owned() + "\n";
+    assert_eq!(load(&short).unwrap_err().to_string(), message("truncated"));
     let mut wrong = Checkpoint::new(Type::System, false);
     let error = wrong.read_file(every).unwrap_err();
     assert_eq!(error.to_string(), message("file-type"));
@@ -396,6 +396,76 @@ fn malformed_text_and_values_are_refused() {
     assert_eq!(file.read_file(&text), Err(Error::Value));
 }
 
+/// Numbers of the blocks that no save writes: not finite, no whole number or out of the range of the C++ `int`.
+#[test]
+fn block_numbers_that_no_save_writes_are_refused() {
+    let load = |line: &str, c: &Components| {
+        let mut file = open(Type::Component, &format!("COMPONENT\n0\n0 0\n{line}\n"));
+        let mut target = c.clone();
+        let result = if !c.rot_springs.is_empty() {
+            file.load_rot_springs(&mut target.rot_springs)
+        } else if !c.rot_motors.is_empty() {
+            file.load_rot_motors(&mut target.rot_motors)
+        } else if !c.joints.is_empty() {
+            file.load_joints(&mut target.joints)
+        } else {
+            file.load_items(&mut target.items)
+        };
+        assert!(result.is_ok() || target == *c, "{line}");
+        result
+    };
+    let none = Components::default;
+    let spring = Components {
+        rot_springs: vec![RotSpring::default()],
+        ..none()
+    };
+    let motor = Components {
+        rot_motors: vec![RotMotor::default()],
+        ..none()
+    };
+    let joint = Components {
+        joints: vec![zero_block(1)],
+        ..none()
+    };
+    let item = Components {
+        items: vec![Item {
+            x: vec![0.],
+            v: vec![0.],
+            acceleration: vec![0.],
+            multipliers: vec![0.],
+            internal: zero_block(1),
+        }],
+        ..none()
+    };
+    for (line, c) in [
+        ("2 3 V", &spring),
+        ("1 V", &motor),
+        ("4 1 0 1 V", &joint),
+        ("14 1 1 V 1 1 0 1 1 0 1 1 0 1 0", &item),
+        ("14 1 1 0 1 1 V 1 1 0 1 1 0 1 0", &item),
+        ("14 1 1 0 1 1 0 1 1 V 1 1 0 1 0", &item),
+        ("14 1 1 0 1 1 0 1 1 0 1 1 V 1 0", &item),
+        ("14 1 1 0 1 1 0 1 1 0 1 1 0 1 V", &item),
+    ] {
+        assert_eq!(load(&line.replace('V', "0.5"), c), Ok(()), "{line}");
+        for bad in ["nan", "inf", "-infinity", "1e400", "1e-400", "0x1", "x01"] {
+            assert!(load(&line.replace('V', bad), c).is_err(), "{line} {bad}");
+        }
+    }
+    for turns in ["0.5", "-0.5", "nan", "2147483648", "-2147483649", "1e300"] {
+        assert!(load(&format!("2 {turns} 0"), &spring).is_err(), "{turns}");
+    }
+    for turns in ["2147483647", "-2147483648"] {
+        assert_eq!(load(&format!("2 {turns} 0"), &spring), Ok(()));
+    }
+    // A plain line: a number below the least one of a double is lost.
+    assert!(one_double("1e-400").is_err() && one_double("0e-400").is_ok());
+}
+
+fn one_double(number: &str) -> Result<f64, Error> {
+    open(Type::Component, &format!("COMPONENT\n0\n0 0\n{number}\n")).load_double()
+}
+
 /// The records that the page exchanges: every refusal is an error, not a stop.
 #[test]
 fn records_with_other_numbers_are_refused() {
@@ -403,8 +473,9 @@ fn records_with_other_numbers_are_refused() {
     let run = |options: &str, text: &str| call(&Value::parse(options).unwrap(), text);
     let load = r#"{"type":"COMPONENT","method":"LoadRotSprings","value":{"rsdas":[{"turns":0,"lastAngle":0}]}}"#;
     assert!(matches!(run(load, "2 1 0.5\n"), Some(Ok(_))));
-    // An infinite angle gave a stop in the bound of the record.
-    let _ = run(load, "2 0 inf\n");
+    for text in ["2 0 inf\n", "2 0 nan\n", "2 nan 0\n"] {
+        assert!(matches!(run(load, text), Some(Err(_))), "{text}");
+    }
     for value in ["[-1,0]", "[0.5,0]", "[1e300,0]", "[0,-0.5]"] {
         let options = format!(r#"{{"type":"SYSTEM","method":"LoadState","value":{value}}}"#);
         assert!(!matches!(run(&options, "\n\n"), Some(Ok(_))), "{value}");

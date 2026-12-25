@@ -590,7 +590,7 @@ fn refused_files_leave_the_system() {
     refuse(case("component-every"), Some("file-type"));
     refuse("", None);
     refuse(
-        &good[..good.trim_end().rfind(' ').unwrap()],
+        &(good[..good.trim_end().rfind(' ').unwrap()].to_owned() + "\n"),
         Some("truncated"),
     );
     // A quaternion that has no unit length, a negative time and a value that is not finite.
@@ -650,6 +650,41 @@ fn refused_files_leave_the_system() {
         let bad = format!("{}{bad}\n", &hht[..at]);
         assert!(sys.load_checkpoint(&bad).is_err(), "{bad}");
     }
+}
+
+/// `text` with the token `at` of its last line, counted from the end, replaced by `token`.
+fn with_token(text: &str, at: usize, token: &str) -> String {
+    let start = text.trim_end().rfind('\n').unwrap() + 1;
+    let mut tokens: Vec<&str> = text[start..].split_ascii_whitespace().collect();
+    let i = tokens.len() - 1 - at;
+    tokens[i] = token;
+    format!("{}{}\n", &text[..start], tokens.join(" "))
+}
+
+/// Numbers of the last line that [std::stod] takes and that are no state, each in a file that is otherwise good.
+#[test]
+fn a_number_that_is_no_state_is_refused() {
+    let good = case("system-springs");
+    // From the end: the successes, the step size, the size 2, the type, five multipliers, 5 and 1, the angle and the turns.
+    for (at, bad) in [
+        (0, &["nan", "-1", "1.5", "1e400"][..]),
+        (1, &["nan", "inf", "0x10", "1e400"]),
+        (3, &["nan", "7.5", "1e300"]),
+        (4, &["nan", "inf", "-inf", "1e400", "1e-400"]),
+        (7, &["nan", "infinity"]),
+        (11, &["nan", "4"]),
+        (12, &["nan", "-0.5", "1.5", "inf", "2147483648"]),
+    ] {
+        for token in bad {
+            let mut sys = with(springs(), Type::EulerImplicitLinearized);
+            run(&mut sys, 3, 1e-3);
+            let before = (state_bits(&sys), sys.save_checkpoint().unwrap());
+            let result = sys.load_checkpoint(&with_token(good, at, token));
+            assert!(result.is_err(), "token {at} {token}");
+            assert_eq!((state_bits(&sys), sys.save_checkpoint().unwrap()), before);
+        }
+    }
+    assert_eq!(with_token(good, 0, "0"), good.trim_end().to_owned() + "\n");
 }
 
 #[test]

@@ -237,7 +237,12 @@ fn column(values: &[f64]) -> String {
 fn number(token: &str) -> Done<f64> {
     // Rust accepts words such as "inf" and "nan", which are refused as values.
     let value: f64 = token.parse().map_err(|_| Error::Line)?;
-    value.is_finite().then_some(value).ok_or(Error::Value)
+    // Digits that a double loses: 1e-400 is not 0.
+    let mantissa = token.split(['e', 'E']).next().unwrap_or(token);
+    let lost = value == 0. && mantissa.bytes().any(|c| matches!(c, b'1'..=b'9'));
+    (value.is_finite() && !lost)
+        .then_some(value)
+        .ok_or(Error::Value)
 }
 
 /// The numbers of a line, `n` of them.
@@ -258,12 +263,35 @@ fn writer(reader: &CheckpointReader) -> Done<CheckpointWriter> {
     CheckpointWriter::from_entries(reader.entries().to_vec()).ok_or(Error::Value)
 }
 
-fn block_values(block: &CheckpointWriter) -> Done {
+fn finite_entries(entries: &[CheckpointEntry]) -> Done {
     let ok = |e: &CheckpointEntry| !matches!(e, CheckpointEntry::Number(v) if !v.is_finite());
-    if block.entries().iter().all(ok) {
+    if entries.iter().all(ok) {
         Ok(())
     } else {
         Err(Error::Value)
+    }
+}
+
+/// [CheckpointReader::parse] of a line of a file. C++ takes the words "nan" and "inf", which no save writes and no state holds.
+pub(crate) fn parse_block(line: &str, compiled_quirks: bool) -> Done<CheckpointReader> {
+    let block = CheckpointReader::parse(line, compiled_quirks)?;
+    finite_entries(block.entries())?;
+    Ok(block)
+}
+
+/// An integer of a block line, within the range of the C++ `int`. C++ cuts the fraction of another number off, as
+/// `compiled_quirks` does.
+pub(crate) fn read_whole(
+    block: &mut CheckpointReader,
+    compiled_quirks: bool,
+) -> Result<i64, CheckpointError> {
+    let value = block.read()?;
+    let ok = compiled_quirks || value.fract() == 0.;
+    let value = value.trunc();
+    if ok && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
+        Ok(value as i64)
+    } else {
+        Err(CheckpointError::Malformed)
     }
 }
 
@@ -425,7 +453,7 @@ impl Checkpoint {
     fn next_block(&mut self, what: &'static str) -> Done<CheckpointReader> {
         let quirks = self.compiled_quirks;
         let line = self.next_line().ok_or(Error::Missing(what))?;
-        Ok(CheckpointReader::parse(line, quirks)?)
+        Ok(parse_block(line, quirks)?)
     }
 
     /// `SaveState`: the coordinates and, in one line, what they do not hold.
@@ -451,7 +479,7 @@ impl Checkpoint {
                 Some(())
             };
             write(&mut block).ok_or(Error::Value)?;
-            block_values(&block)?;
+            finite_entries(block.entries())?;
             text += &block.to_text();
             text.push('\n');
         }
@@ -481,7 +509,7 @@ impl Checkpoint {
             let internal = match line {
                 None => None,
                 Some(line) => {
-                    let mut block = CheckpointReader::parse(line, quirks)?;
+                    let mut block = parse_block(line, quirks)?;
                     let acceleration = vector(&mut block)?;
                     let items = writer(&block.read_block()?)?;
                     if acceleration.len() != nv {
@@ -492,7 +520,7 @@ impl Checkpoint {
                     } else {
                         let history = History {
                             multipliers: vector(&mut block)?,
-                            timestepper: block.read_int()?,
+                            timestepper: read_whole(&mut block, quirks)?,
                             stepper: writer(&block.read_block()?)?,
                         };
                         block.check_at_end()?;
@@ -587,7 +615,7 @@ impl Checkpoint {
     }
 
     fn save_block(&mut self, block: &CheckpointWriter) -> Done {
-        block_values(block)?;
+        finite_entries(block.entries())?;
         self.save(&(block.to_text() + "\n"), 0, 0)
     }
 
@@ -704,7 +732,7 @@ impl Checkpoint {
                 .map(|_| {
                     let mut block = s.next_block("RSDA")?;
                     let spring = RotSpring {
-                        turns: block.read_int()?,
+                        turns: read_whole(&mut block, s.compiled_quirks)?,
                         last_angle: block.read()?,
                     };
                     block.check_at_end()?;
