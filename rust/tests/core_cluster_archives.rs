@@ -163,17 +163,20 @@ fn a_restored_cloud_has_the_state_of_the_text() {
 #[test]
 fn a_cloud_keeps_a_quaternion_acceleration_of_any_length() {
     let (mut world, mut cloud) = cloud("cloud-sphere");
-    // ChFrameMoving stores what the text has, also when dot(q, q'') + dot(q', q') is not zero.
-    let start = "\"m_csys_dtdt\": ";
-    let (head, tail) = archive("cloud-sphere").split_once(start).unwrap();
-    let text = head.to_owned() + start + &tail.replacen("\"e0\": 0", "\"e0\": 5", 1);
-    assert_ne!(text, archive("cloud-sphere"));
-    let record = cloud.restore_archive(&mut world, &text).unwrap();
-    same(
-        "e0",
-        &cloud.to_archive(&world, &record, true).unwrap(),
-        &text,
-    );
+    // ChFrameMoving stores what the text has, also when dot(q, q') or dot(q, q'') + dot(q', q') is not zero.
+    for start in ["\"m_csys_dt\": ", "\"m_csys_dtdt\": "] {
+        let (head, tail) = archive("cloud-sphere").split_once(start).unwrap();
+        let e0 = tail.split_once("\"e0\": ").unwrap().1;
+        let e0 = "\"e0\": ".to_owned() + &e0[..e0.find([',', ' ', '\n']).unwrap()];
+        let text = head.to_owned() + start + &tail.replacen(&e0, "\"e0\": 5", 1);
+        assert_ne!(text, archive("cloud-sphere"));
+        let record = cloud.restore_archive(&mut world, &text).unwrap();
+        same(
+            "e0",
+            &cloud.to_archive(&world, &record, true).unwrap(),
+            &text,
+        );
+    }
 }
 
 #[test]

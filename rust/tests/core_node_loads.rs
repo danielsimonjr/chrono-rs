@@ -307,6 +307,14 @@ fn a_load_changes_and_clones() {
     let q = load.load().q();
     assert_eq!(Vec3::new(q[0], q[1], q[2]), load.force());
     assert!(copy.is_stiff() && !load.is_stiff());
+    // SetStiff gives the load object the law again, so change the law alone.
+    load.set_law(NodeLaw::Spring(NodeSpring {
+        stiffness: 30.,
+        ..softer
+    }))
+    .unwrap();
+    load.update(0.).unwrap();
+    assert!((load.force() + relative * 30.).norm() < 1e-13);
     assert!(matches!(copy.law(), NodeLaw::Spring(s) if *s == spring));
     assert_eq!(copy.load().q()[..3], all[7][2][..3]);
 
