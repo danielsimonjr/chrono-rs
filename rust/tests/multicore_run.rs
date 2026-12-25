@@ -366,6 +366,17 @@ fn a_step_tunes_the_threads_and_solve_system_does_not() {
     assert_eq!(n.control().current_threads(), 2);
     n.step(1e-3).unwrap();
     assert_eq!(n.control().current_threads(), 4);
+    // Ten steps later the mean time is the same, not longer: the two more
+    // threads stay (ChSystemMulticore.cpp:603).
+    for _ in 0..10 {
+        n.step(1e-3).unwrap();
+    }
+    assert_eq!(n.control().current_threads(), 4);
+    // EnableThreadTuning sets the team at once (ChSystemMulticore.cpp:709).
+    let mut other = nsc(false, false);
+    assert_eq!(other.control().team(), 1);
+    assert!(other.control_mut().enable_thread_tuning(2, 8));
+    assert_eq!(other.control().team(), 2);
     for limits in [[0, 4], [5, 4], [-1, -1]] {
         assert!(!n.control_mut().enable_thread_tuning(limits[0], limits[1]));
         assert_eq!(n.control().thread_tuning(), Some([1, 8]));

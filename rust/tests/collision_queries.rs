@@ -300,6 +300,8 @@ fn model_edits_match_cpp() {
     let contacts = |s: &CollisionSystem| s.run(&bodies).unwrap().contacts.len();
     assert!(!out.contacts.is_empty());
     assert!(system.on_family_change(1, 1 << 3, 0));
+    let own = system.shapes().iter().filter(|s| s.body == 1);
+    assert!(own.clone().count() > 0 && own.clone().all(|s| (s.family, s.mask) == (1 << 3, 0)));
     assert_eq!(contacts(&system), 0);
     assert!(system.on_family_change(1, GROUP, MASK));
     assert_eq!(contacts(&system), out.contacts.len());
@@ -370,6 +372,43 @@ fn boxes_match_cpp() {
     assert_eq!(flat(lo), [least(|p| p.x), least(|p| p.y), least(|p| p.z)]);
     assert_eq!(flat(hi), [most(|p| p.x), most(|p| p.y), most(|p| p.z)]);
     assert!(system.model_box(0, &CollisionOutcome::default()).is_none());
+}
+
+/// Each triangle of a mesh is a shape with vertices of its own.
+#[test]
+fn triangles_of_a_mesh_have_their_own_views_and_lines() {
+    let mesh = [
+        [Vec3::ZERO, Vec3::X, Vec3::Y],
+        [Vec3::X, Vec3::new(1., 1., 0.5), Vec3::Y],
+    ];
+    let mut system = CollisionSystem::new(false);
+    let instance = |shape| ShapeInstance {
+        shape,
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+    };
+    let shapes = [
+        instance(ModelShape::Sphere { radius: 1. }),
+        instance(ModelShape::TriangleMesh(mesh.to_vec())),
+    ];
+    system.add(0, GROUP, MASK, &shapes).unwrap();
+    let at = Vec3::new(1., 2., 3.);
+    let bodies = [BodyState {
+        position: at,
+        rotation: Quat::IDENTITY,
+        active: true,
+        collide: true,
+    }];
+    let out = system.run(&bodies).unwrap();
+    for (i, t) in mesh.iter().enumerate() {
+        let view = system.shape_view(1 + i, &out).unwrap();
+        assert_eq!(view.shape, ConvexShape::Triangle(t.map(|p| p + at)));
+        let lines = system.visualize(&out, VIS_SHAPES, 1.).unwrap();
+        for k in 0..3 {
+            let line = lines[144 + 3 * i + k];
+            assert_eq!((line.from, line.to), (t[k] + at, t[(k + 1) % 3] + at));
+        }
+    }
 }
 
 #[test]
