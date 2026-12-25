@@ -162,3 +162,9 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 1. SchlickPhase (camera_volumetric_shader.cuh:22-26) compiles in every build. Only one of the two facts for "n/a" is true, so port it: one function with the table of 20 values from the compiled header. Its row is closed, not "n/a".
 2. A material with `BSDFType::VDBVOL` on any object reaches CameraVolumetricShader through camera_shader.cuh:78-85, and the default build has an empty body there. That is a compiled behaviour that a ray reaches: the payload of the ray keeps its defaults. Port that case in `rays::Reflectance`, on the CPU and in rays.wgsl, with a scene of optix-camera.sh.
 3. The body of CameraVolumetricShader under USE_SENSOR_NVDB stays "n/a" with the reason of 22:45.
+
+### fsi-rest2: SetDiagnosticsOutputDir is "n/a" (2026-12-25 01:00)
+
+- ChFsiFluidSystemTDPF.h:92 `SetDiagnosticsOutputDir`: mark the row "n/a" with this reason: the setter only hands a folder name to the third-party library SEA-Stack (ChFsiFluidSystemTDPF_impl.cpp:193-194), which writes the files; the library is not in the reference tree (the submodule src/chrono_thirdparty/SEA-Stack is empty), the Chrono class has no getter and no other use of the value, and the port has no file system in WebAssembly.
+- This is the accepted reason "a row that is only a handle of a library", as for the OptiX and CUDA handles.
+- Then run the last gate and write READY.
