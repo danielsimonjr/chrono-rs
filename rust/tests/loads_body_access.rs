@@ -370,7 +370,7 @@ fn replay() -> (f64, f64) {
             &format!("L0 GetForce {step}"),
             &xyz(f0),
             &row[3..6],
-            STEPPED,
+            EXACT,
         ));
         let (point, _) = w.body_load_application_point(l0).unwrap();
         exact = exact.max(close("L0 GetApplicationPoint", &xyz(point), &row[6..9], 0.));

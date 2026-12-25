@@ -131,6 +131,6 @@ console.log(`load-step: ${table.length} rows, largest error ${worst.map(x => x.t
     const w = await createSystem(module, [0, 0, 0]);
     w.addBody({ mass: 1, inertia: [1, 1, 1] });
     w.addCustomLoad({ kind: "inertia", bodies: [0], offset: [0.1, 0, 0], mass: 0.5, inertiaXX: [1, 1, 1] });
-    assert.throws(() => w.massMatrix(), RangeError);
+    assert.throws(() => w.systemMatrix("M"), RangeError);
     assert.throws(() => w.loadResidualMv(Array(6).fill(0), Array(6).fill(1), 1), RangeError);
 }
