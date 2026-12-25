@@ -556,7 +556,7 @@ fn mesh_links_are_links_of_the_system() {
     // The mesh slows the body down.
     assert!(world.bodies()[body].velocity.z > -0.99e-2);
     assert!(world.is_updated() && !world.remove_mesh(mesh));
-    assert!(world.remove(Item::MeshLink(first)) && !world.is_updated());
+    assert!(world.remove_mesh_link(first) && !world.is_updated());
     assert!(!world.remove(Item::MeshLink(first)) && !world.contains(Item::MeshLink(first)));
     assert!(world.mesh_link(first).is_none() && world.mesh_link_reaction(first).is_none());
     assert_eq!(held(&world), (1, 1, vec![Item::MeshLink(second)]));
