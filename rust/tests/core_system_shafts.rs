@@ -254,6 +254,36 @@ fn force_to_rest_all_stops_the_bodies_and_the_shafts() {
     assert!(ids.iter().all(|&i| world.shaft(i).unwrap().speed == 0.));
 }
 
+#[test]
+fn a_removed_shaft_rests_and_a_removed_body_takes_no_constraint() {
+    let (mut world, ids) = scene();
+    let body = world.add_body(Body::new(1., Vec3::X).unwrap());
+    assert!(world.remove_shaft(ids[2]) && world.remove_body(body));
+    let spare = world.shaft_train().unwrap().shafts[ids[2]];
+    assert!(spare.fixed && spare.speed == 0. && spare.torque == 0.);
+    let link = Coupling::Rotation {
+        shaft: ids[0],
+        body,
+        axis: Vec3::Z,
+    };
+    assert!(world.add_shaft_coupling(link).is_none());
+}
+
+#[test]
+fn a_shaft_that_overflows_fails_the_step_and_keeps_the_system() {
+    let (mut world, _) = scene();
+    world.step(DT).unwrap();
+    world
+        .add_shaft(shaft(1., f64::MAX, f64::MAX, false))
+        .unwrap();
+    let before = (bits(&world), world.time());
+    for _ in 0..2 {
+        assert!(world.step(1e3).is_err());
+        assert!(world.shaft_step_error().is_some());
+        assert_eq!(before, (bits(&world), world.time()));
+    }
+}
+
 /// The bits of the bodies, shafts and reactions, with the shaft names and counts.
 fn bits(w: &System) -> (Vec<u64>, Vec<String>, Vec<usize>) {
     let mut out: Vec<f64> = observe(w);

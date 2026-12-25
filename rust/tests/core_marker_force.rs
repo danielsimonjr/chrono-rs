@@ -13,7 +13,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{
         AlignmentFrame, Body, CompiledQuirks, Force, ForceType, Marker, MotionType, ReferenceFrame,
-        System,
+        System, MAX_FORCES, MAX_MARKERS,
     },
     shaft::{checkpoint::Train, Shaft},
     timestepper::Type,
@@ -751,4 +751,150 @@ fn a_law_that_overflows_fails_the_step_and_keeps_the_system() {
     let before = state(&s);
     assert!(s.world.step(DT).is_err());
     assert_eq!(before, state(&s));
+}
+
+#[test]
+fn accelerated_laws_give_the_relative_accelerations() {
+    // Laws a sin(2 pi f t + p) on y, z and the angle about (0.6, 0, 0.8), on a body at rest.
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let mut m = Marker::new();
+    assert!(m.set_motion_axis(Vec3::new(0.6, 0., 0.8)));
+    let laws = [(1, 0.2, 1.5, 0.3), (2, 0.4, 0.5, 0.7), (3, 0.3, 0.75, 0.2)];
+    for (k, a, f, p) in laws {
+        assert!(m.set_motion_law(k, sine(a, f, p)));
+    }
+    let id = world.add_marker(0, m).unwrap();
+    assert!(world.update_markers(0.25));
+    let second = |(_, a, f, p): (usize, f64, f64, f64)| {
+        let w = 2. * std::f64::consts::PI * f;
+        -a * w * w * (w * 0.25 + p).sin()
+    };
+    let [y, z, angle] = laws.map(second);
+    let world_frame = world.marker(id).unwrap().abs_frame();
+    assert!((world_frame.acceleration - Vec3::new(0., y, z)).norm() < 1e-13);
+    let spin = Vec3::new(0.6, 0., 0.8) * angle;
+    assert!((world_frame.angular_acceleration - spin).norm() < 1e-13);
+}
+
+#[test]
+fn external_times_use_the_last_rate_and_a_step_below_a_tenth() {
+    // Turned about x by 0.1 and then 0.3 rad in steps of 0.01 s: q_dt = dq / h and q_dtdt = (q_dt - q_dt_last) / h.
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let id = world.add_marker(0, Marker::new()).unwrap();
+    let h = 0.01;
+    let q = |angle| Quat::from_axis_angle(Vec3::X, angle);
+    let place = |w: &mut System, angle| {
+        w.impose_marker_transform(id, Frame::new(Vec3::ZERO, q(angle)), false)
+    };
+    assert!(place(&mut world, 0.) && world.marker_updated_external_time(id, 0., 0.));
+    assert!(place(&mut world, 0.1) && world.marker_updated_external_time(id, 0., h));
+    assert!(place(&mut world, 0.3) && world.marker_updated_external_time(id, h, 2. * h));
+    let rates = [(q(0.1) - q(0.)) * (1. / h), (q(0.3) - q(0.1)) * (1. / h)];
+    let second = (rates[1] - rates[0]) * (1. / h);
+    let expected = (second * q(0.3).conjugate()).vector() * 2.;
+    let frame = world.marker(id).unwrap().local_frame();
+    assert!((frame.angular_acceleration - expected).norm() < 1e-9);
+    assert_eq!(
+        world.marker(id).unwrap().motion_type(),
+        MotionType::Keyframed
+    );
+    // ChMarker::UpdatedExternalTime takes no rate from a step of 0.1 s or more.
+    assert!(place(&mut world, 0.5) && world.marker_updated_external_time(id, 0., 0.5));
+    let marker = world.marker(id).unwrap();
+    assert_eq!(marker.motion_type(), MotionType::Functions);
+    assert_eq!(marker.local_frame().velocity, frame.velocity);
+}
+
+#[test]
+fn searches_and_lists_stay_with_their_body() {
+    let mut world = System::new(Vec3::ZERO);
+    for x in [0., 5.] {
+        world.add_body(Body::new(1., Vec3::new(x, 0., 0.)).unwrap());
+    }
+    let (mut m, mut f) = (Marker::new(), Force::new());
+    assert!(m.set_name("one") && f.set_name("one"));
+    let number = m.info().identifier();
+    let (m, f) = (
+        world.add_marker(1, m).unwrap(),
+        world.add_force(1, f).unwrap(),
+    );
+    assert_eq!(world.search_marker("one", Some(0)), None);
+    assert_eq!(world.search_marker("one", Some(1)), Some(m));
+    assert_eq!(world.search_marker_id(number, Some(0)), None);
+    assert_eq!(world.search_marker_id(number, Some(1)), Some(m));
+    assert_eq!(
+        (world.search_force(0, "one"), world.search_force(1, "one")),
+        (None, Some(f))
+    );
+    assert_eq!(
+        (world.body_forces(0), world.body_forces(1)),
+        (vec![], vec![f])
+    );
+    // ChForce::SetBody moves the force with its point to the other body.
+    assert!(world.set_force_body(f, 0));
+    assert_eq!(world.force(f).unwrap().body(), 0);
+    assert_eq!(world.force(f).unwrap().state().point_abs, Vec3::ZERO);
+    assert_eq!(
+        (world.body_forces(0), world.body_forces(1)),
+        (vec![f], vec![])
+    );
+}
+
+#[test]
+fn a_world_point_takes_the_displacement_of_the_laws_off() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::new(1., 2., 3.)).unwrap());
+    let id = world.add_force(0, Force::new()).unwrap();
+    assert!(world.set_force_frame(id, ReferenceFrame::World));
+    assert!(world.edit_force(id, |f| assert!(f.set_law(1, ramp(0.25, 1.)))));
+    let point = Vec3::new(4., 5., 6.);
+    assert!(world.set_force_point(id, point, true));
+    let force = world.force(id).unwrap();
+    assert_eq!(force.state().point_abs, point);
+    assert_eq!(force.setup().rest, point - Vec3::new(0., 0.25, 0.));
+}
+
+#[test]
+fn a_marker_on_a_fixed_body_keeps_the_stored_speed_of_the_body() {
+    // ChBody::SetFixed leaves the speeds, and the frame of the marker reads them.
+    let mut world = System::new(-Vec3::Z);
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.velocity = Vec3::new(1., 2., 3.);
+    body.fixed = true;
+    world.add_body(body);
+    let id = world.add_marker(0, Marker::new()).unwrap();
+    world.step(DT).unwrap();
+    let speed = world.body(0).unwrap().velocity;
+    assert_eq!(world.marker(id).unwrap().abs_frame().velocity, speed);
+}
+
+#[test]
+fn a_marker_frame_that_overflows_fails_the_step() {
+    // Each law is finite, the point on the body is not.
+    let mut s = scene();
+    assert!(s.world.edit_marker(s.markers[0], |m| {
+        for k in 0..3 {
+            assert!(m.set_motion_law(k, Modulation::Constant(f64::MAX)));
+        }
+    }));
+    let before = state(&s);
+    assert!(s.world.step(DT).is_err());
+    assert!(!s.world.update_markers(0.));
+    assert_eq!(before, state(&s));
+}
+
+#[test]
+fn a_system_holds_a_bounded_number_of_markers_and_forces() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    for k in 0..MAX_MARKERS {
+        assert_eq!(world.add_marker(0, Marker::new()), Some(k));
+    }
+    assert!(world.add_marker(0, Marker::new()).is_none());
+    for k in 0..MAX_FORCES {
+        assert_eq!(world.add_force(0, Force::new()), Some(k));
+    }
+    assert!(world.add_force(0, Force::new()).is_none());
 }

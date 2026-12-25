@@ -323,6 +323,43 @@ fn two_rotations_keep_the_first_derivative() {
 }
 
 #[test]
+fn a_step_ends_the_rate_along_the_rotation_of_a_body_at_rest() {
+    // q̇ = 0.3 q turns nothing, so the pose stays; the step still stores a rate without that part.
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.set_com_to_reference(Frame::new(Vec3::new(0.5, 0., 0.), Quat::IDENTITY))
+        .unwrap();
+    let mut world = System::new(Vec3::ZERO);
+    world.set_compiled_quirks(CompiledQuirks {
+        rotation_rate_along: true,
+        ..CompiledQuirks::default()
+    });
+    body.set_rot_dt(body.orientation * 0.3).unwrap();
+    let id = world.add_body(body);
+    let b = world.body(id).unwrap();
+    let speed = b.reference_to_com.position * -0.6;
+    assert_eq!(b.angular_velocity, Vec3::ZERO);
+    let moving = world.reference_moving_frame(id).unwrap().velocity;
+    assert!(moving.norm() > 0.2 && (moving + speed).norm().min((moving - speed).norm()) < 1e-15);
+    world.step(1e-3).unwrap();
+    let rest = world.reference_moving_frame(id).unwrap();
+    assert_eq!(rest.velocity, Vec3::ZERO);
+}
+
+#[test]
+fn a_new_rate_keeps_the_second_derivative() {
+    // ChFrameMoving::SetRotDt changes q̇ alone: q̈ of the first rate stays, and the next rotation reads it.
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.angular_velocity = Vec3::new(0., 0., 2.);
+    body.set_rot_dt(Quat::from_scalar_vector(0., Vec3::new(0.5, 0., 0.)))
+        .unwrap();
+    // q̈ = -|w|²/4 = -1 of the first rate; at q its angular acceleration is 2 vec(q̈ q*).
+    let q = Quat::from_axis_angle(Vec3::Y, 1.);
+    body.set_coordsys(Frame::new(Vec3::ZERO, q)).unwrap();
+    let expected = q.vector() * 2.;
+    assert!((body.angular_acceleration - expected).norm() < 1e-15);
+}
+
+#[test]
 fn rejected_setters_leave_the_body_unchanged() {
     let c = &cases()[1];
     let reference = prepare(c, true);

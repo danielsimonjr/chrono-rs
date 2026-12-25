@@ -80,14 +80,24 @@ assert.equal(other.searchShaft("missing"), null);
 assert.equal(snapshot(), before);
 assert.equal(other.removeAllShafts(), 4);
 assert.deepEqual(other.shaftIds(), []);
-// The system holds at most 4096 shaft items; one more is refused within the Wasm memory bound.
-const big = await createSystem(module);
-for (let i = 0; i < 4096; i++) big.addShaft();
-assert.throws(() => big.addShaft(), RangeError);
-assert.equal(big.shaftCounts().total, 4096);
-const { exports: raw } = await WebAssembly.instantiate(module);
-assert.equal(raw.system_shaft_coupling(2, 0, 0, 0, 0, 1, 0, 0, 0), -1);
-assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
+// The system holds at most 4096 shaft items; one more is refused, and a step of the full train stays within the Wasm
+// memory bound.
+{
+    const instantiate = WebAssembly.instantiate;
+    let raw;
+    WebAssembly.instantiate = async (...source) => (raw = await instantiate(...source));
+    const big = await createSystem(module);
+    WebAssembly.instantiate = instantiate;
+    const items = Array.from({ length: 2048 }, () => big.addShaft({ inertia: 1 }));
+    items.slice(1).forEach((b, i) => big.addShaftGear(items[i], b, 0.9));
+    big.addShaft();
+    assert.throws(() => big.addShaft(), RangeError);
+    assert.equal(big.shaftCounts().total, 2049);
+    big.step(DT);
+    assert.equal(raw.exports.system_shaft_coupling(2, 0, 0, 0, 0, 1, 0, 0, 0), -1);
+    assert.ok(raw.exports.memory.buffer.byteLength > 2.5 * 2 ** 20);
+    assert.ok(raw.exports.memory.buffer.byteLength < 96 * 2 ** 20);
+}
 // A checkpoint holds the shafts, the gear, the constraint and its reaction, and restarts bit for bit.
 {
     const first = await createSystem(module, [0, 0, -1]);

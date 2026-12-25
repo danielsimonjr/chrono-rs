@@ -3,7 +3,7 @@
 //! magnitude of the reference value, declared before the comparison.
 use chrono_rs::{
     math::{Frame, Vec3},
-    physics::{ClusterOfSpheres, System},
+    physics::{ClusterOfSpheres, System, MAX_CLUSTER_SPHERES},
 };
 
 const TOLERANCE: f64 = 1e-13;
@@ -97,6 +97,29 @@ fn a_cluster_body_carries_the_mass_and_inertia() {
     // The principal moments keep the trace of the tensor.
     let trace = c.inertia[0][0] + c.inertia[1][1] + c.inertia[2][2];
     assert!((body.inertia.x + body.inertia.y + body.inertia.z - trace).abs() < 1e-9 * trace);
+    // R diag(I) R' gives the tensor back, products of inertia included; those of this cluster are not zero.
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    let principal = |v: Vec3| {
+        let l = body.orientation.conjugate().rotate(v);
+        body.orientation.rotate(Vec3::new(
+            l.x * body.inertia.x,
+            l.y * body.inertia.y,
+            l.z * body.inertia.z,
+        ))
+    };
+    assert!(c.inertia[0][1].abs() > 1e-3 * trace);
+    for (r, row) in c.inertia.iter().enumerate() {
+        for (k, value) in row.iter().enumerate() {
+            assert!((axes[r].dot(principal(axes[k])) - value).abs() < 1e-12 * trace);
+        }
+    }
+}
+
+#[test]
+fn a_cluster_has_a_bounded_number_of_spheres() {
+    let at = |n: usize| ClusterOfSpheres::new(&vec![Vec3::ZERO; n], &vec![0.1; n], 1000.);
+    assert!(at(MAX_CLUSTER_SPHERES).is_some());
+    assert!(at(MAX_CLUSTER_SPHERES + 1).is_none());
 }
 
 #[test]
