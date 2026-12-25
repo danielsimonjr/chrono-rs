@@ -641,20 +641,20 @@ fn a_brake_with_a_sticking_coefficient_holds() {
         b.update(0., &state, &truss).unwrap();
         assert_eq!((b.last_direction(), b.must_stick()), (0, false));
     }
-    // Without sticking, or compiled, the friction turns with the speed.
-    for (ratio, compiled) in [(1., false), (1.5, true)] {
+    // Without sticking, or compiled, the friction turns with the speed. At rest there is none; the compiled brake pushes.
+    for (ratio, compiled, at_rest) in [(1., false, 0.), (1.5, true, 4.), (1., true, 4.)] {
         let truss = LockBodyState::at_rest(Frame::IDENTITY);
         let mut b = LinkLockBrake::new();
         b.link_mut().set_compiled_quirks(compiled);
         assert!(b.set_brake_torque(4.) && b.set_sticking_coeff(ratio));
         assert!(b.link_mut().initialize(&truss, &truss, Frame::IDENTITY));
-        for (w, torque) in [(1., -4.), (-1., 4.), (0., 4.), (2., -4.)] {
+        for (w, torque) in [(1., -4.), (-1., 4.), (0., at_rest), (2., -4.)] {
             let mut state = truss;
             state.angular_velocity = Vec3::Z * w;
             b.update(0., &state, &truss).unwrap();
             assert_eq!(b.link().lock_state().c_torque.z, torque);
             assert!(!b.is_stuck());
-            assert_eq!(b.must_stick(), compiled);
+            assert_eq!(b.must_stick(), compiled && ratio > 1.);
         }
     }
 }

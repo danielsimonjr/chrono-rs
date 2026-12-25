@@ -206,8 +206,12 @@ impl LinkLockBrake {
         next.link.state.is_finite().then(|| *self = next)
     }
 
-    /// The dry friction of `UpdateForces` against `speed`.
+    /// The dry friction of `UpdateForces` against `speed`. None at rest; there the compiled brake pushes along its axis,
+    /// against its rule "keep torque always opposed to ang speed".
     fn brake(&mut self, speed: f64) {
+        if speed == 0. && !self.link.compiled_quirks {
+            return;
+        }
         // C++ tests the sign of the power in rotation, but the sign of the speed alone along X.
         let against = match self.mode {
             BrakeMode::Rotation => speed * self.torque > 0.,

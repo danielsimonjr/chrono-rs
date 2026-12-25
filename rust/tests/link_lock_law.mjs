@@ -227,6 +227,16 @@ for (const compiled of [false, true]) {
     assert.deepEqual([b.state().accumulatedTorque[2], b.isStuck()], [4, false]);
 }
 
+// A brake at rest gives no torque; the compiled one pushes along its axis.
+for (const [compiledQuirks, torque] of [[false, 0], [true, 4]]) {
+    const b = await createLinkLockBrake(source, { torque: 4, stickingCoeff: 1 });
+    b.setCompiledQuirks(compiledQuirks);
+    b.setBodies(at([0, 0, 0]), at([0, 0, 0]));
+    b.initialize(identity);
+    b.update(0);
+    assert.equal(b.state().accumulatedTorque[2], torque);
+}
+
 // Rejected input leaves each joint unchanged.
 const setters = {
     1: ["setRadius1", "setRadius2", "setPhase"],
