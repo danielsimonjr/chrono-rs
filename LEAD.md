@@ -156,3 +156,9 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 
 - C++ code that does not compile as it stands in the reference tree (a name without a definition, a header that the repository does not hold) AND that no compiled path reaches. Both facts go in the reason, with file and line. If only one of the two is true, port the item.
 - A private data member that no code initializes, reads or writes.
+
+### sensor-rest2: port both small items (2026-12-24 23:50)
+
+1. SchlickPhase (camera_volumetric_shader.cuh:22-26) compiles in every build. Only one of the two facts for "n/a" is true, so port it: one function with the table of 20 values from the compiled header. Its row is closed, not "n/a".
+2. A material with `BSDFType::VDBVOL` on any object reaches CameraVolumetricShader through camera_shader.cuh:78-85, and the default build has an empty body there. That is a compiled behaviour that a ray reaches: the payload of the ray keeps its defaults. Port that case in `rays::Reflectance`, on the CPU and in rays.wgsl, with a scene of optix-camera.sh.
+3. The body of CameraVolumetricShader under USE_SENSOR_NVDB stays "n/a" with the reason of 22:45.
