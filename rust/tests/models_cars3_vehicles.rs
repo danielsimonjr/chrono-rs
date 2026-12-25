@@ -13,7 +13,7 @@ use chrono_rs::{
         car_vehicles::{hardpoint_locations, vehicle_spec},
     },
     wheel::Side,
-    wheeled::{BrakePart, LoggedPart, WheeledVehicle},
+    wheeled::{BrakePart, LoggedPart, ModelVehicleSpec, WheeledVehicle},
 };
 
 // Tolerances, declared before the comparison. Everything here is closed form from the same data. Lengths in m, angles
@@ -408,5 +408,71 @@ fn initial_wheel_speeds_match_chrono() {
         let v = numbers(&rows(k, 5)[0][2..]);
         assert_eq!(s.car.spindle_omegas(&s.train).unwrap(), v[..4], "{name}");
         assert!((s.car.speed(&s.world).unwrap() - v[4]).abs() <= CLOSED);
+    }
+}
+
+/// With `compiled_quirks` a vehicle in motion starts as after the C++ Initialize: the chassis moves, the axle shafts turn,
+/// and the other shafts of the driveline rest (ChShaft.cpp starts at speed 0). By default they take the axle speeds.
+#[test]
+fn a_compiled_start_leaves_the_driveline_shafts_at_rest() {
+    let start = |quirks| {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let (mut train, mut couplings) = (Train::default(), Couplings::default());
+        let car = WheeledVehicle::install_model(
+            &vehicle_spec("Sedan_Vehicle_Shafts").unwrap(),
+            None,
+            (&mut world, &mut train, &mut couplings),
+            Frame::new(0.5 * Vec3::Z, Quat::IDENTITY),
+            2.5,
+            [8.; 4],
+            quirks,
+        )
+        .unwrap();
+        let turning = train.shafts.iter().filter(|s| s.speed != 0.).count();
+        // The sign of GetSpindleOmega, as in the rows of kind 5.
+        assert_eq!(car.spindle_omegas(&train).unwrap(), [-8.; 4]);
+        (turning, train.shafts.len())
+    };
+    assert_eq!(start(true).0, 4);
+    let (turning, shafts) = start(false);
+    assert!(turning > 4 && turning <= shafts, "{turning} of {shafts}");
+}
+
+/// A sprocket brake (ChTrackBrakeSimple, ChTrackBrakeShafts) does not fit an axle of a wheeled vehicle.
+#[test]
+fn a_track_brake_is_refused_on_an_axle() {
+    let class = "Sedan_Vehicle_Shafts";
+    let mut files = vehicle_models::input_files(class).unwrap();
+    let text = vehicle_models::json(class).unwrap();
+    let load = |files: &std::collections::BTreeMap<&str, String>| {
+        let parts = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        ModelVehicleSpec::from_json(&text, &parts).is_some()
+    };
+    assert!(load(&files));
+    let brakes: Vec<_> = files
+        .keys()
+        .copied()
+        .filter(|k| k.contains("Brake"))
+        .collect();
+    assert!(!brakes.is_empty());
+    for name in brakes {
+        let wheel = files[name].clone();
+        for template in ["BrakeSimple", "BrakeShafts"] {
+            let mut part = wheel.clone();
+            for old in ["BrakeSimple", "BrakeShafts"] {
+                part = part.replace(&format!("\"Template\":\"{old}\""), "\"Template\":\"T\"");
+                part = part.replace(&format!("\"Template\": \"{old}\""), "\"Template\": \"T\"");
+            }
+            let wheeled = part.replace("\"T\"", &format!("\"{template}\""));
+            files.insert(name, wheeled.clone());
+            assert!(load(&files), "{template}");
+            let track = wheeled
+                .replace(&format!("\"{template}\""), &format!("\"Track{template}\""))
+                .replace("\"Brake\"", "\"TrackBrake\"");
+            assert_ne!(track, wheeled);
+            files.insert(name, track);
+            assert!(!load(&files), "Track{template}");
+        }
+        files.insert(name, wheel);
     }
 }
