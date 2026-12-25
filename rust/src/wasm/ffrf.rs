@@ -1,6 +1,8 @@
 //! DATA input is the reference model followed by one trial state. All
 //! dimensions are bounded before calculating any matrix entry counts.
 use super::geometry::DATA;
+mod body;
+mod reduction;
 use crate::{
     ffrf::{Evaluation, Model},
     math::{Quat, Vec3},
@@ -97,6 +99,102 @@ pub extern "C" fn ffrf_evaluate(n: usize, count: usize, width: usize) -> usize {
         data.extend(e.jacobian);
         data.len()
     })
+}
+
+/// Largest node table and face count of [ffrf_surface], and largest operator of [ffrf_scale_operator]: 2^18 of each
+/// keeps the instance below 96 MiB (rust/tests/fea_ffrf_surface.mjs measures the memory at the limits).
+pub(crate) const MAX_SURFACE_ITEMS: usize = 1 << 18;
+
+/// `ffrf_surface::SurfaceBuilder` (ChFfrfSurface.h). DATA holds `n` positions (xyz), then `count` faces: for
+/// `kind` 0 (`AddSolidFace`) eight numbers each (four nodes, the node count, the element center xyz), for `kind` 1
+/// (`AddTetrahedron`) four nodes each. Returns the triangle count T and the 3T node indices of `Build` (1 + 3T
+/// values), or 0 with DATA unchanged for a rejected input.
+#[no_mangle]
+pub extern "C" fn ffrf_surface(n: usize, kind: usize, count: usize) -> usize {
+    use super::geometry::{index, Input};
+    use crate::ffrf::surface::SurfaceBuilder;
+    let input = Input::take();
+    let width = match kind {
+        0 => 8,
+        1 => 4,
+        _ => return 0,
+    };
+    if n > MAX_SURFACE_ITEMS || count > MAX_SURFACE_ITEMS || input.len() != 3 * n + width * count {
+        return 0;
+    }
+    let (points, faces) = input.split_at(3 * n);
+    let positions: Vec<[f64; 3]> = points.as_chunks::<3>().0.to_vec();
+    let node = |x: f64| index(x).map(|i| i as u32);
+    let mut builder = SurfaceBuilder::default();
+    for face in faces.chunks_exact(width) {
+        let Some(nodes) = face[..4]
+            .iter()
+            .map(|&x| node(x))
+            .collect::<Option<Vec<_>>>()
+            .and_then(|v| <[u32; 4]>::try_from(v).ok())
+        else {
+            return 0;
+        };
+        let added = if kind == 0 {
+            let Some(num) = index(face[4]) else { return 0 };
+            builder.add_solid_face(nodes, num, Vec3::new(face[5], face[6], face[7]))
+        } else {
+            builder.add_tetrahedron(nodes, &positions)
+        };
+        if !added {
+            return 0;
+        }
+    }
+    let Some(triangles) = builder.build(&positions) else {
+        return 0;
+    };
+    let mut out = vec![triangles.len() as f64];
+    out.extend(triangles.iter().flatten().map(|&i| f64::from(i)));
+    input.publish_within(out, 1 + 6 * MAX_SURFACE_ITEMS)
+}
+
+/// `ffrf_tolerances::MeasuredLimit` (ChFfrfTolerances.h): the text in the byte buffer of `surface_bytes`; returns
+/// its length in bytes, or 0 for non-finite input.
+#[no_mangle]
+pub extern "C" fn ffrf_measured_limit(measured: f64, limit: f64) -> usize {
+    if !measured.is_finite() || !limit.is_finite() {
+        return 0;
+    }
+    let text = crate::ffrf::measured_limit(measured, limit).into_bytes();
+    let size = text.len();
+    super::geometry::INPUT.with_borrow_mut(|out| *out = text);
+    size
+}
+
+/// `ffrf_tolerances::ScaleOperator` (ChFfrfTolerances.h). DATA holds `nnz` entries (row, column, value), then
+/// `size` inverse scales. Returns the `nnz` scaled values in entry order, or 0 with DATA unchanged.
+#[no_mangle]
+pub extern "C" fn ffrf_scale_operator(size: usize, nnz: usize) -> usize {
+    use super::geometry::{index, Input};
+    let input = Input::take();
+    if size == 0
+        || nnz == 0
+        || size > MAX_SURFACE_ITEMS
+        || nnz > MAX_SURFACE_ITEMS
+        || input.len() != 3 * nnz + size
+    {
+        return 0;
+    }
+    let (raw, scale) = input.split_at(3 * nnz);
+    let Some(mut entries) = raw
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[r, c, v]| Some((index(r)?, index(c)?, v)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return 0;
+    };
+    if !crate::ffrf::scale_operator(&mut entries, scale) {
+        return 0;
+    }
+    let out = entries.iter().map(|e| e.2).collect();
+    input.publish_within(out, MAX_SURFACE_ITEMS)
 }
 
 /// `ffrf_rotation::LeftCoefficients`, `Skew` and `InverseLeft` (ChFfrfRotation.h) at `theta` (rad): a, b, then the two
