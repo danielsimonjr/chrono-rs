@@ -15,6 +15,23 @@ use crate::collision::ConvexShape;
 use crate::math::Vec3;
 use std::cell::RefCell;
 
+/// Most memory of the result of a run with its output record, bytes. The
+/// shapes, contacts, pairs and shape-bin entries reach their own limits only
+/// one at a time in the 96 MiB of a page.
+const MAX_RESULT_BYTES: usize = 52 << 20;
+
+// Whether a run stays below that memory.
+fn fits(shapes: usize, entries: usize, pairs: usize, contacts: usize) -> bool {
+    300 * shapes + 16 * entries + 24 * pairs + 256 * contacts <= MAX_RESULT_BYTES
+}
+
+// What gives the result of a run once more.
+struct Replay {
+    bodies: Vec<BodyState>,
+    // The family bit and mask of every shape.
+    families: Vec<(i16, i16)>,
+}
+
 struct Engine {
     system: CollisionSystem,
     quirks: bool,
@@ -22,7 +39,23 @@ struct Engine {
     // The result of the first stage, until the second takes it.
     stage: Option<CollisionOutcome>,
     outcome: Option<CollisionOutcome>,
+    last: Option<Replay>,
     counts: RayCounts,
+}
+
+impl Engine {
+    // The result of the last run. A run drops it, as two results at the
+    // limits take more than 96 MiB; after a run without an end it is found
+    // again here.
+    fn restore(&mut self) {
+        if let (None, Some(Replay { bodies, families })) = (&self.outcome, &self.last) {
+            self.stage = None;
+            let now = self.system.families();
+            self.system.set_families(families);
+            self.outcome = self.system.run(bodies);
+            self.system.set_families(&now);
+        }
+    }
 }
 
 thread_local! {
@@ -42,6 +75,7 @@ pub extern "C" fn multicore_collision_new(quirks: bool) -> bool {
             bodies: Vec::new(),
             stage: None,
             outcome: None,
+            last: None,
             counts: RayCounts::default(),
         }));
     }
@@ -80,7 +114,7 @@ pub extern "C" fn multicore_collision_edit(kind: u32) -> bool {
             _ => return None,
         }
         if e.system.shapes().len() != count {
-            (e.stage, e.outcome) = (None, None);
+            (e.stage, e.outcome, e.last) = (None, None, None);
         }
         Some(())
     };
@@ -93,7 +127,10 @@ pub extern "C" fn multicore_collision_edit(kind: u32) -> bool {
 /// One stage of a run: 0 takes the body count and bodies of a
 /// `collision_system` record through the active box, AABBs and broadphase,
 /// 1 finds the contacts. False, with the last result kept, for an invalid
-/// record, a rejected scene or a stage out of order.
+/// record, a rejected scene or a stage out of order. Reading the last result
+/// between the stages ends the run. A result with its record takes at most
+/// 52 MiB: 300 bytes for a shape, 16 for a shape in a bin, 24 for a pair and
+/// 256 for a contact.
 #[no_mangle]
 pub extern "C" fn multicore_collision_run(stage: u32) -> bool {
     let run = |e: &mut Engine| -> Option<()> {
@@ -102,14 +139,28 @@ pub extern "C" fn multicore_collision_run(stage: u32) -> bool {
                 let bodies = DATA.with_borrow(|d| {
                     let mut at = 0;
                     let bodies = system_bodies(d, &mut at)?;
-                    (at == d.len()).then_some(bodies)
+                    (at == d.len() && e.system.takes(&bodies)).then_some(bodies)
                 })?;
-                e.stage = Some(e.system.run_broadphase(&bodies, None)?);
+                (e.stage, e.outcome) = (None, None);
+                let stage = e.system.run_broadphase(&bodies, None)?;
+                let used = stage.grid.as_ref();
+                let (entries, pairs) = used.map_or((0, 0), |g| (g.entries.len(), g.pairs.len()));
+                fits(e.system.shapes().len(), entries, pairs, 0).then_some(())?;
+                e.stage = Some(stage);
                 e.bodies = bodies;
             }
             1 => {
                 let stage = e.stage.take()?;
-                e.outcome = Some(e.system.run_narrowphase(&e.bodies, stage)?);
+                let out = e.system.run_narrowphase(&e.bodies, stage)?;
+                let used = out.grid.as_ref();
+                let (entries, pairs) = used.map_or((0, 0), |g| (g.entries.len(), g.pairs.len()));
+                let shapes = e.system.shapes().len();
+                fits(shapes, entries, pairs, out.contacts.len()).then_some(())?;
+                e.outcome = Some(out);
+                e.last = Some(Replay {
+                    bodies: std::mem::take(&mut e.bodies),
+                    families: e.system.families(),
+                });
             }
             _ => return None,
         }
@@ -169,15 +220,20 @@ fn sizes(shape: &ConvexShape, o: &mut Vec<f64>) {
 #[no_mangle]
 pub extern "C" fn multicore_collision_read(kind: u32, index: u32, scale: f64) -> i32 {
     let index = index as usize;
-    let read = |e: &mut Engine, data: &[f64]| -> Option<Vec<f64>> {
+    // The input is dropped before a long result takes its memory.
+    let read = |e: &mut Engine, data: &mut Vec<f64>| -> Option<Vec<f64>> {
         if kind == 3 {
             let (lo, hi) = e.system.active_box().unwrap_or_default();
             let on = f64::from(u8::from(e.system.active_box().is_some()));
             return Some([[on].as_slice(), &flat(lo), &flat(hi)].concat());
         }
+        e.restore();
         let out = e.outcome.as_ref()?;
         match kind {
-            0 => Some(system_outcome(out, 0)),
+            0 => {
+                *data = Vec::new();
+                Some(system_outcome(out, 0))
+            }
             1 => {
                 let view = e.system.shape_view(index, out)?;
                 let (p, q) = (view.position, view.rotation);
@@ -191,13 +247,15 @@ pub extern "C" fn multicore_collision_read(kind: u32, index: u32, scale: f64) ->
             }
             2 => {
                 let lines = e.system.visualize(out, u8::try_from(index).ok()?, scale)?;
-                Some(
+                *data = Vec::new();
+                let mut o = Vec::with_capacity(9 * lines.len());
+                o.extend(
                     lines
                         .iter()
                         .flat_map(|l| [l.from, l.to, l.color])
-                        .flat_map(flat)
-                        .collect(),
-                )
+                        .flat_map(flat),
+                );
+                Some(o)
             }
             4 => {
                 let (lo, hi) = e.system.model_box(index, out)?;

@@ -706,6 +706,30 @@ impl CollisionSystem {
         self.run_narrowphase(bodies, stage)
     }
 
+    /// The family bit and mask of every shape, which [`Self::set_families`]
+    /// takes back.
+    pub fn families(&self) -> Vec<(i16, i16)> {
+        self.shapes.iter().map(|s| (s.family, s.mask)).collect()
+    }
+
+    /// Give the shapes the family bits and masks of [`Self::families`].
+    pub fn set_families(&mut self, families: &[(i16, i16)]) {
+        for (s, &(family, mask)) in self.shapes.iter_mut().zip(families) {
+            (s.family, s.mask) = (family, mask);
+        }
+    }
+
+    /// Whether the body states are valid for [`Self::run`]: at most
+    /// [`MAX_GRID_BODIES`], one for every body with shapes, with finite
+    /// positions and unit rotations.
+    pub fn takes(&self, bodies: &[BodyState]) -> bool {
+        bodies.len() <= MAX_GRID_BODIES
+            && self.shapes.iter().all(|s| s.body < bodies.len())
+            && bodies
+                .iter()
+                .all(|b| b.position.is_finite() && finite_unit(b.rotation))
+    }
+
     /// The first part of [`Self::run_bounded`]: the active bounding box, the
     /// AABBs and the grid with its pairs. The poses, triangles and contacts
     /// stay empty until [`Self::run_narrowphase`]. A caller that measures
@@ -715,12 +739,7 @@ impl CollisionSystem {
         bodies: &[BodyState],
         particles: Option<(Vec3, Vec3)>,
     ) -> Option<CollisionOutcome> {
-        if bodies.len() > MAX_GRID_BODIES
-            || self.shapes.iter().any(|s| s.body >= bodies.len())
-            || bodies
-                .iter()
-                .any(|b| !(b.position.is_finite() && finite_unit(b.rotation)))
-        {
+        if !self.takes(bodies) {
             return None;
         }
         let n = self.shapes.len();
@@ -1000,7 +1019,8 @@ impl CollisionSystem {
             edge_radius: self.edge_radius,
             compiled_quirks: self.compiled_quirks,
         };
-        let mut out = Vec::new();
+        // One contact for a pair is the usual most: no copy of a growing list.
+        let mut out = Vec::with_capacity(pairs.len().min(MAX_SYSTEM_CONTACTS));
         for &(a, b) in pairs {
             let (sa, sb) = (body(a)?, body(b)?);
             let ids = (self.shapes[a].body, self.shapes[b].body);
@@ -1041,6 +1061,7 @@ impl CollisionSystem {
                 }
             }
         }
+        out.shrink_to_fit();
         Some(out)
     }
 }

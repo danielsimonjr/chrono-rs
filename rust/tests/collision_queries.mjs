@@ -208,6 +208,83 @@ const models = bodies.map((_, body) => ({body, shapes: rows(1).filter(r => r[0] 
     assert.deepEqual(data(3), [65536, -1, 5]);
     rays(100);
     assert.equal(wasm.multicore_collision_read(5, 0, 0), 2 + 11 * 100);
+    // Repeated runs near the most memory of a result, 52 MiB: with 57,600 bodies, and with 2^19 pairs of which a
+    // quarter touch. Then nearly 2^20 shape-bin entries. One result at a time is kept.
+    const spheres = (n, bins, at) => {
+        put([2, .03, 0, ...bins, 0, 0, 0, 0, 0, 0, 0]);
+        assert.equal(wasm.multicore_collision_new(0), 1);
+        put([n, ...Array.from({length: n}, (_, i) => [i, 1, 0x7fff, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, at(i)[3]]).flat()]);
+        assert.equal(wasm.multicore_collision_edit(0), 1);
+        for (let k = 0; k < 3; k++) {
+            put([n, ...Array.from({length: n}, (_, i) => [...at(i).slice(0, 3), 1, 0, 0, 0, 1, 1]).flat()]);
+            assert.equal(wasm.multicore_collision_run(0), 1);
+            if (!wasm.multicore_collision_run(1)) return -1;
+            assert.ok(wasm.multicore_collision_read(0, 0, 0) > 0);
+            const contacts = data(1)[0];
+            assert.equal(wasm.multicore_collision_read(2, 4, 1), 9 * contacts);
+            assert.equal(wasm.multicore_collision_read(0, 0, 0) > 0, true);
+            assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${n} spheres: ${wasm.memory.buffer.byteLength}`);
+        }
+        return data(1)[0];
+    };
+    const sheet = i => [.19 * (i % 240), .19 * Math.floor(i / 240), 0, .1];
+    assert.equal(spheres(57600, [64, 64, 1], sheet), 2 * 240 * 239);
+    // The same with more shape-bin entries is refused.
+    assert.equal(spheres(57600, [256, 256, 1], sheet), -1);
+    // The limit itself: 512 spheres in a heap, 130,816 pairs and contacts, and lone spheres, each at the center of its
+    // own bin: (300 + 16) bytes for a sphere and 280 for a pair with a contact. One sphere more is refused.
+    const cell = [64, 64, 16].map(k => 1.002 * .26 / (k - 1.002 * (k - 1)));
+    const lone = i => i < 512 ? [cell[0] / 2 + 7e-6 * (i - 256), cell[1] / 2, cell[2] / 2, .1]
+        : [65535 - i + 512].flatMap(k => [k % 64, Math.floor(k / 64) % 64, Math.floor(k / 4096)]).map((x, k) => (x + .5) * cell[k]).concat(.1);
+    const room = Math.floor((52 * 2 ** 20 - 280 * 512 * 511 / 2) / 316);
+    assert.equal(spheres(room, [64, 64, 16], lone), 512 * 511 / 2);
+    assert.equal(data(wasm.multicore_collision_read(0, 0, 0))[1 + 15 * 512 * 511 / 2], room);
+    assert.equal(spheres(room + 1, [64, 64, 16], lone), -1);
+    // Four heaps of 255 on corners of a cube: the boxes of two heaps overlap, their spheres do not.
+    const corners = [[0, 0, 0], [.95, .95, 0], [.95, 0, .95], [0, .95, .95]];
+    assert.equal(spheres(1020, [1, 1, 1], i => [...corners[i % 4].map(x => x + 1e-4 * Math.floor(i / 4)), .5]), 4 * 255 * 254 / 2);
+    assert.equal(spheres(128, [32, 16, 16], i => [1e-4 * i, 0, 0, 1]), 128 * 127 / 2);
+    // A run refused for more than 2^17 contacts, or left between its stages,
+    // keeps the last result, also after a change of family.
+    put([2, .03, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    assert.equal(wasm.multicore_collision_new(0), 1);
+    const n = 513, heap = d => put([n, ...Array.from({length: n}, (_, i) => [d * i, 0, 0, 1, 0, 0, 0, 1, 1]).flat()]);
+    put([n, ...Array.from({length: n}, (_, i) => [i, 1, 0x7fff, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1]).flat()]);
+    assert.equal(wasm.multicore_collision_edit(0), 1);
+    heap(1);
+    assert.equal(wasm.multicore_collision_run(0) && wasm.multicore_collision_run(1), 1);
+    const last = () => data(wasm.multicore_collision_read(0, 0, 0));
+    const before = last();
+    assert.equal(before[0], 2 * n - 3);
+    put([5, 8, 0]);
+    assert.equal(wasm.multicore_collision_edit(3), 1);
+    heap(1e-4);
+    assert.equal(wasm.multicore_collision_run(0), 1);
+    assert.equal(wasm.multicore_collision_run(1), 1); // without body 5: 512 bodies
+    assert.equal(data(wasm.multicore_collision_read(0, 0, 0))[0], 512 * 511 / 2);
+    put([5, 1, 0x7fff]);
+    assert.equal(wasm.multicore_collision_edit(3), 1);
+    heap(1);
+    assert.equal(wasm.multicore_collision_run(0) && wasm.multicore_collision_run(1), 1);
+    put([5, 8, 0]);
+    assert.equal(wasm.multicore_collision_edit(3), 1);
+    heap(1);
+    assert.equal(wasm.multicore_collision_run(0), 1);
+    assert.deepEqual(last(), before);
+    assert.equal(wasm.multicore_collision_run(1), 0);
+    put([5, 1, 0x7fff]);
+    assert.equal(wasm.multicore_collision_edit(3), 1);
+    heap(1e-4);
+    assert.equal(wasm.multicore_collision_run(0), 1);
+    assert.equal(wasm.multicore_collision_run(1), 0);
+    assert.deepEqual(last(), before);
+    // The most rays of one call, and one more.
+    const probe = n => put([n, ...Array.from({length: n}, () => [0, 0, 5, 0, 0, -5]).flat()]);
+    probe(65536);
+    assert.equal(wasm.multicore_collision_read(5, 0, 0), 2 + 11 * 65536);
+    probe(65537);
+    assert.equal(wasm.multicore_collision_read(5, 0, 0), -1);
+    assert.deepEqual(data(3), [65537, 0, 0]);
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
     console.log(`collision_queries.mjs: ${wasm.memory.buffer.byteLength} bytes of memory`);
 }

@@ -360,6 +360,7 @@ pub fn grid_broadphase_bounded(
             }
         }
     }
+    pairs.shrink_to_fit();
     Some(GridOutcome {
         bins_per_axis: bins,
         bin_size: vec(bin_size),

@@ -27571,6 +27571,8 @@ export async function collisionSystem(source, {bodies, models, rays = [], ...set
 // - setClock(read): a function that returns milliseconds, such as
 //   () => performance.now(). timers() gives the seconds of the broadphase
 //   and the narrowphase of the last run, 0 without a clock
+// A result with its record takes at most 52 MiB: 300 bytes for a shape, 16
+// for a shape in a bin, 24 for a pair and 256 for a contact.
 // A rejected call throws and changes nothing. compiledQuirks gives the C++
 // results: clear keeps the shapes, remove throws, a change of family has no
 // effect, the model box is inverted and capsules and cones are drawn wrong.

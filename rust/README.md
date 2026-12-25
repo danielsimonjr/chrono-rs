@@ -3038,8 +3038,11 @@ contacts, AABBs, grid and active flags. Other queries read the last run:
 pose and sizes of a `ConvexShape`, `modelBox(body)`, `activeBox()` and
 `visualize({shapes, aabbs, contacts, normalScale})` with the lines that Chrono
 sends to its visualization callback, at most 2^18. With `setClock`, `timers()`
-gives the seconds of the broadphase and the narrowphase. Natively these are
-methods of `CollisionSystem` in `collision::query`.
+gives the seconds of the broadphase and the narrowphase. A refused call leaves
+the models and the last run as they were. In Wasm a run with its record takes
+at most 52 MiB: 300 bytes for a shape, 16 for a shape in a bin, 24 for a pair
+and 256 for a contact. Natively these are methods of `CollisionSystem` in
+`collision::query`.
 `createCollisionSystemArchive(module)` writes and reads the archives of the
 Bullet and multicore classes, which hold class versions only.
 
