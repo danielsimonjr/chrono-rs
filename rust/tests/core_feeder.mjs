@@ -10,29 +10,38 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("core-feeder.csv", import.meta.url), "utf8");
 const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(table.length, 1200);
+assert.equal(table.length, 2400);
 const dt = 1e-3, rest = 0.5 - 1 / 2048;
 // The compiled material holds friction 0.4f, at which the sliding rows saturate.
 const friction = Math.fround(0.4);
 // Start height and vertical speed, linear and angular speed of the vibration of each scene.
 const scenes = [[rest, 0, [0.3, 0.1, 0.05], [0, 0, 0.5]], [0.505, -0.5, [0.3, 0.1, 0.05], [0, 0, 0.5]],
-    [rest, 0, [0.3, 0, -0.05], [0, 0, -0.25]], [rest, 0, [0, 0, 0], [0, 0, 0]]];
+    [rest, 0, [0.3, 0, -0.05], [0, 0, -0.25]], [rest, 0, [0, 0, 0], [0, 0, 0]],
+    // The witness points stay 0.005 m apart; `true` adds the sphere first and makes it the feeder object.
+    [0.505, -0.5, [0.3, 0.1, 0.05], [0.4, -0.3, 0.5]], [0.505, -0.5, [0.3, 0.1, 0.05], [0.4, -0.3, 0.5], true],
+    // The normal part of the screw speed is exactly zero.
+    [rest, 0, [0.3, 0.1, 0], [0, 0, 0.5]], [rest, 0, [0.3, 0.1, 0], [0, 0, 0.5], true]];
 const frame = { position: [0.5, -0.2, 0.1], rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)] };
 
-async function scene([z, vz, velocity, angularVelocity]) {
+async function scene([z, vz, velocity, angularVelocity, sphereFirst = false]) {
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setJointSolver("chrono-psor");
     world.setMeshContactMode("auto");
     world.setNsc({ friction: 0.4, bounceThreshold: 0.15 });
-    const floor = world.addBody({ mass: 1, position: [0, 0, -0.5], fixed: true, box: [8, 8, 1] });
-    world.setMaterial(floor, { friction });
-    world.setCollisionEnvelope(floor, 0.01);
-    world.setMeshBoxMargin(floor, 0);
-    const sphere = world.addBody({ mass: 1, position: [0, 0, z], radius: 0.5, inertia: [0.1, 0.1, 0.1] });
+    let floor, sphere;
+    const addFloor = () => {
+        floor = world.addBody({ mass: 1, position: [0, 0, -0.5], fixed: true, box: [8, 8, 1] });
+        world.setMaterial(floor, { friction });
+        world.setCollisionEnvelope(floor, 0.01);
+        world.setMeshBoxMargin(floor, 0);
+    };
+    if (!sphereFirst) addFloor();
+    sphere = world.addBody({ mass: 1, position: [0, 0, z], radius: 0.5, inertia: [0.1, 0.1, 0.1] });
     world.setMaterial(sphere, { friction });
     world.setCollisionEnvelope(sphere, 0.01);
     world.setVelocity(sphere, [0, 0, vz]);
-    const feeder = world.addFeeder(floor);
+    if (sphereFirst) addFloor();
+    const feeder = world.addFeeder(sphereFirst ? sphere : floor);
     world.configureFeeder(feeder, { vibration: { frame, velocity, angularVelocity }, compiledQuirks: true });
     return { world, sphere, feeder, floor };
 }

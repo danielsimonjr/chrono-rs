@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChFeeder : public ChPhysicsItem	28	rust/src/physics/feeder.rs Feeder	createSystem world.addFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Four scenes of 300 steps against the compiled feeder at 1e-11.
+class ChApi ChFeeder : public ChPhysicsItem	28	rust/src/physics/feeder.rs Feeder	createSystem world.addFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Eight scenes of 300 steps against the compiled feeder at 1e-11.
 ChFeeder()	30	rust/src/physics/feeder.rs Feeder::new	createSystem world.addFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Identity frame and zero speeds (Feeder::new), read back by feederState.
 ChFeeder(const ChFeeder& other)	31	missing — n/a: copy of a value type; Feeder derives Clone and Copy.	missing — n/a: copy of a value type; Feeder derives Clone and Copy.	missing — n/a: copy of a value type; Feeder derives Clone and Copy.
 ~ChFeeder()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

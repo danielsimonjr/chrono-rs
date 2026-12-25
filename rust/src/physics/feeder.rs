@@ -102,7 +102,16 @@ impl Feeder {
 
 /// Writes the `Ct` terms of every feeder that touches `hit` into its rows: the normal row, then the two tangents
 /// with the directions `axes`. The last feeder wins, as each compiled feeder assigns its entries.
-pub(crate) fn feed(feeders: &[Feeder], hit: &Hit, axes: [Vec3; 3], rows: &mut [Constraint]) {
+///
+/// `swapped` tells that the compiled contact has the two bodies of `hit` in the other order. Its point B is then
+/// `point_a`, its normal is the opposite one, and its `Ct` belongs to the opposite relative velocity.
+pub(crate) fn feed(
+    feeders: &[Feeder],
+    hit: &Hit,
+    swapped: bool,
+    axes: [Vec3; 3],
+    rows: &mut [Constraint],
+) {
     let Some([normal, u, v]) = rows
         .get_mut(..3)
         .and_then(|rows| <&mut [Constraint; 3]>::try_from(rows).ok())
@@ -113,7 +122,11 @@ pub(crate) fn feed(feeders: &[Feeder], hit: &Hit, axes: [Vec3; 3], rows: &mut [C
         .iter()
         .filter(|f| f.body == hit.a || f.body == hit.b)
     {
-        let ct = feeder.contact_ct(hit.contact.point_b, axes);
+        let ct = if swapped {
+            -feeder.contact_ct(hit.contact.point_a, [-axes[0], axes[1], axes[2]])
+        } else {
+            feeder.contact_ct(hit.contact.point_b, axes)
+        };
         if feeder.compiled_quirks {
             normal.bias = ct.x;
         }
@@ -123,6 +136,17 @@ pub(crate) fn feed(feeders: &[Feeder], hit: &Hit, axes: [Vec3; 3], rows: &mut [C
 }
 
 impl System {
+    // For each hit, whether Bullet's manifold has its bodies in the other order. Empty without feeders.
+    pub(super) fn feeder_swaps(&self) -> Vec<bool> {
+        if self.feeders.is_empty() {
+            return Vec::new();
+        }
+        self.hits
+            .iter()
+            .map(|hit| super::contact::dispatched_swapped(&self.sweep, &self.next, hit))
+            .collect()
+    }
+
     /// Adds a ChFeeder of `body`, with a zero vibration; returns its index, or None for a missing or removed body or past
     /// [`MAX_FEEDERS`].
     pub fn add_feeder(&mut self, body: usize) -> Option<usize> {

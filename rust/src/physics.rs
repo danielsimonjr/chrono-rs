@@ -2868,6 +2868,7 @@ impl System {
             let gravity = step_gravity.as_ref().map_or(self.gravity, |g| g[id]);
             body.advance(gravity, dt, spin)?;
         }
+        let feeder_swaps = self.feeder_swaps();
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -2875,6 +2876,7 @@ impl System {
             reactions: &mut self.trial_contact_reactions,
             local_spins: &local_spins,
             feeders: &self.feeders,
+            feeder_swaps: &feeder_swaps,
         });
         let projection = if !self.joints.is_empty()
             || contacts.is_some()

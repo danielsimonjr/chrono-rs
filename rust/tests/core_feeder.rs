@@ -16,12 +16,19 @@ const TABLE: &str = include_str!("core-feeder.csv");
 const REST: f64 = 0.5 - 1. / 2048.;
 
 /// Start height and vertical speed, linear and angular speed of the vibration of each scene.
-const SCENES: [(f64, f64, [f64; 3], [f64; 3]); 4] = [
+const SCENES: [(f64, f64, [f64; 3], [f64; 3]); 8] = [
     (REST, 0., [0.3, 0.1, 0.05], [0., 0., 0.5]),
     (0.505, -0.5, [0.3, 0.1, 0.05], [0., 0., 0.5]),
     (REST, 0., [0.3, 0., -0.05], [0., 0., -0.25]),
     (REST, 0., [0.; 3], [0.; 3]),
+    (0.505, -0.5, [0.3, 0.1, 0.05], [0.4, -0.3, 0.5]),
+    (0.505, -0.5, [0.3, 0.1, 0.05], [0.4, -0.3, 0.5]),
+    (REST, 0., [0.3, 0.1, 0.], [0., 0., 0.5]),
+    (REST, 0., [0.3, 0.1, 0.], [0., 0., 0.5]),
 ];
+/// The index of the sphere: scenes 5 and 7 add it before the floor and make it the feeder object. Bullet then takes the
+/// sphere as body A, so the point B and the sign of a zero normal speed change.
+const SPHERE: [usize; 8] = [1, 1, 1, 1, 1, 0, 1, 0];
 
 fn reference() -> Frame {
     let (s, c) = 0.15f64.sin_cos();
@@ -51,7 +58,9 @@ fn scene(id: usize, quirks: bool) -> (System, usize) {
     floor.material = surface;
     floor.collision_envelope = 0.01;
     assert!(floor.set_safe_margin(0.));
-    let floor = world.add_body(floor);
+    if SPHERE[id] == 1 {
+        world.add_body(floor.clone());
+    }
     let mut sphere = Body::new(1., Vec3::new(0., 0., z)).unwrap();
     sphere.radius = 0.5;
     sphere.inertia = Vec3::new(0.1, 0.1, 0.1);
@@ -59,7 +68,11 @@ fn scene(id: usize, quirks: bool) -> (System, usize) {
     sphere.material = surface;
     sphere.velocity = Vec3::new(0., 0., vz);
     world.add_body(sphere);
-    let feeder = world.add_feeder(floor).unwrap();
+    if SPHERE[id] == 0 {
+        world.add_body(floor);
+    }
+    // The body that was added first: the floor, or the sphere in scenes 5 and 7.
+    let feeder = world.add_feeder(0).unwrap();
     let [vx, vy, vz] = v;
     let [wx, wy, wz] = w;
     world
@@ -96,7 +109,7 @@ fn replay(id: usize, rows: &[&Vec<f64>]) -> f64 {
     for (step, row) in rows.iter().enumerate() {
         world.step(DT).unwrap();
         assert_eq!([row[0], row[1]], [id as f64, step as f64]);
-        for (k, (&x, &y)) in state(world.body(1).unwrap())
+        for (k, (&x, &y)) in state(world.body(SPHERE[id]).unwrap())
             .iter()
             .zip(&row[2..])
             .enumerate()
@@ -115,7 +128,7 @@ fn replay(id: usize, rows: &[&Vec<f64>]) -> f64 {
 #[test]
 fn feeder_matches_the_compiled_chfeeder() {
     let rows = rows();
-    assert_eq!(rows.len(), 1200);
+    assert_eq!(rows.len(), 2400);
     for id in 0..SCENES.len() {
         let scene: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == id as f64).collect();
         let worst = replay(id, &scene);
