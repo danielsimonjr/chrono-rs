@@ -167,3 +167,151 @@ pub extern "C" fn bushing_query(id: usize) -> bool {
         true
     })
 }
+
+fn put(data: &mut Buffer, at: usize, values: &[f64]) {
+    data[at..at + values.len()].copy_from_slice(values);
+}
+
+fn frame_values(f: Frame) -> [f64; 7] {
+    let (p, q) = (f.position, f.rotation);
+    [p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+}
+
+/// The registered load `id` (ChLoadBodyForce or ChLoadBodyTorque) into the first 12 values of the buffer: the kind
+/// (0 force, 1 torque), the base vector (3), its local flag, `GetForce` or `GetTorque` (3), the application point (3,
+/// zero for a torque) and its local flag. False, changing nothing, for an unknown load.
+#[no_mangle]
+pub extern "C" fn load_query(id: usize) -> bool {
+    WORLD.with_borrow(|system| {
+        let Some(load) = system.body_load(id) else {
+            return false;
+        };
+        let value = match load.point {
+            Some(_) => system.body_load_force(id),
+            None => system.body_load_torque(id),
+        };
+        let Some(value) = value else {
+            return false;
+        };
+        let (point, point_local) = system
+            .body_load_application_point(id)
+            .unwrap_or((Vec3::ZERO, false));
+        let v = load.vector;
+        BUFFER.with_borrow_mut(|data| {
+            put(
+                data,
+                0,
+                &[
+                    f64::from(u8::from(load.point.is_none())),
+                    v.x,
+                    v.y,
+                    v.z,
+                    f64::from(u8::from(load.local)),
+                    value.x,
+                    value.y,
+                    value.z,
+                    point.x,
+                    point.y,
+                    point.z,
+                    f64::from(u8::from(point_local)),
+                ],
+            )
+        });
+        true
+    })
+}
+
+/// Change the registered load `id` from the first 4 values of the buffer (a vector and its local flag): `kind` 0 is
+/// `ChLoadBodyForce::SetForce`, 1 `SetApplicationPoint` and 2 `ChLoadBodyTorque::SetTorque`. False, changing
+/// nothing, for another kind, an unknown load, a load of the other kind, a flag other than 0 or 1 or a non-finite value.
+#[no_mangle]
+pub extern "C" fn load_set(id: usize, kind: u32) -> bool {
+    let Some((value, local)) = BUFFER.with_borrow(|data| {
+        let v = vector(data, 0);
+        v.is_finite().then_some(())?;
+        Some((v, flag(data[3])?))
+    }) else {
+        return false;
+    };
+    WORLD
+        .with_borrow_mut(|system| match kind {
+            0 => system.set_body_load_force(id, value, local),
+            1 => system.set_body_load_application_point(id, value, local),
+            2 => system.set_body_load_torque(id, value, local),
+            _ => None,
+        })
+        .is_some()
+}
+
+/// One part of the parameters of bushing `id` into the buffer. Part 0 (36 values): `GetApplicationFrameA` and
+/// `GetApplicationFrameB` (7 each, body axes), the indices of `GetBodyA` and `GetBodyB`, `NeutralDisplacement` (7),
+/// the neutral force and torque (6), the yield flag and `GetYield` (4) and `GetPlasticDeformation` (3). Part 1: the
+/// stiffness matrix (36, row-major, translation then rotation), part 2 the damping matrix. False, changing nothing,
+/// for another part or an unknown bushing.
+#[no_mangle]
+pub extern "C" fn bushing_parameters(id: usize, part: u32) -> bool {
+    WORLD.with_borrow(|system| {
+        let Some(b) = system.bushing(id) else {
+            return false;
+        };
+        let flat = |m: &Matrix6| -> [f64; 36] { std::array::from_fn(|i| m[i / 6][i % 6]) };
+        match part {
+            0 => {
+                let y = b.yield_force.unwrap_or(Vec3::ZERO);
+                let mut v = [0.; 36];
+                v[..7].copy_from_slice(&frame_values(b.local_a));
+                v[7..14].copy_from_slice(&frame_values(b.local_b));
+                v[14] = b.a as f64;
+                v[15] = b.b as f64;
+                v[16..23].copy_from_slice(&frame_values(b.neutral));
+                v[23..29].copy_from_slice(&b.preload);
+                v[29..33].copy_from_slice(&[
+                    f64::from(u8::from(b.yield_force.is_some())),
+                    y.x,
+                    y.y,
+                    y.z,
+                ]);
+                v[33..].copy_from_slice(&[b.plastic.x, b.plastic.y, b.plastic.z]);
+                BUFFER.with_borrow_mut(|data| put(data, 0, &v));
+            }
+            1 => BUFFER.with_borrow_mut(|data| put(data, 0, &flat(&b.stiffness))),
+            2 => BUFFER.with_borrow_mut(|data| put(data, 0, &flat(&b.damping))),
+            _ => return false,
+        }
+        true
+    })
+}
+
+/// `GetAbsoluteFrameA` and `GetAbsoluteFrameB` of bushing `id` (Bushing::absolute_frames) into the first 14 values of
+/// the buffer. False, changing nothing, for an unknown bushing or an invalid state.
+#[no_mangle]
+pub extern "C" fn bushing_frames(id: usize) -> bool {
+    WORLD.with_borrow(|system| {
+        let Some([a, b]) = system
+            .bushing(id)
+            .and_then(|m| m.absolute_frames(system.bodies()))
+        else {
+            return false;
+        };
+        BUFFER.with_borrow_mut(|data| {
+            put(data, 0, &frame_values(a));
+            put(data, 7, &frame_values(b));
+        });
+        true
+    })
+}
+
+/// `SetApplicationFrameA` and `SetApplicationFrameB` of bushing `id` from the first 14 values of the buffer (position
+/// and unit quaternion in the axes of A, then of B). False, changing nothing, for an unknown bushing or an invalid frame.
+#[no_mangle]
+pub extern "C" fn bushing_set_frames(id: usize) -> bool {
+    let Some((a, b)) = BUFFER.with_borrow(|data| {
+        data[..14].iter().all(|v| v.is_finite()).then_some(())?;
+        Some((frame(data, 0)?, frame(data, 7)?))
+    }) else {
+        return false;
+    };
+    WORLD
+        .with_borrow_mut(|system| system.set_bushing_application_frames(id, a, b))
+        .is_some()
+}
