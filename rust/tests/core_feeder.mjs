@@ -82,9 +82,46 @@ for (const [id, settings] of scenes.entries()) {
     assert.throws(() => world.configureFeeder(feeder, { compiledQuirks: 1 }));
     assert.throws(() => world.configureFeeder(3, { compiledQuirks: false }));
     assert.throws(() => world.feederState(3));
+    // One bad setting refuses all of them.
+    const still = { frame, velocity: [0, 0, 0], angularVelocity: [0, 0, 0] };
+    assert.throws(() => world.configureFeeder(feeder, { object: sphere, vibration: { ...still, velocity: [NaN, 0, 0] } }));
+    assert.throws(() => world.configureFeeder(feeder, { object: sphere, vibration: still, compiledQuirks: 1 }));
+    assert.throws(() => world.configureFeeder(feeder, { object: 9, vibration: still, compiledQuirks: false }));
+    assert.throws(() => world.configureFeeder(feeder, null));
     assert.equal(JSON.stringify(world.feederState(feeder)), before);
     world.configureFeeder(feeder, { object: sphere, compiledQuirks: false });
     assert.equal(world.feederState(feeder).object, sphere);
     assert.equal(world.feederState(feeder).compiledQuirks, false);
+}
+// The raw exports: each malformed record is refused with the feeder unchanged, a system takes MAX_FEEDERS (1024)
+// feeders and no more, and repeated calls keep the memory.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    assert.ok(raw.reset(0, 0, -9.81));
+    assert.equal(raw.add_body(1, 0, 0, 0, true, 0.5), 0);
+    const put = values => new Float64Array(raw.memory.buffer, raw.mesh_values(values.length) >>> 0, values.length).set(values);
+    const get = id => {
+        const n = raw.feeder_state(id);
+        return n < 0 ? n : Array.from(new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, n));
+    };
+    for (const object of [NaN, -1, 0.5, 1, 2 ** 32, Infinity]) assert.equal(raw.feeder_add(object), -1);
+    for (let i = 0; i < 1024; i++) assert.equal(raw.feeder_add(0), i);
+    assert.equal(raw.feeder_add(0), -1);
+    const good = [0, 1, 2, 3, 0, 1, 0, 0, 0.1, 0.2, 0.3, 4, 5, 6, 1];
+    put(good);
+    assert.equal(raw.feeder_set(1023), 0);
+    const before = get(1023);
+    assert.deepEqual(before, [...good, 0, 0, 0]);
+    const memory = raw.memory.buffer.byteLength;
+    const bad = [good.slice(1), [...good, 0], [], ...good.map((_, i) => good.with(i, NaN)), good.with(0, 1), good.with(0, 0.5),
+        good.with(5, 2), good.with(14, 2)];
+    for (let round = 0; round < 200; round++) for (const values of bad) {
+        put(values);
+        assert.equal(raw.feeder_set(1023), -1);
+    }
+    put(good);
+    for (const id of [1024, 0xffffffff]) assert.deepEqual([raw.feeder_set(id), get(id)], [-1, -1]);
+    assert.deepEqual(get(1023), before);
+    assert.equal(raw.memory.buffer.byteLength, memory);
 }
 console.log("core_feeder: ok");

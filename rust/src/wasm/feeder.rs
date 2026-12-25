@@ -20,36 +20,36 @@ pub extern "C" fn feeder_add(object: f64) -> i32 {
         .map_or(-1, |id| id as i32)
 }
 
-/// Change one setting: 0 SetFeederObject (the body index in `value`), 1 SetFeederVibration with x, y, z, qw, qx,
-/// qy, qz, v_x, v_y, v_z, w_x, w_y, w_z of the values buffer, 2 the compiled quirks (0 or 1). Returns 0, or -1 with
-/// no change.
+/// Set the feeder `id` from the 15 values of the buffer, in the order of `feeder_state`: the body index, the vibration
+/// frame (x, y, z, qw, qx, qy, qz), v_x, v_y, v_z, w_x, w_y, w_z and the compiled quirks (0 or 1). Returns 0, or -1
+/// with no change.
 #[no_mangle]
-pub extern "C" fn feeder_set(id: usize, op: u32, value: f64) -> i32 {
-    let d = DATA.with_borrow(Clone::clone);
-    WORLD
-        .with_borrow_mut(|w| match op {
-            0 => w.set_feeder_object(id, body(value)?).ok(),
-            1 => {
-                let [x, y, z, qw, qx, qy, qz, vx, vy, vz, wx, wy, wz] =
-                    <[f64; 13]>::try_from(&d[..]).ok()?;
-                let frame = Frame {
-                    position: Vec3::new(x, y, z),
-                    rotation: Quat::new(qw, qx, qy, qz),
-                };
-                w.set_feeder_vibration(id, frame, Vec3::new(vx, vy, vz), Vec3::new(wx, wy, wz))
-                    .ok()
+pub extern "C" fn feeder_set(id: usize) -> i32 {
+    let set = || {
+        let [object, x, y, z, qw, qx, qy, qz, vx, vy, vz, wx, wy, wz, quirks] =
+            DATA.with_borrow(|d| <[f64; 15]>::try_from(&d[..]).ok())?;
+        let object = body(object)?;
+        let quirks = match quirks {
+            0. => false,
+            1. => true,
+            _ => return None,
+        };
+        let frame = Frame {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::new(qw, qx, qy, qz),
+        };
+        let (v, w) = (Vec3::new(vx, vy, vz), Vec3::new(wx, wy, wz));
+        WORLD.with_borrow_mut(|world| {
+            // The checks of the vibration and the body come before the first change.
+            if !world.feeder(id).copied()?.set_vibration(frame, v, w) {
+                return None;
             }
-            2 => {
-                let on = match value {
-                    0. => false,
-                    1. => true,
-                    _ => return None,
-                };
-                w.set_feeder_compiled_quirks(id, on).ok()
-            }
-            _ => None,
+            world.set_feeder_object(id, object).ok()?;
+            world.set_feeder_vibration(id, frame, v, w).ok()?;
+            world.set_feeder_compiled_quirks(id, quirks).ok()
         })
-        .map_or(-1, |()| 0)
+    };
+    set().map_or(-1, |()| 0)
 }
 
 /// Write the state of a feeder to the values buffer and return its length (18), or -1: the body, the vibration

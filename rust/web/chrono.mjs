@@ -3539,20 +3539,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         configureFeeder(handle, settings) {
             check(isArchiveRecord(settings));
             const f = index(handle, 1024);
-            const { object, vibration, compiledQuirks, ...unknown } = settings;
-            check(!Object.keys(unknown).length);
-            const apply = (op, value = 0, data = [0]) => {
-                writeVectors(wasm, wasm.mesh_values, data);
-                check(wasm.feeder_set(f, op, value) === 0);
-            };
-            if (object !== undefined) { check(Number.isInteger(object) && object >= 0); apply(0, object); }
-            if (vibration !== undefined) {
-                const { frame, velocity, angularVelocity, ...extra } = vibration ?? {};
-                check(!Object.keys(extra).length && frame?.position?.length === 3 && frame.rotation?.length === 4
-                    && velocity?.length === 3 && angularVelocity?.length === 3);
-                apply(1, 0, [...frame.position, ...frame.rotation, ...velocity, ...angularVelocity]);
-            }
-            if (compiledQuirks !== undefined) { check(typeof compiledQuirks === "boolean"); apply(2, +compiledQuirks); }
+            const old = this.feederState(f);
+            const { object = old.object, vibration = old.vibration, compiledQuirks = old.compiledQuirks, ...unknown } = settings;
+            check(!Object.keys(unknown).length && Number.isInteger(object) && object >= 0 && typeof compiledQuirks === "boolean");
+            const { frame, velocity, angularVelocity, ...extra } = vibration ?? {};
+            check(!Object.keys(extra).length && frame?.position?.length === 3 && frame.rotation?.length === 4
+                && velocity?.length === 3 && angularVelocity?.length === 3);
+            writeVectors(wasm, wasm.mesh_values, [object, ...frame.position, ...frame.rotation, ...velocity,
+                ...angularVelocity, +compiledQuirks]);
+            check(wasm.feeder_set(f) === 0);
         },
         // The feeder: object, vibration, compiledQuirks and the sizes of its state (all zero).
         feederState(handle) {
