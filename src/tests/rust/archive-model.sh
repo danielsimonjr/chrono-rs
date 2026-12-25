@@ -22,6 +22,15 @@
 #   pointermap: by reference or by value, tag and the label of the object
 #   tags: mode, object label and tag after ChArchiveSetUniqueTags(100), and the
 #         next ID
+#
+# Headerless archive-heads.csv, the same class through ChArchiveOutJSON
+# (ChArchiveJSON.h) and ChArchiveOutBinary (ChArchiveBinary.h):
+#   json: case, full precision flag, line index, the line of the text (tabs kept). Six
+#         digits (flag 0) for the case default only.
+#   binary: case and the stream in hexadecimal
+#   text: a name, a kind and the document in hexadecimal of a class with a string and
+#         numbers that JSON cannot hold (quote, backslash, line feed, NUL, infinity,
+#         NaN), and whether ChArchiveInJSON or ChArchiveInBinary reads it back
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono_core build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -36,6 +45,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/probe.cpp" <<'CPP'
 #include <complex>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <list>
 #include <map>
 #include <sstream>
@@ -44,6 +55,8 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include <sys/wait.h>
 #include <unistd.h>
 #include "chrono/serialization/ChArchiveASCII.h"
+#include "chrono/serialization/ChArchiveBinary.h"
+#include "chrono/serialization/ChArchiveJSON.h"
 #include "chrono/serialization/ChArchiveUtils.h"
 #include "chrono/serialization/ChObjectExplorer.h"
 #include "chrono/core/ChClassFactory.h"
@@ -196,8 +209,104 @@ static std::string value_text(ChValue* v) {
     return "";
 }
 
-int main() {
+static std::string hex(const std::string& bytes) {
+    std::string t;
+    char two[3];
+    for (unsigned char c : bytes) {
+        std::snprintf(two, sizeof two, "%02x", c);
+        t += two;
+    }
+    return t;
+}
+
+struct Odd {
+    std::string s;
+    double d = 0;
+    float f = 0;
+    void ArchiveOut(ChArchiveOut& ar) {
+        ar << CHNVP(s, "s\"q");
+        ar << CHNVP(d);
+        ar << CHNVP(f);
+    }
+    void ArchiveIn(ChArchiveIn& ar) {
+        ar >> CHNVP(s, "s\"q");
+        ar >> CHNVP(d);
+        ar >> CHNVP(f);
+    }
+};
+
+template <class In>
+static bool same(const std::string& text, const Odd& want) {
+    try {
+        std::stringstream ss(text);
+        In ar(ss);
+        Odd o;
+        ar >> CHNVP(o, "o");
+        return o.s == want.s && std::memcmp(&o.d, &want.d, 8) == 0 && std::memcmp(&o.f, &want.f, 4) == 0;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// The text of an archive head; the head is closed before the text is taken.
+template <class Head, class Setup, class T, class... Args>
+static std::string text_of(Setup setup, T& value, const char* name, Args... args) {
+    std::ostringstream out;
+    {
+        Head ar(out, args...);
+        setup(ar);
+        ar << CHNVP(value, name);
+    }
+    return out.str();
+}
+
+static int heads() {
+    Root root = make();
+    struct Case { const char* name; std::function<void(ChArchiveOut&)> setup; };
+    std::vector<Case> cases{
+        {"default", [](ChArchiveOut&) {}},
+        {"no-versions", [](ChArchiveOut& a) { a.SetUseVersions(false); }},
+        {"versions-unclustered", [](ChArchiveOut& a) { a.SetClusterClassVersions(false); }},
+        {"cut-all", [](ChArchiveOut& a) { a.SetCutAllPointers(true); }},
+        {"cut-shallow", [](ChArchiveOut& a) { a.SetCutShallowPointers(true); a.SetEmptyShallowContainers(true); }},
+        {"cut-some", [&](ChArchiveOut& a) { a.CutPointers().insert(root.leafs[1].get()); a.CutPointers().insert(root.raw); }},
+        {"external", [&](ChArchiveOut& a) { a.UnbindExternalPointer(root.sp, 77); }},
+        {"external-tags", [&](ChArchiveOut& a) { a.ExternalTags().insert(12); a.ExternalTags().insert(7); write_null = false; }},
+        {"gettag", [](ChArchiveOut& a) { a.SetUseGetTagAsID(true); }},
+    };
+    for (auto& c : cases) {
+        for (bool full : {true, false}) {
+            if (!full && std::string(c.name) != "default")
+                continue;
+            std::istringstream in(text_of<ChArchiveOutJSON>(c.setup, root, "root", full));
+            std::string line;
+            for (int k = 0; std::getline(in, line); ++k)
+                std::printf("json,%s,%d,%d,%s\n", c.name, full, k, line.c_str());
+        }
+        std::printf("binary,%s,%s\n", c.name, hex(text_of<ChArchiveOutBinary>(c.setup, root, "root")).c_str());
+        write_null = true;
+    }
+    auto none = [](ChArchiveOut&) {};
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<std::pair<const char*, Odd>> odds{{"quote", {"a\"b\\c\n", 1, 2}},
+                                                 {"nul", {std::string("ab\0cd", 5), 1, 2}},
+                                                 {"infinite", {"x", -inf, float(inf)}},
+                                                 {"nan", {"x", std::numeric_limits<double>::quiet_NaN(), 1}}};
+    for (auto& [name, odd] : odds) {
+        std::string json = text_of<ChArchiveOutJSON>(none, odd, "o", true);
+        std::printf("text,%s,json,%s,%d\n", name, hex(json).c_str(), same<ChArchiveInJSON>(json, odd));
+        std::string six = text_of<ChArchiveOutJSON>(none, odd, "o", false);
+        std::printf("text,%s,six,%s,%d\n", name, hex(six).c_str(), same<ChArchiveInJSON>(six, odd));
+        std::string bin = text_of<ChArchiveOutBinary>(none, odd, "o");
+        std::printf("text,%s,binary,%s,%d\n", name, hex(bin).c_str(), same<ChArchiveInBinary>(bin, odd));
+    }
+    return 0;
+}
+
+int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1)
+        return heads();
     Root root = make();
     struct Case { const char* name; std::function<void(ChArchiveOutASCII&)> setup; };
     std::vector<Case> cases{
@@ -353,3 +462,4 @@ CPP
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" "$tmp/probe.cpp" -L"$build/lib" -lChrono_core \
     -Wl,-rpath,"$build/lib" -o "$tmp/probe"
 "$tmp/probe" > "$out/archive-model.csv"
+"$tmp/probe" heads > "$out/archive-heads.csv"

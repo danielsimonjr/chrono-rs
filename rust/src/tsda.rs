@@ -145,8 +145,7 @@ impl Response {
                 }
             }
             Self::Linear(c) => c * x,
-            Self::Curve(rows) if rows.is_empty() => f64::NAN,
-            Self::Curve(rows) => lookup(rows, x),
+            Self::Curve(rows) => curve(rows, x),
         }
     }
 
@@ -189,7 +188,7 @@ pub struct ForceLaw {
 }
 
 // SpringForce::enable_stops uses the same curve in bump and rebound.
-const STOP: [[f64; 2]; 11] = [
+pub(crate) const STOP: [[f64; 2]; 11] = [
     [0., 0.],
     [0.002, 200.],
     [0.004, 400.],
@@ -202,6 +201,32 @@ const STOP: [[f64; 2]; 11] = [
     [0.050, 12500.],
     [0.060, 125000.],
 ];
+
+/// `ChFunctionInterp::GetVal`: zero without a point.
+fn curve(rows: &[[f64; 2]], x: f64) -> f64 {
+    if rows.is_empty() {
+        0.
+    } else {
+        lookup(rows, x)
+    }
+}
+
+/// `SpringForce::evaluate_stops`, which tests both thresholds independently.
+pub(crate) fn stop_force(
+    [min, max]: [f64; 2],
+    bump: &[[f64; 2]],
+    rebound: &[[f64; 2]],
+    length: f64,
+) -> f64 {
+    let mut stop = 0.;
+    if length < min {
+        stop += curve(bump, min - length);
+    }
+    if length > max {
+        stop -= curve(rebound, length - max);
+    }
+    stop
+}
 
 impl ForceLaw {
     /// Ordinary spring-damper connections require ordered stop lengths.
@@ -234,25 +259,23 @@ impl ForceLaw {
 
     /// Evaluate a validated law. Positive velocity extends the element.
     pub fn force(&self, length: f64, velocity: f64) -> f64 {
+        self.force_from(self.rest_length, length, velocity)
+    }
+
+    /// The force with another rest length than that of the law.
+    pub(crate) fn force_from(&self, rest_length: f64, length: f64, velocity: f64) -> f64 {
         if !length.is_finite() || !velocity.is_finite() {
             return f64::NAN;
         }
-        // SpringForce::evaluate_stops in ChForceFunctors.cpp tests both
-        // thresholds independently. The interpolation clamps above 60 mm.
-        let mut stop = 0.;
-        if let Some([min, max]) = self.stops {
+        // The interpolation of the default curve clamps above 60 mm.
+        let stop = self.stops.map_or(0., |stops| {
             let [bump, rebound] = match &self.stop_curves {
                 Some([bump, rebound]) => [bump.as_slice(), rebound.as_slice()],
                 None => [&STOP[..], &STOP[..]],
             };
-            if length < min {
-                stop += lookup(bump, min - length);
-            }
-            if length > max {
-                stop -= lookup(rebound, length - max);
-            }
-        }
-        let extension = length - self.rest_length;
+            stop_force(stops, bump, rebound, length)
+        });
+        let extension = length - rest_length;
         self.preload
             - self.spring.evaluate(extension, extension, length)
             - self.damper.evaluate(velocity, extension, length)

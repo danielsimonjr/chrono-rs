@@ -58,6 +58,10 @@ const other = await createSetpoint(module);
 assert.deepEqual(other.sample(0), { value: 0, velocity: 0, acceleration: 0 });
 assert.equal(scalar.sample(0).value, 2);
 other.set(0.5, 1);
+// ChFunctionSetpoint::Update(x) is empty: another argument changes nothing.
+const held = other.sample(1);
+assert.deepEqual(other.sample(7), held);
+assert.deepEqual(other.sample(1), held);
 assert.throws(() => other.update(NaN, () => assert.fail()), RangeError);
 assert.throws(() => other.update(2, () => Infinity), RangeError);
 assert.throws(() => other.setMode("first"), RangeError);

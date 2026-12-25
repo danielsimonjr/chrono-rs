@@ -4,7 +4,7 @@
 // Usage: node rust/tests/archive_in.mjs path/to/chrono_rs.wasm
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { readArchiveJson, readArchiveXml, archiveAscii } from "../web/chrono.mjs";
+import { readArchiveBinary, readArchiveJson, readArchiveXml, archiveAscii } from "../web/chrono.mjs";
 
 const wasm = await WebAssembly.compile(readFileSync(process.argv[2]));
 const csv = readFileSync(new URL("archive-in.csv", import.meta.url), "utf8").trim().split("\n");
@@ -72,6 +72,20 @@ for (const c of xmlCases.values())
 assert.equal(xmlCases.size, 552);
 const xmlReads = await replay(xmlCases, readArchiveXml);
 assert.equal(xmlReads, 290);
+// ChArchiveInBinary: streams in hexadecimal; seven are damaged, and refused here.
+const binaryRows = readFileSync(new URL("archive-in-binary.csv", import.meta.url), "utf8").trimEnd().split("\n");
+const damaged = binaryRows.filter(l => l.startsWith("damaged,")).map(l => l.split(",")[1]);
+const binaryCases = parse(binaryRows.filter(l => !l.startsWith("damaged,")), t => Uint8Array.from(Buffer.from(t, "hex")));
+assert.deepEqual([binaryCases.size, damaged.length], [21, 7]);
+for (const name of damaged) {
+    const c = binaryCases.get(name);
+    await assert.rejects(readArchiveBinary(wasm, model, c.doc, c.options), /^RangeError: Invalid .* after '/, name);
+    binaryCases.delete(name);
+}
+await assert.rejects(readArchiveBinary(wasm, model, binaryCases.get("trailing").doc, binaryCases.get("trailing").options), /4 bytes follow/);
+binaryCases.get("trailing").doc = binaryCases.get("trailing").doc.slice(0, -4);
+const binaryReads = await replay(binaryCases, readArchiveBinary);
+assert.equal(binaryReads, 10);
 // The tolerance of ChArchiveInBinary: it cannot tolerate missing tokens.
 const bin = csv.find(l => l.startsWith("binary,")).split(",")[1];
 const asBinary = await readArchiveJson(wasm, model, cases.get("base").doc, { ...cases.get("base").options, binary: true, tolerate: true });
@@ -128,6 +142,12 @@ const largest = await readArchiveJson(wasm, model, withVec(READ), { templates: s
 assert.equal(largest.ascii.split("\n").filter(l => l === `\t\t\t${READ - 1}\t0`).length, 1);
 await assert.rejects(readArchiveJson(wasm, model, withVec(READ + 1), { tolerate: true }), /too many values/);
 await assert.rejects(readArchiveJson(wasm, model, padded(withVec(10), (1 << 20) + 1), { tolerate: true }), /over 1 MiB/);
+const stream = binaryCases.get("base");
+const oversize = n => { const b = new Uint8Array(n); b.set(stream.doc); return b; };
+await assert.rejects(readArchiveBinary(wasm, model, oversize(1 << 20), stream.options), /bytes follow/);
+await assert.rejects(readArchiveBinary(wasm, model, oversize((1 << 20) + 1), stream.options), RangeError);
+assert.ok(call({ templates: stream.options.templates, externals: stream.options.externals, bytes: Buffer.from(oversize(1 << 20)).toString("hex") }) < 0);
+assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
 await assert.rejects(readArchiveJson(wasm, model, "{}", { templates: [99] }), /missing object/);
 await assert.rejects(readArchiveJson(wasm, model, "{}", { externals: [[-1, 3]] }), RangeError);
-console.log(`archive-in: ${reads} reads, ${cases.size - reads} rejections; XML: ${xmlReads} reads, ${xmlCases.size - xmlReads} rejections; ${raw.memory.buffer.byteLength / 2 ** 20} MiB`);
+console.log(`archive-in: ${reads} reads, ${cases.size - reads} rejections; XML: ${xmlReads} reads, ${xmlCases.size - xmlReads} rejections; binary: ${binaryReads} reads, ${binaryCases.size - binaryReads + damaged.length} rejections; ${raw.memory.buffer.byteLength / 2 ** 20} MiB`);

@@ -1,9 +1,23 @@
 use super::{SaeBody, SaeSpec};
-use crate::{axle::LeafSpec, vehicle_json::Object};
+use crate::{
+    axle::{LeafSpec, PivotSpec},
+    vehicle_json::Object,
+};
 
 /// Port keys of the rotational damping factors in s; the C++ templates fix 0.01.
 const DAMPING: &str = "Rotational Damping Factor";
 const REAR_LATERAL: &str = "Rear Lateral Damping Factor";
+const SHACKLE_BUSHING: &str = "Shackle Bushing Data";
+const CLAMP_BUSHING: &str = "Clamp Bushing Data";
+const LEAF_BUSHING: &str = "Leafspring Bushing Data";
+
+/// The optional bushing data of the leaf spring under `key`.
+fn bushing(leaf: &Object, key: &str) -> Option<Option<PivotSpec>> {
+    if !leaf.contains(key) {
+        return Some(None);
+    }
+    Some(Some(PivotSpec::from_object(leaf.object(key)?)?))
+}
 
 impl SaeBody {
     fn read(part: &Object) -> Option<Self> {
@@ -18,7 +32,8 @@ impl SaeBody {
 }
 
 impl SaeSpec {
-    /// Read a SAELeafspringAxle or SAEToeBarLeafspringAxle with rigid joints.
+    /// Read a SAELeafspringAxle or SAEToeBarLeafspringAxle with its optional shackle, clamp and leaf spring bushing
+    /// data, each for its own joints (see [SaeSpec::with_compiled_quirks] for the reading of the C++ readers).
     /// Auxiliary spring travel stops retain the input order, including overlap.
     pub fn from_json(text: &str) -> Option<Self> {
         Self::from_object(&Object::parse_suspension(text)?)
@@ -50,6 +65,9 @@ impl SaeSpec {
                 "Rearleaf",
                 "Half Clamp",
                 "Shackle",
+                SHACKLE_BUSHING,
+                CLAMP_BUSHING,
+                LEAF_BUSHING,
             ])
         {
             return None;
@@ -79,6 +97,9 @@ impl SaeSpec {
             ],
             half_clamp: SaeBody::read(leaf.object("Half Clamp")?)?,
             shackle_body: SaeBody::read(leaf.object("Shackle")?)?,
+            shackle_bushing: bushing(leaf, SHACKLE_BUSHING)?,
+            clamp_bushing: bushing(leaf, CLAMP_BUSHING)?,
+            leafspring_bushing: bushing(leaf, LEAF_BUSHING)?,
         };
         spec.valid().then_some(spec)
     }

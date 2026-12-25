@@ -127,6 +127,27 @@ fn damping_needs_velocity_and_rate() {
 }
 
 #[test]
+fn stiffness_of_a_viscous_material_without_damping_factor() {
+    // ComputeKRMmatrices with R = 0 passes a null D, through which both
+    // viscous classes write; the matrix is that of the elastic part.
+    let e = hexa();
+    let x: Vec<Vec3> = e.nodes().iter().map(|p| *p * 1.1).collect();
+    let v = vec![Vec3::ZERO; x.len()];
+    let viscous = Viscous::new(3., 2.).unwrap();
+    let elastic = krm(&e, &neo(), &x, &v, 1., 0., 0., None).unwrap();
+    for part in [
+        StressMaterial::ViscoLinear(viscous),
+        StressMaterial::ViscoNewton(viscous),
+    ] {
+        let alone = krm(&e, &part, &x, &v, 1., 0., 0., None).unwrap();
+        assert!(alone.iter().all(|h| *h == 0.));
+        let both = StressMaterial::parallel(neo(), part).unwrap();
+        assert_eq!(krm(&e, &both, &x, &v, 1., 0., 0., None).unwrap(), elastic);
+        assert_ne!(krm(&e, &both, &x, &v, 1., 1., 0., None).unwrap(), elastic);
+    }
+}
+
+#[test]
 fn invalid_input_is_rejected() {
     let e = tetra();
     let x = e.nodes().to_vec();

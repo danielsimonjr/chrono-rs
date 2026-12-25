@@ -87,17 +87,20 @@ fn wishbone_mirrors_frames_and_steering_anchors_before_mounting() {
         let z = dir(q.rotate(Vec3::Z));
         near(body(arm).direction_to_world(Vec3::X), x);
         near(body(arm).direction_to_world(Vec3::Y), z.cross(x));
-        let Rotation::Hinge { axis_a, axis_b } = anchored(&world, axle.joints[i], (0, arm)) else {
+        // ChJoint::CreateLink (ChJoint.cpp:100-109) builds ChLinkLockRevolute and ChLinkLockSpherical.
+        let Rotation::LockRevolute { marker_a, marker_b } =
+            anchored(&world, axle.joints[i], (0, arm))
+        else {
             panic!()
         };
         let hinge = Quat::new(0.608089, 0.458166, 0.427157, 0.487697).normalized();
         let axis = dir(hinge.rotate(Vec3::Z));
-        near(base.direction_to_world(axis_a), axis);
-        near(body(arm).direction_to_world(axis_b), axis);
-        assert_eq!(
+        near(base.direction_to_world(marker_a.rotate(Vec3::Z)), axis);
+        near(body(arm).direction_to_world(marker_b.rotate(Vec3::Z)), axis);
+        assert!(matches!(
             anchored(&world, axle.joints[2 + i], (arm, upright)),
-            Rotation::Free
-        );
+            Rotation::LockSpherical { .. }
+        ));
 
         let Joint::DistanceAt {
             a,
@@ -182,8 +185,9 @@ fn uaz_shared_tube_explicit_knuckles_and_mirrored_torsions() {
     let ids = &axle.bodies;
     let (left, right, tube, tierod, draglink) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
     let joint = |i, pair| anchored(&world, axle.joints[i], pair);
-    assert_eq!(joint(14, (tierod, left)), Rotation::Free);
-    assert_eq!(joint(15, (draglink, 1)), Rotation::Free);
+    for (id, pair) in [(14, (tierod, left)), (15, (draglink, 1))] {
+        assert!(matches!(joint(id, pair), Rotation::LockSpherical { .. }));
+    }
     assert!(matches!(
         joint(16, (draglink, left)),
         Rotation::Universal { .. }
@@ -196,7 +200,7 @@ fn uaz_shared_tube_explicit_knuckles_and_mirrored_torsions() {
     for i in 0..2 {
         assert!(matches!(
             joint(18 + i, (tube, ids[i])),
-            Rotation::Hinge { .. }
+            Rotation::LockRevolute { .. }
         ));
         anchored(&world, axle.hubs[i], (axle.spindles[i], ids[i]));
         let state = world.spring_state(axle.springs[i]).unwrap();
@@ -304,7 +308,7 @@ fn lock_and_guides_use_the_joint_frame_and_second_marker() {
                 a,
                 b,
                 local_a,
-                rotation: Rotation::Locked(_),
+                rotation: Rotation::LockFixed { .. },
                 ..
             } => {
                 assert_eq!((kind, a, b), ("Lock", 0, arm));

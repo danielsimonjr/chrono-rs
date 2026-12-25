@@ -14,6 +14,11 @@
 #     nodes of the x high side (the class visits its element map in no
 #     fixed order);
 #   5, cells, node indices of each face of AddFacesFromBoundary (the same);
+#   7, cells, 1 when Getmodel of a ChSurfaceOfModel made without a model is
+#     null, 1 when it is the model after Setmodel, then the size of GetFaces
+#     after AddFace of face 2 of element 0 twice, and after
+#     AddFacesFromNodeSet with the nodes of row 4;
+#   8, cells, i, node indices of face i of that list, i = 0, 1;
 #   6, cells, step, time, iterations, converged, T[36]: 8 EULER_IMPLICIT
 #     steps of 20 s (10 iterations, abstolS 1e-6) of the model with k 45,
 #     c 480, density 7800, every node at 300 K, the x low nodes fixed at
@@ -117,6 +122,19 @@ void run(int cells) {
     boundary.AddFacesFromBoundary();
     for (auto& f : boundary.GetFaces())
         face_row(5, -1, f);
+    ChSurfaceOfModel surface;
+    bool none = surface.Getmodel() == nullptr;
+    surface.Setmodel(model.get());
+    std::cout << 7 << ',' << cells << ',' << none << ',' << (surface.Getmodel() == model.get());
+    auto first = std::dynamic_pointer_cast<ChFieldElementVolume>(elements[0]);
+    auto face = first->BuildFace(2, first);
+    surface.AddFace(face);
+    surface.AddFace(face);
+    std::cout << ',' << surface.GetFaces().size();
+    surface.AddFacesFromNodeSet(far);
+    std::cout << ',' << surface.GetFaces().size() << '\n';
+    for (int i = 0; i < 2; ++i)
+        face_row(8, i, surface.GetFaces()[i]);
 
     for (auto& n : nodes)
         field->NodeData(n).T() = 300;

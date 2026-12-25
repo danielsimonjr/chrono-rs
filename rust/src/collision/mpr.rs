@@ -5,7 +5,7 @@
 //! ChCollisionUtils.h. Lengths are in meters, shapes posed in the global
 //! frame, arithmetic in the order of the double-precision build.
 
-use super::prims::{valid, ConvexBody, ConvexShape};
+use super::prims::{valid, valid_shape, ConvexBody, ConvexShape};
 use crate::math::{Quat, Vec3};
 
 const MAX_ITERATIONS: usize = 100;
@@ -102,11 +102,9 @@ fn max_dot(points: impl Iterator<Item = Vec3>, n: Vec3) -> Vec3 {
     point
 }
 
-// SupportVertNoMargin: local support of the normalized direction plus the
-// envelope sphere.
-fn local_support(shape: &ConvexShape, nv: Vec3, envelope: f64, quirks: bool) -> Vec3 {
-    let n = normalize(nv);
-    let local = match *shape {
+// GetSupportPoint_* of the shape for the direction as given.
+fn shape_support(shape: &ConvexShape, n: Vec3, quirks: bool) -> Vec3 {
+    match *shape {
         ConvexShape::Sphere { radius } => radius * n,
         ConvexShape::Ellipsoid { semi_axes: b } => {
             let bn = mul(b, n);
@@ -156,25 +154,22 @@ fn local_support(shape: &ConvexShape, nv: Vec3, envelope: f64, quirks: bool) -> 
         } => cylinder_support(radius - sweep, half_length - sweep, n) + sweep * n,
         ConvexShape::ConvexHull(ref p) => max_dot(p.iter().copied(), n),
         ConvexShape::Tetrahedron(ref v) => max_dot(v.iter().copied(), n),
-        ConvexShape::Triangle(_) | ConvexShape::Other => unreachable!(),
-    };
-    local + envelope * n
+        ConvexShape::Triangle(ref v) => max_dot(v.iter().copied(), n),
+        ConvexShape::Other => unreachable!(),
+    }
+}
+
+// SupportVertNoMargin: local support of the normalized direction plus the
+// envelope sphere.
+fn local_support(shape: &ConvexShape, nv: Vec3, envelope: f64, quirks: bool) -> Vec3 {
+    let n = normalize(nv);
+    shape_support(shape, n, quirks) + envelope * n
 }
 
 // TransformSupportVert.
 fn support(body: &ConvexBody, n: Vec3, envelope: f64, quirks: bool) -> Vec3 {
     match body.shape {
-        ConvexShape::Triangle(ref t) => {
-            let mut point = t[0];
-            let mut dist = t[0].dot(n);
-            for p in &t[1..] {
-                if p.dot(n) > dist {
-                    dist = p.dot(n);
-                    point = *p;
-                }
-            }
-            point + envelope * n
-        }
+        ConvexShape::Triangle(_) => shape_support(&body.shape, n, quirks) + envelope * n,
         ConvexShape::Tetrahedron(_) => {
             Vec3::ZERO
                 + Quat::IDENTITY.rotate(local_support(
@@ -208,6 +203,108 @@ fn center(body: &ConvexBody) -> Vec3 {
         }
         ConvexShape::Tetrahedron(ref v) => (v[0] + v[1] + v[2] + v[3]) / 4.,
         _ => body.position,
+    }
+}
+
+/// `GetSupportPoint_*` of ChCollisionUtils.h: the local point of `shape`
+/// farthest along `direction`, which enters as given, so the round parts of
+/// a shape scale with its length. Triangles and tetrahedra are global. None
+/// for an invalid shape or one without a support function, a direction that
+/// is not finite, or an ellipsoid with a direction of zero length.
+/// `compiled_quirks` is the one of [`mpr_collision`].
+pub fn support_point(shape: &ConvexShape, direction: Vec3, compiled_quirks: bool) -> Option<Vec3> {
+    if !direction.is_finite() || matches!(shape, ConvexShape::Other) || !valid_shape(shape) {
+        return None;
+    }
+    Some(shape_support(shape, direction, compiled_quirks)).filter(|p| p.is_finite())
+}
+
+/// `TransformSupportVert`: the global point farthest along the global
+/// `direction` of a posed shape swept by a sphere of radius `envelope` (m).
+/// The direction is normalized first (`SupportVertNoMargin`), except for a
+/// triangle, where the caller gives a unit vector. None as for
+/// [`support_point`], for an invalid pose or envelope and for a direction of
+/// zero length.
+pub fn support_vertex(
+    body: &ConvexBody,
+    direction: Vec3,
+    envelope: f64,
+    compiled_quirks: bool,
+) -> Option<Vec3> {
+    if !(direction.is_finite() && envelope.is_finite() && envelope >= 0. && valid(body))
+        || direction == Vec3::ZERO
+        || matches!(body.shape, ConvexShape::Other)
+    {
+        return None;
+    }
+    Some(support(body, direction, envelope, compiled_quirks)).filter(|p| p.is_finite())
+}
+
+/// `GetCenter_*` in the global frame: the interior point from which MPR
+/// starts. Mean of the vertices for a triangle and a tetrahedron, mean of the
+/// points plus the position for a hull, the position otherwise. None for an
+/// invalid body.
+pub fn shape_center(body: &ConvexBody) -> Option<Vec3> {
+    valid(body).then(|| center(body))
+}
+
+/// The flat shapes with support functions in ChCollisionUtils.h that no
+/// collision shape uses, in their local frame (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FlatShape {
+    /// Patch of a plane parallel to X and Y with half-dimensions `x` and `y`
+    /// at the height `z`.
+    Plane { half: Vec3 },
+    /// Disk in the X Y plane.
+    Disk { radius: f64 },
+    /// Rectangle in the X Z plane with half-dimensions `x` and `z`.
+    Rectangle { half: Vec3 },
+}
+
+impl FlatShape {
+    /// `GetSupportPoint_Plane`, `GetSupportPoint_Disk` and
+    /// `GetSupportPoint_Rect`. Along the normal of a rectangle the answer is
+    /// its center or the middle of a side; a plane answers with a corner.
+    /// None for a direction or size that is not finite or a negative size.
+    ///
+    /// Along the axis of a disk every point of it is a support. C++
+    /// normalizes the zero projection of the direction and returns NaN
+    /// (ChCollisionUtils.h:323); the answer here is the point of the rim on
+    /// X, as `GetSupportPoint_Cylinder` gives, and None with
+    /// `compiled_quirks`.
+    pub fn support(&self, direction: Vec3, compiled_quirks: bool) -> Option<Vec3> {
+        let n = direction;
+        let size = |x: f64| x.is_finite() && x >= 0.;
+        let ok = match *self {
+            Self::Plane { half: h } => size(h.x) && size(h.y) && h.z.is_finite(),
+            Self::Disk { radius } => size(radius),
+            Self::Rectangle { half: h } => size(h.x) && size(h.z) && h.y.is_finite(),
+        };
+        if !(ok && n.is_finite()) {
+            return None;
+        }
+        let point = match *self {
+            Self::Plane { half: h } => Vec3::new(
+                if n.x < 0. { -h.x } else { h.x },
+                if n.y < 0. { -h.y } else { h.y },
+                h.z,
+            ),
+            Self::Disk { radius } => {
+                let n = Vec3::new(n.x, n.y, 0.);
+                if n == Vec3::ZERO && !compiled_quirks {
+                    Vec3::new(radius, 0., 0.)
+                } else {
+                    radius * normalize(n)
+                }
+            }
+            Self::Rectangle { half: h } => Vec3::new(sign(n.x) * h.x, 0., sign(n.z) * h.z),
+        };
+        Some(point).filter(|p| p.is_finite())
+    }
+
+    /// `GetCenter_Plane`, and the same for the other two: the origin.
+    pub fn center(&self) -> Vec3 {
+        Vec3::ZERO
     }
 }
 

@@ -107,6 +107,21 @@ for (let k = 0; k < 3; k++) {
     assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 1)[0], 130816);
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
 }
+// Nearly the most input values: a lattice of 35^3 balls that touch, 124,950 contacts, again and again. With 48^3 bins
+// the result takes more than 58 MiB and is refused.
+for (const bins of [8, 48, 8]) {
+    const n = 35 ** 3, lattice = [2, 1e-3, 0, bins, bins, bins, 0, 0, 0, 0, 0, 0, 0, n];
+    for (let i = 0; i < n; i++) lattice.push(.19 * (i % 35), .19 * (Math.floor(i / 35) % 35), .19 * Math.floor(i / 1225), 1, 0, 0, 0, 1, 1);
+    lattice.push(n);
+    for (let i = 0; i < n; i++) lattice.push(i, 1, 0x7fff, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, .1);
+    lattice.push(0);
+    for (let k = 0; k < 3; k++) {
+        const size = call(lattice), out = new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, lattice.length);
+        if (bins === 8) assert.deepEqual([size > 15 * 124950, out[0]], [true, 124950]);
+        else assert.ok(size === -1 && out.every((x, i) => x === lattice[i]));
+        assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
+    }
+}
 for (const bad of [
     balls(513),                                    // 131328 contacts
     [...balls(4).slice(0, -1), 1, 0, 0, 0, 0, 0, 0], // a zero-length ray misses, but

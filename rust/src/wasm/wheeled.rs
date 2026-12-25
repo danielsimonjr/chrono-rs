@@ -516,7 +516,7 @@ pub extern "C" fn balancer_place(
             let beam = world.body(placed.beams[side])?;
             let crate::joints::Joint::Anchored {
                 local_a,
-                rotation: crate::joints::Rotation::Hinge { axis_a, .. },
+                rotation: crate::joints::Rotation::LockRevolute { marker_a, .. },
                 ..
             } = world.joints[placed.hinges?[side]]
             else {
@@ -525,7 +525,8 @@ pub extern "C" fn balancer_place(
             let (q, pivot, axis) = (
                 beam.orientation,
                 beam.point_to_world(local_a),
-                beam.direction_to_world(axis_a),
+                // The hinge axis is the Z axis of the joint frame.
+                beam.direction_to_world(marker_a.rotate(Vec3::Z)),
             );
             let p = beam.position;
             out.extend([p.x, p.y, p.z]);

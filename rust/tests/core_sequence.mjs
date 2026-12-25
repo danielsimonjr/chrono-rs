@@ -38,6 +38,13 @@ for (const bad of [[], [null], [{ duration: 1 }], [{ ...segment, fillet: true }]
 for (const options of [{ clamped: 1 }, { start: Infinity }, { start: Number.MAX_VALUE }, { clamp: true }]) {
     await assert.rejects(createSequence(module, [segment], options), RangeError);
 }
+// ChFseqNode(): duration 1, weight 1 and no continuity.
+const nodes = [{ sample: a }, { sample: b }];
+const plain = await createSequence(module, nodes);
+const spelled = await createSequence(module, nodes.map(n => ({ ...n, duration: 1, weight: 1, c0: false, c1: false, c2: false, fillet: false })));
+assert.deepEqual([plain.start, plain.end, plain.weight(1.5)], [0, 2, 1]);
+assert.deepEqual(plain.sample(1.5), spelled.sample(1.5));
+assert.equal(plain.sample(1.5)[0], b(0.5)[0]);
 const seq = await createSequence(module, [{ duration: 1, sample: t => t === 0.25 ? [0, NaN, 0, 0] : a(t) }]);
 assert.throws(() => seq.sample(0.25), RangeError);
 assert.throws(() => seq.sample(NaN), RangeError);

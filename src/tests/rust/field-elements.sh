@@ -29,6 +29,12 @@
 #     LoadableStateIncrement at offsets 2 and 1 (x = 0.5 i, Dv = 1 − i over
 #     the element block, x_new 0) over 2 + n values, on a ChFieldDisplacement3D
 #     whose node k has State = k + j/10 and StateDt = −k + j
+#  4, the same columns as 3 for the surface wrapper held through a
+#     ChLoadableUVwithField (abstract; the class Held below forwards its
+#     queries to a ChFieldElementLoadableSurface on the stored field), made
+#     with the displacement field and then given with SetField a
+#     ChFieldTemperature whose node k has T = 300 + k (the StateDt of the field) and
+#     State = k / 2
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -139,12 +145,42 @@ void Face(int id, std::shared_ptr<ChFieldElementSurface> face, int fid, double u
               << Throws([&] { face->GetMaterialPointWeight(1, 0, w, c); }) << '\n';
 }
 
+// ChLoadableUVwithField stores a field and nothing reads it: Held asks the
+// surface wrapper of its face on the stored field.
+class Held : public ChLoadableUVwithField {
+  public:
+    std::shared_ptr<ChFieldElementSurface> face;
+    Held(std::shared_ptr<ChFieldElementSurface> f, std::shared_ptr<ChFieldBase> field)
+        : ChLoadableUVwithField(field), face(f) {}
+    ChFieldElementLoadableSurface on() { return ChFieldElementLoadableSurface(face, m_field); }
+    unsigned int GetLoadableNumCoordsPosLevel() override { return on().GetLoadableNumCoordsPosLevel(); }
+    unsigned int GetLoadableNumCoordsVelLevel() override { return on().GetLoadableNumCoordsVelLevel(); }
+    void LoadableGetStateBlockPosLevel(int o, ChState& x) override { on().LoadableGetStateBlockPosLevel(o, x); }
+    void LoadableGetStateBlockVelLevel(int o, ChStateDelta& w) override { on().LoadableGetStateBlockVelLevel(o, w); }
+    void LoadableStateIncrement(const unsigned int ox, ChState& xn, const ChState& x, const unsigned int ov,
+                                const ChStateDelta& dv) override {
+        on().LoadableStateIncrement(ox, xn, x, ov, dv);
+    }
+    unsigned int GetNumFieldCoords() override { return on().GetNumFieldCoords(); }
+    unsigned int GetNumSubBlocks() override { return on().GetNumSubBlocks(); }
+    unsigned int GetSubBlockOffset(unsigned int b) override { return on().GetSubBlockOffset(b); }
+    unsigned int GetSubBlockSize(unsigned int b) override { return on().GetSubBlockSize(b); }
+    bool IsSubBlockActive(unsigned int b) const override { return const_cast<Held*>(this)->on().IsSubBlockActive(b); }
+    void LoadableGetVariables(std::vector<ChVariables*>& v) override { on().LoadableGetVariables(v); }
+    void ComputeNF(const double U, const double V, ChVectorDynamic<>& Qi, double& detJ, const ChVectorDynamic<>& F,
+                   ChVectorDynamic<>* x, ChVectorDynamic<>* w) override {
+        on().ComputeNF(U, V, Qi, detJ, F, x, w);
+    }
+    ChVector3d ComputeNormal(const double U, const double V) override { return on().ComputeNormal(U, V); }
+    bool IsTriangleIntegrationNeeded() override { return on().IsTriangleIntegrationNeeded(); }
+};
+
 template <class L>
-void Loadable(int id, int kind, L& l, double density, bool tet, bool prism, bool tri) {
+void Loadable(int row, int id, int kind, L& l, double density, bool tet, bool prism, bool tri) {
     unsigned int n = l.GetLoadableNumCoordsPosLevel();
     std::vector<ChVariables*> vars;
     l.LoadableGetVariables(vars);
-    std::cout << 3 << ',' << id << ',' << kind << ',' << n << ',' << l.GetLoadableNumCoordsVelLevel() << ','
+    std::cout << row << ',' << id << ',' << kind << ',' << n << ',' << l.GetLoadableNumCoordsVelLevel() << ','
               << density << ',' << tet << ',' << prism << ',' << tri << ',' << vars.size() << ','
               << l.GetNumFieldCoords();
     ChState x(n + 2, nullptr);
@@ -239,10 +275,19 @@ int main() {
         std::shared_ptr<ChFieldElementVolume> element = id == 1 ? std::static_pointer_cast<ChFieldElementVolume>(tet)
                                                                 : std::static_pointer_cast<ChFieldElementVolume>(hex);
         ChFieldElementLoadableVolume volume(element, field);
-        Loadable(id, 1, volume, volume.GetDensity(), volume.IsTetrahedronIntegrationNeeded(),
+        Loadable(3, id, 1, volume, volume.GetDensity(), volume.IsTetrahedronIntegrationNeeded(),
                  volume.IsTrianglePrismIntegrationNeeded(), false);
         ChFieldElementLoadableSurface surface(element->BuildFace(1, element), field);
-        Loadable(id, 2, surface, std::nan(""), false, false, surface.IsTriangleIntegrationNeeded());
+        Loadable(3, id, 2, surface, std::nan(""), false, false, surface.IsTriangleIntegrationNeeded());
+        auto heat = chrono_types::make_shared<ChFieldTemperature>();
+        for (size_t k = 0; k < nodes.size(); ++k) {
+            heat->AddNode(nodes[k]);
+            heat->NodeData(nodes[k]).T() = 300.0 + k;
+            heat->GetNodeDataPointer(nodes[k])->State()(0) = 0.5 * k;
+        }
+        Held held(element->BuildFace(1, element), field);
+        held.SetField(heat);
+        Loadable(4, id, 2, held, std::nan(""), false, false, held.IsTriangleIntegrationNeeded());
     }
 }
 CPP

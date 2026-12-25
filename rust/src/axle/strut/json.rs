@@ -1,6 +1,6 @@
 //! MacPhersonStrut::Create parameters in the left suspension frame.
 use crate::{
-    axle::{positive, ControlArm, Spindle, Upright},
+    axle::{positive, ControlArm, PivotSpec, Spindle, TierodSpec, Upright},
     math::Vec3,
     tsda::ForceLaw,
     vehicle_json::Object,
@@ -12,8 +12,12 @@ pub struct StrutSpec {
     pub upright: Upright,
     pub lower: ControlArm,
     pub strut: StrutBody,
-    /// Massless tie rod, inboard point first.
+    /// Tie rod hardpoints, inboard point first.
     pub tierod: [Vec3; 2],
+    /// A tie rod body (MacPhersonStrut::UseTierodBodies), None for a distance constraint.
+    pub tierod_body: Option<TierodSpec>,
+    /// The bushing data of both joints of a tie rod body (getTierodBushingData).
+    pub tierod_bushing: Option<PivotSpec>,
     pub spring: StrutElement,
     pub shock: StrutElement,
     pub axle_inertia: f64,
@@ -69,15 +73,16 @@ impl StrutSpec {
         let arm = part.object("Control Arm")?;
         let strut = part.object("Strut")?;
         let rod = part.object("Tierod")?;
-        if [spindle, upright, arm, strut, rod]
+        // MacPhersonStrut::Create reads the "Bushing Data" of the control arm and of a tie rod body only.
+        if [spindle, upright, strut]
             .iter()
             .any(|p| p.contains("Bushing Data"))
             || strut.contains("Products of Inertia")
             || strut.contains("Moments of Inertia")
-            || !rod.only_keys(&["Location Chassis", "Location Upright"])
         {
             return None;
         }
+        let (tierod_body, tierod_bushing) = TierodSpec::body_from_object(rod)?;
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
             upright: Upright::from_object(upright)?,
@@ -92,6 +97,8 @@ impl StrutSpec {
                 rod.vector("Location Chassis")?,
                 rod.vector("Location Upright")?,
             ],
+            tierod_body,
+            tierod_bushing,
             spring: StrutElement::from_object(part.object("Spring")?)?,
             shock: StrutElement::from_object(part.object("Shock")?)?,
             axle_inertia: part.object("Axle")?.number("Inertia")?,
@@ -114,7 +121,8 @@ impl StrutSpec {
                 self.axle_inertia,
                 (self.tierod[0] - self.tierod[1]).norm(),
             ])
-            && self.lower.bushing.is_none()
+            && self.tierod_body.is_none_or(TierodSpec::valid_body)
+            && self.tierod_bushing.is_none_or(PivotSpec::valid)
             && self.lower.valid()
             && self.camber.is_finite()
             && self.toe.is_finite()

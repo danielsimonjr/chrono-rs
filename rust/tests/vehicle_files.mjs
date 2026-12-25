@@ -1069,7 +1069,8 @@ for (const { file, text, template } of [...genericAxles, ...primaxxAxles]) {
     const hendrickson = template === "HendricksonPRIMAXX";
     if (hendrickson) {
         delete bad["Transverse Beam"];
-        const tierod = { ...spec.Tierod, Mass: 1, Inertia: [1, 1, 1], Radius: 0.02 };
+        // A tie rod body (HendricksonPRIMAXX::UseTierodBodies) needs a positive mass.
+        const tierod = { ...spec.Tierod, Mass: -1, Inertia: [1, 1, 1], Radius: 0.02 };
         assert.throws(() => system.addGenericAxle(chassis, JSON.stringify({ ...spec, Tierod: tierod })), RangeError, file);
     } else {
         bad.Joints.at(-1).Body2 = "Unknown";
