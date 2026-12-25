@@ -285,8 +285,12 @@ fn rejections_leave_the_state_unchanged() {
         assert!(r.read_block().is_err());
         assert_eq!(r.position(), 0, "{bad}");
     }
-    // The first index above the objects, and a negative one.
-    for (line, index) in [("4 1 4 1 0.5", "4"), ("4 1 -2.5 1 0.5", "-2.5")] {
+    // The first index above the objects, and negative ones in the six digits of a C++ stream.
+    for (line, index) in [
+        ("4 1 4 1 0.5", "4"),
+        ("4 1 -2.5 1 0.5", "-2.5"),
+        ("4 1 -1234567.5 1 0.5", "-1.23457e+06"),
+    ] {
         let mut r = CheckpointReader::parse(line, false).unwrap();
         let message = format!("block index {index} out of range (4 objects)");
         assert_eq!(
