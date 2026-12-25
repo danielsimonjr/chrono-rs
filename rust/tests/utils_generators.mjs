@@ -243,5 +243,21 @@ assert.equal(count, 1781);
     assert.throws(() => g.createObjectsBoxGrid({ distances: [1, 1, 1], halfDimensions: [0, 0, 0] }), RangeError);
     assert.equal(g.numBodies(), 2 ** 14);
 }
+// Too many sites, and the 64 generators of an instance.
+{
+    const system = await createSystem(module);
+    system.setNsc();
+    const g = system.createGenerator({ sampler: { sampler: "poisson", separation: 0.1 } });
+    g.addMixtureIngredient("sphere", 1);
+    const state = g.engine.state();
+    for (const h of [1e3, 1e300]) {
+        const halfDimensions = [h, h, h];
+        assert.throws(() => g.createObjectsBox({ halfDimensions }), RangeError);
+        assert.throws(() => g.createObjectsBoxGrid({ distances: [1, 1, 1], halfDimensions }), RangeError);
+    }
+    assert.deepEqual([g.numBodies(), g.engine.state()], [0, state]);
+    for (let i = 1; i < 64; i++) system.createGenerator();
+    assert.throws(() => system.createGenerator(), RangeError);
+}
 assert.ok(memory < 96 * 2 ** 20, `${memory}`);
 console.log(`utils_generators: ${calls} calls, ${count} bodies, largest error ${largest[0].toExponential(3)} double, ${largest[1].toExponential(3)} float`);

@@ -142,6 +142,16 @@ for (const single of [0, 1]) assert.equal(wasm.random_truncated(single, 0, 1, 3.
 assert.equal(wasm.random_engine_state(), drawn);
 // The largest count with a common range.
 assert.equal(wasm.random_truncated(0, 0, 1, 2, 3, 4096), 4096);
+assert.equal(wasm.random_truncated(0, 0, 1, 2, 3, 4097), -1);
+// Volumes that hold too many points for each sampler and shape: refused at once.
+for (const kind of [0, 1, 2]) {
+    assert.equal(wasm.sampler_create(kind, 0.1, ...(kind === 0 ? [0.1, 0.1] : [0, 0]), 30, 0), 1);
+    const state = wasm.random_engine_state();
+    for (const huge of [1e3, 1e30, 1e300, Infinity, NaN]) {
+        for (const shape of [0, 1, 2, 3, 4]) assert.equal(wasm.sampler_sample(shape, 0, 0, 0, huge, huge, huge), -1);
+    }
+    assert.equal(wasm.random_engine_state(), state);
+}
 const memory = wasm.memory.buffer.byteLength / 2 ** 20;
 assert.ok(memory < 96, `${memory} MiB`);
 await assert.rejects(() => samplePoissonLayers(module, { halfDimensions: [1, 1, 1], diameter: 0.01 }), RangeError);
