@@ -331,4 +331,61 @@ for (const name of ANGLE_SETS) {
     assert.deepEqual(copy.state(), forced.state());
 }
 
+// The largest archive: every force and limit term with every modulation, motion functions and all 19 multipliers. It
+// stays below the limit of restore and comes back.
+{
+    const step = { kind: "sineStep", start: 0.1, end: 0.9, from: 0.2, to: 1.3 };
+    const full = await createLinkLock(module, { type: "lock", motion: true });
+    for (const dof of ["x", "y", "z", "rx", "ry", "rz", "d", "rp"]) {
+        full.setForce(dof, { active: true, actuator: 0.1, stiffness: 2, damping: 0.3, actuatorModulation: step,
+            springModulation: step, damperModulation: step });
+        full.setLimit(dof, "active", true);
+        for (const name of ["springMax", "springMin", "damperMax", "damperMin", "polarMax"])
+            full.setLimitModulation(dof, name, step);
+    }
+    for (const which of ["x", "y", "z", "ang1", "ang2", "ang3"]) full.setMotion(which, step);
+    const [b1, b2] = bodies(false);
+    full.setBodies(b1, b2);
+    full.initialize({ position: [0, 0, 0], rotation: [1, 0, 0, 0] });
+    full.update(0.37);
+    full.loads(multipliers(full.state().constraints));
+    const bytes = full.checkpoint();
+    if (process.env.REPORT_ERRORS) console.log('largest archive', bytes.length);
+    assert.ok(bytes.length > 2000 && bytes.length <= 4096, `${bytes.length} bytes`);
+    const copy = await createLinkLock(module);
+    copy.restore(bytes);
+    assert.deepEqual(copy.checkpoint(), bytes);
+}
+
+// The raw exports: restore at its limit of 4096 bytes and one above, a wrong length and values that are not bytes.
+// Each is refused without a trap, the state stays and the memory does not grow with the calls.
+{
+    const { exports: raw } = await WebAssembly.instantiate(module, {});
+    const fill = (n, value) => {
+        const offset = raw.mesh_values(n) >>> 0;
+        assert.notEqual(offset, 0);
+        new Float64Array(raw.memory.buffer, offset, n).fill(value);
+    };
+    const read = n => Array.from(new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, n));
+    for (const kind of ["lock", "bushing"]) {
+        const [restore, checkpoint] = [raw[`link_${kind}_restore`], raw[`link_${kind}_checkpoint`]];
+        const before = read(checkpoint());
+        let size = 0;
+        for (let round = 0; round < 200; round++) {
+            for (const n of [0, 1, 4096, 4097]) {
+                for (const value of [0, 255, 256, -1, 0.5, NaN, Infinity]) {
+                    fill(n, value);
+                    assert.equal(restore(n), 0);
+                }
+            }
+            fill(4096, 0);
+            assert.equal(restore(4095), 0);
+            assert.equal(restore(-1), 0);
+            if (round === 0) size = raw.memory.buffer.byteLength;
+        }
+        assert.equal(raw.memory.buffer.byteLength, size);
+        assert.deepEqual(read(checkpoint()), before);
+    }
+}
+
 if (process.env.REPORT_ERRORS) console.log("link-lock wasm worst error", worst, "over", at, "rows");

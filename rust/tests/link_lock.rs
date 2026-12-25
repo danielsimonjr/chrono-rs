@@ -208,7 +208,6 @@ fn case(c: usize) -> (LinkLock, [LockBodyState; 2]) {
         link.update(0.1, &b1, &b2).unwrap();
         link.limit_z().set_active(true);
     }
-    let mut b2 = b2;
     if c == 18 || c == 22 {
         assert!(link.lock(true, &b1, &b2));
         // Locked at this pose, evaluated after body 2 moved: the markers no longer coincide.

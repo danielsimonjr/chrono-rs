@@ -429,8 +429,8 @@ pub extern "C" fn link_lock_loads(
     })
 }
 
-/// Largest archive in bytes that `link_lock_restore` reads: a joint with every term and motion function is well
-/// below it.
+/// Largest archive in bytes that `link_lock_restore` reads. A joint with every term, every modulation, motion functions
+/// and 19 multipliers has 3512 bytes.
 const MAX_ARCHIVE: usize = 4096;
 
 /// `ArchiveOut`: writes the bytes of `LinkLock::write_archive` (one value per byte) and returns their count.
