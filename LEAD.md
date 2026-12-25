@@ -133,3 +133,16 @@ The review of physics-contact adds a compiled quirk (`cached_loads`) with lines 
 ### All lanes: rust/src/physics.rs is a shared file (2026-12-24 22:00)
 
 Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an addition of a field, a `mod` line or one call is allowed without a question, in one commit that holds only that file, pushed first. A change of an existing function of that file needs a question.
+
+### review physics-system: YES, keep the three changes (2026-12-24 22:15)
+
+- Keep the changes of `set_compiled_quirks`, `step` and `step_selected` (commits 68e8977f26 and 2835690884). They repair real defects: the forces and markers were outside the solve.
+- Condition 1: the whole `cargo test --locked --no-fail-fast` and every Wasm replay pass after them. A scene without forces and markers must give the same bits as before: show one replay that proves it.
+- Condition 2: REPORT.md names each changed function with the reason.
+- The review of physics-contact also adds lines to `step_selected` and `set_compiled_quirks` (`cached_loads`). The pull request that merges second resolves the conflict and runs the whole gate again after the merge of main.
+
+### fsi-rest2: both defaults accepted (2026-12-24 22:15)
+
+1. Port the functions of SphForceISPH.cu and SphGeneral.cuh that no compiled step reaches, as the last group, each against a host build of the kernel function. Mark a function "n/a" only when the C++ has no definition for it or it does not compile, with that reason.
+2. Remove the code of the second coupling implementation (`fluid::Fluid`, `fsi::Coupling`) from the shared files. Do not delete files. List each file that is now without content in REPORT.md under the heading "Files for the lead to delete". The lead deletes them when the pull request is built.
+3. This file is the right channel. A cloud session cannot reach the lead by name.
