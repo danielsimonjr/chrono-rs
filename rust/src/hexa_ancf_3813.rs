@@ -45,6 +45,7 @@
 use crate::ancf_core::solid::tensor_rule;
 pub use crate::ancf_core::Error;
 use crate::ancf_core::{invert, solve_dense, Element};
+use crate::fea::contact::mesh_surface::SurfaceElement;
 pub use crate::hexa::Material;
 
 /// Dense mesh of `ChElementHexaANCF_3813` elements (three coordinates per node).
@@ -683,6 +684,11 @@ impl Hexa3813 {
 }
 
 impl Element for Hexa3813 {
+    fn surface_element(&self, ids: &[usize]) -> SurfaceElement {
+        ids.first_chunk()
+            .map_or(SurfaceElement::Other, |n| SurfaceElement::Hexahedron(*n))
+    }
+
     fn reports_nodal_mass(&self) -> bool {
         false
     }

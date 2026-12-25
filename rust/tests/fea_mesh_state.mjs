@@ -37,7 +37,7 @@ async function build(rows, body) {
 
 const rows = await table("fea-mixed-step.csv");
 const records = new Map((await table("fea-mixed-state.csv")).map(([id, ...values]) => [id, values]));
-const { mesh } = await build(rows, false);
+const { mesh, kinds } = await build(rows, false);
 let [samples, largest] = [0, 0];
 const check = (id, got) => {
     const expected = records.get(id);
@@ -82,6 +82,46 @@ mesh.setState({ x: moved, v: v.map((k, i) => k + w[i]) });
 check(22, mesh.residual());
 mesh.setAccelerations(a);
 check(13, mesh.accelerations());
+// The body, node 0 of the port, gets an accumulator too.
+mesh.setState({ x, v: w.map(k => 1e-2 * k) });
+assert.equal(mesh.addAccumulator(1), 0);
+const slots = mesh.addAccumulators();
+check(25, slots.slice(1));
+for (let node = 1; node < slots.length; node++) {
+    const i = node - 1;
+    const torque = kindNames[kinds[node]] === "xyzrot" ? [0.02, -0.01 * i, 0.03] : undefined;
+    mesh.accumulate(node, slots[node], [Math.sin(i), Math.cos(i), 0.1 * i], torque);
+}
+check(26, mesh.residual());
+const loaded = mesh.appliedForces();
+assert.throws(() => mesh.accumulate(2, 9, [1, 1, 1]));
+assert.throws(() => mesh.accumulate(2, 0, [NaN, 1, 1]));
+assert.throws(() => mesh.accumulate(2, 0, [1, 1, 1], [1, 1, 1]));
+assert.throws(() => mesh.emptyAccumulators(slots.slice(1)));
+assert.throws(() => mesh.emptyAccumulators(slots.map(() => 9)));
+assert.throws(() => mesh.addAccumulator(99));
+assert.deepEqual(mesh.appliedForces(), loaded);
+mesh.emptyAccumulators(slots);
+check(27, mesh.residual());
+const faces = mesh.addMeshSurface({ nodes: [1, 2, 3] });
+mesh.addMeshSurface({});
+mesh.setContact({ envelope: 0.03, margin: 0.01 });
+const material = { friction: 0.4, restitution: 0.1, young: 1e6, poisson: 0.25 };
+const cloud = mesh.addNodeCloud([1, 2], 0.005, material);
+const sizes = [mesh.meshSurfaceCount(), mesh.meshSurface(faces).length, mesh.meshSurfaces()[1].length,
+    mesh.contactSurfaces().length, mesh.contactSurface(cloud).nodes.length];
+assert.deepEqual(mesh.meshSurface(faces)[0], { kind: "tetrahedron", element: 0, face: 3 });
+assert.deepEqual(mesh.contactSurface(cloud), { nodes: [1, 2], radius: 0.005, material });
+assert.throws(() => mesh.addMeshSurface({ faces: [{ kind: "shell", element: 9 }] }));
+assert.throws(() => mesh.addMeshSurface({ faces: [{ kind: "hexahedron", element: 0, face: 0 }] }));
+assert.throws(() => mesh.addMeshSurface({ faces: [{ kind: "tetrahedron", element: 0, face: 4 }] }));
+assert.throws(() => mesh.addMeshSurface({ nodes: [99] }));
+assert.throws(() => mesh.meshSurface(2));
+assert.throws(() => mesh.contactSurface(1));
+assert.equal(mesh.meshSurfaceCount(), 2);
+mesh.clearMeshSurfaces();
+mesh.clearContactSurfaces();
+check(28, [...sizes, mesh.meshSurfaceCount(), mesh.counts().contactSurfaces]);
 console.log(`fea-mixed-state.csv: ${samples} samples, largest relative error ${largest}`);
 
 // One evaluation of the forces and one of the matrices for each step.

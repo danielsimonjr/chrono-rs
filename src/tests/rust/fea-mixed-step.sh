@@ -44,7 +44,15 @@
 #   22, IntLoadResidual_F with c = 1 after IntStateScatter of the state of record 14 with the velocities v + w;
 #   23, GetNumCallsInternalForces and GetNumCallsJacobianLoad after ResetCounters, three calls of IntLoadResidual_F and
 #       two of LoadKRMMatrices;
-#   24, the same two counts after ResetCounters and two steps of 1 ms.
+#   24, the same two counts after ResetCounters and two steps of 1 ms;
+#   25, the indices of AddAccumulators, -1 for NO_ACCUMULATOR, where the first node had one accumulator before;
+#   26, the residual F at the state of record 11 with the velocities of the increment, with the force
+#       (sin i, cos i, i / 10) N accumulated in node i of the mesh and, in a rotation node, the torque
+#       (0.02, -0.01 i, 0.03) N m in its axes;
+#   27, the same residual after EmptyAccumulators;
+#   28, a mesh surface with AddFacesFromNodeSet of the first three nodes, an empty one and a node cloud of 5 mm on two
+#       nodes: GetNumMeshSurfaces, the numbers of faces, GetNumContactSurfaces and the number of cloud nodes, then the
+#       numbers of surfaces after ClearMeshSurfaces and ClearContactSurfaces.
 # OUT/fea-mixed-step.csv, headerless, 17 significant digits:
 #   1, node, kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body), fixed, position-level coordinates, velocity-level
 #      coordinates (the initial state);
@@ -85,6 +93,7 @@ cat > "$out/mixed.cpp" <<'CPP'
 #include <iostream>
 #include <vector>
 
+#include "chrono/fea/ChContactSurfaceNodeCloud.h"
 #include "chrono/fea/ChElementShellANCF_3423.h"
 #include "chrono/fea/ChElementShellANCF_3833.h"
 #include "chrono/fea/ChElementShellReissner4.h"
@@ -94,6 +103,7 @@ cat > "$out/mixed.cpp" <<'CPP'
 #include "chrono/fea/ChMaterialShellANCF.h"
 #include "chrono/fea/ChMaterialShellReissner.h"
 #include "chrono/fea/ChMesh.h"
+#include "chrono/fea/ChMeshSurface.h"
 #include "chrono/fea/ChNodeFEAxyzDD.h"
 #include "chrono/fea/ChNodeFEAxyzrot.h"
 #include "chrono/fea/ChLoaderPressure.h"
@@ -412,6 +422,46 @@ int main(int argc, char** argv) {
         sys.DoStepDynamics(1e-3);
         sys.DoStepDynamics(1e-3);
         print({24., double(mesh->GetNumCallsInternalForces()), double(mesh->GetNumCallsJacobianLoad())});
+        std::dynamic_pointer_cast<ChNodeFEAxyz>(mesh->GetNode(0))->AddAccumulator();
+        const auto slots = mesh->AddAccumulators();
+        std::vector<double> indices{25.};
+        for (auto slot : slots)
+            indices.push_back(slot == ChMesh::NO_ACCUMULATOR ? -1. : double(slot));
+        print(indices);
+        mesh->IntStateScatter(ox, x, ow, dv, 0., UpdateFlags::UPDATE_ALL);
+        for (size_t i = 0; i < slots.size(); ++i) {
+            const ChVector3d force(std::sin(double(i)), std::cos(double(i)), 0.1 * double(i));
+            if (auto node = std::dynamic_pointer_cast<ChNodeFEAxyz>(mesh->GetNode(i)))
+                node->AccumulateForce(slots[i], force);
+            else if (auto frame = std::dynamic_pointer_cast<ChNodeFEAxyzrot>(mesh->GetNode(i))) {
+                frame->AccumulateForce(slots[i], force, frame->GetPos(), false);
+                frame->AccumulateTorque(slots[i], ChVector3d(0.02, -0.01 * double(i), 0.03), true);
+            }
+        }
+        R.setZero();
+        mesh->IntLoadResidual_F(ow, R, 1.);
+        record(26., R, ow, nw);
+        mesh->EmptyAccumulators(slots);
+        R.setZero();
+        mesh->IntLoadResidual_F(ow, R, 1.);
+        record(27., R, ow, nw);
+        auto faces = chrono_types::make_shared<ChMeshSurface>(), empty = chrono_types::make_shared<ChMeshSurface>();
+        mesh->AddMeshSurface(faces);
+        mesh->AddMeshSurface(empty);
+        std::vector<std::shared_ptr<ChNodeFEAbase>> corners{tet[0], tet[1], tet[2]};
+        faces->AddFacesFromNodeSet(corners);
+        auto cloud = chrono_types::make_shared<ChContactSurfaceNodeCloud>(chrono_types::make_shared<ChContactMaterialSMC>());
+        mesh->AddContactSurface(cloud);
+        cloud->AddNode(tet[0], 0.005);
+        cloud->AddNode(tet[1], 0.005);
+        std::vector<double> surfaces{28., double(mesh->GetNumMeshSurfaces()), double(mesh->GetMeshSurface(0)->GetFaces().size()),
+                                     double(mesh->GetMeshSurfaces()[1]->GetFaces().size()), double(mesh->GetNumContactSurfaces()),
+                                     double(cloud->GetNumNodes())};
+        mesh->ClearMeshSurfaces();
+        mesh->ClearContactSurfaces();
+        surfaces.push_back(mesh->GetNumMeshSurfaces());
+        surfaces.push_back(mesh->GetNumContactSurfaces());
+        print(surfaces);
         return 0;
     }
     for (int node = 0; node <= 20; ++node) {

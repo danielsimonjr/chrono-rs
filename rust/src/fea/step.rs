@@ -21,6 +21,7 @@
 //!   ([`ReissnerShell::with_compiled_quirks`]).
 //!
 //! Units: metres, kilograms, seconds, newtons, pascals.
+use super::contact::mesh_surface::SurfaceElement;
 use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
 use crate::beam::{
     ancf::{CableElement, CableSection},
@@ -405,6 +406,23 @@ impl ancf_core::Element for Element {
 
     fn slot_rotates(&self, _slot: usize) -> bool {
         matches!(self, Self::Reissner(_) | Self::Euler(_))
+    }
+
+    fn surface_element(&self, ids: &[usize]) -> SurfaceElement {
+        let hexahedron = || ids.first_chunk().map(|n| SurfaceElement::Hexahedron(*n));
+        match self {
+            Self::Tetra(_) => ids.first_chunk().map(|n| SurfaceElement::Tetrahedron(*n)),
+            Self::Hexa(_) => hexahedron(),
+            Self::ShellAncf(_) | Self::Reissner(_) => Some(SurfaceElement::Shell),
+            Self::Solid(e) => match (MeshElement::node_count(&**e), MeshElement::node_dofs(&**e)) {
+                // ChElementHexaANCF_3843, the shells 3443 and 3833, and the beams 3243 and 3333.
+                (8, 12) => hexahedron(),
+                (4 | 8, _) => Some(SurfaceElement::Shell),
+                _ => None,
+            },
+            Self::Bar(_) | Self::Cable(_) | Self::Euler(_) => None,
+        }
+        .unwrap_or(SurfaceElement::Other)
     }
 
     fn reports_nodal_mass(&self) -> bool {

@@ -106,6 +106,11 @@ impl Contacts {
         self.clouds.len()
     }
 
+    pub(super) fn cloud(&self, id: usize) -> Option<(&[usize], f64, ContactMaterial)> {
+        let c = self.clouds.get(id)?;
+        Some((&c.nodes, c.radius, c.material))
+    }
+
     /// Remove the node clouds with their contacts; the boxes and the settings stay.
     pub(super) fn clear_clouds(&mut self) {
         self.clouds.clear();

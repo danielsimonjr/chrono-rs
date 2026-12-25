@@ -8507,6 +8507,9 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   of `counts()`. The table `fea-mixed-state` agrees to 5.5e-11 of the largest value of a record. The compiled mesh
   counts no mass for elements without ComputeNodalMass and keeps the lumping error of the last element only; both are
   behind `set_compiled_quirks`. `clear_elements` and `clear_nodes` (`clearElements`, `clearNodes`) empty a mesh.
+- `add_accumulators` (`addAccumulators`) gives each node a slot that sums forces and torques (`accumulate`) until
+  `empty_accumulators` (`emptyAccumulators`). `add_mesh_surface` (`addMeshSurface`) stores a ChMeshSurface of given
+  faces or of a node set; `mesh_surface` and `contact_surface` (`meshSurface`, `contactSurface`) read them back.
 - `addBar(nodes, { area, density, young, damping })` (`Element::Bar` with `AxialBar`) adds a `ChElementBar` between two
   xyz nodes, the element of `fea::Mesh` with the same force and matrix. It has mass but no weight, as in Chrono.
   `fea-bar-step` holds a node with a body on a `ChLinkNodeFrame` by three bars, one of them to a tetrahedron, for 60

@@ -30,6 +30,7 @@ impl BodyPose {
             torque: [0.; 3],
             mass: 0.,
             inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
         }
     }
 }

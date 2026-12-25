@@ -1,7 +1,10 @@
 //! The state functions of ChMesh on the mixed mesh of src/tests/rust/fea-mixed-step.sh (option --state), against the
 //! compiled library, and their rejections.
 //! Tolerance, declared before the comparison: 1e-10 relative to the largest value of the record.
+use chrono_rs::ancf_core::{ContactMaterial, ContactSettings};
+use chrono_rs::fea::contact::mesh_surface::MeshFace;
 use chrono_rs::fea::step::Mesh;
+use chrono_rs::physics::Smc;
 
 #[path = "common/csv.rs"]
 mod csv;
@@ -12,6 +15,14 @@ const TOLERANCE: f64 = 1e-10;
 
 fn mesh() -> Mesh {
     fea_mixed::elements(&csv::rows(include_str!("fea-mixed-step.csv")), true, false)
+}
+
+fn settings() -> ContactSettings {
+    ContactSettings {
+        smc: Smc::default(),
+        envelope: 0.03,
+        margin: 0.01,
+    }
 }
 
 fn record(id: f64) -> Vec<f64> {
@@ -83,6 +94,47 @@ fn state_functions_match_chrono() {
     let speeds: Vec<f64> = v.iter().zip(&w).map(|(v, w)| v + w).collect();
     mesh.set_state(&moved, &speeds).unwrap();
     check(22., &mesh.residual_forces().unwrap());
+    // The body, node 0 of the port, gets an accumulator too.
+    mesh.set_state(&x, &d).unwrap();
+    assert_eq!(mesh.add_accumulator(1), Ok(0));
+    let slots = mesh.add_accumulators().unwrap();
+    let indices: Vec<f64> = slots.iter().map(|i| i.unwrap() as f64).collect();
+    check(25., &indices[1..]);
+    for node in 1..mesh.node_count() {
+        let i = (node - 1) as f64;
+        let turns = mesh.node(node).unwrap().0.len() == 7;
+        let torque = if turns {
+            [0.02, -0.01 * i, 0.03]
+        } else {
+            [0.; 3]
+        };
+        let force = [i.sin(), i.cos(), 0.1 * i];
+        mesh.accumulate(node, slots[node].unwrap(), force, torque)
+            .unwrap();
+    }
+    check(26., &mesh.residual_forces().unwrap());
+    mesh.empty_accumulators(&slots).unwrap();
+    check(27., &mesh.residual_forces().unwrap());
+    let faces = mesh.add_mesh_surface(&[], Some(&[1, 2, 3])).unwrap();
+    mesh.add_mesh_surface(&[], None).unwrap();
+    mesh.set_contact(settings()).unwrap();
+    let cloud = mesh.add_node_cloud(&[1, 2], 0.005, ContactMaterial::default());
+    let cloud = cloud.unwrap();
+    let count = |mesh: &Mesh| (mesh.mesh_surfaces().len(), mesh.contact_surface_count());
+    let (surfaces, contact_surfaces) = count(&mesh);
+    assert_eq!(mesh.contact_surfaces().count(), contact_surfaces);
+    let sizes = [
+        surfaces,
+        mesh.mesh_surface(faces).unwrap().len(),
+        mesh.mesh_surfaces()[1].len(),
+        contact_surfaces,
+        mesh.contact_surface(cloud).unwrap().0.len(),
+    ];
+    mesh.clear_mesh_surfaces();
+    mesh.clear_contact_surfaces();
+    let (a, b) = count(&mesh);
+    let sizes: Vec<f64> = sizes.into_iter().chain([a, b]).map(|n| n as f64).collect();
+    check(28., &sizes);
     println!("{samples} samples, largest relative error {largest:e}");
 }
 
@@ -166,4 +218,58 @@ fn cleared_meshes_can_be_built_again() {
     assert_eq!(mesh.state(), (vec![], vec![]));
     assert!(mesh.step_chrono_implicit(1e-3).is_err());
     assert_eq!(mesh.add_node(&[0.; 3], &[0.; 3], false), Ok(0));
+}
+
+#[test]
+fn rejected_accumulators_leave_the_forces_unchanged() {
+    let mut mesh = mesh();
+    let slots = mesh.add_accumulators().unwrap();
+    mesh.accumulate(2, 0, [1., 2., 3.], [0.; 3]).unwrap();
+    let forces = mesh.applied_forces(1.);
+    assert!(mesh.accumulate(2, 1, [1.; 3], [0.; 3]).is_err());
+    assert!(mesh.accumulate(99, 0, [1.; 3], [0.; 3]).is_err());
+    assert!(mesh.accumulate(2, 0, [f64::NAN; 3], [0.; 3]).is_err());
+    // A node without rotation takes no torque.
+    assert!(mesh.accumulate(2, 0, [1.; 3], [1.; 3]).is_err());
+    assert!(mesh.empty_accumulators(&slots[1..]).is_err());
+    let mut absent = slots.clone();
+    *absent.last_mut().unwrap() = Some(1);
+    assert!(mesh.empty_accumulators(&absent).is_err());
+    assert!(mesh.add_accumulator(99).is_err());
+    assert_eq!(mesh.applied_forces(1.), forces);
+}
+
+#[test]
+fn surfaces_keep_their_faces_and_refuse_others() {
+    let mut mesh = mesh();
+    let tetrahedron = MeshFace::Tetrahedron {
+        element: 0,
+        face: 3,
+    };
+    let shell = MeshFace::Shell { element: 1 };
+    let id = mesh.add_mesh_surface(&[shell, tetrahedron], None).unwrap();
+    assert_eq!(mesh.mesh_surface(id), Some(&[shell, tetrahedron][..]));
+    // Face 3 of the tetrahedron holds its first three nodes; every shell belongs to the set.
+    let id = mesh.add_mesh_surface(&[], Some(&[1, 2, 3])).unwrap();
+    let shells = (1..4).map(|element| MeshFace::Shell { element });
+    let expected: Vec<MeshFace> = [tetrahedron].into_iter().chain(shells).collect();
+    assert_eq!(mesh.mesh_surface(id), Some(&expected[..]));
+    let absent = MeshFace::Shell { element: 9 };
+    let wrong = MeshFace::Hexahedron {
+        element: 0,
+        face: 0,
+    };
+    let far = MeshFace::Tetrahedron {
+        element: 0,
+        face: 4,
+    };
+    for face in [absent, wrong, far] {
+        assert!(mesh.add_mesh_surface(&[shell, face], None).is_err());
+    }
+    assert!(mesh.add_mesh_surface(&[], Some(&[99])).is_err());
+    assert_eq!(mesh.mesh_surfaces().len(), 2);
+    assert_eq!(mesh.mesh_surface(2), None);
+    assert!(mesh.contact_surface(0).is_none());
+    mesh.clear_elements();
+    assert!(mesh.mesh_surfaces().is_empty());
 }

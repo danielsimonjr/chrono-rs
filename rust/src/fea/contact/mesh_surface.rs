@@ -26,6 +26,8 @@ pub enum SurfaceElement {
     Hexahedron([usize; 8]),
     /// An element that is itself a `ChLoadableUV` surface (a shell).
     Shell,
+    /// An element without faces (a bar, cable or beam).
+    Other,
 }
 
 /// A face of a [`MeshSurface`].
@@ -161,6 +163,7 @@ impl MeshSurface {
                     }
                 }
                 SurfaceElement::Shell => added.push(MeshFace::Shell { element }),
+                SurfaceElement::Other => {}
             }
             if self.faces.len() + added.len() > MAX_FACES {
                 return Err(MeshSurfaceError::Limit);

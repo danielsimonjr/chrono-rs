@@ -3327,7 +3327,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const methods = mixedMeshMethods(wasm);
             return Object.fromEntries(["node", "setNodeState", "nodeAcceleration", "setLoad", "reaction", "residual", "contacts",
                 "contactForce", "bodyLoadOutput", "setCompiledQuirks", "counts", "resetCallCounts", "state", "setState", "accelerations",
-                "setAccelerations", "incrementState", "stateIncrement", "appliedForces", "massProduct", "lumpedMass",
+                "setAccelerations", "incrementState", "stateIncrement", "addAccumulators", "addAccumulator", "emptyAccumulators",
+                "accumulate", "addMeshSurface", "meshSurface",
+                "meshSurfaceCount", "meshSurfaces", "clearMeshSurfaces", "contactSurface", "contactSurfaces", "appliedForces", "massProduct", "lumpedMass",
                 "massProperties"].map(name => [name, (...values) => {
                 check(wasm.fea_step_select(i));
                 return methods[name](...values);
@@ -19981,6 +19983,50 @@ function mixedMeshMethods(wasm) {
             check(to?.length === this.counts().positions);
             write([...to, ...x]);
             return read(wasm.fea_step_vector(8, 0));
+        },
+        // AddMeshSurface: a ChMeshSurface of `faces` ({ kind: "tetrahedron" | "hexahedron" | "shell", element, face }) and
+        // of the faces that AddFacesFromNodeSet finds for `nodes`. Returns its index.
+        addMeshSurface({ faces = [], nodes = null }) {
+            const values = faces.flatMap(({ kind, element, face = 0 }) => [FEA_MESH_FACE_KINDS.indexOf(kind), element, face]);
+            write([faces.length, ...values, ...(nodes ?? [])]);
+            return id(wasm.fea_step_add_mesh_surface(nodes !== null));
+        },
+        // GetMeshSurface, GetNumMeshSurfaces and GetMeshSurfaces.
+        meshSurface(surface) {
+            const d = Array.from(read(wasm.fea_step_surface(0, surface)));
+            check(d.length > 0);
+            return Array.from({ length: (d.length - 1) / 3 }, (_, k) => {
+                const [kind, element, face] = d.slice(1 + 3 * k);
+                return kind === 2 ? { kind: "shell", element } : { kind: FEA_MESH_FACE_KINDS[kind], element, face };
+            });
+        },
+        meshSurfaceCount: () => wasm.fea_step_mesh_surface_count(),
+        meshSurfaces() { return Array.from({ length: this.meshSurfaceCount() }, (_, k) => this.meshSurface(k)); },
+        clearMeshSurfaces() { check(wasm.fea_step_clear(4)); },
+        // GetContactSurface and GetContactSurfaces: { nodes, radius, material } of a node cloud.
+        contactSurface(surface) {
+            const d = Array.from(read(wasm.fea_step_surface(1, surface)));
+            check(d.length > 0);
+            const [, radius, friction, restitution, young, poisson, ...nodes] = d;
+            return { nodes, radius, material: { friction, restitution, young, poisson } };
+        },
+        contactSurfaces() { return Array.from({ length: this.counts().contactSurfaces }, (_, k) => this.contactSurface(k)); },
+        // AddAccumulators: one more force accumulator in each node. The indices are for emptyAccumulators; -1 stands for
+        // NO_ACCUMULATOR. addAccumulator adds one to a single node.
+        addAccumulators() {
+            const indices = Array.from(read(wasm.fea_step_add_accumulators()));
+            check(indices.length > 0);
+            return indices;
+        },
+        addAccumulator: node => id(wasm.fea_step_add_accumulator(node)),
+        emptyAccumulators(indices) {
+            write(indices);
+            check(wasm.fea_step_empty_accumulators());
+        },
+        // A world force (N) at the node and, for an xyzrot node, a torque in its axes (N m).
+        accumulate(node, index, force, torque = [0, 0, 0]) {
+            write([...triple(force), ...triple(torque)]);
+            check(wasm.fea_step_accumulate(node, index));
         },
         // IntLoadResidual_F_applied, IntLoadResidual_Mv (c M w) and IntLoadLumpedMass_Md, whose `error` is the sum of the
         // entries that lumping drops.

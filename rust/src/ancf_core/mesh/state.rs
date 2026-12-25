@@ -58,11 +58,13 @@ impl<E: Element> Mesh<E> {
         }
     }
 
-    /// Remove the elements with their pressure loads, and the contact surfaces (`ClearElements`). The nodes stay.
+    /// Remove the elements with their pressure loads, the mesh surfaces and the contact surfaces (`ClearElements`). The nodes
+    /// stay. Chrono keeps the mesh surfaces, whose faces hold the removed elements.
     pub fn clear_elements(&mut self) {
         self.elements.clear();
         self.pressures.clear();
         self.face_pressures.clear();
+        self.surfaces.clear();
         self.clear_contact_surfaces();
     }
 
@@ -194,10 +196,9 @@ impl<E: Element> Mesh<E> {
         let mut result = Vec::with_capacity(self.coordinate_counts().1);
         for n in self.free() {
             let end = result.len() + n.v.len();
-            result.extend(n.force.iter().map(|f| c * f));
-            if n.rotates {
-                result.extend(n.torque.iter().map(|t| c * t));
-            }
+            let applied = n.applied();
+            let rows = if n.rotates { 6 } else { 3 };
+            result.extend(applied[..rows].iter().map(|f| c * f));
             result.resize(end, 0.);
         }
         result

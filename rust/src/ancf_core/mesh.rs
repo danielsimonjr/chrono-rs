@@ -17,17 +17,22 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, radians.
 use super::{solve_dense, Error};
+use crate::fea::contact::mesh_surface::{MeshFace, SurfaceElement};
 use crate::functions::Interpolator;
 use crate::linear::CsrMatrix;
 use crate::math::{Frame, Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
+mod accumulators;
 mod contact;
 mod joined;
 mod state;
+mod surfaces;
+pub use accumulators::MAX_ACCUMULATORS;
 pub(crate) use joined::{BodyPose, JoinedStep};
 pub use state::MeshMassProperties;
+pub use surfaces::MAX_MESH_SURFACES;
 mod loads;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
@@ -316,6 +321,10 @@ pub trait Element {
     fn slot_dofs(&self, _slot: usize) -> usize {
         self.node_dofs()
     }
+    /// The faces that a `ChMeshSurface` finds on the element with the nodes `ids`; none by default.
+    fn surface_element(&self, _ids: &[usize]) -> SurfaceElement {
+        SurfaceElement::Other
+    }
     /// Whether the first three coordinates of the node in the slot `slot` are its position; not so for the
     /// `ChNodeFEAcurv` of a brick, which holds curvatures.
     fn slot_has_position(&self, _slot: usize) -> bool {
@@ -429,9 +438,23 @@ struct MeshNode {
     torque: [f64; 3],
     mass: f64,
     inertia: [[f64; 3]; 3],
+    /// The force accumulators: a world force (N) and, on a rotation node, a torque in its axes (N m).
+    accumulators: Vec<[f64; 6]>,
 }
 
 impl MeshNode {
+    /// The applied force and torque with all accumulators.
+    fn applied(&self) -> [f64; 6] {
+        let ([a, b, c], [d, e, f]) = (self.force, self.torque);
+        let mut sum = [a, b, c, d, e, f];
+        for slot in &self.accumulators {
+            for (s, x) in sum.iter_mut().zip(slot) {
+                *s += x;
+            }
+        }
+        sum
+    }
+
     fn position(&self) -> Vec3 {
         Vec3::new(self.x[0], self.x[1], self.x[2])
     }
@@ -517,6 +540,8 @@ pub struct Mesh<E: Element> {
     face_pressures: Vec<loads::FacePressure>,
     /// Calls of the internal forces and of the matrices of the elements by the implicit steps.
     calls: [usize; 2],
+    /// The faces of each `ChMeshSurface`.
+    surfaces: Vec<Vec<MeshFace>>,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -591,6 +616,7 @@ impl<E: Element> Mesh<E> {
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
             calls: [0; 2],
+            surfaces: Vec::new(),
         })
     }
 
@@ -1035,6 +1061,7 @@ impl<E: Element> Mesh<E> {
             torque: [0.; 3],
             mass: 0.,
             inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
         });
         Ok(self.nodes.len() - 1)
     }
@@ -1073,6 +1100,7 @@ impl<E: Element> Mesh<E> {
             torque: [0.; 3],
             mass: 0.,
             inertia: [[0.; 3]; 3],
+            accumulators: Vec::new(),
         });
         Ok(self.nodes.len() - 1)
     }
@@ -1638,14 +1666,15 @@ impl<E: Element> Mesh<E> {
         let gravity = self.gravity;
         for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
+                let applied = node.applied();
                 for j in 0..3 {
-                    f[o + j] += node.force[j];
+                    f[o + j] += applied[j];
                 }
                 if node.rotates {
                     let w = Vec3::new(node.v[3], node.v[4], node.v[5]);
                     let gyro = w.cross(mul(&node.inertia, w));
                     for (j, g) in [gyro.x, gyro.y, gyro.z].into_iter().enumerate() {
-                        f[o + 3 + j] += node.torque[j] - g;
+                        f[o + 3 + j] += applied[3 + j] - g;
                     }
                 }
             }

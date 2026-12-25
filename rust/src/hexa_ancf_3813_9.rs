@@ -36,6 +36,7 @@
 use crate::ancf_core::solid::tensor_rule;
 use crate::ancf_core::Element;
 pub use crate::ancf_core::Error;
+use crate::fea::contact::mesh_surface::SurfaceElement;
 pub use crate::hexa::Material;
 use crate::mbd_matrix::Matrix;
 pub use crate::plasticity::hencky::{Branch, ConeMatch, HardeningTable, HenckyPlasticity, Law};
@@ -618,6 +619,11 @@ impl Element for Hexa3813x9 {
         slot < 8
     }
 
+    fn surface_element(&self, ids: &[usize]) -> SurfaceElement {
+        ids.first_chunk()
+            .map_or(SurfaceElement::Other, |n| SurfaceElement::Hexahedron(*n))
+    }
+
     fn reports_nodal_mass(&self) -> bool {
         false
     }
@@ -944,6 +950,9 @@ mod tests {
         }
         mesh.set_compiled_quirks(true);
         assert_eq!(mesh.mass_properties().unwrap().mass, 0.);
+        // NO_ACCUMULATOR of ChMesh.
+        let slots = mesh.add_accumulators().unwrap();
+        assert_eq!(slots, [vec![Some(0); 8], vec![None]].concat());
     }
 
     /// A brick that is clamped at its face x = 0 sags as a beam of constant curvature: the element cannot hold

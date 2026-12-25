@@ -25,6 +25,7 @@ use crate::{
         Section as Placement,
     },
     beam_ancf, beam_ancf_3243, beam_ancf_3333,
+    fea::contact::mesh_surface::MeshFace,
     fea::step::{AncfCable, AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
     math::{Frame, Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
@@ -1110,8 +1111,113 @@ pub extern "C" fn fea_step_scatter(kind: u32) -> bool {
     .is_ok()
 }
 
-/// Remove the elements (`kind` 0), the nodes with all that uses them (1) or the contact surfaces (2) of the mesh, or set
-/// its call counts to zero (3).
+/// Add one force accumulator to each node and return the number of published indices, one for each node with -1 for
+/// `NO_ACCUMULATOR`; 0 for a refusal.
+#[no_mangle]
+pub extern "C" fn fea_step_add_accumulators() -> usize {
+    with_target(|mesh| {
+        let index = |i: Option<usize>| i.map_or(-1., |i| i as f64);
+        let indices = mesh.add_accumulators()?;
+        Ok(publish(indices.into_iter().map(index)))
+    })
+    .unwrap_or(0)
+}
+
+/// Add one force accumulator to a node and return its index.
+#[no_mangle]
+pub extern "C" fn fea_step_add_accumulator(node: usize) -> i32 {
+    id_result(with_target(|mesh| mesh.add_accumulator(node)))
+}
+
+/// Set the accumulators whose indices are the input, one for each node and -1 for none, to zero.
+#[no_mangle]
+pub extern "C" fn fea_step_empty_accumulators() -> bool {
+    let index = |v: &f64| {
+        let whole = *v >= -1. && *v <= u32::MAX as f64 && v.fract() == 0.;
+        whole.then(|| (*v >= 0.).then_some(*v as usize))
+    };
+    let indices: Option<Vec<Option<usize>>> = input().iter().map(index).collect();
+    with_target(|mesh| mesh.empty_accumulators(&indices.ok_or(Error::InvalidInput)?)).is_ok()
+}
+
+/// Add the input, a world force (N) and a torque in the axes of the node (N m), to an accumulator of a node.
+#[no_mangle]
+pub extern "C" fn fea_step_accumulate(node: usize, index: usize) -> bool {
+    let input = input();
+    with_target(|mesh| match input[..] {
+        [fx, fy, fz, tx, ty, tz] => mesh.accumulate(node, index, [fx, fy, fz], [tx, ty, tz]),
+        _ => Err(Error::InvalidInput),
+    })
+    .is_ok()
+}
+
+/// Add a mesh surface from the input: the number of faces, three values for each (kind 0 tetrahedron, 1 hexahedron or 2
+/// shell, element, face) and, with `node_set`, the nodes of `AddFacesFromNodeSet`. Returns its index.
+#[no_mangle]
+pub extern "C" fn fea_step_add_mesh_surface(node_set: bool) -> i32 {
+    let whole = |v: &f64| (*v >= 0. && *v < 4294967296. && v.fract() == 0.).then_some(*v as usize);
+    let values: Option<Vec<usize>> = input().iter().map(whole).collect();
+    id_result(with_target(|mesh| {
+        let values = values.ok_or(Error::InvalidInput)?;
+        let (&count, rest) = values.split_first().ok_or(Error::InvalidInput)?;
+        let length = count.checked_mul(3).ok_or(Error::InvalidInput)?;
+        let (faces, nodes) = rest.split_at_checked(length).ok_or(Error::InvalidInput)?;
+        if !node_set && !nodes.is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let face = |f: &[usize]| match *f {
+            [0, element, face] => Ok(MeshFace::Tetrahedron { element, face }),
+            [1, element, face] => Ok(MeshFace::Hexahedron { element, face }),
+            [2, element, 0] => Ok(MeshFace::Shell { element }),
+            _ => Err(Error::InvalidInput),
+        };
+        let faces: Vec<MeshFace> = faces.chunks_exact(3).map(face).collect::<Result<_, _>>()?;
+        mesh.add_mesh_surface(&faces, node_set.then_some(nodes))
+    }))
+}
+
+/// `GetNumMeshSurfaces`.
+#[no_mangle]
+pub extern "C" fn fea_step_mesh_surface_count() -> usize {
+    with_target(|mesh| Ok(mesh.mesh_surfaces().len())).unwrap_or(0)
+}
+
+/// Write the number of surfaces of a kind and one of them: for `kind` 0 the faces of the mesh surface `id`, three values
+/// each; for 1 the point radius (m), friction, restitution, Young's modulus (Pa) and Poisson's ratio of the contact surface
+/// `id`, then its nodes. Returns the number of values, 0 for an absent surface.
+#[no_mangle]
+pub extern "C" fn fea_step_surface(kind: u32, id: usize) -> usize {
+    with_target(|mesh| {
+        let mut out = Vec::new();
+        match kind {
+            0 => {
+                out.push(mesh.mesh_surfaces().len() as f64);
+                for face in mesh.mesh_surface(id).ok_or(Error::InvalidInput)? {
+                    let (kind, face_id) = match *face {
+                        MeshFace::Tetrahedron { face, .. } => (0., face),
+                        MeshFace::Hexahedron { face, .. } => (1., face),
+                        MeshFace::Shell { .. } => (2., 0),
+                    };
+                    out.extend([kind, face.element() as f64, face_id as f64]);
+                }
+            }
+            1 => {
+                let (nodes, radius, m) = mesh.contact_surface(id).ok_or(Error::InvalidInput)?;
+                let (material, hertz) = (m.material, m.hertz);
+                out.extend([mesh.contact_surface_count() as f64, radius]);
+                out.extend([material.friction, material.restitution].map(|c| c.unwrap_or(-1.)));
+                out.extend([hertz.young, hertz.poisson]);
+                out.extend(nodes.iter().map(|&n| n as f64));
+            }
+            _ => return Err(Error::InvalidInput),
+        }
+        Ok(publish(out))
+    })
+    .unwrap_or(0)
+}
+
+/// Remove the elements (`kind` 0), the nodes with all that uses them (1) or the contact surfaces (2) of the mesh, set its
+/// call counts to zero (3) or remove its mesh surfaces (4).
 #[no_mangle]
 pub extern "C" fn fea_step_clear(kind: u32) -> bool {
     let done = with_target(|mesh| {
@@ -1120,6 +1226,7 @@ pub extern "C" fn fea_step_clear(kind: u32) -> bool {
             1 => mesh.clear_nodes(),
             2 => mesh.clear_contact_surfaces(),
             3 => mesh.reset_call_counts(),
+            4 => mesh.clear_mesh_surfaces(),
             _ => return Err(Error::InvalidInput),
         }
         Ok(())
