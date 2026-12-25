@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 ChLoaderUV	23	rust/src/element_load.rs Pressure; rust/src/hexa.rs Element::face_pressure	tetraPressure + createHexahedra().face	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs; rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs (not named) — Surface loads on tetrahedron and hexahedron faces.
-ChLoaderUV(mloadable)	27	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+ChLoaderUV(mloadable)	27	rust/src/loads/loader.rs Loader::new	createSystem world.createLoad	rust/tests/core_loaders.rs + rust/tests/core_loaders.mjs — A loader of UV on faces and a shell. The loadable goes to Load::from_loader and Loader::compute_q.
 ComputeF(U,V,F,state_x,state_w)	33	rust/src/element_load.rs Pressure::tetra_face_forces	tetraPressure	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Pressure is the only surface load function.
-SetLoadable(mloadable)	40	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
-GetLoadable()	41	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
-GetLoadableUV()	42	missing	missing	missing — No loader object: each Rust loader is a value type evaluated by a function of the loadable state.
+SetLoadable(mloadable)	40	rust/src/loads/loader.rs Loader::accepts; rust/src/loads/custom.rs LoadCustom::set_loadables	createSystem world.createLoad.setLoadable	rust/tests/core_loaders.rs + rust/tests/core_loaders.mjs — A loadable without the interface of UV is refused.
+GetLoadable()	41	rust/src/loads/custom.rs LoadCustom::loadables	createSystem world.createLoad.getLoadable	rust/tests/core_loaders.rs + rust/tests/core_loaders.mjs — The loadable of the load.
+GetLoadableUV()	42	rust/src/loads/custom.rs LoadCustom::loadables	createSystem world.createLoad.getLoadable	rust/tests/core_loaders.rs + rust/tests/core_loaders.mjs — The same object: Loadable holds the three interfaces, and Loader::accepts says whether it has this one.
 ChLoaderUVdistributed	49	rust/src/element_load.rs Pressure::tetra_face_forces; rust/src/hexa/face.rs pressure_forces	tetraPressure + createHexahedra().face	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs; rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs (not named) — Triangle branch (tables of orders 1 to 5, factor 1/2) and box branch (Gauss-Legendre in U and V).
 GetIntegrationPointsU()	54	rust/src/element_load.rs Pressure::points	tetraPressure(..., {points})	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Triangle order; the box branch of the hexahedron uses one order for U and V.
 GetIntegrationPointsV()	55	rust/src/element_load.rs Pressure::points	tetraPressure(..., {points})	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Ignored by the triangle branch, as in C++.

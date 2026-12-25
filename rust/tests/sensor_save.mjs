@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { crc32, inflateSync } from "node:zlib";
-import { encodeSensorFile } from "../web/chrono.mjs";
+import { createFrameFiles, encodeSensorFile } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -131,4 +131,26 @@ assert.ok((await encodeSensorFile(module, "csv", csvRows)).length > 2 ** 20);
 await assert.rejects(encodeSensorFile(module, "csv", [...csvRows, [0, 0, 0, 0]]), RangeError);
 await assert.rejects(encodeSensorFile(module, "png", new Uint8Array(2 ** 22 + 4), { width: 2 ** 20 + 1, height: 1, channels: 4 }), RangeError);
 await assert.rejects(encodeSensorFile(module, "png", new Uint8Array(2 ** 20 + 1), { width: 1, height: 2 ** 20 + 1, channels: 1 }), RangeError);
+// sensor-save-paths.csv, as frame_files_match_cpp.
+const paths = (await readFile(new URL("sensor-save-paths.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(paths.length, 11);
+for (const line of paths) {
+    const [kind, path, later, ...names] = line.split(",");
+    const files = await createFrameFiles(module, path, { prefix: kind === "1" });
+    names.forEach((name, frame) => {
+        if (frame === 1 && later !== "-") files.changeDataPath(later, { compiledQuirks: true });
+        assert.equal(files.next(kind === "1" ? "csv" : "png"), name, line);
+    });
+}
+{
+    const files = await createFrameFiles(module, "a");
+    assert.equal(files.next("png"), "a/frame_0.png");
+    files.changeDataPath("new");
+    for (const refused of [() => files.changeDataPath("a\0"), () => files.changeDataPath("a".repeat(4097)), () => files.next("jpg"),
+        () => files.changeDataPath(1)]) assert.throws(refused, RangeError);
+    assert.equal(files.next("bin"), "new/frame_1.bin");
+    files.changeDataPath("a".repeat(4096));
+    assert.equal(files.next("csv").length, 4097 + "frame_2.csv".length);
+    await assert.rejects(createFrameFiles(module, "a\0"), RangeError);
+}
 console.log("9 files matched; 9 images decoded by node:zlib");

@@ -55,27 +55,33 @@ impl Surface for ContactMaterialSmc {
     }
 }
 
-type Handler<C> = dyn Fn(&RigidContact, &mut C) + Send + Sync;
+type Handler<C, I> = dyn Fn(&I, &mut C) + Send + Sync;
 
 /// `ChContactContainer::AddContactCallback`: called with every contact that
 /// the collision system reports, in its order, and the composite material
-/// of the contact, which it may change.
-pub struct AddContactCallback<C>(Arc<Handler<C>>);
+/// of the contact, which it may change. `I` is the contact: [`RigidContact`] in a
+/// multicore system, [`Hit`](crate::physics::Hit) in a rigid one.
+pub struct AddContactCallback<C, I = RigidContact>(Arc<Handler<C, I>>);
 
-impl<C> AddContactCallback<C> {
+impl<C, I> AddContactCallback<C, I> {
     /// Wrap `on_add_contact` (`OnAddContact`).
-    pub fn new(on_add_contact: impl Fn(&RigidContact, &mut C) + Send + Sync + 'static) -> Self {
+    pub fn new(on_add_contact: impl Fn(&I, &mut C) + Send + Sync + 'static) -> Self {
         Self(Arc::new(on_add_contact))
+    }
+
+    /// Give `contact` and its composite material to the callback.
+    pub(crate) fn call(&self, contact: &I, composite: &mut C) {
+        (self.0)(contact, composite);
     }
 }
 
-impl<C> Clone for AddContactCallback<C> {
+impl<C, I> Clone for AddContactCallback<C, I> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 }
 
-impl<C> fmt::Debug for AddContactCallback<C> {
+impl<C, I> fmt::Debug for AddContactCallback<C, I> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("AddContactCallback")
     }

@@ -1,7 +1,7 @@
 //! Write the files of ChFilterSave, ChFilterSavePtCloud and
 //! ChFilterRadarSavePC from the generated buffers of sensor-save.sh and
 //! compare them byte for byte with the files of the compiled filters.
-use chrono_rs::sensor::save::{csv_rows, float_binary, frame_name, png, rgba16_binary};
+use chrono_rs::sensor::save::{csv_rows, float_binary, frame_name, png, rgba16_binary, FrameFiles};
 
 /// The byte pattern of the generator.
 pub fn pattern(width: usize, height: usize, channels: usize) -> Vec<u8> {
@@ -114,6 +114,41 @@ fn save_filters_match_cpp() {
         assert_eq!(row[2].parse::<usize>().unwrap(), file.len(), "case {case}");
         assert_eq!(row[3], hex(file), "case {case}");
     }
+}
+
+// sensor-save-paths.csv: three frames of a filter, with ChangeDataPath after
+// the first one.
+#[test]
+fn frame_files_match_cpp() {
+    let rows = include_str!("sensor-save-paths.csv").lines();
+    assert_eq!(rows.clone().count(), 11);
+    for line in rows {
+        let row: Vec<&str> = line.split(',').collect();
+        let (mut files, extension) = match row[0] {
+            "0" => (FrameFiles::directory(row[1]).unwrap(), "png"),
+            _ => (FrameFiles::prefix(row[1]).unwrap(), "csv"),
+        };
+        for (frame, name) in row[3..].iter().enumerate() {
+            if frame == 1 && row[2] != "-" {
+                assert!(files.change_data_path(row[2], true));
+            }
+            assert_eq!(files.next_name(extension), *name, "{line}");
+        }
+    }
+    // The documented path is a directory.
+    let mut files = FrameFiles::directory("a").unwrap();
+    assert_eq!(files.path(), "a/");
+    assert_eq!(files.next_name("png"), "a/frame_0.png");
+    assert!(files.change_data_path("new", false));
+    assert_eq!(files.next_name("bin"), "new/frame_1.bin");
+    assert_eq!(FrameFiles::directory("c:\\a\\").unwrap().path(), "c:\\a\\");
+    let before = files.clone();
+    for refused in ["a\0", &"a".repeat(4097)] {
+        assert!(!files.change_data_path(refused, false));
+        assert!(FrameFiles::directory(refused).is_none() && FrameFiles::prefix(refused).is_none());
+    }
+    assert_eq!(files, before);
+    assert!(FrameFiles::prefix(&"a".repeat(4096)).is_some());
 }
 
 #[test]

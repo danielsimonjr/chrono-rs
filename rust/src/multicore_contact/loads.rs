@@ -12,7 +12,7 @@
 //! Angles in rad, speeds in rad/s, torques in N·m, forces in N, time in s.
 
 use super::system::RigidBody;
-use crate::loads::{BodyLoad, Modulation};
+use crate::loads::{apply_body_loads, BodyLoad, LoadFunctions, Modulation};
 use crate::physics::Body;
 use crate::shaft::{converter::Converter, engine::Engine, Link, Shaft};
 
@@ -139,7 +139,7 @@ impl BodyLoads {
     pub fn apply(&self, bodies: &[RigidBody], time: f64, dt: f64, hf: &mut [f64]) -> Option<()> {
         for load in &self.0 {
             let (local, mut list) = loaded(load, bodies)?;
-            local.apply(&mut list, time)?;
+            apply_body_loads(&[local], &LoadFunctions::new(), &mut list, time)?;
             for (index, body) in [Some(load.body), load.reaction]
                 .into_iter()
                 .flatten()

@@ -12,8 +12,8 @@ use crate::{
     radar::{mount_velocity, Radar},
     rays::{
         device::{self, Error, Job, Setup, Words},
-        Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting, Material,
-        Reflectance, Scene, Shot, Texture, Textures, TimeBins,
+        schlick_phase, Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting,
+        Material, Reflectance, Scene, Shot, Texture, Textures, TimeBins,
     },
     sensor::Formulas,
 };
@@ -90,6 +90,7 @@ fn read_material(images: &[Arc<Texture>], v: &[f64; MATERIAL]) -> Option<Materia
             0 => Reflectance::Principled,
             1 => Reflectance::Diffuse,
             2 => Reflectance::Specular,
+            4 => Reflectance::VdbVol,
             _ => Reflectance::Hapke(Hapke {
                 albedo: v[21],
                 shape: v[22],
@@ -314,6 +315,46 @@ pub extern "C" fn rays_pose(
         Some(())
     };
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
+}
+
+/// [schlick_phase]: the part of the light per steradian that a medium scatters.
+#[no_mangle]
+pub extern "C" fn rays_schlick_phase(cosine: f64, k: f64) -> f64 {
+    schlick_phase(cosine, k)
+}
+
+/// The most vertices of [rays_deform], the limit of the mesh of a body.
+pub const MAX_DEFORM_VERTICES: usize = 1 << 16;
+
+/// `UpdateDeformableMeshes`: replace the vertices of the mesh of a body, and
+/// of the bodies that share it, by the ones in the shared input, three
+/// coordinates each in the local frame. The mesh of a body has no vertex
+/// normals. Returns the number of changed objects, or 0 with the scene kept
+/// for another count of vertices, more than [MAX_DEFORM_VERTICES] of them, a
+/// value that is not finite and a body without a mesh. A device needs a new
+/// [rays_setup].
+#[no_mangle]
+pub extern "C" fn rays_deform(body: usize) -> i32 {
+    let input = DATA.with_borrow(|data| {
+        let (points, rest) = data.as_chunks::<3>();
+        (rest.is_empty() && points.len() <= MAX_DEFORM_VERTICES)
+            .then(|| points.iter().map(|v| vector(v)).collect())
+    });
+    let deform = |state: &mut State| {
+        let object = (state.scene.objects().iter()).position(|o| o.body == Some(body))?;
+        let count = state.scene.deform(object, input?, Vec::new())?;
+        state.setup = None;
+        state.request = None;
+        Some(count as i32)
+    };
+    RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(deform).unwrap_or(0))
+}
+
+/// The fog scattering per metre that leaves 1/256 of the light after
+/// `distance` metres, `SetFogScatteringFromDistance`. NaN for NaN.
+#[no_mangle]
+pub extern "C" fn rays_fog_scattering(distance: f64) -> f64 {
+    Lighting::fog_scattering_from_distance(distance).unwrap_or(f64::NAN)
 }
 
 // Leave the text of a refusal in checkpoint_buffer. Return its negative size.

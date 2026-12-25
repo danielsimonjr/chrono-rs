@@ -231,8 +231,9 @@ fn feeder_rejections_leave_the_system_unchanged() {
     assert!(world.body(0).is_some());
     world.set_feeder_object(feeder, 1).unwrap();
     assert_eq!(world.feeder(feeder).unwrap().body(), 1);
-    // A system with a feeder has no checkpoint: the compiled archive drops the feeder object.
-    assert!(world.checkpoint().is_none());
+    // The checkpoint holds the feeder with its object, which the compiled archive drops.
+    let copy = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+    assert_eq!(copy.feeder(feeder), world.feeder(feeder));
     let mut full = System::new(Vec3::ZERO);
     full.add_body(Body::new(1., Vec3::ZERO).unwrap());
     for _ in 0..MAX_FEEDERS {

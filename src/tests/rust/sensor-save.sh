@@ -10,6 +10,8 @@
 # 3 RGBA16 binary 5x3, 4 depth binary 7x4, 5 point cloud CSV, 6 radar CSV,
 # 7 second R8 frame (frame numbering), 8 RGBA8 PNG 104x88 of hashed bytes whose
 # rows 81 to 87 repeat rows 3 to 9: Paeth ties and matches near the 32 KiB window.
+# Rows of paths.csv: filter (0 ChFilterSave, 1 ChFilterSavePtCloud), path of the constructor, path of ChangeDataPath
+# after the first frame ("-" without), and the files that three Apply calls write, relative to the working directory.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -27,7 +29,9 @@ cat > "$out/save.cpp" <<'CPP'
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <filesystem>
 #include <iterator>
+#include <set>
 #include <vector>
 #include "chrono_sensor/filters/ChFilterRadarSavePC.h"
 #include "chrono_sensor/filters/ChFilterSave.h"
@@ -80,7 +84,50 @@ void Save(int id, const std::string& dir, std::shared_ptr<SensorBuffer> buffer, 
     Dump(id, dir, name);
 }
 
+// The files of three frames in an empty working directory.
+void Paths(std::ostream& out, int kind, const std::string& path, const std::string& later) {
+    static int number = 0;
+    const auto home = std::filesystem::current_path();
+    const auto work = home / ("paths" + std::to_string(number++));
+    std::filesystem::create_directories(work / "new");
+    std::filesystem::current_path(work);
+    std::shared_ptr<SensorBuffer> image = Image<SensorDeviceR8Buffer, char>(2, 2, 1);
+    ChFilterSave save(path);
+    ChFilterSavePtCloud points(path);
+    if (kind == 0) {
+        save.Initialize(nullptr, image);
+    } else {
+        auto cloud = chrono_types::make_shared<SensorDeviceXYZIBuffer>();
+        cloud->Buffer = std::shared_ptr<PixelXYZI[]>(new PixelXYZI[1]());
+        cloud->Beam_return_count = 1;
+        points.m_buffer_in = cloud;
+    }
+    out << kind << ',' << path << ',' << later;
+    std::set<std::string> seen;
+    for (int frame = 0; frame < 3; frame++) {
+        if (frame == 1 && later != "-")
+            save.ChangeDataPath(later);
+        kind == 0 ? save.Apply() : points.Apply();
+        for (auto& f : std::filesystem::recursive_directory_iterator(".")) {
+            auto name = std::filesystem::relative(f.path()).generic_string();
+            if (f.is_regular_file() && seen.insert(name).second)
+                out << ',' << name;
+        }
+    }
+    out << '\n';
+    std::filesystem::current_path(home);
+}
+
 int main(int argc, char** argv) {
+    {
+        std::ofstream paths(argv[2]);
+        for (const char* path : {"", "a", "a/", "a/b"})
+            Paths(paths, 0, path, "-");
+        for (const char* later : {"", "new/", "new"})
+            Paths(paths, 0, "a", later);
+        for (const char* path : {"", "new/", "new", "new/scan_"})
+            Paths(paths, 1, path, "-");
+    }
     const std::string dir = std::string(argv[1]) + "/";
     {
         ChFilterSave save(dir + "r8");
@@ -138,4 +185,4 @@ CPP
     "$sensor/filters/ChFilterRadarSavePC.cpp" "$sensor/filters/ChFilter.cpp" "$sensor/sensors/ChSensor.cpp" \
     "$root/src/chrono_thirdparty/stb/stb_image_write.cpp" \
     -Wl,--unresolved-symbols=ignore-in-object-files -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/save"
-(cd "$out/files" && "$out/save" "$out/files" > "$out/cpp.csv")
+(cd "$out/files" && "$out/save" "$out/files" "$out/paths.csv" > "$out/cpp.csv")

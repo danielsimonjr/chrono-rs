@@ -273,6 +273,7 @@ impl System {
         self.smc = old.smc;
         self.smc_force = old.smc_force;
         self.callbacks = old.callbacks;
+        self.contact_hooks.keep_settings(old.contact_hooks);
         self.visualization = old.visualization;
     }
 }
