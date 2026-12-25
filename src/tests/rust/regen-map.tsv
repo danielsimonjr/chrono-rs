@@ -575,6 +575,8 @@ link-direct.csv	link-direct		cpp.csv
 link-mate.csv	link-mate		cpp.csv
 link-joint.csv	link-joint		cpp.csv
 link-motor.csv	link-motor		cpp.csv
+shaft-couplings.csv	shaft-couplings		cpp.csv
+hydraulic-cylinder.csv	hydraulic-cylinder		cpp.csv
 link-rsda.csv	link-rsda		cpp.csv
 link-tsda.csv	link-tsda		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv

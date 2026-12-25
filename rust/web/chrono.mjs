@@ -17494,9 +17494,18 @@ export async function createHydraulic(source, config = {}) {
     function initial() {
         return { spool: params[22], pressure: params.slice(23, 26), stroke: 0, speed: 0 };
     }
+    function cylinderState(stroke) {
+        check(Number.isFinite(stroke));
+        return Array.from(geometryResult(wasm, wasm.hydraulic_cylinder(...params.slice(8, 12), stroke)));
+    }
     query(0, initial(), 0, 0);
     return {
         initial,
+        // The areas (m^2) of the piston side and the rod side of the cylinder.
+        getAreas: () => cylinderState(0).slice(0, 2),
+        // The lengths (m) and the volumes (m^3) of the two chambers at a stroke (m).
+        computeChamberLengths: stroke => cylinderState(stroke).slice(2, 4),
+        computeChamberVolumes: stroke => cylinderState(stroke).slice(4),
         evaluate(state, command = 0) {
             const values = query(0, state, command, 0);
             return { force: values[0], flows: Array.from(values.slice(1, 3)),
@@ -27935,6 +27944,84 @@ export async function createJoint(source, { type, body1, body2, frame, bushing, 
     joint.setTag(tag);
     joint.setCompiledQuirks(compiledQuirks);
     return joint;
+}
+
+// ChShaftsFreewheel as the row of a system with any solver: shaft 1 turns freely `forward` relative to shaft 2, with the
+// angle `pitch` between teeth (0 for the jamming mode) and the `phase` of the first tooth (rad). With a linear solver
+// ("iterative" or "direct") it is engaged or free for a whole step; a "vi" solver bounds the reaction. `compiledQuirks`
+// finds the last tooth without a tolerance.
+export async function createSystemFreewheel(source, { forward = true, pitch = 2 * Math.PI / 24, phase = 0, compiledQuirks = false } = {}) {
+    check([forward, compiledQuirks].every(f => typeof f === "boolean") && Number.isFinite(pitch) && Number.isFinite(phase));
+    const wasm = await instantiate(source);
+    check(wasm.system_freewheel_create(forward, pitch, phase, compiledQuirks));
+    const read = () => Array.from(geometryResult(wasm, wasm.system_freewheel_state()));
+    return {
+        // Setup at the start of the step from `time` with the step size dt and two shafts { inertia, angle, speed, fixed }.
+        // Returns whether the row changed, for which the system sets up its solver again.
+        setup({ time, dt, shafts, solver }) {
+            const code = ["vi", "iterative", "direct"].indexOf(solver);
+            check(code >= 0 && Array.isArray(shafts) && shafts.length === 2);
+            const values = [time, dt, ...shafts.flatMap(({ inertia = 1, angle = 0, speed = 0, fixed = false }) => {
+                check(typeof fixed === "boolean");
+                return [inertia, angle, speed, Number(fixed)];
+            })];
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            const changed = wasm.system_freewheel_setup(code);
+            check(changed >= 0);
+            return changed === 1;
+        },
+        isEngaged: () => read()[0] === 1,
+        isFree: () => read()[1] === 1,
+        // The largest relative rotation at the start of a step (rad), null before the first setup.
+        getRecord: () => { const v = read(); return v[2] ? v[3] : null; },
+        // GetReaction1 and GetReaction2 (N m).
+        getReactions: () => read().slice(4, 6),
+        // The row on the speeds of the two shafts, its compliance and the bounds of its multiplier with a VI solver.
+        loadConstraintJacobians: () => { const v = read(); return { jacobian: v.slice(6, 8), compliance: v[8], bounds: v.slice(9) }; },
+        // IntLoadConstraint_C at a relative rotation: c times the violation, on the blocked side within `clamp`.
+        loadConstraintC(relative, c, clamp) {
+            check([relative, c, clamp ?? 0].every(Number.isFinite));
+            const value = wasm.system_freewheel_constraint(relative, c, clamp !== undefined, clamp ?? 0);
+            check(Number.isFinite(value));
+            return value;
+        },
+        scatterReactions(multiplier) { check(Number.isFinite(multiplier)); check(wasm.system_freewheel_scatter(multiplier)); },
+    };
+}
+
+// ChShaftsLoad: `computeShaftShaftTorque(rotation, speed)` of shaft 1 relative to shaft 2 gives the torque on shaft 1 (N m);
+// shaft 2 takes the opposite. update({ angles, speeds }) returns the torque, the load `q`, the stiffness K and the damping R,
+// by rows. `compiledQuirks` leaves the torque of the last difference, as ChLoadBase::Update does.
+export async function createShaftsLoad(source, { computeShaftShaftTorque, compiledQuirks = false }) {
+    check(typeof computeShaftShaftTorque === "function" && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    return {
+        update({ angles, speeds }) {
+            check(angles?.length === 2 && speeds?.length === 2);
+            const state = [...angles, ...speeds];
+            check(state.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, state);
+            const points = Array.from(geometryResult(wasm, wasm.shaft_load_points()));
+            const torques = [0, 2, 4, 6, 8].map(i => computeShaftShaftTorque(points[i], points[i + 1]));
+            check(torques.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, torques);
+            const v = Array.from(geometryResult(wasm, wasm.shaft_load_from_torques(compiledQuirks)));
+            return { torque: v[0], q: v.slice(1, 3), stiffness: [v.slice(3, 5), v.slice(5, 7)], damping: [v.slice(7, 9), v.slice(9)] };
+        },
+    };
+}
+
+const SHAFT_COUPLINGS = ["gearbox", "gearbox-angled", "planetary", "motor-position", "motor-speed", "torque-converter"];
+
+// The sizes that a coupling between shafts reports to the solver: GetNumAffectedCoords (null for the torque converter, whose
+// class has none), GetNumConstraintsBilateral and GetNumCoordsPosLevel.
+export async function shaftCouplingCounts(source, kind) {
+    const code = SHAFT_COUPLINGS.indexOf(kind);
+    check(code >= 0);
+    const wasm = await instantiate(source);
+    const [affected, bilateral, position] = geometryResult(wasm, wasm.shaft_coupling_counts(code));
+    return { numAffectedCoords: affected < 0 ? null : affected, numConstraintsBilateral: bilateral, numCoordsPosLevel: position };
 }
 
 const LINK_MOTOR_KINDS = ["rotation-angle", "rotation-speed", "rotation-torque", "linear-position", "linear-speed", "linear-force"];

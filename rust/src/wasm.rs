@@ -952,6 +952,7 @@ mod scm;
 mod sensor_kdtree;
 mod sensor_manager;
 mod sensors;
+mod shaft_couplings;
 mod shaft_powertrain;
 mod shafts;
 mod slew;
