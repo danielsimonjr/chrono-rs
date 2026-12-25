@@ -2386,7 +2386,7 @@ with independent motor torques and a 2.75 kg rigid payload. Across
 128 feedback steps the peak reaction force difference from SparseQR was
 below 1.43 × 10⁻¹⁰ N. The measured hinge gap reached 0.2463 mm.
 
-The [robot reference tables](#reference-replays) contain 17446 samples.
+The [robot reference tables](#reference-replays) contain 17576 samples.
 Use the [JavaScript example](README.md#industrial-robots) to feed a joint
 trajectory into both the six-axis model and its kinematics solver.
 
