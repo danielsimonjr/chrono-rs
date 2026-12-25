@@ -102,13 +102,28 @@ const CORE: &[(&str, &str)] = &[
     ),
 ];
 
-/// Directed inheritance registrations for an archive reader. Instances are
+/// Most pointer types of one map: two for each edge.
+const MAX_TYPES: usize = 8192;
+
+/// `typeid(T*).name()` of a class of [CORE], as GCC and Clang name it.
+fn core_pointer_type(tag: &str) -> String {
+    let (class, arguments) = match tag.strip_suffix("<double>") {
+        Some(class) => (class, "IdE"),
+        None => (tag, ""),
+    };
+    format!("PN6chrono{}{class}{arguments}E", class.len())
+}
+
+/// Directed inheritance registrations for an archive reader. A pair of class tags is one
+/// registration (`PairHash` and `EqualHash` compare both tags). Instances are
 /// independent. The default map uses the Chrono_core registrations. The list
 /// of conversions is independent of the set of supported object constructors.
 #[derive(Clone, Debug)]
 pub struct CastingMap {
     bases: BTreeMap<String, BTreeSet<String>>,
     edges: usize,
+    /// `getTypeIndexMap()`: the `typeid` names of the pointer types.
+    types: BTreeMap<String, String>,
 }
 
 impl Default for CastingMap {
@@ -116,12 +131,15 @@ impl Default for CastingMap {
         let mut map = Self::empty();
         for &(from, to) in CORE {
             map.insert(from, to);
+            for tag in [from, to] {
+                map.types.insert(core_pointer_type(tag), tag.to_owned());
+            }
         }
         map
     }
 }
 
-fn valid(tag: &str) -> bool {
+pub(super) fn valid(tag: &str) -> bool {
     (1..=128).contains(&tag.len())
         && tag
             .bytes()
@@ -134,6 +152,7 @@ impl CastingMap {
         Self {
             bases: BTreeMap::new(),
             edges: 0,
+            types: BTreeMap::new(),
         }
     }
 
@@ -159,6 +178,41 @@ impl CastingMap {
         }
         self.insert(from, to);
         Some(())
+    }
+
+    /// `CH_UPCASTING(from, to)` and `CH_UPCASTING_SANITIZED`: register a direct base and the
+    /// `typeid` names of the two pointer types. The last tag of a type counts. Refuses what
+    /// [Self::register] refuses, a type name that is no tag, and a type of its own for each
+    /// of more than 8192 names.
+    pub fn register_types(
+        &mut self,
+        from: &str,
+        from_type: &str,
+        to: &str,
+        to_type: &str,
+    ) -> Option<()> {
+        let fresh = |t: &str| usize::from(!self.types.contains_key(t));
+        if !valid(from_type)
+            || !valid(to_type)
+            || self.types.len() + fresh(from_type) + fresh(to_type) > MAX_TYPES
+        {
+            return None;
+        }
+        self.register(from, to)?;
+        self.types.insert(from_type.to_owned(), from.to_owned());
+        self.types.insert(to_type.to_owned(), to.to_owned());
+        Some(())
+    }
+
+    /// `getTypeIndexMap()`: the `typeid` names of the pointer types with their tags.
+    pub fn types(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.types.iter().map(|(t, tag)| (t.as_str(), tag.as_str()))
+    }
+
+    /// `GetClassnameFromPtrTypeindex(typeindex)`, None where C++ returns an empty name
+    /// (and then keeps it in its map, ChClassFactory.cpp:53).
+    pub fn class_name(&self, pointer_type: &str) -> Option<&str> {
+        self.types.get(pointer_type).map(String::as_str)
     }
 
     /// Direct registrations, sorted by derived tag then base tag.
@@ -202,11 +256,38 @@ impl CastingMap {
     /// Check the requested archive view and forward the original handle
     /// unchanged. A failed conversion returns ownership in the error.
     /// The caller supplies the object's tag and remains responsible for it.
+    /// The error is what C++ returns: the pointer unchanged, without a sign that it is not
+    /// one to the requested class (ChClassFactory.cpp:61).
     pub fn convert<T>(&self, from: &str, to: &str, handle: T) -> Result<T, T> {
         if self.path(from, to).is_some() {
             Ok(handle)
         } else {
             Err(handle)
+        }
+    }
+
+    /// `Convert(from, to_ti, ptr)`: [Self::convert] to the class of a pointer type.
+    pub fn convert_to_type<T>(&self, from: &str, to_type: &str, handle: T) -> Result<T, T> {
+        match self.class_name(to_type) {
+            Some(to) => self.convert(from, to, handle),
+            None => Err(handle),
+        }
+    }
+
+    /// `Convert(from_ti, to, ptr)`: [Self::convert] from the class of a pointer type.
+    pub fn convert_from_type<T>(&self, from_type: &str, to: &str, handle: T) -> Result<T, T> {
+        match self.class_name(from_type) {
+            Some(from) => self.convert(from, to, handle),
+            None => Err(handle),
+        }
+    }
+
+    /// `Convert(from_ti, to_ti, ptr)`: [Self::convert] between the classes of two pointer
+    /// types.
+    pub fn convert_types<T>(&self, from_type: &str, to_type: &str, handle: T) -> Result<T, T> {
+        match self.class_name(from_type) {
+            Some(from) => self.convert_to_type(from, to_type, handle),
+            None => Err(handle),
         }
     }
 }

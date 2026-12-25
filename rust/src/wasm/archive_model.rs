@@ -293,7 +293,7 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
             } else {
                 ArchiveIn::json()
             };
-            reader.templates = indices(&options, "templates", n)?;
+            reader.set_templates(&archive, &indices(&options, "templates", n)?)?;
             let tolerate = reader.try_tolerate_missing_tokens(flag(&options, "tolerate", false)?);
             reader.use_versions = flag(&options, "useVersions", true)?;
             reader.cluster_class_versions = flag(&options, "clusterClassVersions", true)?;

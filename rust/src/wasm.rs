@@ -455,6 +455,7 @@ mod chassis;
 mod checkpoint;
 mod chrono_archive;
 mod chrono_checkpoint;
+mod class_factory;
 mod cms;
 mod collision;
 mod collision_info;

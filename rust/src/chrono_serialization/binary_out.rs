@@ -164,6 +164,10 @@ impl Sink for Head {
         Ok(!already)
     }
 
+    fn takes_constructor_parameters(&self) -> bool {
+        true
+    }
+
     fn array_pre(&mut self, _nv: &NameValue, size: usize) {
         self.full |= self.out.count(size).is_none();
     }

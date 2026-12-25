@@ -4,13 +4,13 @@
 //! `ChArchiveOutXML` or `ChArchiveOutBinary` wrote is read into the values of a model, as the `ArchiveIn` functions of the classes read it. The members of an object are read in the order of its
 //! [ClassObject::members]; a [Value::Version] member is `VersionRead<T>()`.
 //!
-//! A pointer whose object is written in full creates an object: a copy of a template of
-//! the class factory. A template stands for a default-constructed class:
-//! [ArchiveIn::templates] holds the objects of the model that are templates. The class
-//! named by `_type` is created when a template has that registered name
-//! (`ChClassFactory::create`), else the static type of the pointer (`new T`), found by
-//! the template's `typeid` name. The static type of a pointer is polymorphic, so that its
-//! `_type` is read, when its template has a registered name.
+//! A pointer whose object is written in full creates an object: a copy of an object of
+//! the model that stands for a constructed class. The class named by `_type` is created
+//! when [ArchiveIn::factory] has it (`ChClassFactory::create`), else, as documented
+//! (ChArchive.h:82), the static type of the pointer: a class of the factory found by its
+//! `typeid` name, or one of the unregistered classes of [ArchiveIn::set_templates]
+//! (`new T`). The `_type` is read when the static type is polymorphic. The constructor
+//! parameters of a class with `ArchiveInConstructor` are read before its members.
 //!
 //! A read changes nothing when it fails: the model and the pointer maps of the reader are
 //! those from before the call. The compiled reader leaves what it read before the error.
@@ -52,6 +52,7 @@ use super::binary::{BinaryReader, LongWidth};
 use super::model::{Archive, ClassObject, NameValue, Value, MAX_DEPTH, MAX_STEPS, MAX_VALUES};
 use super::number_text::{from_chars_f32, from_chars_f64, stoi, stoull};
 use super::rapidxml::Document;
+use crate::chrono_archive::{ClassFactory, ClassRegistration};
 use crate::json::Value as Json;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -91,9 +92,14 @@ pub struct ArchiveIn {
     /// `SetOnExternalConflictRebind` (default true): an object written in full whose ID
     /// is an external ID is read and dropped, and the pointer binds the external object.
     pub on_external_conflict_rebind: bool,
-    /// The objects of the model that stand for default-constructed classes (the class
-    /// factory and `new T`).
-    pub templates: Vec<usize>,
+    /// The classes that pointers create by name, whose objects are objects of the model.
+    pub factory: ClassFactory,
+    /// The `typeid` names of abstract classes that are not registered but that pointers
+    /// name as their static type: the `_type` of such a pointer is read, and one that the
+    /// factory does not have is an error with its name.
+    pub abstract_types: Vec<String>,
+    /// The objects of the model that stand for `new T` of unregistered classes.
+    templates: Vec<usize>,
     can_tolerate_missing_tokens: bool,
     try_tolerate_missing_tokens: bool,
     maps: Maps,
@@ -111,6 +117,8 @@ impl ArchiveIn {
             use_versions: true,
             cluster_class_versions: true,
             on_external_conflict_rebind: true,
+            factory: ClassFactory::new(),
+            abstract_types: Vec::new(),
             templates: Vec::new(),
             can_tolerate_missing_tokens: can,
             try_tolerate_missing_tokens: false,
@@ -169,6 +177,29 @@ impl ArchiveIn {
         self.maps.counter_external_conflict_rebind
     }
 
+    /// The objects of `archive` that stand for default-constructed classes. One with a
+    /// registered name is registered in [ArchiveIn::factory] by
+    /// [ClassRegistration::of], the others are `new T` of their `typeid` name. The first
+    /// of a repeated name counts. After an error the reader is as before.
+    pub fn set_templates(&mut self, archive: &Archive, templates: &[usize]) -> Result<(), String> {
+        let mut factory = ClassFactory::new();
+        let mut unregistered = Vec::new();
+        for &t in templates.iter().rev() {
+            let object = archive
+                .objects
+                .get(t)
+                .ok_or("a template or an external pointer names a missing object")?;
+            if object.registered.is_some() {
+                factory.register(ClassRegistration::of(archive, t)?)?;
+            } else {
+                unregistered.push(t);
+            }
+        }
+        unregistered.reverse();
+        (self.factory, self.templates) = (factory, unregistered);
+        Ok(())
+    }
+
     /// `RebindExternalPointer(ptr, ID)`: a pointer written with the external ID `id`
     /// binds `object`.
     pub fn rebind_external_pointer(&mut self, object: usize, id: u64) {
@@ -211,15 +242,10 @@ impl ArchiveIn {
         value: &mut NameValue,
         text: &str,
     ) -> Result<bool, String> {
-        if text.len() > MAX_DOCUMENT {
-            return Err("the document is over 1 MiB".into());
-        }
-        let document =
-            Json::parse_keep_duplicates(text).ok_or("ERROR: the file has bad JSON syntax")?;
-        if !matches!(document, Json::Object(_)) {
-            return Err("ERROR: the file is not a valid JSON document".into());
-        }
-        self.read(archive, value, &document)
+        with_level(Source::Json(text), |level| {
+            self.read_level(archive, value, level)
+        })
+        .map(|r| r.0)
     }
 
     /// `archive_in >> CHNVP(value, name)` on a `ChArchiveInXML` of `text`, at most
@@ -231,15 +257,10 @@ impl ArchiveIn {
         value: &mut NameValue,
         text: &str,
     ) -> Result<bool, String> {
-        if text.len() > MAX_DOCUMENT {
-            return Err("the document is over 1 MiB".into());
-        }
-        let document = Document::parse(text.as_bytes())
-            .map_err(|e| format!("XML parsing error: {} at: \n{}", e.what, e.line))?;
-        if document.child_count(0) == 0 {
-            return Err("The file is not a valid XML document".into());
-        }
-        self.read_level(archive, value, Node::Xml(&document, 0))
+        with_level(Source::Xml(text), |level| {
+            self.read_level(archive, value, level)
+        })
+        .map(|r| r.0)
     }
 
     /// `archive_in >> CHNVP(value, name)` on a `ChArchiveInBinary` of `bytes`, at most
@@ -252,13 +273,68 @@ impl ArchiveIn {
         bytes: &[u8],
         long: LongWidth,
     ) -> Result<usize, String> {
-        if bytes.len() > MAX_DOCUMENT {
-            return Err("the document is over 1 MiB".into());
+        with_level(Source::Binary(bytes, long), |level| {
+            self.read_level(archive, value, level)
+        })
+        .map(|r| r.1)
+    }
+
+    /// `ChClassFactory::create(name, ptr)`: a new object of the registered class `name` in
+    /// `archive`, as its default constructor makes it. Returns its index.
+    pub fn create_class(&mut self, archive: &mut Archive, name: &str) -> Result<usize, String> {
+        let object = self.factory.creator(name, false)?.object;
+        self.transact(archive, |reader, archive, before| {
+            reader.instantiate_object(archive, before, object, 0)
+        })
+    }
+
+    /// `ChClassFactory::create(name, archive_in, ptr)`: a new object of the registered
+    /// class `name`, whose constructor parameters `ArchiveInConstructor` reads from the
+    /// top level of `source`. A class without that function is created as by
+    /// [ArchiveIn::create_class]. Returns the index of the object.
+    pub fn create_class_from(
+        &mut self,
+        archive: &mut Archive,
+        name: &str,
+        source: Source,
+    ) -> Result<usize, String> {
+        let creator = self.factory.creator(name, true)?;
+        let (object, constructor) = (creator.object, creator.archive_in_constructor);
+        with_level(source, |level| {
+            self.transact(archive, |reader, archive, before| {
+                let created = reader.instantiate_object(archive, before, object, 0)?;
+                if constructor {
+                    reader.read_members(archive, before, created, Part::Constructor, level, 0)?;
+                }
+                Ok(created)
+            })
+        })
+        .map(|r| r.0)
+    }
+
+    /// `ChClassFactory::archive_in(name, archive_in, ptr)`: `ArchiveIn` of the registered
+    /// class `name` reads the members of `object` from the top level of `source`. Nothing
+    /// is read for a class without that function.
+    pub fn read_class(
+        &mut self,
+        archive: &mut Archive,
+        name: &str,
+        object: usize,
+        source: Source,
+    ) -> Result<(), String> {
+        let reads = self.factory.find(name, "archive_in")?.archive_in;
+        if object >= archive.objects.len() {
+            return Err("the object does not exist".into());
         }
-        let stream = RefCell::new(BinaryReader::new(bytes, long));
-        self.read_level(archive, value, Node::Binary(&stream))?;
-        let left = stream.borrow().remaining();
-        Ok(bytes.len() - left)
+        if !reads {
+            return Ok(());
+        }
+        with_level(source, |level| {
+            self.transact(archive, |reader, archive, before| {
+                reader.read_members(archive, before, object, Part::Archived, level, 0)
+            })
+        })
+        .map(|r| r.0)
     }
 
     /// `archive_in >> CHNVP(value, name)` with the document level `level`. The model must
@@ -280,9 +356,33 @@ impl ArchiveIn {
         value: &mut NameValue,
         level: Node,
     ) -> Result<bool, String> {
+        let mut v = value.value.clone();
+        let found = self.transact(archive, |reader, archive, before| {
+            match reader.find(&Level::new(level), &value.name)? {
+                Some(node) => reader
+                    .read_value(archive, before, &mut v, &value.name, value.flags, node, 0)
+                    .map(|()| true),
+                None => {
+                    missing(&mut v);
+                    Ok(false)
+                }
+            }
+        })?;
+        value.value = v;
+        Ok(found)
+    }
+
+    /// One read with fresh limits, given the model before it. The model and the pointer
+    /// maps are restored after an error.
+    fn transact<T>(
+        &mut self,
+        archive: &mut Archive,
+        read: impl FnOnce(&mut Self, &mut Archive, &Archive) -> Result<T, String>,
+    ) -> Result<T, String> {
         archive.validate()?;
         let n = archive.objects.len();
         if self.templates.iter().any(|t| *t >= n)
+            || self.factory.classes().any(|c| c.object >= n)
             || self.maps.external_id_ptr.values().any(|o| *o >= n)
         {
             return Err("a template or an external pointer names a missing object".into());
@@ -292,28 +392,12 @@ impl ArchiveIn {
         self.steps = 0;
         self.budget = (MAX_VALUES - archive.size()).min(MAX_READ_VALUES);
         self.bytes = MAX_READ_BYTES;
-        let mut v = value.value.clone();
-        let result = match self.find(&Level::new(level), &value.name) {
-            Ok(Some(node)) => self
-                .read_value(archive, &before, &mut v, &value.name, value.flags, node, 0)
-                .map(|()| true),
-            Ok(None) => {
-                missing(&mut v);
-                Ok(false)
-            }
-            Err(e) => Err(e),
-        };
-        match result {
-            Ok(found) => {
-                value.value = v;
-                Ok(found)
-            }
-            Err(e) => {
-                *archive = before;
-                self.maps = maps;
-                Err(e)
-            }
+        let result = read(self, archive, &before);
+        if result.is_err() {
+            *archive = before;
+            self.maps = maps;
         }
+        result
     }
 
     /// `GetValueFromNameOrArray` in an object level, with `token_notfound`.
@@ -407,17 +491,37 @@ impl ArchiveIn {
         Ok(archive.add(copy))
     }
 
-    /// The template that `CallConstructor(classname)` copies.
-    fn template(&self, archive: &Archive, classname: &str, static_type: &str) -> Option<usize> {
-        let registered = self.templates.iter().copied().find(|t| {
-            !classname.is_empty() && archive.objects[*t].registered.as_deref() == Some(classname)
-        });
-        registered.or_else(|| {
-            self.templates
-                .iter()
-                .copied()
-                .find(|t| archive.objects[*t].type_name == static_type)
-        })
+    /// The class that `CallConstructor(classname)` of a pointer to `static_type` creates.
+    fn creator(
+        &self,
+        archive: &Archive,
+        classname: &str,
+        static_type: &str,
+    ) -> Result<Creator, String> {
+        let registered = |c: &ClassRegistration| Creator {
+            object: c.object,
+            constructor: c.archive_in_constructor,
+            members: c.archive_in,
+        };
+        if self.factory.is_registered(classname) {
+            return self.factory.creator(classname, true).map(registered);
+        }
+        let by_type = self.factory.class_of_type(static_type);
+        if let Some(c) = by_type.filter(|c| c.can_create(true)) {
+            return Ok(registered(c));
+        }
+        self.templates
+            .iter()
+            .copied()
+            .find(|t| archive.objects[*t].type_name == static_type)
+            .map(|object| Creator {
+                object,
+                constructor: true,
+                members: true,
+            })
+            .ok_or_else(|| {
+                format!("Cannot call CallConstructorDefault(). Class {classname} not registered, and is without default constructor.")
+            })
     }
 
     /// `PutNewPointer`.
@@ -431,19 +535,26 @@ impl ArchiveIn {
         Ok(())
     }
 
-    /// The `ArchiveIn` of an object: its members from the object level `level`.
+    /// `ArchiveInConstructor` or `ArchiveIn` of an object: that part of its members from
+    /// the object level `level`.
     fn read_members(
         &mut self,
         archive: &mut Archive,
         before: &Archive,
         object: usize,
+        part: Part,
         level: Node,
         depth: usize,
     ) -> Result<(), String> {
         let level = Level::new(level);
         let mut members = std::mem::take(&mut archive.objects[object].members);
         let mut result = Ok(());
-        for m in &mut members {
+        let (constructor, archived) =
+            members.split_at_mut(archive.objects[object].constructor_members);
+        for m in match part {
+            Part::Constructor => constructor,
+            Part::Archived => archived,
+        } {
             result = self.read_member(archive, before, m, &level, depth + 1);
             if result.is_err() {
                 break;
@@ -629,15 +740,19 @@ impl ArchiveIn {
                         self.put_new_pointer(*i, id)?;
                     }
                 }
-                self.read_members(archive, before, *i, node, depth)?;
+                let class = self.factory.class_of_type(&archive.objects[*i].type_name);
+                if class.is_none_or(|c| c.archive_in) {
+                    self.read_members(archive, before, *i, Part::Archived, node, depth)?;
+                }
             }
             Value::Shared(p) | Value::Raw(p) => {
                 if !node.is_object() {
                     return bad("Invalid object {...}");
                 }
-                let polymorphic = self
-                    .template(archive, "", &p.static_type)
-                    .is_some_and(|t| archive.objects[t].registered.is_some());
+                let polymorphic = self.factory.class_of_type(&p.static_type).map_or_else(
+                    || self.abstract_types.contains(&p.static_type),
+                    |c| c.polymorphic,
+                );
                 let Tags {
                     classname,
                     ref_id,
@@ -646,16 +761,23 @@ impl ArchiveIn {
                 } = node.tags(name, polymorphic)?;
                 let classname = classname.to_owned();
                 if let Some(obj_id) = obj_id {
-                    let template = self.template(archive, &classname, &p.static_type).ok_or_else(|| {
-                        format!("Cannot call CallConstructorDefault(). Class {classname} not registered, and is without default constructor.")
-                    })?;
-                    let created = self.instantiate_object(archive, before, template, depth)?;
+                    let creator = self.creator(archive, &classname, &p.static_type)?;
+                    let created =
+                        self.instantiate_object(archive, before, creator.object, depth)?;
+                    let mut read = |reader: &mut Self, part: Part, reads: bool| {
+                        if reads {
+                            reader.read_members(archive, before, created, part, node, depth)
+                        } else {
+                            Ok(())
+                        }
+                    };
+                    read(self, Part::Constructor, creator.constructor)?;
                     let external = self.maps.external_id_ptr.get(&obj_id).copied();
                     match external {
                         Some(e) if self.on_external_conflict_rebind => {
                             // The data is read anyway to keep the document in step; the new
                             // object is dropped.
-                            self.read_members(archive, before, created, node, depth)?;
+                            read(self, Part::Archived, creator.members)?;
                             p.target = Some(e);
                             self.maps.counter_external_conflict_rebind += 1;
                             if shared {
@@ -664,7 +786,7 @@ impl ArchiveIn {
                         }
                         _ => {
                             self.put_new_pointer(created, obj_id)?;
-                            self.read_members(archive, before, created, node, depth)?;
+                            read(self, Part::Archived, creator.members)?;
                             p.target = Some(created);
                             if shared {
                                 self.maps.shared_ptr_map.insert(created, classname);
@@ -780,6 +902,72 @@ fn merge_keys(archive: &Archive, type_name: &str, items: Vec<Value>) -> Vec<Valu
     runs.into_iter()
         .filter_map(|(_, kept)| items[kept].take())
         .collect()
+}
+
+/// The document of a `ChArchiveInJSON`, a `ChArchiveInXML` or a `ChArchiveInBinary`, the
+/// last with the width of `unsigned long` where it was written: at most [MAX_DOCUMENT]
+/// bytes.
+#[derive(Clone, Copy, Debug)]
+pub enum Source<'a> {
+    Json(&'a str),
+    Xml(&'a str),
+    Binary(&'a [u8], LongWidth),
+}
+
+/// Parse a document and read from its top level. Also returns how many bytes of a stream
+/// were taken (0 for a text).
+fn with_level<T>(
+    source: Source,
+    read: impl FnOnce(Node) -> Result<T, String>,
+) -> Result<(T, usize), String> {
+    let size = match source {
+        Source::Json(text) | Source::Xml(text) => text.len(),
+        Source::Binary(bytes, _) => bytes.len(),
+    };
+    if size > MAX_DOCUMENT {
+        return Err("the document is over 1 MiB".into());
+    }
+    match source {
+        Source::Json(text) => {
+            let document =
+                Json::parse_keep_duplicates(text).ok_or("ERROR: the file has bad JSON syntax")?;
+            if !matches!(document, Json::Object(_)) {
+                return Err("ERROR: the file is not a valid JSON document".into());
+            }
+            Ok((read(Node::Json(&document))?, 0))
+        }
+        Source::Xml(text) => {
+            let document = Document::parse(text.as_bytes())
+                .map_err(|e| format!("XML parsing error: {} at: \n{}", e.what, e.line))?;
+            if document.child_count(0) == 0 {
+                return Err("The file is not a valid XML document".into());
+            }
+            Ok((read(Node::Xml(&document, 0))?, 0))
+        }
+        Source::Binary(bytes, long) => {
+            let stream = RefCell::new(BinaryReader::new(bytes, long));
+            let value = read(Node::Binary(&stream))?;
+            let left = stream.borrow().remaining();
+            Ok((value, size - left))
+        }
+    }
+}
+
+/// The class that a pointer creates: the object that is copied, and whether
+/// `ArchiveInConstructor` and `ArchiveIn` read it.
+struct Creator {
+    object: usize,
+    constructor: bool,
+    members: bool,
+}
+
+/// The two parts of [ClassObject::members].
+#[derive(Clone, Copy)]
+enum Part {
+    /// The constructor parameters (`ArchiveInConstructor`).
+    Constructor,
+    /// The other members (`ArchiveIn`).
+    Archived,
 }
 
 /// A tolerated missing token: standard containers are cleared before the lookup, the

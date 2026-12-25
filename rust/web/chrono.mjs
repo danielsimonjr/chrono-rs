@@ -25264,6 +25264,76 @@ export async function readArchiveBinary(source, model, bytes, options = {}) {
     return JSON.parse(await archiveModel(source, 4, model, { ...options, bytes: text }));
 }
 
+// ChClassFactory: a registry of classes over the objects of an archive model (see
+// rust/src/chrono_serialization/model_json.rs; text of at most 1 MiB), each of which stands
+// for a default-constructed class. Every instance has its own registry. A class that is not
+// registered throws a RangeError with its name, as the C++ exception. compiledQuirks keeps
+// and loses types as the compiled registry does when a name or a type is registered twice.
+//
+// `format` is "json" (ChArchiveOutJSON text), "binary" (ChArchiveOutBinary, a Uint8Array)
+// or "ascii" (ChArchiveOutASCII text). A `document` is a JSON text, { xml: text } or a
+// Uint8Array, of at most 1 MiB; the calls that read one return the archive of a shared
+// pointer "p" to the object, and leave the objects of the model as they are.
+export async function createClassFactory(source, model, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.class_factory_run === "function");
+    function run(op, input) {
+        writeBytes(wasm, new TextEncoder().encode(JSON.stringify({ ...input, op })));
+        const size = wasm.class_factory_run();
+        if (size < 0) throw new RangeError(fmiText(wasm, -size));
+        return new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size).slice();
+    }
+    const ask = (op, input = {}) => JSON.parse(new TextDecoder().decode(run(op, input)));
+    const archive = (op, input, format) => {
+        const bytes = run(op, { ...input, format });
+        return format === "binary" ? bytes : new TextDecoder().decode(bytes);
+    };
+    const from = document => {
+        if (document instanceof Uint8Array) {
+            if (document.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
+            return { bytes: Array.from(document, b => b.toString(16).padStart(2, "0")).join("") };
+        }
+        const xml = document?.xml !== undefined;
+        const text = xml ? document.xml : document;
+        check(typeof text === "string");
+        return { document: text, xml };
+    };
+    ask("open", { model, compiledQuirks });
+    return Object.freeze({
+        // ClassRegister of the class of an object: its registered name, or traits.name.
+        // Traits: polymorphic, defaultConstructible, isAbstract, archiveInConstructor,
+        // archiveIn, archiveOutConstructor, archiveOut and getTag. Returns the registration
+        // that the name had before, or null.
+        register: (object, traits = {}) => ask("register", { ...traits, object }),
+        // ClassUnregister: the registration removed.
+        unregister: name => ask("unregister", { name }),
+        // GetClass by name and by typeid name: the registration, or null.
+        getClass: name => ask("class", { name }),
+        getClassOfType: type => ask("classOfType", { type }),
+        // IsClassRegistered(keyName), IsClassRegistered(type_index), GetClassTagName.
+        isClassRegistered: name => ask("isRegistered", { name }),
+        isTypeRegistered: type => ask("isTypeRegistered", { type }),
+        classTagName: type => ask("classTagName", { type }),
+        names: () => ask("names"),
+        // create(keyName), create(keyName, archive_in) and archive_in(keyName, archive_in,
+        // object), which read the members from the top level of the document.
+        create: (name, format = "json") => archive("create", { name }, format),
+        createFrom: (name, document, format = "json") =>
+            archive("createFrom", { name, ...from(document) }, format),
+        archiveIn: (name, object, document, format = "json") =>
+            archive("archiveIn", { name, object, ...from(document) }, format),
+        // archive_out and archive_out_constructor of an object by class name.
+        archiveOut: (name, object, format = "json") => archive("archiveOut", { name, object }, format),
+        archiveOutConstructor: (name, object, format = "json") =>
+            archive("archiveOutConstructor", { name, object }, format),
+        // archive_out << and archive_in >> of a shared pointer named `pointer`: to an
+        // object, and to the class with the typeid name `type`.
+        write: (object, format = "json", pointer = "p") => archive("write", { object, pointer }, format),
+        read: (type, document, format = "json", pointer = "p") =>
+            archive("read", { type, pointer, ...from(document) }, format),
+    });
+}
+
 // A law of chrono/functions as an archived object, whose archive is `source` (see
 // rust/src/wasm/function_archive.rs).
 async function functionLawObject(source, input) {
@@ -33279,9 +33349,10 @@ export async function createArchiveRegistry(source) {
     // in the host, while Rust checks direct and transitive registrations.
     function casting(op, from, to) {
         if (op !== 0) {
-            for (const tag of [from,to])
+            const tags = [from,to].flat();
+            for (const tag of op === 7 ? [from] : tags)
                 check(typeof tag === "string" && /^[A-Za-z0-9_.:<>-]{1,128}$/.test(tag));
-            writeText(wasm,from+"\0"+to);
+            writeText(wasm,tags.join("\0"));
         }
         const size = wasm.archive_cast(op);
         if (!size) return null;
@@ -33293,6 +33364,18 @@ export async function createArchiveRegistry(source) {
         path(from,to) { return casting(2,from,to)?.split("\n") ?? null; },
         convert(from,to,object) {
             check(casting(2,from,to) !== null);
+            return object;
+        },
+        // CH_UPCASTING with the typeid names of the two pointer types, and the conversions
+        // that name a class by the pointer type: { type } stands for a class tag.
+        registerTypes(from,fromType,to,toType) {
+            check(casting(6,from,[fromType,to,toType]) !== null);
+        },
+        className(type) { return casting(7,type,""); },
+        convertTypes(from,to,object) {
+            const byType = from?.type !== undefined ? (to?.type !== undefined ? 5 : 3) : 4;
+            check(byType !== 4 || to?.type !== undefined);
+            check(casting(byType,from?.type ?? from,to?.type ?? to) !== null);
             return object;
         },
     });

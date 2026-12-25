@@ -274,19 +274,11 @@ impl Builder {
         }
         Ok(object)
     }
-
-    /// An abstract base class: what a pointer creates when its `_type` is not registered.
-    fn base(&mut self, type_name: &str, name: &str) -> usize {
-        let mut object = ClassObject::new(type_name, Vec::new());
-        object.registered = Some(name.into());
-        self.archive.add(object)
-    }
 }
 
 /// The laws of a model that was read.
 struct Reader<'a> {
     archive: &'a Archive,
-    classes: &'a HashMap<usize, String>,
     // None while the operands of a law are read: a law that holds itself.
     laws: HashMap<usize, Option<SharedLaw>>,
     table_values: u64,
@@ -412,7 +404,8 @@ impl Reader<'_> {
     fn line(&self, object: usize) -> Result<SegmentLine, String> {
         let source = &self.archive.objects[object];
         if source.registered_name() != "ChLineSegment" {
-            return Err(self.unregistered(object));
+            // The compiled reader reinterprets the object.
+            return Err(format!("a {} is no ChLine", source.registered_name()));
         }
         let find = |name: &str| {
             let member = source.members.iter().find(|m| m.name == name);
@@ -432,22 +425,15 @@ impl Reader<'_> {
         })
     }
 
-    /// The message of the class factory for the `_type` of a pointer.
-    fn unregistered(&self, object: usize) -> String {
-        let class = self.classes.get(&object).map_or("", String::as_str);
-        format!("Cannot call CallConstructorDefault(). Class {class} not registered, and is without default constructor.")
-    }
-
     /// The class of an object that a pointer to `family` holds, and its members.
     fn object(&mut self, object: usize, family: Family) -> Result<Fields, String> {
         let archive = self.archive;
         let source = &archive.objects[object];
-        let class =
-            function_class(source.registered_name()).ok_or_else(|| self.unregistered(object))?;
-        if class.family != family {
+        let name = source.registered_name();
+        let class = function_class(name)
+            .filter(|c| c.family == family)
             // The compiled reader reinterprets the object.
-            return Err(format!("a {} is no {}", class.name, family.name()));
-        }
+            .ok_or_else(|| format!("a {name} is no {}", family.name()))?;
         let members = source
             .members
             .iter()
@@ -552,18 +538,16 @@ impl FunctionLaw {
             compiled,
             ..Builder::default()
         };
-        let mut templates = Vec::with_capacity(FUNCTION_CLASSES.len() + 5);
+        let mut templates = Vec::with_capacity(FUNCTION_CLASSES.len() + 1);
         for class in FUNCTION_CLASSES {
             templates.push(builder.template(class)?);
         }
         let zero = Vec3::new(0., 0., 0.);
         templates.push(builder.segment(&SegmentLine::new(zero, zero)));
-        for base in Family::ALL {
-            templates.push(builder.base(base.type_name(), base.name()));
-        }
-        templates.push(builder.base(LINE, "ChLine"));
         let mut archive = builder.archive;
-        reader.templates = templates;
+        reader.set_templates(&archive, &templates)?;
+        let bases = Family::ALL.iter().map(|base| base.type_name());
+        reader.abstract_types = bases.chain([LINE]).map(str::to_owned).collect();
         let mut value = NameValue::new(name, Value::Shared(Pointer::null(family.type_name())));
         read(&mut reader, &mut archive, &mut value)?;
         for (class, version) in reader.class_versions() {
@@ -574,7 +558,6 @@ impl FunctionLaw {
         }
         let mut laws = Reader {
             archive: &archive,
-            classes: reader.shared_pointers(),
             laws: HashMap::new(),
             table_values: 0,
         };

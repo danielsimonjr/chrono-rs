@@ -1482,9 +1482,9 @@ JavaScript `archiveAscii`, `exploreArchive`, `archivePointerMap` and
 `chrono_serialization::archive_in::ArchiveIn` is `ChArchiveIn` with the reader of
 `ChArchiveInJSON`: `read_json` reads a ChArchiveOutJSON document into the values
 of a model as the `ArchiveIn` functions of its classes do, with the exception
-texts of the compiled reader. A pointer written in full creates a copy of a
-template of `templates` (the class factory for a registered `_type`, else `new T`
-of the static type), `_reference_ID` and `_external_ID` bind objects read before
+texts of the compiled reader. A pointer written in full creates an object of the
+class that `factory` has for its `_type`, else `new T` of the static type (both are
+copies of objects of the model, see `set_templates`), `_reference_ID` and `_external_ID` bind objects read before
 or rebound with `rebind_external_pointer`, and an object whose ID is external is
 read and dropped when `on_external_conflict_rebind` is set
 (`counter_external_conflict_rebind`). After `try_tolerate_missing_tokens(true)` a
@@ -1522,6 +1522,20 @@ early, and runs out of memory or crashes on a damaged string size or pointer tag
 `read_binary` refuses these with the model unchanged. A text or a stream is at most
 8 MiB, a document that is read at most 1 MiB. In JavaScript use `archiveJson`,
 `archiveBinary`, `readArchiveJson` and `readArchiveBinary`.
+
+`chrono_archive::ClassFactory` is ChClassFactory: a registry of classes by name and by
+`typeid` name, with their versions and traits. An object of the model stands for each
+class: `ArchiveIn::create_class` copies it, `create_class_from` also reads the constructor
+parameters (`ArchiveInConstructor`), and `read_class`, `archive_out` and
+`archive_out_constructor` are the archive functions by class name. The first
+`constructor_members` of an object are written and read behind a pointer only, as
+`ArchiveOutConstructor` does. A class that is not registered is an error with its name; a
+pointer to a class with a constructor of its own then creates that class, as documented in
+`ChArchive.h`. A registry is a value, not a global, and holds at most 4096 classes. The
+casting map converts by name and by pointer type (`CastingMap::convert_types`); a view
+keeps the identity of the object, so no address is adjusted. In JavaScript use
+`createClassFactory` and the `casts` of `createArchiveRegistry`
+(`rust/tests/class_factory.rs`, `.mjs`).
 
 `chrono_archive::FunctionLaw` archives the classes of `src/chrono/functions` over this
 model: 19 scalar laws, three of positions and five of rotations, behind a

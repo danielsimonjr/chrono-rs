@@ -159,6 +159,7 @@ core-calculus.csv	core-calculus		cpp.csv
 core-cam.csv	core-cam		cpp.csv
 geometry-any.csv	geometry-any		geometry-any.csv
 geometry-archive.txt	geometry-any		geometry-archive.txt
+class-factory.csv	class-factory		class-factory.csv
 core-casting.csv	core-casting		cpp.csv
 core-checkpoint.csv	core-checkpoint		cpp.csv
 core-coordsys.csv	core-coordsys		cpp.csv

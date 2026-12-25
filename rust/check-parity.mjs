@@ -258,6 +258,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid class conversion");
             continue;
         }
+        if (name === "class-factory") {
+            // A row kind, then names, flags, a line of an archive, hexadecimal bytes or a text.
+            assert.ok(/^(class|step|refused|cast|upcast|json|binary|ascii|input|read)$/.test(fields[0]) && fields.length >= 3,
+                "Invalid class factory row");
+            continue;
+        }
         if (name === "core-factory") {
             const [tag, version, ...traits] = fields;
             assert.ok(/^Ch[A-Za-z0-9_]+$/.test(tag) && /^\d+$/.test(version) &&

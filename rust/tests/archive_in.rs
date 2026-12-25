@@ -159,13 +159,14 @@ fn setup(c: &Case) -> (Archive, usize, ArchiveIn) {
 fn setup_reader(c: &Case, mut reader: ArchiveIn) -> (Archive, usize, ArchiveIn) {
     let j = Json::parse(MODEL).unwrap();
     let (archive, root) = archive_from_value(&j).unwrap();
-    reader.templates = j
+    let templates: Vec<usize> = j
         .get("templates")
         .and_then(Json::as_array)
         .unwrap()
         .iter()
         .map(|t| t.as_i64().unwrap() as usize)
         .collect();
+    reader.set_templates(&archive, &templates).unwrap();
     let tried = reader.try_tolerate_missing_tokens(c.tolerate);
     assert_eq!(tried, c.tolerate);
     reader.use_versions = c.versions;
@@ -502,7 +503,10 @@ fn reader_state_maps_and_limits() {
         reader.read_json(&mut archive, &mut value, &long),
         Err("the document is over 1 MiB".into())
     );
-    reader.templates.push(archive.objects.len());
+    let mut larger = archive.clone();
+    let last = larger.add(archive.objects[0].clone());
+    assert!(reader.set_templates(&archive, &[last]).is_err());
+    reader.set_templates(&larger, &[last]).unwrap();
     assert!(reader.read(&mut archive, &mut value, &level).is_err());
     assert_eq!(archive, before);
 

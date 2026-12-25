@@ -286,6 +286,10 @@ impl Sink for Head<'_> {
         self.close('}');
     }
 
+    fn takes_constructor_parameters(&self) -> bool {
+        true
+    }
+
     fn array_pre(&mut self, nv: &NameValue, _size: usize) {
         self.comma_cr();
         if !self.top().array {

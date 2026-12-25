@@ -71,7 +71,10 @@ pub use bb::BbArchive;
 pub use casting::CastingMap;
 pub use distance::DistanceArchive;
 pub use explicit::{ExplicitArchive, ProjectedExplicitArchive};
-pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
+pub use factory::{
+    archive_class, inspect_archive, ArchiveClass, ArchiveUse, ClassFactory, ClassRegistration,
+    ARCHIVE_CLASSES, MAX_CLASSES,
+};
 pub use functions::{
     function_class, Family, FunctionArchiveOptions, FunctionClass, FunctionLaw, FunctionLibrary,
     PositionLaw, RotationLaw, ScalarLaw, SegmentLine, SharedLaw, FUNCTION_CLASSES, MAX_LAW_DEPTH,

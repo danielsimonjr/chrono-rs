@@ -460,6 +460,11 @@ fn graphs_are_limited_in_depth_and_work() {
     assert_eq!(law.value(0.), 16384.);
 }
 
+/// The text from `at` to the next quote.
+fn tag_name(text: &str, at: usize) -> &str {
+    text[at..].split('"').next().unwrap()
+}
+
 #[test]
 fn damaged_archives_are_refused() {
     let (_, family, text, count) = TABLES[1];
@@ -516,6 +521,28 @@ fn damaged_archives_are_refused() {
         FunctionLaw::read_binary(family, &longer, LongWidth::Lp64).unwrap_err(),
         "1 bytes follow the function"
     );
+
+    // A class that is not registered, as the held object and as an operand.
+    for (table, family, name) in [
+        (0, Family::Scalar, "sine-default"),
+        (2, Family::Position, "position-setpoint-default"),
+        (3, Family::Rotation, "rotation-abc-default"),
+        // The line and its space function.
+        (2, Family::Position, "position-line-default"),
+    ] {
+        let all = cases(TABLES[table].2, TABLES[table].3);
+        let text = &all.iter().find(|c| c.name == name).unwrap().text;
+        for (k, (at, tag)) in text.match_indices("\"_type\"\t: \"").enumerate() {
+            let unknown = format!("{}{tag}NoSuch{}", &text[..at], &text[at + tag.len()..]);
+            let refusal = read(family, &unknown).unwrap_err();
+            let class = tag_name(&unknown, at + tag.len());
+            assert_eq!(
+                refusal,
+                format!("Cannot call CallConstructorDefault(). Class {class} not registered, and is without default constructor."),
+                "{name} {k}"
+            );
+        }
+    }
 
     // SetClosed(true) appends copies of the first rotations: a closed curve without them.
     let curves = cases(TABLES[3].2, TABLES[3].3);
