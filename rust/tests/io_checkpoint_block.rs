@@ -141,7 +141,7 @@ fn message(result: Result<(), CheckpointError>) -> String {
 fn failures_give_the_cpp_messages() {
     let parse = |text: &str| CheckpointReader::parse(text, false).unwrap();
     type Case<'a> = Box<dyn Fn() -> Result<(), CheckpointError> + 'a>;
-    let cases: [(&str, Case<'_>); 10] = [
+    let cases: [(&str, Case<'_>); 12] = [
         (
             "number-from-bytes",
             Box::new(|| parse("1 xab").read().map(drop)),
@@ -179,6 +179,14 @@ fn failures_give_the_cpp_messages() {
         (
             "matrix-dimensions",
             Box::new(|| parse("4 1 2 0.5 0.25").read_matrix(Some((2, 2))).map(drop)),
+        ),
+        (
+            "number-overflow",
+            Box::new(|| CheckpointReader::parse("1 1e400", true).map(drop)),
+        ),
+        (
+            "number-underflow",
+            Box::new(|| CheckpointReader::parse("1 -0.1e-400", true).map(drop)),
         ),
         (
             "truncated",
@@ -225,13 +233,31 @@ fn rejections_leave_the_state_unchanged() {
     let mut given = CheckpointReader::new(vec![CheckpointEntry::Number(1.)]);
     assert_eq!((given.read(), given.is_at_end()), (Ok(1.), true));
     // Malformed lines.
-    for bad in ["x", "2 1 nope", "1 xabc", "1 xzz", "-1"] {
+    for bad in [
+        "x",
+        "2 1 nope",
+        "1 xabc",
+        "1 xzz",
+        "-1",
+        "1 x+f",
+        "1 xé",
+        "1 1.5abc",
+        "1 1e400",
+        "1 -1e400",
+        "1 -0.1e-400",
+    ] {
         assert_eq!(
             CheckpointReader::parse(bad, false),
             Err(CheckpointError::Malformed),
             "{bad}"
         );
     }
+    // The values that WriteBlock writes for infinite numbers and zeros are numbers.
+    let mut r = CheckpointReader::parse("5 inf -inf nan 0e-400 -0", false).unwrap();
+    assert_eq!(r.read(), Ok(f64::INFINITY));
+    assert_eq!(r.read(), Ok(f64::NEG_INFINITY));
+    assert!(r.read().unwrap().is_nan());
+    assert_eq!(r.read_values(), Ok(vec![]));
     assert!(CheckpointReader::parse(&format!("{} 1", MAX_ENTRIES + 1), false).is_err());
     let long = " ".repeat(MAX_TEXT + 1);
     assert_eq!(

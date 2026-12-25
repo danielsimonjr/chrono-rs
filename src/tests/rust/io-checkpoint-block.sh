@@ -208,6 +208,8 @@ int main(int argc, char** argv) {
         ChMatrixNM<double, 2, 2> fixed;
         t.Read(fixed);
     });
+    Error("number-overflow", [&]() { ChCheckpointASCII::ParseBlock("1 1e400"); });
+    Error("number-underflow", [&]() { ChCheckpointASCII::ParseBlock("1 -0.1e-400"); });
     Error("truncated", [&]() { ChCheckpointASCII::ParseBlock("3 1 2"); });
     // WriteBlock writes a subnormal number that ParseBlock cannot read back: std::stod throws.
     ChCheckpointWriter tiny;

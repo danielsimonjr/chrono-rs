@@ -10,6 +10,8 @@ error index-range Checkpoint data does not match: block index 7 out of range (4 
 error unread-in-indexed Checkpoint data does not match: unread data left in block
 error unread Checkpoint data does not match: unread data left in block
 error matrix-dimensions Checkpoint data does not match: matrix dimensions do not match
+error number-overflow stod
+error number-underflow stod
 error truncated Truncated checkpoint data block
 block subnormal 2 4.9406564584124654e-324 -9.9999999999999694e-311
 error subnormal stod

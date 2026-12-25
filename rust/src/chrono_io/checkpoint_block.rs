@@ -33,11 +33,13 @@ pub enum CheckpointError {
     Mismatch(String),
     /// A line with fewer entries than its count.
     Truncated,
-    /// A token that is neither a number nor a byte sequence, or a line or count above the
-    /// limits. C++ throws the exception of std::stod or std::stoi for a malformed token.
+    /// A token that is neither a number nor a byte sequence, a number too large or too small for
+    /// a double, or a line or count above the limits. C++ throws the exception of std::stod or
+    /// std::stoi for most malformed tokens.
     Malformed,
-    /// With `compiled_quirks`, a subnormal number, which std::stod refuses with out_of_range.
-    Subnormal,
+    /// With `compiled_quirks`, a number that std::stod refuses with out_of_range: a subnormal
+    /// number, or one that overflows or underflows to zero.
+    OutOfRange,
 }
 
 impl std::fmt::Display for CheckpointError {
@@ -46,7 +48,7 @@ impl std::fmt::Display for CheckpointError {
             Self::Mismatch(msg) => write!(f, "Checkpoint data does not match: {msg}"),
             Self::Truncated => f.write_str("Truncated checkpoint data block"),
             Self::Malformed => f.write_str("Malformed checkpoint data block"),
-            Self::Subnormal => f.write_str("stod"),
+            Self::OutOfRange => f.write_str("stod"),
         }
     }
 }
@@ -225,6 +227,36 @@ pub struct CheckpointReader {
 }
 
 type Read<T> = Result<T, CheckpointError>;
+
+/// The bytes of a sequence of hexadecimal digits, two for each byte.
+fn hex_bytes(hex: &str) -> Read<Vec<u8>> {
+    let digit = |c: u8| char::from(c).to_digit(16);
+    let (pairs, []) = hex.as_bytes().as_chunks::<2>() else {
+        return Err(CheckpointError::Malformed);
+    };
+    let bytes = pairs
+        .iter()
+        .map(|&[a, b]| Some((digit(a)? * 16 + digit(b)?) as u8));
+    bytes
+        .collect::<Option<_>>()
+        .ok_or(CheckpointError::Malformed)
+}
+
+/// The number of one token; see [CheckpointReader::parse].
+fn number(token: &str, compiled_quirks: bool) -> Read<f64> {
+    let v: f64 = token.parse().map_err(|_| CheckpointError::Malformed)?;
+    // Digits that give infinity, or a nonzero mantissa that gives zero.
+    let mantissa = token.split(['e', 'E']).next().unwrap_or(token);
+    let lost = (v.is_infinite() && token.bytes().any(|c| c.is_ascii_digit()))
+        || (v == 0. && mantissa.bytes().any(|c| matches!(c, b'1'..=b'9')));
+    if compiled_quirks && (lost || v.is_subnormal()) {
+        return Err(CheckpointError::OutOfRange);
+    }
+    if lost {
+        return Err(CheckpointError::Malformed);
+    }
+    Ok(v)
+}
 
 impl CheckpointReader {
     /// `ChCheckpointReader(entries)`; `default()` is the empty reader of the C++ default
@@ -430,9 +462,11 @@ impl CheckpointReader {
     /// wrote. Tokens after the counted entries are ignored, as in C++. A subnormal number is
     /// read back exactly, as the comment "write enough digits for doubles to be read back
     /// exactly" of ChCheckpointASCII.cpp:112 states; with `compiled_quirks` it fails as the
-    /// std::stod of ChCheckpointASCII.cpp:219 does. A count or token that C++ cannot read, a
-    /// byte sequence of odd length and a line above [MAX_TEXT] bytes give
-    /// [CheckpointError::Malformed].
+    /// std::stod of ChCheckpointASCII.cpp:219 does. A count or token that is not one that WriteBlock
+    /// writes gives [CheckpointError::Malformed], also where C++ reads a part of it: a number with
+    /// other characters after it, one too large or too small for a double, a byte sequence of odd
+    /// length or with a character that is not a hexadecimal digit, and a line above [MAX_TEXT]
+    /// bytes.
     pub fn parse(line: &str, compiled_quirks: bool) -> Read<CheckpointReader> {
         if line.len() > MAX_TEXT {
             return Err(CheckpointError::Malformed);
@@ -449,23 +483,8 @@ impl CheckpointReader {
         for _ in 0..n {
             let token = tokens.next().ok_or(CheckpointError::Truncated)?;
             entries.push(match token.strip_prefix('x') {
-                Some(hex) => {
-                    let pairs = hex.as_bytes().chunks(2);
-                    let bytes: Option<Vec<u8>> = pairs
-                        .map(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok())
-                        .collect();
-                    match bytes {
-                        Some(b) if hex.len() % 2 == 0 => CheckpointEntry::Bytes(b),
-                        _ => return Err(CheckpointError::Malformed),
-                    }
-                }
-                None => {
-                    let v: f64 = token.parse().map_err(|_| CheckpointError::Malformed)?;
-                    if compiled_quirks && v != 0. && !v.is_normal() && v.is_finite() {
-                        return Err(CheckpointError::Subnormal);
-                    }
-                    CheckpointEntry::Number(v)
-                }
+                Some(hex) => CheckpointEntry::Bytes(hex_bytes(hex)?),
+                None => CheckpointEntry::Number(number(token, compiled_quirks)?),
             });
         }
         Ok(CheckpointReader::new(entries))

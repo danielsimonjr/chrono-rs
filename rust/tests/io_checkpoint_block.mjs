@@ -85,6 +85,8 @@ const cases = {
     "unread-in-indexed": async () => (await reader("5 1 2 2 0.5 0.25")).readIndexedBlocks(4, (_, b) => b.read()),
     "unread": async () => { const x = await reader("2 1 2"); x.read(); x.checkAtEnd(); },
     "matrix-dimensions": async () => (await reader("4 1 2 0.5 0.25")).readMatrix(2, 2),
+    "number-overflow": () => createCheckpointReader(module, "1 1e400", { compiledQuirks: true }),
+    "number-underflow": () => createCheckpointReader(module, "1 -0.1e-400", { compiledQuirks: true }),
     "truncated": () => reader("3 1 2"),
     "subnormal": () => createCheckpointReader(module, line("block", "subnormal"), { compiledQuirks: true }),
 };
@@ -106,7 +108,7 @@ await assert.rejects(indexed.readIndexedBlocks(4, (_, b) => b.read()), /unread d
 assert.equal(indexed.getPosition(), 0);
 await assert.rejects(indexed.readIndexedBlocks(4, () => { throw new Error("load"); }), /load/);
 assert.equal(indexed.getPosition(), 0);
-for (const bad of ["x", "2 1 nope", "1 xabc", "1 xzz", "-1"]) {
+for (const bad of ["x", "2 1 nope", "1 xabc", "1 xzz", "-1", "1 x+f", "1 1.5abc", "1 1e400", "1 -0.1e-400"]) {
     await assert.rejects(reader(bad), /Malformed checkpoint data block/, bad);
 }
 assert.equal((await reader("")).isAtEnd(), true);
@@ -142,4 +144,4 @@ assert.equal(big.readBytes().length, 3 << 20);
 assert.equal(big.readValues().length, (1 << 20) - 2);
 assert.ok(big.isAtEnd());
 for (const used of [limited.memoryBytes(), longest.memoryBytes(), big.memoryBytes()]) assert.ok(used < 96 * 1024 * 1024, `${used} bytes`);
-console.log(`io_checkpoint_block: ${entries} entries, ${out.length} values read, 10 failures; largest error 0`);
+console.log(`io_checkpoint_block: ${entries} entries, ${out.length} values read, ${Object.keys(cases).length} failures; largest error 0`);
