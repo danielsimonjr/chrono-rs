@@ -1,3 +1,16 @@
+OPEN: one question about ChFsiFluidSystemTDPF.h:92, SetDiagnosticsOutputDir
+
+The only row of src/chrono_fsi that is still open. The setter hands its folder to
+`builder.WithDiagnosticsOutputDir` (ChFsiFluidSystemTDPF_impl.cpp:193-194), and SEA-Stack writes the files. The
+submodule src/chrono_thirdparty/SEA-Stack is empty in this clone, the GitHub access of this session covers
+only chrono-rs, and /tmp/ref has no Chrono_fsitdpf. So the names and the format of the files are not known here,
+and there is no compiled reference for them.
+
+Default, taken without an answer: the row stays open and is named in REPORT.md. A session whose access covers
+Project-SEA-Stack/SEA-Stack at c02556b563fa7f52209afca38f350637edd57848 can close it.
+
+Earlier questions:
+
 ANSWERED: both defaults accepted (LEAD.md, fsi-rest2)
 
 The session `Mothership` is not reachable by name from this session, so this file is the only copy.
