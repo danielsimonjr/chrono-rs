@@ -87,3 +87,26 @@ assert.deepEqual(m.state(), saved);
 assert.equal(m.shapeInstance(0), null);
 assert.equal(m.shapeInstance(2 ** 32), null);
 console.log(`collision-model: ${rows.length} steps, largest error ${worst}`);
+
+// The suggested envelope and margin of new models.
+{
+    const rows = (await readFile(new URL("collision-model-defaults.csv", import.meta.url), "utf8")).trim().split("\n")
+        .map(l => l.split(",").map(Number));
+    const models = await createCollisionModels(module);
+    const row = () => {
+        const {envelope, margin} = models.defaults(), s = models.create().state();
+        return [envelope, margin, s.envelope, s.safeMargin];
+    };
+    const old = models.create();
+    assert.deepEqual(row(), rows[0]);
+    models.setDefaults({envelope: 0.02, margin: 0.004});
+    assert.deepEqual(row(), rows[1]);
+    for (const bad of [{envelope: -1}, {margin: NaN}, {envelope: 0.5, margin: 1e39}, {system: "bullet"}, {other: 1}])
+        assert.throws(() => models.setDefaults(bad), RangeError);
+    assert.deepEqual(row(), rows[1]);
+    assert.equal(old.state().envelope, rows[0][2]);
+    models.setDefaults({system: "smc"});
+    assert.deepEqual(row(), rows[2]);
+    models.setDefaults({system: "nsc"});
+    assert.deepEqual(row(), rows[3]);
+}

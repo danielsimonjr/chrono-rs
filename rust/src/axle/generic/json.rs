@@ -295,7 +295,7 @@ fn joint(part: &Object, side: Side) -> Option<Pivot> {
     };
     let bushing = if part.contains("Bushing Data") {
         let data = PivotSpec::from_object(part.object("Bushing Data")?)?;
-        kind.bushing([0.; 3])?;
+        kind.vehicle_joint()?;
         Some(data.valid().then_some(data)?)
     } else {
         None
@@ -304,6 +304,7 @@ fn joint(part: &Object, side: Side) -> Option<Pivot> {
         kind,
         frame: side.frame(part)?,
         bushing,
+        world_axes: false,
     })
 }
 
@@ -512,6 +513,8 @@ impl GenericSpec {
             torsions: connections(root, "RSDAs", &names, torsion)?,
             parts: Vec::new(),
             primaxx: None,
+            tierod_body: None,
+            tierod_bushing: None,
         };
         spec.valid().then_some(spec)
     }

@@ -10,7 +10,9 @@
 #  - a torque functor: the torque at (rest angle, angle, speed) = (0, -0.2, -1), (0, 0, 0), (0, 0.1, 0.5) and (0, 0.3, 2);
 #  - bushing data: K_lin, K_rot, D_lin, D_rot, K_lin_dof, K_rot_dof, D_lin_dof, D_rot_dof;
 #  - "none" for an empty functor or bushing pointer.
-# The case order is that of suspension-queries.sh, without the variant data files (the getters read the data unchanged).
+# The case order is that of suspension-queries.sh, without its variant data files, then the variants of
+# rust/tests/suspension-getters-variants.tsv (cases 26 and up), which give nonzero values to the alignment angles, the
+# axle tube and housing COM, the portal offset, the shock rest length, the products of inertia and the bushing data.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_vehicle shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -724,4 +726,23 @@ CPP
     -isystem "$eigen" "$tmp/reference.cpp" -L"$build/lib" -lChrono_vehicle -lChrono_core -Wl,-rpath,"$build/lib" -o "$tmp/reference"
 files=()
 for f in $FILES; do files+=("$data/$f"); done
+# Then one case per variant of rust/tests/suspension-getters-variants.tsv, in the order of first appearance: the source
+# file with each (old, new) row applied in turn to the first occurrence of old. A missing old text stops the script.
+declare -A text
+order=()
+while IFS=$'\t' read -r name source old new; do
+    if [[ -z ${text[$name]+set} ]]; then
+        text[$name]=$(< "$data/$source")
+        order+=("$name")
+    fi
+    if [[ ${text[$name]} != *"$old"* ]]; then
+        echo "variant $name: text not found: $old" >&2
+        exit 1
+    fi
+    text[$name]=${text[$name]/"$old"/"$new"}
+done < "$root/rust/tests/suspension-getters-variants.tsv"
+for name in "${order[@]}"; do
+    printf '%s\n' "${text[$name]}" > "$tmp/$name.json"
+    files+=("$tmp/$name.json")
+done
 "$tmp/reference" "${files[@]}" > "$out/suspension-getters.csv"

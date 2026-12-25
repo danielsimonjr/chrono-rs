@@ -1,6 +1,6 @@
 //! MacPherson suspension with a telescoping strut, one lower control arm
-//! and a massless steering tie rod on each side.
-use super::{connect, mirror, Hub, Mount};
+//! and a steering tie rod on each side: a distance constraint or a tie rod body.
+use super::{connect, mirror, Hub, Mount, Tierod};
 use crate::{
     coupled::Couplings,
     joints::Joint,
@@ -25,15 +25,20 @@ pub struct StrutAxle {
     pub uprights: [usize; 2],
     pub lower: [usize; 2],
     pub struts: [usize; 2],
-    /// Lower control arm pivots on the chassis.
-    pub hinges: [usize; 2],
+    /// Lower control arm pivots on the chassis (ChLinkLockRevolute), None where the arm has bushing data.
+    pub hinges: [Option<usize>; 2],
+    /// The lower control arm pivot bushings ([System::bushing]), None for a rigid pivot.
+    pub bushings: [Option<usize>; 2],
     /// Lower control arm ball joints at the uprights.
     pub balls: [usize; 2],
     /// Cylindrical guides between struts and uprights.
     pub cylinders: [usize; 2],
     /// Upper strut mounts on the chassis.
     pub universals: [usize; 2],
-    pub tierods: [usize; 2],
+    /// Distance constraints of the tie rods, None where the tie rods are bodies.
+    pub tierods: [Option<usize>; 2],
+    /// The tie rod bodies and their joints (UseTierodBodies).
+    pub links: Option<[Tierod; 2]>,
     /// Both force elements are queried with [System::spring_state].
     pub springs: [usize; 2],
     pub shocks: [usize; 2],
@@ -46,11 +51,13 @@ struct Side {
     upright: usize,
     lower: usize,
     strut: usize,
-    hinge: usize,
+    hinge: Option<usize>,
+    bushing: Option<usize>,
     ball: usize,
     cylinder: usize,
     universal: usize,
-    tierod: usize,
+    tierod: Option<usize>,
+    link: Option<Tierod>,
     shock: usize,
     spring: usize,
 }
@@ -135,7 +142,25 @@ impl StrutSpec {
                 side,
                 false,
             )?;
-            let tierod = mount.rod(&mut trial, support, upright, side, self.tierod)?;
+            let (tierod, link) = if let Some(spec) = &self.tierod_body {
+                // The spherical joint of the tie rod has the world axes (ChMacPhersonStrut.cpp:257-258).
+                let points = self.tierod.map(|p| mirror(p, side));
+                let link = spec.install(
+                    &mount,
+                    &mut trial,
+                    support,
+                    upright,
+                    points,
+                    Quat::IDENTITY,
+                    self.tierod_bushing.as_ref(),
+                )?;
+                (None, Some(link))
+            } else {
+                (
+                    Some(mount.rod(&mut trial, support, upright, side, self.tierod)?),
+                    None,
+                )
+            };
             let mut element = |e: &StrutElement| {
                 let anchor = mirror(e.upright - self.upright.com, side);
                 let id = trial
@@ -148,16 +173,23 @@ impl StrutSpec {
                 upright,
                 strut,
                 lower: arm.body,
-                hinge: arm.hinge?,
+                hinge: arm.hinge,
+                bushing: arm.bushing,
                 ball: arm.ball,
                 cylinder,
                 universal: cylinder + 1,
                 tierod,
+                link,
                 shock: element(&self.shock)?,
                 spring: element(&self.spring)?,
             })
         };
         let sides = [add_side(1., spin[0])?, add_side(-1., spin[1])?];
+        let links = match sides.map(|s| s.link) {
+            [Some(left), Some(right)] => Some([left, right]),
+            [None, None] => None,
+            _ => return None,
+        };
         let hubs = sides.map(|s| s.hub);
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);
@@ -170,10 +202,12 @@ impl StrutSpec {
             lower: sides.map(|s| s.lower),
             struts: sides.map(|s| s.strut),
             hinges: sides.map(|s| s.hinge),
+            bushings: sides.map(|s| s.bushing),
             balls: sides.map(|s| s.ball),
             cylinders: sides.map(|s| s.cylinder),
             universals: sides.map(|s| s.universal),
             tierods: sides.map(|s| s.tierod),
+            links,
             shocks: sides.map(|s| s.shock),
             springs: sides.map(|s| s.spring),
             track: 2. * self.spindle.com.y,

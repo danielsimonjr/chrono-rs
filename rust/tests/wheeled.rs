@@ -67,7 +67,7 @@ fn check(text: &str, parts: &Parts, base: f64, driven: &[usize], rack: bool) {
     }
     for side in 0..2 {
         let support = if let Some(links) = &front.links {
-            let Joint::Anchored { a, b, .. } = world.joints[links[side].universal] else {
+            let Joint::Anchored { a, b, .. } = world.joints[links[side].universal.unwrap()] else {
                 panic!("expected universal joint at tie rod support")
             };
             assert_eq!(b, links[side].body);

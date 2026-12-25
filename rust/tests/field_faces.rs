@@ -428,3 +428,42 @@ fn compiled_scatter_shifts_past_fixed_nodes() {
     );
     assert!((q[0] - q[2]).abs() > 1e-3);
 }
+
+// Hexahedron 0 has the nodes 0, 4, 6, 2, 1, 5, 7, 3, of which 0 to 3 are
+// fixed. ChLoad::LoadIntLoadResidual_F gives the free nodes the first four
+// rows of Q; by default every free node takes its own heat. A fixed node
+// takes none in both cases.
+#[test]
+fn volume_source_shifts_past_fixed_nodes() {
+    const NODES: [usize; 8] = [0, 4, 6, 2, 1, 5, 7, 3];
+    let x = reference();
+    let shape = FieldElement::Hexahedron8(NODES.map(|i| x[i]));
+    let q = volume_source(&shape, 5e4, 2).unwrap();
+    let scale = q.iter().fold(0f64, |a, v| a.max(v.abs()));
+    for (compiled_quirks, rows) in [(false, [1, 2, 5, 6]), (true, [0, 1, 2, 3])] {
+        let mut m = loaded_model();
+        let base = m.residual().unwrap();
+        m.add_element_load(ElementLoad::Volume {
+            element: 0,
+            source: 5e4,
+            order: 2,
+            compiled_quirks,
+        })
+        .unwrap();
+        let mut expected = [0.; 13];
+        for (node, row) in [4, 6, 5, 7].into_iter().zip(rows) {
+            expected[node] = q[row];
+        }
+        for (i, (r, b)) in m.residual().unwrap().iter().zip(&base).enumerate() {
+            let error = (r - b - expected[i]).abs();
+            assert!(
+                error <= POSITION * scale,
+                "quirks {compiled_quirks}, node {i}: {error}"
+            );
+        }
+    }
+    // The rows differ by much more than the bound, so a shift is visible.
+    for (own, shifted) in [(1, 0), (2, 1), (5, 2), (6, 3)] {
+        assert!((q[own] - q[shifted]).abs() > 1e-6 * scale, "{q:?}");
+    }
+}

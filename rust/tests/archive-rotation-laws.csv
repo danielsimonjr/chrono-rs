@@ -1,0 +1,997 @@
+json,rotation-abc-default,0,{ 
+json,rotation-abc-default,1,	"fun"	: 
+json,rotation-abc-default,2,	{ 
+json,rotation-abc-default,3,		"_type"	: "ChFunctionRotationABCFunctions",
+json,rotation-abc-default,4,		"_object_ID"	: 1000000001,
+json,rotation-abc-default,5,		"_version_ChFunctionRotationABCFunctions"	: 0,
+json,rotation-abc-default,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-abc-default,7,		"angleA"	: 
+json,rotation-abc-default,8,		{ 
+json,rotation-abc-default,9,			"_type"	: "ChFunctionConst",
+json,rotation-abc-default,10,			"_object_ID"	: 1000000002,
+json,rotation-abc-default,11,			"_version_ChFunctionConst"	: 0,
+json,rotation-abc-default,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-abc-default,13,			"m_constant"	: 0
+json,rotation-abc-default,14,		},
+json,rotation-abc-default,15,		"angleB"	: 
+json,rotation-abc-default,16,		{ 
+json,rotation-abc-default,17,			"_type"	: "ChFunctionConst",
+json,rotation-abc-default,18,			"_object_ID"	: 1000000003,
+json,rotation-abc-default,19,			"m_constant"	: 0
+json,rotation-abc-default,20,		},
+json,rotation-abc-default,21,		"angleC"	: 
+json,rotation-abc-default,22,		{ 
+json,rotation-abc-default,23,			"_type"	: "ChFunctionConst",
+json,rotation-abc-default,24,			"_object_ID"	: 1000000004,
+json,rotation-abc-default,25,			"m_constant"	: 0
+json,rotation-abc-default,26,		},
+json,rotation-abc-default,27,		"angle_set"	: "CARDAN_ANGLES_XYZ"
+json,rotation-abc-default,28,	}
+json,rotation-abc-default,29,}
+binary,rotation-abc-default,03000000000000007479701e00000000000000436846756e6374696f6e526f746174696f6e41424346756e6374696f6e7303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494402ca9a3b000000000000000000000000000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494403ca9a3b00000000000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494404ca9a3b00000000000000000000000005000000
+sample,rotation-abc-default,0,0.125,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,0,0.4375,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,0,0.75,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,0,1.5,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,1,0.125,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,1,0.4375,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,1,0.75,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,1,1.5,1,0,-0,0,0,0,0,0,0,0
+read,rotation-abc-default,1,ok
+sample,rotation-abc-default,2,0.125,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,2,0.4375,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,2,0.75,1,0,-0,0,0,0,0,0,0,0
+sample,rotation-abc-default,2,1.5,1,0,-0,0,0,0,0,0,0,0
+read,rotation-abc-default,2,ok
+write,rotation-abc-default,ok
+json,rotation-abc-zxz,0,{ 
+json,rotation-abc-zxz,1,	"fun"	: 
+json,rotation-abc-zxz,2,	{ 
+json,rotation-abc-zxz,3,		"_type"	: "ChFunctionRotationABCFunctions",
+json,rotation-abc-zxz,4,		"_object_ID"	: 1000000001,
+json,rotation-abc-zxz,5,		"_version_ChFunctionRotationABCFunctions"	: 0,
+json,rotation-abc-zxz,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-abc-zxz,7,		"angleA"	: 
+json,rotation-abc-zxz,8,		{ 
+json,rotation-abc-zxz,9,			"_type"	: "ChFunctionSine",
+json,rotation-abc-zxz,10,			"_object_ID"	: 1000000002,
+json,rotation-abc-zxz,11,			"_version_ChFunctionSine"	: 0,
+json,rotation-abc-zxz,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-abc-zxz,13,			"m_ampl"	: 1.5,
+json,rotation-abc-zxz,14,			"m_phase"	: -0.25,
+json,rotation-abc-zxz,15,			"m_shift"	: 0.5,
+json,rotation-abc-zxz,16,			"m_angular_rate"	: 4.71238898038469
+json,rotation-abc-zxz,17,		},
+json,rotation-abc-zxz,18,		"angleB"	: 
+json,rotation-abc-zxz,19,		{ 
+json,rotation-abc-zxz,20,			"_type"	: "ChFunctionRamp",
+json,rotation-abc-zxz,21,			"_object_ID"	: 1000000003,
+json,rotation-abc-zxz,22,			"_version_ChFunctionRamp"	: 0,
+json,rotation-abc-zxz,23,			"m_y0"	: 0.25,
+json,rotation-abc-zxz,24,			"m_ang_coeff"	: 1.5
+json,rotation-abc-zxz,25,		},
+json,rotation-abc-zxz,26,		"angleC"	: 
+json,rotation-abc-zxz,27,		{ 
+json,rotation-abc-zxz,28,			"_type"	: "ChFunctionPoly",
+json,rotation-abc-zxz,29,			"_object_ID"	: 1000000004,
+json,rotation-abc-zxz,30,			"_version_ChFunctionPoly"	: 0,
+json,rotation-abc-zxz,31,			"m_coeffs"	: 
+json,rotation-abc-zxz,32,			[ 
+json,rotation-abc-zxz,33,				0.5,
+json,rotation-abc-zxz,34,				-1.25,
+json,rotation-abc-zxz,35,				0.75,
+json,rotation-abc-zxz,36,				0.125
+json,rotation-abc-zxz,37,			]
+json,rotation-abc-zxz,38,		},
+json,rotation-abc-zxz,39,		"angle_set"	: "EULER_ANGLES_ZXZ"
+json,rotation-abc-zxz,40,	}
+json,rotation-abc-zxz,41,}
+binary,rotation-abc-zxz,03000000000000007479701e00000000000000436846756e6374696f6e526f746174696f6e41424346756e6374696f6e7303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494402ca9a3b000000000000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494403ca9a3b0000000000000000000000000000d03f000000000000f83f03000000000000007479700e00000000000000436846756e6374696f6e506f6c7903000000000000006f494404ca9a3b00000000000000000400000000000000000000000000e03f000000000000f4bf000000000000e83f000000000000c03f02000000
+sample,rotation-abc-zxz,0,0.125,0.76069789949901689,0.20588464969078005,0.068590591984153293,0.61175611759160342,2.3896490520610443,2.1254389324085663,4.9810419880333772,-0.72575845633745395,6.6156188644654801,-12.677800387851086
+sample,rotation-abc-zxz,0,0.4375,0.46138355221458094,0.26354859907605838,0.34955843980025864,0.77167107684253078,1.3493381699415419,-1.4814962723562828,-1.5626744146200373,-2.11742171408918,-26.164928367478684,-16.130029322153845
+sample,rotation-abc-zxz,0,0.75,0.76272927008422498,0.62967275098621012,0.078983369584771604,0.1245709217726147,1.2443172401061726,-6.913851420330035,-1.2745975807058381,-0.49752690565903268,2.496137839302544,13.278682054130265
+sample,rotation-abc-zxz,0,1.5,0.17041579200993795,0.91574596425923649,0.24896011069323545,0.2653048247962308,3.5511076752265569,1.6944244162004836,-3.0262193686120153,-8.5853820495225737,-19.519924804605083,10.782202482852561
+sample,rotation-abc-zxz,1,0.125,0.76069789949901689,0.20588464969078005,0.068590591984153293,0.61175611759160342,2.3896490520610443,2.1254389324085663,4.9810419880333772,-0.72575845633745395,6.6156188644654801,-12.677800387851086
+sample,rotation-abc-zxz,1,0.4375,0.46138355221458094,0.26354859907605838,0.34955843980025864,0.77167107684253078,1.3493381699415419,-1.4814962723562828,-1.5626744146200373,-2.11742171408918,-26.164928367478684,-16.130029322153845
+sample,rotation-abc-zxz,1,0.75,0.76272927008422498,0.62967275098621012,0.078983369584771604,0.1245709217726147,1.2443172401061726,-6.913851420330035,-1.2745975807058381,-0.49752690565903268,2.496137839302544,13.278682054130265
+sample,rotation-abc-zxz,1,1.5,0.17041579200993795,0.91574596425923649,0.24896011069323545,0.2653048247962308,3.5511076752265569,1.6944244162004836,-3.0262193686120153,-8.5853820495225737,-19.519924804605083,10.782202482852561
+read,rotation-abc-zxz,1,ok
+sample,rotation-abc-zxz,2,0.125,0.76069789949901689,0.20588464969078005,0.068590591984153293,0.61175611759160342,2.3896490520610443,2.1254389324085663,4.9810419880333772,-0.72575845633745395,6.6156188644654801,-12.677800387851086
+sample,rotation-abc-zxz,2,0.4375,0.46138355221458094,0.26354859907605838,0.34955843980025864,0.77167107684253078,1.3493381699415419,-1.4814962723562828,-1.5626744146200373,-2.11742171408918,-26.164928367478684,-16.130029322153845
+sample,rotation-abc-zxz,2,0.75,0.76272927008422498,0.62967275098621012,0.078983369584771604,0.1245709217726147,1.2443172401061726,-6.913851420330035,-1.2745975807058381,-0.49752690565903268,2.496137839302544,13.278682054130265
+sample,rotation-abc-zxz,2,1.5,0.17041579200993795,0.91574596425923649,0.24896011069323545,0.2653048247962308,3.5511076752265569,1.6944244162004836,-3.0262193686120153,-8.5853820495225737,-19.519924804605083,10.782202482852561
+read,rotation-abc-zxz,2,ok
+write,rotation-abc-zxz,ok
+json,rotation-abc-zxy,0,{ 
+json,rotation-abc-zxy,1,	"fun"	: 
+json,rotation-abc-zxy,2,	{ 
+json,rotation-abc-zxy,3,		"_type"	: "ChFunctionRotationABCFunctions",
+json,rotation-abc-zxy,4,		"_object_ID"	: 1000000001,
+json,rotation-abc-zxy,5,		"_version_ChFunctionRotationABCFunctions"	: 0,
+json,rotation-abc-zxy,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-abc-zxy,7,		"angleA"	: 
+json,rotation-abc-zxy,8,		{ 
+json,rotation-abc-zxy,9,			"_type"	: "ChFunctionSine",
+json,rotation-abc-zxy,10,			"_object_ID"	: 1000000002,
+json,rotation-abc-zxy,11,			"_version_ChFunctionSine"	: 0,
+json,rotation-abc-zxy,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-abc-zxy,13,			"m_ampl"	: 1.5,
+json,rotation-abc-zxy,14,			"m_phase"	: -0.25,
+json,rotation-abc-zxy,15,			"m_shift"	: 0.5,
+json,rotation-abc-zxy,16,			"m_angular_rate"	: 4.71238898038469
+json,rotation-abc-zxy,17,		},
+json,rotation-abc-zxy,18,		"angleB"	: 
+json,rotation-abc-zxy,19,		{ 
+json,rotation-abc-zxy,20,			"_type"	: "ChFunctionRamp",
+json,rotation-abc-zxy,21,			"_object_ID"	: 1000000003,
+json,rotation-abc-zxy,22,			"_version_ChFunctionRamp"	: 0,
+json,rotation-abc-zxy,23,			"m_y0"	: 0.25,
+json,rotation-abc-zxy,24,			"m_ang_coeff"	: 1.5
+json,rotation-abc-zxy,25,		},
+json,rotation-abc-zxy,26,		"angleC"	: 
+json,rotation-abc-zxy,27,		{ 
+json,rotation-abc-zxy,28,			"_type"	: "ChFunctionPoly",
+json,rotation-abc-zxy,29,			"_object_ID"	: 1000000004,
+json,rotation-abc-zxy,30,			"_version_ChFunctionPoly"	: 0,
+json,rotation-abc-zxy,31,			"m_coeffs"	: 
+json,rotation-abc-zxy,32,			[ 
+json,rotation-abc-zxy,33,				0.5,
+json,rotation-abc-zxy,34,				-1.25,
+json,rotation-abc-zxy,35,				0.75,
+json,rotation-abc-zxy,36,				0.125
+json,rotation-abc-zxy,37,			]
+json,rotation-abc-zxy,38,		},
+json,rotation-abc-zxy,39,		"angle_set"	: "CARDAN_ANGLES_ZXY"
+json,rotation-abc-zxy,40,	}
+json,rotation-abc-zxy,41,}
+binary,rotation-abc-zxy,03000000000000007479701e00000000000000436846756e6374696f6e526f746174696f6e41424346756e6374696f6e7303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494402ca9a3b000000000000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494403ca9a3b0000000000000000000000000000d03f000000000000f83f03000000000000007479700e00000000000000436846756e6374696f6e506f6c7903000000000000006f494404ca9a3b00000000000000000400000000000000000000000000e03f000000000000f4bf000000000000e83f000000000000c03f03000000
+sample,rotation-abc-zxy,0,0.125,0.82502418415776757,0.10478239670158324,0.25390249094183798,0.49385146551347997,-0.69622363389945785,1.7679591699521684,6.1820644464573142,11.50308037058298,5.9575080638325613,-12.64186307326352
+sample,rotation-abc-zxy,0,0.4375,0.48187574307814984,0.20416242734685267,0.38953176181408283,0.75787761415068777,1.6026798485431737,-1.8506192635266556,-0.87445280304237039,1.4645339007695064,-25.196154342636888,-18.691685347159584
+sample,rotation-abc-zxy,0,0.75,0.76309562255699359,0.62594253448953685,0.10482871756518869,0.12203259533750456,1.5494536513165156,-6.7768791030402813,-1.3040434878259446,-0.30401490968561884,4.6673667780036272,11.341617612215856
+sample,rotation-abc-zxy,0,1.5,0.035913034106293255,0.64738095748406976,0.6149977318927935,0.44876044793966513,4.3771833531680322,5.4813857868592208,-2.6092422318422259,-0.65423904507564679,-14.851298839967006,14.125173416771283
+sample,rotation-abc-zxy,1,0.125,0.82502418415776757,0.10478239670158324,0.25390249094183798,0.49385146551347997,-0.69622363389945785,1.7679591699521684,6.1820644464573142,11.50308037058298,5.9575080638325613,-12.64186307326352
+sample,rotation-abc-zxy,1,0.4375,0.48187574307814984,0.20416242734685267,0.38953176181408283,0.75787761415068777,1.6026798485431737,-1.8506192635266556,-0.87445280304237039,1.4645339007695064,-25.196154342636888,-18.691685347159584
+sample,rotation-abc-zxy,1,0.75,0.76309562255699359,0.62594253448953685,0.10482871756518869,0.12203259533750456,1.5494536513165156,-6.7768791030402813,-1.3040434878259446,-0.30401490968561884,4.6673667780036272,11.341617612215856
+sample,rotation-abc-zxy,1,1.5,0.035913034106293255,0.64738095748406976,0.6149977318927935,0.44876044793966513,4.3771833531680322,5.4813857868592208,-2.6092422318422259,-0.65423904507564679,-14.851298839967006,14.125173416771283
+read,rotation-abc-zxy,1,ok
+sample,rotation-abc-zxy,2,0.125,0.82502418415776757,0.10478239670158324,0.25390249094183798,0.49385146551347997,-0.69622363389945785,1.7679591699521684,6.1820644464573142,11.50308037058298,5.9575080638325613,-12.64186307326352
+sample,rotation-abc-zxy,2,0.4375,0.48187574307814984,0.20416242734685267,0.38953176181408283,0.75787761415068777,1.6026798485431737,-1.8506192635266556,-0.87445280304237039,1.4645339007695064,-25.196154342636888,-18.691685347159584
+sample,rotation-abc-zxy,2,0.75,0.76309562255699359,0.62594253448953685,0.10482871756518869,0.12203259533750456,1.5494536513165156,-6.7768791030402813,-1.3040434878259446,-0.30401490968561884,4.6673667780036272,11.341617612215856
+sample,rotation-abc-zxy,2,1.5,0.035913034106293255,0.64738095748406976,0.6149977318927935,0.44876044793966513,4.3771833531680322,5.4813857868592208,-2.6092422318422259,-0.65423904507564679,-14.851298839967006,14.125173416771283
+read,rotation-abc-zxy,2,ok
+write,rotation-abc-zxy,ok
+json,rotation-abc-zyx,0,{ 
+json,rotation-abc-zyx,1,	"fun"	: 
+json,rotation-abc-zyx,2,	{ 
+json,rotation-abc-zyx,3,		"_type"	: "ChFunctionRotationABCFunctions",
+json,rotation-abc-zyx,4,		"_object_ID"	: 1000000001,
+json,rotation-abc-zyx,5,		"_version_ChFunctionRotationABCFunctions"	: 0,
+json,rotation-abc-zyx,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-abc-zyx,7,		"angleA"	: 
+json,rotation-abc-zyx,8,		{ 
+json,rotation-abc-zyx,9,			"_type"	: "ChFunctionSine",
+json,rotation-abc-zyx,10,			"_object_ID"	: 1000000002,
+json,rotation-abc-zyx,11,			"_version_ChFunctionSine"	: 0,
+json,rotation-abc-zyx,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-abc-zyx,13,			"m_ampl"	: 1.5,
+json,rotation-abc-zyx,14,			"m_phase"	: -0.25,
+json,rotation-abc-zyx,15,			"m_shift"	: 0.5,
+json,rotation-abc-zyx,16,			"m_angular_rate"	: 4.71238898038469
+json,rotation-abc-zyx,17,		},
+json,rotation-abc-zyx,18,		"angleB"	: 
+json,rotation-abc-zyx,19,		{ 
+json,rotation-abc-zyx,20,			"_type"	: "ChFunctionRamp",
+json,rotation-abc-zyx,21,			"_object_ID"	: 1000000003,
+json,rotation-abc-zyx,22,			"_version_ChFunctionRamp"	: 0,
+json,rotation-abc-zyx,23,			"m_y0"	: 0.25,
+json,rotation-abc-zyx,24,			"m_ang_coeff"	: 1.5
+json,rotation-abc-zyx,25,		},
+json,rotation-abc-zyx,26,		"angleC"	: 
+json,rotation-abc-zyx,27,		{ 
+json,rotation-abc-zyx,28,			"_type"	: "ChFunctionPoly",
+json,rotation-abc-zyx,29,			"_object_ID"	: 1000000004,
+json,rotation-abc-zyx,30,			"_version_ChFunctionPoly"	: 0,
+json,rotation-abc-zyx,31,			"m_coeffs"	: 
+json,rotation-abc-zyx,32,			[ 
+json,rotation-abc-zyx,33,				0.5,
+json,rotation-abc-zyx,34,				-1.25,
+json,rotation-abc-zyx,35,				0.75,
+json,rotation-abc-zyx,36,				0.125
+json,rotation-abc-zyx,37,			]
+json,rotation-abc-zyx,38,		},
+json,rotation-abc-zyx,39,		"angle_set"	: "CARDAN_ANGLES_ZYX"
+json,rotation-abc-zyx,40,	}
+json,rotation-abc-zyx,41,}
+binary,rotation-abc-zyx,03000000000000007479701e00000000000000436846756e6374696f6e526f746174696f6e41424346756e6374696f6e7303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494402ca9a3b000000000000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494403ca9a3b0000000000000000000000000000d03f000000000000f83f03000000000000007479700e00000000000000436846756e6374696f6e506f6c7903000000000000006f494404ca9a3b00000000000000000400000000000000000000000000e03f000000000000f4bf000000000000e83f000000000000c03f04000000
+sample,rotation-abc-zyx,0,0.125,0.82502418415776757,0.10478239670158324,-0.49385146551347997,0.25390249094183798,-0.69622363389922892,-6.1820644464573844,1.7679591699520314,11.503080372872883,12.641863072558799,5.9575080624618479
+sample,rotation-abc-zyx,0,0.4375,-0.4818757430781499,-0.20416242734685269,0.75787761415068766,-0.38953176181408289,1.6026798485414266,0.87445280304044848,-1.850619263525884,1.4645338658259801,18.691685308723088,-25.196154327206575
+sample,rotation-abc-zyx,0,0.75,0.76309562255699359,0.62594253448953685,-0.12203259533750456,0.10482871756518869,1.5494536513164139,1.3040434878254237,-6.7768791030409163,-0.3040149413013814,-11.34161760989185,4.667366766438886
+sample,rotation-abc-zyx,0,1.5,0.035913034106293255,0.64738095748406976,-0.44876044793966513,0.6149977318927935,4.3771833531680322,2.6092422318422259,5.4813857868592208,-0.65423904507564679,-14.125173416771283,-14.851298839967006
+sample,rotation-abc-zyx,1,0.125,0.82502418415776757,0.10478239670158324,-0.49385146551347997,0.25390249094183798,-0.69622363389922892,-6.1820644464573844,1.7679591699520314,11.503080372872883,12.641863072558799,5.9575080624618479
+sample,rotation-abc-zyx,1,0.4375,-0.4818757430781499,-0.20416242734685269,0.75787761415068766,-0.38953176181408289,1.6026798485414266,0.87445280304044848,-1.850619263525884,1.4645338658259801,18.691685308723088,-25.196154327206575
+sample,rotation-abc-zyx,1,0.75,0.76309562255699359,0.62594253448953685,-0.12203259533750456,0.10482871756518869,1.5494536513164139,1.3040434878254237,-6.7768791030409163,-0.3040149413013814,-11.34161760989185,4.667366766438886
+sample,rotation-abc-zyx,1,1.5,0.035913034106293255,0.64738095748406976,-0.44876044793966513,0.6149977318927935,4.3771833531680322,2.6092422318422259,5.4813857868592208,-0.65423904507564679,-14.125173416771283,-14.851298839967006
+read,rotation-abc-zyx,1,ok
+sample,rotation-abc-zyx,2,0.125,0.82502418415776757,0.10478239670158324,-0.49385146551347997,0.25390249094183798,-0.69622363389922892,-6.1820644464573844,1.7679591699520314,11.503080372872883,12.641863072558799,5.9575080624618479
+sample,rotation-abc-zyx,2,0.4375,-0.4818757430781499,-0.20416242734685269,0.75787761415068766,-0.38953176181408289,1.6026798485414266,0.87445280304044848,-1.850619263525884,1.4645338658259801,18.691685308723088,-25.196154327206575
+sample,rotation-abc-zyx,2,0.75,0.76309562255699359,0.62594253448953685,-0.12203259533750456,0.10482871756518869,1.5494536513164139,1.3040434878254237,-6.7768791030409163,-0.3040149413013814,-11.34161760989185,4.667366766438886
+sample,rotation-abc-zyx,2,1.5,0.035913034106293255,0.64738095748406976,-0.44876044793966513,0.6149977318927935,4.3771833531680322,2.6092422318422259,5.4813857868592208,-0.65423904507564679,-14.125173416771283,-14.851298839967006
+read,rotation-abc-zyx,2,ok
+write,rotation-abc-zyx,ok
+json,rotation-abc-xyz,0,{ 
+json,rotation-abc-xyz,1,	"fun"	: 
+json,rotation-abc-xyz,2,	{ 
+json,rotation-abc-xyz,3,		"_type"	: "ChFunctionRotationABCFunctions",
+json,rotation-abc-xyz,4,		"_object_ID"	: 1000000001,
+json,rotation-abc-xyz,5,		"_version_ChFunctionRotationABCFunctions"	: 0,
+json,rotation-abc-xyz,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-abc-xyz,7,		"angleA"	: 
+json,rotation-abc-xyz,8,		{ 
+json,rotation-abc-xyz,9,			"_type"	: "ChFunctionSine",
+json,rotation-abc-xyz,10,			"_object_ID"	: 1000000002,
+json,rotation-abc-xyz,11,			"_version_ChFunctionSine"	: 0,
+json,rotation-abc-xyz,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-abc-xyz,13,			"m_ampl"	: 1.5,
+json,rotation-abc-xyz,14,			"m_phase"	: -0.25,
+json,rotation-abc-xyz,15,			"m_shift"	: 0.5,
+json,rotation-abc-xyz,16,			"m_angular_rate"	: 4.71238898038469
+json,rotation-abc-xyz,17,		},
+json,rotation-abc-xyz,18,		"angleB"	: 
+json,rotation-abc-xyz,19,		{ 
+json,rotation-abc-xyz,20,			"_type"	: "ChFunctionRamp",
+json,rotation-abc-xyz,21,			"_object_ID"	: 1000000003,
+json,rotation-abc-xyz,22,			"_version_ChFunctionRamp"	: 0,
+json,rotation-abc-xyz,23,			"m_y0"	: 0.25,
+json,rotation-abc-xyz,24,			"m_ang_coeff"	: 1.5
+json,rotation-abc-xyz,25,		},
+json,rotation-abc-xyz,26,		"angleC"	: 
+json,rotation-abc-xyz,27,		{ 
+json,rotation-abc-xyz,28,			"_type"	: "ChFunctionPoly",
+json,rotation-abc-xyz,29,			"_object_ID"	: 1000000004,
+json,rotation-abc-xyz,30,			"_version_ChFunctionPoly"	: 0,
+json,rotation-abc-xyz,31,			"m_coeffs"	: 
+json,rotation-abc-xyz,32,			[ 
+json,rotation-abc-xyz,33,				0.5,
+json,rotation-abc-xyz,34,				-1.25,
+json,rotation-abc-xyz,35,				0.75,
+json,rotation-abc-xyz,36,				0.125
+json,rotation-abc-xyz,37,			]
+json,rotation-abc-xyz,38,		},
+json,rotation-abc-xyz,39,		"angle_set"	: "CARDAN_ANGLES_XYZ"
+json,rotation-abc-xyz,40,	}
+json,rotation-abc-xyz,41,}
+binary,rotation-abc-xyz,03000000000000007479701e00000000000000436846756e6374696f6e526f746174696f6e41424346756e6374696f6e7303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494402ca9a3b000000000000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494403ca9a3b0000000000000000000000000000d03f000000000000f83f03000000000000007479700e00000000000000436846756e6374696f6e506f6c7903000000000000006f494404ca9a3b00000000000000000400000000000000000000000000e03f000000000000f4bf000000000000e83f000000000000c03f05000000
+sample,rotation-abc-xyz,0,0.125,0.86180015248821373,-0.42644421863391868,-0.27021093434953064,-0.049314060093970158,-5.1374369209628767,-3.5084740346303169,3.8810809181673998,9.670383561353546,10.399126996387528,2.7700086548601792
+sample,rotation-abc-xyz,0,0.4375,0.52076972394378662,-0.73169775482870658,-0.28404078993962728,0.33576497710841546,1.1952019183753166,-1.3801241886069662,-0.80685677280061596,17.134747547130075,1.2970714136661199,-28.852404516757019
+sample,rotation-abc-xyz,0,0.75,0.76645948658089824,-0.098725573792197582,-0.63003910345897862,0.076445043149661482,1.4153589531117143,-1.4484802620526565,-6.9489603445289099,-11.083982602699866,-0.29445013251240904,0.54236700662594739
+sample,rotation-abc-xyz,0,1.5,-0.43878079878510468,-0.10073279640332725,0.78124320635559175,-0.43241573383666976,4.6198175630256078,2.1506196353660219,1.7936234702791447,-10.019604312031522,3.0523801282888652,-20.101299570770024
+sample,rotation-abc-xyz,1,0.125,0.86180015248821373,-0.42644421863391868,-0.27021093434953064,-0.049314060093970158,-5.1374369209628767,-3.5084740346303169,3.8810809181673998,9.670383561353546,10.399126996387528,2.7700086548601792
+sample,rotation-abc-xyz,1,0.4375,0.52076972394378662,-0.73169775482870658,-0.28404078993962728,0.33576497710841546,1.1952019183753166,-1.3801241886069662,-0.80685677280061596,17.134747547130075,1.2970714136661199,-28.852404516757019
+sample,rotation-abc-xyz,1,0.75,0.76645948658089824,-0.098725573792197582,-0.63003910345897862,0.076445043149661482,1.4153589531117143,-1.4484802620526565,-6.9489603445289099,-11.083982602699866,-0.29445013251240904,0.54236700662594739
+sample,rotation-abc-xyz,1,1.5,-0.43878079878510468,-0.10073279640332725,0.78124320635559175,-0.43241573383666976,4.6198175630256078,2.1506196353660219,1.7936234702791447,-10.019604312031522,3.0523801282888652,-20.101299570770024
+read,rotation-abc-xyz,1,ok
+sample,rotation-abc-xyz,2,0.125,0.86180015248821373,-0.42644421863391868,-0.27021093434953064,-0.049314060093970158,-5.1374369209628767,-3.5084740346303169,3.8810809181673998,9.670383561353546,10.399126996387528,2.7700086548601792
+sample,rotation-abc-xyz,2,0.4375,0.52076972394378662,-0.73169775482870658,-0.28404078993962728,0.33576497710841546,1.1952019183753166,-1.3801241886069662,-0.80685677280061596,17.134747547130075,1.2970714136661199,-28.852404516757019
+sample,rotation-abc-xyz,2,0.75,0.76645948658089824,-0.098725573792197582,-0.63003910345897862,0.076445043149661482,1.4153589531117143,-1.4484802620526565,-6.9489603445289099,-11.083982602699866,-0.29445013251240904,0.54236700662594739
+sample,rotation-abc-xyz,2,1.5,-0.43878079878510468,-0.10073279640332725,0.78124320635559175,-0.43241573383666976,4.6198175630256078,2.1506196353660219,1.7936234702791447,-10.019604312031522,3.0523801282888652,-20.101299570770024
+read,rotation-abc-xyz,2,ok
+write,rotation-abc-xyz,ok
+json,rotation-axis-default,0,{ 
+json,rotation-axis-default,1,	"fun"	: 
+json,rotation-axis-default,2,	{ 
+json,rotation-axis-default,3,		"_type"	: "ChFunctionRotationAxis",
+json,rotation-axis-default,4,		"_object_ID"	: 1000000001,
+json,rotation-axis-default,5,		"_version_ChFunctionRotationAxis"	: 0,
+json,rotation-axis-default,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-axis-default,7,		"fangle"	: 
+json,rotation-axis-default,8,		{ 
+json,rotation-axis-default,9,			"_type"	: "ChFunctionConst",
+json,rotation-axis-default,10,			"_object_ID"	: 1000000002,
+json,rotation-axis-default,11,			"_version_ChFunctionConst"	: 0,
+json,rotation-axis-default,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-axis-default,13,			"m_constant"	: 0
+json,rotation-axis-default,14,		},
+json,rotation-axis-default,15,		"axis"	: 
+json,rotation-axis-default,16,		{
+json,rotation-axis-default,17,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,rotation-axis-default,18,			"x"	: 0,
+json,rotation-axis-default,19,			"y"	: 0,
+json,rotation-axis-default,20,			"z"	: 1
+json,rotation-axis-default,21,		}
+json,rotation-axis-default,22,	}
+json,rotation-axis-default,23,}
+binary,rotation-axis-default,03000000000000007479701600000000000000436846756e6374696f6e526f746174696f6e4178697303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494402ca9a3b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f03f
+sample,rotation-axis-default,0,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,0,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,0,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,0,1.5,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,1,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,1,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,1,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,1,1.5,1,0,0,0,0,0,0,0,0,0
+read,rotation-axis-default,1,ok
+sample,rotation-axis-default,2,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,2,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,2,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-axis-default,2,1.5,1,0,0,0,0,0,0,0,0,0
+read,rotation-axis-default,2,ok
+write,rotation-axis-default,ok
+json,rotation-axis,0,{ 
+json,rotation-axis,1,	"fun"	: 
+json,rotation-axis,2,	{ 
+json,rotation-axis,3,		"_type"	: "ChFunctionRotationAxis",
+json,rotation-axis,4,		"_object_ID"	: 1000000001,
+json,rotation-axis,5,		"_version_ChFunctionRotationAxis"	: 0,
+json,rotation-axis,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-axis,7,		"fangle"	: 
+json,rotation-axis,8,		{ 
+json,rotation-axis,9,			"_type"	: "ChFunctionSine",
+json,rotation-axis,10,			"_object_ID"	: 1000000002,
+json,rotation-axis,11,			"_version_ChFunctionSine"	: 0,
+json,rotation-axis,12,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-axis,13,			"m_ampl"	: 1.5,
+json,rotation-axis,14,			"m_phase"	: -0.25,
+json,rotation-axis,15,			"m_shift"	: 0.5,
+json,rotation-axis,16,			"m_angular_rate"	: 4.71238898038469
+json,rotation-axis,17,		},
+json,rotation-axis,18,		"axis"	: 
+json,rotation-axis,19,		{
+json,rotation-axis,20,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,rotation-axis,21,			"x"	: 0.6,
+json,rotation-axis,22,			"y"	: 0,
+json,rotation-axis,23,			"z"	: 0.8
+json,rotation-axis,24,		}
+json,rotation-axis,25,	}
+json,rotation-axis,26,}
+binary,rotation-axis,03000000000000007479701600000000000000436846756e6374696f6e526f746174696f6e4178697303000000000000006f494401ca9a3b00000000000000000000000003000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494402ca9a3b000000000000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124000000000333333333333e33f00000000000000009a9999999999e93f
+sample,rotation-axis,0,0.125,0.87784969595994877,0.28736173730872583,0,0.38314898307830114,3.9997078162301429,0,5.3329437549735239,-6.647127264785694,-0,-8.8628363530475927
+sample,rotation-axis,0,0.4375,0.55839425276416732,0.49774542594862786,0,0.66366056793150385,-1.0117320408578214,-0,-1.3489760544770955,-19.408952310063231,-0,-25.878603080084311
+sample,rotation-axis,0,0.75,0.98974460809093379,0.08570892527486626,0,0.11427856703315503,-4.1980419790794903,-0,-5.5973893054393207,2.8423072603352577,0,3.7897430137803441
+sample,rotation-axis,0,1.5,0.80647074467776758,0.35476439741383198,0,0.47301919655177599,3.6476671250650554,0,4.8635561667534084,-10.196501896202326,-0,-13.595335861603102
+sample,rotation-axis,1,0.125,0.87784969595994877,0.28736173730872583,0,0.38314898307830114,3.9997078162301429,0,5.3329437549735239,-6.647127264785694,-0,-8.8628363530475927
+sample,rotation-axis,1,0.4375,0.55839425276416732,0.49774542594862786,0,0.66366056793150385,-1.0117320408578214,-0,-1.3489760544770955,-19.408952310063231,-0,-25.878603080084311
+sample,rotation-axis,1,0.75,0.98974460809093379,0.08570892527486626,0,0.11427856703315503,-4.1980419790794903,-0,-5.5973893054393207,2.8423072603352577,0,3.7897430137803441
+sample,rotation-axis,1,1.5,0.80647074467776758,0.35476439741383198,0,0.47301919655177599,3.6476671250650554,0,4.8635561667534084,-10.196501896202326,-0,-13.595335861603102
+read,rotation-axis,1,ok
+sample,rotation-axis,2,0.125,0.87784969595994877,0.28736173730872583,0,0.38314898307830114,3.9997078162301429,0,5.3329437549735239,-6.647127264785694,-0,-8.8628363530475927
+sample,rotation-axis,2,0.4375,0.55839425276416732,0.49774542594862786,0,0.66366056793150385,-1.0117320408578214,-0,-1.3489760544770955,-19.408952310063231,-0,-25.878603080084311
+sample,rotation-axis,2,0.75,0.98974460809093379,0.08570892527486626,0,0.11427856703315503,-4.1980419790794903,-0,-5.5973893054393207,2.8423072603352577,0,3.7897430137803441
+sample,rotation-axis,2,1.5,0.80647074467776758,0.35476439741383198,0,0.47301919655177599,3.6476671250650554,0,4.8635561667534084,-10.196501896202326,-0,-13.595335861603102
+read,rotation-axis,2,ok
+refused,rotation-axis,"ChFunction,"ChFunctionNone,Cannot call CallConstructorDefault(). Class ChFunctionNoneRotationAxis not registered, and is without default constructor.
+refused,rotation-axis,"_object_ID","_object",Missing _object_ID for entry: 'fun'
+refused,rotation-axis,"fun","function",Cannot find 'fun'
+refused,rotation-axis,"m_,"n_,Cannot find 'm_ampl'
+refused,rotation-axis,"m_ampl"~: ,"m_ampl"~: "text", "rest"~: ,Invalid number after 'm_ampl'
+write,rotation-axis,ok
+json,rotation-bspline-default,0,{ 
+json,rotation-bspline-default,1,	"fun"	: 
+json,rotation-bspline-default,2,	{ 
+json,rotation-bspline-default,3,		"_type"	: "ChFunctionRotationBSpline",
+json,rotation-bspline-default,4,		"_object_ID"	: 1000000001,
+json,rotation-bspline-default,5,		"_version_ChFunctionRotationBSpline"	: 0,
+json,rotation-bspline-default,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-bspline-default,7,		"rotations"	: 
+json,rotation-bspline-default,8,		[ 
+json,rotation-bspline-default,9,			{
+json,rotation-bspline-default,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-bspline-default,11,				"e0"	: 1,
+json,rotation-bspline-default,12,				"e1"	: 0,
+json,rotation-bspline-default,13,				"e2"	: 0,
+json,rotation-bspline-default,14,				"e3"	: 0
+json,rotation-bspline-default,15,			},
+json,rotation-bspline-default,16,			{
+json,rotation-bspline-default,17,				"e0"	: 1,
+json,rotation-bspline-default,18,				"e1"	: 0,
+json,rotation-bspline-default,19,				"e2"	: 0,
+json,rotation-bspline-default,20,				"e3"	: 0
+json,rotation-bspline-default,21,			}
+json,rotation-bspline-default,22,		],
+json,rotation-bspline-default,23,		"p"	: 1,
+json,rotation-bspline-default,24,		"space_fx"	: 
+json,rotation-bspline-default,25,		{ 
+json,rotation-bspline-default,26,			"_type"	: "ChFunctionRamp",
+json,rotation-bspline-default,27,			"_object_ID"	: 1000000002,
+json,rotation-bspline-default,28,			"_version_ChFunctionRamp"	: 0,
+json,rotation-bspline-default,29,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-bspline-default,30,			"m_y0"	: 0,
+json,rotation-bspline-default,31,			"m_ang_coeff"	: 1
+json,rotation-bspline-default,32,		},
+json,rotation-bspline-default,33,		"closed"	: false
+json,rotation-bspline-default,34,	}
+json,rotation-bspline-default,35,}
+binary,rotation-bspline-default,03000000000000007479701900000000000000436846756e6374696f6e526f746174696f6e4253706c696e6503000000000000006f494401ca9a3b000000000000000000000000020000000000000000000000000000000000f03f000000000000000000000000000000000000000000000000000000000000f03f0000000000000000000000000000000000000000000000000100000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b0000000000000000000000000000000000000000000000000000f03f00
+sample,rotation-bspline-default,0,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-bspline-default,0,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-bspline-default,0,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-bspline-default,0,1.5,1,0,0,0,0,0,0,0,0,0
+knots,rotation-bspline-default,1,4,4
+read,rotation-bspline-default,1,ok
+knots,rotation-bspline-default,2,4,4
+read,rotation-bspline-default,2,ok
+write,rotation-bspline-default,ok
+json,rotation-bspline,0,{ 
+json,rotation-bspline,1,	"fun"	: 
+json,rotation-bspline,2,	{ 
+json,rotation-bspline,3,		"_type"	: "ChFunctionRotationBSpline",
+json,rotation-bspline,4,		"_object_ID"	: 1000000001,
+json,rotation-bspline,5,		"_version_ChFunctionRotationBSpline"	: 0,
+json,rotation-bspline,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-bspline,7,		"rotations"	: 
+json,rotation-bspline,8,		[ 
+json,rotation-bspline,9,			{
+json,rotation-bspline,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-bspline,11,				"e0"	: 0.9887710779360422,
+json,rotation-bspline,12,				"e1"	: -0.14497628345498687,
+json,rotation-bspline,13,				"e2"	: -0,
+json,rotation-bspline,14,				"e3"	: 0.036244070863746716
+json,rotation-bspline,15,			},
+json,rotation-bspline,16,			{
+json,rotation-bspline,17,				"e0"	: 0.9987502603949663,
+json,rotation-bspline,18,				"e1"	: 0.043625395495979886,
+json,rotation-bspline,19,				"e2"	: 0.021812697747989943,
+json,rotation-bspline,20,				"e3"	: -0.010906348873994972
+json,rotation-bspline,21,			},
+json,rotation-bspline,22,			{
+json,rotation-bspline,23,				"e0"	: 0.9689124217106447,
+json,rotation-bspline,24,				"e1"	: 0.17227000520474534,
+json,rotation-bspline,25,				"e2"	: 0.17227000520474534,
+json,rotation-bspline,26,				"e3"	: -0.043067501301186334
+json,rotation-bspline,27,			},
+json,rotation-bspline,28,			{
+json,rotation-bspline,29,				"e0"	: 0.9004471023526769,
+json,rotation-bspline,30,				"e1"	: 0.2389884442550453,
+json,rotation-bspline,31,				"e2"	: 0.358482666382568,
+json,rotation-bspline,32,				"e3"	: -0.05974711106376133
+json,rotation-bspline,33,			},
+json,rotation-bspline,34,			{
+json,rotation-bspline,35,				"e0"	: 0.7960837985490559,
+json,rotation-bspline,36,				"e1"	: 0.26897173588268425,
+json,rotation-bspline,37,				"e2"	: 0.5379434717653685,
+json,rotation-bspline,38,				"e3"	: -0.06724293397067106
+json,rotation-bspline,39,			}
+json,rotation-bspline,40,		],
+json,rotation-bspline,41,		"p"	: 3,
+json,rotation-bspline,42,		"space_fx"	: 
+json,rotation-bspline,43,		{ 
+json,rotation-bspline,44,			"_type"	: "ChFunctionRamp",
+json,rotation-bspline,45,			"_object_ID"	: 1000000002,
+json,rotation-bspline,46,			"_version_ChFunctionRamp"	: 0,
+json,rotation-bspline,47,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-bspline,48,			"m_y0"	: 0,
+json,rotation-bspline,49,			"m_ang_coeff"	: 1
+json,rotation-bspline,50,		},
+json,rotation-bspline,51,		"closed"	: false
+json,rotation-bspline,52,	}
+json,rotation-bspline,53,}
+binary,rotation-bspline,03000000000000007479701900000000000000436846756e6374696f6e526f746174696f6e4253706c696e6503000000000000006f494401ca9a3b00000000000000000000000005000000000000000000000037e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bfa1ee7d9f5401ef3f24d3378bf10cc63f24d3378bf10cc63f24d3378bf10ca6bf2d3f0c7176d0ec3f654219602c97ce3fccf1124861f1d63f654219602c97aebfc298f4ba8479e93fd1864a3ad536d13fd1864a3ad536e13fd1864a3ad536b1bf0300000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b0000000000000000000000000000000000000000000000000000f03f00
+sample,rotation-bspline,0,0.125,0.99932897845198032,-0.025396202825252186,0.025859750574095314,0.0052819511949154362,1.6181034813637603,0.55530229846196211,-0.36294250359929198,-4.616252731339956,2.1060304119256763,1.2401777997102834
+sample,rotation-bspline,0,0.4375,0.97796058966284793,0.13888480540534826,0.15176647349272065,-0.035651555609769014,0.67015925305071322,1.0020074300810835,-0.20594256752916271,-1.3858329518690906,0.74619441483348525,-0.042080245243264147
+sample,rotation-bspline,0,0.75,0.91685773530197634,0.22204414124668437,0.3269803657140109,-0.056143859793262259,0.49646505440702615,1.4476604421340036,-0.28968659426860155,-0.16463222143080508,2.740210409552323,-0.6456742548027955
+sample,rotation-bspline,0,1.5,-0.10969817097981796,0.23266619979378281,0.96127937707119759,-0.098867132935125973,1.6154404817422814,5.9681939757535885,-1.0854869693678788,0.4008582617955847,10.891111399177374,2.3716286274961123
+knots,rotation-bspline,1,9,4
+read,rotation-bspline,1,ok
+knots,rotation-bspline,2,9,4
+read,rotation-bspline,2,ok
+write,rotation-bspline,ok
+json,rotation-bspline-closed,0,{ 
+json,rotation-bspline-closed,1,	"fun"	: 
+json,rotation-bspline-closed,2,	{ 
+json,rotation-bspline-closed,3,		"_type"	: "ChFunctionRotationBSpline",
+json,rotation-bspline-closed,4,		"_object_ID"	: 1000000001,
+json,rotation-bspline-closed,5,		"_version_ChFunctionRotationBSpline"	: 0,
+json,rotation-bspline-closed,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-bspline-closed,7,		"rotations"	: 
+json,rotation-bspline-closed,8,		[ 
+json,rotation-bspline-closed,9,			{
+json,rotation-bspline-closed,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-bspline-closed,11,				"e0"	: 0.9887710779360422,
+json,rotation-bspline-closed,12,				"e1"	: -0.14497628345498687,
+json,rotation-bspline-closed,13,				"e2"	: -0,
+json,rotation-bspline-closed,14,				"e3"	: 0.036244070863746716
+json,rotation-bspline-closed,15,			},
+json,rotation-bspline-closed,16,			{
+json,rotation-bspline-closed,17,				"e0"	: 0.9987502603949663,
+json,rotation-bspline-closed,18,				"e1"	: 0.043625395495979886,
+json,rotation-bspline-closed,19,				"e2"	: 0.021812697747989943,
+json,rotation-bspline-closed,20,				"e3"	: -0.010906348873994972
+json,rotation-bspline-closed,21,			},
+json,rotation-bspline-closed,22,			{
+json,rotation-bspline-closed,23,				"e0"	: 0.9689124217106447,
+json,rotation-bspline-closed,24,				"e1"	: 0.17227000520474534,
+json,rotation-bspline-closed,25,				"e2"	: 0.17227000520474534,
+json,rotation-bspline-closed,26,				"e3"	: -0.043067501301186334
+json,rotation-bspline-closed,27,			},
+json,rotation-bspline-closed,28,			{
+json,rotation-bspline-closed,29,				"e0"	: 0.9004471023526769,
+json,rotation-bspline-closed,30,				"e1"	: 0.2389884442550453,
+json,rotation-bspline-closed,31,				"e2"	: 0.358482666382568,
+json,rotation-bspline-closed,32,				"e3"	: -0.05974711106376133
+json,rotation-bspline-closed,33,			},
+json,rotation-bspline-closed,34,			{
+json,rotation-bspline-closed,35,				"e0"	: 0.7960837985490559,
+json,rotation-bspline-closed,36,				"e1"	: 0.26897173588268425,
+json,rotation-bspline-closed,37,				"e2"	: 0.5379434717653685,
+json,rotation-bspline-closed,38,				"e3"	: -0.06724293397067106
+json,rotation-bspline-closed,39,			},
+json,rotation-bspline-closed,40,			{
+json,rotation-bspline-closed,41,				"e0"	: 0.9887710779360422,
+json,rotation-bspline-closed,42,				"e1"	: -0.14497628345498687,
+json,rotation-bspline-closed,43,				"e2"	: -0,
+json,rotation-bspline-closed,44,				"e3"	: 0.036244070863746716
+json,rotation-bspline-closed,45,			},
+json,rotation-bspline-closed,46,			{
+json,rotation-bspline-closed,47,				"e0"	: 0.9987502603949663,
+json,rotation-bspline-closed,48,				"e1"	: 0.043625395495979886,
+json,rotation-bspline-closed,49,				"e2"	: 0.021812697747989943,
+json,rotation-bspline-closed,50,				"e3"	: -0.010906348873994972
+json,rotation-bspline-closed,51,			}
+json,rotation-bspline-closed,52,		],
+json,rotation-bspline-closed,53,		"p"	: 2,
+json,rotation-bspline-closed,54,		"space_fx"	: 
+json,rotation-bspline-closed,55,		{ 
+json,rotation-bspline-closed,56,			"_type"	: "ChFunctionRamp",
+json,rotation-bspline-closed,57,			"_object_ID"	: 1000000002,
+json,rotation-bspline-closed,58,			"_version_ChFunctionRamp"	: 0,
+json,rotation-bspline-closed,59,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-bspline-closed,60,			"m_y0"	: 0.0625,
+json,rotation-bspline-closed,61,			"m_ang_coeff"	: 0.5
+json,rotation-bspline-closed,62,		},
+json,rotation-bspline-closed,63,		"closed"	: true
+json,rotation-bspline-closed,64,	}
+json,rotation-bspline-closed,65,}
+binary,rotation-bspline-closed,03000000000000007479701900000000000000436846756e6374696f6e526f746174696f6e4253706c696e6503000000000000006f494401ca9a3b00000000000000000000000007000000000000000000000037e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bfa1ee7d9f5401ef3f24d3378bf10cc63f24d3378bf10cc63f24d3378bf10ca6bf2d3f0c7176d0ec3f654219602c97ce3fccf1124861f1d63f654219602c97aebfc298f4ba8479e93fd1864a3ad536d13fd1864a3ad536e13fd1864a3ad536b1bf37e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bf0200000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b000000000000000000000000000000000000b03f000000000000e03f01
+sample,rotation-bspline-closed,0,0.125,0.9970940694406536,0.055705925505700547,0.049956361836868537,-0.014304840504330849,0.76527322437601952,0.51705920709047282,-0.1774421438610094,-0.75215623822619249,1.6341512045954965,0.12168645356838742
+sample,rotation-bspline-closed,0,0.4375,0.97362649368266863,0.15584521214681271,0.16195303819297227,-0.039178234648498539,0.53137081728652391,0.84580603920936648,-0.18249058143927088,-0.72240017262150513,0.5320690669806909,0.012139002326124942
+sample,rotation-bspline-closed,0,0.75,0.92635021600628054,0.21866870151390055,0.30177277286385673,-0.054703471931873006,0.33310617821909672,0.9748465859321449,-0.20424485397707193,-0.34769165674306607,0.09054553486726373,-0.048755280144611265
+sample,rotation-bspline-closed,0,1.5,0.96618342742262964,0.041013035846564509,0.25436292805343214,-0.010344868128350398,-1.9962913889163032,-2.721898703891882,0.077056005744443212,7.8939904684111495,7.5258803784323778,-0.64556751820417024
+knots,rotation-bspline-closed,1,10,4
+read,rotation-bspline-closed,1,ok
+knots,rotation-bspline-closed,2,10,4
+read,rotation-bspline-closed,2,ok
+write,rotation-bspline-closed,ok
+json,rotation-bspline-knots,0,{ 
+json,rotation-bspline-knots,1,	"fun"	: 
+json,rotation-bspline-knots,2,	{ 
+json,rotation-bspline-knots,3,		"_type"	: "ChFunctionRotationBSpline",
+json,rotation-bspline-knots,4,		"_object_ID"	: 1000000001,
+json,rotation-bspline-knots,5,		"_version_ChFunctionRotationBSpline"	: 0,
+json,rotation-bspline-knots,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-bspline-knots,7,		"rotations"	: 
+json,rotation-bspline-knots,8,		[ 
+json,rotation-bspline-knots,9,			{
+json,rotation-bspline-knots,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-bspline-knots,11,				"e0"	: 0.9887710779360422,
+json,rotation-bspline-knots,12,				"e1"	: -0.14497628345498687,
+json,rotation-bspline-knots,13,				"e2"	: -0,
+json,rotation-bspline-knots,14,				"e3"	: 0.036244070863746716
+json,rotation-bspline-knots,15,			},
+json,rotation-bspline-knots,16,			{
+json,rotation-bspline-knots,17,				"e0"	: 0.9987502603949663,
+json,rotation-bspline-knots,18,				"e1"	: 0.043625395495979886,
+json,rotation-bspline-knots,19,				"e2"	: 0.021812697747989943,
+json,rotation-bspline-knots,20,				"e3"	: -0.010906348873994972
+json,rotation-bspline-knots,21,			},
+json,rotation-bspline-knots,22,			{
+json,rotation-bspline-knots,23,				"e0"	: 0.9689124217106447,
+json,rotation-bspline-knots,24,				"e1"	: 0.17227000520474534,
+json,rotation-bspline-knots,25,				"e2"	: 0.17227000520474534,
+json,rotation-bspline-knots,26,				"e3"	: -0.043067501301186334
+json,rotation-bspline-knots,27,			},
+json,rotation-bspline-knots,28,			{
+json,rotation-bspline-knots,29,				"e0"	: 0.9004471023526769,
+json,rotation-bspline-knots,30,				"e1"	: 0.2389884442550453,
+json,rotation-bspline-knots,31,				"e2"	: 0.358482666382568,
+json,rotation-bspline-knots,32,				"e3"	: -0.05974711106376133
+json,rotation-bspline-knots,33,			},
+json,rotation-bspline-knots,34,			{
+json,rotation-bspline-knots,35,				"e0"	: 0.7960837985490559,
+json,rotation-bspline-knots,36,				"e1"	: 0.26897173588268425,
+json,rotation-bspline-knots,37,				"e2"	: 0.5379434717653685,
+json,rotation-bspline-knots,38,				"e3"	: -0.06724293397067106
+json,rotation-bspline-knots,39,			}
+json,rotation-bspline-knots,40,		],
+json,rotation-bspline-knots,41,		"p"	: 2,
+json,rotation-bspline-knots,42,		"space_fx"	: 
+json,rotation-bspline-knots,43,		{ 
+json,rotation-bspline-knots,44,			"_type"	: "ChFunctionRamp",
+json,rotation-bspline-knots,45,			"_object_ID"	: 1000000002,
+json,rotation-bspline-knots,46,			"_version_ChFunctionRamp"	: 0,
+json,rotation-bspline-knots,47,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-bspline-knots,48,			"m_y0"	: 0,
+json,rotation-bspline-knots,49,			"m_ang_coeff"	: 1
+json,rotation-bspline-knots,50,		},
+json,rotation-bspline-knots,51,		"closed"	: false
+json,rotation-bspline-knots,52,	}
+json,rotation-bspline-knots,53,}
+binary,rotation-bspline-knots,03000000000000007479701900000000000000436846756e6374696f6e526f746174696f6e4253706c696e6503000000000000006f494401ca9a3b00000000000000000000000005000000000000000000000037e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bfa1ee7d9f5401ef3f24d3378bf10cc63f24d3378bf10cc63f24d3378bf10ca6bf2d3f0c7176d0ec3f654219602c97ce3fccf1124861f1d63f654219602c97aebfc298f4ba8479e93fd1864a3ad536d13fd1864a3ad536e13fd1864a3ad536b1bf0200000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b0000000000000000000000000000000000000000000000000000f03f00
+sample,rotation-bspline-knots,0,0.125,0.99883018541050705,0.031502525337964819,0.035732722630323226,-0.0083080770077613424,1.8962546301804941,0.70831795610778059,-0.41705997655486293,-15.274670842039201,2.1889936022910419,3.4870766041227359
+sample,rotation-bspline-knots,0,0.4375,0.971963635426356,0.15737710983973646,0.17011295508009902,-0.039758259785729368,0.56023580815368024,0.91810152457726457,-0.19231819772644029,-0.76510233908030201,0.21136301836932506,0.072022117959483517
+sample,rotation-bspline-knots,0,0.75,0.92016192635060257,0.22356292684245549,0.31653248046579857,-0.055935997770236751,0.39739184294731544,1.2529946341724452,-0.26636016249369221,0.76160940013360645,5.6954769747373399,-1.3054456670294348
+sample,rotation-bspline-knots,0,1.5,-0.12759017924178587,0.22122479959186156,0.96300925334368992,-0.085985534719618367,1.4427402528933793,5.4225910237651798,-1.234007235038969,1.7379801384686224,5.8895809866688671,0.50052811302120093
+knots,rotation-bspline-knots,1,8,4
+read,rotation-bspline-knots,1,ok
+knots,rotation-bspline-knots,2,8,4
+read,rotation-bspline-knots,2,ok
+write,rotation-bspline-knots,ok
+write,rotation-squad-default,ComputeKnotUniform: knots must have size>=2*(order+1)
+json,rotation-squad,0,{ 
+json,rotation-squad,1,	"fun"	: 
+json,rotation-squad,2,	{ 
+json,rotation-squad,3,		"_type"	: "ChFunctionRotationSQUAD",
+json,rotation-squad,4,		"_object_ID"	: 1000000001,
+json,rotation-squad,5,		"_version_ChFunctionRotationSQUAD"	: 0,
+json,rotation-squad,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-squad,7,		"rotations"	: 
+json,rotation-squad,8,		[ 
+json,rotation-squad,9,			{
+json,rotation-squad,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-squad,11,				"e0"	: 0.9887710779360422,
+json,rotation-squad,12,				"e1"	: -0.14497628345498687,
+json,rotation-squad,13,				"e2"	: -0,
+json,rotation-squad,14,				"e3"	: 0.036244070863746716
+json,rotation-squad,15,			},
+json,rotation-squad,16,			{
+json,rotation-squad,17,				"e0"	: 0.9987502603949663,
+json,rotation-squad,18,				"e1"	: 0.043625395495979886,
+json,rotation-squad,19,				"e2"	: 0.021812697747989943,
+json,rotation-squad,20,				"e3"	: -0.010906348873994972
+json,rotation-squad,21,			},
+json,rotation-squad,22,			{
+json,rotation-squad,23,				"e0"	: 0.9689124217106447,
+json,rotation-squad,24,				"e1"	: 0.17227000520474534,
+json,rotation-squad,25,				"e2"	: 0.17227000520474534,
+json,rotation-squad,26,				"e3"	: -0.043067501301186334
+json,rotation-squad,27,			},
+json,rotation-squad,28,			{
+json,rotation-squad,29,				"e0"	: 0.9004471023526769,
+json,rotation-squad,30,				"e1"	: 0.2389884442550453,
+json,rotation-squad,31,				"e2"	: 0.358482666382568,
+json,rotation-squad,32,				"e3"	: -0.05974711106376133
+json,rotation-squad,33,			},
+json,rotation-squad,34,			{
+json,rotation-squad,35,				"e0"	: 0.7960837985490559,
+json,rotation-squad,36,				"e1"	: 0.26897173588268425,
+json,rotation-squad,37,				"e2"	: 0.5379434717653685,
+json,rotation-squad,38,				"e3"	: -0.06724293397067106
+json,rotation-squad,39,			}
+json,rotation-squad,40,		],
+json,rotation-squad,41,		"p"	: 3,
+json,rotation-squad,42,		"space_fx"	: 
+json,rotation-squad,43,		{ 
+json,rotation-squad,44,			"_type"	: "ChFunctionRamp",
+json,rotation-squad,45,			"_object_ID"	: 1000000002,
+json,rotation-squad,46,			"_version_ChFunctionRamp"	: 0,
+json,rotation-squad,47,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-squad,48,			"m_y0"	: 0,
+json,rotation-squad,49,			"m_ang_coeff"	: 1
+json,rotation-squad,50,		},
+json,rotation-squad,51,		"closed"	: false
+json,rotation-squad,52,	}
+json,rotation-squad,53,}
+binary,rotation-squad,03000000000000007479701700000000000000436846756e6374696f6e526f746174696f6e535155414403000000000000006f494401ca9a3b00000000000000000000000005000000000000000000000037e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bfa1ee7d9f5401ef3f24d3378bf10cc63f24d3378bf10cc63f24d3378bf10ca6bf2d3f0c7176d0ec3f654219602c97ce3fccf1124861f1d63f654219602c97aebfc298f4ba8479e93fd1864a3ad536d13fd1864a3ad536e13fd1864a3ad536b1bf0300000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b0000000000000000000000000000000000000000000000000000f03f00
+sample,rotation-squad,0,0.125,0.99814345641852553,-0.059073251285870335,0.0013741644015627785,0.014768312821467587,1.7626330114025355,0.06593445112552683,-0.43393615298881266,2.1284662698567298,2.453382521679488,-0.37478349330227645
+sample,rotation-squad,0,0.4375,0.98018717630591135,0.14585369124383199,0.12895820622551502,-0.036463422810958004,0.91218331869881275,1.4068220976988202,-0.31993293690255137,-1.7898915359413241,0.66293884436527317,0.10376123717993829
+sample,rotation-squad,0,0.75,0.90044710235267689,0.23898844425504531,0.35848266638256798,-0.059747111063761328,0.46418820903903807,1.5768421946271307,-0.34188650519023805,-0.11329386021587834,3.0217751470319003,-0.79026411954438291
+sample,rotation-squad,0,1.5,0.62938348266839983,-0.016806620668669919,-0.77690174111000132,0.0042016551671668623,-2.3764947364977975,-15.388165964350369,4.4706688380068336,-9.3433073077458033,-50.791696207825851,17.975017554968023
+read,rotation-squad,1,ComputeKnotUniform: knots must have size>=2*(order+1)
+read,rotation-squad,2,ComputeKnotUniform: knots must have size>=2*(order+1)
+write,rotation-squad,ok
+json,rotation-squad-closed,0,{ 
+json,rotation-squad-closed,1,	"fun"	: 
+json,rotation-squad-closed,2,	{ 
+json,rotation-squad-closed,3,		"_type"	: "ChFunctionRotationSQUAD",
+json,rotation-squad-closed,4,		"_object_ID"	: 1000000001,
+json,rotation-squad-closed,5,		"_version_ChFunctionRotationSQUAD"	: 0,
+json,rotation-squad-closed,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-squad-closed,7,		"rotations"	: 
+json,rotation-squad-closed,8,		[ 
+json,rotation-squad-closed,9,			{
+json,rotation-squad-closed,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-squad-closed,11,				"e0"	: 0.9887710779360422,
+json,rotation-squad-closed,12,				"e1"	: -0.14497628345498687,
+json,rotation-squad-closed,13,				"e2"	: -0,
+json,rotation-squad-closed,14,				"e3"	: 0.036244070863746716
+json,rotation-squad-closed,15,			},
+json,rotation-squad-closed,16,			{
+json,rotation-squad-closed,17,				"e0"	: 0.9987502603949663,
+json,rotation-squad-closed,18,				"e1"	: 0.043625395495979886,
+json,rotation-squad-closed,19,				"e2"	: 0.021812697747989943,
+json,rotation-squad-closed,20,				"e3"	: -0.010906348873994972
+json,rotation-squad-closed,21,			},
+json,rotation-squad-closed,22,			{
+json,rotation-squad-closed,23,				"e0"	: 0.9689124217106447,
+json,rotation-squad-closed,24,				"e1"	: 0.17227000520474534,
+json,rotation-squad-closed,25,				"e2"	: 0.17227000520474534,
+json,rotation-squad-closed,26,				"e3"	: -0.043067501301186334
+json,rotation-squad-closed,27,			},
+json,rotation-squad-closed,28,			{
+json,rotation-squad-closed,29,				"e0"	: 0.9004471023526769,
+json,rotation-squad-closed,30,				"e1"	: 0.2389884442550453,
+json,rotation-squad-closed,31,				"e2"	: 0.358482666382568,
+json,rotation-squad-closed,32,				"e3"	: -0.05974711106376133
+json,rotation-squad-closed,33,			},
+json,rotation-squad-closed,34,			{
+json,rotation-squad-closed,35,				"e0"	: 0.7960837985490559,
+json,rotation-squad-closed,36,				"e1"	: 0.26897173588268425,
+json,rotation-squad-closed,37,				"e2"	: 0.5379434717653685,
+json,rotation-squad-closed,38,				"e3"	: -0.06724293397067106
+json,rotation-squad-closed,39,			},
+json,rotation-squad-closed,40,			{
+json,rotation-squad-closed,41,				"e0"	: 0.9887710779360422,
+json,rotation-squad-closed,42,				"e1"	: -0.14497628345498687,
+json,rotation-squad-closed,43,				"e2"	: -0,
+json,rotation-squad-closed,44,				"e3"	: 0.036244070863746716
+json,rotation-squad-closed,45,			}
+json,rotation-squad-closed,46,		],
+json,rotation-squad-closed,47,		"p"	: 3,
+json,rotation-squad-closed,48,		"space_fx"	: 
+json,rotation-squad-closed,49,		{ 
+json,rotation-squad-closed,50,			"_type"	: "ChFunctionRamp",
+json,rotation-squad-closed,51,			"_object_ID"	: 1000000002,
+json,rotation-squad-closed,52,			"_version_ChFunctionRamp"	: 0,
+json,rotation-squad-closed,53,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-squad-closed,54,			"m_y0"	: 0.0625,
+json,rotation-squad-closed,55,			"m_ang_coeff"	: 0.5
+json,rotation-squad-closed,56,		},
+json,rotation-squad-closed,57,		"closed"	: true
+json,rotation-squad-closed,58,	}
+json,rotation-squad-closed,59,}
+binary,rotation-squad-closed,03000000000000007479701700000000000000436846756e6374696f6e526f746174696f6e535155414403000000000000006f494401ca9a3b00000000000000000000000006000000000000000000000037e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bfa1ee7d9f5401ef3f24d3378bf10cc63f24d3378bf10cc63f24d3378bf10ca6bf2d3f0c7176d0ec3f654219602c97ce3fccf1124861f1d63f654219602c97aebfc298f4ba8479e93fd1864a3ad536d13fd1864a3ad536e13fd1864a3ad536b1bf37e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f0300000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b000000000000000000000000000000000000b03f000000000000e03f01
+sample,rotation-squad-closed,0,0.125,0.99843386117957766,-0.049391667381361547,-0.023190881675970335,0.012347916845340387,1.4499494998508087,0.59190394814489711,-0.36718687102113673,0.31196763339578348,2.4260005301741683,0.042521784306196755
+sample,rotation-squad-closed,0,0.4375,0.99170441710471668,0.10336703756915454,0.071901377668874916,-0.025841759392288638,0.67170007271242904,0.76619132320323213,-0.20044442764970913,-0.77090246874844859,1.384772265914668,-0.016231036590839715
+sample,rotation-squad-closed,0,0.75,0.9590824574541662,0.1892494880895873,0.20519992815573929,-0.047312372022396812,0.42979200280956981,0.92520673433925171,-0.19883217360619554,-0.8880564019394207,0.6951875626010805,-0.10796497996822729
+sample,rotation-squad-closed,0,1.5,0.80854866206604381,0.25518793486388863,0.526363110257414,-0.063796983715972158,-1.4668250047404425,-1.5826050371428382,-0.04943910753313302,-17.760532566363668,-23.560833069945673,0.66989254568233703
+read,rotation-squad-closed,1,ComputeKnotUniform: knots must have size>=2*(order+1)
+read,rotation-squad-closed,2,ComputeKnotUniform: knots must have size>=2*(order+1)
+write,rotation-squad-closed,ok
+json,rotation-squad-knots,0,{ 
+json,rotation-squad-knots,1,	"fun"	: 
+json,rotation-squad-knots,2,	{ 
+json,rotation-squad-knots,3,		"_type"	: "ChFunctionRotationSQUAD",
+json,rotation-squad-knots,4,		"_object_ID"	: 1000000001,
+json,rotation-squad-knots,5,		"_version_ChFunctionRotationSQUAD"	: 0,
+json,rotation-squad-knots,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-squad-knots,7,		"rotations"	: 
+json,rotation-squad-knots,8,		[ 
+json,rotation-squad-knots,9,			{
+json,rotation-squad-knots,10,				"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-squad-knots,11,				"e0"	: 0.9887710779360422,
+json,rotation-squad-knots,12,				"e1"	: -0.14497628345498687,
+json,rotation-squad-knots,13,				"e2"	: -0,
+json,rotation-squad-knots,14,				"e3"	: 0.036244070863746716
+json,rotation-squad-knots,15,			},
+json,rotation-squad-knots,16,			{
+json,rotation-squad-knots,17,				"e0"	: 0.9987502603949663,
+json,rotation-squad-knots,18,				"e1"	: 0.043625395495979886,
+json,rotation-squad-knots,19,				"e2"	: 0.021812697747989943,
+json,rotation-squad-knots,20,				"e3"	: -0.010906348873994972
+json,rotation-squad-knots,21,			},
+json,rotation-squad-knots,22,			{
+json,rotation-squad-knots,23,				"e0"	: 0.9689124217106447,
+json,rotation-squad-knots,24,				"e1"	: 0.17227000520474534,
+json,rotation-squad-knots,25,				"e2"	: 0.17227000520474534,
+json,rotation-squad-knots,26,				"e3"	: -0.043067501301186334
+json,rotation-squad-knots,27,			},
+json,rotation-squad-knots,28,			{
+json,rotation-squad-knots,29,				"e0"	: 0.9004471023526769,
+json,rotation-squad-knots,30,				"e1"	: 0.2389884442550453,
+json,rotation-squad-knots,31,				"e2"	: 0.358482666382568,
+json,rotation-squad-knots,32,				"e3"	: -0.05974711106376133
+json,rotation-squad-knots,33,			},
+json,rotation-squad-knots,34,			{
+json,rotation-squad-knots,35,				"e0"	: 0.7960837985490559,
+json,rotation-squad-knots,36,				"e1"	: 0.26897173588268425,
+json,rotation-squad-knots,37,				"e2"	: 0.5379434717653685,
+json,rotation-squad-knots,38,				"e3"	: -0.06724293397067106
+json,rotation-squad-knots,39,			}
+json,rotation-squad-knots,40,		],
+json,rotation-squad-knots,41,		"p"	: 3,
+json,rotation-squad-knots,42,		"space_fx"	: 
+json,rotation-squad-knots,43,		{ 
+json,rotation-squad-knots,44,			"_type"	: "ChFunctionRamp",
+json,rotation-squad-knots,45,			"_object_ID"	: 1000000002,
+json,rotation-squad-knots,46,			"_version_ChFunctionRamp"	: 0,
+json,rotation-squad-knots,47,			"_version_N6chrono10ChFunctionE"	: 0,
+json,rotation-squad-knots,48,			"m_y0"	: 0,
+json,rotation-squad-knots,49,			"m_ang_coeff"	: 1
+json,rotation-squad-knots,50,		},
+json,rotation-squad-knots,51,		"closed"	: false
+json,rotation-squad-knots,52,	}
+json,rotation-squad-knots,53,}
+binary,rotation-squad-knots,03000000000000007479701700000000000000436846756e6374696f6e526f746174696f6e535155414403000000000000006f494401ca9a3b00000000000000000000000005000000000000000000000037e95e3e03a4ef3ff2401136958ec2bf0000000000000080f2401136958ea23f5892281bc3f5ef3f3150dc5d1156a63f3150dc5d1156963f3150dc5d115686bfa1ee7d9f5401ef3f24d3378bf10cc63f24d3378bf10cc63f24d3378bf10ca6bf2d3f0c7176d0ec3f654219602c97ce3fccf1124861f1d63f654219602c97aebfc298f4ba8479e93fd1864a3ad536d13fd1864a3ad536e13fd1864a3ad536b1bf0300000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b0000000000000000000000000000000000000000000000000000f03f00
+sample,rotation-squad-knots,0,0.125,0.99947387465066007,-0.031320555940115735,0.0031121680342928127,0.0078301389850289355,2.2281062000562368,0.20387654035875424,-0.54287786135689486,-1.3299311207276023,5.8695407101251789,0.52336414663891873
+sample,rotation-squad-knots,0,0.4375,0.94982449021255133,0.20135282930240092,0.23400115556900566,-0.050338207325600244,0.37962379261325996,0.96242485937411482,-0.20549950364813974,-0.71665650018452465,0.49641052428848415,-0.10286838088756134
+sample,rotation-squad-knots,0,0.75,0.8844206034186024,0.24668197932052058,0.39133738307832583,-0.061670494830130158,0.3705916556911707,1.4938967840745725,-0.33439700105351344,-0.41936700122631576,2.4449666636490441,-0.72508116651476517
+sample,rotation-squad-knots,0,1.5,0.93508022235246135,0.14851567195541987,-0.31967095019391129,-0.037128917988855148,-1.3474807417048396,-9.4988086075098419,2.6248148175440775,-5.8551249196247888,-31.243159594685828,9.5544078785194095
+read,rotation-squad-knots,1,ComputeKnotUniform: knots must have size>=2*(order+1)
+read,rotation-squad-knots,2,ComputeKnotUniform: knots must have size>=2*(order+1)
+write,rotation-squad-knots,ok
+json,rotation-setpoint-default,0,{ 
+json,rotation-setpoint-default,1,	"fun"	: 
+json,rotation-setpoint-default,2,	{ 
+json,rotation-setpoint-default,3,		"_type"	: "ChFunctionRotationSetpoint",
+json,rotation-setpoint-default,4,		"_object_ID"	: 1000000001,
+json,rotation-setpoint-default,5,		"_version_ChFunctionRotationSetpoint"	: 0,
+json,rotation-setpoint-default,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-setpoint-default,7,		"mode"	: "FIRST_ORDER_HOLD",
+json,rotation-setpoint-default,8,		"Q"	: 
+json,rotation-setpoint-default,9,		{
+json,rotation-setpoint-default,10,			"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-setpoint-default,11,			"e0"	: 1,
+json,rotation-setpoint-default,12,			"e1"	: 0,
+json,rotation-setpoint-default,13,			"e2"	: 0,
+json,rotation-setpoint-default,14,			"e3"	: 0
+json,rotation-setpoint-default,15,		},
+json,rotation-setpoint-default,16,		"W"	: 
+json,rotation-setpoint-default,17,		{
+json,rotation-setpoint-default,18,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,rotation-setpoint-default,19,			"x"	: 0,
+json,rotation-setpoint-default,20,			"y"	: 0,
+json,rotation-setpoint-default,21,			"z"	: 0
+json,rotation-setpoint-default,22,		},
+json,rotation-setpoint-default,23,		"A"	: 
+json,rotation-setpoint-default,24,		{
+json,rotation-setpoint-default,25,			"x"	: 0,
+json,rotation-setpoint-default,26,			"y"	: 0,
+json,rotation-setpoint-default,27,			"z"	: 0
+json,rotation-setpoint-default,28,		}
+json,rotation-setpoint-default,29,	}
+json,rotation-setpoint-default,30,}
+binary,rotation-setpoint-default,03000000000000007479701a00000000000000436846756e6374696f6e526f746174696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000100000000000000000000000000f03f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+sample,rotation-setpoint-default,0,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,0,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,0,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,0,1.5,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,1,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,1,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,1,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,1,1.5,1,0,0,0,0,0,0,0,0,0
+read,rotation-setpoint-default,1,ok
+sample,rotation-setpoint-default,2,0.125,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,2,0.4375,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,2,0.75,1,0,0,0,0,0,0,0,0,0
+sample,rotation-setpoint-default,2,1.5,1,0,0,0,0,0,0,0,0,0
+read,rotation-setpoint-default,2,ok
+write,rotation-setpoint-default,ok
+json,rotation-setpoint-zoh,0,{ 
+json,rotation-setpoint-zoh,1,	"fun"	: 
+json,rotation-setpoint-zoh,2,	{ 
+json,rotation-setpoint-zoh,3,		"_type"	: "ChFunctionRotationSetpoint",
+json,rotation-setpoint-zoh,4,		"_object_ID"	: 1000000001,
+json,rotation-setpoint-zoh,5,		"_version_ChFunctionRotationSetpoint"	: 0,
+json,rotation-setpoint-zoh,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-setpoint-zoh,7,		"mode"	: "ZERO_ORDER_HOLD",
+json,rotation-setpoint-zoh,8,		"Q"	: 
+json,rotation-setpoint-zoh,9,		{
+json,rotation-setpoint-zoh,10,			"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-setpoint-zoh,11,			"e0"	: 0.9305076219123143,
+json,rotation-setpoint-zoh,12,			"e1"	: 0,
+json,rotation-setpoint-zoh,13,			"e2"	: 0.21976351745162853,
+json,rotation-setpoint-zoh,14,			"e3"	: 0.2930180232688381
+json,rotation-setpoint-zoh,15,		},
+json,rotation-setpoint-zoh,16,		"W"	: 
+json,rotation-setpoint-zoh,17,		{
+json,rotation-setpoint-zoh,18,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,rotation-setpoint-zoh,19,			"x"	: 0.25,
+json,rotation-setpoint-zoh,20,			"y"	: 0.5,
+json,rotation-setpoint-zoh,21,			"z"	: -1
+json,rotation-setpoint-zoh,22,		},
+json,rotation-setpoint-zoh,23,		"A"	: 
+json,rotation-setpoint-zoh,24,		{
+json,rotation-setpoint-zoh,25,			"x"	: 2,
+json,rotation-setpoint-zoh,26,			"y"	: 0,
+json,rotation-setpoint-zoh,27,			"z"	: 1
+json,rotation-setpoint-zoh,28,		}
+json,rotation-setpoint-zoh,29,	}
+json,rotation-setpoint-zoh,30,}
+binary,rotation-setpoint-zoh,03000000000000007479701a00000000000000436846756e6374696f6e526f746174696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000000000000000000125999ebb7c6ed3f00000000000000007e8227003621cc3faa01c5aacec0d23f00000000000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,rotation-setpoint-zoh,0,0.125,0.93955954489214555,-0.0083457158586132084,0.2528284171999941,0.23072928311121982,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,0,0.4375,0.94108291958885393,-0.028929921692877045,0.32946791706522188,0.070547074451508762,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,0,0.75,0.91253118223530127,-0.04858958557827766,0.3955782868012665,-0.091889676422053465,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,0,1.5,0.72870323078794041,-0.088348068854153056,0.49949714928577654,-0.46009653120224914,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,1,0.125,0.93955954489214555,-0.0083457158586132084,0.2528284171999941,0.23072928311121982,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,1,0.4375,0.94108291958885393,-0.028929921692877045,0.32946791706522188,0.070547074451508762,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,1,0.75,0.91253118223530127,-0.04858958557827766,0.3955782868012665,-0.091889676422053465,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,1,1.5,0.72870323078794041,-0.088348068854153056,0.49949714928577654,-0.46009653120224914,0.25,0.5,-1,2,0,1
+read,rotation-setpoint-zoh,1,ok
+sample,rotation-setpoint-zoh,2,0.125,0.93955954489214555,-0.0083457158586132084,0.2528284171999941,0.23072928311121982,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,2,0.4375,0.94108291958885393,-0.028929921692877045,0.32946791706522188,0.070547074451508762,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,2,0.75,0.91253118223530127,-0.04858958557827766,0.3955782868012665,-0.091889676422053465,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-zoh,2,1.5,0.72870323078794041,-0.088348068854153056,0.49949714928577654,-0.46009653120224914,0.25,0.5,-1,2,0,1
+read,rotation-setpoint-zoh,2,ok
+write,rotation-setpoint-zoh,ok
+json,rotation-setpoint-foh,0,{ 
+json,rotation-setpoint-foh,1,	"fun"	: 
+json,rotation-setpoint-foh,2,	{ 
+json,rotation-setpoint-foh,3,		"_type"	: "ChFunctionRotationSetpoint",
+json,rotation-setpoint-foh,4,		"_object_ID"	: 1000000001,
+json,rotation-setpoint-foh,5,		"_version_ChFunctionRotationSetpoint"	: 0,
+json,rotation-setpoint-foh,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-setpoint-foh,7,		"mode"	: "FIRST_ORDER_HOLD",
+json,rotation-setpoint-foh,8,		"Q"	: 
+json,rotation-setpoint-foh,9,		{
+json,rotation-setpoint-foh,10,			"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-setpoint-foh,11,			"e0"	: 0.9305076219123143,
+json,rotation-setpoint-foh,12,			"e1"	: 0,
+json,rotation-setpoint-foh,13,			"e2"	: 0.21976351745162853,
+json,rotation-setpoint-foh,14,			"e3"	: 0.2930180232688381
+json,rotation-setpoint-foh,15,		},
+json,rotation-setpoint-foh,16,		"W"	: 
+json,rotation-setpoint-foh,17,		{
+json,rotation-setpoint-foh,18,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,rotation-setpoint-foh,19,			"x"	: 0.25,
+json,rotation-setpoint-foh,20,			"y"	: 0.5,
+json,rotation-setpoint-foh,21,			"z"	: -1
+json,rotation-setpoint-foh,22,		},
+json,rotation-setpoint-foh,23,		"A"	: 
+json,rotation-setpoint-foh,24,		{
+json,rotation-setpoint-foh,25,			"x"	: 2,
+json,rotation-setpoint-foh,26,			"y"	: 0,
+json,rotation-setpoint-foh,27,			"z"	: 1
+json,rotation-setpoint-foh,28,		}
+json,rotation-setpoint-foh,29,	}
+json,rotation-setpoint-foh,30,}
+binary,rotation-setpoint-foh,03000000000000007479701a00000000000000436846756e6374696f6e526f746174696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000100000000000000125999ebb7c6ed3f00000000000000007e8227003621cc3faa01c5aacec0d23f00000000000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,rotation-setpoint-foh,0,0.125,0.93955954489214555,-0.0083457158586132084,0.2528284171999941,0.23072928311121982,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,0,0.4375,0.94108291958885393,-0.028929921692877045,0.32946791706522188,0.070547074451508762,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,0,0.75,0.91253118223530127,-0.04858958557827766,0.3955782868012665,-0.091889676422053465,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,0,1.5,0.72870323078794041,-0.088348068854153056,0.49949714928577654,-0.46009653120224914,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,1,0.125,0.93955954489214555,-0.0083457158586132084,0.2528284171999941,0.23072928311121982,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,1,0.4375,0.94108291958885393,-0.028929921692877045,0.32946791706522188,0.070547074451508762,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,1,0.75,0.91253118223530127,-0.04858958557827766,0.3955782868012665,-0.091889676422053465,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,1,1.5,0.72870323078794041,-0.088348068854153056,0.49949714928577654,-0.46009653120224914,0.25,0.5,-1,2,0,1
+read,rotation-setpoint-foh,1,ok
+sample,rotation-setpoint-foh,2,0.125,0.93955954489214555,-0.0083457158586132084,0.2528284171999941,0.23072928311121982,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,2,0.4375,0.94108291958885393,-0.028929921692877045,0.32946791706522188,0.070547074451508762,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,2,0.75,0.91253118223530127,-0.04858958557827766,0.3955782868012665,-0.091889676422053465,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-foh,2,1.5,0.72870323078794041,-0.088348068854153056,0.49949714928577654,-0.46009653120224914,0.25,0.5,-1,2,0,1
+read,rotation-setpoint-foh,2,ok
+write,rotation-setpoint-foh,ok
+json,rotation-setpoint-override,0,{ 
+json,rotation-setpoint-override,1,	"fun"	: 
+json,rotation-setpoint-override,2,	{ 
+json,rotation-setpoint-override,3,		"_type"	: "ChFunctionRotationSetpoint",
+json,rotation-setpoint-override,4,		"_object_ID"	: 1000000001,
+json,rotation-setpoint-override,5,		"_version_ChFunctionRotationSetpoint"	: 0,
+json,rotation-setpoint-override,6,		"_version_N6chrono18ChFunctionRotationE"	: 0,
+json,rotation-setpoint-override,7,		"mode"	: "SOH",
+json,rotation-setpoint-override,8,		"Q"	: 
+json,rotation-setpoint-override,9,		{
+json,rotation-setpoint-override,10,			"_version_N6chrono12ChQuaternionIdEE"	: 0,
+json,rotation-setpoint-override,11,			"e0"	: 0.9305076219123143,
+json,rotation-setpoint-override,12,			"e1"	: 0,
+json,rotation-setpoint-override,13,			"e2"	: 0.21976351745162853,
+json,rotation-setpoint-override,14,			"e3"	: 0.2930180232688381
+json,rotation-setpoint-override,15,		},
+json,rotation-setpoint-override,16,		"W"	: 
+json,rotation-setpoint-override,17,		{
+json,rotation-setpoint-override,18,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,rotation-setpoint-override,19,			"x"	: 0.25,
+json,rotation-setpoint-override,20,			"y"	: 0.5,
+json,rotation-setpoint-override,21,			"z"	: -1
+json,rotation-setpoint-override,22,		},
+json,rotation-setpoint-override,23,		"A"	: 
+json,rotation-setpoint-override,24,		{
+json,rotation-setpoint-override,25,			"x"	: 2,
+json,rotation-setpoint-override,26,			"y"	: 0,
+json,rotation-setpoint-override,27,			"z"	: 1
+json,rotation-setpoint-override,28,		}
+json,rotation-setpoint-override,29,	}
+json,rotation-setpoint-override,30,}
+binary,rotation-setpoint-override,03000000000000007479701a00000000000000436846756e6374696f6e526f746174696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000200000000000000125999ebb7c6ed3f00000000000000007e8227003621cc3faa01c5aacec0d23f00000000000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,rotation-setpoint-override,0,0.125,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,0,0.4375,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,0,0.75,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,0,1.5,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,1,0.125,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,1,0.4375,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,1,0.75,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,1,1.5,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+read,rotation-setpoint-override,1,ok
+sample,rotation-setpoint-override,2,0.125,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,2,0.4375,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,2,0.75,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+sample,rotation-setpoint-override,2,1.5,0.93050762191231429,0,0.21976351745162853,0.29301802326883808,0.25,0.5,-1,2,0,1
+read,rotation-setpoint-override,2,ok
+write,rotation-setpoint-override,ok

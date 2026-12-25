@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChMatrix33()	34	missing	missing	missing — Default Eigen uninitialized numeric storage deliberately omitted.
+ChMatrix33()	34	rust/src/mbd_matrix.rs Matrix33::scale	createMbdMatrices.scale	rust/tests/core_matrix33.rs + rust/tests/core_matrix33.mjs — Matrix33::scale(0.) is the zero matrix; the compiled default constructor leaves its nine numbers uninitialized.
 ChMatrix33(const Eigen::MatrixBase<OtherDerived>& other) : Eigen::Matrix<Real, 3, 3, Eigen::RowMajor>(other)	38	rust/src/mbd_matrix.rs Matrix([[f64;3];3])	array of three rows	rust/tests/core_matrix33_raw.rs + rust/tests/core_matrix33_raw.mjs — Copy by value from row-major arrays. No Eigen expressions.
 ChMatrix33(Real val)	41	rust/src/mbd_matrix.rs Matrix33::scale	createMbdMatrices.scale	rust/tests/core_matrix33.rs + rust/tests/core_matrix33.mjs
 ChMatrix33(const ChVector3<Real>& v)	44	rust/src/mbd_matrix.rs Matrix33::diagonal	createMbdMatrices.diagonal	rust/tests/core_matrix33.rs + rust/tests/core_matrix33.mjs

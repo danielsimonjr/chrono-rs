@@ -1,6 +1,6 @@
 //! Solid three-link suspensions with a central triangular guide, two
 //! longitudinal links and optional axle-mounted bell-crank steering.
-use super::{connect, mirror, reference_base, Hub, LeafElement, Mount};
+use super::{connect, lock_hinge, mirror, reference_base, Hub, LeafElement, Mount};
 use crate::{
     chassis::Chassis,
     coupled::Couplings,
@@ -93,7 +93,7 @@ impl TruckSteeringSpec {
         let body = |part: TruckBody, center| mount.component(part.mass, part.inertia, center);
         let bell_crank = trial.add_body(body(self.bell_crank, self.bell_axle)?);
         let bell_hinge = trial.joints.len();
-        let hinge = Joint::revolute(
+        let hinge = lock_hinge(
             tube,
             bell_crank,
             point(self.bell_axle),
@@ -102,7 +102,7 @@ impl TruckSteeringSpec {
         )?;
         let center = (self.draglink_steering + self.draglink_bell) * 0.5;
         let draglink = trial.add_body(body(self.draglink, center)?);
-        let ball = Joint::spherical(
+        let ball = Joint::lock_spherical(
             draglink,
             support,
             point(self.draglink_steering),
@@ -124,7 +124,7 @@ impl TruckSteeringSpec {
             part.orientation = orientation;
             let knuckle = trial.add_body(part);
             let [low, high] = self.kingpin.map(m);
-            let pin = Joint::revolute(
+            let pin = lock_hinge(
                 tube,
                 knuckle,
                 point((low + high) * 0.5),
@@ -134,8 +134,9 @@ impl TruckSteeringSpec {
             let outer = m(self.knuckle_tierod);
             let inner = m(self.bell_tierod);
             let tierod = trial.add_body(body(self.tierod, (outer + inner) * 0.5)?);
-            let outer_ball = Joint::spherical(tierod, knuckle, point(outer), trial.bodies())?;
-            let inner_ball = Joint::spherical(tierod, bell_crank, point(inner), trial.bodies())?;
+            let outer_ball = Joint::lock_spherical(tierod, knuckle, point(outer), trial.bodies())?;
+            let inner_ball =
+                Joint::lock_spherical(tierod, bell_crank, point(inner), trial.bodies())?;
             let kingpin = trial.joints.len();
             trial.joints.extend([pin, outer_ball, inner_ball]);
             Some((knuckle, tierod, kingpin))
@@ -254,14 +255,14 @@ impl TruckSpec {
             top.body.inertia,
             (pivot + tip) * 0.5,
         )?);
-        let hinge = Joint::revolute(
+        let hinge = lock_hinge(
             triangle,
             chassis,
             point(pivot),
             rotation.rotate(-Vec3::Y),
             trial.bodies(),
         )?;
-        let ball = Joint::spherical(triangle, tube, point(tip), trial.bodies())?;
+        let ball = Joint::lock_spherical(triangle, tube, point(tip), trial.bodies())?;
         let triangle_hinge = trial.joints.len();
         trial.joints.extend([hinge, ball]);
 
@@ -288,7 +289,7 @@ impl TruckSpec {
                 rod.body.inertia,
                 m((rod.chassis + rod.axle) * 0.5),
             )?);
-            let ball = Joint::spherical(link, tube, point(m(rod.axle)), trial.bodies())?;
+            let ball = Joint::lock_spherical(link, tube, point(m(rod.axle)), trial.bodies())?;
             let pivot = universal(
                 &trial,
                 link,
