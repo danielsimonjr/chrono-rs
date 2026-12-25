@@ -8,7 +8,8 @@
 //!   "root": 0 }
 //! ```
 //!
-//! A member is a value with `name` and optional `flags` (the `NVP_*` bits). A value has a
+//! The first `constructorMembers` members (default 0) are the constructor parameters of
+//! `ArchiveOutConstructor`. A member is a value with `name` and optional `flags` (the `NVP_*` bits). A value has a
 //! `kind`: `bool`, `int`, `double`, `float`, `char`, `unsigned`, `string`,
 //! `unsigned_long` and `unsigned_long_long` (`value` a number, or a decimal string for
 //! 64-bit values above 2^53), `enum` (`value` and `names`, a list of `[name, id]`),
@@ -220,6 +221,9 @@ pub fn archive_from_value(j: &Json) -> Result<(Archive, usize), String> {
             .ok_or("members are not a list")?
         {
             object.members.push(member_from_json(m, &mut budget)?);
+        }
+        if let Some(n) = o.get("constructorMembers") {
+            object.constructor_members = int::<usize>(Some(n), "constructorMembers")?;
         }
         archive.objects.push(object);
     }

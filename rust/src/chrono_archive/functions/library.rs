@@ -421,3 +421,34 @@ impl Law {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{super::class_table::Kind, super::FUNCTION_CLASSES, *};
+
+    // The members that a library writes are those of the class table.
+    #[test]
+    fn a_library_writes_the_members_of_the_class_table() {
+        let mut classes = 0;
+        for class in FUNCTION_CLASSES {
+            let Some(law) = Law::initial(class.name, 1) else {
+                continue;
+            };
+            let payload = law.payload().unwrap();
+            let names: Vec<_> = payload.keys().collect();
+            let table = class.members.iter().filter(|m| m.1 != Kind::Function);
+            let mut table: Vec<_> = table.map(|m| m.0).collect();
+            table.sort_unstable();
+            assert_eq!(names, table, "{}", class.name);
+            let operands = class.members.iter().filter(|m| m.1 == Kind::Function);
+            if class.name == "ChFunctionOperator" {
+                assert!(operands.map(|m| m.0).eq(OPERANDS));
+            }
+            let versions = class.own_version == super::super::class_table::OwnVersion::Both;
+            let archived = archive_class(class.name, None).unwrap();
+            assert_eq!(archived.writes_version(), versions, "{}", class.name);
+            classes += 1;
+        }
+        assert_eq!(classes, 9);
+    }
+}

@@ -17,5 +17,5 @@ SetSetpointAndDerivatives(const ChVector3d& p_setpoint,	82	rust/src/setpoint.rs 
 GetPos(double s)	86	rust/src/setpoint.rs PositionSetpoint::sample	createSetpoint.sample(s).value	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — P + V·ds + A·ds²/2, so that GetLinVel and GetLinAcc are its derivatives; compiled_quirks gives the compiled P + V·ds + A·ds² (ChFunctionPositionSetpoint.cpp:96).
 GetLinVel(double s)	89	rust/src/setpoint.rs PositionSetpoint::sample	createSetpoint.sample(s).velocity	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — V + A·ds.
 GetLinAcc(double s)	92	rust/src/setpoint.rs PositionSetpoint::sample	createSetpoint.sample(s).acceleration	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Held acceleration.
-ArchiveOut(ChArchiveOut& archive_out)	95	missing	missing	missing — No archive of position setpoints.
-ArchiveIn(ChArchiveIn& archive_in)	98	missing	missing	missing — No archive of position setpoints.
+ArchiveOut(ChArchiveOut& archive_out)	95	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::write_json, FunctionLaw::write_binary	loadFunctionArchive law.json	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The text and the stream of the compiled class, byte for byte.
+ArchiveIn(ChArchiveIn& archive_in)	98	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::read_json, FunctionLaw::read_binary	loadFunctionArchive	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The compiled text and stream, sampled as the compiled object.

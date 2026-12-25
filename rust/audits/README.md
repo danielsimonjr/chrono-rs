@@ -27,16 +27,16 @@ item or a test that never names the item.
 | src/chrono/collision | 25 | 425 | 0 | 34 | 391 | 100.0% |
 | src/chrono/collision/bullet | 3 | 109 | 19 | 40 | 50 | 72.5% |
 | src/chrono/collision/multicore | 8 | 274 | 0 | 7 | 267 | 100.0% |
-| src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
+| src/chrono/core | 28 | 1011 | 0 | 98 | 913 | 100.0% |
 | src/chrono/fea | 88 | 3229 | 357 | 147 | 2725 | 88.4% |
 | src/chrono/fea/multiphysics | 38 | 937 | 86 | 40 | 811 | 90.4% |
-| src/chrono/functions | 33 | 625 | 64 | 94 | 467 | 87.9% |
+| src/chrono/functions | 33 | 625 | 0 | 93 | 532 | 100.0% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 101 | 2 | 111 | 52.4% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
 | src/chrono/physics | 110 | 3593 | 437 | 575 | 2581 | 85.5% |
-| src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
+| src/chrono/serialization | 7 | 417 | 0 | 15 | 402 | 100.0% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
 | src/chrono/utils | 18 | 658 | 0 | 95 | 563 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4065 | 4267 | 22533 | 84.7% |
+| **All folders** | 1528 | 30865 | 3924 | 4281 | 22660 | 85.2% |
 
 ## Entries by header
 
@@ -269,14 +269,14 @@ item or a test that never names the item.
 | [ChApiCE.h](ChApiCE.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 25 | 0 / 0 / 25 | 0 / 0 / 25 | 0 / 0 / 25 | 100.0% | 100.0% | 100.0% |
 | [ChChrono.h](ChChrono.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
-| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 33 | 2 | 81 | 33 / 2 / 81 | 33 / 2 / 81 | 33 / 2 / 81 | 71.1% | 71.1% | 71.1% |
+| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 0 | 2 | 114 | 0 / 2 / 114 | 0 / 2 / 114 | 0 / 2 / 114 | 100.0% | 100.0% | 100.0% |
 | [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 0 | 0 | 49 | 0 / 0 / 49 | 0 / 0 / 49 | 0 / 0 / 49 | 100.0% | 100.0% | 100.0% |
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChDataPath.h](ChDataPath.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChFrame.h](ChFrame.h.tsv) | 65 | 0 | 1 | 64 | 0 / 1 / 64 | 0 / 1 / 64 | 0 / 1 / 64 | 100.0% | 100.0% | 100.0% |
 | [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 0 | 1 | 71 | 0 / 1 / 71 | 0 / 1 / 71 | 0 / 1 / 71 | 100.0% | 100.0% | 100.0% |
 | [ChMatrix.h](ChMatrix.h.tsv) | 37 | 0 | 8 | 29 | 0 / 8 / 29 | 0 / 8 / 29 | 0 / 8 / 29 | 100.0% | 100.0% | 100.0% |
-| [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 1 | 0 | 35 | 1 / 0 / 35 | 1 / 0 / 35 | 1 / 0 / 35 | 97.2% | 97.2% | 97.2% |
+| [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 0 | 0 | 36 | 0 / 0 / 36 | 0 / 0 / 36 | 0 / 0 / 36 | 100.0% | 100.0% | 100.0% |
 | [ChMatrixEigenExtensions.h](ChMatrixEigenExtensions.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 31 | 0 / 0 / 31 | 0 / 0 / 31 | 0 / 0 / 31 | 100.0% | 100.0% | 100.0% |
 | [ChPlatform.h](ChPlatform.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
@@ -420,38 +420,38 @@ item or a test that never names the item.
 | [ChSurfaceOfModel.h](ChSurfaceOfModel.h.tsv) | 10 | 4 | 2 | 4 | 4 / 2 / 4 | 4 / 2 / 4 | 4 / 2 / 4 | 50.0% | 50.0% | 50.0% |
 | [ChVisualDataExtractor.h](ChVisualDataExtractor.h.tsv) | 85 | 8 | 1 | 76 | 8 / 1 / 76 | 8 / 1 / 76 | 8 / 1 / 76 | 90.5% | 90.5% | 90.5% |
 | [ChFunction.h](ChFunction.h.tsv) | 22 | 0 | 1 | 21 | 0 / 1 / 21 | 0 / 1 / 21 | 0 / 1 / 21 | 100.0% | 100.0% | 100.0% |
-| [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 3 | 3 | 14 | 2 / 3 / 15 | 3 / 3 / 14 | 2 / 3 / 15 | 88.2% | 82.4% | 88.2% |
+| [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 3 / 17 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 0 | 3 | 23 | 0 / 3 / 23 | 0 / 3 / 23 | 0 / 3 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChFunctionConst.h](ChFunctionConst.h.tsv) | 15 | 2 | 3 | 10 | 0 / 3 / 12 | 2 / 3 / 10 | 0 / 3 / 12 | 100.0% | 83.3% | 100.0% |
-| [ChFunctionConstAcc.h](ChFunctionConstAcc.h.tsv) | 25 | 2 | 3 | 20 | 0 / 3 / 22 | 2 / 3 / 20 | 0 / 3 / 22 | 100.0% | 90.9% | 100.0% |
-| [ChFunctionConstJerk.h](ChFunctionConstJerk.h.tsv) | 24 | 2 | 3 | 19 | 2 / 3 / 19 | 2 / 3 / 19 | 2 / 3 / 19 | 90.5% | 90.5% | 90.5% |
-| [ChFunctionCycloidal.h](ChFunctionCycloidal.h.tsv) | 17 | 2 | 3 | 12 | 0 / 3 / 14 | 2 / 3 / 12 | 0 / 3 / 14 | 100.0% | 85.7% | 100.0% |
-| [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 2 | 3 | 7 | 2 / 3 / 7 | 2 / 3 / 7 | 2 / 3 / 7 | 77.8% | 77.8% | 77.8% |
-| [ChFunctionFillet3.h](ChFunctionFillet3.h.tsv) | 23 | 2 | 3 | 18 | 0 / 3 / 20 | 2 / 3 / 18 | 0 / 3 / 20 | 100.0% | 90.0% | 100.0% |
-| [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 2 | 3 | 17 | 2 / 3 / 17 | 2 / 3 / 17 | 2 / 3 / 17 | 89.5% | 89.5% | 89.5% |
-| [ChFunctionInterp.h](ChFunctionInterp.h.tsv) | 20 | 2 | 1 | 17 | 2 / 1 / 17 | 2 / 1 / 17 | 2 / 1 / 17 | 89.5% | 89.5% | 89.5% |
-| [ChFunctionLambda.h](ChFunctionLambda.h.tsv) | 9 | 3 | 2 | 4 | 0 / 2 / 7 | 3 / 2 / 4 | 0 / 2 / 7 | 100.0% | 57.1% | 100.0% |
-| [ChFunctionMirror.h](ChFunctionMirror.h.tsv) | 13 | 2 | 3 | 8 | 2 / 3 / 8 | 2 / 3 / 8 | 2 / 3 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChFunctionConst.h](ChFunctionConst.h.tsv) | 15 | 0 | 3 | 12 | 0 / 3 / 12 | 0 / 3 / 12 | 0 / 3 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionConstAcc.h](ChFunctionConstAcc.h.tsv) | 25 | 0 | 3 | 22 | 0 / 3 / 22 | 0 / 3 / 22 | 0 / 3 / 22 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionConstJerk.h](ChFunctionConstJerk.h.tsv) | 24 | 0 | 3 | 21 | 0 / 3 / 21 | 0 / 3 / 21 | 0 / 3 / 21 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionCycloidal.h](ChFunctionCycloidal.h.tsv) | 17 | 0 | 3 | 14 | 0 / 3 / 14 | 0 / 3 / 14 | 0 / 3 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 0 | 3 | 9 | 0 / 3 / 9 | 0 / 3 / 9 | 0 / 3 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionFillet3.h](ChFunctionFillet3.h.tsv) | 23 | 0 | 3 | 20 | 0 / 3 / 20 | 0 / 3 / 20 | 0 / 3 / 20 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 0 | 3 | 19 | 0 / 3 / 19 | 0 / 3 / 19 | 0 / 3 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionInterp.h](ChFunctionInterp.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionLambda.h](ChFunctionLambda.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionMirror.h](ChFunctionMirror.h.tsv) | 13 | 0 | 3 | 10 | 0 / 3 / 10 | 0 / 3 / 10 | 0 / 3 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChFunctionOperator.h](ChFunctionOperator.h.tsv) | 26 | 0 | 1 | 25 | 0 / 1 / 25 | 0 / 1 / 25 | 0 / 1 / 25 | 100.0% | 100.0% | 100.0% |
-| [ChFunctionPoly.h](ChFunctionPoly.h.tsv) | 15 | 2 | 3 | 10 | 0 / 3 / 12 | 2 / 3 / 10 | 0 / 3 / 12 | 100.0% | 83.3% | 100.0% |
-| [ChFunctionPoly23.h](ChFunctionPoly23.h.tsv) | 22 | 2 | 3 | 17 | 0 / 3 / 19 | 2 / 3 / 17 | 0 / 3 / 19 | 100.0% | 89.5% | 100.0% |
-| [ChFunctionPoly345.h](ChFunctionPoly345.h.tsv) | 20 | 2 | 3 | 15 | 0 / 3 / 17 | 2 / 3 / 15 | 0 / 3 / 17 | 100.0% | 88.2% | 100.0% |
-| [ChFunctionPosition.h](ChFunctionPosition.h.tsv) | 11 | 1 | 3 | 7 | 1 / 3 / 7 | 1 / 3 / 7 | 1 / 3 / 7 | 87.5% | 87.5% | 87.5% |
-| [ChFunctionPositionLine.h](ChFunctionPositionLine.h.tsv) | 15 | 4 | 3 | 8 | 4 / 3 / 8 | 4 / 3 / 8 | 3 / 3 / 9 | 66.7% | 66.7% | 75.0% |
-| [ChFunctionPositionSetpoint.h](ChFunctionPositionSetpoint.h.tsv) | 20 | 2 | 3 | 15 | 2 / 3 / 15 | 2 / 3 / 15 | 2 / 3 / 15 | 88.2% | 88.2% | 88.2% |
+| [ChFunctionPoly.h](ChFunctionPoly.h.tsv) | 15 | 0 | 3 | 12 | 0 / 3 / 12 | 0 / 3 / 12 | 0 / 3 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionPoly23.h](ChFunctionPoly23.h.tsv) | 22 | 0 | 3 | 19 | 0 / 3 / 19 | 0 / 3 / 19 | 0 / 3 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionPoly345.h](ChFunctionPoly345.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 3 / 17 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionPosition.h](ChFunctionPosition.h.tsv) | 11 | 0 | 3 | 8 | 0 / 3 / 8 | 0 / 3 / 8 | 0 / 3 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionPositionLine.h](ChFunctionPositionLine.h.tsv) | 15 | 0 | 3 | 12 | 0 / 3 / 12 | 0 / 3 / 12 | 0 / 3 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionPositionSetpoint.h](ChFunctionPositionSetpoint.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 3 / 17 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChFunctionPositionXYZFunctions.h](ChFunctionPositionXYZFunctions.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
-| [ChFunctionRamp.h](ChFunctionRamp.h.tsv) | 17 | 2 | 3 | 12 | 0 / 3 / 14 | 2 / 3 / 12 | 0 / 3 / 14 | 100.0% | 85.7% | 100.0% |
-| [ChFunctionRepeat.h](ChFunctionRepeat.h.tsv) | 18 | 2 | 3 | 13 | 2 / 3 / 13 | 2 / 3 / 13 | 2 / 3 / 13 | 86.7% | 86.7% | 86.7% |
-| [ChFunctionRotation.h](ChFunctionRotation.h.tsv) | 11 | 3 | 3 | 5 | 2 / 3 / 6 | 3 / 3 / 5 | 2 / 3 / 6 | 75.0% | 62.5% | 75.0% |
-| [ChFunctionRotationABCFunctions.h](ChFunctionRotationABCFunctions.h.tsv) | 16 | 6 | 3 | 7 | 6 / 3 / 7 | 6 / 3 / 7 | 6 / 3 / 7 | 53.8% | 53.8% | 53.8% |
-| [ChFunctionRotationAxis.h](ChFunctionRotationAxis.h.tsv) | 14 | 1 | 3 | 10 | 1 / 3 / 10 | 1 / 3 / 10 | 1 / 3 / 10 | 90.9% | 90.9% | 90.9% |
-| [ChFunctionRotationBSpline.h](ChFunctionRotationBSpline.h.tsv) | 19 | 3 | 3 | 13 | 3 / 3 / 13 | 3 / 3 / 13 | 3 / 3 / 13 | 81.3% | 81.3% | 81.3% |
-| [ChFunctionRotationSQUAD.h](ChFunctionRotationSQUAD.h.tsv) | 19 | 3 | 3 | 13 | 3 / 3 / 13 | 3 / 3 / 13 | 3 / 3 / 13 | 81.3% | 81.3% | 81.3% |
-| [ChFunctionRotationSetpoint.h](ChFunctionRotationSetpoint.h.tsv) | 19 | 2 | 3 | 14 | 2 / 3 / 14 | 2 / 3 / 14 | 2 / 3 / 14 | 87.5% | 87.5% | 87.5% |
-| [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 1 | 5 | 35 | 0 / 5 / 36 | 1 / 5 / 35 | 0 / 5 / 36 | 100.0% | 97.2% | 100.0% |
-| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 6 / 14 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
-| [ChFunctionSine.h](ChFunctionSine.h.tsv) | 23 | 2 | 3 | 18 | 0 / 3 / 20 | 2 / 3 / 18 | 0 / 3 / 20 | 100.0% | 90.0% | 100.0% |
-| [ChFunctionSineStep.h](ChFunctionSineStep.h.tsv) | 15 | 2 | 3 | 10 | 2 / 3 / 10 | 2 / 3 / 10 | 2 / 3 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChFunctionRamp.h](ChFunctionRamp.h.tsv) | 17 | 0 | 3 | 14 | 0 / 3 / 14 | 0 / 3 / 14 | 0 / 3 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRepeat.h](ChFunctionRepeat.h.tsv) | 18 | 0 | 3 | 15 | 0 / 3 / 15 | 0 / 3 / 15 | 0 / 3 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRotation.h](ChFunctionRotation.h.tsv) | 11 | 0 | 3 | 8 | 0 / 3 / 8 | 0 / 3 / 8 | 0 / 3 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRotationABCFunctions.h](ChFunctionRotationABCFunctions.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRotationAxis.h](ChFunctionRotationAxis.h.tsv) | 14 | 0 | 3 | 11 | 0 / 3 / 11 | 0 / 3 / 11 | 0 / 3 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRotationBSpline.h](ChFunctionRotationBSpline.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRotationSQUAD.h](ChFunctionRotationSQUAD.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRotationSetpoint.h](ChFunctionRotationSetpoint.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 0 | 5 | 36 | 0 / 5 / 36 | 0 / 5 / 36 | 0 / 5 / 36 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 0 | 2 | 18 | 0 / 2 / 18 | 0 / 5 / 15 | 0 / 2 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionSine.h](ChFunctionSine.h.tsv) | 23 | 0 | 3 | 20 | 0 / 3 / 20 | 0 / 3 / 20 | 0 / 3 / 20 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionSineStep.h](ChFunctionSineStep.h.tsv) | 15 | 0 | 3 | 12 | 0 / 3 / 12 | 0 / 3 / 12 | 0 / 3 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChAABB.h](ChAABB.h.tsv) | 37 | 0 | 0 | 37 | 0 / 0 / 37 | 0 / 0 / 37 | 0 / 0 / 37 | 100.0% | 100.0% | 100.0% |
 | [ChBasisToolsBSpline.h](ChBasisToolsBSpline.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChBasisToolsNurbs.h](ChBasisToolsNurbs.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
@@ -614,13 +614,13 @@ item or a test that never names the item.
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 3 | 2 | 5 | 0 / 2 / 8 | 3 / 4 / 3 | 3 / 4 / 3 | 100.0% | 50.0% | 50.0% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 0 | 5 | 21 | 0 / 5 / 21 | 0 / 5 / 21 | 0 / 5 / 21 | 100.0% | 100.0% | 100.0% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
-| [ChArchive.h](ChArchive.h.tsv) | 189 | 9 | 0 | 180 | 9 / 0 / 180 | 9 / 0 / 180 | 0 / 9 / 180 | 95.2% | 95.2% | 100.0% |
-| [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 1 | 0 | 21 | 1 / 0 / 21 | 1 / 0 / 21 | 0 / 1 / 21 | 95.5% | 95.5% | 100.0% |
-| [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 6 | 0 | 34 | 4 / 0 / 36 | 6 / 0 / 34 | 0 / 0 / 40 | 90.0% | 85.0% | 100.0% |
-| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 24 | 0 | 19 | 5 / 0 / 38 | 5 / 0 / 38 | 22 / 2 / 19 | 88.4% | 88.4% | 46.3% |
-| [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 2 | 0 | 48 | 2 / 0 / 48 | 2 / 0 / 48 | 0 / 2 / 48 | 96.0% | 96.0% | 100.0% |
+| [ChArchive.h](ChArchive.h.tsv) | 189 | 0 | 9 | 180 | 0 / 9 / 180 | 0 / 9 / 180 | 0 / 9 / 180 | 100.0% | 100.0% | 100.0% |
+| [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 0 | 1 | 21 | 0 / 1 / 21 | 0 / 1 / 21 | 0 / 1 / 21 | 100.0% | 100.0% | 100.0% |
+| [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 0 | 0 | 40 | 0 / 0 / 40 | 0 / 0 / 40 | 0 / 0 / 40 | 100.0% | 100.0% | 100.0% |
+| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 0 | 2 | 41 | 0 / 2 / 41 | 0 / 2 / 41 | 0 / 2 / 41 | 100.0% | 100.0% | 100.0% |
+| [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 0 | 2 | 48 | 0 / 2 / 48 | 0 / 2 / 48 | 0 / 2 / 48 | 100.0% | 100.0% | 100.0% |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 0 | 0 | 40 | 0 / 0 / 40 | 0 / 0 / 40 | 0 / 0 / 40 | 100.0% | 100.0% | 100.0% |
-| [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 1 | 0 | 32 | 1 / 0 / 32 | 1 / 0 / 32 | 0 / 1 / 32 | 97.0% | 97.0% | 100.0% |
+| [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 0 | 1 | 32 | 0 / 1 / 32 | 0 / 1 / 32 | 0 / 1 / 32 | 100.0% | 100.0% | 100.0% |
 | [ChConstraint.h](ChConstraint.h.tsv) | 45 | 0 | 3 | 42 | 0 / 3 / 42 | 0 / 3 / 42 | 0 / 3 / 42 | 100.0% | 100.0% | 100.0% |
 | [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 0 | 3 | 11 | 0 / 3 / 11 | 0 / 3 / 11 | 0 / 3 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4065 | 4267 | 22533 | 3304 / 4272 / 23289 | 3604 / 4296 / 22965 | 3820 / 4314 / 22731 | 87.6% | 86.4% | 85.6% |
+| **All reviewed declarations** | 30865 | 3924 | 4281 | 22660 | 3208 / 4286 / 23371 | 3482 / 4310 / 23073 | 3725 / 4313 / 22827 | 87.9% | 86.9% | 86.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

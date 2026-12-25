@@ -1,0 +1,1093 @@
+doc,base,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,base,0,1,1,1,55=extR
+result,base,0,root  [4Root] 
+result,base,1,	b	1
+result,base,2,	i	-7
+result,base,3,	d	0.1
+result,base,4,	f	0.333333
+result,base,5,	c	A
+result,base,6,	u	4000000000
+result,base,7,	s	"hi there"
+result,base,8,	ul	5000000000
+result,base,9,	ull	12345678901234567890
+result,base,10,	mode	"fast!"
+result,base,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,base,12,		[ 
+result,base,13,			0	1
+result,base,14,			1	-2.5
+result,base,15,		] 
+result,base,16,	arr  container of 3 items, [A3_d]
+result,base,17,		[ 
+result,base,18,			0	0.5
+result,base,19,			1	1e-07
+result,base,20,			2	1.23457e+08
+result,base,21,		] 
+result,base,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,base,23,		[ 
+result,base,24,			0	4
+result,base,25,			1	5
+result,base,26,		] 
+result,base,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,base,28,		first	3
+result,base,29,		second	-0.75
+result,base,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,base,31,		real	1
+result,base,32,		imag	-2
+result,base,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,base,34,		[ 
+result,base,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,base,36,				first	1
+result,base,37,				second	"a"
+result,base,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,base,39,				first	2
+result,base,40,				second	"b"
+result,base,41,		] 
+result,base,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,base,43,		[ 
+result,base,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,base,45,				first	7
+result,base,46,				second	0.5
+result,base,47,		] 
+result,base,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,base,49,		[ 
+result,base,50,			0	11
+result,base,51,		] 
+result,base,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,base,53,		[ 
+result,base,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,base,55,				[ 
+result,base,56,					0	1
+result,base,57,				] 
+result,base,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,base,59,				[ 
+result,base,60,					0	2
+result,base,61,					1	3
+result,base,62,				] 
+result,base,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,base,64,				[ 
+result,base,65,				] 
+result,base,66,		] 
+result,base,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,base,68,		[ 
+result,base,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,base,70,				x	0.125
+result,base,71,				n	1
+result,base,72,				s	"leafA"
+result,base,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,base,74,				x	-4
+result,base,75,				n	2
+result,base,76,				s	"leafB"
+result,base,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,base,78,		] 
+result,base,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,base,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,base,81,		x	3.75
+result,base,82,		n	3
+result,base,83,		s	"free"
+result,base,84,	nul-> [4Leaf]
+result,base,85,	plainp-> [5Plain]  ID=1000000004
+result,base,86,		f	-8
+result,base,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,base,88,		x	2.5
+result,base,89,		n	4
+result,base,90,		s	"tracked"
+result,base,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,base,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,base,93,		x	6
+result,base,94,		n	6
+result,base,95,		s	"polyB"
+result,base,96,		k	5
+result,base,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,base,98,		x	8.5
+result,base,99,		n	8
+result,base,100,		s	"extR"
+result,base,101,	nested  [5Plain] 
+result,base,102,		f	0.5
+state,base,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,no-versions,01f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b00000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b00000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b000000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,no-versions,0,0,1,1,55=extR
+result,no-versions,0,root  [4Root] 
+result,no-versions,1,	b	1
+result,no-versions,2,	i	-7
+result,no-versions,3,	d	0.1
+result,no-versions,4,	f	0.333333
+result,no-versions,5,	c	A
+result,no-versions,6,	u	4000000000
+result,no-versions,7,	s	"hi there"
+result,no-versions,8,	ul	5000000000
+result,no-versions,9,	ull	12345678901234567890
+result,no-versions,10,	mode	"fast!"
+result,no-versions,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,no-versions,12,		[ 
+result,no-versions,13,			0	1
+result,no-versions,14,			1	-2.5
+result,no-versions,15,		] 
+result,no-versions,16,	arr  container of 3 items, [A3_d]
+result,no-versions,17,		[ 
+result,no-versions,18,			0	0.5
+result,no-versions,19,			1	1e-07
+result,no-versions,20,			2	1.23457e+08
+result,no-versions,21,		] 
+result,no-versions,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,no-versions,23,		[ 
+result,no-versions,24,			0	4
+result,no-versions,25,			1	5
+result,no-versions,26,		] 
+result,no-versions,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,no-versions,28,		first	3
+result,no-versions,29,		second	-0.75
+result,no-versions,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,no-versions,31,		real	1
+result,no-versions,32,		imag	-2
+result,no-versions,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,no-versions,34,		[ 
+result,no-versions,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,no-versions,36,				first	1
+result,no-versions,37,				second	"a"
+result,no-versions,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,no-versions,39,				first	2
+result,no-versions,40,				second	"b"
+result,no-versions,41,		] 
+result,no-versions,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,no-versions,43,		[ 
+result,no-versions,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,no-versions,45,				first	7
+result,no-versions,46,				second	0.5
+result,no-versions,47,		] 
+result,no-versions,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,no-versions,49,		[ 
+result,no-versions,50,			0	11
+result,no-versions,51,		] 
+result,no-versions,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,no-versions,53,		[ 
+result,no-versions,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,no-versions,55,				[ 
+result,no-versions,56,					0	1
+result,no-versions,57,				] 
+result,no-versions,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,no-versions,59,				[ 
+result,no-versions,60,					0	2
+result,no-versions,61,					1	3
+result,no-versions,62,				] 
+result,no-versions,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,no-versions,64,				[ 
+result,no-versions,65,				] 
+result,no-versions,66,		] 
+result,no-versions,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,no-versions,68,		[ 
+result,no-versions,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,no-versions,70,				x	0.125
+result,no-versions,71,				n	1
+result,no-versions,72,				s	"leafA"
+result,no-versions,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,no-versions,74,				x	-4
+result,no-versions,75,				n	2
+result,no-versions,76,				s	"leafB"
+result,no-versions,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,no-versions,78,		] 
+result,no-versions,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,no-versions,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,no-versions,81,		x	3.75
+result,no-versions,82,		n	3
+result,no-versions,83,		s	"free"
+result,no-versions,84,	nul-> [4Leaf]
+result,no-versions,85,	plainp-> [5Plain]  ID=1000000004
+result,no-versions,86,		f	-8
+result,no-versions,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,no-versions,88,		x	2.5
+result,no-versions,89,		n	4
+result,no-versions,90,		s	"tracked"
+result,no-versions,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,no-versions,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,no-versions,93,		x	6
+result,no-versions,94,		n	6
+result,no-versions,95,		s	"polyB"
+result,no-versions,96,		k	5
+result,no-versions,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,no-versions,98,		x	8.5
+result,no-versions,99,		n	8
+result,no-versions,100,		s	"extR"
+result,no-versions,101,	nested  [5Plain] 
+result,no-versions,102,		f	0.5
+state,no-versions,0,0,0,0,
+doc,unclustered,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b000000000200000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b00000000020000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b00000000020000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b0000000003000000020000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c65616603000000000000006549443700000000000000000000000000003f
+set,unclustered,0,1,0,1,55=extR
+result,unclustered,0,root  [4Root] 
+result,unclustered,1,	b	1
+result,unclustered,2,	i	-7
+result,unclustered,3,	d	0.1
+result,unclustered,4,	f	0.333333
+result,unclustered,5,	c	A
+result,unclustered,6,	u	4000000000
+result,unclustered,7,	s	"hi there"
+result,unclustered,8,	ul	5000000000
+result,unclustered,9,	ull	12345678901234567890
+result,unclustered,10,	mode	"fast!"
+result,unclustered,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,unclustered,12,		[ 
+result,unclustered,13,			0	1
+result,unclustered,14,			1	-2.5
+result,unclustered,15,		] 
+result,unclustered,16,	arr  container of 3 items, [A3_d]
+result,unclustered,17,		[ 
+result,unclustered,18,			0	0.5
+result,unclustered,19,			1	1e-07
+result,unclustered,20,			2	1.23457e+08
+result,unclustered,21,		] 
+result,unclustered,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,unclustered,23,		[ 
+result,unclustered,24,			0	4
+result,unclustered,25,			1	5
+result,unclustered,26,		] 
+result,unclustered,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,unclustered,28,		first	3
+result,unclustered,29,		second	-0.75
+result,unclustered,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,unclustered,31,		real	1
+result,unclustered,32,		imag	-2
+result,unclustered,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,unclustered,34,		[ 
+result,unclustered,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,unclustered,36,				first	1
+result,unclustered,37,				second	"a"
+result,unclustered,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,unclustered,39,				first	2
+result,unclustered,40,				second	"b"
+result,unclustered,41,		] 
+result,unclustered,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,unclustered,43,		[ 
+result,unclustered,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,unclustered,45,				first	7
+result,unclustered,46,				second	0.5
+result,unclustered,47,		] 
+result,unclustered,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,unclustered,49,		[ 
+result,unclustered,50,			0	11
+result,unclustered,51,		] 
+result,unclustered,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,unclustered,53,		[ 
+result,unclustered,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,unclustered,55,				[ 
+result,unclustered,56,					0	1
+result,unclustered,57,				] 
+result,unclustered,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,unclustered,59,				[ 
+result,unclustered,60,					0	2
+result,unclustered,61,					1	3
+result,unclustered,62,				] 
+result,unclustered,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,unclustered,64,				[ 
+result,unclustered,65,				] 
+result,unclustered,66,		] 
+result,unclustered,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,unclustered,68,		[ 
+result,unclustered,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,unclustered,70,				x	0.125
+result,unclustered,71,				n	1
+result,unclustered,72,				s	"leafA"
+result,unclustered,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,unclustered,74,				x	-4
+result,unclustered,75,				n	2
+result,unclustered,76,				s	"leafB"
+result,unclustered,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,unclustered,78,		] 
+result,unclustered,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,unclustered,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,unclustered,81,		x	3.75
+result,unclustered,82,		n	3
+result,unclustered,83,		s	"free"
+result,unclustered,84,	nul-> [4Leaf]
+result,unclustered,85,	plainp-> [5Plain]  ID=1000000004
+result,unclustered,86,		f	-8
+result,unclustered,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,unclustered,88,		x	2.5
+result,unclustered,89,		n	4
+result,unclustered,90,		s	"tracked"
+result,unclustered,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,unclustered,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,unclustered,93,		x	6
+result,unclustered,94,		n	6
+result,unclustered,95,		s	"polyB"
+result,unclustered,96,		k	5
+result,unclustered,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,unclustered,98,		x	8.5
+result,unclustered,99,		n	8
+result,unclustered,100,		s	"extR"
+result,unclustered,101,	nested  [5Plain] 
+result,unclustered,102,		f	0.5
+state,unclustered,0,0,0,0,
+doc,trailing,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f7461696c
+set,trailing,0,1,1,1,55=extR
+result,trailing,0,root  [4Root] 
+result,trailing,1,	b	1
+result,trailing,2,	i	-7
+result,trailing,3,	d	0.1
+result,trailing,4,	f	0.333333
+result,trailing,5,	c	A
+result,trailing,6,	u	4000000000
+result,trailing,7,	s	"hi there"
+result,trailing,8,	ul	5000000000
+result,trailing,9,	ull	12345678901234567890
+result,trailing,10,	mode	"fast!"
+result,trailing,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,trailing,12,		[ 
+result,trailing,13,			0	1
+result,trailing,14,			1	-2.5
+result,trailing,15,		] 
+result,trailing,16,	arr  container of 3 items, [A3_d]
+result,trailing,17,		[ 
+result,trailing,18,			0	0.5
+result,trailing,19,			1	1e-07
+result,trailing,20,			2	1.23457e+08
+result,trailing,21,		] 
+result,trailing,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,trailing,23,		[ 
+result,trailing,24,			0	4
+result,trailing,25,			1	5
+result,trailing,26,		] 
+result,trailing,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,trailing,28,		first	3
+result,trailing,29,		second	-0.75
+result,trailing,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,trailing,31,		real	1
+result,trailing,32,		imag	-2
+result,trailing,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,trailing,34,		[ 
+result,trailing,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,trailing,36,				first	1
+result,trailing,37,				second	"a"
+result,trailing,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,trailing,39,				first	2
+result,trailing,40,				second	"b"
+result,trailing,41,		] 
+result,trailing,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,trailing,43,		[ 
+result,trailing,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,trailing,45,				first	7
+result,trailing,46,				second	0.5
+result,trailing,47,		] 
+result,trailing,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,trailing,49,		[ 
+result,trailing,50,			0	11
+result,trailing,51,		] 
+result,trailing,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,trailing,53,		[ 
+result,trailing,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,trailing,55,				[ 
+result,trailing,56,					0	1
+result,trailing,57,				] 
+result,trailing,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,trailing,59,				[ 
+result,trailing,60,					0	2
+result,trailing,61,					1	3
+result,trailing,62,				] 
+result,trailing,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,trailing,64,				[ 
+result,trailing,65,				] 
+result,trailing,66,		] 
+result,trailing,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,trailing,68,		[ 
+result,trailing,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,trailing,70,				x	0.125
+result,trailing,71,				n	1
+result,trailing,72,				s	"leafA"
+result,trailing,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,trailing,74,				x	-4
+result,trailing,75,				n	2
+result,trailing,76,				s	"leafB"
+result,trailing,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,trailing,78,		] 
+result,trailing,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,trailing,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,trailing,81,		x	3.75
+result,trailing,82,		n	3
+result,trailing,83,		s	"free"
+result,trailing,84,	nul-> [4Leaf]
+result,trailing,85,	plainp-> [5Plain]  ID=1000000004
+result,trailing,86,		f	-8
+result,trailing,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,trailing,88,		x	2.5
+result,trailing,89,		n	4
+result,trailing,90,		s	"tracked"
+result,trailing,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,trailing,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,trailing,93,		x	6
+result,trailing,94,		n	6
+result,trailing,95,		s	"polyB"
+result,trailing,96,		k	5
+result,trailing,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,trailing,98,		x	8.5
+result,trailing,99,		n	8
+result,trailing,100,		s	"extR"
+result,trailing,101,	nested  [5Plain] 
+result,trailing,102,		f	0.5
+state,trailing,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,conflict,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,conflict,0,1,1,1,55=extR;1000000001=conf
+result,conflict,0,root  [4Root] 
+result,conflict,1,	b	1
+result,conflict,2,	i	-7
+result,conflict,3,	d	0.1
+result,conflict,4,	f	0.333333
+result,conflict,5,	c	A
+result,conflict,6,	u	4000000000
+result,conflict,7,	s	"hi there"
+result,conflict,8,	ul	5000000000
+result,conflict,9,	ull	12345678901234567890
+result,conflict,10,	mode	"fast!"
+result,conflict,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,conflict,12,		[ 
+result,conflict,13,			0	1
+result,conflict,14,			1	-2.5
+result,conflict,15,		] 
+result,conflict,16,	arr  container of 3 items, [A3_d]
+result,conflict,17,		[ 
+result,conflict,18,			0	0.5
+result,conflict,19,			1	1e-07
+result,conflict,20,			2	1.23457e+08
+result,conflict,21,		] 
+result,conflict,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,conflict,23,		[ 
+result,conflict,24,			0	4
+result,conflict,25,			1	5
+result,conflict,26,		] 
+result,conflict,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,conflict,28,		first	3
+result,conflict,29,		second	-0.75
+result,conflict,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,conflict,31,		real	1
+result,conflict,32,		imag	-2
+result,conflict,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,conflict,34,		[ 
+result,conflict,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,conflict,36,				first	1
+result,conflict,37,				second	"a"
+result,conflict,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,conflict,39,				first	2
+result,conflict,40,				second	"b"
+result,conflict,41,		] 
+result,conflict,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,conflict,43,		[ 
+result,conflict,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,conflict,45,				first	7
+result,conflict,46,				second	0.5
+result,conflict,47,		] 
+result,conflict,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,conflict,49,		[ 
+result,conflict,50,			0	11
+result,conflict,51,		] 
+result,conflict,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,conflict,53,		[ 
+result,conflict,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,conflict,55,				[ 
+result,conflict,56,					0	1
+result,conflict,57,				] 
+result,conflict,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,conflict,59,				[ 
+result,conflict,60,					0	2
+result,conflict,61,					1	3
+result,conflict,62,				] 
+result,conflict,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,conflict,64,				[ 
+result,conflict,65,				] 
+result,conflict,66,		] 
+result,conflict,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,conflict,68,		[ 
+result,conflict,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,conflict,70,				x	-1.25
+result,conflict,71,				n	10
+result,conflict,72,				s	"conf"
+result,conflict,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,conflict,74,				x	-4
+result,conflict,75,				n	2
+result,conflict,76,				s	"leafB"
+result,conflict,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,conflict,78,		] 
+result,conflict,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,conflict,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,conflict,81,		x	3.75
+result,conflict,82,		n	3
+result,conflict,83,		s	"free"
+result,conflict,84,	nul-> [4Leaf]
+result,conflict,85,	plainp-> [5Plain]  ID=1000000004
+result,conflict,86,		f	-8
+result,conflict,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,conflict,88,		x	2.5
+result,conflict,89,		n	4
+result,conflict,90,		s	"tracked"
+result,conflict,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,conflict,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,conflict,93,		x	6
+result,conflict,94,		n	6
+result,conflict,95,		s	"polyB"
+result,conflict,96,		k	5
+result,conflict,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,conflict,98,		x	8.5
+result,conflict,99,		n	8
+result,conflict,100,		s	"extR"
+result,conflict,101,	nested  [5Plain] 
+result,conflict,102,		f	0.5
+state,conflict,0,0,0,1,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,conflict-no-rebind,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,conflict-no-rebind,0,1,1,0,55=extR;1000000001=conf
+result,conflict-no-rebind,0,root  [4Root] 
+result,conflict-no-rebind,1,	b	1
+result,conflict-no-rebind,2,	i	-7
+result,conflict-no-rebind,3,	d	0.1
+result,conflict-no-rebind,4,	f	0.333333
+result,conflict-no-rebind,5,	c	A
+result,conflict-no-rebind,6,	u	4000000000
+result,conflict-no-rebind,7,	s	"hi there"
+result,conflict-no-rebind,8,	ul	5000000000
+result,conflict-no-rebind,9,	ull	12345678901234567890
+result,conflict-no-rebind,10,	mode	"fast!"
+result,conflict-no-rebind,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,conflict-no-rebind,12,		[ 
+result,conflict-no-rebind,13,			0	1
+result,conflict-no-rebind,14,			1	-2.5
+result,conflict-no-rebind,15,		] 
+result,conflict-no-rebind,16,	arr  container of 3 items, [A3_d]
+result,conflict-no-rebind,17,		[ 
+result,conflict-no-rebind,18,			0	0.5
+result,conflict-no-rebind,19,			1	1e-07
+result,conflict-no-rebind,20,			2	1.23457e+08
+result,conflict-no-rebind,21,		] 
+result,conflict-no-rebind,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,conflict-no-rebind,23,		[ 
+result,conflict-no-rebind,24,			0	4
+result,conflict-no-rebind,25,			1	5
+result,conflict-no-rebind,26,		] 
+result,conflict-no-rebind,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,conflict-no-rebind,28,		first	3
+result,conflict-no-rebind,29,		second	-0.75
+result,conflict-no-rebind,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,conflict-no-rebind,31,		real	1
+result,conflict-no-rebind,32,		imag	-2
+result,conflict-no-rebind,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,conflict-no-rebind,34,		[ 
+result,conflict-no-rebind,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,conflict-no-rebind,36,				first	1
+result,conflict-no-rebind,37,				second	"a"
+result,conflict-no-rebind,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,conflict-no-rebind,39,				first	2
+result,conflict-no-rebind,40,				second	"b"
+result,conflict-no-rebind,41,		] 
+result,conflict-no-rebind,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,conflict-no-rebind,43,		[ 
+result,conflict-no-rebind,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,conflict-no-rebind,45,				first	7
+result,conflict-no-rebind,46,				second	0.5
+result,conflict-no-rebind,47,		] 
+result,conflict-no-rebind,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,conflict-no-rebind,49,		[ 
+result,conflict-no-rebind,50,			0	11
+result,conflict-no-rebind,51,		] 
+result,conflict-no-rebind,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,conflict-no-rebind,53,		[ 
+result,conflict-no-rebind,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,conflict-no-rebind,55,				[ 
+result,conflict-no-rebind,56,					0	1
+result,conflict-no-rebind,57,				] 
+result,conflict-no-rebind,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,conflict-no-rebind,59,				[ 
+result,conflict-no-rebind,60,					0	2
+result,conflict-no-rebind,61,					1	3
+result,conflict-no-rebind,62,				] 
+result,conflict-no-rebind,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,conflict-no-rebind,64,				[ 
+result,conflict-no-rebind,65,				] 
+result,conflict-no-rebind,66,		] 
+result,conflict-no-rebind,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,conflict-no-rebind,68,		[ 
+result,conflict-no-rebind,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,conflict-no-rebind,70,				x	0.125
+result,conflict-no-rebind,71,				n	1
+result,conflict-no-rebind,72,				s	"leafA"
+result,conflict-no-rebind,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,conflict-no-rebind,74,				x	-4
+result,conflict-no-rebind,75,				n	2
+result,conflict-no-rebind,76,				s	"leafB"
+result,conflict-no-rebind,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,conflict-no-rebind,78,		] 
+result,conflict-no-rebind,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,conflict-no-rebind,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,conflict-no-rebind,81,		x	3.75
+result,conflict-no-rebind,82,		n	3
+result,conflict-no-rebind,83,		s	"free"
+result,conflict-no-rebind,84,	nul-> [4Leaf]
+result,conflict-no-rebind,85,	plainp-> [5Plain]  ID=1000000004
+result,conflict-no-rebind,86,		f	-8
+result,conflict-no-rebind,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,conflict-no-rebind,88,		x	2.5
+result,conflict-no-rebind,89,		n	4
+result,conflict-no-rebind,90,		s	"tracked"
+result,conflict-no-rebind,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,conflict-no-rebind,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,conflict-no-rebind,93,		x	6
+result,conflict-no-rebind,94,		n	6
+result,conflict-no-rebind,95,		s	"polyB"
+result,conflict-no-rebind,96,		k	5
+result,conflict-no-rebind,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,conflict-no-rebind,98,		x	8.5
+result,conflict-no-rebind,99,		n	8
+result,conflict-no-rebind,100,		s	"extR"
+result,conflict-no-rebind,101,	nested  [5Plain] 
+result,conflict-no-rebind,102,		f	0.5
+state,conflict-no-rebind,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,no-external,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,no-external,0,1,1,1,
+reject,no-external,In object 'ext' the external reference ID 55 cannot be rebuilt.
+doc,reference-external,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c65616603000000000000007249443700000000000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,reference-external,0,1,1,1,55=extR
+result,reference-external,0,root  [4Root] 
+result,reference-external,1,	b	1
+result,reference-external,2,	i	-7
+result,reference-external,3,	d	0.1
+result,reference-external,4,	f	0.333333
+result,reference-external,5,	c	A
+result,reference-external,6,	u	4000000000
+result,reference-external,7,	s	"hi there"
+result,reference-external,8,	ul	5000000000
+result,reference-external,9,	ull	12345678901234567890
+result,reference-external,10,	mode	"fast!"
+result,reference-external,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,reference-external,12,		[ 
+result,reference-external,13,			0	1
+result,reference-external,14,			1	-2.5
+result,reference-external,15,		] 
+result,reference-external,16,	arr  container of 3 items, [A3_d]
+result,reference-external,17,		[ 
+result,reference-external,18,			0	0.5
+result,reference-external,19,			1	1e-07
+result,reference-external,20,			2	1.23457e+08
+result,reference-external,21,		] 
+result,reference-external,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,reference-external,23,		[ 
+result,reference-external,24,			0	4
+result,reference-external,25,			1	5
+result,reference-external,26,		] 
+result,reference-external,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,reference-external,28,		first	3
+result,reference-external,29,		second	-0.75
+result,reference-external,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,reference-external,31,		real	1
+result,reference-external,32,		imag	-2
+result,reference-external,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,reference-external,34,		[ 
+result,reference-external,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,reference-external,36,				first	1
+result,reference-external,37,				second	"a"
+result,reference-external,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,reference-external,39,				first	2
+result,reference-external,40,				second	"b"
+result,reference-external,41,		] 
+result,reference-external,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,reference-external,43,		[ 
+result,reference-external,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,reference-external,45,				first	7
+result,reference-external,46,				second	0.5
+result,reference-external,47,		] 
+result,reference-external,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,reference-external,49,		[ 
+result,reference-external,50,			0	11
+result,reference-external,51,		] 
+result,reference-external,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,reference-external,53,		[ 
+result,reference-external,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,reference-external,55,				[ 
+result,reference-external,56,					0	1
+result,reference-external,57,				] 
+result,reference-external,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,reference-external,59,				[ 
+result,reference-external,60,					0	2
+result,reference-external,61,					1	3
+result,reference-external,62,				] 
+result,reference-external,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,reference-external,64,				[ 
+result,reference-external,65,				] 
+result,reference-external,66,		] 
+result,reference-external,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,reference-external,68,		[ 
+result,reference-external,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,reference-external,70,				x	0.125
+result,reference-external,71,				n	1
+result,reference-external,72,				s	"leafA"
+result,reference-external,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,reference-external,74,				x	-4
+result,reference-external,75,				n	2
+result,reference-external,76,				s	"leafB"
+result,reference-external,77,			2-> [Leaf] (registered type)  ID=1000000003
+result,reference-external,78,				x	8.5
+result,reference-external,79,				n	8
+result,reference-external,80,				s	"extR"
+result,reference-external,81,		] 
+result,reference-external,82,	sp-> [Leaf] (registered type)  ID=1000000001
+result,reference-external,83,	raw-> [Leaf] (registered type)  ID=1000000004
+result,reference-external,84,		x	3.75
+result,reference-external,85,		n	3
+result,reference-external,86,		s	"free"
+result,reference-external,87,	nul-> [4Leaf]
+result,reference-external,88,	plainp-> [5Plain]  ID=1000000005
+result,reference-external,89,		f	-8
+result,reference-external,90,	tracked  [4Leaf] (tracked)   ID= 1000000006 
+result,reference-external,91,		x	2.5
+result,reference-external,92,		n	4
+result,reference-external,93,		s	"tracked"
+result,reference-external,94,	trackref-> [Leaf] (registered type)  ID=1000000006
+result,reference-external,95,	poly-> [LeafB] (registered type)  ID=1000000007
+result,reference-external,96,		x	6
+result,reference-external,97,		n	6
+result,reference-external,98,		s	"polyB"
+result,reference-external,99,		k	5
+result,reference-external,100,	ext-> [Leaf] (registered type)  ID=1000000003
+result,reference-external,101,	nested  [5Plain] 
+result,reference-external,102,		f	0.5
+state,reference-external,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,reference-unknown,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c65616603000000000000007249446300000000000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,reference-unknown,0,1,1,1,55=extR
+reject,reference-unknown,In object '2' the reference ID 99 is not a valid number.
+doc,reference-null,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c65616603000000000000007249440000000000000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,reference-null,0,1,1,1,55=extR
+result,reference-null,0,root  [4Root] 
+result,reference-null,1,	b	1
+result,reference-null,2,	i	-7
+result,reference-null,3,	d	0.1
+result,reference-null,4,	f	0.333333
+result,reference-null,5,	c	A
+result,reference-null,6,	u	4000000000
+result,reference-null,7,	s	"hi there"
+result,reference-null,8,	ul	5000000000
+result,reference-null,9,	ull	12345678901234567890
+result,reference-null,10,	mode	"fast!"
+result,reference-null,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,reference-null,12,		[ 
+result,reference-null,13,			0	1
+result,reference-null,14,			1	-2.5
+result,reference-null,15,		] 
+result,reference-null,16,	arr  container of 3 items, [A3_d]
+result,reference-null,17,		[ 
+result,reference-null,18,			0	0.5
+result,reference-null,19,			1	1e-07
+result,reference-null,20,			2	1.23457e+08
+result,reference-null,21,		] 
+result,reference-null,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,reference-null,23,		[ 
+result,reference-null,24,			0	4
+result,reference-null,25,			1	5
+result,reference-null,26,		] 
+result,reference-null,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,reference-null,28,		first	3
+result,reference-null,29,		second	-0.75
+result,reference-null,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,reference-null,31,		real	1
+result,reference-null,32,		imag	-2
+result,reference-null,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,reference-null,34,		[ 
+result,reference-null,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,reference-null,36,				first	1
+result,reference-null,37,				second	"a"
+result,reference-null,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,reference-null,39,				first	2
+result,reference-null,40,				second	"b"
+result,reference-null,41,		] 
+result,reference-null,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,reference-null,43,		[ 
+result,reference-null,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,reference-null,45,				first	7
+result,reference-null,46,				second	0.5
+result,reference-null,47,		] 
+result,reference-null,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,reference-null,49,		[ 
+result,reference-null,50,			0	11
+result,reference-null,51,		] 
+result,reference-null,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,reference-null,53,		[ 
+result,reference-null,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,reference-null,55,				[ 
+result,reference-null,56,					0	1
+result,reference-null,57,				] 
+result,reference-null,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,reference-null,59,				[ 
+result,reference-null,60,					0	2
+result,reference-null,61,					1	3
+result,reference-null,62,				] 
+result,reference-null,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,reference-null,64,				[ 
+result,reference-null,65,				] 
+result,reference-null,66,		] 
+result,reference-null,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,reference-null,68,		[ 
+result,reference-null,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,reference-null,70,				x	0.125
+result,reference-null,71,				n	1
+result,reference-null,72,				s	"leafA"
+result,reference-null,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,reference-null,74,				x	-4
+result,reference-null,75,				n	2
+result,reference-null,76,				s	"leafB"
+result,reference-null,77,			2-> [4Leaf]
+result,reference-null,78,		] 
+result,reference-null,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,reference-null,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,reference-null,81,		x	3.75
+result,reference-null,82,		n	3
+result,reference-null,83,		s	"free"
+result,reference-null,84,	nul-> [4Leaf]
+result,reference-null,85,	plainp-> [5Plain]  ID=1000000004
+result,reference-null,86,		f	-8
+result,reference-null,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,reference-null,88,		x	2.5
+result,reference-null,89,		n	4
+result,reference-null,90,		s	"tracked"
+result,reference-null,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,reference-null,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,reference-null,93,		x	6
+result,reference-null,94,		n	6
+result,reference-null,95,		s	"polyB"
+result,reference-null,96,		k	5
+result,reference-null,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,reference-null,98,		x	8.5
+result,reference-null,99,		n	8
+result,reference-null,100,		s	"extR"
+result,reference-null,101,	nested  [5Plain] 
+result,reference-null,102,		f	0.5
+state,reference-null,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,object-again,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,object-again,0,1,1,1,55=extR
+reject,object-again,Expected to create a new object from pointer, but was already created.
+doc,no-class,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f0200000000000000000000000000004000000000000008400000000000000000030000000000000003000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,no-class,0,1,1,1,55=extR
+result,no-class,0,root  [4Root] 
+result,no-class,1,	b	1
+result,no-class,2,	i	-7
+result,no-class,3,	d	0.1
+result,no-class,4,	f	0.333333
+result,no-class,5,	c	A
+result,no-class,6,	u	4000000000
+result,no-class,7,	s	"hi there"
+result,no-class,8,	ul	5000000000
+result,no-class,9,	ull	12345678901234567890
+result,no-class,10,	mode	"fast!"
+result,no-class,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,no-class,12,		[ 
+result,no-class,13,			0	1
+result,no-class,14,			1	-2.5
+result,no-class,15,		] 
+result,no-class,16,	arr  container of 3 items, [A3_d]
+result,no-class,17,		[ 
+result,no-class,18,			0	0.5
+result,no-class,19,			1	1e-07
+result,no-class,20,			2	1.23457e+08
+result,no-class,21,		] 
+result,no-class,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,no-class,23,		[ 
+result,no-class,24,			0	4
+result,no-class,25,			1	5
+result,no-class,26,		] 
+result,no-class,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,no-class,28,		first	3
+result,no-class,29,		second	-0.75
+result,no-class,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,no-class,31,		real	1
+result,no-class,32,		imag	-2
+result,no-class,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,no-class,34,		[ 
+result,no-class,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,no-class,36,				first	1
+result,no-class,37,				second	"a"
+result,no-class,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,no-class,39,				first	2
+result,no-class,40,				second	"b"
+result,no-class,41,		] 
+result,no-class,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,no-class,43,		[ 
+result,no-class,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,no-class,45,				first	7
+result,no-class,46,				second	0.5
+result,no-class,47,		] 
+result,no-class,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,no-class,49,		[ 
+result,no-class,50,			0	11
+result,no-class,51,		] 
+result,no-class,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,no-class,53,		[ 
+result,no-class,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,no-class,55,				[ 
+result,no-class,56,					0	1
+result,no-class,57,				] 
+result,no-class,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,no-class,59,				[ 
+result,no-class,60,					0	2
+result,no-class,61,					1	3
+result,no-class,62,				] 
+result,no-class,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,no-class,64,				[ 
+result,no-class,65,				] 
+result,no-class,66,		] 
+result,no-class,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,no-class,68,		[ 
+result,no-class,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,no-class,70,				x	0.125
+result,no-class,71,				n	1
+result,no-class,72,				s	"leafA"
+result,no-class,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,no-class,74,				x	-4
+result,no-class,75,				n	2
+result,no-class,76,				s	"leafB"
+result,no-class,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,no-class,78,		] 
+result,no-class,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,no-class,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,no-class,81,		x	3.75
+result,no-class,82,		n	3
+result,no-class,83,		s	"free"
+result,no-class,84,	nul-> [4Leaf]
+result,no-class,85,	plainp-> [5Plain]  ID=1000000004
+result,no-class,86,		f	-8
+result,no-class,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,no-class,88,		x	2.5
+result,no-class,89,		n	4
+result,no-class,90,		s	"tracked"
+result,no-class,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,no-class,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,no-class,93,		x	6
+result,no-class,94,		n	6
+result,no-class,95,		s	"polyB"
+result,no-class,96,		k	5
+result,no-class,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,no-class,98,		x	8.5
+result,no-class,99,		n	8
+result,no-class,100,		s	"extR"
+result,no-class,101,	nested  [5Plain] 
+result,no-class,102,		f	0.5
+state,no-class,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,mode-other,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab050000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,mode-other,0,1,1,1,55=extR
+result,mode-other,0,root  [4Root] 
+result,mode-other,1,	b	1
+result,mode-other,2,	i	-7
+result,mode-other,3,	d	0.1
+result,mode-other,4,	f	0.333333
+result,mode-other,5,	c	A
+result,mode-other,6,	u	4000000000
+result,mode-other,7,	s	"hi there"
+result,mode-other,8,	ul	5000000000
+result,mode-other,9,	ull	12345678901234567890
+result,mode-other,10,	mode	"OFF"
+result,mode-other,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,mode-other,12,		[ 
+result,mode-other,13,			0	1
+result,mode-other,14,			1	-2.5
+result,mode-other,15,		] 
+result,mode-other,16,	arr  container of 3 items, [A3_d]
+result,mode-other,17,		[ 
+result,mode-other,18,			0	0.5
+result,mode-other,19,			1	1e-07
+result,mode-other,20,			2	1.23457e+08
+result,mode-other,21,		] 
+result,mode-other,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,mode-other,23,		[ 
+result,mode-other,24,			0	4
+result,mode-other,25,			1	5
+result,mode-other,26,		] 
+result,mode-other,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,mode-other,28,		first	3
+result,mode-other,29,		second	-0.75
+result,mode-other,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,mode-other,31,		real	1
+result,mode-other,32,		imag	-2
+result,mode-other,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,mode-other,34,		[ 
+result,mode-other,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,mode-other,36,				first	1
+result,mode-other,37,				second	"a"
+result,mode-other,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,mode-other,39,				first	2
+result,mode-other,40,				second	"b"
+result,mode-other,41,		] 
+result,mode-other,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,mode-other,43,		[ 
+result,mode-other,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,mode-other,45,				first	7
+result,mode-other,46,				second	0.5
+result,mode-other,47,		] 
+result,mode-other,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,mode-other,49,		[ 
+result,mode-other,50,			0	11
+result,mode-other,51,		] 
+result,mode-other,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,mode-other,53,		[ 
+result,mode-other,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,mode-other,55,				[ 
+result,mode-other,56,					0	1
+result,mode-other,57,				] 
+result,mode-other,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,mode-other,59,				[ 
+result,mode-other,60,					0	2
+result,mode-other,61,					1	3
+result,mode-other,62,				] 
+result,mode-other,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,mode-other,64,				[ 
+result,mode-other,65,				] 
+result,mode-other,66,		] 
+result,mode-other,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,mode-other,68,		[ 
+result,mode-other,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,mode-other,70,				x	0.125
+result,mode-other,71,				n	1
+result,mode-other,72,				s	"leafA"
+result,mode-other,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,mode-other,74,				x	-4
+result,mode-other,75,				n	2
+result,mode-other,76,				s	"leafB"
+result,mode-other,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,mode-other,78,		] 
+result,mode-other,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,mode-other,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,mode-other,81,		x	3.75
+result,mode-other,82,		n	3
+result,mode-other,83,		s	"free"
+result,mode-other,84,	nul-> [4Leaf]
+result,mode-other,85,	plainp-> [5Plain]  ID=1000000004
+result,mode-other,86,		f	-8
+result,mode-other,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,mode-other,88,		x	2.5
+result,mode-other,89,		n	4
+result,mode-other,90,		s	"tracked"
+result,mode-other,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,mode-other,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,mode-other,93,		x	6
+result,mode-other,94,		n	6
+result,mode-other,95,		s	"polyB"
+result,mode-other,96,		k	5
+result,mode-other,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,mode-other,98,		x	8.5
+result,mode-other,99,		n	8
+result,mode-other,100,		s	"extR"
+result,mode-other,101,	nested  [5Plain] 
+result,mode-other,102,		f	0.5
+state,mode-other,0,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,array-size,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00200000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,array-size,0,1,1,1,55=extR
+reject,array-size,Size of [] saved array does not match size of receiver array arr.
+doc,ends-in-number,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000
+set,ends-in-number,0,1,1,1,55=extR
+damaged,ends-in-number,taken
+doc,ends-in-size,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee08000000
+set,ends-in-size,0,1,1,1,55=extR
+damaged,ends-in-size,std::bad_alloc
+doc,tag-unknown,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000784944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,tag-unknown,0,1,1,1,55=extR
+damaged,tag-unknown,signal 11
+doc,bool-two,0000000002f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,bool-two,0,1,1,1,55=extR
+damaged,bool-two,taken
+doc,string-huge,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0000000000000080686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664203000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,string-huge,0,1,1,1,55=extR
+damaged,string-huge,basic_string::_M_replace_aux
+doc,class-derived,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,class-derived,0,1,1,1,55=extR
+damaged,class-derived,std::bad_alloc
+doc,class-unknown,0000000001f9ffffff9a9999999999b93fabaaaa3e4100286bee0800000000000000686920746865726500f2052a01000000d20a1feb8ca954ab010000000200000000000000000000000000f03f00000000000004c00300000000000000000000000000e03f48afbc9af2d77a3e00000054346f9d410200000000000000040000000500000003000000000000000000e8bf000000000000f03f00000000000000c002000000000000000100000001000000000000006102000000010000000000000062010000000000000007000000000000000000e03f01000000000000000b00000003000000000000000100000000000000000000000000f03f02000000000000000000000000000040000000000000084000000000000000000300000000000000030000000000000074797004000000000000004c65616603000000000000006f494401ca9a3b0000000002000000000000000000c03f0100000005000000000000006c65616641030000000000000074797004000000000000004c65616603000000000000006f494402ca9a3b0000000000000000000010c00200000005000000000000006c65616642030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c656166030000000000000072494401ca9a3b00000000030000000000000074797004000000000000004c65616603000000000000006f494403ca9a3b000000000000000000000e40030000000400000000000000667265650300000000000000724944000000000000000003000000000000006f494404ca9a3b0000000000000000000000c1030000000000000074797004000000000000004c65616603000000000000006f494405ca9a3b000000000000000000000440040000000700000000000000747261636b6564030000000000000074797004000000000000004c656166030000000000000072494405ca9a3b00000000030000000000000074797005000000000000004c6561664303000000000000006f494406ca9a3b00000000030000000000000000001840060000000500000000000000706f6c794205000000030000000000000074797004000000000000004c656166030000000000000065494437000000000000000000003f
+set,class-unknown,0,1,1,1,55=extR
+damaged,class-unknown,std::bad_alloc

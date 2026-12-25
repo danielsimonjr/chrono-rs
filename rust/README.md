@@ -1592,9 +1592,9 @@ JavaScript `archiveAscii`, `exploreArchive`, `archivePointerMap` and
 `chrono_serialization::archive_in::ArchiveIn` is `ChArchiveIn` with the reader of
 `ChArchiveInJSON`: `read_json` reads a ChArchiveOutJSON document into the values
 of a model as the `ArchiveIn` functions of its classes do, with the exception
-texts of the compiled reader. A pointer written in full creates a copy of a
-template of `templates` (the class factory for a registered `_type`, else `new T`
-of the static type), `_reference_ID` and `_external_ID` bind objects read before
+texts of the compiled reader. A pointer written in full creates an object of the
+class that `factory` has for its `_type`, else `new T` of the static type (both are
+copies of objects of the model, see `set_templates`), `_reference_ID` and `_external_ID` bind objects read before
 or rebound with `rebind_external_pointer`, and an object whose ID is external is
 read and dropped when `on_external_conflict_rebind` is set
 (`counter_external_conflict_rebind`). After `try_tolerate_missing_tokens(true)` a
@@ -1619,6 +1619,52 @@ minus sign wraps an unsigned number, an empty text and `t` are true, `</c>` clos
 are found by name, so their order does not matter. Use `xml_to_json` instead for a
 strict reader that needs no model.
 
+`json_out::ArchiveOutJson` and `binary_out::ArchiveOutBinary` are `ChArchiveOutJSON`
+and `ChArchiveOutBinary` over the same model: the text (at full precision or with
+six digits) and the stream are those of the compiled class, byte for byte
+(`rust/tests/archive_heads.rs`, `.mjs`). `ArchiveIn::read_binary` is
+`ChArchiveInBinary`: it reads the values in the order of the members of the model.
+Two outputs of the compiled classes cannot be read back, and only `compiled_quirks`
+writes them: a JSON string with a quote, a backslash or a control character is not
+escaped, and an infinite number or NaN is `inf` or `nan` (here an error); a binary
+string stops at its first NUL. The compiled binary reader takes a stream that ends
+early, and runs out of memory or crashes on a damaged string size or pointer tag;
+`read_binary` refuses these with the model unchanged. A text or a stream is at most
+8 MiB, a document that is read at most 1 MiB. In JavaScript use `archiveJson`,
+`archiveBinary`, `readArchiveJson` and `readArchiveBinary`.
+
+`chrono_archive::ClassFactory` is ChClassFactory: a registry of classes by name and by
+`typeid` name, with their versions and traits. An object of the model stands for each
+class: `ArchiveIn::create_class` copies it, `create_class_from` also reads the constructor
+parameters (`ArchiveInConstructor`), and `read_class`, `archive_out` and
+`archive_out_constructor` are the archive functions by class name. The first
+`constructor_members` of an object are written and read behind a pointer only, as
+`ArchiveOutConstructor` does. A class that is not registered is an error with its name; a
+pointer to a class with a constructor of its own then creates that class, as documented in
+`ChArchive.h`. A registry is a value, not a global, and holds at most 4096 classes. The
+casting map converts by name and by pointer type (`CastingMap::convert_types`); a view
+keeps the identity of the object, so no address is adjusted. In JavaScript use
+`createClassFactory` and the `casts` of `createArchiveRegistry`
+(`rust/tests/class_factory.rs`, `.mjs`).
+
+`chrono_archive::FunctionLaw` archives the classes of `src/chrono/functions` over this
+model: 19 scalar laws, three of positions and five of rotations, behind a
+`std::shared_ptr` of their base class. One table (`FUNCTION_CLASSES`) holds the members
+of every class. `write_json` and `write_binary` give the bytes of the compiled classes
+and `read_json` and `read_binary` a typed law that `sample` evaluates; operands that
+several laws hold stay shared. An unregistered class is an error with its name.
+A graph has at most 48 levels and 2^20 evaluations in a sample, all integrals together
+1,000,000 table values and 2^24 evaluations, and `samples` takes 100,000 arguments and
+2^26 evaluations. Where the compiled class
+cannot read its own archive, the default writes what it can read and `compiled_quirks`
+the compiled bytes. The archive of a rotation curve has no knots: a curve with other
+than uniform knots is refused. In JavaScript use `loadFunctionArchive`, and
+`createArchivedFunction` for a law from its members (`rust/tests/archive_functions.rs`,
+`.mjs`). `ChFunctionSequence` has its own reader, `SequenceArchive`, and cannot be an
+operand here. The trajectory of a `ChFunctionPositionLine` is a `ChLineSegment`; another
+line is refused as a class that is not registered. A version token other than that of the
+compiled class is refused: the compiled readers take any version and ignore it.
+
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
 `char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for
@@ -1627,8 +1673,8 @@ string. The width of `unsigned long` is four bytes on Windows and eight bytes on
 Linux and macOS: pass `LongWidth`. A stream has no names and no types, so each
 class needs a `Shape` with its member order and C++ types. The shapes that exist
 are ChVector2d, ChVector3d, ChQuaterniond, ChCoordsysd, ChFramed and
-ChFrameMovingd. Their streams equal the C++ bytes. Pointers, tracked objects and
-system classes are not encoded: use JSON or XML for them. A truncated stream,
+ChFrameMovingd. Their streams equal the C++ bytes. For pointers and tracked objects
+use the archive model (`ArchiveOutBinary`, below). A truncated stream,
 extra bytes, a nonfinite number, a count larger than the bytes left and a wrong
 class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
 `readMathArchiveBinary`.
