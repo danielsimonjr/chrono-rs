@@ -449,6 +449,7 @@ mod assets;
 mod axle;
 mod basis;
 mod beam;
+mod body_shapes;
 mod bounds;
 mod brake;
 mod bspline;

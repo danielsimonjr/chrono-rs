@@ -27026,6 +27026,337 @@ export async function createGeometry(source, options) {
     };
 }
 
+// utils::ChBodyGeometry and the functions of ChUtilsCreators.h.
+//
+// A frame is {position = [0, 0, 0], rotation = [1, 0, 0, 0]} with a unit quaternion w, x, y, z. A color
+// is [r, g, b] from 0 to 1. Lengths in meters, masses in kg.
+//
+// A geometry holds, all optional: materials, a list of {mu, cr, young, poisson, kn, gn, kt, gt}; the
+// lists collBoxes, collSpheres, collCylinders, collCones, collMeshes, collHulls, visBoxes, visSpheres,
+// visCylinders, visCones, visMeshes, visLines; the default colors colorBoxes, colorSpheres,
+// colorCylinders, colorCones, colorMeshes; and visModelFile, {name, obj} with the text of a Wavefront
+// file. Records, all with material (index, -1 for none) and color (null for the default):
+//   box {position, rotation, dimensions}; sphere {position, radius};
+//   cylinder and cone {position, rotation or axis, radius, length};
+//   mesh {position, rotation, interiorPoint, scale, radius, isMutable} with obj, a Wavefront text, or
+//   mesh, {positions, indices} as from parseObj; hulls {isMutable} with obj or hulls, lists of points;
+//   line {position, rotation, points}, a segment for two points, else a polyline.
+const VISUAL_SHAPES = [["sphere", "radius"], ["box", "lengths"], ["cylinder", "radius", "height"],
+    ["cone", "radius", "height"], ["ellipsoid", "semiaxes"], ["capsule", "radius", "height"],
+    ["roundedBox", "lengths", "sphereRadius"], ["roundedCylinder", "radius", "height", "sphereRadius"], ["mesh", "mesh"],
+    ["line", "line"], ["segment"], ["spring", "radius", "resolution", "turns"]];
+const COLLISION_SIZES = { sphere: ["radius"], ellipsoid: ["lengths"], box: ["lengths"], roundedBox: ["lengths", "sphereRadius"],
+    cylinder: ["radius", "height"], roundedCylinder: ["radius", "height", "sphereRadius"], capsule: ["radius", "height"],
+    cone: ["radius", "height"], convexHull: ["points"], triangleMesh: ["radius", "mesh"] };
+const MATERIAL_DATA = { mu: 0.8, cr: 0.01, young: 2e7, poisson: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
+const GEOMETRY_COLORS = ["colorBoxes", "colorSpheres", "colorCylinders", "colorCones", "colorMeshes"];
+const GEOMETRY_LISTS = [["materials", "material"], ["collBoxes", "box"], ["collSpheres", "sphere"],
+    ["collCylinders", "cylinder"], ["collCones", "cylinder"], ["collMeshes", "mesh"], ["collHulls", "hulls"],
+    ["visBoxes", "box"], ["visSpheres", "sphere"], ["visCylinders", "cylinder"], ["visCones", "cylinder"],
+    ["visMeshes", "mesh"], ["visLines", "line"]];
+
+// The fields of an options object; an unknown one is an error.
+function bodyFields(value, defaults) {
+    check(value !== null && typeof value === "object" && !Array.isArray(value));
+    check(Object.keys(value).every(k => Object.hasOwn(defaults, k)));
+    return { ...defaults, ...value };
+}
+const bodyFlag = b => (check(typeof b === "boolean"), Number(b));
+const bodyFrame = frame => {
+    const { position, rotation } = bodyFields(frame, { position: [0, 0, 0], rotation: [1, 0, 0, 0] });
+    check(rotation?.length === 4);
+    return [...vector(position), ...rotation];
+};
+const bodyMaterial = material => {
+    const m = bodyFields(material, MATERIAL_DATA);
+    return Object.keys(MATERIAL_DATA).map(k => m[k]);
+};
+const bodyMethod = method => (check(["nsc", "smc"].includes(method)), Number(method === "smc"));
+const HACD_FIELDS = { maxHulls: 1024, maxMergedHulls: 256, maxHullVertices: 64, concavity: 0.01, smallClusterPercent: 0,
+    fuseTolerance: 1e-6 };
+const hacdValues = parameters => Object.values(bodyFields(parameters, HACD_FIELDS));
+
+// Numbers of a geometry for Reader::geometry in rust/src/wasm/body_shapes.rs.
+function geometryNumbers(wasm, geometry) {
+    const color = c => c === null ? [-1, -1, -1] : (check(c.every(x => x >= 0 && x <= 1)), vector(c));
+    const tail = r => [r.material, ...color(r.color)];
+    const shape = { material: -1, color: null, position: [0, 0, 0] };
+    const placed = { ...shape, rotation: [1, 0, 0, 0] };
+    const points = list => [list.length, ...Array.from(list).flatMap(vector)];
+    const encode = {
+        material: bodyMaterial,
+        box(r) {
+            r = bodyFields(r, { ...placed, dimensions: undefined });
+            return [...bodyFrame({ position: r.position, rotation: r.rotation }), ...vector(r.dimensions), ...tail(r)];
+        },
+        sphere(r) {
+            r = bodyFields(r, { ...shape, radius: undefined });
+            return [...vector(r.position), r.radius, ...tail(r)];
+        },
+        // 2 in place of the real part marks an axis.
+        cylinder(r) {
+            check(!(r?.axis && r.rotation));
+            r = bodyFields(r, { ...placed, axis: null, radius: undefined, length: undefined });
+            const rotation = r.axis === null ? r.rotation : [2, ...vector(r.axis)];
+            return [...bodyFrame({ position: r.position, rotation }), r.radius, r.length, ...tail(r)];
+        },
+        mesh(r) {
+            check(!(r?.mesh && r.obj));
+            r = bodyFields(r, { ...placed, interiorPoint: [0, 0, 0], scale: 1, radius: 0, isMutable: false, mesh: null, obj: null });
+            const { positions, indices } = r.mesh ?? loadedHulls(wasm, r.obj, 2).mesh;
+            return [...bodyFrame({ position: r.position, rotation: r.rotation }), ...vector(r.interiorPoint), r.scale, r.radius,
+                ...tail(r), bodyFlag(r.isMutable), positions.length / 3, indices.length / 3, ...positions, ...indices];
+        },
+        hulls(r) {
+            check(!(r?.hulls && r.obj));
+            r = bodyFields(r, { material: -1, isMutable: false, hulls: null, obj: null });
+            const hulls = r.hulls ?? loadedHulls(wasm, r.obj, 0).hulls;
+            return [r.material, bodyFlag(r.isMutable), hulls.length, ...hulls.flatMap(points)];
+        },
+        line(r) {
+            r = bodyFields(r, { position: [0, 0, 0], rotation: [1, 0, 0, 0], points: undefined });
+            return [...bodyFrame({ position: r.position, rotation: r.rotation }), ...points(r.points)];
+        },
+    };
+    const lists = Object.fromEntries(GEOMETRY_LISTS.map(([key]) => [key, []]));
+    const colors = Object.fromEntries(GEOMETRY_COLORS.map(key => [key, [1, 1, 1]]));
+    const g = bodyFields(geometry, { ...lists, ...colors, visModelFile: null });
+    const out = [Number(g.visModelFile !== null), ...GEOMETRY_COLORS.flatMap(key => color(g[key]))];
+    for (const [key, kind] of GEOMETRY_LISTS) {
+        check(Array.isArray(g[key]));
+        out.push(g[key].length);
+        for (const record of g[key]) for (const x of encode[kind](record)) out.push(x);
+    }
+    return out;
+}
+
+// Reads the numbers of rust/src/wasm/body_shapes.rs in order.
+function bodyReader(data) {
+    let at = 0;
+    const number = () => data[at++];
+    const list = n => Array.from(data.slice(at, at += n));
+    const points = () => Array.from({ length: number() }, () => list(3));
+    const frame = () => ({ position: list(3), rotation: list(4) });
+    const color = () => { const c = list(3); return c[0] === -1 ? null : c; };
+    const text = () => String.fromCharCode(...list(number()));
+    const mesh = () => {
+        const [vertices, faces] = list(2);
+        return { positions: data.slice(at, at += 3 * vertices), indices: Uint32Array.from(data.slice(at, at += 3 * faces)) };
+    };
+    const size = key => key === "mesh" ? mesh() : key === "points" ? points() : ["lengths", "semiaxes"].includes(key) ? list(3) : number();
+    const sizes = keys => Object.fromEntries(keys.map(key => [key, size(key)]));
+    const visualShapes = () => Array.from({ length: number() }, () => {
+        number();
+        const placement = frame(), hasMaterial = number() === 1, rgb = list(3), opacity = number();
+        const wireframe = number() === 1, isMutable = number() === 1, name = new TextDecoder().decode(Uint8Array.from(list(number())));
+        const [type, ...keys] = VISUAL_SHAPES[number()];
+        return { type, name, frame: placement, material: hasMaterial ? { color: rgb, opacity } : null, wireframe, isMutable, ...sizes(keys) };
+    });
+    const collisionShapes = () => Array.from({ length: number() }, () => {
+        number();
+        const placement = frame(), type = COLLISION_SHAPE_TYPES[number()], isMutable = number() === 1, method = number();
+        const [staticFriction, slidingFriction, restitution, young, poisson, kn, gn, kt, gt] = list(9);
+        const material = { contactMethod: ["nsc", "smc"][method], staticFriction, slidingFriction, restitution,
+            ...(method === 1 ? { young, poisson, kn, gn, kt, gt } : {}) };
+        return { type, frame: placement, isMutable, material, ...sizes(COLLISION_SIZES[type]) };
+    });
+    const decode = {
+        material: () => Object.fromEntries(Object.keys(MATERIAL_DATA).map(key => [key, number()])),
+        box: () => ({ ...frame(), dimensions: list(3), material: number(), color: color() }),
+        sphere: () => ({ position: list(3), radius: number(), material: number(), color: color() }),
+        cylinder: () => ({ ...frame(), radius: number(), length: number(), material: number(), color: color() }),
+        mesh: () => ({ ...frame(), interiorPoint: list(3), scale: number(), radius: number(), material: number(), color: color(),
+            isMutable: number() === 1, mesh: mesh() }),
+        hulls: () => ({ material: number(), isMutable: number() === 1, hulls: Array.from({ length: number() }, points) }),
+        line: () => ({ ...frame(), points: points() }),
+    };
+    return {
+        list, mesh, points, number, visualShapes,
+        body() {
+            const name = text(), placement = frame(), mass = number(), inertia = list(9), isFixed = number() === 1;
+            const isCollisionEnabled = number() === 1, family = number(), envelope = number();
+            return { name, frame: placement, mass, inertia, isFixed, isCollisionEnabled, family, envelope,
+                collisionShapes: collisionShapes(), visualShapes: visualShapes() };
+        },
+        geometry() {
+            number();
+            const g = Object.fromEntries(GEOMETRY_COLORS.map(key => [key, list(3)]));
+            for (const [key, kind] of GEOMETRY_LISTS) g[key] = Array.from({ length: number() }, decode[kind]);
+            return g;
+        },
+    };
+}
+
+// mode 0: the sections of the file as hulls, 1: a decomposition, 2: the mesh only.
+function loadedHulls(wasm, obj, mode, compiledQuirks = false) {
+    check(typeof obj === "string");
+    writeText(wasm, `\0${obj}`);
+    const r = bodyReader(geometryResult(wasm, wasm.load_convex_mesh_hulls(mode, compiledQuirks)));
+    return { mesh: r.mesh(), hulls: Array.from({ length: r.number() }, r.points) };
+}
+
+// Bodies with collision and visual shapes. The add functions of ChUtilsCreators.h work on body 0, which
+// the first of them makes; createBoxContainer, createCylindricalContainerFromBoxes and
+// addTriangleMeshConvexDecompositionSplit replace all bodies by theirs. body(i) returns {name, frame,
+// mass, inertia, isFixed, isCollisionEnabled, family, envelope, collisionShapes, visualShapes}.
+//
+// The add functions share the options material, contactMethod ("nsc" or "smc"), frame and visual: false
+// for no visual shape, or {color = [1, 1, 1], opacity = 1}. compiledQuirks: true gives the results of the
+// compiled library where they differ; rust/README.md lists them. Rejected input throws a RangeError and
+// changes nothing.
+export async function createBodyShapes(source) {
+    const wasm = await instantiate(source);
+    const run = (code, options, defaults, encode, text) => {
+        const o = bodyFields(options, { material: {}, contactMethod: "nsc", frame: {}, visual: {}, compiledQuirks: false, ...defaults });
+        const quirks = bodyFlag(o.compiledQuirks);
+        check(o.visual === false || typeof o.visual === "object");
+        const v = bodyFields(o.visual || {}, { color: [1, 1, 1], opacity: 1 });
+        const numbers = [bodyMethod(o.contactMethod), ...bodyMaterial(o.material), Number(o.visual !== false), ...vector(v.color),
+            v.opacity, ...bodyFrame(o.frame), ...encode(o)];
+        if (text) {
+            const { name, obj } = text(o);
+            check(typeof name === "string" && !name.includes("\0") && typeof obj === "string");
+            writeText(wasm, `${name}\0${obj}`);
+        }
+        writeVectors(wasm, wasm.mesh_values, numbers);
+        check(wasm.body_shapes_add(code, quirks));
+    };
+    const file = o => ({ name: o.name, obj: o.obj });
+    const need = undefined;
+    const body = (index = 0) => {
+        check(Number.isInteger(index) && index >= 0 && index < wasm.body_shapes_count());
+        return bodyReader(geometryResult(wasm, wasm.body_shapes_state(index))).body();
+    };
+    const summary = (geometry, compiledQuirks) => {
+        writeVectors(wasm, wasm.mesh_values, geometryNumbers(wasm, geometry));
+        return geometryResult(wasm, wasm.body_geometry_summary(Boolean(bodyFlag(compiledQuirks))));
+    };
+    return {
+        reset() { wasm.body_shapes_reset(); },
+        numBodies: () => wasm.body_shapes_count(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        body,
+        bodies: () => Array.from({ length: wasm.body_shapes_count() }, (_, i) => body(i)),
+        addSphereGeometry(options) { run(1, options, { radius: need }, o => [o.radius]); },
+        // axes: full lengths.
+        addEllipsoidGeometry(options) { run(2, options, { axes: need }, o => vector(o.axes)); },
+        addBoxGeometry(options) { run(3, options, { size: need }, o => vector(o.size)); },
+        addBiSphereGeometry(options) { run(4, options, { radius: need, centerDistance: need }, o => [o.radius, o.centerDistance]); },
+        addCapsuleGeometry(options) { run(5, options, { radius: need, height: need }, o => [o.radius, o.height]); },
+        // height along the Z axis of the frame, or the end points p1 and p2.
+        addCylinderGeometry(options) {
+            if (options?.p1) run(7, options, { radius: need, p1: need, p2: need }, o => [o.radius, ...vector(o.p1), ...vector(o.p2)]);
+            else run(6, options, { radius: need, height: need }, o => [o.radius, o.height]);
+        },
+        addConeGeometry(options) { run(8, options, { radius: need, height: need }, o => [o.radius, o.height]); },
+        addRoundedBoxGeometry(options) {
+            run(9, options, { size: need, sphereRadius: need }, o => [...vector(o.size), o.sphereRadius]);
+        },
+        addRoundedCylinderGeometry(options) {
+            run(10, options, { radius: need, height: need, sphereRadius: need }, o => [o.radius, o.height, o.sphereRadius]);
+        },
+        // angle in whole degrees.
+        addTorusGeometry(options) {
+            run(11, options, { radius: need, thickness: need, segments: 20, angle: 360 }, o => [o.radius, o.thickness, o.segments, o.angle]);
+        },
+        addTriangleGeometry(options) {
+            run(12, options, { vertices: need, name: "" }, o => (check(o.vertices?.length === 3), o.vertices.flatMap(vector)),
+                o => ({ name: o.name, obj: "" }));
+        },
+        // obj: the text of a Wavefront file.
+        addTriangleMeshGeometry(options) { run(13, options, { obj: need, name: "" }, () => [], file); },
+        // faces: for x, y and z -1 for the negative wall, 1 for the positive, 2 for both, 0 for none.
+        addBoxContainer(options) {
+            run(14, options, { size: need, thickness: need, faces: [2, 2, -1] }, o => [...vector(o.size), o.thickness, ...vector(o.faces)]);
+        },
+        addTriangleMeshConvexDecomposition(options) {
+            run(15, options, { obj: need, name: "", useOriginalAsset: true }, o => [bodyFlag(o.useOriginalAsset)], file);
+        },
+        addTriangleMeshConvexDecompositionV2(options) {
+            run(16, options, { obj: need, name: "", useOriginalAsset: true }, o => [bodyFlag(o.useOriginalAsset)], file);
+        },
+        addTriangleMeshConvexDecompositionSplit(options) {
+            run(17, options, { obj: need, name: "", totalMass: need }, o => [o.totalMass], file);
+        },
+        // The decomposition of the mesh, moved by loadFrame, or with decompose: false the hulls of the
+        // o and g sections of the file; both placed by frame.
+        addConvexCollisionModel(options) {
+            const defaults = { obj: need, name: "", decompose: true };
+            if (options?.decompose === false) return run(19, options, defaults, () => [], file);
+            run(18, options, { ...defaults, useOriginalAsset: true, loadFrame: {}, parameters: {} },
+                o => (check(o.decompose === true), [bodyFlag(o.useOriginalAsset), ...bodyFrame(o.loadFrame), ...hacdValues(o.parameters)]), file);
+        },
+        createBoxContainer(options) {
+            run(20, options, { size: need, thickness: need, collide: true, overlap: true, closed: false, wireframe: false },
+                o => [...vector(o.size), o.thickness, ...[o.collide, o.overlap, o.closed, o.wireframe].map(bodyFlag)]);
+        },
+        createCylindricalContainerFromBoxes(options) {
+            run(21, options, { radius: need, height: need, thickness: need, numBoxes: need, collide: true, overlap: true, closed: false,
+                isBoxBase: true, partialVisualization: true, bottom: true }, o => [o.radius, o.height, o.thickness, o.numBoxes,
+                ...[o.collide, o.overlap, o.closed, o.isBoxBase, o.partialVisualization, o.bottom].map(bodyFlag)]);
+        },
+        // ChBodyGeometry::AddVisualizationCylinder. visual: false for a cylinder without a material.
+        addVisualizationCylinder({ p1, p2, radius, visual = {} }) {
+            run(22, { visual }, {}, () => [radius, ...vector(p1), ...vector(p2)]);
+        },
+        // {mesh, hulls}: the mesh of a Wavefront text moved by frame and the points of its convex hulls.
+        loadConvexMesh(obj, { frame = {}, parameters = {}, compiledQuirks = false } = {}) {
+            const quirks = Boolean(bodyFlag(compiledQuirks));
+            writeVectors(wasm, wasm.mesh_values, bodyFrame(frame), hacdValues(parameters));
+            return loadedHulls(wasm, obj, 1, quirks);
+        },
+        // The same with the o and g sections of the file as hulls.
+        loadConvexHulls: obj => loadedHulls(wasm, obj, 0),
+        // ChBodyGeometry on body 0. type: "none", "primitives", "mesh" or "collision".
+        createVisualizationAssets(geometry, { frame = {}, type = "primitives", createMaterials = true, compiledQuirks = false } = {}) {
+            const code = VISUALIZATION_TYPES.indexOf(type), quirks = Boolean(bodyFlag(compiledQuirks));
+            check(code >= 0);
+            const numbers = [...bodyFrame(frame), code, bodyFlag(createMaterials)];
+            const values = geometryNumbers(wasm, geometry);
+            if (geometry.visModelFile) {
+                const { name, obj } = bodyFields(geometry.visModelFile, { name: need, obj: need });
+                check(typeof name === "string" && name.length > 0 && !name.includes("\0") && typeof obj === "string");
+                writeText(wasm, `${name}\0${obj}`);
+            }
+            writeVectors(wasm, wasm.mesh_values, numbers, values);
+            check(wasm.body_geometry_visualize(quirks));
+        },
+        createCollisionShapes(geometry, { frame = {}, family = 0, contactMethod = "nsc" } = {}) {
+            check(int32(family));
+            const numbers = [...bodyFrame(frame), family, bodyMethod(contactMethod)];
+            writeVectors(wasm, wasm.mesh_values, numbers, geometryNumbers(wasm, geometry));
+            check(wasm.body_geometry_collide());
+        },
+        // {min, max} of the collision shapes.
+        calculateAABB(geometry, { compiledQuirks = false } = {}) {
+            const d = Array.from(summary(geometry, compiledQuirks));
+            return { min: d.slice(0, 3), max: d.slice(3, 6) };
+        },
+        hasCollision: geometry => summary(geometry, false)[6] === 1,
+        hasVisualizationPrimitives: (geometry, { compiledQuirks = false } = {}) => summary(geometry, compiledQuirks)[7] === 1,
+        hasVisualizationMesh: geometry => summary(geometry, false)[8] === 1,
+        getVisualizationTypeAsString(type) {
+            check(VISUALIZATION_TYPES.includes(type));
+            return readText(wasm, wasm.visualization_type_name(VISUALIZATION_TYPES.indexOf(type)));
+        },
+        // components: a list of {frame, geometry}. Returns one geometry with all shapes in the common frame.
+        combine(components, { compiledQuirks = false } = {}) {
+            check(Array.isArray(components));
+            const quirks = Boolean(bodyFlag(compiledQuirks));
+            const parts = components.map(c => [bodyFrame(c.frame ?? {}), geometryNumbers(wasm, c.geometry)]);
+            writeVectors(wasm, wasm.mesh_values, [parts.length], ...parts.flat());
+            return bodyReader(geometryResult(wasm, wasm.body_geometry_combine(quirks))).geometry();
+        },
+        // ChTSDAGeometry::CreateVisualizationAssets: the shapes of a spring between two points.
+        // visSpring: {radius, resolution, turns}.
+        createTSDAVisualizationAssets({ color = [1, 1, 1], visSegment = false, visSpring = null } = {}) {
+            const { radius, resolution, turns } = bodyFields(visSpring ?? {}, { radius: 0.05, resolution: 65, turns: 5 });
+            writeVectors(wasm, wasm.mesh_values, [...vector(color), bodyFlag(visSegment), Number(visSpring !== null), radius, resolution, turns]);
+            return bodyReader(geometryResult(wasm, wasm.tsda_geometry_visualize())).visualShapes();
+        },
+    };
+}
+
 // ChCollisionModel: up to 64 models in one instance. create() returns a
 // model; its shapes take the options of createCollisionShape, placed by a
 // frame {position = [0, 0, 0], rotation = [1, 0, 0, 0]} (unit quaternion

@@ -178,6 +178,7 @@ pub mod torque_functors;
 pub mod truss;
 pub mod tsda;
 pub mod urdf;
+pub mod utils;
 pub mod utils_validation;
 pub mod variables;
 pub mod vehicle;

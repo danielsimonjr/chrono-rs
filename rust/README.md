@@ -4264,6 +4264,39 @@ result. The reference data folder is the validation path of `DataPaths`
 (`setValidationDataPath` and `getValidationDataFile` of `createDataPaths`),
 `../data/` by default.
 
+### Body geometry, creators and containers
+
+The `utils` module ports `ChBodyGeometry.h` and `ChUtilsCreators.h`. In
+JavaScript use `createBodyShapes(source)`.
+
+- `BodyGeometry` holds the collision and visualization shapes of a body.
+  `create_visualization_assets` and `create_collision_shapes` add them to a
+  body, `calculate_aabb` bounds the collision shapes and `combine` merges
+  several geometries. `BodyGeometry::load` of the YAML reader fills one from
+  a model file. `TsdaGeometry` gives the shapes of a spring.
+- `BodyShapes` has the `add_` functions: a collision shape with its visual
+  form, a torus of capsules, box walls and convex decompositions.
+  `CreatedBody` makes the box and cylindrical containers and the bodies of a
+  split mesh. Mesh files are given as Wavefront text.
+
+The defaults follow the header comments. `compiled_quirks`
+(`compiledQuirks`) gives the results of the C++ library where they differ:
+
+| Function | C++ library | Default |
+| --- | --- | --- |
+| `CalculateAABB` | ignores that a turned box needs a larger box | box of the turned corners |
+| `CreateVisualizationAssets`, collision type | draws no hulls, and nothing without collision shapes | draws hulls; falls back to the model file or the primitives |
+| `HasVisualizationPrimitives` | ignores the meshes | counts them |
+| `Combine` | drops hulls, lines, default colors and interior points; mesh radius 0.01 | keeps them |
+| `AddBiSphereGeometry` | does not turn the line between the spheres | turns it |
+| `AddTorusGeometry` | ignores the rotation, capsules along the torus axis, whole-degree steps | turned ring of tangent capsules, exactly `segments` |
+| `AddTriangleMeshConvexDecomposition`, `V2` | applies the frame twice to the hulls | once |
+| `AddTriangleMeshConvexDecompositionSplit` | volume as mass, no products of inertia, frame applied three times | bodies at the hull centers with their share of the mass |
+| `AddConvexCollisionModel` | leaves the original mesh at the origin | places it with the hulls |
+
+A mesh to decompose has at most 32768 triangles. One Wasm call takes up to
+2^20 numbers and 4 MiB of text.
+
 ### Steering controllers, speed controller and drivers
 
 These functions port `ChSteeringController.h`, `ChSpeedController.h`,

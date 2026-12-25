@@ -1060,6 +1060,9 @@ track-wheels.csv	track-drive	?	-
 triangle-soup.csv	triangle-soup		triangle-soup.csv
 triangle-sweep.csv	triangle-sweep		triangle-sweep.csv
 universal-swing.csv	universal-swing		cpp.csv
+utils-body-geometry.csv	utils-body-shapes		utils-body-geometry.csv
+utils-body-shapes.obj	utils-body-shapes		utils-body-shapes.obj
+utils-creators.csv	utils-body-shapes		utils-creators.csv
 utils-samplers.csv	utils-samplers		utils-samplers.csv
 utils-validation.csv	utils-validation		utils-validation.csv
 utils-validation-state.csv	utils-validation-state		utils-validation-state.csv
