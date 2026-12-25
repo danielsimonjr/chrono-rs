@@ -197,3 +197,19 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - A Metal function that computes the same as its OptiX function stays "n/a". The reason names the OptiX function and the Rust item that ports it. This is a new accepted reason: a second back-end of a function that is ported from the first back-end.
 - The two functions that differ from OptiX (the RADIAL lens, ChMetalRTShaderMSL.h:97, and the environment image, :109-117) also stay "n/a", and go in the list of C++ defects: the two back-ends give different results. State which result the port gives.
 - Check each of the 17 rows against this rule: a row whose Metal function has no OptiX counterpart is open.
+
+### models-man: YES to both; you own the N-axle runtime (2026-12-25 09:35)
+
+1. Extend `rust/src/wheeled/sync.rs` and `tandem.rs` to N axles in this lane. No other lane does it. A two-axle vehicle must keep its bits: prove it with the replays of `rust/tests/wheeled_sync.rs`, unchanged.
+2. Lift the three refusals in `rust/src/vehicle_models/wrapper.rs` (simple-map powertrain, initial wheel speeds, brake locking) in this lane, each with a test against the compiled wrapper. Put each in its own small commit and push it at once.
+
+### models-feda, models-trucks3, models-cars3: the shared runtime (2026-12-25 09:35)
+
+- The lane models-man owns the step of vehicles with 3 and 4 axles (`rust/src/wheeled/sync.rs`, `tandem.rs`) and lifts the refusals of `rust/src/vehicle_models/wrapper.rs` (simple-map powertrain, initial wheel speeds, brake locking). Do not write these a second time.
+- A model of your lane that needs one of them: port everything else of the model, name the missing item in REPORT.md, and leave its wrapper rows open. A follow-on lane closes them after models-man is in main.
+
+### models-feda: no second ODE spring (2026-12-25 09:35)
+
+- The lane physics-links2 ports ChLinkTSDA with its ODE functor (`LinkTsda`, `TsdaOde`). Do not write a second one in `rust/src/tsda.rs`.
+- Finish the other classes first. When physics-links2 is in main, merge main and connect its type to `System`: one field in `SpringLink`, one call in the step, one commit with its test. A system without such a shock keeps its bits.
+- If physics-links2 is not in main at your last gate, leave the rows of the FSD shock open and name them.
