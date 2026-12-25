@@ -171,3 +171,22 @@ for (const [kind, friction, bounds] of [[2, 0.6, [1e-7, 1e-4, 0.1]], [6, 0.1, [7
     }
     console.log(`robot-robosimian-rig direct drive: ${expected.length} samples, largest error ${worst}`);
 }
+
+// Sizes: the largest text of a sled mesh is accepted and one byte more is refused, within 96 MiB for each call.
+{
+    let memory;
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        const result = await instantiate(...args);
+        memory = (result.exports ?? result.instance.exports).memory;
+        return result;
+    };
+    const robot = await createRoboSimian(module);
+    WebAssembly.instantiate = instantiate;
+    const padded = `${sled}\n#`.padEnd((4 << 20) - 1, "x") + "\n";
+    robot.setSledMesh(padded);
+    assert.throws(() => robot.setSledMesh(`${padded}\n`), RangeError);
+    robot.setSledMesh(sled);
+    assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
+    console.log(`robot-robosimian-rig sled mesh of 4 MiB: memory ${memory.buffer.byteLength >> 20} MiB`);
+}
