@@ -2180,8 +2180,6 @@ const pendingAudits = new Set([
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
-    "src/chrono/physics/ChContactMaterial.h",
-    "src/chrono/physics/ChContactMaterialSMC.h",
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
