@@ -1112,7 +1112,7 @@ The frame setters of ChBodyAuxRef and the assignments of ChBodyFrame are `Body::
 
 ### Finite element meshes of a system
 
-`System::add_mesh` (`addMesh`) is ChSystem::AddMesh: a `fea::step::Mesh` steps with the bodies, joints and shafts of the system in one sparse linear system, as the descriptor of ChSystem holds them for a direct solver. `add_mesh_link` with `node_frame_link`, `node_slope_frame_link` and `mate_fix_link` (`addMeshLink` with `"frame"`, `"slope"` and `"mate"`) holds a node to a body as ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix. Limits and contacts stay with the selected solver, which sees them through their response in that system. `mesh_ids`, `mesh_count`, `search_mesh`, `remove_mesh` and `remove_all_meshes` follow ChAssembly; an index stays reserved after a removal, and a mesh that a link uses cannot be removed. The gravity of the system acts on a mesh unless `set_mesh_automatic_gravity` (`setMeshAutomaticGravity`) turns it off.
+`System::add_mesh` (`addMesh`) is ChSystem::AddMesh: a `fea::step::Mesh` steps with the bodies, joints and shafts of the system in one sparse linear system, as the descriptor of ChSystem holds them for a direct solver. `add_mesh_link` with `node_frame_link`, `node_slope_frame_link` and `mate_fix_link` (`addMeshLink` with `"frame"`, `"slope"` and `"mate"`) holds a node to a body as ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix. Limits and contacts stay with the selected solver, which sees them through their response in that system. `mesh_ids`, `mesh_count`, `search_mesh`, `remove_mesh` and `remove_all_meshes` follow ChAssembly; an index stays reserved after a removal until `remove_all_meshes`, and a mesh that a link uses cannot be removed. These links are links of the system: `links`, `link_count`, `search_link` and `remove_all_links` include them, and `remove_mesh_link` (`removeItem({ kind: "meshLink", index })`) removes one. The meshes of a system share the limits of 65536 force accumulators and 200000 surface faces. The gravity of the system acts on a mesh unless `set_mesh_automatic_gravity` (`setMeshAutomaticGravity`) turns it off.
 
 ```js
 const rope = world.addMesh(m => {
@@ -1127,7 +1127,7 @@ const force = world.meshLinkReaction(link), { x, v } = world.mesh(rope).node(1, 
 
 - [system_mesh.rs](tests/system_mesh.rs) and [system_mesh.mjs](tests/system_mesh.mjs) step the tables `fea-mixed-step` and `fea-mixed-mate` with their rigid body in the system: 1.1e-10 on the states and 5.4e-10 on the reactions.
 - [system_mesh_beam.rs](tests/system_mesh_beam.rs) and system_mesh.mjs restart 20 steps from compiled states ([system-mesh-beam](tests/system-mesh-beam.csv)): three Euler beams on a moving body agree to 3.4e-16 m and 2.7e-13 m/s. Three ANCF cables on a moving body, and a body that hangs on them, agree to 1.1e-10 m and 1.1e-7 m/s: ChElementCableANCF takes its stiffness by finite differences, and a shift of the nodes by 1e-15 m changes the compiled velocities by up to 3e-7 m/s.
-- A system with a mesh refuses the timesteppers other than the default and gives no checkpoint. A step whose matrix or factors exceed the storage limit fails with `StepFailure::StorageLimit` and leaves the system unchanged.
+- A system with a mesh refuses the timesteppers other than the default, the steps and state solves of rigid bodies alone (`step_explicit`, `step_projected`, `step_implicit_hydraulics`, `state_solve`, the descriptor), and gives no checkpoint. A step whose matrix or factors exceed the storage limit fails with `StepFailure::StorageLimit` and leaves the system unchanged.
 
 ### Shafts of a system
 
@@ -13247,10 +13247,10 @@ See [floating assemblies](tests/archive_free.mjs).
 
 ### Items of a system
 
-An item of a system is `{kind, index}` (`physics::Item`): a body, shaft, joint, spring, torsion link, mesh or external dynamics
-item. `world.add(kind, ...)` puts one in the list of its kind and `world.removeItem(item)` takes it out; the other items keep
+An item of a system is `{kind, index}` (`physics::Item`): a body, shaft, joint, spring, torsion link, mesh, link of
+a mesh node to a body or external dynamics item. `world.add(kind, ...)` puts one in the list of its kind and `world.removeItem(item)` takes it out; the other items keep
 their indices. `world.addBatch(kind, ...)` keeps one until the next step or `world.flushBatch()`, so a callback can add items
-while a step runs. `world.links()` lists the joints, springs and torsion links in the order in which they were added, and
+while a step runs. `world.links()` lists the joints, springs, torsion links and mesh links in the order in which they were added, and
 `world.otherItems()` the external items. `world.search(name)`, `searchLink` and `searchOtherItem` find the first item with a
 name, which `world.setItemName(item, name)` sets. `world.showHierarchy()` returns the text of `ChSystem::ShowHierarchy`.
 
@@ -13295,6 +13295,10 @@ rows are equal except for these:
   rows hold half of its sine, so away from the assembled pose the two agree to first order only.
 - A prismatic joint without limits has its force at the mass center, unless the system has a maximum recovery speed.
 - A linear position motor is a prismatic joint and a drive, so its driven row comes last.
+
+`CompiledQuirks::gathered_multipliers` (`setCompiledQuirks({ gatheredMultipliers: true })`) returns the multipliers as the
+compiled links do: zero for the limits of a lock joint, and those before `constraintsFetchReactions` for a universal,
+revolute-spherical or revolute-translational joint.
 
 The multipliers are not part of a checkpoint. `systemMatrix("Cq")`, the `stateSolve` functions and the implicit and explicit
 steppers still accept distance joints only.
