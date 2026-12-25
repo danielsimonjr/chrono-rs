@@ -1174,6 +1174,7 @@ models-cars2.csv	models-cars2		cars2.csv
 models-cars2-forces.csv	models-cars2		cars2-forces.csv
 models-cars2-driveline.csv	models-cars2		cars2-driveline.csv
 models-cars2-vehicle.csv	models-cars2		cars2-vehicle.csv
+models-cars3-visual.csv	models-cars3-visual		visual.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
 models-trucks-configs.csv	models-trucks		configs.csv

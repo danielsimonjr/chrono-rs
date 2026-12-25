@@ -34270,8 +34270,8 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     check(n > 0);
     const v = geometryResult(wasm, n);
     const size = v[n - 1];
-    const [wheelMesh, left, right, contact] = size > 0
-        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", "", ""];
+    const [wheelMesh, left, right, contact, wheelMeshName] = size > 0
+        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", "", "", ""];
     const shapes = [];
     for (let k = 0; k < v[7]; k++) {
         const s = v.subarray(8 + 11 * k, 19 + 11 * k);
@@ -34286,7 +34286,8 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     return {
         visualizationWidth: v[0], radius: v[1], wheelRadius: v[2], wheelWidth: v[3], offset: v[4],
         side: v[5] === 0 ? "left" : "right", tireMeshFile: v[6] < 0 ? null : v[6] === 0 ? left : right,
-        wheelMeshFile: wheelMesh === "" ? null : wheelMesh, shapes,
+        wheelMeshFile: wheelMesh === "" ? null : wheelMesh,
+        wheelMeshName: wheelMeshName === "" ? null : wheelMeshName, shapes,
     };
 }
 
@@ -38036,6 +38037,18 @@ export async function createVehicleModels(source) {
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
+        },
+        // GenerateCharacteristicPlots(dirname) of a TMeasy or TMsimple tire class with the part name `name`: the
+        // path `file` of the Gnuplot file and its `text`. compiledQuirks gives the compiled result: an empty text
+        // for TMeasy, an open quote for TMsimple and, for some classes, no separator after the folder.
+        characteristicPlot(className, dirname, { name = className, compiledQuirks = false } = {}) {
+            check([className, dirname, name].every(t => typeof t === "string" && t.length <= 4096 && !t.includes("\0")));
+            check(className.length > 0 && typeof compiledQuirks === "boolean");
+            writeText(wasm, [className, dirname, name].join("\0"));
+            const n = wasm.vehicle_model_plot(compiledQuirks);
+            check(n > 0);
+            const [file, text] = pathString(wasm, n).split("\0");
+            return { file, text };
         },
         // The data of a tracked part class of the M113 and Marder models besides its template numbers:
         // { side (GetVehicleSide: "LEFT", "RIGHT"), mesh (GetMeshFile, relative to data/vehicle), guidePin (GetType:

@@ -3,7 +3,7 @@ Sedan_Pac02Tire(const std::string& name, unsigned int pressure_level = 2)	38	rus
 ~Sedan_Pac02Tire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
 GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
-GetVisualizationWidth()	44	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	44	rust/src/wheel/visual.rs TireVisual	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — Read from the class and compared exactly with the width that the description gives (record 0).
 SetMFParams()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; the sweep compares forces, moments, bristles and slips.
-AddVisualizationAssets(VisualizationType vis)	48	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	48	rust/src/wheel/visual.rs add_tire	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — Count, kind, frame, size and mesh file of the spindle shape for two offsets, both sides and every VisualizationType (record 1).
+RemoveVisualizationAssets()	49	rust/src/wheel/visual.rs remove_tire	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The number of shapes that the class leaves on the spindle.

@@ -183,6 +183,23 @@ pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
     output(crate::vehicle_models::feda::pac02_json(pressure))
 }
 
+/// [crate::vehicle_models::characteristic_plot]: INPUT holds the tire class, the
+/// folder and the part name, separated by NUL. Replaces INPUT with the path of
+/// the plot file, NUL and its text and returns the length in bytes, or -1,
+/// with INPUT unchanged, for a class without plots or an input that is refused.
+#[no_mangle]
+pub extern "C" fn vehicle_model_plot(compiled_quirks: bool) -> i32 {
+    let plot = INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let (class, folder, name) = (fields.next()?, fields.next()?, fields.next()?);
+        if fields.next().is_some() {
+            return None;
+        }
+        crate::vehicle_models::characteristic_plot(class, folder, name, compiled_quirks)
+    });
+    output(plot.map(|(file, text)| format!("{file}\0{text}")))
+}
+
 /// [crate::vehicle_models::wrapper::VehicleModel]: build the wrapper named
 /// in the NUL-separated INPUT with its options and `Initialize` it in the
 /// shared world as the vehicle of the `wheeled_sync_*` calls. INPUT: the
