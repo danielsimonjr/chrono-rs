@@ -174,6 +174,11 @@ fn rejected_input_keeps_state() {
     assert_eq!(map(&[0., 1.], &[1., 2.], &[vec![1., 2.]]), None);
     assert_eq!(map(&[0., 1.], &[1.], &[vec![1., nan]]), None);
 
+    // A force above the largest number has no value.
+    let stiff = ForceFunctor::linear_spring(1e300, 0.).unwrap();
+    assert_eq!(stiff.evaluate(0., 0., 1e10, 0.), None);
+    assert_eq!(stiff.evaluate(0., 0., 1., 0.), Some(-1e300));
+
     let mut f = functors();
     let before = f.clone();
     for i in [2, 3, 4] {

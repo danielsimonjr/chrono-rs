@@ -241,7 +241,7 @@ impl ForceFunctor {
     }
 
     /// `evaluate(time, rest_length, length, vel, link)`; the time and the link
-    /// do not enter. None for a value that is not finite, and for a map with
+    /// do not enter. None for a force that is not finite, and for a map with
     /// less than two deformations or speeds, where C++ reads outside its
     /// arrays.
     pub fn evaluate(&self, _time: f64, rest_length: f64, length: f64, vel: f64) -> Option<f64> {
@@ -250,7 +250,8 @@ impl ForceFunctor {
             ForceFunctorKind::MapSpringDamper => 0.,
             _ => self.evaluate_stops(length),
         };
-        (rest_length.is_finite() && !force.is_nan()).then_some(force + stops)
+        let total = force + stops;
+        (rest_length.is_finite() && total.is_finite()).then_some(total)
     }
 
     /// `evaluate_stops`: the force of the bump stop below the first length and
