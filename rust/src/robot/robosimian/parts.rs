@@ -590,14 +590,17 @@ impl RoboSimian {
     }
 
     // Composite friction of the contacts of a part: the override of the
-    // sled and the wheels under non-smooth contacts, else the material.
+    // sled and the wheels under non-smooth contacts, else the material. Under
+    // non-smooth contacts the floor does not lower it, so the part does.
     fn role_friction(&self, role: Role) -> f64 {
         let nsc = self.system.smc().is_none();
-        f64::from(match role {
-            Role::Sled if nsc => self.friction.0,
-            Role::Link(_, 9) if nsc => self.friction.1,
-            _ => super::default_contact_material().mu,
-        })
+        let own = f64::from(super::default_contact_material().mu);
+        match role {
+            Role::Sled if nsc => f64::from(self.friction.0),
+            Role::Link(_, 9) if nsc => f64::from(self.friction.1),
+            _ if nsc => own.min(self.floor_friction),
+            _ => own,
+        }
     }
 
     pub(super) fn update_friction(&mut self) {
@@ -867,16 +870,8 @@ impl RoboSimian {
         } else {
             // The floor takes the largest friction, so the smaller value of a pair is that
             // of the part; the chassis and the links take the given one.
-            let given = material.friction.unwrap_or(f64::INFINITY);
-            for index in 0..self.items.len() {
-                let role = self.items[index].role;
-                if !matches!(role, Role::Sled | Role::Link(_, 9)) {
-                    let friction = self.role_friction(role).min(given);
-                    if let Some(body) = self.system.body_mut(index) {
-                        body.material.friction = Some(friction);
-                    }
-                }
-            }
+            self.floor_friction = material.friction.unwrap_or(f64::INFINITY);
+            self.update_friction();
             floor.material = Material {
                 friction: Some(f64::MAX),
                 restitution: Some(0.),

@@ -458,6 +458,8 @@ pub struct RoboSimian {
     applied: [[f64; 8]; 4],
     // Elasticity of the parts under smooth contacts.
     elasticity: HertzMaterial,
+    // Friction of the floor, infinite without one.
+    floor_friction: f64,
     // Sled and wheel friction of `SetFrictionCoefficients`.
     friction: (f32, f32),
     // Body 1 (the parent) and body 2 (the child) of each motor, the joint
@@ -691,6 +693,7 @@ impl RoboSimian {
             assembled,
             stepped: false,
             applied: [[0.; 8]; 4],
+            floor_friction: f64::INFINITY,
             elasticity: parts::ELASTICITY,
             friction: (0.8, 0.8),
             motor_gauges,

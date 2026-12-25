@@ -305,6 +305,15 @@ fn non_smooth_contacts_match_the_compiled_steps() {
     // Sled and wheels keep their own coefficients, the chassis takes the smaller one of the pair.
     assert_eq!([1, 11].map(friction), [0.5, 0.25]);
     assert_eq!(friction(0), f64::from(0.1f32));
+    // The coefficients set after the floor keep its friction for the chassis and the links.
+    let mut late = on_wheels();
+    assert!(late.add_floor(-1.218, ground(0.1)) && late.set_friction_coefficients(0.5, 0.25));
+    for (i, body) in robot.system().bodies().iter().enumerate() {
+        assert_eq!(
+            late.system().bodies()[i].material.friction,
+            body.material.friction
+        );
+    }
     assert!(robot.set_solver_iterations(4096));
     let mut first = robot.clone();
     first.step(STEP).unwrap();
