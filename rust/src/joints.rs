@@ -1489,6 +1489,7 @@ pub(crate) fn project_stiff(
     Ok(result)
 }
 
+mod bushing;
 mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
@@ -1507,6 +1508,7 @@ mod screw;
 mod slide;
 mod universal;
 mod violation;
+pub use bushing::{BushingType, LinkBushing};
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use lock::{

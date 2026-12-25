@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     joints::{
-        LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockType,
-        RotRepresentation,
+        BushingType, LinkBushing, LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof,
+        LockType, RotRepresentation,
     },
     math::{Frame, Quat, Vec3},
 };
@@ -21,6 +21,8 @@ const BODY_VALUES: usize = 19;
 const FRAME_VALUES: usize = 7;
 
 thread_local! {
+    /// The standalone ChLinkBushing; it takes the body states of the lock joint (`link_lock_bodies`).
+    static BUSHING: RefCell<LinkBushing> = RefCell::new(LinkBushing::new(BushingType::Mount));
     static LOCK: RefCell<(LinkLock, [LockBodyState; 2])> =
         RefCell::new((LinkLock::with_type(LockType::Free), [LockBodyState::at_rest(Frame::IDENTITY); 2]));
 }
@@ -413,15 +415,7 @@ pub extern "C" fn link_lock_restore(len: usize) -> bool {
     if len > MAX_ARCHIVE {
         return false;
     }
-    let Some(bytes) = DATA.with_borrow(|d| {
-        (d.len() == len)
-            .then(|| {
-                d.iter()
-                    .map(|&v| (index(v).filter(|&b| b < 256)).map(|b| b as u8))
-                    .collect::<Option<Vec<u8>>>()
-            })
-            .flatten()
-    }) else {
+    let Some(bytes) = archive_bytes(len) else {
         return false;
     };
     match LinkLock::read_archive(&bytes) {
@@ -437,4 +431,101 @@ pub extern "C" fn link_lock_restore(len: usize) -> bool {
 #[no_mangle]
 pub extern "C" fn link_lock_supports_checkpoint() -> bool {
     LOCK.with_borrow(|(link, _)| link.supports_checkpoint())
+}
+
+/// The archive bytes in the shared buffer: `len` values, each a byte.
+fn archive_bytes(len: usize) -> Option<Vec<u8>> {
+    DATA.with_borrow(|d| {
+        (d.len() == len)
+            .then(|| {
+                d.iter()
+                    .map(|&v| (index(v).filter(|&b| b < 256)).map(|b| b as u8))
+                    .collect::<Option<Vec<u8>>>()
+            })
+            .flatten()
+    })
+}
+
+/// Replace the bushing by a new `ChLinkBushing` of type 0 (Mount) or 1 (Spherical). False, unchanged, otherwise.
+#[no_mangle]
+pub extern "C" fn link_bushing_create(kind: f64) -> bool {
+    let kind = match index(kind) {
+        Some(0) => BushingType::Mount,
+        Some(1) => BushingType::Spherical,
+        _ => return false,
+    };
+    BUSHING.with_borrow_mut(|b| *b = LinkBushing::new(kind));
+    true
+}
+
+/// `Initialize(body1, body2, frame, K, R)` at the body states of `link_lock_bodies`, with the frame (7 values), then
+/// the stiffness and damping matrices (36 values each, row by row) from the shared buffer. False, unchanged, for
+/// another length, a non-finite value or an invalid frame.
+#[no_mangle]
+pub extern "C" fn link_bushing_initialize() -> bool {
+    let Some(v) = input(FRAME_VALUES + 72) else {
+        return false;
+    };
+    let Some(f) = frame(&v[..FRAME_VALUES]) else {
+        return false;
+    };
+    let matrix = |at: usize| -> [[f64; 6]; 6] {
+        std::array::from_fn(|i| std::array::from_fn(|j| v[at + 6 * i + j]))
+    };
+    let (k, r) = (matrix(FRAME_VALUES), matrix(FRAME_VALUES + 36));
+    let bodies = LOCK.with_borrow(|(_, b)| *b);
+    BUSHING.with_borrow_mut(|b| b.initialize(&bodies[0], &bodies[1], f, &k, &r))
+}
+
+/// `Update(time)` of the bushing at the body states of `link_lock_bodies`. False, unchanged, if it fails.
+#[no_mangle]
+pub extern "C" fn link_bushing_update(time: f64) -> bool {
+    let bodies = LOCK.with_borrow(|(_, b)| *b);
+    BUSHING.with_borrow_mut(|b| b.update(time, &bodies[0], &bodies[1]).is_some())
+}
+
+/// The bushing after the last update (25 values): `GetForce`, `GetTorque`, the accumulated force and torque, the
+/// number of constraints and `IntLoadResidual_F` with factor `c` (body 1, then body 2: six values each).
+#[no_mangle]
+pub extern "C" fn link_bushing_state(c: f64) -> usize {
+    let bodies = LOCK.with_borrow(|(_, b)| *b);
+    BUSHING.with_borrow(|b| {
+        let s = b.link().lock_state();
+        let mut v = Vec::with_capacity(25);
+        for x in [b.force(), b.torque(), s.c_force, s.c_torque] {
+            v.extend([x.x, x.y, x.z]);
+        }
+        v.push(b.link().num_constraints() as f64);
+        v.extend(
+            b.link()
+                .int_load_residual_f(c, &bodies[0], &bodies[1])
+                .into_iter()
+                .flatten(),
+        );
+        publish(&v)
+    })
+}
+
+/// `ArchiveOut` of the bushing: the bytes of `LinkBushing::write_archive`, one value per byte; returns their count.
+#[no_mangle]
+pub extern "C" fn link_bushing_checkpoint() -> usize {
+    BUSHING.with_borrow(|b| {
+        let bytes: Vec<f64> = b.write_archive().into_iter().map(f64::from).collect();
+        publish(&bytes)
+    })
+}
+
+/// `ArchiveIn` of the bushing from the shared buffer (`len` values, at most 4096). False, unchanged, for a damaged
+/// archive.
+#[no_mangle]
+pub extern "C" fn link_bushing_restore(len: usize) -> bool {
+    if len > MAX_ARCHIVE {
+        return false;
+    }
+    let Some(restored) = archive_bytes(len).and_then(|bytes| LinkBushing::read_archive(&bytes))
+    else {
+        return false;
+    };
+    BUSHING.with_borrow_mut(|b| *b = restored);
+    true
 }

@@ -1006,6 +1006,10 @@ The NSC contact row follows ChContactNSC::ContIntLoadConstraint_C. A contact bou
 
 `lock_jacobians` computes the relative marker coordinates and the complete Jacobians of `ChLinkLock::UpdateState` in the operation order of the compiled Eigen products; the multicore link rows and the lock, prismatic and spherical rows of the archive reader call the same function. The screw and the lock joints with a law of a `System` (linear actuator, trajectory, point spline, pulley, clearance, gear) read their settings back with `Joint::link_parameters`, in JavaScript `world.linkParameters(handle)`: the thread and ratio of a screw, the law and offset of an actuator, the line of a trajectory, the radii and shafts of a pulley (world axes), the clearance, and the options and shaft frames of a gear.
 
+### Bushing links
+
+`joints::LinkBushing` is ChLinkBushing: a FREE `LinkLock` whose force terms hold the diagonal of the 6 × 6 stiffness and damping matrices of `initialize` (all six degrees of freedom for `BushingType::Mount`, the three translations for `BushingType::Spherical`; the coupling terms take no part, as in C++). `force` and `torque` are `GetForce` and `GetTorque` in the axes of marker 2; `link()` gives the lock joint with its accumulated loads and solver terms. JavaScript: `createLinkBushing(source, { type })`. The [reference](tests/link-bushing.csv) replays five compiled bushings within 8e-14.
+
 ### Measuring contact forces and torques
 
 To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.

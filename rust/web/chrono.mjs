@@ -26037,6 +26037,50 @@ function lockFrame(frame) {
     return [...vector(frame.position), ...frame.rotation];
 }
 
+// ChLinkBushing of type "mount" (six compliant degrees of freedom) or "spherical" (three): a FREE lock joint whose
+// force terms hold the diagonal of the 6 × 6 stiffness and damping matrices. Bodies and frames as createLinkLock.
+export async function createLinkBushing(source, { type = "mount" } = {}) {
+    const kind = ["mount", "spherical"].indexOf(type);
+    check(kind >= 0);
+    const wasm = await instantiate(source);
+    check(wasm.link_bushing_create(kind));
+    const matrix = m => {
+        check(Array.isArray(m) && m.length === 6 && m.every(r => Array.isArray(r) && r.length === 6));
+        return m.flat();
+    };
+    return {
+        setBodies(body1, body2) {
+            writeVectors(wasm, wasm.mesh_values, [...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_lock_bodies());
+        },
+        // Initialize(body1, body2, frame, K, R) at the bodies of setBodies.
+        initialize(frame, stiffness, damping) {
+            const values = [...lockFrame(frame), ...matrix(stiffness), ...matrix(damping)];
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.link_bushing_initialize());
+        },
+        update(time) { check(Number.isFinite(time) && wasm.link_bushing_update(time)); },
+        // GetForce and GetTorque (marker 2 axes), the accumulated force and torque, the constraint count and
+        // IntLoadResidual_F with factor c.
+        state(c = 1) {
+            check(Number.isFinite(c));
+            const v = Array.from(geometryResult(wasm, wasm.link_bushing_state(c)));
+            return { force: v.slice(0, 3), torque: v.slice(3, 6), accumulatedForce: v.slice(6, 9),
+                accumulatedTorque: v.slice(9, 12), constraints: v[12], residual: [v.slice(13, 19), v.slice(19, 25)] };
+        },
+        force() { return this.state().force; },
+        torque() { return this.state().torque; },
+        // ArchiveOut and ArchiveIn: the bytes of the binary archive of the bushing.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_bushing_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            writeVectors(wasm, wasm.mesh_values, Array.from(bytes));
+            check(wasm.link_bushing_restore(bytes.length));
+        },
+    };
+}
+
 // ChLinkLock of `type` (a name of LOCK_TYPES), or a ChLinkLockLock with `motion: true`: ChLinkLock::Update of the
 // two body states and the queries of ChLinkMarkers. A body is { position, rotation, velocity, angularVelocity,
 // acceleration, angularAcceleration } with the angular terms in body axes; a frame is { position, rotation }.

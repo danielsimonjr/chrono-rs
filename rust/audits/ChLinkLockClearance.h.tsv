@@ -22,6 +22,6 @@ GetContactForceAbs() const	66	rust/src/physics.rs System::link_reaction	world.li
 GetContactForceNormal() const	67	rust/src/physics.rs System::link_reaction	world.linkMultipliers	rust/tests/joint_clearance.rs — Third multiplier: the normal force of the wall.
 GetContactForceTangential() const	68	missing	missing	missing — Always zero in C++, because friction never acts.
 GetContactSpeedTangential() const	69	missing	missing	missing — Always zero in C++, because friction never acts.
-SupportsCheckpoint() const	72	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_clearance.rs (not named) — C++ returns false. Rust restarts bit for bit, because marker 2 follows from the poses.
-ArchiveOut(ChArchiveOut& archive_out)	75	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_clearance.rs (not named) — Restart at step 400 of each scene.
-ArchiveIn(ChArchiveIn& archive_in)	78	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_clearance.rs (not named) — Restart at step 400 of each scene.
+SupportsCheckpoint() const	72	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — C++ returns false. Rust restarts bit for bit, because marker 2 follows the pin from the body poses.
+ArchiveOut(ChArchiveOut& archive_out)	75	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.
+ArchiveIn(ChArchiveIn& archive_in)	78	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.

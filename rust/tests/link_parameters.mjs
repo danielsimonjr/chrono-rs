@@ -56,4 +56,26 @@ const hinge = world.addRevolute(ground, body, [0, 0, 0], [0, 0, 1]);
 assert.throws(() => world.linkParameters(hinge));
 assert.throws(() => world.linkParameters(hinge + 1));
 assert.deepEqual(world.linkParameters(clearance), { kind: "clearance", clearance: 0.05 });
-console.log("link parameters: 7 joint kinds read back");
+// world.checkpoint and world.restore keep the settings (ArchiveOut, ArchiveIn), and the restored world steps alike.
+for (const add of [
+    w => w.addLinActuator(0, 1, [0, 0, 0], [1, 0.5, 0], law, 0.8),
+    w => w.addTrajectory(0, 1, [0, 0, 0], line, law, false),
+    w => w.addPointSpline(0, 1, [0.5, 0.5, 0], line, 1e-7),
+    w => w.addClearance(0, 1, pin, pin, 0.05),
+]) {
+    const make = async () => {
+        const w = await createSystem(module, [0, -9.81, 0]);
+        w.addBody({ mass: 1, fixed: true });
+        w.addBody({ mass: 1, position: [1, 0.5, 0] });
+        return w;
+    };
+    const original = await make();
+    const joint = add(original);
+    for (let i = 0; i < 5; i++) original.step(1e-3);
+    const restored = await make();
+    restored.restore(original.checkpoint());
+    assert.deepEqual(restored.linkParameters(joint), original.linkParameters(joint));
+    for (let i = 0; i < 5; i++) { original.step(1e-3); restored.step(1e-3); }
+    assert.deepEqual(restored.state(1).position, original.state(1).position);
+}
+console.log("link parameters: 7 joint kinds read back, 4 restored from a checkpoint");

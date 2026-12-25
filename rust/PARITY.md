@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6366 | 3780 | 20719 | 76.5% |
-| Rust items | 5108 | 3785 | 21972 | 81.1% |
-| JavaScript items | 5701 | 3810 | 21354 | 78.9% |
-| Tests | 5957 | 3827 | 21081 | 78.0% |
+| Entries | 6329 | 3785 | 20751 | 76.6% |
+| Rust items | 5091 | 3790 | 21984 | 81.2% |
+| JavaScript items | 5678 | 3815 | 21372 | 79.0% |
+| Tests | 5922 | 3832 | 21111 | 78.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1050,6 +1050,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [motor-linear-driveline](tests/motor-linear-driveline.csv) | 243 × 40 | ChLinkMotorLinearDriveline with a rack and pinion: a fixed guide, two free bodies with a start error, a spherical guide | [Rust](tests/motor_driveline.rs) · [Wasm](tests/motor_driveline.mjs) | [Generator](../src/tests/rust/motor-driveline.sh) |
 | [joint-marker-lines](tests/joint-marker-lines.csv) | 306 × 43/44 | ChLinkLockTrajectory (ramp with start error, sine with a free body, wrapped ramp) and ChLinkLockPointSpline (sloped fixed line, two free bodies, start beyond the end) on segment lines | [Rust](tests/joint_marker_lines.rs) · [Wasm](tests/joint_marker_lines.mjs) | [Generator](../src/tests/rust/joint-marker-lines.sh) |
 | [link-force](tests/link-force.csv) | 1836 × 9/18 | ChLinkForce terms and the ChLinkLimit cushion, violation and conical force over a grid, with setter-order clamping | [Rust](tests/link_force.rs) · [Wasm](tests/link_force.mjs) | [Generator](../src/tests/rust/link-force.sh) |
+| [link-bushing](tests/link-bushing.csv) | 5 × 27 | ChLinkBushing GetForce, GetTorque, accumulated force and torque, constraint count and IntLoadResidual_F of the Mount and Spherical types, with coupling terms in the matrices and at rest | [Rust](tests/link_bushing.rs) · [Wasm](tests/link_bushing.mjs) | [Generator](../src/tests/rust/link-bushing.sh) |
 | [link-lock](tests/link-lock.csv) | 240 × 7/23/32/34/54 | ChLinkLock::Update of every lock type and of ChLinkLockLock with motion functions, force and limit terms of each degree of freedom, Lock, SetDisabled and ChangeType on two moving bodies: relative coordinates, residuals, Jacobians, Ct, Qc, accumulated loads and the solver terms | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock.sh) |
 | [link-force-prismatic](tests/link-force-prismatic.csv) | 96 × 31 | ForceZ and LimitZ cushions on a prismatic guide: fixed and moving guide, with and without hard stops | [Rust](tests/link_force_prismatic.rs) · [Wasm](tests/link_force_prismatic.mjs) | [Generator](../src/tests/rust/link-force-prismatic.sh) |
 | [motor-linear](tests/motor-linear.csv) | 96 × 31 | ChLinkMotorLinearForce and ChLinkMotorLinearPosition on a prismatic guide, fixed and moving | [Rust](tests/motor_linear.rs) · [Wasm](tests/motor_linear.mjs) | [Generator](../src/tests/rust/motor-linear.sh) |

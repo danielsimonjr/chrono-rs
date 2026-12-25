@@ -18,7 +18,11 @@ fn close(a: Vec3, b: Vec3) -> bool {
 
 /// Body 0 fixed at the origin; body 1 at (1, 0.5, 0) turned a quarter turn about Z.
 fn world() -> System {
-    let mut world = System::new(Vec3::ZERO);
+    world_with_gravity(Vec3::ZERO)
+}
+
+fn world_with_gravity(gravity: Vec3) -> System {
+    let mut world = System::new(gravity);
     let mut ground = Body::new(1., Vec3::ZERO).unwrap();
     ground.fixed = true;
     world.add_body(ground);
@@ -200,4 +204,78 @@ fn link_parameters_is_none_for_other_joints() {
     .unwrap();
     assert!(screw.link_parameters(&bodies[..1]).is_some());
     assert!(actuator.link_parameters(&bodies[..1]).is_none());
+}
+
+/// One world for each joint kind (ArchiveOut and ArchiveIn of the C++ classes): `System::checkpoint` and
+/// `System::from_checkpoint` keep the settings, and the restored world steps as the original, bit for bit.
+#[test]
+fn checkpoint_and_from_checkpoint_keep_each_lock_joint_with_a_law() {
+    let law = MotorFunction::Sine {
+        amplitude: 0.1,
+        frequency_hz: 2.,
+        phase: 0.3,
+        shift: 0.05,
+    };
+    let line = LineSegment {
+        a: Vec3::new(-0.5, 0., 0.),
+        b: Vec3::new(0.5, 0.2, 0.),
+    };
+    let pin = Frame::new(Vec3::new(1., 0.5, 0.), Quat::IDENTITY);
+    let spec = GearSpec {
+        ratio: 2.,
+        pressure_angle: 0.35,
+        ..GearSpec::default()
+    };
+    type Make = fn(&[Body], MotorFunction, LineSegment, Frame, GearSpec) -> Option<Joint>;
+    let makers: [Make; 7] = [
+        |b, _, _, _, _| Joint::screw(0, 1, Vec3::new(1., 0.5, 0.), Vec3::Z, 0.4, b),
+        |b, law, _, _, _| {
+            Joint::lin_actuator(0, 1, Vec3::ZERO, Vec3::new(1., 0.5, 0.), law, 0.8, b)
+        },
+        |b, law, line, _, _| Joint::trajectory(0, 1, Vec3::ZERO, line, law, false, b),
+        |b, _, line, _, _| Joint::point_spline(0, 1, Vec3::new(0.5, 0.5, 0.), line, 1e-7, b),
+        |b, _, _, _, _| {
+            Joint::pulley(
+                0,
+                1,
+                Vec3::ZERO,
+                Vec3::Z,
+                Vec3::new(1., 0.5, 0.),
+                Vec3::Z,
+                0.3,
+                0.1,
+                b,
+            )
+        },
+        |b, _, _, pin, _| Joint::clearance(0, 1, pin, pin, 0.05, b),
+        |b, _, _, _, spec| {
+            Joint::lock_gear(
+                0,
+                1,
+                Frame::new(Vec3::ZERO, Quat::IDENTITY),
+                Frame::new(Vec3::new(1., 0.5, 0.), Quat::IDENTITY),
+                spec,
+                b,
+            )
+        },
+    ];
+    for make in makers {
+        let mut w = world_with_gravity(Vec3::new(0., -9.81, 0.));
+        let joint = make(w.bodies(), law, line, pin, spec).unwrap();
+        w.joints.push(joint);
+        for _ in 0..5 {
+            w.step(1e-3).unwrap();
+        }
+        let mut restored = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
+        assert_eq!(
+            restored.joints[0].link_parameters(restored.bodies()),
+            w.joints[0].link_parameters(w.bodies())
+        );
+        for _ in 0..5 {
+            w.step(1e-3).unwrap();
+            restored.step(1e-3).unwrap();
+        }
+        let pose = |s: &System| (s.bodies()[1].position, s.bodies()[1].orientation);
+        assert_eq!(pose(&restored), pose(&w));
+    }
 }
