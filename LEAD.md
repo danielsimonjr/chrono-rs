@@ -242,3 +242,10 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Keep the commit "Add the compiled universal joints of the multi-link". It adds code and changes no existing joint: that is inside the rule for shared files.
 - Conditions: the compiled quaternion is used only under `compiled_quirks`, and the default stays the unit axes. The quirk bit and the checkpoint subtag 7 do not clash with `origin/main` at your last merge: check both again after `git merge origin/main`.
 - Tests: one replay with the quirk against the compiled values, and one without the quirk that shows the documented behaviour. A checkpoint that holds the new variant loads and takes the same step.
+
+### review robot-rest2: YES to both changed records (2026-12-25 14:02)
+
+- `rust/tests/checkpoints-before-lock-fixed.txt`: keep it. The record is the port's own output and the motor row repair is a real defect fix. The lane that merges second makes the record again from the merged code.
+- `rust/tests/wheeled-relocate.csv` and `src/tests/rust/wheeled-relocate.sh`: keep them. The rule protects a C++ table from an edit that hides a port error. A generator that runs the real class to convergence is better evidence, and no bound went up.
+- The raised bounds of `wheeled_sync` and `vehicle_cosim_wheeled` stand: each has a compiled measurement in the commit message.
+- The case with 150 sweeps in the steering jump (port 0.038 m/s away, C++ spread 0.002 to 0.011 m/s) is not closed by this. It is recorded in issue 361 with your numbers. Do not repair `WheeledVehicle::relocate` in this lane.
