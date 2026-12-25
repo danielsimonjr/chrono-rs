@@ -1509,6 +1509,20 @@ minus sign wraps an unsigned number, an empty text and `t` are true, `</c>` clos
 are found by name, so their order does not matter. Use `xml_to_json` instead for a
 strict reader that needs no model.
 
+`json_out::ArchiveOutJson` and `binary_out::ArchiveOutBinary` are `ChArchiveOutJSON`
+and `ChArchiveOutBinary` over the same model: the text (at full precision or with
+six digits) and the stream are those of the compiled class, byte for byte
+(`rust/tests/archive_heads.rs`, `.mjs`). `ArchiveIn::read_binary` is
+`ChArchiveInBinary`: it reads the values in the order of the members of the model.
+Two outputs of the compiled classes cannot be read back, and only `compiled_quirks`
+writes them: a JSON string with a quote, a backslash or a control character is not
+escaped, and an infinite number or NaN is `inf` or `nan` (here an error); a binary
+string stops at its first NUL. The compiled binary reader takes a stream that ends
+early, and runs out of memory or crashes on a damaged string size or pointer tag;
+`read_binary` refuses these with the model unchanged. A text or a stream is at most
+8 MiB, a document that is read at most 1 MiB. In JavaScript use `archiveJson`,
+`archiveBinary`, `readArchiveJson` and `readArchiveBinary`.
+
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
 `char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for
@@ -1517,8 +1531,8 @@ string. The width of `unsigned long` is four bytes on Windows and eight bytes on
 Linux and macOS: pass `LongWidth`. A stream has no names and no types, so each
 class needs a `Shape` with its member order and C++ types. The shapes that exist
 are ChVector2d, ChVector3d, ChQuaterniond, ChCoordsysd, ChFramed and
-ChFrameMovingd. Their streams equal the C++ bytes. Pointers, tracked objects and
-system classes are not encoded: use JSON or XML for them. A truncated stream,
+ChFrameMovingd. Their streams equal the C++ bytes. For pointers and tracked objects
+use the archive model (`ArchiveOutBinary`, below). A truncated stream,
 extra bytes, a nonfinite number, a count larger than the bytes left and a wrong
 class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
 `readMathArchiveBinary`.

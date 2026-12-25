@@ -5,6 +5,7 @@
 
 use chrono_rs::chrono_serialization::archive_in::{ArchiveIn, MAX_DOCUMENT};
 use chrono_rs::chrono_serialization::ascii::ArchiveOutAscii;
+use chrono_rs::chrono_serialization::binary::LongWidth;
 use chrono_rs::chrono_serialization::model::*;
 use chrono_rs::chrono_serialization::model_json::archive_from_value;
 use chrono_rs::json::Value as Json;
@@ -12,6 +13,7 @@ use std::collections::HashMap;
 
 const CSV: &str = include_str!("archive-in.csv");
 const XML: &str = include_str!("archive-in-xml.csv");
+const BINARY: &str = include_str!("archive-in-binary.csv");
 const MODEL: &str = include_str!("archive-in.json");
 
 /// The cases of the reference, in order.
@@ -200,6 +202,97 @@ fn documents_read_as_the_compiled_charchivein_xml_reads_them() {
     assert_eq!(all.len(), 552);
     let counts = compare(&all, ArchiveIn::xml, ArchiveIn::read_xml);
     assert_eq!(counts, (290, 262));
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .map(|k| u8::from_str_radix(&text[2 * k..2 * k + 2], 16).unwrap())
+        .collect()
+}
+
+fn read_hex(
+    reader: &mut ArchiveIn,
+    archive: &mut Archive,
+    value: &mut NameValue,
+    doc: &str,
+) -> Result<bool, String> {
+    let bytes = unhex(doc);
+    let used = reader.read_binary(archive, value, &bytes, LongWidth::Lp64)?;
+    // Only the case "trailing" has bytes after the value.
+    assert!(used == bytes.len() || bytes[used..] == *b"tail");
+    Ok(true)
+}
+
+/// ChArchiveInBinary: the pointer tags, the IDs and the messages of the refusals. The
+/// damaged streams, which the compiled reader takes, runs out of memory on or crashes
+/// on, are refused with the model unchanged.
+#[test]
+fn streams_read_as_the_compiled_charchivein_binary_reads_them() {
+    let (outcomes, rows): (Vec<&str>, Vec<&str>) =
+        BINARY.lines().partition(|l| l.starts_with("damaged,"));
+    let outcomes: HashMap<&str, &str> = outcomes
+        .iter()
+        .map(|l| l[8..].split_once(',').unwrap())
+        .collect();
+    let (damaged, sound): (Vec<Case>, Vec<Case>) = parse(&rows.join("\n"))
+        .into_iter()
+        .partition(|c| outcomes.contains_key(c.name.as_str()));
+    let counts = compare(&sound, ArchiveIn::binary, read_hex);
+    assert_eq!(counts, (10, 4));
+    // Case, what the compiled reader does, and the message here.
+    let messages = [
+        ("ends-in-number", "taken", "Invalid number after 'f'"),
+        ("ends-in-size", "std::bad_alloc", "Invalid string after 's'"),
+        (
+            "tag-unknown",
+            "signal 11",
+            "Invalid pointer tag after 'nul'",
+        ),
+        ("bool-two", "taken", "Invalid true/false flag after 'b'"),
+        (
+            "string-huge",
+            "basic_string::_M_replace_aux",
+            "Invalid string after 's'",
+        ),
+        (
+            "class-derived",
+            "std::bad_alloc",
+            "Invalid string after 's'",
+        ),
+        (
+            "class-unknown",
+            "std::bad_alloc",
+            "Invalid string after 's'",
+        ),
+    ];
+    assert_eq!(damaged.len(), messages.len());
+    for (c, (name, outcome, message)) in damaged.iter().zip(messages) {
+        assert_eq!((c.name.as_str(), outcomes[name]), (name, outcome));
+        let (mut archive, root, mut reader) = setup_reader(c, ArchiveIn::binary());
+        let mut value = NameValue::new("root", Value::Object(root));
+        let result = read_hex(&mut reader, &mut archive, &mut value, &c.doc);
+        assert_eq!(result, Err(message.into()), "{name}");
+        assert_eq!(archive, setup(c).0, "{name}");
+    }
+    // Every shorter stream is refused, and the largest stream is 1 MiB.
+    let base = unhex(&sound[0].doc);
+    for n in 0..base.len() {
+        let (mut archive, root, mut reader) = setup_reader(&sound[0], ArchiveIn::binary());
+        let mut value = NameValue::new("root", Value::Object(root));
+        let long = LongWidth::Lp64;
+        assert!(reader
+            .read_binary(&mut archive, &mut value, &base[..n], long)
+            .is_err());
+    }
+    let mut padded = base.clone();
+    for (n, ok) in [(MAX_DOCUMENT, true), (MAX_DOCUMENT + 1, false)] {
+        padded.resize(n, 0);
+        let (mut archive, root, mut reader) = setup_reader(&sound[0], ArchiveIn::binary());
+        let mut value = NameValue::new("root", Value::Object(root));
+        let read = reader.read_binary(&mut archive, &mut value, &padded, LongWidth::Lp64);
+        assert_eq!(read.is_ok(), ok);
+        assert!(!ok || read == Ok(base.len()));
+    }
 }
 
 type Read = fn(&mut ArchiveIn, &mut Archive, &mut NameValue, &str) -> Result<bool, String>;

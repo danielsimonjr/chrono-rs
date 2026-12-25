@@ -1,20 +1,45 @@
 //! The generic archive of chrono/serialization (crate::chrono_serialization::model) for
 //! JavaScript: ChArchiveOutASCII, ChObjectExplorer, ChArchivePointerMap,
-//! ChArchiveSetUniqueTags, ChArchiveInJSON and ChArchiveInXML over the JSON form of a model.
+//! ChArchiveSetUniqueTags, ChArchiveOutJSON, ChArchiveOutBinary, ChArchiveInJSON,
+//! ChArchiveInXML and ChArchiveInBinary over the JSON form of a model.
 
 use super::geometry::INPUT;
 use crate::chrono_serialization::archive_in::ArchiveIn;
 use crate::chrono_serialization::ascii::ArchiveOutAscii;
+use crate::chrono_serialization::binary::LongWidth;
+use crate::chrono_serialization::binary_out::ArchiveOutBinary;
 use crate::chrono_serialization::explorer::{Found, ObjectExplorer};
-use crate::chrono_serialization::model::{ArchiveOut, NameValue, Value};
+use crate::chrono_serialization::json_out::ArchiveOutJson;
+use crate::chrono_serialization::model::{Archive, ArchiveOut, NameValue, Value};
 use crate::chrono_serialization::model_json::{archive_from_value, value_from_json, MAX_JSON};
 use crate::chrono_serialization::utils::{PointerMap, SetUniqueTags};
 use crate::json::Value as Json;
 
-fn put_text(text: String) -> usize {
-    let n = text.len();
-    INPUT.with(|b| b.replace(text.into_bytes()));
+fn put(bytes: Vec<u8>) -> usize {
+    let n = bytes.len();
+    INPUT.with(|b| b.replace(bytes));
     n
+}
+
+/// The width of `unsigned long` in a binary archive: `longBytes`, 8 (Linux and macOS,
+/// the default) or 4 (Windows).
+fn long_width(options: &Json) -> Result<LongWidth, String> {
+    match options.get("longBytes").map(Json::as_i64) {
+        None | Some(Some(8)) => Ok(LongWidth::Lp64),
+        Some(Some(4)) => Ok(LongWidth::Llp64),
+        _ => Err("longBytes is 4 or 8".into()),
+    }
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| char::from(c).to_digit(16);
+    let pairs = text.as_bytes().chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return None;
+    }
+    pairs
+        .map(|p| Some((digit(p[0])? * 16 + digit(p[1])?) as u8))
+        .collect()
 }
 
 fn flag(options: &Json, key: &str, default: bool) -> Result<bool, String> {
@@ -108,21 +133,55 @@ fn found_json(found: &[Found]) -> String {
     Json::Array(items).to_text()
 }
 
-fn run(kind: u32, input: &Json) -> Result<String, String> {
+/// Result bytes of the writers; the other kinds are text.
+fn run_bytes(kind: u32, input: &Json) -> Result<Vec<u8>, String> {
+    match kind {
+        5 | 6 => write(kind, input),
+        _ => run(kind, input).map(String::into_bytes),
+    }
+}
+
+/// `ChArchiveOutJSON` (5) or `ChArchiveOutBinary` (6) of the root.
+fn write(kind: u32, input: &Json) -> Result<Vec<u8>, String> {
+    let (archive, root_value, options) = parts(input)?;
+    let n = archive.objects.len();
+    if kind == 5 {
+        let mut out = ArchiveOutJson::new(flag(&options, "fullPrecision", true)?);
+        settings(&mut out.archive, &options, n)?;
+        out.compiled_quirks = out.archive.compiled_quirks;
+        out.write(&archive, &root_value)?;
+        Ok(out.finish().into_bytes())
+    } else {
+        let mut out = ArchiveOutBinary::new(long_width(&options)?);
+        settings(&mut out.archive, &options, n)?;
+        out.compiled_quirks = out.archive.compiled_quirks;
+        out.write(&archive, &root_value)?;
+        Ok(out.bytes().to_vec())
+    }
+}
+
+/// The model, its root as a name-value pair and the options of an input.
+fn parts(input: &Json) -> Result<(Archive, NameValue, Json), String> {
     let model = input.get("model").ok_or("no model")?;
-    let (mut archive, root) = archive_from_value(model)?;
+    let (archive, root) = archive_from_value(model)?;
     let options = input
         .get("options")
         .cloned()
         .unwrap_or(Json::Object(Vec::new()));
+    let name = options
+        .get("rootName")
+        .and_then(Json::as_str)
+        .unwrap_or("root");
+    let root = NameValue::new(name, Value::Object(root));
+    Ok((archive, root, options))
+}
+
+fn run(kind: u32, input: &Json) -> Result<String, String> {
+    let (mut archive, root_value, options) = parts(input)?;
+    let Value::Object(root) = root_value.value else {
+        return Err("the root is not an object".into());
+    };
     let n = archive.objects.len();
-    let root_value = NameValue::new(
-        options
-            .get("rootName")
-            .and_then(Json::as_str)
-            .unwrap_or("root"),
-        Value::Object(root),
-    );
     match kind {
         0 => {
             let mut out = ArchiveOutAscii::new();
@@ -225,7 +284,8 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
         }
         4 => {
             let xml = flag(&options, "xml", false)?;
-            let mut reader = if flag(&options, "binary", false)? {
+            let bytes = options.get("bytes");
+            let mut reader = if bytes.is_some() || flag(&options, "binary", false)? {
                 ArchiveIn::binary()
             } else if xml {
                 ArchiveIn::xml()
@@ -260,12 +320,20 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
                     }
                 }
             }
-            let document = options
-                .get("document")
+            let document = bytes
+                .or(options.get("document"))
                 .and_then(Json::as_str)
                 .ok_or("document is not a string")?;
             let mut value = root_value;
-            let read = if xml {
+            let read = if bytes.is_some() {
+                let stream = from_hex(document).ok_or("bytes are not hexadecimal")?;
+                let long = long_width(&options)?;
+                let used = reader.read_binary(&mut archive, &mut value, &stream, long)?;
+                if used != stream.len() {
+                    return Err(format!("{} bytes follow the value", stream.len() - used));
+                }
+                true
+            } else if xml {
                 reader.read_xml(&mut archive, &mut value, document)?
             } else {
                 reader.read_json(&mut archive, &mut value, document)?
@@ -310,11 +378,12 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
 
 /// `kind` 0: ChArchiveOutASCII text; 1: ChObjectExplorer results; 2: ChArchivePointerMap;
 /// 3: ChArchiveSetUniqueTags; 4: ChArchiveInJSON, or ChArchiveInXML with
-/// `options.xml`, reads `options.document` into the model and returns the
-/// ChArchiveOutASCII text of the root with the reader state. The input buffer holds
+/// `options.xml`, or ChArchiveInBinary with `options.bytes` (hexadecimal), reads
+/// `options.document` into the model and returns the ChArchiveOutASCII text of the root
+/// with the reader state; 5: ChArchiveOutJSON text; 6: ChArchiveOutBinary stream. The input buffer holds
 /// `{ model, options }` as JSON (at most 4 MiB, see model_json for the model). The buffer then holds the text or JSON result;
 /// returns its byte count, or minus the length of the error text. The archive model
-/// holds at most MAX_VALUES values and an ASCII text at most 8 MiB, which keep one call
+/// holds at most MAX_VALUES values and a text or stream at most 8 MiB, which keep one call
 /// below 96 MiB of Wasm memory.
 #[no_mangle]
 pub extern "C" fn archive_model_run(kind: u32) -> isize {
@@ -325,10 +394,10 @@ pub extern "C" fn archive_model_run(kind: u32) -> isize {
     });
     let result = match input {
         None => Err("input is not JSON of at most 4 MiB".to_owned()),
-        Some(j) => run(kind, &j),
+        Some(j) => run_bytes(kind, &j),
     };
     match result {
-        Ok(text) => put_text(text) as isize,
-        Err(e) => -(put_text(e) as isize),
+        Ok(bytes) => put(bytes) as isize,
+        Err(e) => -(put(e.into_bytes()) as isize),
     }
 }

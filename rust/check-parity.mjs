@@ -320,6 +320,17 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
             continue;
         }
+        if (name === "archive-in-binary") {
+            // A row kind and a case, then a stream in hexadecimal, settings, dump text, an exception or the reader state.
+            assert.ok(/^(doc|set|result|state|reject|damaged)$/.test(fields[0]) && fields.length >= 3, "Invalid binary archive reader row");
+            continue;
+        }
+        if (name === "archive-heads") {
+            // A row kind and a case, then a JSON line, or a stream or text in hexadecimal.
+            assert.ok(fields[0] === "json" && /^[01]$/.test(fields[2]) || fields[0] === "binary" && /^[0-9a-f]+$/.test(fields[2]) ||
+                fields[0] === "text" && /^[0-9a-f]+$/.test(fields[3]), "Invalid archive head row");
+            continue;
+        }
         if (name === "archive-in-xml") {
             // The base document, then a row kind and a case with a change of it, settings, changed dump
             // lines and their count, an exception or the reader state.

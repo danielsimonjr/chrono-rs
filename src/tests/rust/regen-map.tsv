@@ -27,7 +27,10 @@ archive-loads.csv	archive-hinge	--loads	cpp.csv
 archive-lock.csv	archive-hinge	--lock	cpp.csv
 archive-marker.csv	archive-hinge	--marker	cpp.csv
 archive-math.csv	archive-math		cpp.csv
+archive-heads.csv	archive-model		archive-heads.csv
+archive-in-binary.csv	archive-in		archive-in-binary.csv
 archive-in.csv	archive-in		archive-in.csv
+archive-in-xml.csv	archive-in		archive-in-xml.csv
 archive-model.csv	archive-model		archive-model.csv
 archive-moving.csv	archive-free	--moving	cpp.csv
 archive-multi.csv	archive-multi		cpp.csv

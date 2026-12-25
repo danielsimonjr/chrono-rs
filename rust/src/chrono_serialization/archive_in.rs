@@ -1,7 +1,7 @@
 //! `ChArchiveIn` (chrono/serialization/ChArchive.h) with the readers of `ChArchiveInJSON`
-//! (ChArchiveJSON.h) and `ChArchiveInXML` (ChArchiveXML.h) over the archive
-//! [model](super::model): a document written by `ChArchiveOutJSON` or `ChArchiveOutXML`
-//! is read into the values of a model, as the `ArchiveIn` functions of the classes read it. The members of an object are read in the order of its
+//! (ChArchiveJSON.h), `ChArchiveInXML` (ChArchiveXML.h) and `ChArchiveInBinary`
+//! (ChArchiveBinary.h) over the archive [model](super::model): what `ChArchiveOutJSON`,
+//! `ChArchiveOutXML` or `ChArchiveOutBinary` wrote is read into the values of a model, as the `ArchiveIn` functions of the classes read it. The members of an object are read in the order of its
 //! [ClassObject::members]; a [Value::Version] member is `VersionRead<T>()`.
 //!
 //! A pointer whose object is written in full creates an object: a copy of a template of
@@ -39,16 +39,26 @@
 //! texts between them and found by the names 0, 1 and so on; an object is not checked to
 //! have members; an object ID that is missing is 0, which is the null pointer. A string
 //! with a reference to half a surrogate pair is refused: a model holds UTF-8 only.
+//!
+//! The binary reader takes the values of a `ChArchiveOutBinary` stream in the order of
+//! the members: the stream has no names, so no token is missing. It refuses a stream that
+//! ends early, a count over the limits below, a bool that is not 0 or 1 and a string that
+//! is not UTF-8. The compiled reader does not look at the state of its stream or at the
+//! size of a string or container (ChArchiveBinary.cpp:185 and 311), and goes on after an
+//! unknown pointer tag (ChArchiveBinary.cpp:262), so that it takes a damaged stream, runs
+//! out of memory or crashes; here all are errors.
 
+use super::binary::{BinaryReader, LongWidth};
 use super::model::{Archive, ClassObject, NameValue, Value, MAX_DEPTH, MAX_STEPS, MAX_VALUES};
 use super::number_text::{from_chars_f32, from_chars_f64, stoi, stoull};
 use super::rapidxml::Document;
 use crate::json::Value as Json;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// Largest document text that [ArchiveIn::read_json] and [ArchiveIn::read_xml] parse,
-/// bytes: its tree, the values read and their ChArchiveOutASCII text stay below 96 MiB of Wasm memory.
+/// Largest document that [ArchiveIn::read_json], [ArchiveIn::read_xml] and
+/// [ArchiveIn::read_binary] parse, bytes: its tree, the values read and their ChArchiveOutASCII text stay below 96 MiB of Wasm memory.
 pub const MAX_DOCUMENT: usize = 1 << 20;
 
 /// Most values that one read adds to the model (items read and copies of templates): with
@@ -122,7 +132,7 @@ impl ArchiveIn {
         Self::with_tolerance(true)
     }
 
-    /// The tolerance of `ChArchiveInBinary`, which cannot tolerate missing tokens. Its
+    /// `ChArchiveInBinary`, which cannot tolerate missing tokens. Its
     /// compiled `TryTolerateMissingTokens` and `GetTolerateMissingTokens` return a flag
     /// that no constructor sets (ChArchive.cpp:54, ChArchiveBinary.cpp:127); here false.
     pub fn binary() -> Self {
@@ -230,6 +240,25 @@ impl ArchiveIn {
             return Err("The file is not a valid XML document".into());
         }
         self.read_level(archive, value, Node::Xml(&document, 0))
+    }
+
+    /// `archive_in >> CHNVP(value, name)` on a `ChArchiveInBinary` of `bytes`, at most
+    /// [MAX_DOCUMENT], written where `unsigned long` has the width `long`. Returns how
+    /// many bytes the value took: the next value of the stream starts there.
+    pub fn read_binary(
+        &mut self,
+        archive: &mut Archive,
+        value: &mut NameValue,
+        bytes: &[u8],
+        long: LongWidth,
+    ) -> Result<usize, String> {
+        if bytes.len() > MAX_DOCUMENT {
+            return Err("the document is over 1 MiB".into());
+        }
+        let stream = RefCell::new(BinaryReader::new(bytes, long));
+        self.read_level(archive, value, Node::Binary(&stream))?;
+        let left = stream.borrow().remaining();
+        Ok(bytes.len() - left)
     }
 
     /// `archive_in >> CHNVP(value, name)` with the document level `level`. The model must
@@ -512,7 +541,7 @@ impl ArchiveIn {
                 None => return bad("Invalid number"),
             },
             // static_cast<char> of an int keeps the low byte.
-            Value::Char(c) => match node.int() {
+            Value::Char(c) => match node.char() {
                 Some(x) => *c = x as i8,
                 None => return bad("Invalid char code"),
             },
@@ -526,13 +555,17 @@ impl ArchiveIn {
             },
             Value::UnsignedLong(u) => match (node.unsigned_long(), node) {
                 (Some(x), _) => *u = x,
-                (None, Node::Json(_)) => return bad("Invalid unsigned long number"),
                 (None, Node::Xml(..)) => return bad("Invalid unsigned long integer number"),
+                (None, _) => return bad("Invalid unsigned long number"),
             },
-            Value::UnsignedLongLong(u) => match (node.unsigned_long(), node) {
+            Value::UnsignedLongLong(u) => match (node.unsigned_long_long(), node) {
                 (Some(x), _) => *u = x,
-                (None, Node::Json(_)) => return bad("Invalid unsigned long long number"),
                 (None, Node::Xml(..)) => return bad("Invalid unsigned long long integer number"),
+                (None, _) => return bad("Invalid unsigned long long number"),
+            },
+            Value::Enum(m) if matches!(node, Node::Binary(_)) => match node.int() {
+                Some(x) => m.set_value_as_int(x),
+                None => return bad("Invalid integer number"),
             },
             Value::Enum(m) => match node.text() {
                 Some(x) => {
@@ -605,14 +638,14 @@ impl ArchiveIn {
                 let polymorphic = self
                     .template(archive, "", &p.static_type)
                     .is_some_and(|t| archive.objects[t].registered.is_some());
-                let mut classname = String::new();
-                if polymorphic {
-                    classname = node.class_name(name)?.unwrap_or_default().to_owned();
-                }
-                let ref_id = node.id("_reference_ID", name)?;
-                let ext_id = node.id("_external_ID", name)?;
-                if ref_id.is_none() && ext_id.is_none() {
-                    let obj_id = node.object_id(name)?;
+                let Tags {
+                    classname,
+                    ref_id,
+                    ext_id,
+                    obj_id,
+                } = node.tags(name, polymorphic)?;
+                let classname = classname.to_owned();
+                if let Some(obj_id) = obj_id {
                     let template = self.template(archive, &classname, &p.static_type).ok_or_else(|| {
                         format!("Cannot call CallConstructorDefault(). Class {classname} not registered, and is without default constructor.")
                     })?;
@@ -640,22 +673,26 @@ impl ArchiveIn {
                     }
                 } else {
                     // `(int)` of the ID, as the compiled messages print it.
+                    let binary = matches!(node, Node::Binary(_));
                     match (ref_id.unwrap_or(0), ext_id.unwrap_or(0)) {
                         (0, 0) => p.target = None,
                         (0, e) => {
                             p.target =
                                 Some(*self.maps.external_id_ptr.get(&e).ok_or_else(|| {
-                                    format!(
-                                        "In object '{name}' the _external_ID {} is not valid.",
-                                        e as i32
-                                    )
+                                    let e = e as i32;
+                                    if binary {
+                                        format!("In object '{name}' the external reference ID {e} cannot be rebuilt.")
+                                    } else {
+                                        format!("In object '{name}' the _external_ID {e} is not valid.")
+                                    }
                                 })?);
                         }
                         (r, _) => {
                             p.target = match self.maps.internal_id_ptr.get(&r) {
                                 Some(t) => *t,
                                 None => Some(*self.maps.external_id_ptr.get(&r).ok_or_else(|| {
-                                    format!("In object '{name}' the _reference_ID {} is not a valid number.", r as i32)
+                                    let token = if binary { "reference ID" } else { "_reference_ID" };
+                                    format!("In object '{name}' the {token} {} is not a valid number.", r as i32)
                                 })?),
                             };
                         }
@@ -755,11 +792,22 @@ fn missing(value: &mut Value) {
     }
 }
 
-/// A token of a document: a JSON value or an XML element.
+/// A token of a document: a JSON value, an XML element, or the next bytes of a stream.
 #[derive(Clone, Copy)]
 enum Node<'d> {
     Json(&'d Json),
     Xml(&'d Document, u32),
+    Binary(&'d RefCell<BinaryReader<'d>>),
+}
+
+/// What stands before the members of a pointed object: its class name and one ID (a
+/// document can have both a reference and an external ID).
+struct Tags<'d> {
+    classname: &'d str,
+    ref_id: Option<u64>,
+    ext_id: Option<u64>,
+    /// Set when there is no other ID: the object follows.
+    obj_id: Option<u64>,
 }
 
 /// A text as the C string that `value()` of rapidxml is read as.
@@ -781,6 +829,8 @@ impl<'d> Node<'d> {
         match self {
             Node::Json(j) => j.get(name).map(Node::Json),
             Node::Xml(d, k) => d.first_node(k, name.as_bytes()).map(|k| Node::Xml(d, k)),
+            // The stream has no names: the next value is the one asked for.
+            Node::Binary(_) => Some(self),
         }
     }
 
@@ -794,6 +844,7 @@ impl<'d> Node<'d> {
             Node::Json(Json::Array(items)) => Some(items.len()),
             Node::Json(_) => None,
             Node::Xml(d, k) => Some(d.child_count(k)),
+            Node::Binary(b) => usize::try_from(b.borrow_mut().u64()?).ok(),
         }
     }
 
@@ -803,6 +854,15 @@ impl<'d> Node<'d> {
             Node::Xml(d, k) if is_flag(d.value(k), b"true") => Some(true),
             Node::Xml(d, k) if is_flag(d.value(k), b"false") => Some(false),
             Node::Xml(..) => None,
+            Node::Binary(b) => b.borrow_mut().bool(),
+        }
+    }
+
+    /// The code of a char: an int of a text, one byte of a stream.
+    fn char(self) -> Option<i32> {
+        match self {
+            Node::Binary(b) => b.borrow_mut().char().map(i32::from),
+            _ => self.int(),
         }
     }
 
@@ -812,6 +872,7 @@ impl<'d> Node<'d> {
             Node::Json(Json::Int(x)) => i32::try_from(*x).ok(),
             Node::Json(_) => None,
             Node::Xml(d, k) => stoi(c_string(d.value(k))),
+            Node::Binary(b) => b.borrow_mut().i32(),
         }
     }
 
@@ -821,6 +882,7 @@ impl<'d> Node<'d> {
             Node::Json(Json::Int(x)) => u32::try_from(*x).ok(),
             Node::Json(_) => None,
             Node::Xml(d, k) => stoull(c_string(d.value(k))).map(|x| x as u32),
+            Node::Binary(b) => b.borrow_mut().u32(),
         }
     }
 
@@ -829,6 +891,14 @@ impl<'d> Node<'d> {
         match self {
             Node::Json(j) => uint64(j),
             Node::Xml(d, k) => stoull(c_string(d.value(k))),
+            Node::Binary(b) => b.borrow_mut().ulong(),
+        }
+    }
+
+    fn unsigned_long_long(self) -> Option<u64> {
+        match self {
+            Node::Binary(b) => b.borrow_mut().u64(),
+            _ => self.unsigned_long(),
         }
     }
 
@@ -836,6 +906,7 @@ impl<'d> Node<'d> {
         match self {
             Node::Json(j) => j.as_f64(),
             Node::Xml(d, k) => from_chars_f64(d.value(k)),
+            Node::Binary(b) => b.borrow_mut().u64().map(f64::from_bits),
         }
     }
 
@@ -843,6 +914,7 @@ impl<'d> Node<'d> {
         match self {
             Node::Json(j) => j.as_f64().map(|x| x as f32),
             Node::Xml(d, k) => from_chars_f32(d.value(k)),
+            Node::Binary(b) => b.borrow_mut().u32().map(f32::from_bits),
         }
     }
 
@@ -850,7 +922,45 @@ impl<'d> Node<'d> {
         match self {
             Node::Json(j) => j.as_str(),
             Node::Xml(d, k) => std::str::from_utf8(c_string(d.value(k))).ok(),
+            Node::Binary(b) => b.borrow_mut().string(),
         }
+    }
+
+    /// The class name and the IDs of a pointer. The `_type` of a class that is not
+    /// polymorphic is not read.
+    fn tags(self, name: &str, polymorphic: bool) -> Result<Tags<'d>, String> {
+        let mut tags = Tags {
+            classname: "",
+            ref_id: None,
+            ext_id: None,
+            obj_id: None,
+        };
+        if let Node::Binary(b) = self {
+            let mut b = b.borrow_mut();
+            let bad = || format!("Invalid pointer tag after '{name}'");
+            let mut tag = b.string().ok_or_else(bad)?;
+            if tag == "typ" {
+                tags.classname = b.string().ok_or_else(bad)?;
+                tag = b.string().ok_or_else(bad)?;
+            }
+            let id = match tag {
+                "rID" => &mut tags.ref_id,
+                "eID" => &mut tags.ext_id,
+                "oID" => &mut tags.obj_id,
+                _ => return Err(bad()),
+            };
+            *id = Some(b.u64().ok_or_else(bad)?);
+            return Ok(tags);
+        }
+        if polymorphic {
+            tags.classname = self.class_name(name)?.unwrap_or_default();
+        }
+        tags.ref_id = self.id("_reference_ID", name)?;
+        tags.ext_id = self.id("_external_ID", name)?;
+        if tags.ref_id.is_none() && tags.ext_id.is_none() {
+            tags.obj_id = Some(self.object_id(name)?);
+        }
+        Ok(tags)
     }
 
     /// `_type` of the token `name`.
@@ -860,6 +970,7 @@ impl<'d> Node<'d> {
             Node::Xml(d, k) => d
                 .first_attribute(k, b"_type")
                 .map(|t| std::str::from_utf8(c_string(t)).ok()),
+            Node::Binary(_) => None,
         };
         text.map(|t| t.ok_or_else(|| format!("Invalid string after '{name}'")))
             .transpose()
@@ -876,15 +987,23 @@ impl<'d> Node<'d> {
                 .first_attribute(k, key.as_bytes())
                 .map(|v| stoull(c_string(v)).ok_or_else(|| format!("Invalid {key} in '{name}'")))
                 .transpose(),
+            Node::Binary(_) => Ok(None),
         }
     }
 
     /// `_object_ID`: an error when a JSON object has none, 0 when an XML element has none.
+    /// A stream has the class name and the ID of a tracked object.
     fn object_id(self, name: &str) -> Result<u64, String> {
+        if let Node::Binary(_) = self {
+            return self
+                .tags(name, false)?
+                .obj_id
+                .ok_or_else(|| format!("Missing object ID for entry: '{name}'"));
+        }
         match (self.id("_object_ID", name)?, self) {
             (Some(id), _) => Ok(id),
             (None, Node::Xml(..)) => Ok(0),
-            (None, Node::Json(_)) => Err(format!("Missing _object_ID for entry: '{name}'")),
+            (None, _) => Err(format!("Missing _object_ID for entry: '{name}'")),
         }
     }
 }

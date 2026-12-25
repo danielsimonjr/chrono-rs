@@ -25161,12 +25161,12 @@ export async function jsonArchiveToXml(source, json) {
 // The generic archive of chrono/serialization over a model { objects, root } (the JSON form
 // of crate::chrono_serialization::model_json: objects { type, registered, version, tag,
 // settableTag, containerName, members } and members { name, kind, value, flags }).
-async function archiveModel(source, kind, model, options) {
+async function archiveModel(source, kind, model, options, decode = fmiText) {
     check(model && typeof model === "object" && options && typeof options === "object");
     const wasm = await geometryInput(source, JSON.stringify({ model, options }));
     const size = wasm.archive_model_run(kind);
     if (size < 0) throw new RangeError(fmiText(wasm, -size));
-    return fmiText(wasm, size);
+    return decode(wasm, size);
 }
 
 // ChArchiveOutASCII text of the root object. Options: useVersions (false),
@@ -25175,6 +25175,22 @@ async function archiveModel(source, kind, model, options) {
 // [[object, id]], externalTags [tag], rootName ("root") and compiledQuirks.
 export async function archiveAscii(source, model, options = {}) {
     return archiveModel(source, 0, model, options);
+}
+
+// ChArchiveOutJSON text of the root object, as the C++ class writes it. Options: those of
+// archiveAscii without suppressNames (useVersions is true by default) and fullPrecision
+// (true: the shortest text that reads back exactly; false: six digits). A string is escaped
+// and a number that is not finite refused; compiledQuirks writes both as the C++ class does.
+export async function archiveJson(source, model, options = {}) {
+    return archiveModel(source, 5, model, options);
+}
+
+// ChArchiveOutBinary stream (Uint8Array) of the root object. Options: those of archiveJson
+// without fullPrecision, and longBytes, the width of C++ unsigned long: 8 (default, Linux
+// and macOS) or 4 (Windows). compiledQuirks cuts a string at its first NUL.
+export async function archiveBinary(source, model, options = {}) {
+    return archiveModel(source, 6, model, options, (wasm, size) =>
+        new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size).slice());
 }
 
 // ChObjectExplorer: FetchValues results [{ name, type, isArray, isClass, isPointer, value }]
@@ -25218,6 +25234,18 @@ export async function readArchiveJson(source, model, document, options = {}) {
 export async function readArchiveXml(source, model, document, options = {}) {
     check(typeof document === "string");
     return JSON.parse(await archiveModel(source, 4, model, { ...options, document, binary: false, xml: true }));
+}
+
+// ChArchiveInBinary: readArchiveJson for the ChArchiveOutBinary stream `bytes` (a
+// Uint8Array of at most 1 MiB), whose values stand in the order of the members of the
+// model. Options: templates, useVersions, clusterClassVersions, rebindOnConflict and
+// externals as in readArchiveJson, and longBytes as in archiveBinary. A stream that ends
+// early, has bytes after the root or an unknown pointer tag throws a RangeError.
+export async function readArchiveBinary(source, model, bytes, options = {}) {
+    check(bytes instanceof Uint8Array);
+    if (bytes.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
+    const text = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, bytes: text }));
 }
 
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];

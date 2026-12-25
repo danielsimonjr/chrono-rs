@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5980 | 3809 | 21076 | 77.9% |
-| Rust items | 4715 | 3814 | 22336 | 82.6% |
-| JavaScript items | 5306 | 3838 | 21721 | 80.4% |
-| Tests | 5604 | 3840 | 21421 | 79.3% |
+| Entries | 5951 | 3810 | 21104 | 78.0% |
+| Rust items | 4707 | 3815 | 22343 | 82.6% |
+| JavaScript items | 5296 | 3839 | 21730 | 80.4% |
+| Tests | 5581 | 3841 | 21443 | 79.3% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -569,7 +569,9 @@ verify hardware GPU results or establish convergence across all systems.
 | [mesh-impact](tests/mesh-impact.csv) | 48 × 75 | Predicted contact times, poses and witness speeds on two moving mesh bodies | [Rust](tests/mesh_impact.rs) · [Wasm](tests/mesh_impact.mjs) | [Generator](../src/tests/rust/mesh-impact.sh) |
 | [solver-remap](tests/solver-remap.csv) | 22 × 97/148/199 | ADMM warm starts across moving and reordered contacts with a persistent joint | [Rust](tests/solver_remap.rs) · [Wasm](tests/solver_remap.mjs) | [Generator](../src/tests/rust/solver-remap.sh) |
 | [archive-math](tests/archive-math.csv) | 12 × 35 | Named planar and spatial vectors, raw coordinates, non-unit quaternions, frames and moving frames in Chrono JSON | [Rust](tests/archive_math.rs) · [Wasm](tests/archive_math.mjs) | [Generator](../src/tests/rust/archive-math.sh) |
+| [archive-heads](tests/archive-heads.csv) | 1473 × 3/5/6 | ChArchiveOutJSON text at full precision and with six digits and ChArchiveOutBinary streams of the class of archive-model under nine settings of ChArchive and ChArchiveOut, and of strings and numbers that JSON cannot hold, with whether the compiled readers take them back | [Rust](tests/archive_heads.rs) · [Wasm](tests/archive_heads.mjs) | [Generator](../src/tests/rust/archive-model.sh) |
 | [archive-in](tests/archive-in.csv) | 6352 × 2/3/4/5/7 | ChArchiveInJSON reads of 120 documents written by ChArchiveOutJSON and changed (std::map keys out of order and repeated, repeated keys of std::unordered_map and std::unordered_set, missing members with and without TryTolerateMissingTokens, values of other JSON types, object, reference and external IDs, polymorphic, unregistered and non-polymorphic `_type`, duplicate IDs, versions with and without clustering, external conflicts with and without rebinding) into a default-constructed class with every ChArchive value kind: the ChArchiveOutASCII text of the object read, the exception text, the reader state and the tolerance of ChArchiveInBinary | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
+| [archive-in-binary](tests/archive-in-binary.csv) | 1093 × 3/4/5/7 | ChArchiveInBinary reads of 21 streams written by ChArchiveOutBinary and changed (versions, external conflicts, reference IDs, class names, sizes, pointer tags, streams that end early) into the class of archive-in: the ChArchiveOutASCII text of the object read, the exception text, the reader state, and what the compiled reader does with seven damaged streams | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
 | [archive-in-xml](tests/archive-in-xml.csv) | 4486 × 2/3/4/5/6/7 | ChArchiveInXML reads of 552 documents written by ChArchiveOutXML and changed (every member missing with and without TryTolerateMissingTokens, the texts that std::stoi, std::stoul, std::stoull, std::from_chars and strncmp take or refuse, character references, comments, CDATA, items by name and out of order, object, reference and external IDs, class names, and the markup that rapidxml takes or refuses) into the class of archive-in: the ChArchiveOutASCII text of the object read, the exception text with the line of a parse error, and the reader state | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
 | [archive-model](tests/archive-model.csv) | 1106 × 3/4/5/6/10 | ChArchiveOutASCII text of a class with every ChArchive value kind (scalars, enums, containers, pairs, maps, shared, raw, null, tracked and shallow pointers, versions) under ten settings of ChArchive and ChArchiveOut, 20 ChObjectExplorer searches with wildcards and user names, ChArchivePointerMap and ChArchiveSetUniqueTags, and the defects of the compiled classes | [Rust](tests/archive_model.rs) · [Wasm](tests/archive_model.mjs) | [Generator](../src/tests/rust/archive-model.sh) |
 | [archive-xml](tests/archive-xml.csv) | 12 × 35 | The same twelve values in ChArchiveOutXML, read by name and rewritten for a second C++ read | [Rust](tests/archive_xml.rs) · [Wasm](tests/archive_xml.mjs) | [Generator](../src/tests/rust/archive-xml.sh) |
@@ -2097,6 +2099,15 @@ sequence editing and exhaustive input coverage remain open.
   `ChArchiveInXML::in(bool)` compares with `strncmp(value, "true", value_size)`,
   so an empty value and `t` read as true. `ChArchiveInBinary` reads an array
   size without a bound.
+- C++ defects of the generic heads (archive-heads and archive-in-binary):
+  `ChArchiveOutJSON` writes strings and names without escapes
+  (`ChArchiveJSON.cpp:117`; `a"b` gives a document that `ChArchiveInJSON` refuses) and
+  infinite numbers as `inf` (`ChArchiveJSON.cpp:77`). `ChArchiveOutBinary` cuts a
+  string at its first NUL (`ChArchiveBinary.cpp:107`). `ChArchiveInBinary` does not
+  look at the state of its stream, so a stream two bytes short is read without an
+  error; a string size is not checked (`ChArchiveBinary.cpp:311`), and after an
+  unknown pointer tag it goes on (`ChArchiveBinary.cpp:262`) and crashes. Rust writes
+  text that reads back and refuses the damaged streams.
 - The `exchange-output` generator steps a system with a COM-offset body, a
   revolute joint, a distance constraint, a gear couple, a bushing, TSDA, RSDA,
   two motors and FEA nodes of four types, and prints the 17-digit state that
