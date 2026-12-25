@@ -11150,7 +11150,6 @@ function shaftApi(wasm, coupled) {
             check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest, compiledQuirks));
             return counts.links++;
         },
-        // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
         // GetTeethStiffness, GetTeethDamping, GetRestPhase, GetTransmissionRatio, GetGearRadius1 and GetGearRadius2 of an
         // elastic gear, given its radius A (the link keeps the torsional coefficients).
         elasticGearSettings(id, radiusA) {
@@ -11166,6 +11165,7 @@ function shaftApi(wasm, coupled) {
             check(Number.isFinite(ratio));
             return ratio;
         },
+        // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
         elasticGearState(id, radiusA) {
             check(Number.isFinite(radiusA));
             const values = geometryResult(wasm, wasm.shaft_elastic_gear_state(index(id, counts.links), radiusA));
@@ -11358,7 +11358,6 @@ export async function swingBalancer(source, chassisJson, balancerJson,
     }));
 }
 
-// Both the coupling axis and the translation anchor are body-local.
 // GetMotorNumTurns and GetMotorAngleWrapped of a rotation motor whose multi-turn angle (GetMotorAngle) is angle, in rad.
 // wrapped lies in [-pi, pi] as the C++ documentation states; compiledQuirks gives the compiled fmod(angle, 2 pi).
 export async function motorAngleParts(source, angle, { compiledQuirks = false } = {}) {
@@ -11369,6 +11368,7 @@ export async function motorAngleParts(source, angle, { compiledQuirks = false } 
     return { turns, wrapped };
 }
 
+// Both the coupling axis and the translation anchor are body-local.
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
     const counts = { bodies: 0, shafts: 0, links: 0 };
