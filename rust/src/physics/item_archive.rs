@@ -28,7 +28,7 @@ const CONTAINER_NSC: &str = "ChContactContainerNSC";
 const CONTAINER_SMC: &str = "ChContactContainerSMC";
 const FEEDER: &str = "ChFeeder";
 const NODES: &str = "N6chrono14ChIndexedNodesE";
-const PARTICLES: &str = "N6chrono18ChIndexedParticlesE";
+pub(super) const PARTICLES: &str = "N6chrono18ChIndexedParticlesE";
 
 const SURFACE: [&str; 5] = [
     "static_friction",

@@ -24,9 +24,11 @@ mod feeder;
 pub(crate) use feeder::feed;
 pub use feeder::{Feeder, MAX_FEEDERS};
 mod hydraulic_implicit;
-pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
+pub use conveyor::{Conveyor, ConveyorRecord, CONVEYOR_PLATE_MASS};
 mod particle_cloud;
-pub use particle_cloud::{ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES};
+pub use particle_cloud::{
+    CloudRecord, ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES,
+};
 mod manifolds;
 pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
 pub use manifolds::ContactManifold;

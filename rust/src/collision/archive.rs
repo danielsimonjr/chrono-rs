@@ -43,6 +43,14 @@ const TRIANGLE_FLAGS: [&str; 6] = ["ownsV1", "ownsV2", "ownsV3", "ownsE1", "owns
 // shapes of a C++ model usually share the pointer.
 type Materials = Vec<(u32, ContactMaterial)>;
 
+/// The objects that a document wrote so far: its materials, and the shapes of its first model, which the models after it
+/// share.
+#[derive(Default)]
+pub(crate) struct Seen {
+    materials: Materials,
+    shapes: Vec<u32>,
+}
+
 fn class_name(kind: CollisionShapeType) -> &'static str {
     match kind {
         CollisionShapeType::Sphere => "ChCollisionShapeSphere",
@@ -380,6 +388,106 @@ fn read_shape(r: &mut Reader, n: &Node) -> Option<CollisionShape> {
     Some(shape)
 }
 
+/// `ChCollisionModel::ArchiveOut` with the class and the `_object_ID` of its contactable. C++ writes no class ("" here)
+/// for one that is not in the object factory, and the ID 0 for none. A model after the first one of the
+/// document has the same shapes, which it writes as references.
+pub(crate) fn write_model(
+    w: &mut Writer,
+    seen: &mut Seen,
+    model: &CollisionModel,
+    quirks: bool,
+    contactable: (&str, u32),
+) -> Option<()> {
+    w.version(MODEL, 0);
+    w.raw("model_envelope", model.envelope());
+    w.raw("model_safe_margin", model.safe_margin());
+    for (key, bits) in [
+        ("family_group", model.family_group()),
+        ("family_mask", model.family_mask()),
+    ] {
+        if quirks {
+            w.raw(key, "{}");
+        } else {
+            w.raw(key, bits);
+        }
+    }
+    let known = std::mem::take(&mut seen.shapes);
+    let mut ids = Vec::new();
+    w.objects(
+        "m_shape_instances",
+        model.shape_instances().iter().enumerate(),
+        |w, (i, si)| {
+            w.version(INSTANCE, 0);
+            w.object("shape", |w| {
+                let class = class_name(si.shape.kind());
+                if let Some(&id) = known.get(i) {
+                    w.text("_type", class);
+                    w.raw("_reference_ID", id);
+                    ids.push(id);
+                    return Some(());
+                }
+                ids.push(w.identity(class));
+                write_shape(w, &mut seen.materials, &si.shape, quirks)
+            })?;
+            w.frame("frame", si.frame)
+        },
+    )?;
+    seen.shapes = ids;
+    w.object("contactable", |w| {
+        let (class, id) = contactable;
+        if !class.is_empty() {
+            w.text("_type", class);
+        }
+        w.raw("_reference_ID", id);
+        Some(())
+    })
+}
+
+/// `ChCollisionModel::ArchiveIn`: the model and the `_reference_ID` of its contactable, 0 for none.
+pub(crate) fn read_model(r: &mut Reader, n: &Node) -> Option<(CollisionModel, u32)> {
+    let mut model = CollisionModel::default();
+    r.version(n, MODEL, 0)?;
+    let envelope = n.number("model_envelope")? as f32;
+    let margin = n.number("model_safe_margin")? as f32;
+    let mut bits = |key: &str| {
+        if let Some(value) = n.signed(key) {
+            return i16::try_from(value).ok().map(Some);
+        }
+        r.object(n, key, |_, _| Some(()))?;
+        Some(None)
+    };
+    let (group, mask) = (bits("family_group")?, bits("family_mask")?);
+    let instances = r.objects(n, "m_shape_instances", |r, n| {
+        r.version(n, INSTANCE, 0)?;
+        let shape = r.object(n, "shape", |r, n| {
+            let class = n.text("_type")?;
+            // A shape used twice is written again as a reference.
+            let shape = if n.has("_reference_ID") {
+                r.shapes.get(&n.id("_reference_ID")?)?.clone()
+            } else {
+                let id = r.identity(n)?;
+                let shape = read_shape(r, n)?;
+                r.shapes.insert(id, shape.clone());
+                shape
+            };
+            (class_name(shape.kind()) == class).then_some(shape)
+        })?;
+        Some(CollisionShapeInstance {
+            shape,
+            frame: r.frame(n, "frame")?,
+        })
+    })?;
+    let contactable = r.object(n, "contactable", |_, n| n.id("_reference_ID"))?;
+    let valid = model.set_envelope(envelope)
+        && model.set_safe_margin(margin)
+        && group.is_none_or(|g| model.set_family_group(g))
+        && mask.is_none_or(|m| model.set_family_mask(m))
+        && instances
+            .into_iter()
+            .all(|si| model.add_shape(si.shape, si.frame));
+    valid.then_some((model, contactable))
+}
+
 impl CollisionShape {
     /// `ArchiveOut` of the shape class as the ChArchiveOutJSON document
     /// `{"shape": {...}}`. The parent shape is not part of the C++ archive.
@@ -412,30 +520,7 @@ impl CollisionModel {
             return None;
         }
         Writer::document("model", |w| {
-            let mut seen = Vec::new();
-            w.version(MODEL, 0);
-            w.raw("model_envelope", self.envelope());
-            w.raw("model_safe_margin", self.safe_margin());
-            for (key, bits) in [
-                ("family_group", self.family_group()),
-                ("family_mask", self.family_mask()),
-            ] {
-                if compiled_quirks {
-                    w.raw(key, "{}");
-                } else {
-                    w.raw(key, bits);
-                }
-            }
-            w.objects("m_shape_instances", self.shape_instances(), |w, si| {
-                w.version(INSTANCE, 0);
-                w.object("shape", |w| {
-                    w.identity(class_name(si.shape.kind()));
-                    write_shape(w, &mut seen, &si.shape, compiled_quirks)
-                })?;
-                w.frame("frame", si.frame)
-            })?;
-            w.null("contactable");
-            Some(())
+            write_model(w, &mut Seen::default(), self, compiled_quirks, ("", 0))
         })
     }
 
@@ -446,47 +531,8 @@ impl CollisionModel {
     /// text, unknown fields, invalid values or a contactable.
     pub fn from_archive(text: &str) -> Option<Self> {
         Reader::document(text, |r, n| {
-            let mut model = Self::default();
-            r.version(n, MODEL, 0)?;
-            let envelope = n.number("model_envelope")? as f32;
-            let margin = n.number("model_safe_margin")? as f32;
-            let mut bits = |key: &str| {
-                if let Some(value) = n.signed(key) {
-                    return i16::try_from(value).ok().map(Some);
-                }
-                r.object(n, key, |_, _| Some(()))?;
-                Some(None)
-            };
-            let (group, mask) = (bits("family_group")?, bits("family_mask")?);
-            let instances = r.objects(n, "m_shape_instances", |r, n| {
-                r.version(n, INSTANCE, 0)?;
-                let shape = r.object(n, "shape", |r, n| {
-                    let class = n.text("_type")?;
-                    // A shape used twice is written again as a reference.
-                    let shape = if n.has("_reference_ID") {
-                        r.shapes.get(&n.id("_reference_ID")?)?.clone()
-                    } else {
-                        let id = r.identity(n)?;
-                        let shape = read_shape(r, n)?;
-                        r.shapes.insert(id, shape.clone());
-                        shape
-                    };
-                    (class_name(shape.kind()) == class).then_some(shape)
-                })?;
-                Some(CollisionShapeInstance {
-                    shape,
-                    frame: r.frame(n, "frame")?,
-                })
-            })?;
-            r.null(n, "contactable")?;
-            let valid = model.set_envelope(envelope)
-                && model.set_safe_margin(margin)
-                && group.is_none_or(|g| model.set_family_group(g))
-                && mask.is_none_or(|m| model.set_family_mask(m))
-                && instances
-                    .into_iter()
-                    .all(|si| model.add_shape(si.shape, si.frame));
-            valid.then_some(model)
+            let (model, contactable) = read_model(r, n)?;
+            (contactable == 0).then_some(model)
         })
     }
 }

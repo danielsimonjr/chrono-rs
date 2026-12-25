@@ -2253,6 +2253,45 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return answer === 1;
         },
     };
+    // ArchiveOut and ArchiveIn of a cluster_archive kind with the item records `items` and a surface { method, material }
+    // or null.
+    const clusterArchive = {
+        write(kind, handle, items, surface, compiledQuirks) {
+            const names = [], values = [];
+            for (const item of items) {
+                check(isArchiveRecord(item));
+                const { name = "", tag = -1, time = 0, ...unknown } = item;
+                check(!Object.keys(unknown).length && typeof name === "string" && !name.includes("\n") && Number.isInteger(tag));
+                names.push(name);
+                values.push(tag, time);
+            }
+            check(typeof compiledQuirks === "boolean");
+            if (surface !== null) {
+                check(isArchiveRecord(surface) && ["nsc", "smc"].includes(surface.method) && isArchiveRecord(surface.material));
+                const { method, material, ...unknown } = surface;
+                const fields = CONTACT_MATERIAL_FIELDS[method];
+                check(!Object.keys(unknown).length && Object.keys(material).length === fields.length);
+                values.push(...fields.map(k => material[k]));
+            }
+            writeBytes(wasm, new TextEncoder().encode(names.join("\n")));
+            writeVectors(wasm, wasm.mesh_values, [+compiledQuirks, ...values]);
+            return readText(wasm, wasm.cluster_archive(kind, handle));
+        },
+        read(kind, handle, text, count) {
+            writeText(wasm, text);
+            const size = wasm.cluster_from_archive(kind, handle);
+            check(size > 0);
+            const names = (size > 1 ? readText(wasm, size - 1) : "").split("\n");
+            const [length] = geometryResult(wasm, 1);
+            const d = geometryResult(wasm, 1 + 2 * count + length);
+            const items = names.map((name, i) => ({ name, tag: d[1 + 2 * i], time: d[2 + 2 * i] }));
+            if (length === 0) return { items, surface: null };
+            const method = length === CONTACT_MATERIAL_FIELDS.nsc.length ? "nsc" : "smc";
+            const material = contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], d.slice(1 + 2 * count));
+            return { items, surface: { method, material } };
+        },
+    };
+    const conveyorParts = ["truss", "trussMarker", "plate", "plateMarker", "lock"];
     function runFiltered(dt, {broadphase, narrowphase, ...extra} = {}, registered) {
         check(Number.isFinite(dt) && dt > 0 && !Object.keys(extra).length);
         check(broadphase === undefined || typeof broadphase === "function");
@@ -4143,6 +4182,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 maxLinVel: d[13], maxAngVel: d[14], sleepTime: d[15], sleepMinLinVel: d[16], sleepMinAngVel: d[17],
                 particles };
         },
+        // ChParticleCloud::ArchiveOut with item { name, tag, time } and surface { method: "nsc" | "smc", material } of the
+        // collision shape (null for a shape without a material). The text also has the mass, inertia, fixed flag and
+        // family that C++ leaves out; compiledQuirks: true gives the C++ text.
+        particleCloudArchive(cloud, { item = {}, surface = null, compiledQuirks = false, ...unknown } = {}) {
+            check(!Object.keys(unknown).length);
+            return clusterArchive.write(0, index(cloud, 64), [item], surface, compiledQuirks);
+        },
+        // ChParticleCloud::ArchiveIn into a cloud with the collision shape of the text: { item, surface }. A C++ text has
+        // no mass, inertia or fixed flag, and the cloud keeps its own.
+        particleCloudFromArchive(cloud, text) {
+            const { items: [item], surface } = clusterArchive.read(0, index(cloud, 64), text, 1);
+            counts.bodies = wasm.body_count();
+            return { item, surface };
+        },
+        // The copy constructor and Clone of ChParticleCloud: the index of a new cloud with the settings and the number of
+        // particles of this one, at rest at the origin.
+        copyParticleCloud(cloud) {
+            const id = wasm.particle_cloud_copy(index(cloud, 64));
+            check(id >= 0);
+            counts.bodies = wasm.body_count();
+            return id;
+        },
         // ChParticleCloud::ColorCallback and VisibilityCallback in JavaScript: color(n, state) gives [r, g, b] and
         // visible(n, state) a boolean for each particle; without them white and visible, as GetVisualColor and IsVisible.
         particleCloudColors(cloud, color = null, visible = null) {
@@ -4187,6 +4248,29 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 apply(5, 0, [friction, kn, kt, gn, gt]);
             }
             if (compiledQuirks !== undefined) { check(typeof compiledQuirks === "boolean"); apply(6, +compiledQuirks); }
+        },
+        // ChConveyor::ArchiveOut with item { name, tag, time }, the same of its parts { truss, trussMarker, plate,
+        // plateMarker, lock } and the surface { method, material } of the plate shape (null for the default NSC material).
+        // compiledQuirks: true leaves out the family of the plate as C++ does.
+        conveyorArchive(handle, { item = {}, parts = {}, surface = null, compiledQuirks = false, ...unknown } = {}) {
+            check(!Object.keys(unknown).length && isArchiveRecord(parts)
+                && Object.keys(parts).every(k => conveyorParts.includes(k)));
+            const items = [item, ...conveyorParts.map(k => parts[k] ?? {})];
+            return clusterArchive.write(1, index(handle, 64), items, surface, compiledQuirks);
+        },
+        // ChConveyor::ArchiveIn into a conveyor of the size of the text: takes its speed and pose and returns
+        // { item, parts, surface }.
+        conveyorFromArchive(handle, text) {
+            const { items: [item, ...parts], surface } = clusterArchive.read(1, index(handle, 64), text, 6);
+            return { item, parts: Object.fromEntries(conveyorParts.map((k, i) => [k, parts[i]])), surface };
+        },
+        // The copy constructor and Clone of ChConveyor: the index of a new conveyor with the size, pose, speed and surface
+        // of this one.
+        copyConveyor(handle) {
+            const id = wasm.conveyor_copy(index(handle, 64));
+            check(id >= 0);
+            counts.bodies = wasm.body_count();
+            return id;
         },
         // The conveyor: speed, fixed, sizes of its state, truss and plate bodies, pose, plate materials and belt
         // velocity.

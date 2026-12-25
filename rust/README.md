@@ -963,6 +963,23 @@ const item = world.feederFromArchive(feeder, world.feederArchive(feeder, { name:
 - The text holds what C++ writes. The document of a container has no contacts, that of a feeder has no feeder object, that of an SMC composite has no coefficients and that of a load container is empty. `System::checkpoint` (`world.checkpoint`) holds the feeders with their objects.
 - A text of more than 2 MiB, an unknown or missing field, another class version and a value that the class refuses are rejected with nothing changed. The [core-contact-archives](tests/core-contact-archives.txt) table has the compiled text of every class.
 
+### Archives and copies of particle clouds and conveyors
+
+`ParticleCloud::to_archive` and `restore_archive` write and read the ChArchiveOutJSON document of ChParticleCloud, and those of `Conveyor` the document of ChConveyor with its truss, plate, markers and lock. `duplicate` is the C++ copy constructor: new bodies with the same settings. `Clone` gives another handle of the same bodies.
+
+```js
+const text = world.particleCloudArchive(cloud, { item: { name: "gravel", tag: 5, time: world.time } });
+const { item, surface } = world.particleCloudFromArchive(cloud, text);
+const other = world.copyConveyor(belt);
+world.conveyorFromArchive(other, world.conveyorArchive(belt));
+```
+
+- The names, tags and times of the items (`CloudRecord`, `ConveyorRecord`) and the surface of the collision shape are arguments and results, because the bodies here have their own.
+- C++ leaves the mass, inertia and fixed flag of the particles and the collision family out of the text. The default text has them, and `compiled_quirks` (`compiledQuirks: true`) gives the C++ text. A cloud that reads a C++ text keeps its own mass, inertia and fixed flag.
+- A text must have the collision shape of the cloud or conveyor that reads it. A cloud also needs its own envelope, a conveyor takes that of the text. The plate rates, applied forces and ramp start of a conveyor are computed again and not restored.
+- The particles of a copied cloud are at rest at the origin, without user loads or callbacks, as in C++.
+- A text of more than 2 MiB is refused in both directions, which limits a cloud of spheres to between 2000 and 4000 particles. A refused text changes nothing.
+
 ### Object identity
 
 Each `physics::Body` carries the ChObj identity (`physics::object::ObjectInfo`): an identifier from one counter starting at 1 (one per process natively, one per Wasm instance), the default name `_obj_<identifier>` and the default tag -1. `Body::clone` follows the ChBody copy constructor (a new identifier, tag -1, the same name), while the step and a clone of the whole system keep identities. `System::search_body` and `search_body_id` port `ChAssembly::SearchBody` and `SearchBodyID`; in JavaScript use `bodyIdentifier`, `bodyName`, `setBodyName`, `bodyTag`, `setBodyTag`, `duplicateBody`, `searchBody` and `searchBodyId`. Names are limited to 4096 bytes. Checkpoints keep names and tags that were set, not identifiers. [core_body_identity.rs](tests/core_body_identity.rs) replays a compiled ChSystemNSC exactly. ChUpdateFlags is not ported: C++ branches only on VISUAL_ASSETS, which refreshes visual models that the Rust system does not hold.

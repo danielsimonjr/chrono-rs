@@ -4,13 +4,16 @@
 use super::any_geometry::output;
 use super::contact_material::{composite_nsc, material_values, nsc, smc};
 use super::contact_objects::with_container;
+use super::conveyor::with_conveyor;
 use super::geometry::{DATA, INPUT};
+use super::particle_cloud::{restore_cloud, with_cloud};
 use super::WORLD;
 use crate::physics::contact_material::{
     CompositeSmc, CompositionLaws, ContactMaterial, ContactMaterialData,
 };
 use crate::physics::item_archive::{strategy_accepts_archive, strategy_to_archive, ItemRecord};
-use crate::physics::{Feeder, System};
+use crate::physics::object::MAX_NAME;
+use crate::physics::{CloudRecord, ConveyorRecord, Feeder, System};
 
 fn data(values: &[f64]) -> Option<ContactMaterialData> {
     let [mu, cr, young, poisson, kn, gn, kt, gt] = super::contact_material::floats(values)?;
@@ -74,17 +77,114 @@ pub extern "C" fn contact_material_from_archive(kind: u32) -> i32 {
 /// The item of the name in the text input and the tag and time (s) of the values buffer.
 fn item() -> Option<ItemRecord> {
     let [tag, time] = DATA.with_borrow(|d| <[f64; 2]>::try_from(&d[..]).ok())?;
-    let whole = tag.fract() == 0. && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&tag);
     let name = INPUT.with_borrow(|b| {
         // Longer names are refused before the copy.
-        (b.len() <= crate::physics::object::MAX_NAME)
+        (b.len() <= MAX_NAME)
             .then(|| std::str::from_utf8(b).ok().map(str::to_owned))
             .flatten()
     })?;
+    item_record(&name, tag, time)
+}
+
+fn item_record(name: &str, tag: f64, time: f64) -> Option<ItemRecord> {
+    let whole = tag.fract() == 0. && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&tag);
     whole.then_some(ItemRecord {
-        name,
+        name: name.to_owned(),
         tag: tag as i32,
         time,
+    })
+}
+
+/// The names of the text input, one a line, and the values buffer of a cluster (see [cluster_archive]).
+type Cluster = (bool, Vec<ItemRecord>, Option<ContactMaterial>);
+
+fn cluster(count: usize) -> Option<Cluster> {
+    let names = INPUT.with_borrow(|b| {
+        (b.len() <= count * (MAX_NAME + 1))
+            .then(|| std::str::from_utf8(b).ok().map(str::to_owned))
+            .flatten()
+    })?;
+    let names: Vec<&str> = names.split('\n').collect();
+    DATA.with_borrow(|d| {
+        let (items, material) = d.get(1..)?.split_at_checked(2 * count)?;
+        let quirks = match d[0] {
+            0. => false,
+            1. => true,
+            _ => return None,
+        };
+        let material = match material.len() {
+            0 => None,
+            11 => Some(ContactMaterial::Nsc(nsc(material)?)),
+            _ => Some(ContactMaterial::Smc(smc(material)?)),
+        };
+        let items = names
+            .iter()
+            .zip(items.as_chunks::<2>().0)
+            .map(|(name, v)| item_record(name, v[0], v[1]))
+            .collect::<Option<Vec<_>>>()?;
+        (names.len() == count).then_some((quirks, items, material))
+    })
+}
+
+/// ArchiveOut of the particle cloud `handle` (`kind` 0) or the conveyor `handle` (`kind` 1): the length of the text, or
+/// 0. The text input has the names of the items, one a line: that of the cloud; or those of the conveyor, its truss, the
+/// marker of the truss, the plate, the marker of the plate and the lock. The values buffer has 1 for the text of the
+/// compiled class or 0, the tag and time (s) of each item, and the surface of the collision shape: 11 values of an NSC
+/// or 14 of an SMC material, or none (for a conveyor the default NSC material).
+#[no_mangle]
+pub extern "C" fn cluster_archive(kind: u32, handle: usize) -> usize {
+    let write = || match kind {
+        0 => {
+            let (quirks, mut items, material) = cluster(1)?;
+            let item = items.pop()?;
+            let record = CloudRecord { item, material };
+            with_cloud(handle, |c, w| c.to_archive(w, &record, quirks))
+        }
+        1 => {
+            let (quirks, mut items, material) = cluster(6)?;
+            let parts = <[ItemRecord; 5]>::try_from(items.split_off(1)).ok()?;
+            let mut record = ConveyorRecord {
+                item: items.pop()?,
+                parts,
+                ..ConveyorRecord::default()
+            };
+            if let Some(material) = material {
+                record.material = material;
+            }
+            with_conveyor(handle, |c, w| c.to_archive(w, &record, quirks))
+        }
+        _ => None,
+    };
+    output(write())
+}
+
+/// ArchiveIn of the text input for the `kind` and `handle` of [cluster_archive]. Returns one more than the length of the
+/// names, which go to the text output one a line; the values buffer gets the number of values of the material (0 for
+/// none), the tag and time of each item and those values. 0, with the item and the buffers unchanged, for a text that
+/// the class refuses.
+#[no_mangle]
+pub extern "C" fn cluster_from_archive(kind: u32, handle: usize) -> usize {
+    let read = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        match kind {
+            0 => restore_cloud(handle, text).map(|r| (vec![r.item], r.material)),
+            1 => {
+                let r = with_conveyor(handle, |c, w| c.restore_archive(w, text))?;
+                let mut items = vec![r.item];
+                items.extend(r.parts);
+                Some((items, Some(r.material)))
+            }
+            _ => None,
+        }
+    });
+    read.map_or(0, |(items, material)| {
+        let material = material.map_or(Vec::new(), |m| material_values(&m));
+        let mut values = vec![material.len() as f64];
+        values.extend(items.iter().flat_map(|i| [f64::from(i.tag), i.time]));
+        values.extend(material.into_iter().map(f64::from));
+        DATA.set(values);
+        let names: Vec<String> = items.into_iter().map(|i| i.name).collect();
+        1 + output(Some(names.join("\n")))
     })
 }
 

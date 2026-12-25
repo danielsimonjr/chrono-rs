@@ -2,7 +2,7 @@
 //! counterpart elsewhere in the port: the grid broadphase and the PRIMS and
 //! MPR narrowphase of the multicore collision system.
 
-mod archive;
+pub(crate) mod archive;
 pub mod broadphase;
 pub mod convex_decomposition;
 mod hacd;
