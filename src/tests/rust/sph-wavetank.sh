@@ -30,6 +30,7 @@
 #   19 c, num sph, num bce, offset sph, offset bce, sph aabb, aabb, domain (min, max each), bc x, y, z
 #   20 c, i, j, k, x, y, z   SPH particles    21 c, i, j, k, x, y, z   boundary markers
 #   22 c, bytes of what the problem prints with SetVerbose(true)
+#   24 kind (0 WaveTankRampBeach, 1 WaveTankParabolicBeach), x_start, alpha, x, height
 #   23 c, which (0 sph_grid.txt, 1 bce_grid.txt, 2 body_bce.txt), bytes of the file
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
@@ -134,7 +135,7 @@ cat <<'CPP'
 #include "points.h"
 namespace chrono { namespace fsi { namespace sph {
 CPP
-sed -n '/^class CH_FSI_API ChFsiProblemWavetank /,/^};/p' "$root/src/chrono_fsi/sph/ChFsiProblemSPH.h" | sed 's/CH_FSI_API //; s/^  private:/  public:/'
+sed -n '/^class CH_FSI_API ChFsiProblemWavetank /,/^};/p; /^class CH_FSI_API WaveTank/,/^};/p' "$root/src/chrono_fsi/sph/ChFsiProblemSPH.h" | sed 's/CH_FSI_API //; s/^  private:/  public:/'
 sed -n '/^static const std::vector<ChVector3i> nbr3D{/,/^\/\/ -----/p' "$problem" | grep -v '^#ifdef CHRONO_FEA\|^#endif'
 sed -n '/^void ChFsiProblemSPH::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry/,/^}/p
 /^bool ChFsiProblemSPH::IsFsiSolid(std::shared_ptr<ChBody> body)/,/^}/p
@@ -458,6 +459,37 @@ int main(int, char** argv) {
         run.body({0.02, 0.01, 0.3}, QuatFromAngleY(0.5), true, g, ChFramed(ChVector3d(0.06, -0.03, 0.05), QuatFromAngleX(0.4)));
         run.finish(true);
     }
+    // 17-19: a body with a cavity, which holds no marker: the fill from the interior point empties it. The thin wall
+    // of 18 leaks and Initialize throws. 19 is a box.
+    auto hollow = [&](double inner, bool cube) {
+        auto g = mesh(VNULL, QUNIT, VNULL, 1.0);
+        auto& m = *g->coll_meshes[0].trimesh;
+        auto &v = m.GetCoordsVertices();
+        auto &f = m.GetIndicesVertices();
+        if (cube) {
+            v.clear();
+            for (int i = 0; i < 8; i++) v.push_back(ChVector3d(i & 1 ? 0.263 : -0.263, i & 2 ? 0.263 : -0.263, i & 4 ? 0.263 : -0.263));
+            f = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+        }
+        int nv = int(v.size()), nf = int(f.size());
+        for (int i = 0; i < nv; i++) v.push_back(v[i] * inner);
+        for (int i = 0; i < nf; i++) f.push_back(f[i] + ChVector3i(nv, nv, nv));
+        return g;
+    };
+    for (int k = 0; k < 3; k++) {
+        ChFsiProblemCartesian p(0.05);
+        Run run(c++, p, 2);
+        box(run, p, {0.9, 0.7, 0.8}, {0, 0, 0}, 0);
+        run.body({0.01, 0.02, 0.4}, k == 2 ? QUNIT : QuatFromAngleZ(0.1), true, hollow(k == 0 ? 0.4 : k == 1 ? 0.85 : 0.5, k == 2));
+        run.finish(false);
+    }
+    // The predefined profiles, at, before and after the start of the beach.
+    for (double start : {0.0, 0.5, -0.25})
+        for (double alpha : {0.3, -0.2, 0.0})
+            for (double x : {-0.4, 0.0, 0.5, 0.500000001, 0.7, 3.1}) {
+                rowv(24, 0, {start, alpha, x, WaveTankRampBeach(start, alpha)(x)});
+                rowv(24, 1, {start, alpha, x, WaveTankParabolicBeach(start, alpha)(x)});
+            }
     return 0;
 }
 CPP

@@ -45,6 +45,27 @@ pub struct WaveTank<'a> {
     pub profile: Option<&'a dyn Fn(f64) -> f64>,
 }
 
+/// The predefined bottom profiles of a wave tank: flat up to `start`, the distance downstream of
+/// the wave maker (m), then a beach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Beach {
+    /// `WaveTankRampBeach`: the height `slope (x - start)`.
+    Ramp { start: f64, slope: f64 },
+    /// `WaveTankParabolicBeach`: the height `coefficient sqrt(x - start)`, the coefficient in m^(1/2).
+    Parabolic { start: f64, coefficient: f64 },
+}
+
+impl Beach {
+    /// The bottom height (m) at the distance `x` (m), for [WaveTank::profile].
+    pub fn height(&self, x: f64) -> f64 {
+        match *self {
+            Self::Ramp { start, slope } if x > start => slope * (x - start),
+            Self::Parabolic { start, coefficient } if x > start => coefficient * (x - start).sqrt(),
+            _ => 0.,
+        }
+    }
+}
+
 /// The wave maker body of `ConstructWaveTank`: a box, not fixed, with the default mass and inertia
 /// of `ChBody` (1 kg and 1 kg m²), and the motor that moves it relative to the fixed ground.
 #[derive(Clone, Copy, Debug, PartialEq)]

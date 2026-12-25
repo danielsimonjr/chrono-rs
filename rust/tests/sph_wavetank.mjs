@@ -4,7 +4,7 @@
 // maker then runs in the coupled system of the fluid files of data/yaml/fsi/wave_tank.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildSphProblem, createSphFsiFromYaml, createSphRun } from "../web/chrono.mjs";
+import { buildSphProblem, createBeachProfile, createSphFsiFromYaml, createSphRun } from "../web/chrono.mjs";
 import { replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
@@ -107,8 +107,24 @@ for (const [id, c] of cases) {
     assert.equal(r.wavemaker === null, w === undefined);
     if (w) all([...r.wavemaker.size, ...r.wavemaker.pos, ...r.wavemaker.motor.pos, ...r.wavemaker.motor.rot], w, `case ${id} wave maker`);
 }
-assert.equal(thrown, 3);
-assert.equal(cases.size, 17);
+assert.equal(thrown, 4);
+// The predefined profiles, and a tank over one of them. A parabolic beach of a negative coefficient lies below the bottom.
+for (const [kind, type] of ["ramp", "parabolic"].entries()) {
+    const samples = of(cases.get(kind), 24);
+    assert.equal(samples.length, 54);
+    for (const [start, alpha, x, height] of samples) {
+        close((await createBeachProfile(module, { type, start, alpha }))(x), height, `${type} ${start} ${alpha} ${x}`);
+    }
+    const beach = await createBeachProfile(module, { type, start: 0.4, alpha: 0.5 });
+    const build = profile => buildSphProblem(module, { spacing: 0.1, ops: [
+        { op: "waveTank", type: "PISTON", size: [1.2, 0.3, 0.6], pos: [0, 0, 0], depth: 0.4, periodic: false, endWall: false, profile }] });
+    const law = [x => 0.5 * (x - 0.4), x => 0.5 * Math.sqrt(x - 0.4)][kind];
+    assert.deepEqual(await build(beach), await build(x => x <= 0.4 ? 0 : law(x)));
+    for (const x of [NaN, Infinity]) assert.throws(() => beach(x));
+}
+for (const bad of [{ type: "flat" }, { start: NaN }, { alpha: Infinity }])
+    await assert.rejects(createBeachProfile(module, { type: "ramp", start: 0, alpha: 1, ...bad }));
+assert.equal(cases.size, 20);
 
 // Rejections.
 const tank = { op: "waveTank", type: "PISTON", size: [1, 0.3, 0.5], depth: 0.3 };

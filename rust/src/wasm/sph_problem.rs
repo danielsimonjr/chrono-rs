@@ -10,11 +10,29 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     sph::problem::{
-        BcType, BodyMesh, FeaSurface, Grid, Problem, RigidBody, Shape, WaveTank, WavemakerType,
-        MAX_PIXELS, MAX_POINTS,
+        BcType, Beach, BodyMesh, FeaSurface, Grid, Problem, RigidBody, Shape, WaveTank,
+        WavemakerType, MAX_PIXELS, MAX_POINTS,
     },
 };
 use std::{cell::RefCell, rc::Rc};
+
+/// The bottom height (m) of a predefined beach at the distance `x` (m) downstream of the wave maker: `kind` 0
+/// for `WaveTankRampBeach`, 1 for `WaveTankParabolicBeach`, with their arguments. NaN for another kind.
+#[no_mangle]
+pub extern "C" fn sph_beach_height(kind: u32, start: f64, alpha: f64, x: f64) -> f64 {
+    let beach = match kind {
+        0 => Beach::Ramp {
+            start,
+            slope: alpha,
+        },
+        1 => Beach::Parabolic {
+            start,
+            coefficient: alpha,
+        },
+        _ => return f64::NAN,
+    };
+    beach.height(x)
+}
 
 /// Most values of the data section (wave tank profiles, body meshes and FEA surfaces).
 const MAX_DATA: usize = 1 << 20;

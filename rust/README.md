@@ -10034,11 +10034,13 @@ const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
 ```
 
 Four operations place more of ChFsiProblemSPH. `waveTank` is ChFsiProblemWavetank::ConstructWaveTank: a piston or flap wave
-maker, a bottom `profile`, side walls or a periodic Y axis, and an end wall or a beach (`Problem::construct_wave_tank`).
+maker, a bottom `profile`, side walls or a periodic Y axis, and an end wall or a beach (`Problem::construct_wave_tank`);
+`createBeachProfile(source, { type: "ramp" | "parabolic", start, alpha })` (`sph::problem::Beach`) is WaveTankRampBeach or
+WaveTankParabolicBeach.
 `solid` is an FSI body with primitive shapes and closed triangle meshes; the particles inside its marker voxels go
 (ProcessBodyMesh), and an open mesh or an interior point outside it is an error. `feaMesh` prunes at the markers of a cable or shell surface. `points` reads the two
 files of `Construct(sph_file, bce_file, ...)`. The result holds the wave maker with its motor frame, the marker count of
-each body, the text of `SetVerbose(true)` and the files of `SaveInitialMarkers`. `sph-wavetank` replays 17 problems of
+each body, the text of `SetVerbose(true)` and the files of `SaveInitialMarkers`. `sph-wavetank` replays 20 problems of
 the real member functions to rounding, and 180 steps of the piston and flap motors to 1.7e-14. Two results differ from the
 compiled code unless `compiledQuirks` is set. The periodic domain of the C++ tank ends at the grid points beside the
 outer particle rows (ChFsiProblemSPH.cpp:1253), two rows short of a period; the port uses one spacing for each row. ProcessBody and ProcessBodyMesh place the geometry of a body in its center-of-mass frame, while the solid markers are in its

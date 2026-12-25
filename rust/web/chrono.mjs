@@ -7324,6 +7324,20 @@ export async function createSph(source) {
 // log is what the C++ prints with SetVerbose(true) (verbose: true) and files the texts of SaveInitialMarkers.
 // compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer, the narrow periodic domain of the wave
 // tank and the center-of-mass frame of the pruned solids.
+// A predefined bottom profile for op waveTank, a function of the distance x (m): 0 up to start (m), then
+// alpha (x - start) for "ramp" (WaveTankRampBeach) or alpha sqrt(x - start) for "parabolic" (WaveTankParabolicBeach).
+export async function createBeachProfile(source, { type, start, alpha }) {
+    const wasm = await instantiate(source);
+    const kind = ["ramp", "parabolic"].indexOf(type);
+    check(kind >= 0 && [start, alpha].every(Number.isFinite));
+    return x => {
+        check(Number.isFinite(x));
+        const height = wasm.sph_beach_height(kind, start, alpha, x);
+        check(Number.isFinite(height));
+        return height;
+    };
+}
+
 // The values of one FEA surface { nodes, segments or triangles, pattern, average, removeCenter }.
 function feaSurfaceValues({ nodes, segments, triangles, pattern, average = false, removeCenter = false }) {
     const shell = Array.isArray(triangles), elements = shell ? triangles : segments;

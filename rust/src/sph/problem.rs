@@ -43,7 +43,7 @@ pub mod solids;
 pub mod wavetank;
 
 pub use solids::{BodyMesh, FeaSurface, Prepared};
-pub use wavetank::{WaveTank, Wavemaker, WavemakerType};
+pub use wavetank::{Beach, WaveTank, Wavemaker, WavemakerType};
 
 /// Largest number of grid points (SPH particles plus boundary markers, counted before
 /// duplicates merge) of one problem. A wasm32 instance holds 2^16 of them.

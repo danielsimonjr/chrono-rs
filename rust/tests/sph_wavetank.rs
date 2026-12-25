@@ -12,7 +12,7 @@ use chrono_rs::{
     physics::{Body, System},
     sph::{
         problem::{
-            BcType, BodyMesh, Error, FeaSurface, Grid, Markers, ParticleProperties, Problem,
+            BcType, Beach, BodyMesh, Error, FeaSurface, Grid, Markers, ParticleProperties, Problem,
             RigidBody, Shape, WaveTank, WavemakerType, MAX_POINTS,
         },
         run::{Config, Integrator, System as Fluid},
@@ -338,7 +338,7 @@ fn problems_with_solids_match_the_compiled_grids() {
             assert_eq!(prepared.bodies[r[0] as usize].len() as f64, r[1]);
         }
     }
-    assert_eq!(thrown, 3);
+    assert_eq!(thrown, 4);
     println!("largest relative error {:e}", CHECK.largest());
 }
 
@@ -746,4 +746,27 @@ fn rejected_solids_leave_the_problem_unchanged() {
     let before = p.clone();
     assert_eq!(p.prepare(&[]).err(), Some(Error::InvalidInput));
     assert_eq!(p, before);
+}
+
+/// WaveTankRampBeach and WaveTankParabolicBeach.
+#[test]
+fn predefined_beaches_match_their_classes() {
+    let mut samples = 0;
+    for (kind, case) in cases().values().take(2).enumerate() {
+        for r in of(case, 24) {
+            let beach = match kind {
+                0 => Beach::Ramp {
+                    start: r[0],
+                    slope: r[1],
+                },
+                _ => Beach::Parabolic {
+                    start: r[0],
+                    coefficient: r[1],
+                },
+            };
+            CHECK.close(beach.height(r[2]), r[3], "beach");
+            samples += 1;
+        }
+    }
+    assert_eq!(samples, 108);
 }
