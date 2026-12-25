@@ -157,7 +157,8 @@ impl Axle {
                 // Tie rod bodies add a spherical and a universal joint to each side when they are not bushings.
                 let per_side = a.joints.len() / 2;
                 let joints = a.joints.get(per_side * side..per_side * (side + 1))?;
-                out.extend(names.into_iter().zip(joints.iter().copied()));
+                // LogConstraintViolations prints the lower beam revolute before the torque rod revolute.
+                out.extend([0, 1, 2, 4, 3].map(|i| (names[i], joints[i])));
                 if per_side == 7 {
                     out.extend([
                         ("Tierod spherical", joints[5]),

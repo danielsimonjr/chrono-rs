@@ -52,6 +52,23 @@ fn rotated_primaxx_geometry_steering_and_spindle_drives() {
     assert_eq!(axle.distances.len(), 2);
     assert_eq!(axle.springs.len(), 4);
     assert!(axle.torsions.is_empty());
+    // The order of LogConstraintViolations (ChHendricksonPRIMAXX.cpp:427-504): the lower beam revolute comes first.
+    let named = crate::wheeled::Axle::Generic(Box::new(axle.clone()));
+    for side in 0..2 {
+        let j = &axle.joints[5 * side..5 * side + 5];
+        let expected = [
+            ("Spindle revolute", axle.hubs[side]),
+            ("Kingpin revolute", j[0]),
+            ("Torquerod spherical", j[1]),
+            ("Lowerbeam spherical", j[2]),
+            ("Lowerbeam revolute", j[4]),
+            ("Torquerod revolute", j[3]),
+            ("Tierod distance", axle.distances[side]),
+        ];
+        let got = named.named_joints(side).unwrap();
+        let got: Vec<_> = got.iter().map(|(n, id)| (n.as_ref(), *id)).collect();
+        assert_eq!(got, expected);
+    }
     let body = |id| world.body(id).unwrap();
     let base = body(0);
     let dir = |v| base.direction_to_world(v);
