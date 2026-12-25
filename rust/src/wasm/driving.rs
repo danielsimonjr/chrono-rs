@@ -338,9 +338,16 @@ pub extern "C" fn suspension_read() -> usize {
     })
 }
 
-use crate::vibration::SeatLogger;
+use crate::vibration::{SeatLogger, SeatPlot};
+
+/// The seat logger, with or without the series of its plot file.
+enum Ride {
+    Metrics(SeatLogger),
+    Plot(SeatPlot),
+}
+
 thread_local! {
-    static LOG:RefCell<Option<SeatLogger>>=const{RefCell::new(None)};
+    static LOG:RefCell<Option<Ride>>=const{RefCell::new(None)};
 }
 
 #[no_mangle]
@@ -348,16 +355,40 @@ pub extern "C" fn ride_init(dt: f64) -> bool {
     let Some(log) = SeatLogger::new(dt) else {
         return false;
     };
-    LOG.with(|s| s.replace(Some(log)));
+    LOG.with(|s| s.replace(Some(Ride::Metrics(log))));
     true
+}
+/// As `ride_init`, for a logger that keeps every sample for `ride_plot`.
+#[no_mangle]
+pub extern "C" fn ride_plot_init(dt: f64) -> bool {
+    let Some(plot) = SeatPlot::new(dt) else {
+        return false;
+    };
+    LOG.with(|s| s.replace(Some(Ride::Plot(plot))));
+    true
+}
+/// `GeneratePlotFile`: replace the title in INPUT by the text of the gnuplot
+/// script. Returns its length, or 0 for a logger without samples to plot or a
+/// title that is refused.
+#[no_mangle]
+pub extern "C" fn ride_plot() -> usize {
+    super::any_geometry::output(LOG.with_borrow(|s| {
+        let Some(Ride::Plot(plot)) = s else {
+            return None;
+        };
+        INPUT.with_borrow(|b| plot.generate_plot_file(std::str::from_utf8(b).ok()?))
+    }))
 }
 #[no_mangle]
 pub extern "C" fn ride_sample(speed: f64, x: f64, y: f64, z: f64) -> usize {
     LOG.with_borrow_mut(|s| {
-        let Some(a) = s
-            .as_mut()
-            .and_then(|log| log.add(speed, Vec3::new(x, y, z)))
-        else {
+        let Some(a) = s.as_mut().and_then(|log| {
+            let a = Vec3::new(x, y, z);
+            match log {
+                Ride::Metrics(log) => log.add(speed, a),
+                Ride::Plot(plot) => plot.add(speed, a),
+            }
+        }) else {
             return 0;
         };
         DATA.with_borrow_mut(|out| {
@@ -371,7 +402,10 @@ pub extern "C" fn ride_sample(speed: f64, x: f64, y: f64, z: f64) -> usize {
 pub extern "C" fn ride_metrics() -> usize {
     LOG.with_borrow(|s| {
         let Some(log) = s else { return 0 };
-        let m = log.metrics();
+        let m = match log {
+            Ride::Metrics(log) => log.metrics(),
+            Ride::Plot(plot) => plot.logger().metrics(),
+        };
         let (a, w) = (m.input_rms, m.weighted_rms);
         DATA.with_borrow_mut(|out| {
             out.clear();

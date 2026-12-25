@@ -10,8 +10,9 @@
 use super::any_geometry::output;
 use super::collision_shape::{from_input, material, write_state};
 use super::geometry::{DATA, INPUT};
-use crate::collision::CollisionModel;
+use crate::collision::{CollisionModel, ModelDefaults};
 use crate::math::{Frame, Quat, Vec3};
+use crate::physics::contact_material::ContactMethod;
 use std::cell::{Cell, RefCell};
 
 const MAX_MODELS: usize = 64;
@@ -23,6 +24,7 @@ thread_local! {
     // Each model with the budget its shapes use.
     static MODELS: RefCell<Vec<(CollisionModel, usize)>> = const { RefCell::new(Vec::new()) };
     static USED: Cell<usize> = const { Cell::new(0) };
+    static DEFAULTS: Cell<ModelDefaults> = Cell::default();
 }
 
 fn frame(x: f64, y: f64, z: f64, w: f64, i: f64, j: f64, k: f64) -> Option<Frame> {
@@ -45,6 +47,40 @@ fn reserve(cost: usize) -> bool {
     ok
 }
 
+/// Change what new models start with: kind 0 the suggested envelope, 1 the
+/// suggested safe margin (meters), 2 both as a new ChSystemNSC sets them, 3
+/// as a new ChSystemSMC (`value` is not read). False, unchanged, for
+/// another kind or an invalid value.
+#[no_mangle]
+pub extern "C" fn collision_model_set_default(kind: u32, value: f64) -> bool {
+    let mut pair = DEFAULTS.get();
+    let ok = match kind {
+        0 => pair.set_envelope(value),
+        1 => pair.set_margin(value),
+        2 | 3 => {
+            let method = [ContactMethod::Nsc, ContactMethod::Smc][kind as usize - 2];
+            pair = ModelDefaults::for_system(method);
+            true
+        }
+        _ => false,
+    };
+    if ok {
+        DEFAULTS.set(pair);
+    }
+    ok
+}
+
+/// The suggested safe margin (`margin`) or envelope of new models, meters.
+#[no_mangle]
+pub extern "C" fn collision_model_default(margin: bool) -> f64 {
+    let pair = DEFAULTS.get();
+    if margin {
+        pair.margin()
+    } else {
+        pair.envelope()
+    }
+}
+
 /// `ChCollisionModel()`: the index of a new model, or -1 past 64 models.
 #[no_mangle]
 pub extern "C" fn collision_model_new() -> i32 {
@@ -52,7 +88,7 @@ pub extern "C" fn collision_model_new() -> i32 {
         if models.len() >= MAX_MODELS {
             return -1;
         }
-        models.push((CollisionModel::default(), 0));
+        models.push((DEFAULTS.get().model(), 0));
         models.len() as i32 - 1
     })
 }

@@ -385,36 +385,10 @@ impl ContactMaterial {
     }
 }
 
-/// Index into the contact materials of the body, or -1.
-pub type MaterialId = i32;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SphereShape {
-    pub pos: Vec3,
-    pub radius: f64,
-    pub material: MaterialId,
-    pub color: Option<[f32; 3]>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct BoxShape {
-    pub pos: Vec3,
-    pub rot: Quat,
-    pub dims: Vec3,
-    pub material: MaterialId,
-    pub color: Option<[f32; 3]>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct CylinderShape {
-    pub pos: Vec3,
-    /// Rotation that takes Z to the axis of the file.
-    pub rot: Quat,
-    pub radius: f64,
-    pub length: f64,
-    pub material: MaterialId,
-    pub color: Option<[f32; 3]>,
-}
+use crate::utils::body_geometry::axis_rotation;
+pub use crate::utils::body_geometry::{
+    BoxShape, CylinderShape, MaterialId, SphereShape, VisualizationType,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshShape {
@@ -434,7 +408,8 @@ pub struct HullShape {
     pub material: MaterialId,
 }
 
-/// `ChBodyGeometry` as the YAML file fills it.
+/// `ChBodyGeometry` as the YAML file fills it: meshes and hulls are named by
+/// their files. [BodyGeometry::load] gives the geometry with their contents.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BodyGeometry {
     pub materials: Vec<ContactMaterial>,
@@ -448,6 +423,55 @@ pub struct BodyGeometry {
     pub vis_boxes: Vec<BoxShape>,
     pub vis_cylinders: Vec<CylinderShape>,
     pub vis_meshes: Vec<MeshShape>,
+}
+
+impl BodyGeometry {
+    /// The geometry with the contents of its mesh and hull files, which
+    /// `read` returns by resolved name. The model file stays a name. None
+    /// for a missing or invalid file.
+    pub fn load(
+        &self,
+        read: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Option<crate::utils::body_geometry::BodyGeometry> {
+        use crate::utils::body_geometry::{self as full, ConvexHullsShape, TrimeshShape};
+        let mut meshes = |list: &[MeshShape]| {
+            list.iter()
+                .map(|m| {
+                    let obj = read(&m.filename)?;
+                    let (scale, radius) = (m.scale, m.contact_radius);
+                    let mut mesh = TrimeshShape::from_wavefront(
+                        m.pos,
+                        m.rot,
+                        &obj,
+                        Vec3::ZERO,
+                        scale,
+                        radius,
+                        m.material,
+                    )?;
+                    mesh.color = m.color;
+                    Some(mesh)
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        Some(full::BodyGeometry {
+            materials: self.materials.clone(),
+            coll_boxes: self.coll_boxes.clone(),
+            coll_spheres: self.coll_spheres.clone(),
+            coll_cylinders: self.coll_cylinders.clone(),
+            coll_meshes: meshes(&self.coll_meshes)?,
+            vis_meshes: meshes(&self.vis_meshes)?,
+            coll_hulls: self
+                .coll_hulls
+                .iter()
+                .map(|h| ConvexHullsShape::from_wavefront(&read(&h.filename)?, h.material))
+                .collect::<Option<_>>()?,
+            vis_boxes: self.vis_boxes.clone(),
+            vis_spheres: self.vis_spheres.clone(),
+            vis_cylinders: self.vis_cylinders.clone(),
+            vis_model_file: self.vis_model_file.clone(),
+            ..full::BodyGeometry::default()
+        })
+    }
 }
 
 /// What a geometry reader needs from its document.
@@ -478,8 +502,7 @@ fn cylinder(
     material: MaterialId,
 ) -> Res<CylinderShape> {
     let axis = read_vec3(&a.must("axis")?)?;
-    let rot = quat_from_axis_x(axis).map_err(|e| a.error(e.message))?
-        * Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
+    let rot = axis_rotation(axis).ok_or_else(|| a.error("axis has no direction"))?;
     Ok(CylinderShape {
         pos,
         rot,
@@ -730,16 +753,8 @@ impl BodyGeometry {
     }
 }
 
-/// Body visualization type of a run (`ReadVisualizationType`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VisualizationType {
-    None,
-    Primitives,
-    Mesh,
-    Collision,
-}
-
 impl VisualizationType {
+    /// `ReadVisualizationType`: the visualization of the bodies of a run.
     pub fn read(a: &At) -> Res<Self> {
         Ok(match a.upper()?.as_str() {
             "PRIMITIVES" => Self::Primitives,
@@ -751,14 +766,6 @@ impl VisualizationType {
                 Self::None
             }
         })
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::None => "NONE",
-            Self::Primitives => "PRIMITIVES",
-            Self::Mesh => "MESH",
-            Self::Collision => "COLLISION",
-        }
     }
 }
 

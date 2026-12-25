@@ -6,7 +6,7 @@ use crate::physics::contact_material::{
     ContactMaterialNsc, ContactMaterialSmc, ContactMethod, SurfaceFriction,
 };
 
-fn method(code: u32) -> Option<ContactMethod> {
+pub(super) fn method(code: u32) -> Option<ContactMethod> {
     match code {
         0 => Some(ContactMethod::Nsc),
         1 => Some(ContactMethod::Smc),

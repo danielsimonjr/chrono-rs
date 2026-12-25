@@ -12,7 +12,9 @@ use crate::multicore_contact::particles::{
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
-use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
+use crate::multicore_contact::system::{
+    ContactReport, RigidBody, SmcReport, StepReport, SystemNsc, SystemSmc,
+};
 use crate::multicore_contact::Mode;
 use crate::physics::contact_material::{ContactMaterialNsc, ContactMaterialSmc};
 use std::cell::RefCell;
@@ -64,11 +66,12 @@ pub(super) fn code(v: f64, limit: usize) -> Option<usize> {
 }
 
 /// Replace the system by an empty one (`compiled_quirks` as in
-/// [`SystemNsc::with_quirks`]).
+/// [`SystemNsc::with_quirks`]). A timed step under way ends.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
     let mut sys = SystemNsc::with_quirks(compiled_quirks);
     sys.set_contact_limit(WASM_CONTACTS);
+    super::multicore_run::drop_timed(false);
     SYSTEM.set(Some(sys));
 }
 
@@ -582,6 +585,12 @@ fn shaft_link_record(kind: u32) -> Option<ShaftLink> {
         }
         (4, &[a, b, c, t0]) => ShaftLink::planetary_ordinary([shaft(a)?, shaft(b)?, shaft(c)?], t0),
         (5, &[a, c, x, y, z]) => ShaftLink::body_rotation(shaft(a)?, body(c)?, Vec3::new(x, y, z)),
+        (6, &[a, c, x, y, z, px, py, pz]) => ShaftLink::body_translation(
+            shaft(a)?,
+            body(c)?,
+            Vec3::new(x, y, z),
+            Vec3::new(px, py, pz),
+        ),
         _ => None,
     })
 }
@@ -651,8 +660,9 @@ pub extern "C" fn multicore_smc_system_set_shaft(index: usize) -> bool {
 /// `ChShaftsGearboxAngled` (shafts a, b, body, two directions (3 each),
 /// ratio); 3 `ChShaftsPlanetary` (shafts a, b, c, ratios r1, r2, r3); 4
 /// `ChShaftsPlanetary` with the ordinary ratio (shafts a, b, c, t0); 5
-/// `ChShaftBodyRotation` (shaft, body, direction (3)). Returns the item
-/// index, or -1 with nothing added.
+/// `ChShaftBodyRotation` (shaft, body, direction (3)); 6
+/// `ChShaftBodyTranslation` (shaft, body, direction (3), position (3)).
+/// Returns the item index, or -1 with nothing added.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_add_shaft_link(kind: u32) -> i32 {
     SYSTEM
@@ -1108,19 +1118,11 @@ pub extern "C" fn multicore_nsc_step(dt: f64) -> i32 {
     SYSTEM
         .with_borrow_mut(|slot| {
             let sys = slot.as_mut()?;
-            let size = 4 + 13 * sys.bodies().len();
             let mut out = Vec::new();
-            out.try_reserve_exact(size).ok()?;
+            out.try_reserve_exact(4 + 13 * sys.bodies().len()).ok()?;
             let report = sys.step(dt)?;
-            out.extend([
-                report.contacts as f64,
-                report.iterations as f64,
-                report.residual,
-                sys.time(),
-            ]);
-            states(sys.bodies(), &mut out);
-            DATA.set(out);
-            Some(size as i32)
+            nsc_record(sys, &report, &mut out)?;
+            Some(put(out))
         })
         .unwrap_or(-1)
 }
@@ -1143,6 +1145,33 @@ pub extern "C" fn multicore_nsc_forces() -> i32 {
         .unwrap_or(-1)
 }
 
+// The record of multicore_nsc_step into an empty `out`; None without memory.
+pub(super) fn nsc_record(sys: &SystemNsc, report: &StepReport, out: &mut Vec<f64>) -> Option<()> {
+    out.try_reserve_exact(4 + 13 * sys.bodies().len()).ok()?;
+    out.extend([
+        report.contacts as f64,
+        report.iterations as f64,
+        report.residual,
+        sys.time(),
+    ]);
+    states(sys.bodies(), out);
+    Some(())
+}
+
+// The record of multicore_smc_system_step into an empty `out`.
+pub(super) fn smc_record(sys: &SystemSmc, report: &SmcReport, out: &mut Vec<f64>) -> Option<()> {
+    out.try_reserve_exact(5 + 13 * sys.bodies().len()).ok()?;
+    out.extend([
+        report.contacts as f64,
+        report.overflows as f64,
+        report.iterations as f64,
+        report.residual,
+        sys.time(),
+    ]);
+    states(sys.bodies(), out);
+    Some(())
+}
+
 // 13 values per body: position, rotation wxyz, velocity and angular
 // velocity in the body frame.
 fn states(bodies: &[RigidBody], out: &mut Vec<f64>) {
@@ -1160,11 +1189,12 @@ fn states(bodies: &[RigidBody], out: &mut Vec<f64>) {
 }
 
 /// Replace the smooth-contact system by an empty one
-/// ([`SystemSmc::with_quirks`]).
+/// ([`SystemSmc::with_quirks`]). A timed step under way ends.
 #[no_mangle]
 pub extern "C" fn multicore_smc_system_create(compiled_quirks: bool) {
     let mut sys = SystemSmc::with_quirks(compiled_quirks);
     sys.set_contact_limit(WASM_CONTACTS);
+    super::multicore_run::drop_timed(true);
     SMC.set(Some(sys));
 }
 
@@ -1263,20 +1293,11 @@ pub extern "C" fn multicore_smc_system_add_body(shapes: usize) -> i32 {
 pub extern "C" fn multicore_smc_system_step(dt: f64) -> i32 {
     SMC.with_borrow_mut(|slot| {
         let sys = slot.as_mut()?;
-        let size = 5 + 13 * sys.bodies().len();
         let mut out = Vec::new();
-        out.try_reserve_exact(size).ok()?;
+        out.try_reserve_exact(5 + 13 * sys.bodies().len()).ok()?;
         let report = sys.step(dt)?;
-        out.extend([
-            report.contacts as f64,
-            report.overflows as f64,
-            report.iterations as f64,
-            report.residual,
-            sys.time(),
-        ]);
-        states(sys.bodies(), &mut out);
-        DATA.set(out);
-        Some(size as i32)
+        smc_record(sys, &report, &mut out)?;
+        Some(put(out))
     })
     .unwrap_or(-1)
 }

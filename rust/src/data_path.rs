@@ -27,6 +27,8 @@ pub struct DataPaths {
     test_output: String,
     /// `chrono_vehicle_data_path` of `ChVehicleDataPath.cpp`.
     vehicle: String,
+    /// `validation_data_path` of `ChValidation.cpp`.
+    validation: String,
 }
 
 impl Default for DataPaths {
@@ -36,6 +38,7 @@ impl Default for DataPaths {
             output: "DEMO_OUTPUT/".into(),
             test_output: "TEST_OUTPUT/".into(),
             vehicle: "../data/vehicle/".into(),
+            validation: "../data/".into(),
         }
     }
 }
@@ -94,6 +97,23 @@ impl DataPaths {
     /// separator inserted, as [Self::data_file] does for the data prefix.
     pub fn vehicle_data_file(&self, name: &str) -> Option<String> {
         valid(name).then(|| format!("{}{name}", self.vehicle))
+    }
+
+    /// `SetValidationDataPath` of `ChValidation.h`: the directory of the
+    /// reference validation data, independent of [Self::data_path].
+    pub fn set_validation_data_path(&mut self, path: &str) -> bool {
+        set(&mut self.validation, path)
+    }
+
+    /// `GetValidationDataPath`. The default is "../data/".
+    pub fn validation_data_path(&self) -> &str {
+        &self.validation
+    }
+
+    /// `GetValidationDataFile`: the validation prefix followed by `name`, with
+    /// no separator inserted.
+    pub fn validation_data_file(&self, name: &str) -> Option<String> {
+        valid(name).then(|| format!("{}{name}", self.validation))
     }
 
     pub fn set_output_path(&mut self, path: &str) -> bool {

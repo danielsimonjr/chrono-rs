@@ -7,6 +7,21 @@ use crate::math::Vec3;
 /// `ChSystem::SetGravityX`, `SetGravityY` and `SetGravityZ` set 9.8 m/s², not 9.81.
 const PRESET_GRAVITY: f64 = 9.8;
 
+/// The Chrono, collision and Eigen counts that `ChSystem::SetNumThreads` keeps (see [System::set_num_threads]); `raw` hands
+/// on the Chrono count before its clamp.
+pub(crate) fn thread_counts(chrono: i32, collision: i32, eigen: i32, raw: bool) -> [u32; 3] {
+    let clamped = chrono.max(1).cast_unsigned();
+    let fallback = if raw { chrono.cast_unsigned() } else { clamped };
+    let pick = |count: i32| {
+        if count <= 0 {
+            fallback
+        } else {
+            count.cast_unsigned()
+        }
+    };
+    [clamped, pick(collision), pick(eigen)]
+}
+
 impl System {
     /// `ChSystem::GetName`: empty until set, as for a system made with the default name. A clone keeps the name,
     /// where `ChSystem(const ChSystem&)` appends `_copy` to a name that is not empty (ChSystem.cpp:103-104).
@@ -52,20 +67,12 @@ impl System {
     /// of 0 or less takes the Chrono count. [super::CompiledQuirks::raw_thread_counts] takes it before the clamp, as
     /// the C++ does. The counts are kept for the getters only: the rigid world steps on one thread.
     pub fn set_num_threads(&mut self, chrono: i32, collision: i32, eigen: i32) {
-        let clamped = chrono.max(1).cast_unsigned();
-        let fallback = if self.compiled_quirks.raw_thread_counts {
-            chrono.cast_unsigned()
-        } else {
-            clamped
-        };
-        let pick = |count: i32| {
-            if count <= 0 {
-                fallback
-            } else {
-                count.cast_unsigned()
-            }
-        };
-        self.threads = [clamped, pick(collision), pick(eigen)];
+        self.threads = thread_counts(
+            chrono,
+            collision,
+            eigen,
+            self.compiled_quirks.raw_thread_counts,
+        );
     }
 
     /// `ChSystem::GetNumThreadsChrono`, 1 until set.
