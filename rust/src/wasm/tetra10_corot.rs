@@ -2,6 +2,7 @@
 //! `ChElementTetraCorot_10`.
 use super::geometry::DATA;
 use crate::{
+    fea::element_traits::{CorotationalElement, TetrahedronElement},
     math::Vec3,
     tetra10::{Corotational, Material},
 };
@@ -69,6 +70,16 @@ fn query(e: &Corotational, kind: u32, a: f64, b: f64, c: f64, data: &[f64]) -> O
             out.push(det);
             Some(out)
         }
+        // ChElementCorotational::UpdateRotation of the positions in DATA.
+        4 if data.len() == 30 => {
+            let p: Vec<Vec3> = points(data).to_vec();
+            Some(e.update_rotation(&p)?.as_flattened().to_vec())
+        }
+        // ChElementTetrahedron::GetTetrahedronNode(a): the reference corner.
+        5 if data.is_empty() && (a == 0. || a == 1. || a == 2. || a == 3.) => {
+            let x = e.tetrahedron_node(a as usize)?;
+            Some(vec![x.x, x.y, x.z])
+        }
         _ => None,
     }
 }
@@ -78,7 +89,9 @@ fn query(e: &Corotational, kind: u32, a: f64, b: f64, c: f64, data: &[f64]) -> O
 /// rotation, internal forces and KRM matrix with factors a, b, c of the
 /// positions and velocities in DATA; 2 strain and stress at the volume
 /// coordinates a, b, c of nodes 1, 2, 3 for the positions in DATA; 3 the
-/// generalized load of the force in DATA at u, v, w = a, b, c and its detJ.
+/// generalized load of the force in DATA at u, v, w = a, b, c and its detJ;
+/// 4 the rotation of `UpdateRotation` for the positions in DATA; 5 the
+/// reference position of corner a (`GetTetrahedronNode`).
 /// Returns the count, zero on failure.
 #[no_mangle]
 pub extern "C" fn tetra10_corot_query(kind: u32, a: f64, b: f64, c: f64) -> usize {

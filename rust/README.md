@@ -2775,6 +2775,53 @@ preview and `advance` to commit a successful correction. The 13 values
 from `checkpoint()` require the same section and law on restore.
 See the [section examples](tests/cosserat_section.mjs).
 
+`createCosseratSimple(module)` holds the inputs of
+`ChElasticityCosseratSimple` from the C++ defaults (E = 1e7 Pa, Poisson
+ratio 0.3, a 1 cm square); its shape setters fix the shear factors from
+the moduli at the time of the call, as in C++. Pass `law.values()` as
+`{simple}` to `createCosseratSection`, or `{generic: true}` for the unit
+law of the generic classes. A section reports its stored inputs in `law`,
+`axes` and `dampingLaw` (`GetBeta`). `createCosseratInertia` takes
+`{defaults: "uniform" | "advanced"}`, reports `uniform` getters, and
+`{principal, setInertiasPerUnitLength, compiledQuirks}` for a
+`ChInertiaCosseratMassref` whose compiled override keeps its cached
+principal moments. `createCosseratBeamSection(module, {easy} | {section,
+inertia, plasticity})` is `ChBeamSectionCosserat` with the Easy shapes and
+`stress`/`stiffness` about an optional plastic history. Below yield the
+plastic tangent is the elastic matrix, as the C++ documentation states;
+the compiled lumped return mapping always reports a return
+(ChBeamSectionCosserat.cpp:800), so `{compiledQuirks: true}` (on
+`stiffness` here and on `point.stiffness`) gives its forward differences,
+which just below a limit can drop a diagonal entry from 1e5 to 50.
+`createSectionShape(module, {radius, resolution} | {size} | {lines})` and
+`createBeamSection(module)` give the drawing profiles of
+`ChBeamSectionShape` and `ChBeamSection`. The polyline box takes the
+extremes of its points: the C++ base `GetAABB` increments the line index in
+its point loop. `createTaperedTimoshenko` fills an omitted section with
+the unit laws of the default FPM section and returns both ends from
+`sectionA()` and `sectionB()`. `createRotationUtils(module)` exposes the
+series tables `serCoeff`, `serTrunc` and `serThrsh`. `createGaussPoint`
+holds a `ChGaussPoint`: `getCoordinates()` gives the local coordinates
+until `setCoordinates` stores absolute ones, and `strain()`, `stress()`
+and `matrB()` start at zero (C++ leaves the 1 x 1 `MatrB` entry
+uninitialised). `gaussPoints(module, "line", n)` is the empty
+`SetIntOnLine`. `createMatrixCorotation(module)` gives `computeCK` and
+`computeKCt` with one shared rotation or one per block. The tetrahedron
+and hexahedron elements gain `updateRotation(positions)`
+(`ChElementCorotational`), and the 10-node tetrahedron
+`tetrahedronNode(n)` (`ChElementTetrahedron`). A spring of `createSpring`
+reports `getSpringCoefficient()`, `getDampingCoefficient()` and
+`getNode(n)`, and a mesh `barProperties(i)` with the node IDs, area,
+density, Young's modulus and Rayleigh damping of a bar.
+`buildBeamSegment(module, {elements, start, end, up})` returns the layout of
+the `ChBuilderBeamTaperedTimoshenko` (and FPM) and one-end
+`ChBuilderBeamEuler` builders: nodes with their frames and a created flag,
+element node pairs and reference rotations. `buildCableSegment(module,
+{elements, a, b, connect})` is `ChBuilderCableANCF`, with the `nodes` and
+`node_nbrs` lists of its connectivity overload. The layouts feed the beam
+elements, which take explicit frames. See the
+[replay](tests/fea_sections.mjs).
+
 ### Three-dimensional Euler beams
 
 Use `setMemberOptions(i, options)` on a beam to replace the four
@@ -3614,6 +3661,18 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
 - `createCarrierRig` models a wheel with free vertical motion and prescribed
   longitudinal slip. `createM113Track` simulates either the left or right
   full single-pin chain on a fixed chassis without terrain or gravity.
+- `chrono_io::checkpoint_block` ports ChCheckpointWriter and
+  ChCheckpointReader, the internal-state blocks of physics items, FEA
+  elements and nodes, with the one-line text of ChCheckpointASCII
+  (`to_text` is WriteBlock, `CheckpointReader::parse` is ParseBlock).
+  `createCheckpointWriter` and `createCheckpointReader` expose them; a
+  failed read throws an Error with the text of the C++ exception and
+  leaves the reader unchanged. A block holds at most 2^20 entries and
+  3 MiB of bytes, so its line stays within 32 MiB. ParseBlock with
+  std::stod refuses the subnormal numbers that WriteBlock writes;
+  the port reads them back, and `compiled_quirks` refuses them. The
+  replay io-checkpoint-block compares the line byte for byte and the
+  values to the bit.
 
 ### Sparse solves, vehicle drivers and broadcasts
 
@@ -8354,8 +8413,11 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
   `Material::stress_with` and `Material::stiffness_with` with the `InternalData` of the point; without a model or data
   these give the elastic results, as `ChMaterialShellReissner` does. The default tangent is Chrono's forward
   difference with the step 1e-6 (`finite_difference_tangent`). `ChElementShellReissner4` never passes internal data
-  to its layers, so the element itself stays elastic, in Chrono and here. No model crosses the Wasm boundary: the
-  Wasm replay applies the test model in JavaScript on the elastic stress of the Wasm material.
+  to its layers, so the element itself stays elastic, in Chrono and here. `shell_reissner::StressCap` is the model
+  that the generator derives (the elastic stress scaled back to `yieldNorm (1 + hardening acc)`), and
+  `shell.plasticMaterial(spec, {zInf, zSup, angle, strain, plasticity: {yieldNorm, hardening}, data})` runs it in
+  Wasm: stress, updated `data`, the `plastic` flag, the elastoplastic `stiffness`, `createData(n)` and the Newton
+  defaults `returnTolerance` and `returnIterations`.
 - The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
   the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
   are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
@@ -11118,6 +11180,11 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   the arguments of the C++ constructors (`f.ellipsoid(ax, ay, az)` takes
   full axes) and returns objects with `getBoundingBox`, `getRadius` and
   the other C++ getters. The replay assets-shapes checks them.
+  `Shape::from_geometry` takes a `geometry::AnyGeometry` (ChVisualShapeBox(const
+  ChBox&) and the others) and `Shape::geometry` is GetGeometry; in JavaScript
+  `shapes.fromGeometry({ type: "box", lengths })` returns a shape with
+  `getGeometry()`. A geometry without sizes is the default one. The replay
+  assets-shape-geometry checks them against the compiled classes.
 - `color::Color` follows ChColor (`to_hsv`, `from_hsv`, `interp`, `mix`)
   and `color::Colormap` ChColormap (`sample_range`, `type_name`,
   `data_filename`, `image_filename`). `interp` clamps its fraction as
@@ -11140,6 +11207,15 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   shape of each kind (`properties`, `modelFile`, `line`, `path`, `mesh`,
   `camera`)
   with the C++ method names. The replay assets-data-shapes checks them.
+- `assets::point_point` holds ChVisualShapePointPoint as `PointPointShape`
+  (`segment()` for ChVisualShapeSegment, `spring(radius, resolution, turns)`
+  for ChVisualShapeSpring) and ChVisualShapeRotSpring as `RotSpringShape`.
+  `update` takes the absolute end points and the model frame (the RSDA angle
+  for the rotational spring), where C++ reads them from the link, and keeps
+  the line as segments in the frame of the shape; a spring with
+  `set_geometry_updates_disabled(true)` keeps its line. `createAssetShapes`
+  exposes them as `pointPoint`. The replay assets-point-point checks 61
+  updates against the compiled shapes.
 - `rays::Material` carries the appearance values of ChVisualMaterial
   with its setters (`set_ambient_color`, `set_fresnel_exp` and the
   others): a value the C++ setter ignores is refused with the material
@@ -11154,6 +11230,7 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   keeps texture names with `setTexture` and `texture`. The replay
   assets-material checks them.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
+- `enableWireframe(value)`, `erase(mesh)`, `clear()` and `addShapeFea(settings)` with `getNumShapesFea`, `getShapeFea` and `getShapesFea` complete ChVisualModel. `getNumShapes` counts the instances and, as AddShapeFEA does, two shapes for each FEA shape: its surface mesh and its glyphs. `erase` removes every instance of the mesh, as the C++ documentation says; ChVisualModel::Erase removes only the first (ChVisualModel.cpp:45-50), which `{ compiledQuirks: true }` reproduces. `clear` removes the instances and FEA shapes but keeps meshes and materials, whose IDs stay valid. The replay assets-visual-model compares the remaining instances, the flags, the shape counts and the FEA data types with the C++ text.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.
 - `precice::Adapter` is ChPreciceAdapter over a `precice::Participant` the caller supplies (the trait mirrors the calls the adapter makes on `precice::Participant`) and a `precice::Solver` that holds the virtual functions. Pass the preCICE XML text to `Adapter::new`, declare interfaces with `add_interface` or `read_configuration_yaml`, then `initialize`, `run` and `finalize`. `precice::partner::ScriptedPartner` is the in-memory participant of the C++ generator. A rejected call leaves the adapter unchanged. After a rollback with several solver steps per window, the C++ hands OnReadCheckpoint the start of the last step and keeps the loop time there; the default returns to the checkpoint time, `set_compiled_quirks(true)` keeps the C++ times. `await tracePreciceAdapter(source, { xml, yaml, participant, window, end, iterations, step, bodies, readTime, frame })` replays the generator runs in the browser and returns the event rows and the error code of a rejected run. `await readPrecicePoints(source, text, { dimensions, compiledQuirks })` is ReadPoints followed by SetVerticesToData (`read_points`, `vertices_to_data`, `vertices_to_data_2d`). The [test](tests/precice_adapter.rs) replays 236 rows of the compiled adapter, the point helpers in Wasm too.
 - The terminal messages and the output of ChPreciceAdapter: `Adapter::new_verbose(xml, model_name, file_name)` is the constructor with `verbose = true` (the ParseXML summary of meshes, participants, coupling schemes and added mass, in document order, kept in `Configuration::summary`), `set_verbose` is SetVerbose and `messages()` returns the lines that the C++ prints with `cout` (at most `MAX_MESSAGES`, more are counted by `dropped_messages`). `enable_output`, `set_output_dir`, `set_output_settings` / `set_output(format, mode, fps)` and `enable_visualization`, `set_visualization_settings` / `set_visualization(...)` are the C++ setters; initialization turns output off without a format and visualization off without rendering, and images go to `<output dir>/images`. Before each solver step the adapter writes the output frame due (time ≥ frame / fps) through `Solver::on_write_output(frame, time, db)` into an in-memory `OutputDb` (ASCII or HDF5 of `chrono_io`), whose file `output_file()` returns as `<dir>/mbs_results.<MODE>.txt|h5`, and schedules the render frames (`render_frames()`, images `img_<frame + 1, 5 digits>.<type>`; the drawing itself belongs to the run-time visualization). `output(solver, time)` (Output) writes the due frame and `render(time)` (Render) schedules one; `write_output` without a format returns `Error::State`, where the derived C++ adapters dereference a null database (ChPreciceAdapterMbs.cpp:1218). The C++ keeps the output and render frame counters in function-static variables (ChPreciceAdapter.cpp:988 and :999), shared by all adapters of a process, and prints the cumulative `Write data` / `Read data` list once per mesh (ChPreciceAdapter.cpp:922-950); by default each adapter counts its own frames and prints each list once, `set_compiled_quirks(true)` shares the counters within a thread (`reset_compiled_frame_counters`) and repeats the lists. `await tracePreciceOutput(source, { xml, yaml, participant, fileName, window, end, iterations, step, bodies, output, visualize, format, mode, fps, compiledQuirks })` runs the probe of the generator and returns the rows, the messages, the bytes of the output file and `adapter`, the state after initialization (names, read time, time step, settings, parsed configuration, coupling meshes and data). The [replay](tests/precice_output.rs) compares 852 rows of the compiled adapter (six runs in one process: 641 terminal lines and 29 lines of the ASCII files exactly, the output frames, including those an implicit run writes again in each of its three passes, and the exchanged data to 1e-12). Refused output leaves the frame counter unchanged. HDF5 output is checked for its file name and signature only, and the render schedule is not compared because the reference build has no VSG.
@@ -11262,13 +11339,17 @@ positive X toward Y. `plane.normalize([0, 0])` returns
 squares as in ChVector2d. Extreme magnitudes can underflow or overflow.
 Comparisons use both coordinates and a strict tolerance.
 
-`math::PlanarHull::jarvis` and `plane.jarvis(points)` return
-`{points, perimeter, area}`. Supply one or more XY pairs. Up to three
-inputs keep their order. Larger traversals repeat the starting point
-and retain collinear points in input order. On a straight line, Chrono
-can close the traversal before reaching the farthest point. Use this
-routine to reproduce its ordering. JS accepts up to 65,536 points.
-The search budget is 2²⁴ visits.
+`math::PlanarHull` is ChConvexHull2D. `plane.jarvis(points)` and
+`plane.graham(points)` return `{points, perimeter, area}`. Supply one or
+more XY pairs. Up to three inputs keep their order. Larger hulls start
+at the leftmost, lowest point, turn counterclockwise and repeat the
+starting point at the end. `jarvis` gives every point on the boundary
+and `graham` the vertices only. Both give repeated points once. The
+compiled C++ differs, and `{ compiledQuirks: true }` reproduces it: the
+JARVIS traversal can leave out vertices or close early when points
+repeat or lie on one line (ChConvexHull.cpp:121-125), and GRAHAM gives an
+empty hull for more than three points (ChConvexHull.cpp:87-89). JS
+accepts up to 65,536 points. The search budget of `jarvis` is 2²⁴ visits.
 
 For XYZ inputs use `math::Vec3` or `await createVector3Math(source)`.
 The JS methods include `min`, `max`, `cross`, `fromPolar`, `unitAngles`

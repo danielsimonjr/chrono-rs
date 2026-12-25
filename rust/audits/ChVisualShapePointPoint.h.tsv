@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapePointPoint	30	rust/src/render/symbols.rs between	createRenderScene.segments	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Frame and length that take a unit shape to both points.
-ChVisualShapePointPoint()	32	missing	missing	missing — No shape object.
-Update	35	rust/src/render/symbols.rs stretched	createRenderScene.segments	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — End points passed by the caller each frame.
-GetPoint1Abs	37	missing	missing	missing — Caller retains the points.
-GetPoint2Abs	38	missing	missing	missing — Caller retains the points.
-class ChApi ChVisualShapeSegment	52	rust/src/render/symbols.rs stretched	createRenderScene.segments	rust/tests/vsg_display.mjs — A unit segment along Y stretched between two points. rust/src/render/shapes.rs unit_segment builds the same line.
-class ChApi ChVisualShapeSpring	61	rust/src/render/shapes.rs unit_spring	createRenderScene.segments	rust/tests/vsg_shapes.rs — VSG helix about Y. No CPU line path as in UpdateLineGeometry.
-ChVisualShapeSpring(double mradius = 0.05, int mresolution = 65, double mturns = 5.)	63	rust/src/render/shapes.rs unit_spring	missing	rust/tests/vsg_shapes.rs — Point count and turns. Radius from the instance scale.
-GetRadius	64	missing	missing	missing — Caller retains the radius.
-GetResolution	65	missing	missing	missing — Caller retains the point count.
-GetTurns	66	missing	missing	missing — Caller retains the turns.
-SetGeometryUpdatesDisabled	69	missing	missing	missing — No CPU line geometry to skip.
-class ChApi ChVisualShapeRotSpring	83	rust/src/render/camera.rs rotational_spring	missing	rust/tests/vsg_display.rs — Same spiral, with a radius that drops by a tenth each turn.
-ChVisualShapeRotSpring(double radius, int resolution = 65)	85	rust/src/render/camera.rs rotational_spring	missing	rust/tests/vsg_display.rs — Radius and point count arguments.
-Update	87	rust/src/render/camera.rs rotational_spring	missing	rust/tests/vsg_display.rs — The caller passes the RSDA angle range.
+class ChApi ChVisualShapePointPoint	30	rust/src/assets/point_point.rs PointPointShape	createAssetShapes pointPoint.createSegment	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — 61 updates of the compiled shapes from a ChLinkTSDA and a ChLinkRSDA, 1e-12 m: end points and line segments in the frame of the model.
+ChVisualShapePointPoint()	32	rust/src/assets/point_point.rs PointPointShape::segment	createAssetShapes pointPoint.createSegment	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Mutable by default, a zero-length segment before the first update.
+Update	35	rust/src/assets/point_point.rs PointPointShape::update	createAssetShapes pointPoint.createSegment().update	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Absolute end points and the model frame; the line rebuilt in that frame; a rejected update changes nothing.
+GetPoint1Abs	37	rust/src/assets/point_point.rs PointPointShape::point1_abs	createAssetShapes pointPoint.createSegment().getPoint1Abs	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Equal to the compiled point after each update.
+GetPoint2Abs	38	rust/src/assets/point_point.rs PointPointShape::point2_abs	createAssetShapes pointPoint.createSegment().getPoint2Abs	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Equal to the compiled point after each update.
+class ChApi ChVisualShapeSegment	52	rust/src/assets/point_point.rs PointPointKind::Segment	createAssetShapes pointPoint.createSegment	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — One segment between the end points, also for coincident points.
+class ChApi ChVisualShapeSpring	61	rust/src/assets/point_point.rs PointPointKind::Spring	createAssetShapes pointPoint.createSpring	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — The CPU helix of UpdateLineGeometry for four parameter sets, with zero resolution and negative radius. The VSG helix is rust/src/render/shapes.rs unit_spring.
+ChVisualShapeSpring(double mradius = 0.05, int mresolution = 65, double mturns = 5.)	63	rust/src/assets/point_point.rs PointPointShape::spring	createAssetShapes pointPoint.createSpring	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Defaults 0.05, 65 and 5; resolution up to 2^18 and one above refused.
+GetRadius	64	rust/src/assets/point_point.rs PointPointShape::radius	createAssetShapes pointPoint.createSpring().getRadius	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Read back for each spring.
+GetResolution	65	rust/src/assets/point_point.rs PointPointShape::resolution	createAssetShapes pointPoint.createSpring().getResolution	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Read back for each spring.
+GetTurns	66	rust/src/assets/point_point.rs PointPointShape::turns	createAssetShapes pointPoint.createSpring().getTurns	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Read back for each spring.
+SetGeometryUpdatesDisabled	69	rust/src/assets/point_point.rs PointPointShape::set_geometry_updates_disabled	createAssetShapes pointPoint.createSpring().setGeometryUpdatesDisabled	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — The compiled line stays the initial zero-length segment while the points move.
+class ChApi ChVisualShapeRotSpring	83	rust/src/assets/point_point.rs RotSpringShape	createAssetShapes pointPoint.createRotSpring	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — 16 updates of the compiled spiral, four radii and resolutions including zero. The spiral is rust/src/render/camera.rs rotational_spring.
+ChVisualShapeRotSpring(double radius, int resolution = 65)	85	rust/src/assets/point_point.rs RotSpringShape::new	createAssetShapes pointPoint.createRotSpring	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — Radius and resolution read back; a non-finite radius refused.
+Update	87	rust/src/assets/point_point.rs RotSpringShape::update	createAssetShapes pointPoint.createRotSpring().update	rust/tests/assets_point_point.rs + rust/tests/assets_point_point.mjs — The ChLinkRSDA angle in rad; a non-finite angle leaves the spiral unchanged.

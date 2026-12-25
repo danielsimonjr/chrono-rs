@@ -1,7 +1,7 @@
 //! Replay of `fea-reissner-plastic.csv`, written by `src/tests/rust/fea-reissner-plastic.sh` from the compiled
 //! `ChMaterialShellReissner`, `ChPlasticityReissner` (its finite-difference tangent and `CreatePlasticityData`) and
 //! `ChShellReissnerInternalData`. Chrono has no concrete plasticity model for this shell, so the generator derives a
-//! test model from `ChPlasticityReissner`; [`Cap`] below is the same model.
+//! test model from `ChPlasticityReissner`; `StressCap` of the crate is the same model.
 //!
 //! Tolerance, declared before the comparison: each record passes when
 //! `max|got - want| <= 1e-11 * max(1, max|want|)`. The finite-difference tangent divides stress differences by the
@@ -10,7 +10,7 @@
 //! noise reaches about 5e-12 of the record scale: the measured worst error is 5.1e-12, half the bound.
 use chrono_rs::shell_reissner::{
     finite_difference_tangent, Elasticity, Error, InternalData, Material, Matrix12, Plasticity,
-    Strain12, RETURN_ITERATIONS, RETURN_TOLERANCE,
+    Strain12, StressCap, RETURN_ITERATIONS, RETURN_TOLERANCE,
 };
 
 #[path = "common/replay.rs"]
@@ -19,44 +19,12 @@ use replay::{close, parse, Report};
 
 const TOL: f64 = 1e-11;
 
-/// The test model of the generator: the stress vector is scaled back to the length `sy (1 + h acc)`.
-struct Cap {
-    sy: f64,
-    h: f64,
-}
-
-impl Plasticity for Cap {
-    fn return_mapping(
-        &self,
-        elasticity: &Elasticity,
-        strain: &Strain12,
-        data: &InternalData,
-        z_inf: f64,
-        z_sup: f64,
-        angle: f64,
-    ) -> Result<(Strain12, InternalData, bool), Error> {
-        let s = elasticity.stress(strain, z_inf, z_sup, angle);
-        let length2 = |v: &[f64]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-        let norm =
-            (length2(&s[0..3]) + length2(&s[3..6]) + length2(&s[6..9]) + length2(&s[9..12])).sqrt();
-        let limit = self.sy * (1.0 + self.h * data.accumulated);
-        if norm <= limit {
-            return Ok((s, *data, false));
-        }
-        let f = limit / norm;
-        let updated = InternalData {
-            accumulated: data.accumulated + (norm - limit) / norm,
-        };
-        Ok((s.map(|v| v * f), updated, true))
-    }
-}
-
 #[test]
 fn reissner_plasticity_matches_chrono() {
     let rows = parse(include_str!("fea-reissner-plastic.csv"));
     let mut worst = Report::default();
     let mut counts = [0usize; 6];
-    let mut case: Option<(Material, Cap, [f64; 3])> = None;
+    let mut case: Option<(Material, StressCap, [f64; 3])> = None;
     let mut plastic_seen = [0usize; 2];
     for (code, r) in &rows {
         counts[*code as usize] += 1;
@@ -71,10 +39,7 @@ fn reissner_plasticity_matches_chrono() {
                 let m = Material::new(0., e, None).unwrap();
                 case = Some((
                     m,
-                    Cap {
-                        sy: r[10],
-                        h: r[11],
-                    },
+                    StressCap::new(r[10], r[11]).unwrap(),
                     [r[12], r[13], r[14]],
                 ));
             }
@@ -180,9 +145,18 @@ fn reissner_plasticity_matches_chrono() {
 }
 
 #[test]
+fn stress_cap_rejects_bad_limits() {
+    assert!(StressCap::new(0., 0.).is_none());
+    assert!(StressCap::new(1e3, -0.5).is_none());
+    assert!(StressCap::new(f64::NAN, 0.).is_none());
+    let cap = StressCap::new(3e3, 0.5).unwrap();
+    assert_eq!((cap.yield_norm(), cap.hardening()), (3e3, 0.5));
+}
+
+#[test]
 fn bad_strains_are_refused() {
     let m = Material::new(0., Elasticity::isotropic(2e9, 0.3, 1., 0.1).unwrap(), None).unwrap();
-    let model = Cap { sy: 1e3, h: 0. };
+    let model = StressCap::new(1e3, 0.).unwrap();
     let mut strain = [0.; 12];
     strain[7] = f64::INFINITY;
     let data = InternalData::default();

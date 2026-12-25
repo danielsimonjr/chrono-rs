@@ -1,0 +1,8 @@
+render 0
+render_fps 120
+camera_vertical Z
+camera_location 0 -1 0
+camera_target 0 0 0
+enable_shadows 1
+write_images 0
+image_type bmp

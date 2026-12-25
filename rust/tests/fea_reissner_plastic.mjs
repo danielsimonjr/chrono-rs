@@ -1,7 +1,7 @@
-// fea-reissner-plastic.csv replayed through WebAssembly. A plasticity model of the Reissner layer is a Rust trait
-// implementation, which cannot cross the WebAssembly boundary, and Chrono has no concrete model; so this replay runs the
-// elastic layer law through the Wasm material (the result of ComputeStress and ComputeStiffnessMatrix without internal
-// data) and applies the generator's test model and Chrono's forward-difference tangent on top of the Wasm elastic stress.
+// fea-reissner-plastic.csv replayed through WebAssembly. Chrono has no concrete plasticity model for the Reissner
+// layer, so the generator derives a stress cap from ChPlasticityReissner; plasticMaterial runs the same model in Rust
+// (StressCap): ComputeStressWithReturnMapping, the forward-difference ComputeStiffnessMatrixElastoplastic, the
+// ChShellReissnerInternalData of the point and CreatePlasticityData, and the elastic dispatch without data.
 // Tolerance as in the native test, declared before the comparison: max|a - b| <= 1e-11 max(1, max|expected|) per record.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -13,31 +13,8 @@ const TOLERANCE = 1e-11;
 const shell = await createReissnerShell(wasm);
 
 let layer;
-const elastic = strain => shell.material(layer.spec, { zInf: layer.zInf, zSup: layer.zSup, angle: layer.angle, strain });
-// The test model of the generator: the stress vector is scaled back to the length sy (1 + h acc).
-function model(strain, acc) {
-    const s = elastic(strain).stress;
-    const l2 = k => s[k] * s[k] + s[k + 1] * s[k + 1] + s[k + 2] * s[k + 2];
-    const norm = Math.sqrt(l2(0) + l2(3) + l2(6) + l2(9));
-    const limit = layer.sy * (1.0 + layer.h * acc);
-    if (norm <= limit) return { stress: s, acc, plastic: false };
-    const f = limit / norm;
-    return { stress: s.map(v => v * f), acc: acc + (norm - limit) / norm, plastic: true };
-}
-// ChPlasticityReissner::ComputeStiffnessMatrixElastoplastic.
-function tangent(strain, acc) {
-    const base = model(strain, acc);
-    if (!base.plastic) return elastic(strain).stiffness;
-    const k = new Array(144);
-    const s0 = strain.slice();
-    for (let i = 0; i < 12; i++) {
-        s0[i] += 1e-6;
-        const s1 = model(s0, acc).stress;
-        for (let r = 0; r < 12; r++) k[12 * r + i] = (1.0 / 1e-6) * (s1[r] - base.stress[r]);
-        s0[i] -= 1e-6;
-    }
-    return k;
-}
+const plastic = (strain, data) => shell.plasticMaterial(layer.spec, { zInf: layer.zInf, zSup: layer.zSup,
+    angle: layer.angle, strain, plasticity: { yieldNorm: layer.sy, hardening: layer.h }, data });
 
 const counts = {};
 for (const [code, ...r] of await rows(new URL("fea-reissner-plastic.csv", import.meta.url))) {
@@ -52,15 +29,37 @@ for (const [code, ...r] of await rows(new URL("fea-reissner-plastic.csv", import
     } else if (code === 3) {
         const label = `case ${r[0]} acc ${r[13]}`;
         const strain = r.slice(1, 13);
-        const m = model(strain, r[13]);
+        const m = plastic(strain, { accumulated: r[13] });
         assert.equal(m.plastic, r[14] === 1, `${label} plastic flag`);
         check(`${label} stress`, m.stress, r.slice(15, 27), 0, TOLERANCE);
-        check(`${label} acc`, [m.acc], [r[27]], 0, TOLERANCE);
-        check(`${label} K`, tangent(strain, r[13]), r.slice(28, 172), 0, TOLERANCE);
-        const e = elastic(strain);
+        check(`${label} acc`, [m.data.accumulated], [r[27]], 0, TOLERANCE);
+        check(`${label} K`, m.stiffness, r.slice(28, 172), 0, TOLERANCE);
+        // Without internal data the material takes the elastic path.
+        const e = plastic(strain, null);
+        assert.equal(e.data, null, `${label} no data`);
+        assert.equal(e.plastic, false);
         check(`${label} elastic stress`, e.stress, r.slice(172, 184), 0, TOLERANCE);
-        check(`${label} elastic K`, e.stiffness, r.slice(184, 328), 0, TOLERANCE);
+    } else if (code === 4) {
+        const data = plastic(new Array(12).fill(0), null).createData(r[1]);
+        check(`case ${r[0]} data`, data.map(d => d.accumulated), r.slice(2, 2 + r[1]), 0, TOLERANCE);
+    } else if (code === 5) {
+        const m = plastic(new Array(12).fill(0), null);
+        assert.deepEqual([m.returnTolerance, m.returnIterations], [r[0], r[1]]);
     }
 }
 assert.deepEqual([counts[1], counts[3], counts[4], counts[5]], [3, 36, 3, 1]);
+// The elastic tangent of the dispatch without data matches the elastic material.
+const strain = [1e-4, 0, 0, 0, 2e-4, 0, 0, 0, 0, 0, 0, 0];
+const e = plastic(strain, null);
+const ref = shell.material(layer.spec, { zInf: layer.zInf, zSup: layer.zSup, angle: layer.angle, strain });
+assert.deepEqual(e.stiffness, Array.from(ref.stiffness));
+// Rejections.
+assert.throws(() => shell.plasticMaterial(layer.spec, { zInf: layer.zInf, zSup: layer.zSup, strain,
+    plasticity: { yieldNorm: 0 } }), RangeError);
+assert.throws(() => shell.plasticMaterial(layer.spec, { zInf: layer.zInf, zSup: layer.zSup, strain,
+    plasticity: { yieldNorm: 1e3, hardening: -1 } }), RangeError);
+assert.throws(() => shell.plasticMaterial(layer.spec, { zInf: layer.zInf, zSup: layer.zSup, strain,
+    plasticity: { yieldNorm: 1e3, sy: 1 } }), RangeError);
+assert.throws(() => plastic(strain, { accumulated: NaN }), RangeError);
+assert.throws(() => plastic(strain.slice(1), null), RangeError);
 console.log(`fea-reissner-plastic: ${stats.compared} values, worst relative error ${stats.worst}`);

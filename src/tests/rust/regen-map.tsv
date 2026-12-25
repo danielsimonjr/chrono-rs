@@ -234,6 +234,10 @@ core-utils.csv	core-utils		cpp.csv
 assets-color.csv	assets-color		cpp.csv
 assets-data-shapes.csv	assets-data-shapes		cpp.csv
 assets-material.csv	assets-material		cpp.csv
+assets-point-point.csv	assets-point-point		cpp.csv
+assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
+assets-visual-settings.txt	assets-visual-settings		cpp.txt
+assets-visual-model.txt	assets-visual-model		cpp.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv
@@ -297,6 +301,8 @@ euler-stiff.csv	euler-frame		euler-stiff.csv
 euler-support.csv	euler-frame		euler-support.csv
 euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
+exchange-writer-csv-delimiter.txt	exchange-text		writer-csv-delimiter.txt
+io-checkpoint-block.txt	io-checkpoint-block		cpp.txt
 exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-povray-names-files.txt	exchange-povray-names		povray-names-files.txt
 exchange-povray-names-program.csv	exchange-povray-names		povray-names-program.csv
@@ -447,6 +453,11 @@ fea-projected.csv	fea-projected		cpp.csv
 fea-rebound.csv	fea-plane	--rebound	cpp.csv
 fea-reissner-plastic.csv	fea-reissner-plastic		reissner-plastic.csv
 fea-seam.csv	fea-seam		cpp.csv
+fea-sections-builder.csv	fea-sections		fea-sections-builder.csv
+fea-sections-cosserat.csv	fea-sections		fea-sections-cosserat.csv
+fea-sections-misc.csv	fea-sections		fea-sections-misc.csv
+fea-sections-shape.csv	fea-sections		fea-sections-shape.csv
+fea-sections-tapered.csv	fea-sections		fea-sections-tapered.csv
 fea-smc-face.csv	fea-smc-face		cpp.csv
 fea-smc-laws.csv	fea-smc-laws		cpp.csv
 fea-smc-linked.csv	fea-smc-linked		cpp.csv
@@ -755,6 +766,7 @@ pjacobi-rigid.csv	pjacobi-rigid		cpp.csv
 pjacobi-stack.csv	pjacobi-stack		cpp.csv
 pjacobi.csv	pjacobi		cpp.csv
 planar-hull.csv	core-planar		planar-hull.csv
+planar-hull-methods.csv	core-planar		planar-hull-methods.csv
 precice-adapter.csv	precice-adapter		precice-adapter.csv
 precice-output.csv	precice-output		precice-output.csv
 precice-mbs.csv	precice-mbs		precice-mbs.csv
