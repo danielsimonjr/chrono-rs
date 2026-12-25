@@ -65,6 +65,18 @@ async function scene() {
     world.setCollisionClock(() => { if (++reads === 2) world.contactManifolds(); return reads; });
     assert.throws(() => world.contacts(), RangeError);
     assert.throws(() => world.setCollisionClock(1), RangeError);
+    // A query at the last reading writes over the buffer of the contacts, not over the contacts.
+    reads = 0;
+    world.setCollisionClock(() => { if (++reads === 3) world.collisionLines(7); return reads; });
+    assert.deepEqual(world.contacts(), plain);
+    // A clock without a time leaves the times.
+    const times = world.collisionTimers();
+    for (const n of [1, 2, 3]) {
+        reads = 0;
+        world.setCollisionClock(() => ++reads === n ? NaN : reads);
+        assert.throws(() => world.contacts(), RangeError);
+        assert.deepEqual(world.collisionTimers(), times);
+    }
     world.setCollisionClock(null);
     assert.deepEqual(world.contacts(), plain);
 }

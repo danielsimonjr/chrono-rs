@@ -4457,17 +4457,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         contacts() {
             if (!collisionClock) return readContacts(wasm.contact_geometry(), 13);
-            const start = collisionClock();
+            const start = readTime(collisionClock);
             check(wasm.contact_geometry_pairs());
-            const middle = collisionClock();
+            const middle = readTime(collisionClock);
             const size = wasm.contact_geometry_staged();
+            check(size >= 0);
+            // The last reading can use the world, which writes over the contacts.
+            const copy = size ? geometryResult(wasm, size) : null;
+            const end = readTime(collisionClock);
             collisionSeconds.broad += Math.max(0, middle - start) * 1e-3;
-            collisionSeconds.narrow += Math.max(0, collisionClock() - middle) * 1e-3;
-            return readContacts(size, 13);
+            collisionSeconds.narrow += Math.max(0, end - middle) * 1e-3;
+            return readContacts(size, 13, copy);
         },
         // GetTimerCollisionBroad and GetTimerCollisionNarrow (s) of ChCollisionSystemBullet. The module reads no clock:
         // setCollisionClock takes a function that returns milliseconds, such as () => performance.now(), read between
-        // the two phases of contacts(), whose times add up until ResetTimers; a step is not timed. null removes it.
+        // the two phases of contacts(), whose times add up until ResetTimers; a step is not timed. null removes it. A
+        // clock that throws or gives no number ends contacts() with the times as before it.
         setCollisionClock(read) {
             check(read === null || typeof read === "function");
             collisionClock = read;
@@ -13508,6 +13513,13 @@ function writeBytes(wasm, bytes, suffix) {
     const buffer = new Uint8Array(wasm.memory.buffer, offset, size);
     buffer.set(bytes);
     if (suffix) buffer.set(suffix, bytes.length);
+}
+
+// A reading of a clock given by the caller, ms.
+function readTime(clock) {
+    const now = clock();
+    check(Number.isFinite(now));
+    return now;
 }
 
 function geometryResult(wasm, count) {
