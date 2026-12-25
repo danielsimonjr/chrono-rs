@@ -84,9 +84,19 @@ for (const [name, options] of Object.entries(systems)) {
 
 // Damaged bytes are rejected, and the raw loader keeps the network. Every instance stays below 96 MiB.
 const raw = (await WebAssembly.instantiate(wasm, {})).exports;
-assert.equal(raw.checkpoint_save(5), 0);  // no network
+assert.equal(raw.peri_checkpoint(0), -1);  // no network
+assert.equal(raw.checkpoint_save(5), 0);  // peri_checkpoint reads the pages
 assert.equal(raw.peri_info(), -1);
-const read = size => new Uint8Array(raw.memory.buffer, raw.checkpoint_buffer() >>> 0, size).slice();
+const save = instance => {
+    const pages = [];
+    let size = 0, count;
+    do {
+        count = instance.peri_checkpoint(size);
+        pages.push(new Uint8Array(instance.memory.buffer, instance.checkpoint_buffer() >>> 0, count).slice());
+        size += count;
+    } while (count === 4 * 2 ** 20);
+    return new Uint8Array(Buffer.concat(pages));
+};
 const n = 100000, side = 100;  // 100 x 100 x 10 nodes 1 m apart
 const offset = (raw.mesh_values(8 * n) >>> 0) / 8;
 const values = new Float64Array(raw.memory.buffer);
@@ -95,9 +105,8 @@ for (let i = 0; i < n; ++i) {
 }
 const bonds = raw.peri_new(2e3, 1, 1.5, 0, 1e30, 0, 0, 0);  // the 18 neighbors within 1.5 m, less the surface
 assert.ok(bonds > 8e5 && bonds <= 1e6, `${bonds} bonds`);
-const size = raw.checkpoint_save(5);
+const bytes = save(raw), size = bytes.length;
 assert.ok(size > 18 * bonds);
-const bytes = read(size);
 const load = (instance, data) => {
     const at = instance.input_buffer(data.length) >>> 0;  // can grow the memory
     new Uint8Array(instance.memory.buffer, at, data.length).set(data);
@@ -106,8 +115,7 @@ const load = (instance, data) => {
 const megabytes = [raw.memory.buffer.byteLength / 2 ** 20];
 // Two networks of this size do not fit in one instance: rejected, and the first one stays.
 assert.equal(load(raw, bytes), -1);
-assert.equal(raw.checkpoint_save(5), size);
-assert.deepEqual(read(size), bytes);
+assert.ok(Buffer.from(save(raw)).equals(bytes));
 megabytes.push(raw.memory.buffer.byteLength / 2 ** 20);
 // A new instance takes it and steps; a damaged file then leaves a network as it is.
 const fresh = (await WebAssembly.instantiate(wasm, {})).exports;
@@ -121,7 +129,7 @@ const small = (await createPeridynamics(wasm, { horizon, gravity, contact, ...sy
 const third = (await WebAssembly.instantiate(wasm, {})).exports;
 assert.equal(load(third, small), 73);
 assert.equal(load(third, broken), -1);
-assert.equal(third.checkpoint_save(5), small.length);
+assert.ok(Buffer.from(save(third)).equals(small));
 assert.equal(load(third, small), 73);
 megabytes.push(third.memory.buffer.byteLength / 2 ** 20);
 await assert.rejects(resumePeridynamics(wasm, broken));

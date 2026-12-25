@@ -8763,12 +8763,12 @@ export async function createPeridynamicsMaterials(source) {
 }
 
 // Several matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is a ChMatterPeriBB
-// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
+// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s (0.001), an optional horizon of its
 // nodes in m (the cloud horizon by default) and the indices of its nodes, or carries one of linearElastic, springs,
 // liquid and implicit instead of young (see createPeridynamics). With an implicit part (ChMatterPeriBBimplicit) each
 // step is linearly implicit and `implicit` may set its PSOR { tolerance, maxIterations }. A `horizon` (m) on every
 // node, with no cloud or part horizon, gives each node its own (System::new_composite_with_horizons): a pair bonds
-// within the horizon of its lower-index node and its per-axis broadphase boxes; each
+// within the mean of its two horizons, or with `compiledHorizons` as ChMatterPeri::AddProximity does; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
 export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit,
@@ -9044,6 +9044,25 @@ export async function resumePeridynamics(source, bytes) {
     return peridynamicsHandle(source, wasm);
 }
 
+// The checkpoint of the peridynamic system that `wasm` holds, read in pages of 4 MiB until a shorter one.
+function peridynamicsBytes(wasm) {
+    const pages = [];
+    let size = 0, count;
+    do {
+        count = wasm.peri_checkpoint(size);
+        check(count >= 0);
+        if (count) pages.push(readBytes(wasm, count));
+        size += count;
+    } while (count === 4 * 2 ** 20);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const page of pages) {
+        bytes.set(page, at);
+        at += page.length;
+    }
+    return bytes;
+}
+
 // The methods of a peridynamic system that `wasm` holds.
 function peridynamicsHandle(source, wasm) {
     check(wasm.peri_info() === 7);
@@ -9060,11 +9079,11 @@ function peridynamicsHandle(source, wasm) {
     return {
         // The whole state as bytes for resumePeridynamics(), broken bonds included.
         checkpoint() {
-            return saveCheckpoint(wasm, 5);
+            return peridynamicsBytes(wasm);
         },
         // An independent copy in a new Wasm instance. The C++ copies share their nodes and matters.
         async clone() {
-            return resumePeridynamics(source, saveCheckpoint(wasm, 5));
+            return resumePeridynamics(source, peridynamicsBytes(wasm));
         },
         step(dt, loads = []) {
             check(Number.isFinite(dt) && dt > 0 && (loads?.length === 0 || loads?.length === 3 * n));
@@ -9165,11 +9184,12 @@ function peridynamicsHandle(source, wasm) {
             });
         },
         // The sizes that ChPeridynamics reports: GetNnodes, GetNumCoordsPosLevel, GetNumConstraints, unbroken bonds
-        // and GetNproximities.
+        // and GetNproximities, null for more pairs than one search takes.
         counts() {
             check(wasm.peri_counts() === 5);
             const [nodes, coordinates, constraints, unbroken, proximities] = geometryResult(wasm, 5);
-            return { nodes, coordinates, constraints, bonds: unbroken, proximities };
+            return { nodes, coordinates, constraints, bonds: unbroken,
+                proximities: proximities < 0 ? null : proximities };
         },
         // The node pairs [a, b] with overlapping boxes in the last search (System::proximities).
         proximities() {

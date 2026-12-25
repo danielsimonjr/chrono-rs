@@ -1,12 +1,29 @@
 //! Counts, proximities, node removal and surfaces of the network.
 use super::{view::write, MODEL};
-use crate::{peridynamics::System, wasm::geometry::INPUT};
+use crate::{
+    peridynamics::System,
+    wasm::geometry::{DATA, INPUT},
+};
 
-/// [System::checkpoint] of the network, for `checkpoint_save(5)`.
-pub(in crate::wasm) fn save() -> Option<Vec<u8>> {
-    // The bytes of an earlier save are dropped before the new ones exist.
+/// Bytes of one page of [peri_checkpoint].
+const FILE_PAGE: usize = 4 << 20;
+
+/// The next 4 MiB of [System::checkpoint] from byte `start`, in the
+/// `checkpoint_buffer`. Returns the byte count, which is less than 4 MiB on
+/// the last page and 0 past the end, or -1 without a network. The pages of
+/// one file are read without another call that changes the network.
+#[no_mangle]
+pub extern "C" fn peri_checkpoint(start: u32) -> i32 {
+    // The largest network leaves no room for the values that built it.
     INPUT.take();
-    MODEL.with_borrow(|slot| slot.as_ref()?.checkpoint())
+    DATA.take();
+    let page = MODEL.with_borrow(|slot| slot.as_ref()?.checkpoint_page(start as usize, FILE_PAGE));
+    let Some(page) = page else {
+        return -1;
+    };
+    let count = page.len() as i32;
+    INPUT.set(page);
+    count
 }
 
 /// Most bytes that a checkpoint and the network it replaces may take as
@@ -16,13 +33,14 @@ const LOAD_LIMIT: usize = 40_000_000;
 
 /// Replace the network by that of a checkpoint, for `checkpoint_load(5)`.
 /// Returns the bond count, or -1 with the network unchanged for invalid
-/// bytes or beyond [LOAD_LIMIT].
-pub(in crate::wasm) fn load(bytes: &[u8]) -> i32 {
+/// bytes or beyond [LOAD_LIMIT]. The bytes are freed in both cases, so that
+/// the next step has room.
+pub(in crate::wasm) fn load(bytes: Vec<u8>) -> i32 {
     let held = MODEL.with_borrow(|slot| slot.as_ref().map_or(0, System::checkpoint_bound));
     if bytes.len() > LOAD_LIMIT || held > LOAD_LIMIT - bytes.len() {
         return -1;
     }
-    let Some(model) = System::from_checkpoint(bytes) else {
+    let Some(model) = System::from_checkpoint(&bytes) else {
         return -1;
     };
     let count = model.bonds().len() as i32;
@@ -58,22 +76,22 @@ pub extern "C" fn peri_info() -> i32 {
 const PAIR_PAGE: usize = 100_000;
 
 /// [crate::peridynamics::System::counts]: nodes, coordinates, constraints,
-/// unbroken bonds and proximities. Returns 5, or -1 without a network or for
-/// more pairs than the search takes.
+/// unbroken bonds and proximities, -1 for more pairs than the search takes.
+/// Returns 5, or -1 without a network.
 #[no_mangle]
 pub extern "C" fn peri_counts() -> i32 {
     MODEL.with_borrow(|slot| {
-        let Some(Ok(c)) = slot.as_ref().map(|m| m.counts()) else {
+        let Some(c) = slot.as_ref().map(System::counts) else {
             return -1;
         };
         let values = [
-            c.nodes,
-            c.coordinates,
-            c.constraints,
-            c.bonds,
+            Some(c.nodes),
+            Some(c.coordinates),
+            Some(c.constraints),
+            Some(c.bonds),
             c.proximities,
         ];
-        write(5, values.into_iter().map(|v| v as f64))
+        write(5, values.into_iter().map(|v| v.map_or(-1., |v| v as f64)))
     })
 }
 

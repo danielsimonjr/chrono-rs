@@ -18,6 +18,8 @@
 # ChMatterPeriLiquid the second step after it crashes: ComputeForces enters the node
 # again without its pointer (ChMatterPeriLinearElastic.cpp:62,
 # ChMatterPeriLiquid.cpp:40), which ComputeForcesReset dereferences.
+# Scene 8: as scene 5 with max_stretch 0.002, so bonds break before and after
+# the removal, those of node 7 included.
 # A removal before step 1 has no defined result: the ChNodePeri constructor
 # leaves vol_accumulator uninitialized (ChNodePeri.cpp:26).
 # Rows of 11 columns (unused ones 0): scene, step, kind, then
@@ -25,6 +27,9 @@
 #   GetNproximities, bonds in the map, GetNnodes of the matter;
 # kind 1, one per node: node, position, velocity, x of F_peridyn;
 # kind 2, one per bond of the map at step 0: a, b.
+# The bonds lie in a map with the node addresses as keys, so the order of the
+# sums, and with it the last digits, changes from run to run: two runs differ
+# by at most about 1e-14.
 # The counts of step k come from the search at the start of that step, those
 # of step 0 from SetupInitialBonds.
 set -euo pipefail
@@ -129,6 +134,7 @@ int main(){
     {Scene<ChMatterPeriBB> s; brittle(s); s.start(false); s.run(5,true);}
     {Scene<ChMatterPeriSprings> s; s.matter->k=100; s.matter->r=1; s.start(false); s.run(6,true);}
     {Scene<ChMatterPeriBBimplicit> s; brittle(s); s.start(false); s.run(7,true);}
+    {Scene<ChMatterPeriBB> s; brittle(s); s.matter->max_stretch=.002; s.start(false); s.run(8,true);}
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PERIDYNAMICS \

@@ -60,6 +60,10 @@ fn matter(scene: usize) -> Matter {
             damping: 1.,
             max_stretch: None,
         }),
+        8 => Matter::Brittle(Material {
+            max_stretch: 0.002,
+            ..BRITTLE
+        }),
         _ => Matter::Brittle(BRITTLE),
     }
 }
@@ -103,9 +107,9 @@ fn system(scene: usize) -> System {
 #[test]
 fn counts_and_motion_match_the_compiled_container() {
     let rows = rows();
-    assert_eq!(rows.len(), 1931);
+    assert_eq!(rows.len(), 2175);
     let mut worst = 0f64;
-    for scene in 0..8 {
+    for scene in 0..9 {
         let mut model = system(scene);
         // A liquid part keeps no bonds: its neighbors are the proximities
         // within the horizon.
@@ -127,10 +131,11 @@ fn counts_and_motion_match_the_compiled_container() {
             if step == 5 && scene >= 5 {
                 model.remove_node(0, 7, true).unwrap();
             }
+            let mut broken = 0;
             if step > 0 {
-                model.step(DT, &[]).unwrap();
+                broken = model.step(DT, &[]).unwrap();
             }
-            let counts = model.counts().unwrap();
+            let counts = model.counts();
             let row = select(&rows, scene, step, 0)[0];
             assert_eq!(counts.nodes as f64, row[0]);
             assert_eq!(counts.coordinates as f64, row[1]);
@@ -138,12 +143,16 @@ fn counts_and_motion_match_the_compiled_container() {
             if step > 0 {
                 assert_eq!(counts.constraints as f64, row[2], "scene {scene}");
             }
-            assert_eq!(counts.bonds as f64, if scene == 2 { 0. } else { row[4] });
+            // The C++ map drops a bond at the evaluation after the one that
+            // breaks it (ChMatterPeriBB.cpp:97, 106).
+            let map = (counts.bonds + broken) as f64;
+            assert_eq!(map, if scene == 2 { 0. } else { row[4] });
             assert_eq!(model.parts()[0].nodes.len() as f64, row[5]);
             // The C++ broadphase counts pairs of slightly enlarged boxes. No
             // pair of these scenes lies between the two sizes.
             assert_eq!(
-                counts.proximities as f64, row[3],
+                counts.proximities.unwrap() as f64,
+                row[3],
                 "scene {scene} step {step}"
             );
             for (i, node) in model.nodes().iter().enumerate() {
@@ -269,6 +278,47 @@ fn rejected_removals_leave_the_system_unchanged() {
     let g = Vec3::ZERO;
     let mut single = System::new(cloud(true), BRITTLE, 1.5, g).unwrap();
     assert_eq!(single.remove_node(0, 7, false), Err(Error::InvalidInput));
+}
+
+/// Without the heavy node 1 the family volume of the close pair 0, 2 drops
+/// from 1e6 to 2 m3 and its stiffness 12 E / (W L^2) overflows: the bonds
+/// that the removal took from the list are back in their places.
+#[test]
+fn a_removal_with_forces_that_are_not_finite_is_undone() {
+    let node = |x: f64, y: f64, volume: f64| Node {
+        position: Vec3::new(x, y, 0.),
+        velocity: Vec3::ZERO,
+        volume,
+        fixed: false,
+        boundary: false,
+    };
+    let nodes = vec![
+        node(0., 0., 1.),
+        node(1., 0., 1e6),
+        node(0., 0.01, 1.),
+        node(1., 1., 1.),
+        node(9., 0., 1.),
+        node(9., 1., 1.),
+    ];
+    let part = Part {
+        matter: Matter::Brittle(Material {
+            young: 1e304,
+            density: 1.,
+            damping: 0.,
+            max_stretch: 1.,
+        }),
+        nodes: (0..6).collect(),
+        horizon: None,
+    };
+    let g = Vec3::ZERO;
+    let mut model = System::new_composite(nodes, vec![1.; 6], vec![part], 1.1, g).unwrap();
+    let pairs: Vec<_> = model.bonds().iter().map(|b| (b.a, b.b)).collect();
+    assert_eq!(pairs, [(0, 1), (0, 2), (1, 2), (1, 3), (4, 5)]);
+    let before = model.clone();
+    assert_eq!(model.remove_node(0, 1, false), Err(Error::NumericalFailure));
+    assert_eq!(model, before);
+    model.remove_node(0, 4, false).unwrap();
+    assert_eq!(model.bonds(), &before.bonds()[..4]);
 }
 
 /// The bonds of six nodes of mixed horizons, listed in the order `rank`, as

@@ -13,7 +13,7 @@ use crate::{
     },
     physics::{contact_material::ContactMaterialNsc, Nsc},
 };
-pub(super) use container::{load as load_checkpoint, save as save_checkpoint};
+pub(super) use container::load as load_checkpoint;
 use std::cell::RefCell;
 
 thread_local! {

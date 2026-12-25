@@ -9,7 +9,7 @@ const wasm = await WebAssembly.compile(await readFile(
 const csv = await readFile(process.argv[3] ?? new URL("peri-container.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const TOLERANCE = 1e-11;  // absolute, in m and m/s, as in peri_container.rs
-assert.equal(rows.length, 1931);
+assert.equal(rows.length, 2175);
 const select = (scene, step, kind) => rows.filter(r => r[0] === scene && r[1] === step && r[2] === kind)
     .map(r => r.slice(3));
 
@@ -18,7 +18,7 @@ const implicit = { implicit: { young: 2e3, damping: 0.002 } };
 const laws = [brittle, implicit,
     { liquid: { density: 1, viscosity: 0.01, pressureStiffness: 0.5, compiledQuirks: true } },
     { linearElastic: { young: 2e3, poisson: 0.3 } }, brittle, brittle, { springs: { stiffness: 100, damping: 1 } },
-    implicit];
+    implicit, { ...brittle, maxStretch: 0.002 }];
 const contact = { radius: 0.1, friction: 0.6 };
 const cloud = boundary => Array.from({ length: 18 }, (_, i) => {
     const position = [i % 3, Math.floor(i / 3) % 3, Math.floor(i / 9)];
@@ -33,7 +33,7 @@ const make = (scene, members = all) => createPeridynamicsComposite(wasm, { nodes
     ...(laws[scene].implicit ? { implicit: { tolerance: 1e-15, maxIterations: 20000 } } : {}) });
 
 let worst = 0;
-for (let scene = 0; scene < 8; ++scene) {
+for (let scene = 0; scene < 9; ++scene) {
     const sim = await make(scene, scene === 4 ? all.filter(i => i !== 4 && i !== 7) : all);
     const listed = select(scene, 0, 2).map(r => r.slice(0, 2));
     if (scene !== 2) assert.deepEqual(sim.state().bonds.map(b => [b.a, b.b]), listed);
@@ -42,7 +42,7 @@ for (let scene = 0; scene < 8; ++scene) {
     assert.ok(listed.every(p => near.has(String(p))));
     for (let step = 0; step <= 8; ++step) {
         if (scene >= 5 && step === 5) sim.removeNode(7, { compiledQuirks: true });
-        if (step) sim.step(1 / 256);
+        const broken = step ? sim.step(1 / 256) : 0;
         const counts = sim.counts();
         const [count] = select(scene, step, 0);
         assert.equal(counts.nodes, count[0]);
@@ -51,7 +51,8 @@ for (let scene = 0; scene < 8; ++scene) {
         if (step) assert.equal(counts.constraints, count[2]);
         assert.equal(counts.proximities, count[3], `scene ${scene} step ${step}`);
         assert.equal(sim.proximities().length, counts.proximities);
-        assert.equal(counts.bonds, scene === 2 ? 0 : count[4]);
+        // The C++ map drops a bond one evaluation after it breaks (ChMatterPeriBB.cpp:97, 106).
+        assert.equal(counts.bonds + broken, scene === 2 ? 0 : count[4]);
         const expected = select(scene, step, 1);
         sim.state().nodes.forEach((node, i) => [...node.position, ...node.velocity].forEach((x, k) => {
             const e = Math.abs(x - expected[i][k + 1]);
@@ -124,7 +125,9 @@ assert.equal(raw.peri_proximities(700000, 100000), 2 * (pairs - 700000));
 assert.equal(raw.peri_proximities(0xffffffff, 100000), 0);
 assert.equal(raw.peri_counts(), 5);
 assert.ok(grid(46) > 1e6);  // more pairs than one search takes
-assert.equal(raw.peri_counts(), -1);
+assert.equal(raw.peri_counts(), 5);  // the other counts stay readable
+assert.deepEqual([...new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, 5)],
+    [46 ** 3, 3 * 46 ** 3, 0, 3 * 46 * 46 * 45, -1]);
 assert.equal(raw.peri_proximities(0, 1), -1);
 const bytes = raw.memory.buffer.byteLength;
 assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);

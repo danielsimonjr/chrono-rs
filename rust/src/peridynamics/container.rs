@@ -39,9 +39,11 @@ pub struct Counts {
     /// rows of the next step.
     pub constraints: usize,
     /// Bonds that are not broken. A liquid part keeps none.
+    /// ChMatterPeri::GetNbonds also counts those that the last step broke.
     pub bonds: usize,
-    /// GetNproximities(): see [System::proximities].
-    pub proximities: usize,
+    /// GetNproximities(): see [System::proximities]. `None` when that search
+    /// fails for too many pairs.
+    pub proximities: Option<usize>,
 }
 
 /// A node that ChMatterPeri::RemoveNode took from its matter with its bonds
@@ -58,10 +60,10 @@ pub(super) struct Leak {
 }
 
 impl System {
-    /// Counts of the current state. Fails as [System::proximities] does.
-    pub fn counts(&self) -> Result<Counts, Error> {
+    /// Counts of the current state.
+    pub fn counts(&self) -> Counts {
         let bonds = self.bonds.iter().filter(|b| !b.broken);
-        Ok(Counts {
+        Counts {
             nodes: self.nodes.len(),
             coordinates: 3 * self.nodes.iter().filter(|n| !n.fixed).count(),
             constraints: bonds
@@ -69,8 +71,8 @@ impl System {
                 .filter(|b| self.matter_kind(b.material) == Some(MatterKind::Implicit))
                 .count(),
             bonds: bonds.count(),
-            proximities: self.proximities()?.len(),
-        })
+            proximities: self.proximities().ok().map(|pairs| pairs.len()),
+        }
     }
 
     /// The pairs of nodes with a collision model in the last search whose
@@ -162,48 +164,98 @@ impl System {
         if compiled_quirks && (crash || held > 1 || self.time == 0.) {
             return Err(Error::InvalidInput);
         }
-        let mut next = self.clone();
-        if let Law::Composite(parts, _) = &mut next.law {
-            parts[part].nodes.remove(place);
-        }
         if compiled_quirks {
             let volume = self.neighbor_volume(part, i, &self.fresh_fractures);
-            next.leaks.push(Leak {
+            self.take_member(part, place);
+            self.leaks.push(Leak {
                 part,
                 node: i,
                 force: self.applied[i],
                 volume,
             });
-        } else {
-            let gone = |b: &Bond| b.material == part && (b.a == i || b.b == i);
-            let fresh = &self.fresh_breaks;
-            next.fresh_breaks.clear();
-            next.bonds.clear();
-            for (k, bond) in self.bonds.iter().enumerate() {
-                if gone(bond) {
-                    if !bond.fractured {
-                        next.damage.intact -= 1;
-                    } else {
-                        next.damage.fractured -= 1;
-                    }
-                    next.damage.broken -= usize::from(bond.broken);
-                    continue;
+            return match forces::evaluate(self) {
+                Ok(response) => {
+                    self.response = response;
+                    Ok(())
                 }
-                if fresh.binary_search(&k).is_ok() {
-                    next.fresh_breaks.push(next.bonds.len());
+                Err(error) => {
+                    self.leaks.pop();
+                    self.put_member(part, place, i);
+                    Err(error)
                 }
-                next.bonds.push(*bond);
-            }
-            next.fresh_fractures.clear();
-            let first = next.first_parts();
-            next.colliding[i] &= first[i].is_some();
-            if let Some(surfaces) = &mut next.surfaces {
-                surfaces.first = first;
-            }
+            };
         }
-        next.response = forces::evaluate(&next)?;
-        *self = next;
+        // The bonds change in place: a copy of the largest network does not
+        // fit in Wasm memory. `gone` holds what an error puts back.
+        self.take_member(part, place);
+        let mut gone = Vec::new();
+        let mut k = 0;
+        self.bonds.retain(|bond| {
+            let keep = bond.material != part || (bond.a != i && bond.b != i);
+            if !keep {
+                gone.push((k, *bond));
+            }
+            k += 1;
+            keep
+        });
+        let response = match forces::evaluate(self) {
+            Ok(response) => response,
+            Err(error) => {
+                self.put_bonds(&gone);
+                self.put_member(part, place, i);
+                return Err(error);
+            }
+        };
+        self.response = response;
+        for (_, bond) in &gone {
+            if bond.fractured {
+                self.damage.fractured -= 1;
+            } else {
+                self.damage.intact -= 1;
+            }
+            self.damage.broken -= usize::from(bond.broken);
+        }
+        self.fresh_breaks.retain_mut(|k| {
+            let before = gone.partition_point(|(g, _)| g < k);
+            let keep = gone.get(before).is_none_or(|(g, _)| g != k);
+            *k -= before;
+            keep
+        });
+        self.fresh_fractures.clear();
+        let first = self.first_parts();
+        self.colliding[i] &= first[i].is_some();
+        if let Some(surfaces) = &mut self.surfaces {
+            surfaces.first = first;
+        }
         Ok(())
+    }
+
+    fn take_member(&mut self, part: usize, place: usize) {
+        if let Law::Composite(parts, _) = &mut self.law {
+            parts[part].nodes.remove(place);
+        }
+    }
+
+    fn put_member(&mut self, part: usize, place: usize, node: usize) {
+        if let Law::Composite(parts, _) = &mut self.law {
+            parts[part].nodes.insert(place, node);
+        }
+    }
+
+    /// Put bonds back at their former indices, which increase.
+    fn put_bonds(&mut self, gone: &[(usize, Bond)]) {
+        let mut from = self.bonds.len();
+        self.bonds.extend(gone.iter().map(|(_, bond)| *bond));
+        let mut to = self.bonds.len();
+        for &(k, bond) in gone.iter().rev() {
+            while to > k + 1 {
+                to -= 1;
+                from -= 1;
+                self.bonds[to] = self.bonds[from];
+            }
+            to -= 1;
+            self.bonds[to] = bond;
+        }
     }
 
     /// The volumes of the neighbors of node `i` in `part` over the bonds

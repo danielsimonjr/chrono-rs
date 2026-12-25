@@ -17,6 +17,12 @@ const MAX_NODES: usize = if cfg!(target_arch = "wasm32") {
 } else {
     usize::MAX
 };
+/// Node indices of all parts, as peri_new_composite takes.
+const MAX_MEMBERS: usize = if cfg!(target_arch = "wasm32") {
+    1_000_000
+} else {
+    usize::MAX
+};
 
 fn put_option(w: &mut Writer, value: Option<f64>) -> Option<()> {
     w.bool(value.is_some())?;
@@ -234,10 +240,15 @@ fn get_law(r: &mut Reader<'_>, n: usize, horizon: f64) -> Option<Law> {
         4 => {
             let masses = values(r, n, true)?;
             let count = r.usize().filter(|c| *c <= MAX_PARTS)?;
+            let mut members = 0;
             let parts = list(r, count, |r| {
                 let matter = get_matter(r)?;
                 let horizon = get_option(r)?;
                 let count = r.count(4).filter(|c| *c <= n)?;
+                members += count;
+                if members.saturating_sub(MAX_MEMBERS) > 0 {
+                    return None;
+                }
                 let nodes = list(r, count, Reader::usize)?;
                 Some(Part {
                     matter,
@@ -410,6 +421,18 @@ impl System {
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.reserve(self.checkpoint_bound())?;
+        self.write(&mut w)?;
+        Some(w.finish())
+    }
+
+    /// The bytes `start` to `start + len` of [System::checkpoint], fewer at
+    /// its end and none past it. A whole file next to the largest network
+    /// does not fit in Wasm memory.
+    pub fn checkpoint_page(&self, start: usize, len: usize) -> Option<Vec<u8>> {
+        Writer::page(TAG, start, len, |w| self.write(w))
+    }
+
+    fn write(&self, w: &mut Writer) -> Option<()> {
         w.usize(self.nodes.len())?;
         for node in &self.nodes {
             w.vec3(node.position)?;
@@ -419,7 +442,7 @@ impl System {
         }
         w.f64(self.horizon)?;
         w.vec3(self.gravity)?;
-        put_law(&mut w, &self.law)?;
+        put_law(w, &self.law)?;
         w.usize(self.leaks.len())?;
         for leak in &self.leaks {
             w.u8(leak.part as u8)?;
@@ -439,14 +462,14 @@ impl System {
         if let Some(options) = &self.implicit {
             // Each implicit part of a composite has its own break stretch.
             let one = !matches!(self.law, Law::Composite(..));
-            put_option(&mut w, one.then_some(options.break_stretch))?;
+            put_option(w, one.then_some(options.break_stretch))?;
             w.f64(options.tolerance)?;
             w.usize(options.max_iterations)?;
         }
-        put_values(&mut w, self.reference_family.as_deref())?;
-        put_values(&mut w, self.horizons.as_deref())?;
+        put_values(w, self.reference_family.as_deref())?;
+        put_values(w, self.horizons.as_deref())?;
         w.bool(self.horizon_rule == HorizonRule::Compiled)?;
-        put_values(&mut w, self.collision_radii.as_deref())?;
+        put_values(w, self.collision_radii.as_deref())?;
         w.usize(self.linear_limits.len())?;
         for limits in &self.linear_limits {
             w.f64(limits.bulk_damping)?;
@@ -476,12 +499,12 @@ impl System {
             w.bool(self.surfaces.is_some())?;
             if let Some(surfaces) = &self.surfaces {
                 let mut materials = surfaces.materials.iter();
-                materials.try_for_each(|m| put_surface(&mut w, m))?;
+                materials.try_for_each(|m| put_surface(w, m))?;
                 surfaces.radii.iter().try_for_each(|&v| w.f64(v))?;
             }
             w.usize(self.obstacles.len())?;
             let mut bodies = self.obstacles.iter();
-            bodies.try_for_each(|b| put_obstacle(&mut w, b))?;
+            bodies.try_for_each(|b| put_obstacle(w, b))?;
             w.usize(self.impacts.len())?;
             for impact in &self.impacts {
                 w.usize(impact.a)?;
@@ -493,15 +516,14 @@ impl System {
         }
         w.bool(self.compiled_quirks)?;
         w.f64(self.time)?;
-        put_option(&mut w, self.damage.first_fracture_time)?;
-        put_option(&mut w, self.damage.first_break_time)?;
+        put_option(w, self.damage.first_fracture_time)?;
+        put_option(w, self.damage.first_break_time)?;
         self.volume_sizes.iter().try_for_each(|&v| w.f64(v))?;
         self.accelerations.iter().try_for_each(|&v| w.vec3(v))?;
         self.applied.iter().try_for_each(|&v| w.vec3(v))?;
         self.colliding.iter().try_for_each(|&v| w.bool(v))?;
-        put_indices(&mut w, &self.fresh_breaks)?;
-        put_indices(&mut w, &self.fresh_fractures)?;
-        Some(w.finish())
+        put_indices(w, &self.fresh_breaks)?;
+        put_indices(w, &self.fresh_fractures)
     }
 
     /// The system of [System::checkpoint]. `None` for a damaged file, an

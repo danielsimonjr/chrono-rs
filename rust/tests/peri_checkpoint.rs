@@ -125,12 +125,13 @@ fn a_restart_at_every_step_matches_the_compiled_container() {
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
     let mut compared = 0;
-    for scene in 0..8usize {
+    for scene in 0..9usize {
         let matter = match scene {
             1 | 7 => implicit(1e30, 1e30),
             2 => Matter::Liquid(liquid(true)),
             3 => Matter::Linear(LINEAR),
             6 => Matter::Springs(springs(None)),
+            8 => Matter::Brittle(brittle(0.002)),
             _ => Matter::Brittle(brittle(1e30)),
         };
         let mut parts = whole(matter);
@@ -159,7 +160,7 @@ fn a_restart_at_every_step_matches_the_compiled_container() {
             }
         }
     }
-    assert_eq!(compared, 8 * 8 * 18 * 6);
+    assert_eq!(compared, 9 * 8 * 18 * 6);
 }
 
 #[test]
@@ -335,6 +336,52 @@ fn a_clone_is_independent_of_its_original() {
     assert_ne!(model, copy);
     model.step(DT, &[]).unwrap();
     assert_eq!(model, copy);
+}
+
+/// The bonds that the last step broke keep their identity when a removal
+/// renumbers the list: the loader rejects an index of an unbroken bond.
+#[test]
+fn a_removal_after_a_break_renumbers_the_broken_bonds() {
+    let parts = whole(Matter::Brittle(brittle(0.002)));
+    let mut model = composite(parts, true, 0.1);
+    while model.step(DT, &[]).unwrap() == 0 {}
+    // A node with a bond before the last broken one, which it does not hold.
+    let last = model.bonds().iter().rposition(|b| b.broken).unwrap();
+    let (a, b) = (model.bonds()[last].a, model.bonds()[last].b);
+    let mut ends = model.bonds()[..last].iter().map(|bond| bond.a);
+    let node = ends.find(|i| *i != a && *i != b).unwrap();
+    let broken = model.bonds().iter().filter(|b| b.broken);
+    let kept = broken.filter(|b| b.a != node && b.b != node).count();
+    model.remove_node(0, node, false).unwrap();
+    assert!(kept > 0 && model.damage().broken == kept);
+    let mut copy = restore(&model);
+    assert_eq!(copy, model);
+    copy.step(DT, &[]).unwrap();
+    model.step(DT, &[]).unwrap();
+    assert_eq!(copy, model);
+}
+
+/// Pages of any size join to the whole file, with the checksum cut at every
+/// place.
+#[test]
+fn pages_join_to_the_whole_file() {
+    let mut model = System::new(cloud(true, 0.1), brittle(0.004), 1.5, G).unwrap();
+    model.step(DT, &[]).unwrap();
+    let whole = model.checkpoint().unwrap();
+    let n = whole.len();
+    for size in [7, 100, n - 5, n - 4, n - 3, n - 1, n, n + 1] {
+        let mut joined: Vec<u8> = Vec::new();
+        loop {
+            let page = model.checkpoint_page(joined.len(), size).unwrap();
+            joined.extend(&page);
+            if page.len() < size {
+                break;
+            }
+        }
+        assert_eq!(joined, whole, "{size}");
+    }
+    assert_eq!(model.checkpoint_page(n + 9, 4), Some(vec![]));
+    assert_eq!(model.checkpoint_page(1, usize::MAX), None);
 }
 
 /// Byte offset of the first bond: envelope of 12 bytes, the nodes, horizon,
