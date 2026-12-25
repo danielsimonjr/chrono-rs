@@ -33,8 +33,8 @@ mod plasticity;
 pub use material::{Elasticity, Material, Matrix12, Strain12};
 pub use mesh::Mesh;
 pub use plasticity::{
-    finite_difference_tangent, InternalData, Plasticity, RETURN_ITERATIONS, RETURN_TOLERANCE,
-    TANGENT_STEP,
+    finite_difference_tangent, InternalData, Plasticity, StressCap, RETURN_ITERATIONS,
+    RETURN_TOLERANCE, TANGENT_STEP,
 };
 
 /// A matrix of 24 rows and columns: the degrees of freedom of the nodes A, B, C, D in turn,

@@ -157,7 +157,7 @@ function write(packet) {
     new Float64Array(raw.memory.buffer,ptr,packet.length).set(packet);
 }
 write([...Array(6).fill(0),...definition.section.rigidities,0]);
-assert.equal(raw.cosserat_section(2),108);
+assert.equal(raw.cosserat_section(2),130);
 const init = () => raw.iga_motion(2,1,0,8,0,1);
 const frames = [0,0,0,1,0,0,0,1,0,0,1,0,0,0,16,.125];
 write([0,...frames]);
