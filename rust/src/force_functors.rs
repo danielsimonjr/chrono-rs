@@ -202,6 +202,19 @@ impl ForceFunctor {
         self.kind
     }
 
+    /// How many numbers the tables of the functor hold.
+    pub fn numbers(&self) -> usize {
+        let of = |response: &Response| match response {
+            Response::Curve(rows) => 2 * rows.len(),
+            Response::Map { deformation, rows } => {
+                deformation.len() + rows.iter().map(Vec::len).sum::<usize>()
+            }
+            _ => 0,
+        };
+        let curves: usize = self.curves.iter().map(|c| 2 * c.len()).sum();
+        of(&self.law.spring) + of(&self.law.damper) + curves
+    }
+
     /// The C++ class name, as `exportJSON` writes it under "type".
     pub fn type_name(&self) -> &'static str {
         match self.kind {

@@ -96,8 +96,20 @@ const big = t.nonlinearSpringDamperForce(line, line);
 big.addPointK(1e6, 1);
 assert.throws(() => big.addPointK(2e6, 1), RangeError);
 assert.ok(big.exportJSON().length > 2_000_000);
+// Values that take no place in a table pass at the limit, and equal curves replace the earlier ones without end.
+big.setPreload(3);
+assert.throws(() => big.enableStops(0.1, 0.9), RangeError);
 const memory = t.memoryBytes();
 assert.ok(memory < 96 * 2 ** 20, `${memory}`);
+t.clear();
+const curve = Array.from({ length: 30_000 }, (_, i) => [i, i]);
+const table = t.mapSpringDamperForce(), stopped = t.linearSpringForce(1);
+for (let i = 0; i < 20; i++) {
+    table.setDeformations(line.map(p => p[0] + i));
+    stopped.setStops(curve, curve);
+}
+assert.throws(() => stopped.setStops([...curve, ...line.slice(30_000)], [...curve, ...line.slice(30_000)]), RangeError);
+assert.equal(stopped.evaluateStops(1), 0);
 t.clear();
 for (let i = 0; i < 256; i++) t.linearDamperForce(i);
 assert.throws(() => t.linearDamperForce(1), RangeError);

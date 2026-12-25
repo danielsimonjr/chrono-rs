@@ -10,7 +10,8 @@ const MAX_FUNCTORS: usize = 256;
 const MAX_NUMBERS: usize = 200_000;
 
 thread_local! {
-    /// The functors with the numbers that each has received for its tables.
+    /// The functors with the numbers that each holds in its tables, and one
+    /// more.
     static FUNCTORS: RefCell<Vec<(ForceFunctor, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -79,7 +80,8 @@ pub extern "C" fn force_functor_create(kind: u32, n: usize, m: usize) -> u32 {
             return u32::MAX;
         };
         FUNCTORS.with_borrow_mut(|all| {
-            all.push((functor, values.len()));
+            let size = functor.numbers() + 1;
+            all.push((functor, size));
             all.len() as u32 - 1
         })
     })
@@ -102,12 +104,19 @@ pub extern "C" fn force_functor_apply(handle: usize, operation: u32, n: usize) -
     DATA.with_borrow(|values| {
         FUNCTORS.with_borrow_mut(|all| {
             let used: usize = all.iter().map(|(_, size)| size).sum();
-            if used + values.len() > MAX_NUMBERS {
-                return false;
-            }
-            let Some((f, size)) = all.get_mut(handle) else {
+            let Some((held, size)) = all.get_mut(handle) else {
                 return false;
             };
+            let room = MAX_NUMBERS - (used - *size);
+            // Points extend a table in place; the operations 6 to 8 replace
+            // or extend whole tables, so a copy shows the size after them.
+            let mut copy = match operation {
+                3..=5 if *size + values.len() > room => return false,
+                6..=8 if values.len() > MAX_NUMBERS => return false,
+                6..=8 => Some(held.clone()),
+                _ => None,
+            };
+            let f = copy.as_mut().unwrap_or(held);
             let done = match (operation, values.as_slice()) {
                 (0, &[k]) => f.set_spring_coefficient(k),
                 (1, &[c]) => f.set_damping_coefficient(c),
@@ -126,10 +135,19 @@ pub extern "C" fn force_functor_apply(handle: usize, operation: u32, n: usize) -
                 (9, &[bump, rebound]) => f.set_stop_coefficients(bump, rebound),
                 _ => None,
             };
-            if done.is_some() && matches!(operation, 3..=6 | 8) {
+            if done.is_none() {
+                return false;
+            }
+            if let Some(copy) = copy {
+                let new = copy.numbers() + 1;
+                if new > room {
+                    return false;
+                }
+                (*held, *size) = (copy, new);
+            } else if matches!(operation, 3..=5) {
                 *size += values.len();
             }
-            done.is_some()
+            true
         })
     })
 }
