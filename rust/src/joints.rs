@@ -1532,7 +1532,7 @@ pub use lock::{
 pub use marker::{LineSegment, LinkParameters, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
-pub use motor_rotation::RotationSpeedLink;
+pub use motor_rotation::{motor_angle_wrapped, motor_num_turns, RotationSpeedLink};
 pub use violation::JointViolation;
 pub use AnchorReaction as UniversalReaction;
 

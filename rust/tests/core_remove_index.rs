@@ -61,4 +61,7 @@ fn body_list_positions_follow_the_compiled_removals() {
     // A removed body is not in the list and cannot be removed again.
     assert!(!sys.remove_body(0));
     assert!(!sys.body_list().contains(&0));
+    // ChSystem::RemoveAllBodies takes the rest, also after single removals.
+    assert!(sys.remove_all_bodies());
+    assert!(sys.body_list().is_empty());
 }

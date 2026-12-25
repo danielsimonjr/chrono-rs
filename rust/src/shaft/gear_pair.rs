@@ -68,6 +68,41 @@ impl ElasticGear {
             .then_some(if internal { -ratio } else { ratio })
     }
 
+    /// The ChShaftsElasticGear behind a compliant gear of [Link::elastic_gear]: `GetTeethStiffness`, `GetTeethDamping`,
+    /// `GetRestPhase` and `GetTransmissionRatio`, with `GetGearRadius1` given, because the link keeps the torsional
+    /// coefficients `k (Ra / ratio)²` and `d (Ra / ratio)²` and not the radius. None for another link, a phase on B, or a
+    /// radius that is not positive and finite.
+    pub fn of_link(link: Link, radius_a: f64) -> Option<Self> {
+        let Link::CompliantGear {
+            ratio,
+            stiffness,
+            damping,
+            phase_a,
+            phase_b,
+            compiled_quirks,
+            ..
+        } = link
+        else {
+            return None;
+        };
+        let lever = radius_a / ratio;
+        let scale = lever * lever;
+        let gear = Self {
+            stiffness: stiffness / scale,
+            damping: damping / scale,
+            radius_a,
+            ratio,
+            rest: phase_a,
+            compiled_quirks,
+        };
+        (radius_a.is_finite()
+            && radius_a > 0.
+            && phase_b == 0.
+            && gear.stiffness.is_finite()
+            && gear.damping.is_finite())
+        .then_some(gear)
+    }
+
     /// `GetGearRadius2`: `Ra · |1 / ratio|`, in m.
     pub fn radius_b(self) -> f64 {
         self.radius_a * (1. / self.ratio).abs()

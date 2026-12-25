@@ -4,6 +4,13 @@ use crate::geometry::{Aabb, Primitive};
 use crate::math::{Frame, Vec3};
 
 impl System {
+    /// `ChPhysicsItem::GetCenter` of body `id`: the midpoint (m, world axes) of its world bounds of
+    /// [Self::model_bounds], as the C++ takes the middle of GetTotalAABB. None for a body without collision geometry
+    /// or with collision off.
+    pub fn model_center(&self, id: usize) -> Result<Option<Vec3>, Error> {
+        Ok(self.model_bounds(id, false)?.map(|b| (b.min + b.max) * 0.5))
+    }
+
     /// Local REF bounds include every authored mesh vertex and omit collision
     /// padding. World bounds reflect a newly populated Bullet model at the
     /// current REF pose, including mesh sweep and any active NSC envelope.

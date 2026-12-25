@@ -22,13 +22,20 @@ impl Couplings {
     /// Save a coupled scene, including the last reactions. Links appended
     /// since the last successful solve need not have a reaction yet.
     pub fn checkpoint(&self, world: &System, train: &Train) -> Option<Vec<u8>> {
+        let mut w = Writer::new(TAG);
+        w.bytes(&world.checkpoint()?)?;
+        self.write(&mut w, world, train)?;
+        Some(w.finish())
+    }
+
+    /// The train, the links and the last reactions, for the bodies of `world`. A coupled scene and a system with
+    /// shafts share this record.
+    pub(crate) fn write(&self, w: &mut Writer, world: &System, train: &Train) -> Option<()> {
         if self.reactions.len() > self.links.len()
             || self.links.iter().any(|link| !link.valid(world, train))
         {
             return None;
         }
-        let mut w = Writer::new(TAG);
-        w.bytes(&world.checkpoint()?)?;
         w.bytes(&save_train(train)?)?;
         w.usize(self.links.len())?;
         for &link in &self.links {
@@ -95,13 +102,19 @@ impl Couplings {
         for (&link, &reaction) in self.links.iter().zip(&self.reactions) {
             w.f64(checked_reaction(link, reaction)?)?;
         }
-        Some(w.finish())
+        Some(())
     }
 
     /// Verify both nested checkpoints and every link before returning the scene.
     pub fn restore(bytes: &[u8]) -> Option<(Self, System, Train)> {
         let mut r = Reader::new(bytes, TAG)?;
         let world = System::from_checkpoint(r.bytes()?)?;
+        let (couplings, train) = Self::read(&mut r, &world)?;
+        r.done().then_some((couplings, world, train))
+    }
+
+    /// Read [Self::write], with every link checked against the bodies of `world` and the train.
+    pub(crate) fn read(r: &mut Reader<'_>, world: &System) -> Option<(Self, Train)> {
         let train = load(r.bytes()?)?;
         let count = r.count(1 + 2 * 4 + 3 * 8)?;
         let mut links = Vec::new();
@@ -154,7 +167,7 @@ impl Couplings {
                 }
                 _ => return None,
             };
-            if !link.valid(&world, &train) {
+            if !link.valid(world, &train) {
                 return None;
             }
             links.push(link);
@@ -168,8 +181,7 @@ impl Couplings {
         for &link in &links[..n] {
             reactions.push(checked_reaction(link, r.f64()?)?);
         }
-        r.done()
-            .then_some((Self { links, reactions }, world, train))
+        Some((Self { links, reactions }, train))
     }
 }
 
