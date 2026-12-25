@@ -57,6 +57,7 @@ pub use rig::{RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
 pub use rover::{RoverKind, RoverNode};
+pub(crate) use scm_terrain::swept_mesh;
 pub use scm_terrain::ScmTerrain;
 pub use tire_output::{tire_results, TireFiles};
 pub use wheeled_vehicle::{

@@ -7,8 +7,11 @@ use chrono_rs::{
     physics::Material,
     robot::{
         copter::Copter,
+        curiosity::{self, Chassis, Curiosity},
+        rover_parts::{RoverModel, WheelType},
         shapes::{PartShape, ShapeForm},
         turtlebot::{CollisionFamily, Meshes, Turtlebot},
+        viper::{self, Viper},
     },
 };
 
@@ -150,4 +153,81 @@ fn turtlebot_shapes() {
     ]
     .map(|f| f as u8);
     assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7]);
+}
+
+/// The switches of case `variant` of the generator, then its rows. The shapes name their files by the
+/// wheel type, so one mesh text serves every part.
+fn rover_case(name: &str, rover: &mut dyn RoverModel, variant: usize) {
+    let mesh = include_str!("../../data/robot/viper/col/viper_simplewheel.obj");
+    let (parts, wheel) = if name == "viper" { (17, 1) } else { (18, 12) };
+    let types = [
+        WheelType::RealWheel,
+        WheelType::SimpleWheel,
+        WheelType::CylWheel,
+    ];
+    rover.set_wheel_type(types[variant]);
+    assert!(rover.set_wheel_mesh(mesh));
+    if variant == 1 {
+        rover.set_wheel_visualization(false);
+        for part in 0..parts {
+            assert!(rover.set_part_mesh(part, mesh) && rover.enable_collision(part, true));
+        }
+        assert!(rover.enable_collision(wheel, false));
+    }
+    if variant == 2 {
+        rover.set_chassis_visualization(false);
+        rover.set_suspension_visualization(false);
+        assert!(rover.set_visualize(2, true) && rover.set_name(2, "arm"));
+    }
+    let name = format!("{name}-{variant}");
+    compare(&name, "0", &rover.visual_shapes());
+    compare(&name, "1", &rover.collision_shapes());
+    let names: Vec<_> = CSV
+        .lines()
+        .map(|l| l.split(',').collect::<Vec<_>>())
+        .filter(|v| v[0] == name && v[2] == "3")
+        .map(|v| v[3])
+        .collect();
+    let own: Vec<_> = (0..parts).filter_map(|i| rover.name(i)).collect();
+    assert_eq!(own, names);
+    for shape in rover.collision_shapes() {
+        assert_eq!(family(&name, shape.body), [0, 0x7fff, 1]);
+    }
+}
+
+#[test]
+fn rover_shapes_and_names() {
+    macro_rules! data {
+        ($file:literal) => {
+            include_str!(concat!("../../data/robot/", $file, ".obj"))
+        };
+    }
+    let viper_meshes = viper::Meshes {
+        chassis: data!("viper/col/viper_chassis"),
+        wheel: data!("viper/col/viper_wheel"),
+        upper_left: data!("viper/col/viper_L_up_sus"),
+        upper_right: data!("viper/col/viper_R_up_sus"),
+        lower_left: data!("viper/col/viper_L_bt_sus"),
+        lower_right: data!("viper/col/viper_R_bt_sus"),
+        upright_left: data!("viper/col/viper_L_steer"),
+        upright_right: data!("viper/col/viper_R_steer"),
+    };
+    let curiosity_meshes = curiosity::Meshes {
+        rocker_left: data!("curiosity/col/curiosity_F_L_arm"),
+        rocker_right: data!("curiosity/col/curiosity_F_R_arm"),
+        bogie_left: data!("curiosity/col/curiosity_B_L_arm"),
+        bogie_right: data!("curiosity/col/curiosity_B_R_arm"),
+        balancer: data!("curiosity/col/curiosity_balancer"),
+        bar_left: data!("curiosity/col/curiosity_bar_L"),
+        bar_right: data!("curiosity/col/curiosity_bar_R"),
+    };
+    let mode = || Viper::speed_driver(0., 0.);
+    for variant in 0..3 {
+        let mut rover = Viper::new(&viper_meshes, Vec3::ZERO, Quat::IDENTITY, mode()).unwrap();
+        rover_case("viper", &mut rover, variant);
+        let chassis = [Chassis::FullRover, Chassis::Scarecrow][variant / 2];
+        let at = (Vec3::ZERO, Quat::IDENTITY);
+        let mut rover = Curiosity::new(&curiosity_meshes, chassis, at.0, at.1, mode()).unwrap();
+        rover_case("curiosity", &mut rover, variant);
+    }
 }

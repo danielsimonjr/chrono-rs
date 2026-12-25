@@ -8,6 +8,7 @@
 #     Dimensions: side lengths of a box; radius of a sphere; radius and height of a cylinder; sweep radius of a collision
 #     mesh; unused values are 0.
 #   One row per body with a collision model: name, body index, 2, family, family mask, collision enabled.
+#   One row per rover part: name, body index, 3, part name (GetName).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -43,7 +44,8 @@ inline void Row(const std::string& name, int body, int layer, const char* kind, 
 }
 
 // Shapes of one body. A convex hull keeps its points and not its file, so its file field is empty.
-inline void Dump(const std::string& name, int index, const std::shared_ptr<ChBody>& body) {
+// `turn` is a transform that the vertices of the mesh already have.
+inline void Dump(const std::string& name, int index, const std::shared_ptr<ChBody>& body, const ChFrame<>* turn = nullptr) {
     std::cout << std::setprecision(17);
     if (body->GetVisualModel()) {
         for (const auto& item : body->GetVisualModel()->GetShapeInstances()) {
@@ -55,7 +57,7 @@ inline void Dump(const std::string& name, int index, const std::shared_ptr<ChBod
             } else if (auto ball = std::dynamic_pointer_cast<ChVisualShapeSphere>(item.shape)) {
                 Row(name, index, 0, "sphere", ChVector3d(ball->GetRadius(), 0, 0), item.frame);
             } else if (auto mesh = std::dynamic_pointer_cast<ChVisualShapeTriangleMesh>(item.shape)) {
-                Row(name, index, 0, "mesh", VNULL, item.frame);
+                Row(name, index, 0, "mesh", VNULL, turn ? *turn * item.frame : item.frame);
                 file = DataName(mesh->GetMesh()->GetFileName());
             } else {
                 throw std::runtime_error("unknown visual shape");
@@ -77,7 +79,7 @@ inline void Dump(const std::string& name, int index, const std::shared_ptr<ChBod
         } else if (auto ball = std::dynamic_pointer_cast<ChCollisionShapeSphere>(item.shape)) {
             Row(name, index, 1, "sphere", ChVector3d(ball->GetRadius(), 0, 0), item.frame);
         } else if (auto mesh = std::dynamic_pointer_cast<ChCollisionShapeTriangleMesh>(item.shape)) {
-            Row(name, index, 1, "mesh", ChVector3d(mesh->GetRadius(), 0, 0), item.frame);
+            Row(name, index, 1, "mesh", ChVector3d(mesh->GetRadius(), 0, 0), turn ? *turn * item.frame : item.frame);
             file = DataName(std::dynamic_pointer_cast<ChTriangleMeshConnected>(mesh->GetMesh())->GetFileName());
         } else if (std::dynamic_pointer_cast<ChCollisionShapeConvexHull>(item.shape)) {
             Row(name, index, 1, "hull", VNULL, item.frame);
@@ -128,6 +130,97 @@ int main() {
         Dump("turtlebot", i++, body);
 }
 CPP
+cat > "$out/rovers.cpp" <<'CPP'
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+#define private public
+#define protected public
+#include "chrono_models/robot/curiosity/Curiosity.h"
+#include "chrono_models/robot/viper/Viper.h"
+#undef private
+#undef protected
+#include "shapes.h"
+
+template <class Part>
+void DumpPart(const std::string& name, int& i, const std::shared_ptr<Part>& part) {
+    if (part->GetName() + "_body" != part->GetBody()->GetName())
+        throw std::runtime_error("body name");
+    Dump(name, i++, part->GetBody(), &part->m_mesh_xform);
+    std::cout << name << ',' << i - 1 << ",3," << part->GetName() << '\n';
+}
+
+// Cases: the default rover; the simple wheels with every part colliding and hidden wheels; the cylindrical wheels with only
+// the wheels visible (Curiosity: with the scarecrow chassis).
+void RunViper(int variant) {
+    using namespace viper;
+    ChSystemNSC sys;
+    Viper rover(&sys, static_cast<ViperWheelType>(variant));
+    rover.SetDriver(chrono_types::make_shared<ViperSpeedDriver>(0, 0));
+    std::vector<std::shared_ptr<ViperPart>> parts = {rover.m_chassis};
+    for (int w = 0; w < 4; ++w)
+        parts.insert(parts.end(), {rover.m_wheels[w], rover.m_upper_arms[w], rover.m_lower_arms[w], rover.m_uprights[w]});
+    if (variant == 1) {
+        rover.SetWheelVisualization(false);
+        for (auto& part : parts)
+            part->EnableCollision(true);
+        parts[1]->EnableCollision(false);
+    }
+    if (variant == 2) {
+        rover.SetChassisVisualization(false);
+        rover.SetSuspensionVisualization(false);
+        parts[2]->SetVisualize(true);
+        parts[2]->SetName("arm");
+    }
+    rover.Initialize(ChFrame<>());
+    const std::string name = "viper-" + std::to_string(variant);
+    int i = 0;
+    for (auto& part : parts)
+        DumpPart(name, i, part);
+    for (size_t k = 17; k < sys.GetBodies().size(); ++k)
+        Dump(name, int(k), sys.GetBodies()[k]);
+}
+
+void RunCuriosity(int variant) {
+    using namespace curiosity;
+    ChSystemNSC sys;
+    Curiosity rover(&sys, variant == 2 ? CuriosityChassisType::Scarecrow : CuriosityChassisType::FullRover, static_cast<CuriosityWheelType>(variant));
+    rover.SetDriver(chrono_types::make_shared<CuriositySpeedDriver>(0, 0));
+    std::vector<std::shared_ptr<CuriosityPart>> parts = {rover.m_chassis, rover.m_diff_bar};
+    for (int s = 0; s < 2; ++s)
+        parts.insert(parts.end(), {rover.m_rockers[s], rover.m_bogies[s], rover.m_diff_links[s], rover.m_rocker_uprights[s], rover.m_bogie_uprights[s]});
+    for (auto& wheel : rover.m_wheels)
+        parts.push_back(wheel);
+    if (variant == 1) {
+        rover.SetWheelVisualization(false);
+        for (auto& part : parts)
+            part->EnableCollision(true);
+        parts[12]->EnableCollision(false);
+    }
+    if (variant == 2) {
+        rover.SetChassisVisualization(false);
+        rover.SetSuspensionVisualization(false);
+        parts[2]->SetVisualize(true);
+        parts[2]->SetName("arm");
+    }
+    rover.Initialize(ChFrame<>());
+    const std::string name = "curiosity-" + std::to_string(variant);
+    int i = 0;
+    for (auto& part : parts)
+        DumpPart(name, i, part);
+}
+
+int main() {
+    SetChronoDataPath(CHRONO_DATA_DIR);
+    for (int variant = 0; variant < 3; ++variant) {
+        RunViper(variant);
+        RunCuriosity(variant);
+    }
+}
+CPP
 robot=$root/src/chrono_models/robot
 program() {
     local name=$1
@@ -138,5 +231,7 @@ program() {
 }
 program copter "$robot/copters/Little_Hexy.cpp"
 program turtlebot "$robot/turtlebot/Turtlebot.cpp"
+program rovers "$robot/viper/Viper.cpp" "$robot/curiosity/Curiosity.cpp"
 "$out/copter" > "$out/cpp.csv"
 "$out/turtlebot" >> "$out/cpp.csv"
+"$out/rovers" >> "$out/cpp.csv"

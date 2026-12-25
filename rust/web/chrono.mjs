@@ -24386,6 +24386,7 @@ const CURIOSITY_MESHES = ["rockerLeft", "rockerRight", "bogieLeft", "bogieRight"
 const VIPER_MESHES = ["chassis", "wheel", "upperLeft", "upperRight", "lowerLeft", "lowerRight", "uprightLeft", "uprightRight"];
 const ROVER_LINKS = ["revolute", "universal", "speedMotor", "angleMotor", "spring"];
 const ROVER_DRIVES = ["direct", "speed", "dcMotor"];
+const ROVER_WHEELS = ["real", "simple", "cylinder"];
 
 // Curiosity and Viper rovers: parts, links and the driver Update of the C++ classes.
 // `drive` is "direct", "speed" (with `ramp` in s and `speed` in rad/s) or "dcMotor".
@@ -24414,6 +24415,19 @@ async function createRover(source, kind, names, meshes, options) {
     const wheel = id => {
         check(Number.isInteger(id) && id >= 0 && id < wheels);
         return id;
+    };
+    const part = index => {
+        check(Number.isInteger(index) && index >= 0 && index < (kind === "viper" ? 17 : 18));
+        return index;
+    };
+    const turn = (what, index, on) => check(typeof on === "boolean" && wasm.rover_switch(what, index, on));
+    const text = (what, index, value) => {
+        const bytes = new TextEncoder().encode(value);
+        check(bytes.length <= 4 * 2 ** 20);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+        check(wasm.rover_set_text(what, index));
     };
     return {
         // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
@@ -24503,6 +24517,72 @@ async function createRover(source, kind, names, meshes, options) {
             const r = geometryResult(wasm, wasm.rover_steer_motor(motor));
             check(r.length === 2);
             return { angle: r[0], rate: r[1] };
+        },
+        // Mass of the rover and of one wheel in kg.
+        roverMass: () => wasm.rover_mass(false),
+        wheelMass: () => wasm.rover_mass(true),
+        // Steering angles left front, right front, left back and right back.
+        setSteeringAngles(angles) {
+            check(angles?.length === 4 && angles.every(Number.isFinite) && wasm.rover_steering_angles(...angles));
+        },
+        // Drive speeds, steering angles and lift angles of the four wheels of a Viper with the "direct" drive.
+        setDirectControl({ driveSpeeds, steerAngles, liftAngles }) {
+            const values = [driveSpeeds, steerAngles, liftAngles];
+            check(kind === "viper" && values.every(v => v?.length === 4 && v.every(Number.isFinite)));
+            writeVectors(wasm, wasm.mesh_values, values.flat());
+            check(wasm.viper_direct_control());
+        },
+        // Parts by their index in parts(): name, visualization and collision, as GetName, SetName, SetVisualize and
+        // EnableCollision. Only the wheels collide at first; another part collides once it has a mesh.
+        partName: index => readText(wasm, wasm.rover_text(2, part(index))),
+        setPartName(index, name) {
+            check(typeof name === "string");
+            text(0, part(index), name);
+        },
+        setVisualize: (index, on) => turn(0, part(index), on),
+        enableCollision: (index, on) => turn(1, part(index), on),
+        setChassisVisualization: on => turn(2, 0, on),
+        setWheelVisualization: on => turn(3, 0, on),
+        setSuspensionVisualization: on => turn(4, 0, on),
+        // Collision mesh (OBJ text) of one part or of all wheels. The wheels of a Curiosity collide after this call.
+        setPartMesh(index, mesh) {
+            check(typeof mesh === "string" && mesh.length > 0);
+            text(1, part(index), mesh);
+        },
+        setWheelMesh(mesh) {
+            check(typeof mesh === "string" && mesh.length > 0);
+            text(2, 0, mesh);
+        },
+        // Wheel type "real", "simple" or "cylinder": the mesh files that the shapes name.
+        setWheelType(type) {
+            check(ROVER_WHEELS.includes(type) && wasm.rover_wheel_type(ROVER_WHEELS.indexOf(type)));
+        },
+        // { body, kind, file, sweepRadius, position, rotation, color } with the file relative to the data directory.
+        visualShapes: () => JSON.parse(readText(wasm, wasm.rover_text(0, 0))),
+        collisionShapes: () => JSON.parse(readText(wasm, wasm.rover_text(1, 0))),
+        setWheelContactMaterial(material) {
+            check(wasm.rover_wheel_material(...robotMaterial(material, Math.fround(0.4))));
+        },
+        // Contacts of a ChSystemSMC in place of the ChSystemNSC ones.
+        useSmoothContacts() {
+            check(wasm.rover_smooth());
+        },
+        // SetChassisFixed of a Viper, FixChassis of a Curiosity.
+        fixChassis: on => turn(5, 0, on),
+        // Locks the rocker and bogie joints of a Curiosity at their current angles.
+        fixSuspension: on => turn(6, 0, on),
+        // A fixed floor of 20 m x 20 m with its top at the world height `height`, the last body of the system.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.rover_floor(height, ...robotMaterial(material, Math.fround(0.4))));
+        },
+        contacts: () => robotContacts(wasm, wasm.rover_contacts()),
+        // Iterations of the solver with non-smooth contacts, 1 to 4096.
+        setSolverIterations(iterations) {
+            check(Number.isInteger(iterations) && iterations > 0 && iterations <= 4096 && wasm.rover_iterations(iterations));
+        },
+        // Force in N at a world point and torque in N m on one part for the next step.
+        applyLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] }) {
+            check(wasm.rover_load(part(index), ...vector(force), ...vector(point), ...vector(torque)));
         },
     };
 }

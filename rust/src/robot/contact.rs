@@ -23,6 +23,9 @@ pub const ENVELOPE: f64 = 0.01;
 pub const MARGIN: f64 = 0.005;
 /// Side and thickness of a floor box.
 const FLOOR: (f64, f64) = (20., 1.);
+/// Mass of a floor box with a density of 1000 kg/m^3. A smooth contact reads the
+/// mass of a fixed body too.
+const FLOOR_MASS: f64 = 4e5;
 
 /// Contact material of `DefaultContactMaterial` for NSC contacts: friction 0.4
 /// in single precision and restitution 0.
@@ -39,7 +42,11 @@ pub fn default_material() -> Material {
 /// `ChCollisionShapeTriangleMesh` give it. Triangles without an area make no
 /// contact and are left out. `None` for text that is not a usable mesh.
 pub fn collision_mesh(text: &str) -> Option<CollisionMesh> {
-    let mesh = ConnectedAsset::from_obj(text, false, false).ok()?.mesh;
+    collision_surface(&ConnectedAsset::from_obj(text, false, false).ok()?.mesh)
+}
+
+/// Collision mesh of a surface without its triangles that have no area.
+pub(crate) fn collision_surface(mesh: &TriangleMesh) -> Option<CollisionMesh> {
     let vertices = mesh.vertices().to_vec();
     let faces = mesh
         .faces()
@@ -86,7 +93,7 @@ pub fn floor(up: Vec3, under: Vec3, height: f64, material: Material) -> Option<B
     let (side, thickness) = FLOOR;
     let at = under + up * (height - 0.5 * thickness - under.dot(up));
     let lengths = Vec3::new(side, side, side) - up * (side - thickness);
-    let mut floor = Body::cuboid(1., at, lengths).ok()?;
+    let mut floor = Body::cuboid(FLOOR_MASS, at, lengths).ok()?;
     floor.fixed = true;
     floor.material = material;
     Some(floor)

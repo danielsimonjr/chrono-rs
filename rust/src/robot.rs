@@ -7,6 +7,7 @@ pub(crate) mod motor;
 pub mod part;
 pub mod robosimian;
 pub mod rover;
+pub mod rover_parts;
 pub(crate) mod rover_step;
 pub mod shapes;
 pub mod turtlebot;

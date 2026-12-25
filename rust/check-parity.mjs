@@ -411,8 +411,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             continue;
         }
         if (name === "robot-shapes") {
-            // Robot and case, body and layer; a shape row then has its kind, 14 numbers and the mesh file (empty for other shapes).
+            // Robot and case, body and layer; a shape row then has its kind, 14 numbers and the mesh file (empty for other shapes); layer 3 holds the part name.
             const [robot, body, layer, ...rest] = fields;
+            if (layer === "3") {
+                assert.ok(/^[a-z0-9-]+$/.test(robot) && /^\d+$/.test(body) && rest.length === 1 && /^[A-Za-z_ ]+$/.test(rest[0]), "Invalid robot part row");
+                continue;
+            }
             const numbers = layer === "2" ? rest : rest.slice(1, -1);
             assert.ok(/^[a-z0-9-]+$/.test(robot) && /^\d+$/.test(body) && /^[012]$/.test(layer) &&
                 numbers.length === (layer === "2" ? 3 : 14) && numbers.every(x => x.trim() && Number.isFinite(Number(x))) &&

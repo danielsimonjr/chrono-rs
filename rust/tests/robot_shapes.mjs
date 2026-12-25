@@ -2,7 +2,7 @@
 // declared before the comparison: every value is a constant or one product of trigonometric functions.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createCopter, createTurtlebot } from "../web/chrono.mjs";
+import { createCopter, createCuriosity, createTurtlebot, createViper } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -60,4 +60,41 @@ function compare(name, layer, shapes) {
     compare("turtlebot", "1", robot.collisionShapes());
     assert.deepEqual(robot.collisionFilters().map(f => [f.family, f.mask, Number(f.enabled)]),
         rows.filter(v => v[0] === "turtlebot" && v[2] === "2").map(v => v.slice(3).map(Number)));
+}
+
+// Rovers: the cases of the generator. The shapes name their files by the wheel type, so one mesh serves every part.
+const col = (rover, file) => readFile(new URL(`../../data/robot/${rover}/col/${rover}_${file}.obj`, import.meta.url), "utf8");
+const load = async (rover, files) => Object.fromEntries(await Promise.all(Object.entries(files)
+    .map(async ([key, file]) => [key, await col(rover, file)])));
+const viperMeshes = await load("viper", { chassis: "chassis", wheel: "wheel", upperLeft: "L_up_sus", upperRight: "R_up_sus",
+    lowerLeft: "L_bt_sus", lowerRight: "R_bt_sus", uprightLeft: "L_steer", uprightRight: "R_steer" });
+const curiosityMeshes = await load("curiosity", { rockerLeft: "F_L_arm", rockerRight: "F_R_arm", bogieLeft: "B_L_arm",
+    bogieRight: "B_R_arm", balancer: "balancer", barLeft: "bar_L", barRight: "bar_R" });
+const mesh = await col("viper", "simplewheel");
+for (const [kind, parts, wheel] of [["viper", 17, 1], ["curiosity", 18, 12]]) {
+    for (const [variant, type] of ["real", "simple", "cylinder"].entries()) {
+        const robot = kind === "viper" ? await createViper(module, viperMeshes)
+            : await createCuriosity(module, curiosityMeshes, { chassis: variant === 2 ? "scarecrow" : "full" });
+        robot.setWheelType(type);
+        robot.setWheelMesh(mesh);
+        if (variant === 1) {
+            robot.setWheelVisualization(false);
+            for (let i = 0; i < parts; i++) {
+                robot.setPartMesh(i, mesh);
+                robot.enableCollision(i, true);
+            }
+            robot.enableCollision(wheel, false);
+        }
+        if (variant === 2) {
+            robot.setChassisVisualization(false);
+            robot.setSuspensionVisualization(false);
+            robot.setVisualize(2, true);
+            robot.setPartName(2, "arm");
+        }
+        const name = `${kind}-${variant}`;
+        compare(name, "0", robot.visualShapes());
+        compare(name, "1", robot.collisionShapes());
+        assert.deepEqual(Array.from({ length: parts }, (_, i) => robot.partName(i)),
+            rows.filter(v => v[0] === name && v[2] === "3").map(v => v[3]));
+    }
 }

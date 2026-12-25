@@ -34,11 +34,15 @@
 //! and each spring a linear spring between the two points. A steering or
 //! lift angle beyond [`MAX_MOTOR_ANGLE`] is not stepped.
 
-pub use super::rover_step::{default_system, MAX_MOTOR_ANGLE, SHAFT_INERTIA};
 use super::{
     part::{self, PartState},
     rover::{DriveMode, Link, LinkKind, RoverCommand, RoverControl, VIPER},
+    rover_parts::{Role, RoverParts},
     rover_step::{Angle, RoverSystem},
+};
+pub use super::{
+    rover_parts::{RoverModel, WheelType},
+    rover_step::{default_system, MAX_MOTOR_ANGLE, SHAFT_INERTIA},
 };
 use crate::{
     kinematics::MovingFrame,
@@ -272,7 +276,24 @@ impl Viper {
         } else {
             LinkKind::Revolute
         };
-        let mut rs = RoverSystem::new(system, first, 17, speed);
+        let mut shapes = RoverParts::new("viper");
+        shapes.push("chassis", "viper_chassis", Role::Chassis, false);
+        for (i, wheel) in ["wheel_LF", "wheel_RF", "wheel_LB", "wheel_RB"]
+            .into_iter()
+            .enumerate()
+        {
+            let side = i % 2;
+            let suspension = [
+                ("upper_arm", ["viper_L_up_sus", "viper_R_up_sus"]),
+                ("lower_arm", ["viper_L_bt_sus", "viper_R_bt_sus"]),
+                ("upright", ["viper_L_steer", "viper_R_steer"]),
+            ];
+            shapes.push(wheel, "", Role::Wheel, side == 0);
+            for (name, files) in suspension {
+                shapes.push(name, files[side], Role::Suspension, false);
+            }
+        }
+        let mut rs = RoverSystem::new(system, first, shapes, 17, speed);
         let mut links = Vec::with_capacity(28);
         let (mut steer, mut lift, mut springs) = ([0; 4], [0; 4], [0; 4]);
         let failed = ViperError::Assembly;
@@ -328,7 +349,7 @@ impl Viper {
             links.push(spring);
         }
         rs.shafts(-Vec3::Z).ok_or(failed)?;
-        Ok(Viper {
+        let mut viper = Viper {
             parts,
             links,
             control,
@@ -337,7 +358,11 @@ impl Viper {
             steer,
             lift,
             springs,
-        })
+        };
+        viper
+            .set_wheel_mesh(meshes.wheel)
+            .then_some(viper)
+            .ok_or(ViperError::Mesh("wheel"))
     }
 
     /// Speed driver of `ViperSpeedDriver(ramp, speed)`.
@@ -561,5 +586,15 @@ impl Viper {
     /// Length, rate and force of the suspension spring of `wheel`.
     pub fn spring_state(&self, wheel: Wheel) -> Option<crate::physics::SpringState> {
         self.state.system.spring_state(self.springs[wheel as usize])
+    }
+}
+
+impl RoverModel for Viper {
+    fn state(&self) -> &RoverSystem {
+        &self.state
+    }
+
+    fn state_mut(&mut self) -> &mut RoverSystem {
+        &mut self.state
     }
 }

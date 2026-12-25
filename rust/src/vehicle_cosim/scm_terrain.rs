@@ -160,7 +160,7 @@ impl ScmTerrain {
 /// winding. The cylinders and spheres are not modelled: in the gap that the
 /// moved copies leave at a convex edge the ray meets the face itself, up to
 /// `radius / |n_z|` above the C++ hit.
-fn swept_mesh(vertices: &[Vec3], faces: &[[usize; 3]], radius: f64) -> Option<Mesh> {
+pub(crate) fn swept_mesh(vertices: &[Vec3], faces: &[[usize; 3]], radius: f64) -> Option<Mesh> {
     let mut points = Vec::with_capacity(vertices.len() + 6 * faces.len());
     points.extend_from_slice(vertices);
     let mut triangles = Vec::with_capacity(3 * faces.len());
