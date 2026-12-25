@@ -989,9 +989,21 @@ The NSC contact row follows ChContactNSC::ContIntLoadConstraint_C. A contact bou
 
 `Body::applied_force_local_to_wrench_parent` and `Body::applied_force_parent_to_wrench_parent` are the two wrench functions of ChBodyFrame: a force in N at a point in m, both in body axes or both in world coordinates, becomes the force and its moment about the body origin in world axes. `Body::point_local_to_parent`, `point_parent_to_local`, `direction_local_to_parent` and `direction_parent_to_local` map points and directions between the body frame and the world. `accumulate_force` and `accumulate_torque` use the same functions, so an accumulator keeps the force in world axes and the torque in body axes, as in C++. A copied body starts with no accumulators, as ChBodyFrame documents; a `System` clone keeps them. In Wasm, `world.bodyFrame(body, force, point)` returns the same values. [core_body_frame.rs](tests/core_body_frame.rs) and [core_body_frame.mjs](tests/core_body_frame.mjs) replay 9 poses with a tolerance of 1e-14 times (1 + |value|); Chrono rotates with the frame matrix and Rust with the quaternion.
 
+The frame setters of ChBodyAuxRef and the assignments of ChBodyFrame are `Body::set_coordsys` (SetCoordsys, SetRot with a quaternion, SetFrameCOMToAbs), `set_rotation_matrix`, `set_rot_dt`, `set_angular_velocity_local`, `set_coordsys_dt`, `set_moving_frame` (operator= with a ChFrameMoving) and `assign_frame` (operator= with a ChFrame, which zeroes the angular rates and keeps the linear ones). The body stores the angular velocity and acceleration in world axes; a new rotation keeps the quaternion derivatives, as ChFrame::SetRot does, so the world rates follow the new rotation: set the angular velocity after the rotation to give it in world axes. The reference frame is the center-of-mass frame times `reference_to_com` and moves with each setter. After a setter that keeps the derivative of another rotation, dot(q, q̇) is not zero and ChFrameMoving::PointSpeedLocalToParent (ChFrameMoving.h:330) adds 2 dot(q, q̇) R p to the speed of the reference point p until the next step; `System::reference_moving_frame` (`referenceFrame`) gives the rigid speed, or the compiled one with `CompiledQuirks::rotation_rate_along` (`setCompiledQuirks({ rotationRateAlong: true })`). In Wasm: `setCoordsys`, `setFrameComToAbs`, `setRotationMatrix`, `setRotDt`, `setAngularVelocityLocal`, `setCoordsysDt`, `setMovingFrame`, `assignFrame` and `frameComToReference`. [core_body_motion.rs](tests/core_body_motion.rs) and [core_body_motion.mjs](tests/core_body_motion.mjs) replay 60 rows of the compiled ChBodyAuxRef and ChBody with a tolerance of 1e-14 times (1 + |value|). After a rotation the C++ keeps a quaternion derivative with a part along the quaternion; ChFrameMoving::PointSpeedLocalToParent then adds `2 dot(q, q̇) R p` to the speed of a body point, which the angular velocity does not give. The body keeps only the angular velocity, and the replays remove that term from the reference speed of the C++ and check that it appears in the 20 rows where it should.
+
 ### Removing bodies and links
 
 `System::remove_body` (`removeBody`) is ChSystem::RemoveBody, and `remove_joint`, `remove_spring` and `remove_torsion` (`removeJoint`, `removeSpring`, `removeTorsion`) are RemoveLink for the three lists of links. A ChSystem erases the item, which moves the later items of its list; here the index of a removed item stays reserved, so every other index and handle remains valid. `System::body` returns None for a removed body, JavaScript refuses its handle, and collision detection, ray casts, sensors and mass properties leave it out. A body that a link, a load, a bushing, a hydraulic actuator, a wheel or SCM terrain of the system uses cannot be removed: remove the links first. ChSystem has no such check. After `remove_joint` the explicit timesteppers refuse the system, because they take distance joints only. `body_counts` and `link_count` (`itemCounts`) are the counts of ChSystem, and `System::clear` is ChSystem::Clear. Checkpoints keep the removals. A body added during a run takes part in contacts at once, without the ChCollisionSystem::BindItem that C++ needs. The [reference](tests/core-remove.csv) agrees to 4.6e-13. `remove_all_links` and `remove_all_bodies` (`removeAllLinks`, `removeAllBodies`) are ChSystem::RemoveAllLinks and RemoveAllBodies: every link not yet removed, and every body, which is refused without a change while a link or another item still uses one of them; [core_remove_all.rs](tests/core_remove_all.rs) and [core_remove_all.mjs](tests/core_remove_all.mjs) replay [core-remove-all](tests/core-remove-all.csv) with a tolerance of 1e-12 (largest error 2.2e-14). `System::body_list` (`bodyList`) is ChAssembly::GetBodies: the bodies that were not removed in the order in which they were added, so the position of a body in it is its position in the C++ list after the same removals, while its index stays. ChSystem::AddBody gives a body added after a removal the list size as ChBody::GetIndex (ChSystem.cpp:179), which can be the index of a body still in the list; here the index of a new body is never used before. [core_remove_index.rs](tests/core_remove_index.rs) and [core_remove_index.mjs](tests/core_remove_index.mjs) replay [core-remove-index](tests/core-remove-index.csv) exactly, with removals at the start, the middle and the end.
+
+### Shafts of a system
+
+`System::add_shaft` (`addShaft`) is ChSystem::AddShaft: the shafts of a system step with its bodies in one solve, the coupled solve of `coupled::Couplings`, which joins the rows of the shafts, of the shaft links (`add_shaft_link`, `addShaftGear`: a ChShaftsCouple that ChSystem::Add takes) and of the shaft-to-body constraints (`add_shaft_coupling`, `addShaftBodyRotation`, `addShaftBodyTranslation`) to the rigid rows. `remove_shaft` keeps the index reserved and refuses a shaft that a shaft item uses, which the C++ would leave with a dangling shaft; `remove_all_shafts` removes the shafts with their items. `search_shaft`, `shaft_ids` (GetShafts) and `shaft_counts` follow ChAssembly; shafts do not sleep. `System::checkpoint` holds the train with its links, reactions, names and removed indices and restarts bit for bit. A system with shafts refuses the timestepper types other than the default, `step_filtered` and the coupled step of another train. The Wasm system train is apart from the standalone shaft train of `createSystem` that the vehicle code steps. [core_system_shafts.rs](tests/core_system_shafts.rs) and [core_system_shafts.mjs](tests/core_system_shafts.mjs) replay 48 steps of a compiled ChSystemNSC (SPARSE_QR against Chrono PSOR run to convergence) within 1e-12 (largest 2.1e-14), through RemoveShaft and RemoveAllShafts.
+
+`System::add_marker` (`addMarker`) and `System::add_force` (`addForce`) are ChBody::AddMarker and AddForce: a ChMarker that four motion laws (`loads::Modulation`: constant, ramp, sine, sine step) move relative to its body, and a ChForce or torque of a magnitude times a modulation along a direction plus three component laws, at a point that three laws move. `MarkerMotion` and `ForceSetup` are the one implementation that the archive replay of rust/src/chrono_archive uses too. Every step of the default timestepper, also `step_filtered` and the coupled steps, applies the forces and then updates the markers to the new body motion; a law that is not finite at the end of the step fails it with the system unchanged. `impose_marker_transform` (`imposeMarkerTransform`) sets the rest frame that keeps the marker at the pose, and `marker_updated_external_time` (`markerUpdatedExternalTime`) gives a marker moved from outside finite-difference rates. A system holds at most 16,384 markers and 16,384 forces, and their names of more than 128 bytes take at most 4 MiB together, so that a step stays under 96 MiB in Wasm. `CompiledQuirks::marker_updates` (`setCompiledQuirks({ markerUpdates: true })`) gives the compiled markers: the body acceleration of the previous step (ChTimestepperImplicit.cpp:594), the rest rotation turned back on the right (ChMarker.cpp:127) with the axis as given (ChMarker.cpp:126), and the part of q̇ along q of the finite difference (ChMarker.cpp:241). Forces act in each step at its start; with `CompiledQuirks::cached_weight` (`setCompiledQuirks({ cachedWeight })`) a step applies the sums of the last update, as the compiled ChBody does, so a ChForce setter between two steps acts one step late. A system with forces refuses the timestepper types other than the default and shafts. Removed markers and forces keep their index reserved; removing a body removes its markers and forces. [core_marker_force.rs](tests/core_marker_force.rs) and [core_marker_force.mjs](tests/core_marker_force.mjs) replay 40 steps of a compiled ChSystemNSC within 1e-12 times the larger of 1 and the reference magnitude (largest 2.5e-14).
+
+`ClusterOfSpheres` (`clusterOfSpheres`) is ChBodyEasyClusterOfSpheres: the mass, the inertia about the barycenter and the sphere centers relative to it, accumulated in the order of the C++ (overlaps count twice); `ClusterOfSpheres::body` makes a body with that mass and tensor, which carries one shape, so the spheres are not its collision shapes. `System::model_center` (`modelCenter`) is ChPhysicsItem::GetCenter, the middle of the world bounds. [core_cluster_spheres.rs](tests/core_cluster_spheres.rs) and [core_cluster_spheres.mjs](tests/core_cluster_spheres.mjs) match five compiled clusters bit for bit.
+
+`modal_eigen::ModalAnalysis` (`createModalEigen(...).analysis`) is ChModalAnalysis with ChModalAnalysisUndamped and ChModalAnalysisDamped: the frequency spans in Hz (GetNumRequestedModes, GetFrequencySpans), the position clipping that the C++ starts with, `load_matrices` (LoadMatrices: K and R zero for rigid bodies with the structure of M, M and Cq of the rigid solve, `systemMatrix` in JavaScript) and the solve of the spans with the Krylov-Schur eigensolvers. [modal_analysis.rs](tests/modal_analysis.rs) replays the 17 undamped C++ request sets through it and checks the damped solve against the quadratic eigensolver that [modal_damped.rs](tests/modal_damped.rs) replays; [modal_analysis.mjs](tests/modal_analysis.mjs) covers the same through Wasm.
 
 ### Inertia tensor of a body
 
@@ -11749,6 +11761,31 @@ Call `torsionState(id)` for the current unwrapped `twist` (angle A − angle B �
 
 Run `node shaft-torsion.mjs chrono_rs.wasm shaft-torsion.bin > shaft-torsion.csv` for two freely rotating shafts with an initial half-radian twist. Choose a new checkpoint filename or omit it. From the repository root, run `cargo run --locked --example shaft_torsion -- path/to/shaft-torsion.bin path/to/shaft-torsion.csv` to replay the checkpoint and check the energy balance. Over three seconds the damper dissipates 14.26 J. Backward Euler removes another 0.71 J at the 1 ms step size. Reduce the step to limit this numerical damping.
 
+### Shaft item queries and archives
+
+`torsionSettings(id)` (`Link::torsion_settings`) returns the shafts and coefficients of a spring damper as the C++ getters
+give them, and `elasticGearSettings(id, radiusA)` (`ElasticGear::of_link`) the teeth stiffness and damping, rest phase,
+ratio and both radii of an elastic gear; the link keeps the torsional equivalent, so radius A is an argument.
+`elasticGearRatio(ra, rb, internal)` is `SetTransmissionRatioFromRadii`. The [replay](tests/shafts_loads.rs) reads
+them back for the 56 loads of `shafts-loads.csv`.
+
+`freewheelQuery(id)` (`Link::freewheel_query`) gives every getter of ChShaftsFreewheel: the step, the mode flags, the
+phase, the record, the violation past the last tooth, the tooth index and both reactions. The train solves the
+freewheel as a one-sided row, where the C++ class has no engaged state, so `engaged` and `free` are false as with a
+C++ VI solver; the engage and release decision that the class makes with a linear solver has no counterpart.
+A shaft that is set back past the last tooth returns to it at 0.6 rad/s at most, the default recovery speed of
+ChSystem. The compiled `GetLastTooth` takes a floor without a tolerance and loses a tooth when a record on a tooth
+rounds below it (step and phase 0.1 rad, record 0.3 rad); the default keeps that tooth, and
+`addFreewheel(a, b, {compiledQuirks: true})` (`Link::freewheel_compiled`) gives the compiled floor.
+`shaft-freewheel.sh` steps seven ratchets with a converged PSOR; the [replay](tests/shaft_freewheel.rs) agrees to
+1.4e-11 rad and 2.7e-8 N·m. `addFreewheel(a, b, {teeth})` takes its step from `shaft::ratcheting_step`.
+
+`shaftCoordinates(block)` gives the counts of ChShaft (`Shaft::COORDINATES`, `Shaft::SUB_BLOCKS`,
+`Shaft::sub_block_size`). The ArchiveOut and ArchiveIn of every shaft item are `train.checkpoint()` and
+`train.restore(bytes)` (`save_train` and `load`), and those of the couplings to bodies and gearboxes
+`system.checkpoint()` and `system.restore(bytes)`; [shaft_archive.rs](tests/shaft_archive.rs) restarts a train with
+one item of every kind bit for bit.
+
 ### Shaft motors
 
 On a shaft system, `addMotor(a, b, mode, target, maxTorque = Infinity)` returns a link ID. Use two distinct shafts. Positive commands act on A relative to B. Ground B for a motor with a fixed housing.
@@ -12676,6 +12713,22 @@ getters have the opposite sign. As in C++, the linear motor pulls the position o
 positions do not follow a guide that moves. The motor angle takes the turn nearest to the shafts. C++ counts turns, and the
 two agree while the error is below half a turn. In Rust, use `Couplings::add_rotation_driveline` and
 `Couplings::add_linear_driveline`. The [replay](tests/motor_driveline.rs) covers three scenes per motor.
+
+The handle also gives `numCoordsPosLevel` (`Driveline::num_coords_pos_level`: 2 or 3 inner shafts) and `numConstraints`
+(`Driveline::num_constraints`: the held rows plus one per inner shaft, all bilateral), and
+`system.innerShaft2RotDirection(coupling)` (`Couplings::inner_shaft2_rot_direction`) returns the spin axis of the linear motor
+as it was given. `motor-driveline-queries.csv` checks the three counts for every spindle and guide and the direction exactly.
+
+### Motor turns and type strings
+
+`motorAngleParts(source, angle, {compiledQuirks})` gives `GetMotorNumTurns` (`joints::motor_num_turns`, floor of the
+angle over a turn) and `GetMotorAngleWrapped` (`joints::motor_angle_wrapped`) of a rotation motor whose multi-turn
+angle is `angle`. The C++ documentation gives [-π, π] for the wrapped angle, but the compiled `fmod(mrot, 2π)` keeps the
+sign of the angle and reaches ±2π (4.48 rad stays 4.48). The default is the documented range; `compiledQuirks` gives the
+compiled value. `motor-angle-parts.sh` turns a ChLinkMotorRotationAngle through -9 to 9 rad and the
+[replay](tests/motor_angle_parts.rs) matches both getters exactly. `drivenMotorState(id, {compiledQuirks})` gives the same
+two ranges for `ChShaftsMotor::GetMotorAngleWrapped`. `Spindle::type_string` and `Guide::type_string` are
+`GetSpindleTypeString` and `GetGuideTypeString`.
 
 ### Pulley link
 
