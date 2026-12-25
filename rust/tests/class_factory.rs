@@ -225,6 +225,51 @@ fn registrations_have_limits() {
     assert!(archive.validate().is_err());
 }
 
+#[test]
+fn a_class_writes_what_its_traits_name() {
+    let mut archive = Archive::default();
+    let member = |name| NameValue::new(name, Value::Int(1));
+    archive.add(ClassObject::new("4Pair", vec![member("a"), member("b")]));
+    archive.objects[0].constructor_members = 1;
+    let object = &archive.objects[0];
+    let mut class = ClassRegistration::named(&archive, 0, "Pair").unwrap();
+    assert!(class.archive_out_constructor && class.archive_out);
+    let mut factory = ClassFactory::new();
+    factory.register(class.clone()).unwrap();
+    let parameters = factory.archive_out_constructor("Pair", object).unwrap();
+    assert_eq!(parameters, &object.members[..1]);
+    assert_eq!(
+        factory.archive_out("Pair", object).unwrap(),
+        &object.members[1..]
+    );
+    // Without the functions the compiled registration writes nothing.
+    (class.archive_out_constructor, class.archive_out) = (false, false);
+    factory.register(class).unwrap();
+    assert!(factory
+        .archive_out_constructor("Pair", object)
+        .unwrap()
+        .is_empty());
+    assert!(factory.archive_out("Pair", object).unwrap().is_empty());
+}
+
+#[test]
+fn a_replaced_class_leaves_its_type_only_as_compiled() {
+    for compiled_quirks in [false, true] {
+        let mut factory = ClassFactory::new();
+        factory.compiled_quirks = compiled_quirks;
+        factory.register(simple("C", "T0")).unwrap();
+        factory.register(simple("C", "T1")).unwrap();
+        // The compiled map keeps the tag of the type that is gone.
+        assert_eq!(
+            factory.class_tag_name("T0").ok() == Some("C"),
+            compiled_quirks
+        );
+        // No registration has that type.
+        assert_eq!(factory.class_of_type("T0"), None);
+        assert_eq!(factory.class_of_type("T1").unwrap().name, "C");
+    }
+}
+
 /// The casting map with the registrations of the generator; those of Chrono are there.
 fn casts() -> CastingMap {
     let mut map = CastingMap::default();
