@@ -24890,12 +24890,12 @@ async function createRover(source, kind, names, meshes, options) {
         },
         // The wheels on a Soil Contact Model grid (SCMTerrain), with the options of the scm of a system except the bodies.
         // The active domains name the wheels by their part index. `rays` is "bullet" or "reference", the double
-        // precision rays of EnableRaycastGpuReference. The shapes have no envelope, as after useSmoothContacts().
+        // precision rays of EnableRaycastGpuReference. At most 2^17 nodes. The shapes have no envelope, as after useSmoothContacts().
         setSoil({ rays = "bullet", ...options }) {
             const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, soilMap, heights } = options;
             const known = ["origin", "columns", "rows", "spacing", "soil", "soilMap", "heights", "referenceFrame", "bulldozing", "activeDomains", "compiledQuirks"];
             check(Object.keys(options).every(key => known.includes(key)) && ["bullet", "reference"].includes(rays));
-            check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= 2 ** 18 && Number.isFinite(spacing));
+            check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= 2 ** 17 && Number.isFinite(spacing));
             check(heights === undefined || ((Array.isArray(heights) || ArrayBuffer.isView(heights)) && heights.length === columns * rows));
             writeVectors(wasm, wasm.mesh_values, [...vector(origin), spacing, ...soilProperties(soil)], scmSettingsData(wasm, options),
                 soilMap === undefined ? [] : scmSoilMapData(soilMap), heights ?? []);

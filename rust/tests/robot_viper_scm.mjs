@@ -80,7 +80,7 @@ assert.equal(robot.soilNode(0, 0).level, 0.01);
 assert.ok(robot.soilLoad(1).force[2] > 0 && robot.soil().active > 0);
 assert.throws(() => robot.soilNode(151, 0), RangeError);
 
-// The largest grid, 2^18 nodes, all ray-cast. One more column is refused by the Wasm entry too.
+// The largest grid, 2^17 nodes with heights and a soil map, all ray-cast. One more column is refused by the Wasm entry too.
 let memory;
 const instantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async (...args) => {
@@ -91,11 +91,13 @@ WebAssembly.instantiate = async (...args) => {
 const large = await create();
 WebAssembly.instantiate = instantiate;
 const { activeDomains, ...whole } = soil;
-large.setSoil({ ...whole, origin: [-5.11, -5.11, 0], columns: 512, rows: 512 });
+const nodes = 512 * 256;
+large.setSoil({ ...whole, origin: [-5.11, -2.55, 0], columns: 512, rows: 256, heights: new Float64Array(nodes),
+    soilMap: { soils: [soil.soil], indices: Array(nodes).fill(0) } });
 large.step(1e-3);
-assert.equal(large.soil().rayCasts, 2 ** 18);
+assert.equal(large.soil().rayCasts, 2 ** 17);
 assert.ok(large.soil().active > 0);
-assert.throws(() => large.setSoil({ ...whole, columns: 513, rows: 512 }), RangeError);
-assert.equal(large.soil().rayCasts, 2 ** 18);
+assert.throws(() => large.setSoil({ ...whole, columns: 513, rows: 256 }), RangeError);
+assert.equal(large.soil().rayCasts, 2 ** 17);
 assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`robot_viper_scm.mjs: ok, memory of the largest grid ${memory.buffer.byteLength >> 20} MiB`);

@@ -642,10 +642,17 @@ pub extern "C" fn rover_smooth() -> bool {
     with(|rover| rover.model().use_smooth_contacts()).unwrap_or(false)
 }
 
+/// Largest soil grid of a rover in nodes. A step copies the grid: 2^18 nodes with heights
+/// and a soil map take 107 MiB, half of them stay below 96 MiB.
+const MAX_SOIL: usize = 1 << 17;
+
 /// Places the wheels on the soil grid of the input values: the layout of `scm_set` (or `scm_set_heights`) without
-/// bodies, with active domains that name parts. `reference` selects the double precision reference rays.
+/// bodies, with active domains that name parts and at most [`MAX_SOIL`] nodes. `reference` selects the double precision reference rays.
 #[no_mangle]
 pub extern "C" fn rover_soil(columns: usize, rows: usize, heights: bool, reference: bool) -> bool {
+    if columns.checked_mul(rows).is_none_or(|n| n > MAX_SOIL) {
+        return false;
+    }
     let rays = if reference {
         SoilRays::Reference
     } else {
