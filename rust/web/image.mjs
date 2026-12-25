@@ -67,6 +67,21 @@ export async function createImageFilters(source) {
         const list = [...parameters, ...new Array(10 - parameters.length).fill(0)];
         return run(rgbd, Float32Array, Float32Array, wasm.image_physical, kind, width, height, ...list, seed);
     }
+    // The lidar and radar filters on raw sensor buffers. An empty point cloud is a valid result.
+    const modes = ["mean", "first", "last", "strongest", "dual"];
+    function scan(values, op, { width = 0, height = 0, radius = 1, numbers = [], seed = 0, options, compact = false }) {
+        check(values instanceof Float32Array && values.length > 0 && values.length <= 4 * limit);
+        check([width, height].every(n => n === 0 || size(n)) && size(radius) && typeof compact === "boolean");
+        check(numbers.every(Number.isFinite) && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+        const formulas = cpu(options);
+        const addr = wasm.image_input(true, values.length) >>> 0;
+        check(addr);
+        new Float32Array(wasm.memory.buffer, addr, values.length).set(values);
+        const [a = 0, b = 0, c = 0, d = 0] = numbers;
+        const count = wasm.image_scan(op, width, height, radius, a, b, c, d, seed, formulas, compact);
+        check(count >= 0);
+        return new Float32Array(wasm.memory.buffer, wasm.image_output(true) >>> 0, count).slice();
+    }
     const convert = (op, values, Output, options, quirks = false) =>
         run(values, Float32Array, Output, wasm.image_convert, op, cpu(options), quirks);
     const sampled = (pixels, width, height, channels, a, b) => {
@@ -173,8 +188,41 @@ export async function createImageFilters(source) {
             return run(values, Float32Array, Float32Array, wasm.image_normalize, add, mult);
         },
         downsampleRgba: (rgba, w, h, factor) => sample(rgba, 0, w, h, 4, factor),
+        // cuda_image_alias_rgba16: the truncated mean of 16-bit pixels.
+        downsample16(pixels, w, h, channels, factor) {
+            check(pixels instanceof Uint16Array && size(w) && size(h) && size(channels) && channels <= 4 && size(factor));
+            check(w * h * channels === pixels.length && 2 * pixels.length <= 4 * limit);
+            const input = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+            return new Uint16Array(run(input, Uint8Array, Uint8Array, wasm.image_sample, 3, w, h, channels, factor).buffer);
+        },
+        // The raw buffers of a lidar or a radar as Float32Array: PixelDI (range in metres, intensity), PixelXYZI,
+        // RadarReturn and RadarXYZReturn (8 values). { formulas: "cpu" } takes the code of the back-ends without CUDA.
+        // One beam for each square of 2 * radius - 1 rays; width and height count the rays.
+        reduceReturns(di, width, height, { radius = 1, mode = "mean", ...options } = {}) {
+            check(modes.includes(mode));
+            return scan(di, modes.indexOf(mode), { width, height, radius, options });
+        },
+        clipReturns: (di, { threshold = 0, defaultRange = 0 } = {}) => scan(di, 5, { numbers: [threshold, defaultRange] }),
+        // Angles in radians. `compact` keeps the points with a positive intensity, as ChFilterPCfromDepth does.
+        cloudFromReturns: (di, width, height, { hFov, maxElevation, minElevation, dual = false, compact = true }) => {
+            check(typeof dual === "boolean");
+            return scan(di, dual ? 7 : 6, { width, height, numbers: [hFov, maxElevation, minElevation], compact });
+        },
+        // Standard deviations in metres, radians and units of intensity.
+        cloudNoise(xyzi, { range = 0, horizontal = 0, vertical = 0, intensity = 0, seed = 0, ...options } = {}) {
+            const points = scan(xyzi, 8, { numbers: [range, horizontal, vertical, intensity], seed, options });
+            const next = new DataView(wasm.memory.buffer, wasm.image_output(false) >>> 0, 4).getUint32(0, true);
+            return { points, nextSeed: next };
+        },
+        // `compact` keeps the points with a positive amplitude, as ChFilterRadarXYZReturn does.
+        radarPoints: (returns, { compact = true } = {}) => scan(returns, 9, { compact }),
         downsampleFloat: (values, w, h, channels, factor) => sample(values, 2, w, h, channels, factor),
-        gaussianRgba: (rgba, w, h, factor) => sample(rgba, 1, w, h, 4, factor),
+        // compiledQuirks gives the blur of the CUDA kernels, which write to their own input, truncate and do not normalize
+        // their weights.
+        gaussianRgba(rgba, w, h, factor, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return sample(rgba, compiledQuirks ? 4 : 1, w, h, 4, factor);
+        },
         gaussianNoise: (rgba, mean, stdev, seed, options) => noise(rgba, 0, mean, stdev, seed, options),
         pixelNoise: (rgba, slope, intercept, seed, options) =>
             noise(rgba, 1, slope, intercept, seed, options),

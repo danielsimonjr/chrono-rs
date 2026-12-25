@@ -5,10 +5,10 @@ use crate::{
         physical::{vignette, Curve, Defocus, Electrons, Exposure, Response},
         CameraNoise, ExposureCorrect, Layout,
     },
-    lidar::MAX_RAYS,
+    lidar::{Noise, ReturnMode, MAX_RAYS},
     sensor::{
         convert::{self, View},
-        BufferKind, Formulas, FrameMeta, SensorFrame,
+        scan, BufferKind, Formulas, FrameMeta, SensorFrame,
     },
 };
 use std::cell::RefCell;
@@ -235,8 +235,86 @@ pub extern "C" fn image_sample(
             &FLOATS,
             FLOATS.with_borrow(|v| image::downsample_f32(v, w, h, channels, factor)),
         ),
+        // The 16-bit pixels are little-endian bytes.
+        3 => {
+            let result = BYTES.with_borrow(|v| {
+                let (pixels, []) = v.as_chunks::<2>() else {
+                    return None;
+                };
+                let pixels: Vec<u16> = pixels.iter().map(|&b| u16::from_le_bytes(b)).collect();
+                let out = image::downsample_u16(&pixels, w, h, channels, factor)?;
+                Some(out.into_iter().flat_map(u16::to_le_bytes).collect())
+            });
+            replace(&BYTES, result)
+        }
+        4 if channels == 4 => replace(
+            &BYTES,
+            BYTES.with_borrow(|v| image::gaussian_rgba_in_place(v, w, h, factor)),
+        ),
         _ => 0,
     }
+}
+
+/// The lidar and radar filters of [scan] on the raw buffer in the float input:
+/// 0 to 4 reduce `width` by `height` rays with the sample radius `radius` to
+/// the mean, first, last, strongest or dual return; 5 clip (`a` threshold, `b`
+/// default range); 6 the point cloud of a single and 7 of a dual scan (`a`
+/// horizontal field of view, `b` highest, `c` lowest elevation); 8 lidar noise
+/// (`a` range, `b` horizontal, `c` vertical, `d` intensity deviation), with the
+/// next seed as four little-endian bytes in the byte output; 9 radar points.
+/// `keep` keeps only the points of 6, 7 and 9 with a positive intensity or
+/// amplitude. The result is the count of output floats, or -1 for an invalid
+/// call, which leaves the buffers.
+#[no_mangle]
+pub extern "C" fn image_scan(
+    op: u32,
+    width: usize,
+    height: usize,
+    radius: usize,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    seed: u32,
+    cpu: bool,
+    keep: bool,
+) -> i32 {
+    let formulas = formulas(cpu);
+    let size = [width, height];
+    let compact = |points: Option<Vec<f32>>, stride| {
+        let mut points = points?;
+        if keep {
+            scan::compact(&mut points, stride)?;
+        }
+        Some(points)
+    };
+    let result = FLOATS.with_borrow(|v| match op {
+        0..=4 => {
+            use ReturnMode::*;
+            let mode = [Mean, First, Last, Strongest, Dual][op as usize];
+            scan::reduce(formulas, v, size, radius, mode)
+        }
+        5 => scan::clip(v, a, b),
+        6 | 7 => compact(scan::point_cloud(v, size, a, b, c, op == 7), 4),
+        8 => {
+            let [range, horizontal, vertical, intensity] = [a, b, c, d].map(f64::from);
+            let noise = Noise {
+                range,
+                horizontal,
+                vertical,
+                intensity,
+            };
+            let (points, next) = scan::lidar_noise(formulas, v, noise, seed)?;
+            BYTES.set(next.to_le_bytes().to_vec());
+            Some(points)
+        }
+        9 => compact(scan::radar_points(v), 8),
+        _ => None,
+    });
+    let Some(values) = result else { return -1 };
+    let len = values.len() as i32;
+    FLOATS.set(values);
+    len
 }
 
 /// The conversions of ChFilterImageOps on the floats of the input: 0

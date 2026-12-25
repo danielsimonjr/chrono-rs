@@ -16,6 +16,7 @@ pub mod manager;
 pub mod noise_model;
 pub mod ray;
 pub mod save;
+pub mod scan;
 pub mod utils;
 
 use crate::math::{Frame, Vec3};

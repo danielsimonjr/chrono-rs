@@ -77,8 +77,15 @@ fn conversions_match_the_filters() {
                     floats.chunks(4).map(|p| [p[0], p[i]]).collect()
                 };
                 let (di, radar) = (pairs(1), pairs(2));
+                let wide: Vec<u16> = bytes
+                    .iter()
+                    .zip(bytes.iter().rev())
+                    .map(|(&a, &b)| 256 * u16::from(a) + u16::from(b))
+                    .collect();
                 let kind = BufferKind::ALL[r[2] as usize];
                 let view = match kind {
+                    BufferKind::Rgba8 => View::Rgba8(&bytes),
+                    BufferKind::Rgba16 => View::Rgba16(&wide),
                     BufferKind::R8 => View::R8(&bytes[..count]),
                     BufferKind::RgbdHalf4 => View::Rgbd(&floats),
                     BufferKind::Semantic => View::Semantic(&labels),
@@ -95,7 +102,8 @@ fn conversions_match_the_filters() {
                 let le = |v: &[f32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
                 let elements = match kind {
                     BufferKind::R8 => bytes[..count].to_vec(),
-                    BufferKind::Semantic => bytes.clone(),
+                    BufferKind::Semantic | BufferKind::Rgba8 => bytes.clone(),
+                    BufferKind::Rgba16 => wide.iter().flat_map(|v| v.to_le_bytes()).collect(),
                     BufferKind::Depth => le(&depth),
                     BufferKind::Normal => le(&normal),
                     BufferKind::Di => le(di.as_flattened()),
@@ -115,9 +123,9 @@ fn conversions_match_the_filters() {
             }
         }
     }
-    assert_eq!(views, 6 * 7);
-    assert_eq!(counts[1], [6, 6, 6, 6, 6, 6, 18, 18, 24, 24]);
-    assert_eq!(counts[0], [5, 5, 5, 8, 3, 5, 0, 0, 3, 0]);
+    assert_eq!(views, 8 * 9);
+    assert_eq!(counts[1], [8, 8, 8, 8, 8, 8, 24, 24, 32, 32]);
+    assert_eq!(counts[0], [7, 7, 7, 11, 4, 7, 0, 0, 4, 0]);
 }
 
 #[test]

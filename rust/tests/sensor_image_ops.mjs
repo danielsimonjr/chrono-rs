@@ -9,7 +9,7 @@ const module = await WebAssembly.compile(await readFile(
 const csv = await readFile(new URL("sensor-image-ops.csv", import.meta.url), "utf8");
 const filters = await createImageFilters(module);
 const number = text => text === "nan" || text === "-nan" ? NaN : text === "inf" ? Infinity : text === "-inf" ? -Infinity : Number(text);
-const kinds = { 0: "R8", 3: "RGBDHalf4", 5: "Semantic", 6: "Depth", 8: "Normal", 9: "DI", 11: "Radar" };
+const kinds = { 0: "R8", 1: "RGBA8", 2: "RGBA16", 3: "RGBDHalf4", 5: "Semantic", 6: "Depth", 8: "Normal", 9: "DI", 11: "Radar" };
 let width, height, floats, bytes, depth, normal, rows = 0;
 const pick = (...channels) => Float32Array.from({ length: channels.length * width * height },
     (_, i) => floats[4 * Math.floor(i / channels.length) + channels[i % channels.length]]);
@@ -43,7 +43,8 @@ for (const line of csv.trim().split("\n")) {
     } else {
         const buffer = kinds[r[2]];
         const raw = v => new Uint8Array(v.buffer);
-        const data = { R8: () => bytes.subarray(0, width * height), RGBDHalf4: () => floats, Semantic: () => bytes,
+        const data = { R8: () => bytes.subarray(0, width * height), RGBA8: () => bytes,
+            RGBA16: () => raw(Uint16Array.from(bytes, (v, i) => 256 * v + bytes[bytes.length - 1 - i])), RGBDHalf4: () => floats, Semantic: () => bytes,
             Depth: () => depth, Normal: () => normal, DI: () => raw(pick(0, 1)), Radar: () => {
                 const v = new Float32Array(8 * width * height);
                 for (let i = 0; i < width * height; i++) [v[8 * i], v[8 * i + 6]] = [floats[4 * i], floats[4 * i + 2]];
@@ -58,7 +59,7 @@ for (const line of csv.trim().split("\n")) {
         rows++;
     }
 }
-assert.equal(rows, 196);
+assert.equal(rows, 279);
 
 // Half floats, 16-bit color and the strongest echoes of a dual scan.
 const raw = v => new Uint8Array(v.buffer);
