@@ -190,3 +190,24 @@ for (const markerUpdates of [false, true]) {
 }
 assert.throws(() => w.setCompiledQuirks({ markerUpdates: 1 }), RangeError);
 console.log(`core-marker-force: ${rows.length} steps, largest scaled error ${worst.toExponential(2)}`);
+
+// A system holds at most 16,384 markers and 16,384 forces; one more is refused, and steps with all of them stay within
+// the Wasm memory bound.
+{
+    const instantiate = WebAssembly.instantiate;
+    let raw;
+    WebAssembly.instantiate = async (...source) => (raw = await instantiate(...source));
+    const full = await createSystem(module);
+    WebAssembly.instantiate = instantiate;
+    const b = full.addBody({ mass: 1 });
+    for (const add of [() => full.addMarker(b), () => full.addForce(b)]) {
+        for (let i = 0; i < 16384; i++) add();
+        assert.throws(add, RangeError);
+    }
+    assert.deepEqual([full.markerIds(b).length, full.forceIds(b).length], [16384, 16384]);
+    for (let i = 0; i < 5; i++) full.step(DT);
+    const bytes = raw.exports.memory.buffer.byteLength;
+    assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+    for (let i = 0; i < 45; i++) full.step(DT);
+    assert.equal(raw.exports.memory.buffer.byteLength, bytes);
+}

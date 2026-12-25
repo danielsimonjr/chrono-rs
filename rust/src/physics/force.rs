@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Most forces that one system holds.
-pub const MAX_FORCES: usize = 65_536;
+pub const MAX_FORCES: usize = 16_384;
 
 /// `ChForce::ForceType`: a force at the application point (FORCE, the default) or a torque (TORQUE).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

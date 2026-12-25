@@ -118,7 +118,7 @@ impl Body {
 
     fn keep_along(&mut self, q_dt: Quat) {
         let s = (q_dt * self.orientation.conjugate()).w;
-        self.rate_along = Some((self.orientation, self.angular_velocity, s)).filter(|_| s != 0.);
+        self.rate_along = (s != 0.).then_some((self.orientation, self.angular_velocity, s));
     }
 
     /// `ChBodyAuxRef::SetAngVelLocal`: the angular velocity in the axes of the center-of-mass frame, in rad/s. The

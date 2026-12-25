@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// Most markers that one system holds.
-pub const MAX_MARKERS: usize = 65_536;
+pub const MAX_MARKERS: usize = 16_384;
 
 /// `ChMarker::MotionType`: the laws drive the marker (FUNCTIONS, the default), a change of its frame from outside
 /// was differenced (KEYFRAMED), or another item moves it (EXTERNAL). Only FUNCTIONS applies the laws.
@@ -185,9 +185,9 @@ fn unit_rates(frame: MovingFrame) -> (MovingFrame, f64) {
 /// The inverse of [unit_rates].
 fn scale_rates(mut frame: MovingFrame, square: f64) -> MovingFrame {
     if square != 1. {
-        frame.frame.rotation = frame.frame.rotation * square.sqrt();
-        frame.angular_velocity = frame.angular_velocity * square;
-        frame.angular_acceleration = frame.angular_acceleration * square;
+        frame.frame.rotation *= square.sqrt();
+        frame.angular_velocity *= square;
+        frame.angular_acceleration *= square;
     }
     frame
 }
@@ -350,7 +350,7 @@ impl Marker {
             let length = self.motion.rest.rotation.norm();
             let mut motion = self.motion;
             if (length - 1.).abs() > UNIT {
-                motion.rest.rotation = motion.rest.rotation * length.recip();
+                motion.rest.rotation *= length.recip();
                 (motion, length * length)
             } else {
                 (motion, 1.)
