@@ -188,7 +188,8 @@ impl Continuum {
         Self::electrostatics(relative * VACUUM_PERMITTIVITY)
     }
 
-    /// GetThermalConductivity in W/(m K) or GetPermittivity in F/m; NaN for a Poisson continuum, which has none.
+    /// GetThermalConductivity in W/(m K) or GetPermittivity in F/m; NaN for a Poisson continuum, which has none. A
+    /// tabulated material gives its value at the temperature 0.
     pub fn constant(&self) -> f64 {
         match self {
             Self::Poisson { .. } => f64::NAN,

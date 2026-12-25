@@ -56,6 +56,9 @@ fn heat_replay() {
         ThermalMaterial::default(),
     ];
     let (mut compared, mut worst) = (0, 0f64);
+    // A tabulated material gives its values at 0 degrees, not at another temperature.
+    let table = Continuum::Thermal(materials[1].clone());
+    assert_eq!([table.constant(), table.specific_heat()], [1.5, 800.]);
     let rows = rows();
     let count = |k: f64| rows.iter().filter(|r| r[0] == k).count();
     assert_eq!(

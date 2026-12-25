@@ -406,7 +406,13 @@ fn no_artificial_inertia_and_rejections() {
             &[0],
         )
     };
-    assert!(member(s.mass).is_some());
+    // The mass matrix is singular, the matrix of a step is not: the beam bends under its weight.
+    let mut motion = member(s.mass).unwrap();
+    for _ in 0..5 {
+        motion.step(1e-3, Vec3::new(0., -9.81, 0.), &[]).unwrap();
+    }
+    let tip = motion.nodes()[1];
+    assert!(tip.position.is_finite() && tip.rotation.is_finite() && tip.position.y < -1e-6);
     for artificial_inertia in [-1e-12, f64::NAN, f64::INFINITY, f64::MAX] {
         let mass = SectionMass {
             artificial_inertia,
