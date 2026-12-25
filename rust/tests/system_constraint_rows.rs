@@ -544,28 +544,40 @@ fn products_and_bias_of_a_joint_match_their_formulas() {
 /// A joint between sleeping bodies keeps its multipliers through the steps that leave it out, and a removed one has no row.
 #[test]
 fn multipliers_follow_sleep_and_removal() {
-    let mut s = System::new(v(0., 0., -9.8));
-    for i in 0..4 {
-        let b = s.add_body(Body::new(1., v(i as f64, 0., 0.)).unwrap());
-        s.body_mut(b).unwrap().fixed = i % 2 == 0;
-    }
-    for a in [0, 2] {
-        let point = v(a as f64, 0., 0.);
-        let joint = Joint::spherical(a, a + 1, point, s.bodies()).unwrap();
-        s.joints.push(joint);
-    }
+    // Pairs of a fixed body and one that hangs beside it, from the place `first` on.
+    let pairs = |first: usize, count: usize| {
+        let mut s = System::new(v(0., 0., -9.8));
+        for i in 0..count {
+            let b = s.add_body(Body::new(1., v((first + i) as f64, 0., 0.)).unwrap());
+            s.body_mut(b).unwrap().fixed = i % 2 == 0;
+        }
+        for a in (0..count).step_by(2) {
+            let point = v((first + a) as f64, 0., 0.);
+            let joint = Joint::spherical(a, a + 1, point, s.bodies()).unwrap();
+            s.joints.push(joint);
+        }
+        s
+    };
+    let mut s = pairs(0, 4);
+    // The second pair alone.
+    let mut twin = pairs(2, 2);
+    twin.step(1e-3).unwrap();
     s.step(1e-3).unwrap();
     let first = s.state_gather_reactions().unwrap();
     assert_eq!(first.len(), 6);
     assert!(first[2].abs() > 1. && first[5].abs() > 1.);
     s.body_mut(1).unwrap().sleep.asleep = true;
     s.body_mut(3).unwrap().velocity = v(0., 5., 0.);
+    twin.body_mut(1).unwrap().velocity = v(0., 5., 0.);
     s.step(1e-3).unwrap();
+    twin.step(1e-3).unwrap();
     assert!(s.load_constraint_jacobians().is_err());
     s.body_mut(1).unwrap().sleep.asleep = false;
     let second = s.state_gather_reactions().unwrap();
     assert_eq!(second[..3], first[..3]);
-    assert!((0..3).any(|i| (second[3 + i] - first[3 + i]).abs() > 1.));
+    // The awake pair has the multipliers of the same pair without the sleeping one.
+    assert_eq!(second[3..], twin.state_gather_reactions().unwrap());
+    assert_ne!(second[3..], first[3..]);
     assert!(s.remove_joint(0));
     assert_eq!(s.num_constraints().unwrap(), [3, 3, 0]);
     assert_eq!(s.state_gather_reactions().unwrap(), second[3..]);
