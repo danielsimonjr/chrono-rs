@@ -33,7 +33,7 @@ for (const run of [0, 1]) {
                 velocity: [0.2 * Math.sin(1.3 * j), 0.1 * Math.cos(0.7 * j), -0.05 * j],
                 ...(radii ? { collisionRadius: tail[3 * j + 2] } : {}) };
         });
-        return createPeridynamicsComposite(wasm, { nodes, gravity: [0, -9.81, 0],
+        return createPeridynamicsComposite(wasm, { nodes, compiledHorizons: true, gravity: [0, -9.81, 0],
             parts: [{ linearElastic, nodes: [...nodes.keys()] }] });
     };
     const creation = [];
