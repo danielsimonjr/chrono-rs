@@ -20,17 +20,22 @@ use std::collections::BTreeMap;
 const ASSEMBLY: f64 = 1e-9;
 // The load phases integrate 160 steps of 1 ms. Chrono uses a direct solver on the linearized implicit Euler system and Rust
 // projects the velocity constraints with Barzilai-Borwein, so the bounds follow the largest differences measured over the
-// data files (3e-7 m, 1e-4 m/s and 1.5e-2 N, all for the bushed leaf spring axle) and are not closed-form limits.
-const POSITION: f64 = 1e-6;
-const VELOCITY: f64 = 1e-3;
-const FORCE: f64 = 0.1;
+// data files (9.3e-9 m, 9.2e-6 m/s and 9.2e-3 N, all for the bushed semi-trailing arm) and are not closed-form limits.
+const POSITION: f64 = 1e-7;
+const VELOCITY: f64 = 1e-4;
+const FORCE: f64 = 0.05;
+// Windows of 20 steps that start from the compiled state (metres or radians, m/s or rad/s). The largest differences are 3.1e-8 m,
+// 9.4e-6 rad/s and 3.5e-7 rad; the last is the twist of the multi-link rods, whose JSON axes are 1e-7 longer than a unit
+// vector (ChMultiLink builds the joint frame from them as they are, the port normalizes them).
+const RESTART_POSITION: f64 = 1e-6;
+const RESTART_VELOCITY: f64 = 1e-4;
 const DT: f64 = 1e-3;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 
 /// Data files with text replacements, named as in the VARIANT table of axle-assembly.sh: (name, source, pairs of old and
 /// new text). Each pair replaces every occurrence of its old text, in order.
 #[allow(clippy::type_complexity)]
-const VARIANTS: [(&str, &str, &[(&str, &str)]); 15] = [
+const VARIANTS: [(&str, &str, &[(&str, &str)]); 17] = [
     (
         "arm-level",
         "gator/json/Gator_SingleWishboneFront.json",
@@ -124,6 +129,16 @@ const VARIANTS: [(&str, &str, &[(&str, &str)]); 15] = [
         "strut-bushings",
         "generic/suspension/MacPhersonStrut.json",
         &[("\"Location Chassis\":         [-0.300, 0.520, -0.059],", "\"Mass\": 2.5, \"Radius\": 0.015, \"Inertia\": [0.04, 0.04, 0.002], \"Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } }, \"Location Chassis\": [-0.300, 0.520, -0.059],"), ("\"Location Chassis Front\":   [0.220, 0.520, -0.156],", "\"Bushing Data\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 900, \"Damping Rotational\": 45 } }, \"Location Chassis Front\": [0.220, 0.520, -0.156],")],
+    ),
+    (
+        "sae-bushings",
+        "uaz/suspension/UAZBUS_RearSAELeafspringAxle.json",
+        &[("\"Stiffness Bias\":                             1,", "\"Stiffness Bias\": 1, \"Shackle Bushing Data\": { \"Stiffness Linear\": 3e7, \"Damping Linear\": 1.5e4, \"Stiffness Rotational\": 6e4, \"Damping Rotational\": 300, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 400, \"Damping Rotational\": 20 } }, \"Clamp Bushing Data\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 900, \"Damping Rotational\": 45 } }, \"Leafspring Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } },"), ("\"Lateral Stiffness\":           1026438.85771329", "\"Lateral Stiffness\": 1e5"), ("[0.000532413, 0.000655461, 0.0011722]", "[1, 1, 1]")],
+    ),
+    (
+        "sae-toebar-bushings",
+        "uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json",
+        &[("\"Stiffness Bias\":                             1,", "\"Stiffness Bias\": 1, \"Shackle Bushing Data\": { \"Stiffness Linear\": 3e7, \"Damping Linear\": 1.5e4, \"Stiffness Rotational\": 6e4, \"Damping Rotational\": 300, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 400, \"Damping Rotational\": 20 } }, \"Clamp Bushing Data\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 900, \"Damping Rotational\": 45 } }, \"Leafspring Bushing Data\": { \"Stiffness Linear\": 5e7, \"Damping Linear\": 2.5e4, \"Stiffness Rotational\": 8e4, \"Damping Rotational\": 400, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 500, \"Damping Rotational\": 30 } },"), ("\"Lateral Stiffness\":           947482.0", "\"Lateral Stiffness\": 1e5"), ("[0.000532413, 0.000655461, 0.0011722]", "[1, 1, 1]")],
     ),
     (
         "vehicle-frame",
@@ -238,7 +253,12 @@ fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
     let (file, bar) = file
         .split_once('+')
         .map_or((file, None), |(a, b)| (a, Some(b)));
-    let spec = SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
+    let mut spec =
+        SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
+    if file.starts_with("variant:sae-") {
+        // As SAELeafspringAxle::Create stores the bushing data.
+        spec = spec.with_compiled_quirks();
+    }
     let (position, orientation) = pose();
     let mut world = System::new(Vec3::new(0., 0., -9.81));
     world.joint_solver = Solver::BarzilaiBorwein;
@@ -1220,4 +1240,126 @@ fn van_semi_trailing_arm_diverges_in_both_codes() {
         );
     }
     assert!(fastest > 20., "{fastest}");
+}
+
+const RESTART: [&str; 9] = [
+    "variant:tierod-bushing",
+    "variant:semi-bushing",
+    "variant:strut-bushings",
+    "variant:multilink-bushings",
+    "variant:single-bushings",
+    "variant:primaxx-bushings",
+    "variant:three-bushings",
+    "variant:sae-bushings",
+    "variant:sae-toebar-bushings",
+];
+/// Steps between two state rows of axle-restart.csv.
+const WINDOW: usize = 20;
+
+/// The Rust body of each row of kind 1 with the turn from the Chrono axes to the Rust axes, which differ for a body with
+/// products of inertia (Rust holds its principal frame).
+fn match_bodies(rows: &[Vec<f64>], world: &System) -> Vec<(usize, Quat)> {
+    let mut free: Vec<usize> = (1..world.bodies().len()).collect();
+    rows.iter()
+        .filter(|r| r[1] == 1.)
+        .map(|row| {
+            let p = Vec3::new(row[3], row[4], row[5]);
+            let q = Quat::new(row[6], row[7], row[8], row[9]).normalized();
+            let slot = free
+                .iter()
+                .position(|&i| {
+                    let b = &world.bodies()[i];
+                    (b.mass() - row[2]).abs() <= 1e-12 * row[2] && (b.position - p).norm() < 1e-9
+                })
+                .expect("a body for each row");
+            let i = free.remove(slot);
+            (i, q.conjugate() * world.bodies()[i].orientation)
+        })
+        .collect()
+}
+
+/// Every template that takes bushing data, restarted from the compiled state of each row and stepped to the next row, so that
+/// each window measures the step of the port and not the growth of an earlier difference. SAELeafspringAxle::Create stores
+/// "Leafspring Bushing Data" in the shackle bushings, so the SAE files are read with the compiled quirks.
+#[test]
+fn bushed_suspensions_restarted_from_chrono_states_match() {
+    let table = rows(include_str!("axle-restart.csv"));
+    let mut worst = Worst::default();
+    for (case, file) in RESTART.iter().enumerate() {
+        let rows: Vec<Vec<f64>> = table
+            .iter()
+            .filter(|r| r[0] as usize == case)
+            .cloned()
+            .collect();
+        let mut stand = stand(file, [4., -6.]).unwrap();
+        worst.context = file.to_string();
+        assert!(stand.world.bushing(1).is_some(), "{file}: no bushings");
+        compare_assembly(&rows, &stand, &mut worst, file);
+        let bodies = match_bodies(&rows, &stand.world);
+        let states: Vec<&Vec<f64>> = rows.iter().filter(|r| r[1] == 6.).collect();
+        assert_eq!(states.len(), 9);
+        for pair in states.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            worst.context = format!("{file} steps {} to {}", from[2], to[2]);
+            let shafts = stand.axle.shafts();
+            for (side, id) in shafts.into_iter().enumerate() {
+                stand.train.shafts[id].speed = from[5 + side];
+            }
+            for (k, &(id, turn)) in bodies.iter().enumerate() {
+                let v = &from[7 + 13 * k..20 + 13 * k];
+                let body = stand.world.body_mut(id).unwrap();
+                body.position = Vec3::new(v[0], v[1], v[2]);
+                body.orientation = (Quat::new(v[3], v[4], v[5], v[6]) * turn).normalized();
+                body.velocity = Vec3::new(v[7], v[8], v[9]);
+                body.angular_velocity = Vec3::new(v[10], v[11], v[12]);
+            }
+            for _ in 0..WINDOW {
+                for id in stand.axle.spindles() {
+                    let force = Vec3::new(0., 0., from[4]);
+                    stand.world.body_mut(id).unwrap().apply_force(force);
+                }
+                stand
+                    .links
+                    .step(&mut stand.world, &mut stand.train, DT)
+                    .unwrap();
+            }
+            for (side, id) in shafts.into_iter().enumerate() {
+                let speed = stand.train.shafts[id].speed;
+                worst.check("axle speed", (speed - to[5 + side]).abs(), RESTART_VELOCITY);
+            }
+            for (k, &(id, turn)) in bodies.iter().enumerate() {
+                let v = &to[7 + 13 * k..20 + 13 * k];
+                let body = stand.world.body(id).unwrap();
+                let p = Vec3::new(v[0], v[1], v[2]);
+                worst.check(
+                    "restarted position",
+                    (body.position - p).norm(),
+                    RESTART_POSITION,
+                );
+                let q = Quat::new(v[3], v[4], v[5], v[6]) * turn;
+                worst.check(
+                    "restarted rotation",
+                    rotation_error(body.orientation, q),
+                    RESTART_POSITION,
+                );
+                let u = Vec3::new(v[7], v[8], v[9]);
+                worst.check(
+                    "restarted velocity",
+                    (body.velocity - u).norm(),
+                    RESTART_VELOCITY,
+                );
+                let w = Vec3::new(v[10], v[11], v[12]);
+                worst.check(
+                    "restarted angular velocity",
+                    (body.angular_velocity - w).norm(),
+                    RESTART_VELOCITY,
+                );
+            }
+        }
+        if !worst.strict {
+            worst.print("restart");
+        }
+    }
+    assert_eq!(table.last().unwrap()[0] as usize + 1, RESTART.len());
+    worst.print("restart");
 }

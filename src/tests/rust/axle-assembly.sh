@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash axle-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rigid leaf sae guided truck solid generic double arb strut multilink three semi single unsolved; default all)
+# Usage: bash axle-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rigid leaf sae guided truck solid generic double arb strut multilink three semi single unsolved restart; default all)
 # Real chrono_vehicle suspensions read with ReadSuspensionJSON, mounted without a steering subsystem on a fixed rigid
 # chassis (tilted pose), with initial wheel spins 4 and -6 rad/s. Output: OUT/axle-FAMILY.csv.
 # Every row starts with the case index (the position of the data file in the FILES list below) and a kind:
@@ -12,6 +12,9 @@
 #  5 sample: step, time, wheel load (N per spindle), then left and right spindle position, quaternion, velocity, angular
 #           velocity (13 values each), track, left and right toe and camber in the chassis frame, TSDA count, then
 #           (length, velocity, force) per TSDA in system order
+#  6 state (family restart, in place of the samples), every 20 steps from step 0: step, time, wheel load of the next 20
+#           steps, left and right axle shaft speed, then for each body of kind 1, in that order, COM position, quaternion,
+#           velocity and angular velocity in world axes (13 values)
 # A fourth argument "all-steps" samples every step instead of steps 1, 10 and 40 of each phase (diagnosis only).
 # Phases of 40 steps of 1 ms apply a vertical force at each spindle center: 0, 2000, -1000 and 3500 N.
 set -euo pipefail
@@ -39,6 +42,7 @@ FILES[three]="generic/suspension/ThreeLinkIRS.json hmmwv/suspension/HMMWV_ThreeL
 FILES[semi]="generic/suspension/SemiTrailingArm.json variant:semi-bushing"
 FILES[arb]="generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json"
 FILES[single]="gator/json/Gator_SingleWishboneFront.json variant:arm-level variant:single-tierod-body variant:single-bushings"
+FILES[restart]="variant:tierod-bushing variant:semi-bushing variant:strut-bushings variant:multilink-bushings variant:single-bushings variant:primaxx-bushings variant:three-bushings variant:sae-bushings variant:sae-toebar-bushings"
 FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_microbus/json/van_SemiTrailingArm.json variant:tierod-bushing"
 # "variant:NAME" is a data file with one text replacement (source file | old text | new text). The Rust tests carry the same table.
 # arm-level: ChSingleWishbone builds the arm rotation from the axes v, u = v x up and w = u x v of a slanted arm, which are not unit
@@ -66,6 +70,10 @@ FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_mic
 # primaxx-tierod-body: the PRIMAXX with tie rod bodies (HendricksonPRIMAXX::UseTierodBodies). primaxx-bushings: the
 #   same with tie rod bushing data.
 # three-bushings: the generic ThreeLinkIRS with bushing data on all five joints of each side (ThreeLinkIRS.cpp:104-137).
+# sae-bushings, sae-toebar-bushings: the UAZBUS SAE leaf spring axles with shackle, clamp and leaf spring bushing data, which
+#   the readers store as they do (the leaf spring data in the shackle bushings). The clamps and shackles have inertias of
+#   1 kg m^2 and the lateral stiffness is 1e5 N/m: the torsion springs are explicit, and once a bushing frees a clamp of
+#   5e-4 kg m^2 from the axle tube, their damping (1000 N m s/rad) has c dt / I near 2000 and both codes diverge.
 # A VARIANT is source|old|new, with more old|new pairs after it; each pair replaces every occurrence, in order.
 declare -A VARIANT
 VARIANT[arm-level]='gator/json/Gator_SingleWishboneFront.json|"Location Upright": [ 0, 0.48, -0.02 ]|"Location Upright": [ 0, 0.48, 0 ]'
@@ -82,6 +90,8 @@ VARIANT[single-bushings]='gator/json/Gator_SingleWishboneFront.json|"Location Up
 VARIANT[primaxx-tierod-body]='generic/suspension/HendricksonPRIMAXX.json|"Location Chassis": [ -0.091, 0.400, -0.079 ],|"Mass": 3.1, "Radius": 0.018, "Inertia": [0.07, 0.07, 0.003], "Location Chassis": [ -0.091, 0.400, -0.079 ],'
 VARIANT[primaxx-bushings]='generic/suspension/HendricksonPRIMAXX.json|"Location Chassis": [ -0.091, 0.400, -0.079 ],|"Mass": 3.1, "Radius": 0.018, "Inertia": [0.07, 0.07, 0.003], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Location Chassis": [ -0.091, 0.400, -0.079 ],'
 VARIANT[three-bushings]='generic/suspension/ThreeLinkIRS.json|"Location Spindle":         [0.0, 0.9, 0.0]|"Bushing Data Chassis": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Location Spindle":         [0.0, 0.9, 0.0]|"Location Arm":             [-0.1, 0.9, 0.1],|"Bushing Data Arm": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Bushing Data Chassis": { "Stiffness Linear": 6e7, "Damping Linear": 3e4, "Stiffness Rotational": 9e4, "Damping Rotational": 450, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 600, "Damping Rotational": 35 } }, "Location Arm":             [-0.1, 0.9, 0.1],|"Location Arm":             [-0.1, 0.9, 0.0],|"Bushing Data Arm": { "Stiffness Linear": 5.5e7, "Damping Linear": 2.7e4, "Stiffness Rotational": 8.5e4, "Damping Rotational": 420, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 550, "Damping Rotational": 32 } }, "Bushing Data Chassis": { "Stiffness Linear": 6.5e7, "Damping Linear": 3.2e4, "Stiffness Rotational": 9.5e4, "Damping Rotational": 470, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 650, "Damping Rotational": 38 } }, "Location Arm":             [-0.1, 0.9, 0.0],'
+VARIANT[sae-bushings]='uaz/suspension/UAZBUS_RearSAELeafspringAxle.json|"Stiffness Bias":                             1,|"Stiffness Bias": 1, "Shackle Bushing Data": { "Stiffness Linear": 3e7, "Damping Linear": 1.5e4, "Stiffness Rotational": 6e4, "Damping Rotational": 300, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 400, "Damping Rotational": 20 } }, "Clamp Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Leafspring Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },|"Lateral Stiffness":           1026438.85771329|"Lateral Stiffness": 1e5|[0.000532413, 0.000655461, 0.0011722]|[1, 1, 1]'
+VARIANT[sae-toebar-bushings]='uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json|"Stiffness Bias":                             1,|"Stiffness Bias": 1, "Shackle Bushing Data": { "Stiffness Linear": 3e7, "Damping Linear": 1.5e4, "Stiffness Rotational": 6e4, "Damping Rotational": 300, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 400, "Damping Rotational": 20 } }, "Clamp Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Leafspring Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },|"Lateral Stiffness":           947482.0|"Lateral Stiffness": 1e5|[0.000532413, 0.000655461, 0.0011722]|[1, 1, 1]'
 VARIANT[vehicle-frame]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Vehicle-Frame Inertia": false|"Vehicle-Frame Inertia": true'
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/axle-assembly.XXXXXXXX")
@@ -256,10 +266,23 @@ int main(int argc, char** argv) {
             for (auto& t : tsdas) std::cout << ',' << t->GetLength() << ',' << t->GetVelocity() << ',' << t->GetForce();
             std::cout << '\n';
         };
-        sample(0, 0);
+        const bool states = std::getenv("AXLE_STATES") != nullptr;
+        auto state = [&](int step, double load) {
+            std::cout << id << ",6," << step << ',' << sys.GetChTime() << ',' << load << ',' << susp->GetAxle(LEFT)->GetPosDt() << ','
+                      << susp->GetAxle(RIGHT)->GetPosDt();
+            for (auto& b : bodies) {
+                v3(b->GetPos());
+                q4(b->GetRot());
+                v3(b->GetPosDt());
+                v3(b->GetAngVelParent());
+            }
+            std::cout << '\n';
+        };
+        if (!states) sample(0, 0);
         int step = 0;
         for (double load : loads) {
             for (int k = 1; k <= 40; ++k) {
+                if (states && k % 20 == 1) state(step, load);
                 for (int s = 0; s < 2; ++s) {
                     push[s]->SetForce(ChVector3d(0, 0, s == 1 ? load * rightScale : load), false);
                     push[s]->SetApplicationPoint(spindle[s]->GetPos(), false);
@@ -267,9 +290,11 @@ int main(int argc, char** argv) {
                 sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
                 sys.DoStepDynamics(1e-3);
                 ++step;
+                if (states) continue;
                 if (k == 1 || k == 10 || k == 40 || std::getenv("AXLE_ALL_STEPS")) sample(step, load);
             }
         }
+        if (states) state(step, 0);
     }
 }
 CPP
@@ -294,5 +319,6 @@ for family in $families; do
             continue
         fi
         if [[ $f == *+* ]]; then files+=("$data/${f%%+*}+$data/${f#*+}"); else files+=("$data/$f"); fi; done
+    if [[ $family == restart ]]; then export AXLE_STATES=1; else unset AXLE_STATES; fi
     "$tmp/reference" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/axle-$family.csv" || echo "family $family stopped" >&2
 done

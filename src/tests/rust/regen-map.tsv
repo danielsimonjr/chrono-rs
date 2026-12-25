@@ -1019,6 +1019,22 @@ track-drive.csv	track-drive	?	-
 track-pair.csv	track-drive	?	-
 track-powertrain.csv	track-drive	?	-
 track-rig-interactive.csv	track-rig-interactive		cpp.csv
+axle-arb.csv	axle-assembly	arb	axle-arb.csv
+axle-double.csv	axle-assembly	double	axle-double.csv
+axle-generic.csv	axle-assembly	generic	axle-generic.csv
+axle-guided.csv	axle-assembly	guided	axle-guided.csv
+axle-leaf.csv	axle-assembly	leaf	axle-leaf.csv
+axle-multilink.csv	axle-assembly	multilink	axle-multilink.csv
+axle-restart.csv	axle-assembly	restart	axle-restart.csv
+axle-rigid.csv	axle-assembly	rigid	axle-rigid.csv
+axle-sae.csv	axle-assembly	sae	axle-sae.csv
+axle-semi.csv	axle-assembly	semi	axle-semi.csv
+axle-single.csv	axle-assembly	single	axle-single.csv
+axle-solid.csv	axle-assembly	solid	axle-solid.csv
+axle-strut.csv	axle-assembly	strut	axle-strut.csv
+axle-three.csv	axle-assembly	three	axle-three.csv
+axle-truck.csv	axle-assembly	truck	axle-truck.csv
+axle-unsolved.csv	axle-assembly	unsolved	axle-unsolved.csv
 suspension-getters.csv	suspension-getters		suspension-getters.csv
 suspension-queries.csv	suspension-queries		suspension-queries.csv
 suspension-logs.csv	suspension-queries		suspension-logs.csv
