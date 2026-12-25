@@ -385,6 +385,11 @@ fn timers_cover_the_two_stages() {
     assert!(system
         .run_timed(&bodies[..1], &mut || 7, &mut timers)
         .is_none());
+    // A refused run keeps the times; a clock that goes back gives none.
+    close(&[timers.broad, timers.narrow], &[0.25, 2.], "timers");
+    let mut times = [3, 2, 1].into_iter();
+    let timed = system.run_timed(&bodies, &mut || times.next().unwrap(), &mut timers);
+    assert_eq!(timed.as_ref(), Some(&out));
     assert_eq!(timers, CollisionTimers::default());
     timers.broad = 1.;
     timers.reset();

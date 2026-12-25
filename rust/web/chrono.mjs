@@ -27591,15 +27591,16 @@ export async function createCollisionSystem(source, settings = {}, {compiledQuir
         run(bodies) {
             writeVectors(wasm, wasm.mesh_values, systemBodies(bodies));
             const now = clock ?? (() => 0);
-            const t0 = now();
+            const t0 = readTime(now);
             check(wasm.multicore_collision_run(0));
-            const t1 = now();
+            const t1 = readTime(now);
             check(wasm.multicore_collision_run(1));
-            const t2 = now();
-            [broad, narrow] = [(t1 - t0) / 1000, (t2 - t1) / 1000];
             const size = wasm.multicore_collision_read(0, 0, 0);
             check(size >= 0);
-            return systemOutcome(geometryResult(wasm, size)).result;
+            const out = geometryResult(wasm, size);
+            const t2 = readTime(now);
+            [broad, narrow] = [Math.max(0, t1 - t0) / 1000, Math.max(0, t2 - t1) / 1000];
+            return systemOutcome(out).result;
         },
         rays(rays) {
             writeVectors(wasm, wasm.mesh_values, systemRays(rays));

@@ -130,6 +130,21 @@ const models = bodies.map((_, body) => ({body, shapes: rows(1).filter(r => r[0] 
     system.setClock(() => times.shift());
     system.run(bodies);
     assert.deepEqual(system.timers(), {broad: 0.25, narrow: 2});
+    // A refused run and a clock without a time keep the times; a clock that goes back gives none.
+    assert.throws(() => system.run(bodies.slice(0, 1)), RangeError);
+    for (const n of [1, 2, 3]) {
+        let k = 0;
+        system.setClock(() => ++k === n ? NaN : k);
+        assert.throws(() => system.run(bodies), RangeError);
+    }
+    assert.deepEqual(system.timers(), {broad: 0.25, narrow: 2});
+    let left = 9;
+    system.setClock(() => --left);
+    system.run(bodies);
+    assert.deepEqual(system.timers(), {broad: 0, narrow: 0});
+    system.setClock(() => left += 1000);
+    system.run(bodies);
+    assert.deepEqual(system.timers(), {broad: 1, narrow: 1});
     system.resetTimers();
     assert.deepEqual(system.timers(), {broad: 0, narrow: 0});
     assert.throws(() => system.setClock(3), RangeError);

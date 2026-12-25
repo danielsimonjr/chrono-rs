@@ -210,16 +210,15 @@ impl CollisionSystem {
         self.set_family(body, family, mask)
     }
 
-    /// `Run` with its two timers, which it resets first. `clock` counts
-    /// nanoseconds. None, with the times at zero, where [`Self::run`] gives
-    /// None.
+    /// `Run` with its two timers, which hold the times of this run alone.
+    /// `clock` counts nanoseconds. None, with the times unchanged, where
+    /// [`Self::run`] gives None.
     pub fn run_timed(
         &self,
         bodies: &[BodyState],
         clock: &mut dyn FnMut() -> u64,
         timers: &mut CollisionTimers,
     ) -> Option<CollisionOutcome> {
-        timers.reset();
         let t0 = clock();
         let stage = self.run_broadphase(bodies, None)?;
         let t1 = clock();
