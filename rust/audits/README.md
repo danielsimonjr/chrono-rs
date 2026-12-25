@@ -28,7 +28,7 @@ item or a test that never names the item.
 | src/chrono/collision/bullet | 3 | 109 | 29 | 40 | 40 | 58.0% |
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
-| src/chrono/fea | 88 | 3229 | 84 | 162 | 2983 | 97.3% |
+| src/chrono/fea | 88 | 3229 | 77 | 162 | 2990 | 97.5% |
 | src/chrono/fea/multiphysics | 38 | 937 | 86 | 40 | 811 | 90.4% |
 | src/chrono/functions | 33 | 625 | 64 | 94 | 467 | 87.9% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4526 | 4206 | 22133 | 83.0% |
+| **All folders** | 1528 | 30865 | 4519 | 4206 | 22140 | 83.0% |
 
 ## Entries by header
 
@@ -300,7 +300,7 @@ item or a test that never names the item.
 | [ChBeamSectionShape.h](ChBeamSectionShape.h.tsv) | 27 | 0 | 1 | 26 | 0 / 1 / 26 | 0 / 1 / 26 | 0 / 1 / 26 | 100.0% | 100.0% | 100.0% |
 | [ChBeamSectionTaperedTimoshenko.h](ChBeamSectionTaperedTimoshenko.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 0 | 2 | 21 | 0 / 2 / 21 | 0 / 2 / 21 | 0 / 2 / 21 | 100.0% | 100.0% | 100.0% |
-| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 11 | 0 | 34 | 11 / 0 / 34 | 11 / 0 / 34 | 11 / 0 / 34 | 75.6% | 75.6% | 75.6% |
+| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 4 | 0 | 41 | 0 / 0 / 45 | 0 / 0 / 45 | 4 / 0 / 41 | 100.0% | 100.0% | 91.1% |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 0 | 2 | 8 | 0 / 2 / 8 | 0 / 2 / 8 | 0 / 2 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChContactSurfaceMesh.h](ChContactSurfaceMesh.h.tsv) | 151 | 0 | 3 | 148 | 0 / 3 / 148 | 0 / 3 / 148 | 0 / 3 / 148 | 100.0% | 100.0% | 100.0% |
 | [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 0 | 3 | 94 | 0 / 3 / 94 | 0 / 3 / 94 | 0 / 3 / 94 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4526 | 4206 | 22133 | 3628 / 4211 / 23026 | 4042 / 4238 / 22585 | 4203 / 4253 / 22409 | 86.4% | 84.8% | 84.2% |
+| **All reviewed declarations** | 30865 | 4519 | 4206 | 22140 | 3617 / 4211 / 23037 | 4031 / 4238 / 22596 | 4196 / 4253 / 22416 | 86.4% | 84.9% | 84.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

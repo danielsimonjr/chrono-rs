@@ -9740,6 +9740,62 @@ export async function buildBeamSegment(source, { elements, start, end, up = [0, 
     return { nodes, elements: pairs, referenceRotations, rotation: Array.from(d.subarray(d.length - 4)) };
 }
 
+// ChExtruderBeamEuler (order 0) and ChExtruderBeamIGA (order 1 to 10): a beam that grows out of an outlet { position,
+// rotation: [w, x, y, z] } along its z axis with a speed in m/s, by elements of `length` in m. It returns the layout: the
+// owner of the mesh inserts nodes()[0] and motor(), calls update(position of the newest node) after each step, and then
+// inserts what it names. compiledQuirks places new nodes as the compiled C++, which adds the outlet position twice, and
+// leaves the nodes before the first IGA element out of the contact cloud.
+export async function createBeamExtruder(source, { order = 0, length, speed, outlet = {}, compiledQuirks = false }) {
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = outlet;
+    check(Number.isInteger(order) && order >= 0 && order <= 10 && typeof compiledQuirks === "boolean");
+    check(Number.isFinite(length) && Number.isFinite(speed) && rotation?.length === 4);
+    const values = [length, speed, ...vector(position), ...rotation];
+    check(values.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, values);
+    check(wasm.fea_extruder_new(order, compiledQuirks));
+    const get = (what, i = 0) => {
+        const count = wasm.fea_extruder_get(what, i);
+        check(count > 0);
+        return Array.from(geometryResult(wasm, count));
+    };
+    const at = i => (check(Number.isInteger(i) && i >= 0 && i < 2 ** 32), i);
+    return {
+        // SetContact: a cloud of spheres of the radius (m) on the newest node and the later ones.
+        setContact(radius) { check(Number.isFinite(radius) && wasm.fea_extruder_set_contact(radius)); },
+        // Update: null, or the new node, the new element (null: too few nodes), the nodes that the first IGA element
+        // moved into a row and the older elements with new knots, which need another setup.
+        update(newest) {
+            const count = wasm.fea_extruder_update(...vector(newest));
+            check(count >= 0);
+            if (count === 0) return null;
+            const [node, element, moved, ...rest] = geometryResult(wasm, count);
+            return { node, element: element < 0 ? null : element, moved: rest.slice(0, moved), changed: rest.slice(moved) };
+        },
+        nodeCount: () => get(0)[0],
+        elementCount: () => get(0)[1],
+        // GetLastBeamNodes()[i] as the extruder set it; reference is the position of GetX0.
+        node(i) {
+            const d = get(1, at(i));
+            return { position: d.slice(0, 3), rotation: d.slice(3, 7), velocity: d.slice(7, 10), reference: d.slice(10) };
+        },
+        // GetLastBeamElements()[i]: nodes, the newest first, and the knots of an IGA element.
+        element(i) {
+            const d = get(2, at(i)), size = order === 0 ? 2 : order + 1;
+            return { nodes: d.slice(0, size), knots: d.slice(size) };
+        },
+        // The ChLinkMotorLinearSpeed between the newest node and the ground.
+        motor() {
+            const d = get(0);
+            return { node: d[2], position: d.slice(3, 6), rotation: d.slice(6, 10), offset: d[10], speed: d[11] };
+        },
+        contact() {
+            const [radius, count] = get(0).slice(12);
+            return count === 0 ? null : { radius, nodes: get(3) };
+        },
+    };
+}
+
 // ChBuilderCableANCF::BuildBeam from A to B with `elements` cables: node
 // positions, the common slope (B - A normalized), the element node pairs and
 // the rest length |(B - A) / elements|. With connect = {first, nodes,

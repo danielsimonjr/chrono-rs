@@ -2905,6 +2905,19 @@ element node pairs and reference rotations. `buildCableSegment(module,
 elements, which take explicit frames. See the
 [replay](tests/fea_sections.mjs).
 
+`createBeamExtruder(module, {order, length, speed, outlet})` is
+`ChExtruderBeamEuler` (order 0) or `ChExtruderBeamIGA`: a beam that grows
+out of an outlet along its z axis. `update(position)` takes the position of
+the newest node after a step and names the new node, the new element, the
+nodes of the first IGA row and the elements with new knots. `motor()` gives
+the frames, offset and speed of the `ChLinkMotorLinearSpeed` on the newest
+node, and `setContact(radius)` starts the contact cloud. The extruder does
+not step anything: no mesh of the port drives a node with this motor yet.
+The compiled extruders add the outlet position twice to a new node and give
+the nodes before the first IGA element no contact; `compiledQuirks: true`
+does the same. The replay `fea_extruder` feeds the positions of seven
+compiled runs and finds the layouts equal, positions within 3.2e-17 m.
+
 ### Three-dimensional Euler beams
 
 Use `setMemberOptions(i, options)` on a beam to replace the four

@@ -8,6 +8,11 @@
 //! `GetLastBeamElements`) instead of inserting elements into a mesh: the
 //! elements of `crate::beam` take node positions and frames explicitly. Node
 //! `i` lies at `A + (B - A) i / N`.
+mod extruder;
+pub use extruder::{
+    BeamExtruder, ExtrudedElement, ExtrudedNode, ExtruderMotor, Extrusion, MAX_NODES, MAX_ORDER,
+};
+
 use crate::{
     ancf_core::chrono_normalized,
     basis::Basis3,
