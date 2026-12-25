@@ -59,7 +59,8 @@ fn element(input: &mut &[f64]) -> Option<(Element, f64)> {
     Some((piece, duration))
 }
 
-fn decode(mut data: &[f64], closed: bool) -> Option<LinePath> {
+/// The pieces that `createLinePath` writes to the number buffer.
+pub(super) fn decode(mut data: &[f64], closed: bool) -> Option<LinePath> {
     let mut pieces = Vec::new();
     while !data.is_empty() {
         if pieces.len() >= 100_000 {

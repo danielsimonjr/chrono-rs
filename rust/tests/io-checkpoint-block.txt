@@ -1,0 +1,18 @@
+block empty 0
+count main 47 0 1
+block main 47 0.10000000000000001 -0 1.0000000000000001e+300 -0.33333333333333331 -2.4999999999999998e-308 42 -7 9007199254740992 1 -2.25 1.0000000000000001e-09 0.5 0.5 -0.5 0.5 0 3 3 0.125 -1e-300 2 3 1 4 2 5 3 6 x x000ff0ff7a 2 2.5 xdead 0 2 1 4 10 1 0 -1 3 4 30 3 0 -1
+read main 0.10000000000000001 -0 1.0000000000000001e+300 -0.33333333333333331 -2.4999999999999998e-308 42 -7 9007199254740992 1 -2.25 1.0000000000000001e-09 0.5 0.5 -0.5 0.5 0 3 3 0.125 -1e-300 2 3 1 4 2 5 3 6 x x000ff0ff7a 2.5 xdead 1 1 1 10 1 0 -1 3 30 3 0 -1 1
+error number-from-bytes Checkpoint data does not match: expected a number, found bytes
+error bytes-from-number Checkpoint data does not match: expected bytes, found a number
+error past-end Checkpoint data does not match: not enough data
+error nested-past-end Checkpoint data does not match: nested block extends past the end of its parent block
+error index-range Checkpoint data does not match: block index 7 out of range (4 objects)
+error unread-in-indexed Checkpoint data does not match: unread data left in block
+error unread Checkpoint data does not match: unread data left in block
+error matrix-dimensions Checkpoint data does not match: matrix dimensions do not match
+error vector-dimensions Checkpoint data does not match: matrix dimensions do not match
+error number-overflow stod
+error number-underflow stod
+error truncated Truncated checkpoint data block
+block subnormal 2 4.9406564584124654e-324 -9.9999999999999694e-311
+error subnormal stod

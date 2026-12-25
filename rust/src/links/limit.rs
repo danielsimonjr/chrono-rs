@@ -469,6 +469,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn write_and_read_round_trip_every_setting() {
+        // ChLinkLimit::ArchiveOut and ArchiveIn: the flags, the bounds, the cushions, the coefficients and the modulations.
+        let mut f = LinkLimit::new();
+        f.set_active(true);
+        f.set_penalty(true);
+        assert!(f.set_max(2.));
+        assert!(f.set_min(-1.));
+        assert!(f.set_max_cushion(0.5));
+        assert!(f.set_spring_coefficient_min(40.));
+        assert!(f.set_polar_angle_modulation_max(Modulation::Sine {
+            amplitude: 0.5,
+            frequency_hz: 2.,
+            phase: 0.1,
+            shift: 1.
+        }));
+        let mut w = crate::archive::Writer::new(*b"LLIM");
+        f.write(&mut w).unwrap();
+        let bytes = w.finish();
+        let mut r = crate::archive::Reader::new(&bytes, *b"LLIM").unwrap();
+        assert_eq!(LinkLimit::read(&mut r), Some(f));
+        assert!(r.done());
+        // A truncated record reads as nothing.
+        let mut short = crate::archive::Reader::new(&bytes[..bytes.len() - 8], *b"LLIM");
+        assert!(short.as_mut().and_then(LinkLimit::read).is_none());
+    }
+
+    #[test]
     fn setters_trim_bounds_and_cushions_in_call_order() {
         let mut l = LinkLimit::new();
         assert!(l.set_max_cushion(5.));

@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-class ChApi ChLinkBushing : public ChLinkLock	31	missing — rust/src/loads/bushing.rs Bushing::new ports ChLoadBodyBodyBushingGeneric, a different class	missing	missing — No ChLinkLock-based bushing.
-enum class Type	33	missing	missing	missing — No bushing type.
-Mount	34	missing	missing	missing — Six compliant directions not ported for this class.
-Spherical	35	missing	missing	missing — Translational-only compliance not ported for this class.
-ChLinkBushing(Type bushing_type = Type::Mount)	39	missing	missing	missing — Default Mount not ported.
-~ChLinkBushing()	41	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-Clone() const	43	missing	missing	missing — No virtual clone API.
-Initialize(body1, body2, frame, K, R)	45	missing	missing	missing — Diagonal ChLinkForce springs on a free ChLinkLock not ported.
-GetForce() const	52	missing	missing	missing — No relM-based force getter.
-GetTorque() const	55	missing	missing	missing — No relRotaxis-based torque getter.
-ArchiveOut(ChArchiveOut& archive_out)	58	missing	missing	missing — No archive of this class.
-ArchiveIn(ChArchiveIn& archive_in)	61	missing	missing	missing — No archive of this class.
+class ChApi ChLinkBushing : public ChLinkLock	31	rust/src/joints/bushing.rs LinkBushing	createLinkBushing	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — A FREE general lock joint with force terms; 5 compiled cases within 8e-14.
+enum class Type	33	rust/src/joints/bushing.rs BushingType	createLinkBushing type	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — "mount" and "spherical".
+Mount	34	rust/src/joints/bushing.rs BushingType::Mount	createLinkBushing type	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Cases 0, 2 and 3: force terms on X, Y, Z, Rx, Ry, Rz.
+Spherical	35	rust/src/joints/bushing.rs BushingType::Spherical	createLinkBushing type	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Cases 1 and 4: X, Y and Z only; zero torque.
+ChLinkBushing(Type bushing_type = Type::Mount)	39	rust/src/joints/bushing.rs LinkBushing::new	createLinkBushing	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — FREE type, Mount by default in JavaScript.
+~ChLinkBushing()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const	43	missing — n/a: copy of a value type; LinkBushing derives Clone.	missing — n/a: copy of a value type; LinkBushing derives Clone.	missing — n/a: copy of a value type; LinkBushing derives Clone.
+Initialize(body1, body2, frame, K, R)	45	rust/src/joints/bushing.rs LinkBushing::initialize	createLinkBushing initialize	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Both markers at one world frame; only the diagonal of K and R acts (case 2 has coupling terms).
+GetForce() const	52	rust/src/joints/bushing.rs LinkBushing::force	createLinkBushing force	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Force terms of X, Y, Z at relM and relM_dt.
+GetTorque() const	55	rust/src/joints/bushing.rs LinkBushing::torque	createLinkBushing torque	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Force terms of Rx, Ry, Rz at the rotation vector and relative angular speed.
+ArchiveOut(ChArchiveOut& archive_out)	58	rust/src/joints/bushing.rs LinkBushing::write_archive	createLinkBushing checkpoint	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Type and the archive of the lock joint; the restored bushing evaluates alike.
+ArchiveIn(ChArchiveIn& archive_in)	61	rust/src/joints/bushing.rs LinkBushing::read_archive	createLinkBushing restore	rust/tests/link_bushing.rs + rust/tests/link_bushing.mjs — Refuses an unknown type, a truncated archive and a lock type other than FREE.

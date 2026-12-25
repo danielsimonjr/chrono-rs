@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChColormap	29	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests + rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Tables embedded at build time from data/colormaps.
+class ChApi ChColormap	29	rust/src/color.rs Colormap	createColor c.colormap	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Every map of ChColormap::Type against the compiled class, to the bit; tables embedded at build time from data/colormaps.
 enum class Type	33	rust/src/color.rs Colormap::ALL	palettes	rust/src/color.rs unit tests — Twelve variants in the C++ order. All values declared on one line.
 struct Files	36	rust/src/color.rs Colormap::data_filename	createColor c.dataFilename	rust/tests/assets_color.rs + rust/tests/assets_color.mjs — Data and image file names, relative to the data directory; the tables themselves are embedded.
 ChColormap(Type type)	42	rust/src/color.rs Colormap	createColormap	rust/src/color.rs unit tests — A variant selects its table.

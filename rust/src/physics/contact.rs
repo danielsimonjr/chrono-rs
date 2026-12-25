@@ -195,6 +195,20 @@ fn dispatch_second_first(sweep: &Sweep, a: usize, b: usize, compounds: (bool, bo
     }
 }
 
+// True when Bullet's manifold holds `hit.b` as its body 0, so that the B witness of Chrono is `point_a` of the hit.
+// A capsule leads a box (ChCollisionAlgorithmsBullet.cpp:43); a sphere has no such rule, because Bullet compiles its
+// sphere-box algorithm out and the general convex algorithm keeps the proxy order.
+pub(super) fn dispatched_swapped(sweep: &Sweep, bodies: &[Body], hit: &Hit) -> bool {
+    let compound = |i: usize| bodies[i].mesh.as_ref().is_some_and(|m| m.faces().len() > 1);
+    let capsule_box =
+        |a: usize, b: usize| bodies[a].capsule.is_some() && bodies[b].cuboid.is_some();
+    let (a, b) = (hit.a, hit.b);
+    if capsule_box(a, b) || capsule_box(b, a) {
+        return capsule_box(b, a);
+    }
+    dispatch_second_first(sweep, a, b, (compound(a), compound(b)))
+}
+
 // Public hits use sweep order. APGD estimates its first step with N * ones,
 // so reversing even one tangent row changes its trajectory. Restore Bullet's
 // mesh pair orientation on the step scratch buffer after manifold sorting.
@@ -614,6 +628,32 @@ pub(super) fn resisted(bodies: &[Body], hit: &Hit) -> bool {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    #[test]
+    fn a_capsule_leads_a_box_and_other_pairs_keep_the_proxy_order() {
+        let mut capsule = Body::new(1., Vec3::ZERO).unwrap();
+        capsule.capsule = crate::geometry::Capsule::sized(0.1, 0.4);
+        let cuboid = Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 1., 1.)).unwrap();
+        let mut sphere = Body::new(1., Vec3::ZERO).unwrap();
+        sphere.radius = 0.1;
+        let bodies = [cuboid, capsule, sphere];
+        let hit = |a, b| Hit {
+            a,
+            b,
+            contact: Contact {
+                point_a: Vec3::ZERO,
+                point_b: Vec3::ZERO,
+                normal: Vec3::Z,
+                depth: 0.,
+                effective_radius: 0.1,
+            },
+        };
+        let sweep = Sweep::default();
+        let order = |a, b| dispatched_swapped(&sweep, &bodies, &hit(a, b));
+        assert_eq!([order(0, 1), order(1, 0)], [true, false]);
+        assert_eq!([order(0, 2), order(2, 0)], [false, true]);
+        assert_eq!([order(1, 2), order(2, 1)], [false, true]);
+    }
 
     fn fixed_squares(count: usize, fan: Option<usize>) -> crate::physics::System {
         use crate::{

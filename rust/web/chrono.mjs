@@ -898,7 +898,8 @@ function rigidStateApi(wasm, counts) {
         // dampingMatrix = true, stiffnessMatrix = true }, { kind: "centerSpring", bodies: [b], rest, stiffness, cubic,
         // damping, rotationalStiffness, rotationalDamping } or { kind: "pairSpring", bodies: [a, b], rest, stiffness,
         // damping }. Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
-        // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ.
+        // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ. compiledQuirks
+        // keeps the perturbed Q in qAfterJacobian and the force rows of an inertia load in body axes, as the compiled class.
         loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1], compiledQuirks = false }) {
             const record = loadRecord(load);
             check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6 && typeof compiledQuirks === "boolean");
@@ -914,6 +915,31 @@ function rigidStateApi(wasm, counts) {
             [out.lumpingError] = take(1);
             Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw), qAfterJacobian: take(nw) });
             return out;
+        },
+        // ChLoadContainer::Add of a custom load on one or two bodies of this world (System::add_custom_load): kind
+        // inertia (ChLoadBodyInertia), centerSpring or pairSpring with the parameters of loadCustomHooks. Each step
+        // applies its Q and puts M + dt R + dt^2 K in the system matrix. compiledQuirks leaves Q at the last forward
+        // difference, as the compiled ChLoadCustom::ComputeJacobian, and loads the body-axes force of an inertia load as a
+        // world force, as the compiled ChLoadBodyInertia.
+        addCustomLoad({ kind, bodies, ...p }, { compiledQuirks = false } = {}) {
+            check(Array.isArray(bodies) && (bodies.length === 1 || bodies.length === 2) &&
+                typeof compiledQuirks === "boolean");
+            const [code, ...values] = loadParams(kind, p);
+            check(bodies.every(b => Number.isInteger(b) && b >= 0 && b <= 0xffffffff));
+            writeVectors(wasm, wasm.mesh_values, [bodies.length, ...bodies, ...values, +compiledQuirks]);
+            const handle = wasm.custom_load_add(code);
+            check(handle >= 0);
+            return handle;
+        },
+        // A custom load at the current body states: q, and k, r and m (rows of the velocity size) of a stiff load.
+        customLoad(index) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff);
+            const d = Array.from(geometryResult(wasm, wasm.custom_load_query(index)));
+            const n = Math.round((Math.sqrt(1 + 12 * d.length) - 1) / 6);
+            const nq = d.length === 6 || d.length === 12 ? d.length : n;
+            const rows = at => Array.from({ length: nq }, (_, i) => d.slice(at + nq * i, at + nq * (i + 1)));
+            return d.length === nq ? { q: d } : { q: d.slice(0, nq), k: rows(nq), r: rows(nq + nq * nq),
+                m: rows(nq + 2 * nq * nq) };
         },
         // ChLoadContainer of loads (as loadCustomHooks takes them) in a system of w.length coordinates: the summed
         // residual, Mv, Md and lumping error (summed; with compiledQuirks that of the last load, as the compiled C++),
@@ -1448,6 +1474,12 @@ function loadRecord(load) {
             angularAcceleration?.length === 3 && typeof active === "boolean");
         return [...x, ...w, ...acceleration, ...angularAcceleration, offset, +active];
     };
+    return [...loadParams(kind, p).slice(0, 1), bodies.length, ...bodies.flatMap(body),
+        ...loadParams(kind, p).slice(1)];
+}
+
+// The model of a custom load as [kind code, ...parameters]: inertia (ChLoadBodyInertia), centerSpring or pairSpring.
+function loadParams(kind, p) {
     const flags = ["gyroscopicTorque", "dampingMatrix", "stiffnessMatrix"];
     const params = {
         inertia: () => {
@@ -1468,8 +1500,7 @@ function loadRecord(load) {
         },
     };
     check(Object.hasOwn(params, kind));
-    const [code, ...values] = params[kind]();
-    return [code, bodies.length, ...bodies.flatMap(body), ...values];
+    return params[kind]();
 }
 
 const removedBodies = (wasm, count) => new Set(
@@ -3211,13 +3242,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
         // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
-        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical.
+        // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical;
+        // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                revoluteSphericalJacobian = false, ...unknown } = options;
+                revoluteSphericalJacobian = false, cachedLoads = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian];
+                revoluteSphericalJacobian, cachedLoads];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -3493,6 +3525,38 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)),
                 materialSurface: { friction: d[15], kn: d[16], kt: d[17], gn: d[18], gt: d[19] },
                 beltVelocity: Array.from(d.slice(20, 23)), compiledQuirks: d[23] === 1 };
+        },
+        // ChFeeder of the body `object`, with a zero vibration: in the NSC step it sets the tangential speed of the
+        // contacts of that body. Returns the feeder index. A system with a feeder has no checkpoint.
+        addFeeder(object) {
+            check(Number.isInteger(object) && object >= 0 && object <= 0xffffffff);
+            const id = wasm.feeder_add(object);
+            check(id >= 0);
+            return id;
+        },
+        // Settings of a feeder: object (body index), vibration { frame: { position, rotation }, velocity, angularVelocity }
+        // with the speeds in the frame axes, compiledQuirks (true: the normal row loses its gap term, as the compiled
+        // ChFeeder). A refused setting throws with the feeder unchanged.
+        configureFeeder(handle, settings) {
+            check(isArchiveRecord(settings));
+            const f = index(handle, 1024);
+            const old = this.feederState(f);
+            const { object = old.object, vibration = old.vibration, compiledQuirks = old.compiledQuirks, ...unknown } = settings;
+            check(!Object.keys(unknown).length && Number.isInteger(object) && object >= 0 && typeof compiledQuirks === "boolean");
+            const { frame, velocity, angularVelocity, ...extra } = vibration ?? {};
+            check(!Object.keys(extra).length && frame?.position?.length === 3 && frame.rotation?.length === 4
+                && velocity?.length === 3 && angularVelocity?.length === 3);
+            writeVectors(wasm, wasm.mesh_values, [object, ...frame.position, ...frame.rotation, ...velocity,
+                ...angularVelocity, +compiledQuirks]);
+            check(wasm.feeder_set(f) === 0);
+        },
+        // The feeder: object, vibration, compiledQuirks and the sizes of its state (all zero).
+        feederState(handle) {
+            const d = geometryResult(wasm, wasm.feeder_state(index(handle, 1024)));
+            return { object: d[0], vibration: { frame: { position: Array.from(d.slice(1, 4)),
+                rotation: Array.from(d.slice(4, 8)) }, velocity: Array.from(d.slice(8, 11)),
+                angularVelocity: Array.from(d.slice(11, 14)) }, compiledQuirks: d[14] === 1,
+                numCoordsPosLevel: d[15], numCoordsVelLevel: d[16], numConstraintsBilateral: d[17] };
         },
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
@@ -4463,6 +4527,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const r = Array.from(geometryResult(wasm, count));
             return { rotations: r.slice(0, 2), radii: r.slice(2, 4), markers: [r.slice(4, 7), r.slice(7, 10)],
                 axis: r.slice(10, 13), shaftA: r.slice(13, 16), phase: r[16] };
+        },
+        // The settings of a screw or of a lock joint with a law (the getters of the C++ class): {kind, ...}. Laws are
+        // modulation objects, or {kind: "setpoint", value, rate} for a setpoint of a restored world; lines are two points in B's axes; shaft points and directions are in world axes at the
+        // present poses, shaft frames ({position, rotation}) in the body axes.
+        linkParameters(handle) {
+            const count = wasm.link_parameters(index(handle, wasm.joint_count()));
+            check(count > 0);
+            const r = Array.from(geometryResult(wasm, count));
+            const line = at => [r.slice(at, at + 3), r.slice(at + 3, at + 6)];
+            // A motor function: kinds 0 to 2 are modulations, the others a setpoint with its value and rate.
+            const motorLaw = v => v[0] <= 2 ? modulationObject(v) : { kind: "setpoint", value: v[1], rate: v[2] };
+            const shafts = at => ({ positions: [r.slice(at, at + 3), r.slice(at + 6, at + 9)],
+                directions: [r.slice(at + 3, at + 6), r.slice(at + 9, at + 12)] });
+            switch (r[0]) {
+                case 1: return { kind: "screw", thread: r[1], transmissionRatio: r[2] };
+                case 2: return { kind: "lin-actuator", law: motorLaw(r.slice(1, 6)), offset: r[6] };
+                case 3: return { kind: "trajectory", line: line(1), law: motorLaw(r.slice(7, 12)),
+                    modulo: r[12] === 1 };
+                case 4: return { kind: "point-spline", line: line(1), tolerance: r[7] };
+                case 5: return { kind: "pulley", radii: r.slice(1, 3), transmissionRatio: r[3], ...shafts(4) };
+                case 6: return { kind: "clearance", clearance: r[1] };
+                default: return { kind: "gear", transmissionRatio: r[1], pressureAngle: r[2], pitchAngle: r[3],
+                    epicyclic: r[4] === 1, enforcePhase: r[5] === 1, phase: r[6], ...shafts(7),
+                    frames: [{ position: r.slice(19, 22), rotation: r.slice(22, 26) },
+                        { position: r.slice(26, 29), rotation: r.slice(29, 33) }] };
+            }
         },
         // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
         // body. position and angles are three laws each (frame 2 axes, metres and radians), and
@@ -11153,6 +11243,12 @@ export async function createFlexibleSystem(source, options) {
 export const palettes = Object.freeze(["Black body", "Blue", "Brown", "Copper", "Fast", "Inferno",
     "Jet", "Kindlmann", "Plasma", "Red-blue", "Regolith", "Viridis"]);
 
+// ChVisualShapeFEA::DataType in the order of the C++ enum, as createRenderScene names them.
+export const feaDataTypes = Object.freeze(["none", "surface", "contactSurfaces", "loadSurfaces",
+    ...["displacement", "speed", "acceleration"].flatMap(name => ["", "X", "Y", "Z"].map(axis => name + axis)),
+    "strainVonMises", "stressVonMises", "strainHydrostatic", "stressHydrostatic",
+    "beamMx", "beamMy", "beamMz", "beamTx", "beamTy", "beamTz", "field", "cableAxial", "cableBending"]);
+
 export async function createColormap(source) {
     const wasm = await instantiate(source);
     return (name, fraction) => {
@@ -11207,6 +11303,12 @@ export async function createPid(source, kp = 1, ki = 0, kd = 0) {
         reset: () => wasm.pid_reset(),
         checkpoint: () => saveCheckpoint(wasm, 1),
         restore(bytes) { loadCheckpoint(wasm, 1, bytes); },
+        // ChControllerPID::Clone: an independent controller with the same gains and history.
+        async clone() {
+            const copy = await createPid(source, kp, ki, kd);
+            copy.restore(this.checkpoint());
+            return copy;
+        },
         update(error, time) {
             check([error, time].every(Number.isFinite));
             const value = wasm.pid_update(error, time);
@@ -22900,7 +23002,6 @@ export async function defaultContactMaterial(source, method) {
     return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
 }
 
-// ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
 // UpdateFlags of ChUpdateFlags.h: the constants and the operators on 8-bit sets, through Wasm. assignOr, assignAnd
 // and assignXor return the new left side, as |=, &= and ^= do.
 export async function updateFlags(source) {
@@ -22924,6 +23025,7 @@ export async function updateFlags(source) {
     };
 }
 
+// ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
 export async function createContactMaterial(source, method, data = {}) {
     const code = contactMethodCode(method);
     check(data && typeof data === "object" && !Array.isArray(data) &&
@@ -22959,6 +23061,28 @@ export async function combineContactMaterials(source, method, a = {}, b = {}, la
     writeVectors(wasm, wasm.mesh_values, codes, values(a), values(b));
     const count = wasm.contact_material_composite(code);
     const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
+    check(count === out.length);
+    return contactMaterialObject(out, geometryResult(wasm, count));
+}
+
+// GetContactMethod of DefaultMaterial(method), or of CreateMaterial(method) when `created`: "nsc" or "smc".
+export async function contactMaterialMethod(source, method, { created = false } = {}) {
+    const code = contactMethodCode(method);
+    check(typeof created === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_method === "function");
+    const r = wasm.contact_material_method(+created, code);
+    check(r === 0 || r === 1);
+    return r === 0 ? "nsc" : "smc";
+}
+
+// ChContactMaterialCompositeNSC() or ChContactMaterialCompositeSMC(): every member zero.
+export async function defaultCompositeMaterial(source, method) {
+    const code = contactMethodCode(method);
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_composite_default === "function");
+    const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
+    const count = wasm.contact_material_composite_default(code);
     check(count === out.length);
     return contactMaterialObject(out, geometryResult(wasm, count));
 }
@@ -23528,55 +23652,63 @@ export async function lineSegmentFrame(source, start, end) {
         rotation: [0, 1, 2].map(i => Array.from(out.subarray(3 + 3 * i, 6 + 3 * i))) };
 }
 
-// ChLinePath times use the sum of the piece durations. Arc angles are radians, or
-// degrees with `degrees: true` as ChLineArc::SetAngle1deg. A single piece of
-// duration 1 is a standalone ChLineSegment or ChLineArc. `compiledQuirks` selects
-// the compiled C++ edits, arc length and closing gap (see LinePath in Rust).
-export async function createLinePath(source, { pieces, closed = false, compiledQuirks = false }) {
-    check(typeof closed === "boolean" && typeof compiledQuirks === "boolean" && Array.isArray(pieces) &&
-        pieces.length >= 1 && pieces.length <= 100_000);
-    function encode(piece) {
-        const data = new Float64Array(13);
-        check(piece && typeof piece === "object");
-        const { type, duration = 1 } = piece;
-        check(Number.isFinite(duration) && duration > 0);
-        if (type === "segment") {
-            data.set([0, duration, ...vector(piece.start), ...vector(piece.end)]);
-        } else if (type === "bspline") {
-            const { degree, points, knots, closed = false } = piece;
-            check(Number.isInteger(degree) && degree >= 1 && degree <= 128 && typeof closed === "boolean");
-            check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
-            const n = points.length;
-            check(knots === undefined || knots?.length === n + degree + 1);
-            const row = new Float64Array(13 + n * 3 + (knots?.length ?? 0));
-            row.set([2, duration, degree, n, Number(knots !== undefined), Number(closed)]);
-            for (let i = 0; i < n; i++) row.set(vector(points[i]), 13 + 3 * i);
-            if (knots !== undefined) {
-                check(Array.from(knots).every(Number.isFinite));
-                row.set(knots, 13 + 3 * n);
-            }
-            return row;
-        } else {
-            check(type === "arc");
-            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1, degrees = false,
-                angle1 = degrees ? 360 : 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
-            check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
-                radius > 0 && typeof counterclockwise === "boolean");
-            const scale = degrees ? Math.PI / 180 : 1;
-            // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
-            const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
-            data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
-                radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
+// One piece of a ChLinePath as the numbers of the Wasm piece decoder.
+function encodeLinePiece(piece) {
+    const data = new Float64Array(13);
+    check(piece && typeof piece === "object");
+    const { type, duration = 1 } = piece;
+    check(Number.isFinite(duration) && duration > 0);
+    if (type === "segment") {
+        data.set([0, duration, ...vector(piece.start), ...vector(piece.end)]);
+    } else if (type === "bspline") {
+        const { degree, points, knots, closed = false } = piece;
+        check(Number.isInteger(degree) && degree >= 1 && degree <= 128 && typeof closed === "boolean");
+        check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
+        const n = points.length;
+        check(knots === undefined || knots?.length === n + degree + 1);
+        const row = new Float64Array(13 + n * 3 + (knots?.length ?? 0));
+        row.set([2, duration, degree, n, Number(knots !== undefined), Number(closed)]);
+        for (let i = 0; i < n; i++) row.set(vector(points[i]), 13 + 3 * i);
+        if (knots !== undefined) {
+            check(Array.from(knots).every(Number.isFinite));
+            row.set(knots, 13 + 3 * n);
         }
-        return data;
+        return row;
+    } else {
+        check(type === "arc");
+        const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1, degrees = false,
+            angle1 = degrees ? 360 : 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
+        check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
+            radius > 0 && typeof counterclockwise === "boolean");
+        const scale = degrees ? Math.PI / 180 : 1;
+        // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
+        const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
+        data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
+            radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
     }
-    const rows = Array.from(pieces, encode);
+    return data;
+}
+
+// The pieces of a ChLinePath as the numbers of the Wasm piece decoder.
+function linePathData(pieces) {
+    check(Array.isArray(pieces) && pieces.length >= 1 && pieces.length <= 100_000);
+    const rows = Array.from(pieces, encodeLinePiece);
     const data = new Float64Array(rows.reduce((sum, row) => sum + row.length, 0));
     let offset = 0;
     for (const row of rows) {
         data.set(row, offset);
         offset += row.length;
     }
+    return data;
+}
+
+// ChLinePath times use the sum of the piece durations. Arc angles are radians, or
+// degrees with `degrees: true` as ChLineArc::SetAngle1deg. A single piece of
+// duration 1 is a standalone ChLineSegment or ChLineArc. `compiledQuirks` selects
+// the compiled C++ edits, arc length and closing gap (see LinePath in Rust).
+export async function createLinePath(source, { pieces, closed = false, compiledQuirks = false }) {
+    check(typeof closed === "boolean" && typeof compiledQuirks === "boolean");
+    const data = linePathData(pieces);
     const validIndex = i => Number.isInteger(i) && i >= 0 && i < 100_000;
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, data);
@@ -23603,7 +23735,7 @@ export async function createLinePath(source, { pieces, closed = false, compiledQ
         durations: () => Array.from(geometryResult(wasm, wasm.line_path_durations())),
         insert(i, piece) {
             check(validIndex(i));
-            writeVectors(wasm, wasm.mesh_values, encode(piece));
+            writeVectors(wasm, wasm.mesh_values, encodeLinePiece(piece));
             check(wasm.line_path_insert(i));
         },
         erase(i) {
@@ -23705,6 +23837,13 @@ export async function createMathUtils(source) {
             const v = [b, a1, a2].flatMap(p => (check(Array.isArray(p) && p.length === 3), p.map(number)));
             const [dist, u, inSegment] = geometryResult(wasm, wasm.math_point_line_distance(...v));
             return { dist, u, inSegment: inSegment === 1 };
+        },
+        // ClosestLinesPoints: { pa, pb, ua, ub } of two infinite lines, or null where the C++
+        // returns false (a zero segment or parallel lines).
+        closestLinesPoints(p1, p2, p3, p4) {
+            const v = [p1, p2, p3, p4].flatMap(p => (check(Array.isArray(p) && p.length === 3), p.map(number)));
+            const r = geometryResult(wasm, wasm.math_closest_lines_points(...v));
+            return r[0] === 1 ? { pa: r.slice(1, 4), pb: r.slice(4, 7), ua: r[7], ub: r[8] } : null;
         },
     };
 }
@@ -25216,17 +25355,31 @@ export async function createPlanarMath(source) {
         return [p[0], p[1]];
     };
     const { common, unary, scalar } = vectorMath(wasm, wasm.planar_vector, point, [0,0], "maxComponent");
+    const hull = (points, run) => {
+        check(Array.isArray(points) && points.length > 0 && points.length <= 65536);
+        const data = new Float64Array(2 * points.length);
+        for (let i = 0; i < points.length; ++i) data.set(point(points[i]), 2*i);
+        writeVectors(wasm, wasm.mesh_values, data);
+        const result = geometryResult(wasm, run());
+        const boundary = [];
+        for (let i = 2; i < result.length; i += 2) boundary.push([result[i], result[i+1]]);
+        return { perimeter: result[0], area: result[1], points: boundary };
+    };
     return {
         ...common, rotate: scalar(9), orthogonal: unary(10),
-        jarvis(points) {
-            check(Array.isArray(points) && points.length > 0 && points.length <= 65536);
-            const data = new Float64Array(2 * points.length);
-            for (let i = 0; i < points.length; ++i) data.set(point(points[i]), 2*i);
-            writeVectors(wasm, wasm.mesh_values, data);
-            const result = geometryResult(wasm, wasm.planar_hull());
-            const hull = [];
-            for (let i = 2; i < result.length; i += 2) hull.push([result[i], result[i+1]]);
-            return { perimeter: result[0], area: result[1], points: hull };
+        // ChConvexHull2D with Method JARVIS: every point on the boundary, in order, with the first
+        // repeated at the end. compiledQuirks gives the traversal of the compiled C++, which can
+        // leave out vertices when points repeat or lie on one line.
+        jarvis(points, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return hull(points, () => wasm.planar_hull(compiledQuirks));
+        },
+        // ChConvexHull2D with Method GRAHAM: the vertices counterclockwise from the leftmost,
+        // lowest point, which is repeated at the end. compiledQuirks gives the empty hull of the
+        // C++ for more than three points.
+        graham(points, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return hull(points, () => wasm.planar_hull_graham(compiledQuirks));
         },
     };
 }
@@ -26098,6 +26251,142 @@ export async function writePovRay(source, program) {
     return files;
 }
 
+// ChCheckpointWriter: numbers, vectors, matrices, bytes and nested blocks in the order
+// written. A write past 2^20 entries or 3 MiB of bytes throws a RangeError and leaves the
+// writer unchanged.
+// toText() is the line of ChCheckpointASCII::WriteBlock, without the line break.
+export async function createCheckpointWriter(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.ckpt_writer_reset === "function");
+    return checkpointWriter(source, wasm);
+}
+
+function checkpointWriter(source, wasm) {
+    const finite = values => { check(values.every(Number.isFinite)); return values; };
+    const values = data => {
+        check((Array.isArray(data) || ArrayBuffer.isView(data)) && data.length <= 1 << 20);
+        writeVectors(wasm, wasm.mesh_values, data);
+    };
+    const state = () => geometryResult(wasm, wasm.ckpt_writer_state());
+    return {
+        write(value) { check(wasm.ckpt_writer_number(...finite([value])) === 1); },
+        // An integral number, written as a double as the C++ template does.
+        writeInt(value) { check(Number.isSafeInteger(value) && wasm.ckpt_writer_number(value) === 1); },
+        writeVector(v) { check(Array.isArray(v) && v.length === 3 && wasm.ckpt_writer_vec3(...finite(v)) === 1); },
+        // WXYZ, not normalized.
+        writeQuaternion(q) { check(Array.isArray(q) && q.length === 4 && wasm.ckpt_writer_quat(...finite(q)) === 1); },
+        writeValues(data) { values(data); check(wasm.ckpt_writer_values() === 1); },
+        // Elements in column-major order, as Eigen stores them.
+        writeMatrix(rows, cols, data) {
+            check(Number.isSafeInteger(rows) && Number.isSafeInteger(cols) && rows >= 0 && cols >= 0);
+            check(rows <= 0xffffffff && cols <= 0xffffffff && rows * cols === data.length);
+            values(data);
+            check(wasm.ckpt_writer_matrix(rows, cols) === 1);
+        },
+        writeBytes(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 3 << 20);
+            writeBytes(wasm, bytes);
+            check(wasm.ckpt_writer_bytes() === 1);
+        },
+        // A nested block: another writer, or its toText() line.
+        writeBlock(block) {
+            writeText(wasm, typeof block === "string" ? block : block.toText());
+            check(wasm.ckpt_writer_block() === 1);
+        },
+        // WriteIndexedBlocks: save(i, writer) fills the block of object i; empty blocks are left
+        // out. On failure the writer is unchanged.
+        async writeIndexedBlocks(count, save) {
+            check(Number.isSafeInteger(count) && count >= 0 && count <= 1 << 20 && typeof save === "function");
+            const blockWasm = await instantiate(source);
+            const blocks = [];
+            for (let i = 0; i < count; i++) {
+                blockWasm.ckpt_writer_reset();
+                const block = checkpointWriter(source, blockWasm);
+                await save(i, block);
+                if (!block.isEmpty()) blocks.push([i, block.toText()]);
+            }
+            const start = this.getNumEntries();
+            try {
+                this.write(blocks.length);
+                for (const [i, text] of blocks) { this.write(i); this.writeBlock(text); }
+            } catch (e) {
+                check(wasm.ckpt_writer_rewind(start) === 1);
+                throw e;
+            }
+        },
+        isEmpty() { return state()[1] === 1; },
+        getNumEntries() { return state()[0]; },
+        toText() { return exchangeText(wasm, wasm.ckpt_writer_text()); },
+        // Bytes of Wasm memory, for the 96 MiB bound of one call.
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+    };
+}
+
+// ChCheckpointReader of a ChCheckpointASCII::WriteBlock line. A failed read throws an Error
+// with the message of the C++ exception and leaves the reader unchanged. compiledQuirks
+// refuses subnormal numbers as std::stod does in ParseBlock.
+export async function createCheckpointReader(source, text, { compiledQuirks = false } = {}) {
+    check(typeof text === "string" && text.length <= 32 << 20);
+    const wasm = await instantiate(source);
+    check(typeof wasm.ckpt_reader_open === "function");
+    const fail = () => { throw new Error(exchangeText(wasm, wasm.ckpt_error())); };
+    const ok = n => (n < 0 ? fail() : n);
+    if (text.length > 0) writeText(wasm, text); else writeBytes(wasm, new Uint8Array());
+    ok(wasm.ckpt_reader_open(compiledQuirks));
+    const read = (kind, rows = -1, cols = -1) => {
+        const n = ok(wasm.ckpt_reader_read(kind, rows, cols));
+        return n === 0 ? new Float64Array() : geometryResult(wasm, n);
+    };
+    const bytesOf = n => (n === 0 ? new Uint8Array()
+        : new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n).slice());
+    const state = () => geometryResult(wasm, wasm.ckpt_reader_state());
+    return {
+        read() { return read(0)[0]; },
+        readInt() { return read(1)[0]; },
+        readVector() { return Array.from(read(2)); },
+        readQuaternion() { return Array.from(read(3)); },
+        readValues() { return Array.from(read(4)); },
+        // { rows, cols, data } in column-major order. A matrix whose dimension differs from a
+        // given rows or cols fails; readMatrix(undefined, 1) reads a ChVectorDynamic.
+        readMatrix(rows, cols) {
+            const fixed = [rows, cols].map(k => {
+                check(k === undefined || (Number.isInteger(k) && k >= 0 && k <= 0x7fffffff));
+                return k ?? -1;
+            });
+            const m = read(5, ...fixed);
+            return { rows: m[0], cols: m[1], data: Array.from(m.subarray(2)) };
+        },
+        readBytes() { return bytesOf(ok(wasm.ckpt_reader_bytes())); },
+        // The nested block as a reader of its own.
+        async readBlock() {
+            const n = ok(wasm.ckpt_reader_block());
+            return createCheckpointReader(source, exchangeText(wasm, n));
+        },
+        // ReadIndexedBlocks: load(i, reader) reads the block of object i to its end. On failure
+        // the reader is unchanged.
+        async readIndexedBlocks(count, load) {
+            check(Number.isInteger(count) && count >= 0 && count <= 0x7fffffff && typeof load === "function");
+            const start = this.getPosition();
+            try {
+                const blocks = read(6)[0];
+                for (let k = 0; k < blocks; k++) {
+                    const index = read(7, count)[0];
+                    const block = await this.readBlock();
+                    await load(index, block);
+                    block.checkAtEnd();
+                }
+            } catch (e) {
+                check(wasm.ckpt_reader_rewind(start) === 1);
+                throw e;
+            }
+        },
+        isAtEnd() { const [position, count] = state(); return position === count; },
+        getPosition() { return state()[0]; },
+        checkAtEnd() { ok(wasm.ckpt_reader_check()); },
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+    };
+}
+
 // Build the file text of ChWriterCSV. A cell is a number (real), {int: n}, a boolean or a string.
 // The header is written first. precision and format ("g", "f" or "e") follow the C++ stream.
 export async function writeCsv(source, { delimiter = ",", precision = 6, format = "g", header = "", rows }) {
@@ -26107,6 +26396,10 @@ export async function writeCsv(source, { delimiter = ",", precision = 6, format 
         if (typeof c === "number") { check(Number.isFinite(c)); return `r${c}`; }
         if (typeof c === "boolean") return c ? "b1" : "b0";
         if (typeof c === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c)); return `s${c}`; }
+        // SetDelimiter: { delimiter } changes the delimiter of the values that follow.
+        if (c && typeof c.delimiter === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c.delimiter)); return `d${c.delimiter}`; }
+        // GetDelimiter: { getDelimiter: true } writes the current delimiter as a text.
+        if (c && c.getDelimiter === true) return "q";
         check(c && Number.isSafeInteger(c.int));
         return `i${c.int}`;
     };
@@ -27131,12 +27424,20 @@ function modulationArguments(modulation) {
     return [kind, ...values, 0, 0, 0].slice(0, 5);
 }
 
+// The modulation object of five packed values: the inverse of modulationArguments.
+function modulationObject([kind, a, b, c, d]) {
+    return [{ kind: "constant", value: a }, { kind: "ramp", intercept: a, slope: b },
+        { kind: "sine", amplitude: a, frequencyHz: b, phase: c, shift: d },
+        { kind: "sineStep", start: a, end: b, from: c, to: d }][kind];
+}
+
 // ChLinkForce: actuator, spring and damper terms of one link coordinate.
 export async function createLinkForce(source, { active = false, actuator = 0, stiffness = 0, damping = 0,
     actuatorModulation, springModulation, damperModulation } = {}) {
     check(typeof active === "boolean" && [actuator, stiffness, damping].every(Number.isFinite));
     const wasm = await instantiate(source);
     wasm.link_force_init();
+    const state = () => Array.from(geometryResult(wasm, wasm.link_force_state()));
     const set = (field, value) => check(wasm.link_force_set(field, value));
     const modulate = (target, modulation) =>
         check(wasm.link_force_modulation(target, ...modulationArguments(modulation)));
@@ -27153,6 +27454,13 @@ export async function createLinkForce(source, { active = false, actuator = 0, st
             const [actuator, spring, damper, total] = geometryResult(wasm, wasm.link_force_eval(x, xDt, t));
             return { actuator, spring, damper, total };
         },
+        isActive: () => state()[0] === 1,
+        getActuatorForceTorque: () => state()[1],
+        getSpringCoefficient: () => state()[2],
+        getDampingCoefficient: () => state()[3],
+        getActuatorModulation: () => modulationObject(state().slice(4, 9)),
+        getSpringModulation: () => modulationObject(state().slice(9, 14)),
+        getDamperModulation: () => modulationObject(state().slice(14, 19)),
     };
     object.setActive(active);
     object.setActuatorForceTorque(actuator);
@@ -27174,6 +27482,7 @@ const LINK_LIMIT_MODULATIONS = { springMax: 0, springMin: 1, damperMax: 2, dampe
 export async function createLinkLimit(source) {
     const wasm = await instantiate(source);
     wasm.link_limit_init();
+    const coefficients = () => Array.from(geometryResult(wasm, wasm.link_limit_coefficients()));
     return {
         set(name, value) {
             const op = LINK_LIMIT_SETTERS[name];
@@ -27201,6 +27510,216 @@ export async function createLinkLimit(source) {
             const [violation, force, polarMax, polarForce] =
                 geometryResult(wasm, wasm.link_limit_eval(x, xDt, polar));
             return { violation, force, polarMax, polarForce };
+        },
+        getSpringCoefficientMax: () => coefficients()[0],
+        getSpringCoefficientMin: () => coefficients()[1],
+        getDampingCoefficientMax: () => coefficients()[2],
+        getDampingCoefficientMin: () => coefficients()[3],
+        getSpringModulationMax: () => modulationObject(coefficients().slice(4, 9)),
+        getSpringModulationMin: () => modulationObject(coefficients().slice(9, 14)),
+        getDamperModulationMax: () => modulationObject(coefficients().slice(14, 19)),
+        getDamperModulationMin: () => modulationObject(coefficients().slice(19, 24)),
+        getPolarAngleModulationMax: () => modulationObject(coefficients().slice(24, 29)),
+    };
+}
+
+const LOCK_TYPES = ["lock", "spherical", "pointPlane", "pointLine", "cylindrical", "prismatic", "planePlane",
+    "oldham", "revolute", "free", "align", "parallel", "perpend", "trajectory", "clearance", "revolutePrismatic"];
+const LOCK_FORCE_DOFS = ["d", "rp", "x", "y", "z", "rx", "ry", "rz"];
+const LOCK_LIMIT_DOFS = ["x", "y", "z", "rx", "ry", "rz", "rp", "d"];
+const LOCK_MOTIONS = ["x", "y", "z", "ang1", "ang2", "ang3"];
+const LOCK_REPRESENTATIONS = ["angleAxis", "eulerAnglesZxz", "cardanAnglesZxy", "cardanAnglesZyx", "cardanAnglesXyz",
+    "rodrigues"];
+
+function lockBody(body) {
+    check(body && typeof body === "object");
+    const zero = [0, 0, 0];
+    const { position, rotation, velocity = zero, angularVelocity = zero, acceleration = zero,
+        angularAcceleration = zero } = body;
+    check(Array.isArray(rotation) && rotation.length === 4);
+    const values = [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity),
+        ...vector(acceleration), ...vector(angularAcceleration)];
+    check(values.length === 19 && values.every(Number.isFinite));
+    return values;
+}
+
+function lockFrame(frame) {
+    check(frame && typeof frame === "object" && Array.isArray(frame.rotation) && frame.rotation.length === 4);
+    return [...vector(frame.position), ...frame.rotation];
+}
+
+// ChLinkBushing of type "mount" (six compliant degrees of freedom) or "spherical" (three): a FREE lock joint whose
+// force terms hold the diagonal of the 6 × 6 stiffness and damping matrices. Bodies and frames as createLinkLock.
+export async function createLinkBushing(source, { type = "mount" } = {}) {
+    const kind = ["mount", "spherical"].indexOf(type);
+    check(kind >= 0);
+    const wasm = await instantiate(source);
+    check(wasm.link_bushing_create(kind));
+    const matrix = m => {
+        check(Array.isArray(m) && m.length === 6 && m.every(r => Array.isArray(r) && r.length === 6));
+        return m.flat();
+    };
+    return {
+        setBodies(body1, body2) {
+            writeVectors(wasm, wasm.mesh_values, [...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_lock_bodies());
+        },
+        // Initialize(body1, body2, frame, K, R) at the bodies of setBodies.
+        initialize(frame, stiffness, damping) {
+            const values = [...lockFrame(frame), ...matrix(stiffness), ...matrix(damping)];
+            check(values.every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.link_bushing_initialize());
+        },
+        update(time) { check(Number.isFinite(time) && wasm.link_bushing_update(time)); },
+        // GetForce and GetTorque (marker 2 axes), the accumulated force and torque, the constraint count and
+        // IntLoadResidual_F with factor c.
+        state(c = 1) {
+            check(Number.isFinite(c));
+            const v = Array.from(geometryResult(wasm, wasm.link_bushing_state(c)));
+            return { force: v.slice(0, 3), torque: v.slice(3, 6), accumulatedForce: v.slice(6, 9),
+                accumulatedTorque: v.slice(9, 12), constraints: v[12], residual: [v.slice(13, 19), v.slice(19, 25)] };
+        },
+        force() { return this.state().force; },
+        torque() { return this.state().torque; },
+        // ArchiveOut and ArchiveIn: the bytes of the binary archive of the bushing.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_bushing_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            writeVectors(wasm, wasm.mesh_values, Array.from(bytes));
+            check(wasm.link_bushing_restore(bytes.length));
+        },
+    };
+}
+
+// ChLinkLock of `type` (a name of LOCK_TYPES), or a ChLinkLockLock with `motion: true`: ChLinkLock::Update of the
+// two body states and the queries of ChLinkMarkers. A body is { position, rotation, velocity, angularVelocity,
+// acceleration, angularAcceleration } with the angular terms in body axes; a frame is { position, rotation }.
+export async function createLinkLock(source, { type = "lock", motion = false } = {}) {
+    const kind = LOCK_TYPES.indexOf(type);
+    check(kind >= 0 && typeof motion === "boolean");
+    const wasm = await instantiate(source);
+    check(wasm.link_lock_create(kind, motion));
+    const pick = (list, name) => { const i = list.indexOf(name); check(i >= 0); return i; };
+    const coords = (v, i) => ({ pos: Array.from(v.slice(i, i + 3)), rot: Array.from(v.slice(i + 3, i + 7)) });
+    return {
+        setBodies(body1, body2) {
+            writeVectors(wasm, wasm.mesh_values, [...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_lock_bodies());
+        },
+        initialize(frame1, frame2 = frame1, { relative = false } = {}) {
+            check(typeof relative === "boolean");
+            writeVectors(wasm, wasm.mesh_values, [...lockFrame(frame1), ...lockFrame(frame2)]);
+            check(wasm.link_lock_initialize(relative));
+        },
+        // Fields active, actuator, stiffness, damping and the modulations of createLinkForce.
+        setForce(dof, { active, actuator, stiffness, damping, actuatorModulation, springModulation,
+            damperModulation } = {}) {
+            const d = pick(LOCK_FORCE_DOFS, dof);
+            // Check every field first: a refused one leaves the term as it was.
+            check(active === undefined || typeof active === "boolean");
+            const values = [[1, actuator], [2, stiffness], [3, damping]].filter(([, value]) => value !== undefined);
+            check(values.every(([, value]) => Number.isFinite(value)));
+            const modulations = [actuatorModulation, springModulation, damperModulation]
+                .map((m, target) => [target, m]).filter(([, m]) => m !== undefined)
+                .map(([target, m]) => [target, ...modulationArguments(m)]);
+            // Only a sine step can still be refused: its end must follow its start.
+            check(modulations.every(([, kind, start, end]) => kind !== 3 || end > start));
+            if (active !== undefined) check(wasm.link_lock_force(d, 0, Number(active)));
+            for (const [field, value] of values) check(wasm.link_lock_force(d, field, value));
+            for (const m of modulations) check(wasm.link_lock_force_modulation(d, ...m));
+        },
+        // The setter names of createLinkLimit: set(name, value), flags and modulations.
+        setLimit(dof, name, value) {
+            const op = LINK_LIMIT_SETTERS[name] ?? LINK_LIMIT_FLAGS[name];
+            check(op !== undefined);
+            if (op >= 8) check(typeof value === "boolean"); else check(Number.isFinite(value));
+            check(wasm.link_lock_limit(pick(LOCK_LIMIT_DOFS, dof), op, Number(value)));
+        },
+        setLimitModulation(dof, name, modulation) {
+            const target = LINK_LIMIT_MODULATIONS[name];
+            check(target !== undefined);
+            check(wasm.link_lock_limit_modulation(pick(LOCK_LIMIT_DOFS, dof), target, ...modulationArguments(modulation)));
+        },
+        setMotion(which, modulation) {
+            check(wasm.link_lock_motion(pick(LOCK_MOTIONS, which), ...modulationArguments(modulation)));
+        },
+        // GetMotionX, Y, Z, Ang1, Ang2 and Ang3 as modulation objects and GetMotionAxis; null without motion functions.
+        motion() {
+            const count = wasm.link_lock_motion_state();
+            if (count === 0) return null;
+            const v = Array.from(geometryResult(wasm, count));
+            const laws = LOCK_MOTIONS.map((name, i) => [name, modulationObject(v.slice(5 * i, 5 * i + 5))]);
+            return { ...Object.fromEntries(laws), axis: v.slice(30, 33) };
+        },
+        setMotionAxis(axis) { check(wasm.link_lock_motion_axis(...vector(axis))); },
+        setRotationRepresentation(name, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            check(wasm.link_lock_representation(pick(LOCK_REPRESENTATIONS, name), compiledQuirks));
+        },
+        setRestLength(length) { check(Number.isFinite(length) && wasm.link_lock_rest_length(length)); },
+        setDisabled(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(0, flag, 0)); },
+        setBroken(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(1, flag, 0)); },
+        lock(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(2, flag, 0)); },
+        // The compiled class drops the limits of a FREE joint and misreads the multipliers after a locked E0 row.
+        setCompiledQuirks(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(5, flag, 0)); },
+        changeType(name) { check(wasm.link_lock_op(3, false, pick(LOCK_TYPES, name))); },
+        buildLinkMask(mask) {
+            check(Array.isArray(mask) && mask.length === 7 && mask.every(b => typeof b === "boolean"));
+            check(wasm.link_lock_op(4, false, mask.reduce((bits, b, i) => bits | (Number(b) << i), 0)));
+        },
+        update(time) { check(Number.isFinite(time) && wasm.link_lock_update(time)); },
+        supportsCheckpoint: () => wasm.link_lock_supports_checkpoint() === 1,
+        // ArchiveOut and ArchiveIn: the bytes of the binary archive of the joint.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_lock_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            writeVectors(wasm, wasm.mesh_values, Array.from(bytes));
+            check(wasm.link_lock_restore(bytes.length));
+        },
+        state() {
+            const v = geometryResult(wasm, wasm.link_lock_state());
+            const vec = i => Array.from(v.slice(i, i + 3));
+            return {
+                constraints: v[0], bilateral: v[1], unilateral: v[2],
+                relM: coords(v, 3), relMDt: coords(v, 10), relMDt2: coords(v, 17),
+                relAngle: v[24], relAxis: vec(25), relAngleAxis: vec(28), relativeAngVel: vec(31),
+                relativeAngAcc: vec(34), distance: v[37], distanceDt: v[38], accumulatedForce: vec(39),
+                accumulatedTorque: vec(42), marker2: coords(v, 45), relCoordsysViolation: coords(v, 52),
+                relCoordsysViolationDt: coords(v, 59), relCoordsysViolationDt2: coords(v, 66),
+                type: LOCK_TYPES[v[73]], rotationRepresentation: LOCK_REPRESENTATIONS[v[74]] ?? null,
+                disabled: v[75] === 1, broken: v[76] === 1, mask: Array.from(v.slice(77, 84), b => b === 1),
+                // GetVisualModelFrame: marker 2 in world axes at the pose of body 2.
+                visualModelFrame: coords(v, 84), compiledQuirks: v[91] === 1,
+            };
+        },
+        rows() {
+            const count = wasm.link_lock_rows();
+            if (count === 0) return [];
+            const v = geometryResult(wasm, count);
+            return Array.from({ length: count / 31 }, (_, k) => {
+                const r = v.slice(31 * k, 31 * k + 31);
+                return { c: r[0], cDt: r[1], cDt2: r[2], ct: r[3], qc: r[4], cq1: Array.from(r.slice(5, 12)),
+                    cq2: Array.from(r.slice(12, 19)), cqw1: Array.from(r.slice(19, 25)), cqw2: Array.from(r.slice(25, 31)) };
+            });
+        },
+        // Multipliers of every row; the factors of IntLoadConstraint_C, the clamp, IntLoadConstraint_Ct,
+        // IntLoadResidual_CqL and IntLoadResidual_F.
+        loads(multipliers, { c = 1, cClamp = 1, recoveryClamp = 0.1, cCt = 1, cCqL = 1, cF = 1 } = {}) {
+            // At most seven lock rows and two rows for each of the limits X, Y, Z, Rx, Ry and Rz.
+            check(Array.isArray(multipliers) && multipliers.length <= 19);
+            writeVectors(wasm, wasm.mesh_values, multipliers);
+            const count = wasm.link_lock_loads(c, cClamp, recoveryClamp, cCt, cCqL, cF);
+            check(count > 0);
+            const v = geometryResult(wasm, count);
+            const m = multipliers.length, at = 3 * m;
+            return {
+                constraintC: Array.from({ length: m }, (_, j) => v[3 * j]),
+                constraintCClamped: Array.from({ length: m }, (_, j) => v[3 * j + 1]),
+                constraintCt: Array.from({ length: m }, (_, j) => v[3 * j + 2]),
+                reactionForce: Array.from(v.slice(at, at + 3)), reactionTorque: Array.from(v.slice(at + 3, at + 6)),
+                residualCqL: Array.from(v.slice(at + 6, at + 18)), residualF: Array.from(v.slice(at + 18, at + 30)),
+            };
         },
     };
 }
@@ -27388,9 +27907,10 @@ const visualShapeTypes = ["BARREL", "BOX", "CAPSULE", "CONE", "CYLINDER", "DIE",
 export async function createVisualShape(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.visual_shape_query === "function");
-    function make(type, a = 0, b = 0, c = 0, d = 0, e = 0) {
+    function make(type, a = 0, b = 0, c = 0, d = 0, e = 0, geometry) {
         const kind = visualShapeTypes.indexOf(type);
-        const v = Array.from(geometryResult(wasm, wasm.visual_shape_query(kind, a, b, c, d, e)));
+        const v = Array.from(geometryResult(wasm, geometry ? wasm.visual_shape_from_geometry(kind, ...geometry)
+            : wasm.visual_shape_query(kind, a, b, c, d, e)));
         const vec = i => v.slice(i, i + 3);
         const has = i => !Number.isNaN(v[i]);
         const shape = {
@@ -27405,10 +27925,44 @@ export async function createVisualShape(source) {
         if (has(21)) shape.getSphereRadius = () => v[21];
         if (has(22)) Object.assign(shape, { getHlow: () => v[22], getHsup: () => v[23], getRvert: () => v[24],
             getRhor: () => v[25], getRoffset: () => v[26] });
+        if (geometry) shape.getGeometry = () => geometryOf(type, v.slice(27));
         return shape;
     }
     const all = (...values) => check(values.every(Number.isFinite));
+    // The geometry objects of the primitive shapes, keyed by their createVisualShape names.
+    const geometries = {
+        box: ["BOX", ["lengths"]], sphere: ["SPHERE", ["radius"]], ellipsoid: ["ELLIPSOID", ["axes"]],
+        cylinder: ["CYLINDER", ["radius", "height"]], capsule: ["CAPSULE", ["radius", "height"]],
+        cone: ["CONE", ["radius", "height"]], roundedBox: ["ROUNDEDBOX", ["lengths", "sphereRadius"]],
+        roundedCylinder: ["ROUNDEDCYL", ["radius", "height", "sphereRadius"]],
+    };
+    function geometryOf(type, sizes) {
+        const [name, [, fields]] = Object.entries(geometries).find(([, [t]]) => t === type);
+        const out = { type: name };
+        let i = 0;
+        for (const f of fields) {
+            const vectorField = f === "lengths" || f === "axes";
+            out[f] = vectorField ? sizes.slice(i, i + 3) : sizes[i];
+            i += vectorField ? 3 : 1;
+        }
+        return out;
+    }
     return {
+        // ChVisualShapeBox(const ChBox&) and the other constructors from a geometry object:
+        // { type, lengths } of a box or rounded box (with sphereRadius), { radius } of a sphere,
+        // { axes } of an ellipsoid, { radius, height } of a cylinder, capsule or cone (and
+        // sphereRadius of a rounded cylinder). Without sizes it is the default geometry. The
+        // shape has getGeometry().
+        fromGeometry(geometry) {
+            check(geometry && typeof geometry === "object" && Object.hasOwn(geometries, geometry.type));
+            const [type, fields] = geometries[geometry.type];
+            const given = fields.filter(f => geometry[f] !== undefined);
+            check(given.length === 0 || given.length === fields.length);
+            const sizes = given.flatMap(f => (f === "lengths" || f === "axes" ? vector(geometry[f]) : [geometry[f]]));
+            all(...sizes);
+            const args = [...sizes, 0, 0, 0, 0].slice(0, 4);
+            return make(type, 0, 0, 0, 0, 0, [given.length === 0, ...args]);
+        },
         box: (lx, ly, lz) => (all(lx, ly, lz), make("BOX", lx, ly, lz)),
         sphere: r => (all(r), make("SPHERE", r)),
         ellipsoid: (ax, ay, az) => (all(ax, ay, az), make("ELLIPSOID", ax / 2, ay / 2, az / 2)),
@@ -27573,7 +28127,22 @@ export async function createAssetShapes(source) {
         setLineGeometryBezier(text) { writeText(wasm, text); ok(wasm.asset_shape_line_bezier()); },
         setLineGeometrySegment(a, b) { ok(wasm.asset_shape_line_segment(...a.map(number), ...b.map(number))); },
     });
-    const path = curve(3, {});
+    const path = curve(3, {
+        // SetPathGeometry: the pieces and closed flag of createLinePath.
+        setPathGeometry({ pieces, closed = false }) {
+            check(typeof closed === "boolean");
+            writeVectors(wasm, wasm.mesh_values, linePathData(pieces));
+            ok(wasm.asset_shape_path_set(closed));
+        },
+        // GetPathGeometry: null for the default shape, else its piece count, duration, length and
+        // closed flag.
+        getPathGeometry() {
+            const n = wasm.asset_shape_path_get();
+            if (n === 0) return null;
+            const [pieces, duration, length, closed] = geometryResult(wasm, n);
+            return { pieces, duration, length, closed: closed === 1 };
+        },
+    });
     const mesh = {
         ...flags(4, ["setWireframe", "setBackfaceCull"]),
         setFixedConnectivity: () => ok(wasm.asset_shape_set_flag(4, 2, true)),
@@ -27612,8 +28181,54 @@ export async function createAssetShapes(source) {
         isOrthographic: () => cam()[12] === 1,
         update() {},
     };
+    // ChVisualShapeSegment, ChVisualShapeSpring and ChVisualShapeRotSpring: one shape at a
+    // time. update takes the absolute end points and the frame of the model, or for the
+    // rotational spring the RSDA angle; segments are in the frame of the shape.
+    const pointPointState = () => {
+        const v = Array.from(geometryResult(wasm, wasm.asset_point_point_get()));
+        const segments = [];
+        for (let i = 0; i < v[11]; ++i) segments.push([v.slice(12 + 6 * i, 15 + 6 * i), v.slice(15 + 6 * i, 18 + 6 * i)]);
+        return { v, segments };
+    };
+    const MAX_POINT_POINT_RESOLUTION = 1 << 18;
+    const resolutionOk = n => Number.isInteger(n) && n >= 0 && n <= MAX_POINT_POINT_RESOLUTION;
+    const pointPointShape = () => ({
+        update(p1, p2, frame = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
+            check(Array.isArray(p1) && p1.length === 3 && Array.isArray(p2) && p2.length === 3);
+            check(Array.isArray(frame.position) && frame.position.length === 3 && Array.isArray(frame.rotation) && frame.rotation.length === 4);
+            ok(wasm.asset_point_point_update(...[...p1, ...p2, ...frame.position, ...frame.rotation].map(number)));
+        },
+        getPoint1Abs: () => pointPointState().v.slice(0, 3),
+        getPoint2Abs: () => pointPointState().v.slice(3, 6),
+        isMutable: () => pointPointState().v[10] === 1,
+        segments: () => pointPointState().segments,
+    });
+    const pointPoint = {
+        createSegment() { ok(wasm.asset_point_point_new(0, 0, 0, 0)); return pointPointShape(); },
+        createSpring(radius = 0.05, resolution = 65, turns = 5) {
+            check(resolutionOk(resolution));
+            ok(wasm.asset_point_point_new(1, number(radius), resolution, number(turns)));
+            return {
+                ...pointPointShape(),
+                getRadius: () => pointPointState().v[6],
+                getResolution: () => pointPointState().v[7],
+                getTurns: () => pointPointState().v[8],
+                setGeometryUpdatesDisabled: on => { check(typeof on === "boolean"); ok(wasm.asset_point_point_disable(on)); },
+            };
+        },
+        createRotSpring(radius, resolution = 65) {
+            check(resolutionOk(resolution));
+            ok(wasm.asset_point_point_new(2, number(radius), resolution, 0));
+            return {
+                update: angle => ok(wasm.asset_rot_spring_update(number(angle))),
+                getRadius: () => pointPointState().v[6],
+                getResolution: () => pointPointState().v[7],
+                segments: () => pointPointState().segments,
+            };
+        },
+    };
     return {
-        properties, modelFile, line, path, mesh, camera,
+        properties, modelFile, line, path, mesh, camera, pointPoint,
         reset: () => wasm.asset_shape_reset(),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
@@ -28143,6 +28758,41 @@ export async function createVisualModel(source) {
         setVisible(mesh, visible) {
             check(validId(mesh) && typeof visible === "boolean" && wasm.visual_set_visible(mesh, visible));
         },
+        // EnableWireframe(bool): the flag of every instance.
+        enableWireframe(wireframe = true) {
+            check(typeof wireframe === "boolean");
+            wasm.visual_wireframe_all(wireframe);
+        },
+        // Erase: removes every instance of the mesh, or only the first (compiledQuirks), and
+        // returns how many went. Instance IDs after them move down.
+        erase(mesh, { compiledQuirks = false } = {}) {
+            check(validId(mesh) && typeof compiledQuirks === "boolean");
+            return wasm.visual_erase(mesh, compiledQuirks);
+        },
+        // Clear: removes every instance and FEA shape; meshes and materials stay.
+        clear() { wasm.visual_clear(); },
+        // AddShapeFEA: the settings of a ChVisualShapeFEA, as createRenderScene.elements takes them.
+        addShapeFea({ data = "surface", range = [0, 1], colormap = "Jet", color = [1, 1, 1], smooth = false, shrink = 0, undeformed = false } = {}) {
+            const type = feaDataTypes.indexOf(data), map = palettes.indexOf(colormap);
+            check(type >= 0 && map >= 0 && typeof smooth === "boolean" && typeof undeformed === "boolean");
+            check(Array.isArray(range) && range.length === 2);
+            writeVectors(wasm, wasm.mesh_values, [type, Number(smooth), shrink, Number(undeformed), ...range, map, ...vector(color)]);
+            const id = wasm.visual_fea_add();
+            check(id >= 0);
+            return id;
+        },
+        // GetNumShapes: the instances and, for each FEA shape, its surface mesh and its glyphs.
+        getNumShapes() { return wasm.visual_num_shapes(); },
+        getNumShapesFea() { return wasm.visual_fea_count(); },
+        getShapeFea(id) {
+            check(Number.isInteger(id) && id >= 0);
+            const n = wasm.visual_fea_get(id);
+            check(n === 10);
+            const v = geometryResult(wasm, n);
+            return { data: feaDataTypes[v[0]], smooth: v[1] === 1, shrink: v[2], undeformed: v[3] === 1,
+                range: [v[4], v[5]], colormap: palettes[v[6]], color: Array.from(v.subarray(7)) };
+        },
+        getShapesFea() { return Array.from({ length: this.getNumShapesFea() }, (_, i) => this.getShapeFea(i)); },
         // Files for the Chrono Blender add-on. Each frame contains one world
         // pose per body. Owners map the model's instances to those body IDs.
         // frameContacts[i] accepts the result of world.contactReports().
