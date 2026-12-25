@@ -136,7 +136,7 @@ function write(input) {
 }
 const zeros = Array(6).fill(0);
 write([...zeros,...section.rigidities,0]);
-assert.equal(raw.cosserat_section(2),108);
+assert.equal(raw.cosserat_section(2),130);
 const packet = [0,0,0,1,0,0,0, 1,0,0,1,0,0,0, 16,.125];
 write(packet);
 assert.equal(raw.iga_beam(2,1,0,0),7);

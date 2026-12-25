@@ -5967,6 +5967,13 @@ function meshApi(wasm, gravity) {
             index(i, bars);
             return barState(Array.from({ length: 6 }, (_, j) => wasm.mesh_read_bar(i, j)));
         },
+        // ChElementBar getters: GetNode (node IDs), GetArea, GetDensity,
+        // GetYoungModulus and GetRayleighDamping.
+        barProperties(i) {
+            index(i, bars);
+            const [a, b, area, density, young, rayleighDamping] = geometryResult(wasm, wasm.mesh_bar_properties(i));
+            return { nodes: [a, b], area, density, young, rayleighDamping };
+        },
         // ChElementBar::ComputeInternalForces: [forceA, forceB].
         barForces(i) {
             index(i, bars);
@@ -9247,6 +9254,158 @@ function beamSectionMass({ massPerLength, polarInertiaPerLength,
     return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j];
 }
 
+// ChBeamSectionShape profile from the Wasm layout of section_shape.
+function sectionShapeData(data) {
+    const lines = [];
+    let k = 5;
+    for (let l = 0; l < data[0]; l++) {
+        const n = data[k++];
+        const points = [], normals = [];
+        for (let i = 0; i < n; i++, k += 4) {
+            points.push([data[k], data[k + 1]]);
+            normals.push([data[k + 2], data[k + 3]]);
+        }
+        lines.push({points, normals});
+    }
+    check(k === data.length);
+    const line = i => { check(Number.isInteger(i) && i >= 0 && i < lines.length); return lines[i]; };
+    return {
+        lines, aabb: Array.from(data.subarray(1, 5)),
+        numLines() { return lines.length; },
+        numPoints(i) { return line(i).points.length; },
+        points(i) { return line(i).points; },
+        normals(i) { return line(i).normals; },
+    };
+}
+
+function sectionShapeInput(definition) {
+    check(Object.prototype.toString.call(definition) === "[object Object]");
+    const {radius, resolution = 10, size, lines, ...other} = definition;
+    check(!Object.keys(other).length && [radius, size, lines].filter(x => x !== undefined).length === 1);
+    if (radius !== undefined) return [0, radius, resolution];
+    if (size !== undefined) return [1, ...cosseratValues(size, 2)];
+    check(Array.isArray(lines) && lines.length <= 65536);
+    const values = [lines.length];
+    for (const l of lines) {
+        check(Array.isArray(l) && l.length <= 65536);
+        values.push(l.length);
+        for (const p of l) values.push(...cosseratValues(p, 2));
+        check(values.length <= 2 * 65536 + 65536 + 1);
+    }
+    return [2, ...values];
+}
+
+// Drawing profile of a beam section in its Y/Z plane, in metres: a circle
+// {radius, resolution = 10}, a rectangle {size: [widthY, widthZ]} or
+// polylines {lines: [[[y, z], ...], ...]} with smoothed normals. aabb is
+// [ymin, ymax, zmin, zmax]. It changes no physical property.
+export async function createSectionShape(source, definition) {
+    const [kind, ...values] = sectionShapeInput(definition);
+    const wasm = await instantiate(source);
+    check(typeof wasm.section_shape === "function");
+    writeVectors(wasm, wasm.mesh_values, values);
+    return sectionShapeData(geometryResult(wasm, wasm.section_shape(kind)));
+}
+
+// The drawing part of ChBeamSection: a 1 cm square until a setter runs.
+// A rejected setter throws and keeps the current profile.
+export async function createBeamSection(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.beam_section_draw === "function");
+    function draw(mode, values) {
+        writeVectors(wasm, wasm.mesh_values, values);
+        return sectionShapeData(geometryResult(wasm, wasm.beam_section_draw(mode)));
+    }
+    let shape = draw(0, []);
+    return {
+        drawShape() { return shape; },
+        setDrawShape(definition) { shape = draw(3, sectionShapeInput(definition)); },
+        setDrawThickness(widthY, widthZ) { shape = draw(1, [widthY, widthZ]); },
+        setDrawCircularRadius(radius) { shape = draw(2, [radius]); },
+        // Obsolete in C++ (an empty body): the flag changes nothing.
+        setCircular(circular) { check(typeof circular === "boolean"); },
+    };
+}
+
+// The straight-segment layouts of ChBuilderBeam: BuildBeam of
+// ChBuilderBeamTaperedTimoshenko (and its FPM twin) and the one-end
+// ChBuilderBeamEuler. start and end are points [x, y, z] where the builder
+// creates a node, or existing nodes {position, rotation: [w, x, y, z]};
+// an existing node only at the end is refused, as in C++. Node i lies at
+// A + (B - A) i / elements. Returns GetLastBeamNodes ({position, rotation,
+// created}), GetLastBeamElements (node pairs), the reference rotations of
+// each element (identity for two points) and the beam rotation
+// SetFromAxisX(B - A, up). At most 4096 elements.
+export async function buildBeamSegment(source, { elements, start, end, up = [0, 1, 0] }) {
+    check(Number.isInteger(elements) && elements >= 1 && elements <= 4096);
+    const triple = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), v);
+    const endValues = e => {
+        if (Array.isArray(e)) return [0, [...triple(e), 1, 0, 0, 0]];
+        check(e && typeof e === "object" && Array.isArray(e.rotation) && e.rotation.length === 4);
+        return [1, [...triple(e.position), ...e.rotation]];
+    };
+    const [ka, va] = endValues(start), [kb, vb] = endValues(end);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, va, vb, triple(up));
+    const d = geometryResult(wasm, wasm.fea_builder_frame(elements, ka, kb));
+    check(d.length === 8 * (elements + 1) + 10 * elements + 4);
+    const nodes = Array.from({ length: elements + 1 }, (_, i) => ({
+        position: Array.from(d.subarray(8 * i, 8 * i + 3)), rotation: Array.from(d.subarray(8 * i + 3, 8 * i + 7)),
+        created: d[8 * i + 7] === 1 }));
+    const base = 8 * (elements + 1);
+    const pairs = [], referenceRotations = [];
+    for (let e = 0; e < elements; e++) {
+        const r = d.subarray(base + 10 * e, base + 10 * e + 10);
+        pairs.push([r[0], r[1]]);
+        referenceRotations.push([Array.from(r.subarray(2, 6)), Array.from(r.subarray(6, 10))]);
+    }
+    return { nodes, elements: pairs, referenceRotations, rotation: Array.from(d.subarray(d.length - 4)) };
+}
+
+// ChBuilderCableANCF::BuildBeam from A to B with `elements` cables: node
+// positions, the common slope (B - A normalized), the element node pairs and
+// the rest length |(B - A) / elements|. With connect = {first, nodes,
+// nodeNeighbours} it is the connectivity overload: first is the mesh index
+// of node A, and copies of the two lists (at most 2^18 lists each and 2^20
+// entries in all) come back extended as in C++.
+export async function buildCableSegment(source, { elements, a, b, connect = null }) {
+    check(Number.isInteger(elements) && elements >= 1 && elements <= 4096);
+    const triple = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), v);
+    let budget = 1 << 20;  // entries over both lists
+    const lists = l => {
+        check(Array.isArray(l) && l.length <= 1 << 18);
+        const out = [l.length];
+        for (const x of l) {
+            check(Array.isArray(x) && (budget -= x.length) >= 0);
+            check(Array.isArray(x) && x.every(k => Number.isInteger(k) && k >= 0 && k < 2 ** 32));
+            out.push(x.length, ...x);
+        }
+        return out;
+    };
+    let extra = [], first = 0;
+    if (connect !== null) {
+        check(typeof connect === "object" && Number.isInteger(connect.first) && connect.first >= 0 && connect.first < 2 ** 32);
+        first = connect.first;
+        extra = [...lists(connect.nodes), ...lists(connect.nodeNeighbours)];
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, triple(a), triple(b), extra);
+    const d = geometryResult(wasm, wasm.fea_builder_cable(elements, connect === null ? 0 : 1, first));
+    const n = elements + 1;
+    const positions = Array.from({ length: n }, (_, i) => Array.from(d.subarray(4 + 3 * i, 7 + 3 * i)));
+    const at = 4 + 3 * n;
+    const pairs = Array.from({ length: elements }, (_, e) => [d[at + 2 * e], d[at + 2 * e + 1]]);
+    const result = { positions, direction: Array.from(d.subarray(0, 3)), elements: pairs, restLength: d[3] };
+    if (connect !== null) {
+        let k = at + 2 * elements;
+        const read = () => Array.from({ length: d[k++] }, () => Array.from({ length: d[k++] }, () => d[k++]));
+        result.nodes = read();
+        result.nodeNeighbours = read();
+        check(k === d.length);
+    }
+    return result;
+}
+
 function cosseratValues(x, size = 6) {
     check((Array.isArray(x) || ArrayBuffer.isView(x)) && x.length === size);
     return Array.from({length: size}, (_, i) => x[i]);
@@ -9268,12 +9427,23 @@ function installCosseratSection(wasm, options) {
     const values = cosseratValues;
     check(Object.prototype.toString.call(options) === "[object Object]");
     const {rotation = 0, centroid = [0,0], shearRotation = 0, shearCenter = [0,0],
-        damping = 0, mesh, matrix, rigidities, diameter, widthY, widthZ, young, shear, ...other} = options;
+        damping = 0, mesh, matrix, rigidities, diameter, widthY, widthZ, young, shear, simple, generic, ...other} = options;
     check(!Object.keys(other).length);
     const axes = [rotation, ...values(centroid, 2), shearRotation, ...values(shearCenter, 2)];
     const damp = typeof damping === "number" ? [damping] : values(damping);
     let kind, parameters, meshArgs;
-    if (mesh !== undefined) {
+    if (simple !== undefined || generic !== undefined) {
+        check([mesh, matrix, rigidities, diameter, widthY, widthZ, young, shear].every(x => x === undefined));
+        check(simple === undefined || generic === undefined);
+        if (generic !== undefined) {
+            check(generic === true);
+            kind = 5;
+            parameters = [];
+        } else {
+            kind = 4;
+            parameters = cosseratSimpleValues(simple);
+        }
+    } else if (mesh !== undefined) {
         check([matrix, rigidities, diameter, widthY, widthZ, young, shear].every(x => x === undefined));
         check(axes.every(x => x === 0) && Object.prototype.toString.call(mesh) === "[object Object]");
         const {vertices, triangles, materials, diameter: d, widthY: y, widthZ: z, ...unknown} = mesh;
@@ -9327,10 +9497,20 @@ function installCosseratSection(wasm, options) {
     if (meshArgs) check(typeof wasm.cosserat_mesh === "function" && typeof wasm.cosserat_vertex_stresses === "function");
     writeVectors(wasm, wasm.mesh_values, meshArgs ? [] : axes, parameters, damp);
     const data = geometryResult(wasm, meshArgs ? wasm.cosserat_mesh(...meshArgs) : wasm.cosserat_section(kind));
-    check(data.length === 108);
+    check(data.length === 130);
     const block = k => Array.from({length: 6}, (_, i) => Array.from(data.subarray(k + i*6, k + i*6 + 6)));
+    const tail = data.subarray(108);
     return {
         stiffness: block(0), damping: block(36), transform: block(72),
+        // The stored inputs, as the getters of the C++ laws: kind is one of
+        // simple, rigidities, matrix and mesh; simple holds the values of
+        // ChElasticityCosseratSimple for that kind.
+        law: {kind: ["simple", "rigidities", "matrix", "mesh"][tail[0]],
+            ...(tail[0] === 0 && {simple: cosseratSimpleObject(tail.subarray(1, 9))})},
+        axes: {rotation: tail[9], centroid: [tail[10], tail[11]], shearRotation: tail[12],
+            shearCenter: [tail[13], tail[14]]},
+        // GetBeta of ChDampingCosseratRayleigh or the Re and Rk coefficients.
+        dampingLaw: tail[15] === 0 ? {beta: tail[16]} : {coefficients: Array.from(tail.subarray(16, 22))},
         // Each point owns its plastic history. Chrono keeps Y shear
         // elastic even beyond its yield limit. Viscous loads are separate.
         plasticity(options = {}) {
@@ -9350,6 +9530,50 @@ function installCosseratSection(wasm, options) {
             const xyz = i => Array.from(result.subarray(i, i + 3));
             return {force: xyz(0), torque: xyz(3), dampingForce: xyz(6), dampingTorque: xyz(9)};
         },
+    };
+}
+
+const cosseratSimpleKeys = ["iyy", "izz", "j", "shear", "young", "area", "ksY", "ksZ"];
+function cosseratSimpleValues(law) {
+    check(Object.prototype.toString.call(law) === "[object Object]");
+    const keys = Object.keys(law);
+    check(keys.length === 8 && keys.every(k => cosseratSimpleKeys.includes(k)));
+    return cosseratSimpleKeys.map(k => law[k]);
+}
+function cosseratSimpleObject(values) {
+    return Object.fromEntries(cosseratSimpleKeys.map((k, i) => [k, values[i]]));
+}
+
+// ChElasticityCosseratSimple inputs, starting from the C++ defaults
+// (E = 1e7 Pa, Poisson ratio 0.3, 1 cm square). The shape setters fix the
+// shear factors from the moduli at the time of the call. values() feeds
+// createCosseratSection(source, {simple}). A rejected call throws and keeps
+// the values.
+export async function createCosseratSimple(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.cosserat_simple === "function");
+    function run(op, args) {
+        writeVectors(wasm, wasm.mesh_values, op ? cosseratSimpleValues(law) : [], args);
+        const r = geometryResult(wasm, wasm.cosserat_simple(op));
+        check(r.length === 8);
+        law = cosseratSimpleObject(r);
+    }
+    let law;
+    run(0, []);
+    const set = key => value => { check(Number.isFinite(value)); law = {...law, [key]: value}; };
+    return {
+        values() { return {...law}; },
+        getArea() { return law.area; }, setArea: set("area"),
+        getIyy() { return law.iyy; }, setIyy: set("iyy"),
+        getIzz() { return law.izz; }, setIzz: set("izz"),
+        getJ() { return law.j; }, setJ: set("j"),
+        getKsy() { return law.ksY; }, setKsy: set("ksY"),
+        getKsz() { return law.ksZ; }, setKsz: set("ksZ"),
+        getYoungModulus() { return law.young; }, setYoungModulus: set("young"),
+        getShearModulus() { return law.shear; }, setShearModulus: set("shear"),
+        setShearModulusFromPoisson(ratio) { run(3, [ratio]); },
+        setAsRectangularSection(widthY, widthZ) { run(1, [widthY, widthZ]); },
+        setAsCircularSection(diameter) { run(2, [diameter]); },
     };
 }
 
@@ -9385,8 +9609,11 @@ function cosseratPlasticPoint(wasm, options) {
     return {
         trial(strain) { return trial(strain, false); },
         advance(strain) { return trial(strain, true); },
-        stiffness(strain) {
-            const k = run(2, history, values(strain));
+        // Below yield the elastic matrix, as documented; {compiledQuirks:
+        // true} gives the forward differences of compiled Chrono there.
+        stiffness(strain, {compiledQuirks = false} = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const k = run(compiledQuirks ? 3 : 2, history, values(strain));
             check(k.length === 36);
             return Array.from({length: 6}, (_, i) => Array.from(k.subarray(6*i, 6*i+6)));
         },
@@ -9410,9 +9637,25 @@ function beamInertiaResponse(data) {
 function cosseratInertiaInput(definition) {
     check(Object.prototype.toString.call(definition) === "[object Object]");
     const {density, diameter, widthY, widthZ, area, iyy, izz,
-        massPerLength, massCenter, reference, principal, ...extra} = definition;
+        massPerLength, massCenter, reference, principal, defaults, setInertiasPerUnitLength, compiledQuirks,
+        ...extra} = definition;
     check(!Object.keys(extra).length);
     let kind, properties;
+    if (defaults !== undefined) {
+        // ChInertiaCosseratAdvanced() or ChInertiaCosseratSimple().
+        check(Object.keys(definition).length === 1 && (defaults === "advanced" || defaults === "uniform"));
+        return {kind: defaults === "advanced" ? 5 : 6, properties: []};
+    }
+    if (setInertiasPerUnitLength !== undefined) {
+        // A ChInertiaCosseratMassref from principal, then SetInertiasPerUnitLength.
+        check([density, diameter, widthY, widthZ, area, iyy, izz, reference].every(x => x === undefined));
+        check(compiledQuirks === undefined || typeof compiledQuirks === "boolean");
+        const center = massCenter === undefined ? [0,0] : massCenter;
+        check((Array.isArray(center) || ArrayBuffer.isView(center)) && center.length === 2);
+        return {kind: 7, properties: [massPerLength, center[0], center[1], ...vector(principal),
+            ...vector(setInertiasPerUnitLength), +(compiledQuirks ?? false)]};
+    }
+    check(compiledQuirks === undefined);
     if (reference !== undefined || principal !== undefined) {
         check([density, diameter, widthY, widthZ, area, iyy, izz].every(x => x === undefined));
         check(reference === undefined || principal === undefined);
@@ -9452,12 +9695,14 @@ export async function createCosseratInertia(source, definition) {
     function run(w, alpha, acceleration, flags) {
         writeVectors(wasm, wasm.mesh_values, properties, vector(w), vector(alpha), vector(acceleration));
         const data = geometryResult(wasm, wasm.cosserat_inertia(kind, flags));
-        check(data.length === 133);
+        check(data.length === 138);
         return data;
     }
     const zero = [0,0,0];
     const data = run(zero, zero, zero, 0);
     return {
+        // GetDensity, GetArea, GetIyy and GetIzz of a uniform section.
+        uniform: data[13] ? {density: data[14], area: data[15], iyy: data[16], izz: data[17]} : undefined,
         massPerLength: data[0],
         reference: Array.from(data.subarray(1,4)),
         principal: Array.from(data.subarray(4,7)),
@@ -9466,7 +9711,55 @@ export async function createCosseratInertia(source, definition) {
             transverseInertiaPerLength: Array.from(data.subarray(10,13))},
         evaluate(angularVelocity, angularAcceleration, acceleration, options = {}) {
             const flags = cosseratInertiaFlags(options);
-            return beamInertiaResponse(run(angularVelocity, angularAcceleration, acceleration, flags).subarray(13));
+            return beamInertiaResponse(run(angularVelocity, angularAcceleration, acceleration, flags).subarray(18));
+        },
+    };
+}
+
+// ChBeamSectionCosserat: {easy: {widthY, widthZ} or {diameter}, with
+// young, shear and density} for the Easy classes, or {section, inertia,
+// plasticity} with the definitions of createCosseratSection,
+// createCosseratInertia and section.plasticity. stress(strain, history)
+// and stiffness(strain, history) take an optional 13-value plastic history
+// (point.checkpoint()); stress returns {stress, history}.
+export async function createCosseratBeamSection(source, definition) {
+    check(Object.prototype.toString.call(definition) === "[object Object]");
+    const {easy, section, inertia, plasticity, ...other} = definition;
+    check(!Object.keys(other).length);
+    const wasm = await instantiate(source);
+    check(typeof wasm.cosserat_beam_section === "function" && typeof wasm.cosserat_beam_stress === "function");
+    let mode, values;
+    if (easy !== undefined) {
+        check(section === undefined && inertia === undefined && plasticity === undefined);
+        check(Object.prototype.toString.call(easy) === "[object Object]");
+        const {widthY, widthZ, diameter, young, shear, density, ...extra} = easy;
+        check(!Object.keys(extra).length);
+        [mode, values] = diameter === undefined ? [0, [widthY, widthZ, young, shear, density]]
+            : (check(widthY === undefined && widthZ === undefined), [1, [diameter, young, shear, density]]);
+    } else {
+        installCosseratSection(wasm, section);
+        const {kind, properties} = cosseratInertiaInput(inertia);
+        mode = plasticity === undefined ? 2 : 3;
+        values = [kind, ...properties, ...(plasticity === undefined ? [] : cosseratPlasticLaw(plasticity))];
+    }
+    writeVectors(wasm, wasm.mesh_values, values);
+    const data = geometryResult(wasm, wasm.cosserat_beam_section(mode));
+    function run(m, strain, history) {
+        writeVectors(wasm, wasm.mesh_values, cosseratValues(strain), history === undefined ? [] : cosseratValues(history, 13));
+        return geometryResult(wasm, wasm.cosserat_beam_stress(m));
+    }
+    return {
+        massPerLength: data[0], inertiaJyy: data[1], inertiaJzz: data[2], hasPlasticity: data[3] === 1,
+        drawShape: sectionShapeData(data.subarray(4)),
+        stress(strain, history) {
+            const r = run(0, strain, history);
+            return {stress: Array.from(r.subarray(0, 6)), history: history === undefined ? undefined : r.slice(6)};
+        },
+        stiffness(strain, history, {compiledQuirks = false} = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const k = run(compiledQuirks ? 2 : 1, strain, history);
+            check(k.length === 36);
+            return Array.from({length: 6}, (_, i) => Array.from(k.subarray(6*i, 6*i+6)));
         },
     };
 }
@@ -17311,7 +17604,15 @@ export async function createBSplineFunction(source, options) {
 
 // FEA element order and natural coordinates. The count is the total number
 // of points. Chrono's single triangle point has weight 4 at the origin.
+// The "line" domain is SetIntOnLine, whose C++ body is empty: it gives no
+// points for any count from 0 to 64.
 export async function gaussPoints(source, domain, count) {
+    if (domain === "line") {
+        check(Number.isInteger(count) && count >= 0 && count <= 64);
+        const wasm = await instantiate(source);
+        check(geometryResult(wasm, wasm.fea_gauss_line(count))[0] === 0);
+        return [];
+    }
     const kind = ["triangle", "square", "cube"].indexOf(domain);
     check(kind >= 0 && Number.isInteger(count) && count >= 1 && count <= 64);
     const wasm = await instantiate(source);
@@ -17320,6 +17621,38 @@ export async function gaussPoints(source, domain, count) {
         const [number, x, y, z, weight] = data.subarray(5 * i, 5 * i + 5);
         return { number, coordinates: [x, y, z], weight };
     });
+}
+
+// ChGaussPoint: number, natural coordinates and weight, with the Strain and
+// Stress Voigt tensors (zero at creation) and the 1 x 1 zero MatrB of the
+// C++ constructor. GetCoordinates returns the local coordinates until
+// SetCoordinates stores an absolute position.
+export async function createGaussPoint(source, {number = 1, coordinates = [0, 0, 0], weight = 1} = {}) {
+    const wasm = await instantiate(source);
+    const vector = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), [...v]);
+    check(Number.isInteger(number) && number >= 0 && number <= 2 ** 31 - 1 && Number.isFinite(weight));
+    let local = vector(coordinates), absolute = null, w = weight;
+    const state = () => {
+        const d = geometryResult(wasm, wasm.fea_gauss_point(number, ...local, w, absolute ? 1 : 0, ...(absolute ?? [0, 0, 0])));
+        check(d.length === 23);
+        return d;
+    };
+    state();
+    return {
+        getNumber: () => number,
+        getLocalCoordinates: () => Array.from(state().subarray(1, 4)),
+        setLocalCoordinates(c) { local = vector(c); },
+        getCoordinates: () => Array.from(state().subarray(4, 7)),
+        setCoordinates(c) { absolute = vector(c); },
+        getWeight: () => state()[7],
+        setWeight(x) { check(Number.isFinite(x)); w = x; },
+        matrB() {
+            const d = state();
+            return Array.from({length: d[8]}, (_, i) => Array.from(d.subarray(10 + i * d[9], 10 + (i + 1) * d[9])));
+        },
+        strain: () => Array.from(state().subarray(11, 17)),
+        stress: () => Array.from(state().subarray(17, 23)),
+    };
 }
 
 // ChLoaderGravity and ChLoaderPressure on a ChElementTetraCorot_4 and its
@@ -17843,6 +18176,14 @@ export async function createHexahedra(source) {
                     const d = read(wasm.hexa_stiffness());
                     return { volume: d[0], nodeMass: d[1], matrix: d.slice(2) };
                 },
+                // ChElementCorotational::UpdateRotation: the row-major
+                // rotation A of the current positions; the state is kept.
+                updateRotation(positions) {
+                    check(Array.isArray(positions) && positions.length === n);
+                    positions.forEach(vector3);
+                    write(positions.flat());
+                    return read(wasm.hexa_update_rotation());
+                },
                 state(positions, velocities) {
                     check(positions.length === n && velocities.length === n);
                     write([...positions.flat(), ...velocities.flat()]);
@@ -17981,7 +18322,13 @@ export async function luSolve(source, matrix, b, { compiledQuirks = false } = {}
 export async function createRotationUtils(source) {
     const wasm = await instantiate(source);
     const vector = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), v);
+    const series = geometryResult(wasm, wasm.rotutils_series());
+    check(series.length === 66);
     return {
+        // SerCoeff (six rows of nine denominators), SerTrunc and SerThrsh.
+        serCoeff: Array.from({length: 6}, (_, i) => Array.from(series.subarray(9 * i, 9 * i + 9))),
+        serTrunc: Array.from(series.subarray(54, 60)),
+        serThrsh: Array.from(series.subarray(60, 66)),
         evaluate(phi, a = [0, 0, 0]) {
             const d = Array.from(geometryResult(wasm, wasm.rotutils_evaluate(...vector(phi), ...vector(a))));
             const coefficients = [];
@@ -18000,6 +18347,36 @@ export async function createRotationUtils(source) {
             check(Array.isArray(matrix) && matrix.length === 9 && matrix.every(Number.isFinite));
             return Array.from(geometryResult(wasm, wasm.rotutils_vec_rot(...matrix)));
         },
+    };
+}
+
+// ChMatrixCorotation: C K (computeCK) or K C^T (computeKCt) for a block
+// diagonal C of 3 x 3 rotations. k is an array of rows; rotation is one 3 x 3
+// row-major array of rows shared by every block, or an array of them, one per
+// block. Only the first `blocks` blocks are written; the rest of the result
+// stays zero. K is at most 3072 x 3072 and 262144 entries.
+export async function createMatrixCorotation(source) {
+    const wasm = await instantiate(source);
+    const matrix = m => {
+        check(Array.isArray(m) && m.length >= 1 && m.length <= 3072 && m.every(r => Array.isArray(r) && r.length === m[0].length));
+        check(m[0].length >= 1 && m[0].length <= 3072 && m.length * m[0].length <= 262144);
+        return m;
+    };
+    const isBlock = r => Array.isArray(r) && r.length === 3 &&
+        r.every(x => Array.isArray(x) && x.length === 3 && x.every(v => typeof v === "number"));
+    const run = (mode, k, rotation, blocks) => {
+        matrix(k);
+        check(Number.isInteger(blocks) && blocks >= 0 && blocks <= 1024);
+        const list = mode >= 2 ? rotation : [rotation];
+        check(Array.isArray(list) && list.length <= 1024 && list.every(isBlock));
+        writeVectors(wasm, wasm.mesh_values, k.flat(), list.flat(2));
+        const d = geometryResult(wasm, wasm.fea_corotation(mode, k.length, k[0].length, blocks, list.length));
+        check(d.length === k.length * k[0].length);
+        return Array.from({length: k.length}, (_, i) => Array.from(d.subarray(i * k[0].length, (i + 1) * k[0].length)));
+    };
+    return {
+        computeCK: (k, rotation, blocks) => run(isBlock(rotation) ? 0 : 2, k, rotation, blocks),
+        computeKCt: (k, rotation, blocks) => run(isBlock(rotation) ? 1 : 3, k, rotation, blocks),
     };
 }
 
@@ -18063,6 +18440,41 @@ export async function createReissnerShell(source) {
                 stiffness: d.slice(12, 156),
                 dampingStress: d.slice(156, 168),
                 dampingMatrix: d.slice(168, 312),
+            };
+        },
+        // ChMaterialShellReissner with a plasticity (SetPlasticity): Chrono has
+        // no concrete ChPlasticityReissner, so the model is the stress cap of
+        // the generator, {yieldNorm, hardening = 0}: the elastic stress is
+        // scaled back to the length yieldNorm (1 + hardening acc). data is the
+        // ChShellReissnerInternalData of the point ({accumulated}) or null for
+        // the elastic dispatch. Returns the stress, the updated data, the
+        // plastic flag of ComputeStressWithReturnMapping, the tangent of
+        // ComputeStiffnessMatrixElastoplastic (flat 12 x 12), createData(n)
+        // (CreatePlasticityData) and the Newton defaults returnTolerance and
+        // returnIterations of the base class.
+        plasticMaterial(spec, { zInf, zSup, angle = 0, strain, plasticity, data = null }) {
+            check(strain?.length === 12 && [zInf, zSup, angle].every(Number.isFinite));
+            check(plasticity && typeof plasticity === "object");
+            const { yieldNorm, hardening = 0, ...unknown } = plasticity;
+            check(Object.keys(unknown).length === 0 && [yieldNorm, hardening].every(Number.isFinite));
+            check(data === null || (typeof data === "object" && Number.isFinite(data.accumulated)));
+            const { kind, p, density, damping, extra } = materialValues(spec);
+            write([...p, density, damping, zInf, zSup, angle, yieldNorm, hardening, data === null ? 0 : 1,
+                data?.accumulated ?? 0, ...strain, ...extra]);
+            const d = read(wasm.reissner_plastic(kind));
+            check(d.length === 162);
+            const initial = d[159];
+            return {
+                stress: Array.from(d.slice(0, 12)),
+                data: d[12] === 1 ? { accumulated: d[13] } : null,
+                plastic: d[14] === 1,
+                stiffness: Array.from(d.slice(15, 159)),
+                createData(n) {
+                    check(Number.isInteger(n) && n >= 0 && n <= 65536);
+                    return Array.from({ length: n }, () => ({ accumulated: initial }));
+                },
+                returnTolerance: d[160],
+                returnIterations: d[161],
             };
         },
         element(reference, layers, options = {}) {
@@ -20859,7 +21271,17 @@ export async function createSpring(source) {
             check(Number.isFinite(stiffness) && Number.isFinite(damping));
             write(pair(reference));
             check(wasm.spring_create(stiffness, damping));
+            // Read once: a later spring of this instance replaces the stored one.
+            const properties = Array.from(geometryResult(wasm, wasm.spring_properties()));
             return {
+                // GetSpringCoefficient, GetDampingCoefficient and GetNode(n),
+                // the reference position of node n (0 or 1).
+                getSpringCoefficient: () => properties[0],
+                getDampingCoefficient: () => properties[1],
+                getNode(n) {
+                    check(n === 0 || n === 1);
+                    return properties.slice(2 + 3 * n, 5 + 3 * n);
+                },
                 evaluate(positions, velocities, kFactor = 1, rFactor = 0, mFactor = 0) {
                     check([kFactor, rFactor, mFactor].every(Number.isFinite));
                     write([...pair(positions), ...pair(velocities)]);
@@ -36055,6 +36477,16 @@ export async function createCorotationalTetra10(source) {
                     const d = own(3, vector(force), u, v, w);
                     return { forces: Array.from(d.slice(0, 30)), detJ: d[30] };
                 },
+                // ChElementCorotational::UpdateRotation: the row-major rotation A.
+                updateRotation(positions) {
+                    return Array.from(own(4, points(positions)));
+                },
+                // ChElementTetrahedron::GetTetrahedronNode(n): the reference
+                // position of corner n (0 to 3).
+                tetrahedronNode(n) {
+                    check(Number.isInteger(n) && n >= 0 && n <= 3);
+                    return Array.from(own(5, [], n));
+                },
             };
         },
     };
@@ -36103,15 +36535,19 @@ export async function createCableElement(source) {
             return {
                 restLength: info[0],
                 usesDamping: info[1] === 1,
-                mass: Array.from(info.slice(2)),
+                mass: Array.from(info.slice(2, 146)),
+                // ChElementBeam::GetMass, in kg.
+                totalMass: info[146],
                 gravity: g => Array.from(own(1, vector(g))),
                 forces: (q, v) => Array.from(own(2, [...block(q), ...block(v)])),
                 krm: (q, v, kFactor = 1, rFactor = 0, mFactor = 0) =>
                     Array.from(own(3, [...block(q), ...block(v)], kFactor, rFactor, mFactor)),
                 section(eta, q, v) {
                     const d = own(4, [...block(q), ...block(v)], eta);
+                    // displacement: EvaluateSectionDisplacement, zero for the cable as in C++.
                     return { point: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7)),
-                             velocity: Array.from(d.slice(7, 10)), strain: d[10], curvature: d[11] };
+                             velocity: Array.from(d.slice(7, 10)), strain: d[10], curvature: d[11],
+                             displacement: [Array.from(d.slice(12, 15)), Array.from(d.slice(15, 18))] };
                 },
                 load(u, force, volume = false) {
                     check(typeof volume === "boolean");
@@ -37016,9 +37452,15 @@ export async function createTaperedTimoshenko(source, definition) {
     const rows = (data,offset,n,m=n) => Array.from({length:n},
         (_,i) => Array.from(data.subarray(offset+i*m,offset+(i+1)*m)));
     const input = [], lumping = [], massReferences = [];
+    // An omitted stiffness or mass takes the unit law of the C++ default.
+    check(typeof wasm.tapered_section_default === "function" && typeof wasm.tapered_sections === "function");
+    const unit = geometryResult(wasm, wasm.tapered_section_default());
+    const sectionOf = (v, k) => ({stiffness: rows(v, k, 6), mass: rows(v, k + 36, 6), rotation: v[k + 72],
+        centroid: [v[k + 73], v[k + 74]], shearCenter: [v[k + 75], v[k + 76]],
+        damping: {coefficients: Array.from(v.subarray(k + 77, k + 81)), alpha: v[k + 81], shearFactor: v[k + 82]}});
     for (const section of sections) {
         object(section);
-        const {stiffness, mass, rotation = 0, centroid = [0,0], shearCenter = [0,0],
+        const {stiffness = rows(unit, 0, 6), mass = rows(unit, 36, 6), rotation = 0, centroid = [0,0], shearCenter = [0,0],
             damping = {}, artificialInertia = .002, ...extra} = section;
         object(damping);
         const {coefficients = [.001,.001,.001,.001], alpha = 0, shearFactor = 1, ...rest} = damping;
@@ -37057,9 +37499,14 @@ export async function createTaperedTimoshenko(source, definition) {
         extra.averageStiffness = rows(data,0,6);
         extra.geometricStiffness = rows(data,36,12);
     }
+    const ends = geometryResult(wasm, wasm.tapered_sections());
+    check(ends.length === 166);
     return {
         length, integrationPoints, lumpedMass, massReferences, ...extra,
         stiffness:rows(matrices,0,12), damping:rows(matrices,144,12), mass:rows(matrices,288,12),
+        // GetSectionA and GetSectionB as stored by the element.
+        sectionA() { return sectionOf(ends, 0); },
+        sectionB() { return sectionOf(ends, 83); },
         // Reference poses and current moving frames in node order. Rates
         // are world vectors. End moments are local, forces are world vectors.
         response(reference,nodes,options={}) {

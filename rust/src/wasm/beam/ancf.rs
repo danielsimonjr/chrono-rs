@@ -4,6 +4,7 @@ use crate::{
         cable_shape, cable_shape_derivatives, cable_shape_derivatives2, Cable, CableElement,
         CableSection, Node, Section,
     },
+    fea::element_traits::BeamElement,
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -77,6 +78,7 @@ fn query(
         0 if data.is_empty() => {
             let mut out = vec![e.rest_length(), f64::from(u8::from(e.uses_damping()))];
             out.extend(e.mass_matrix().as_flattened());
+            out.push(BeamElement::mass(e));
             Some(out)
         }
         1 if data.len() == 3 => Some(
@@ -96,8 +98,10 @@ fn query(
             let (p, r) = e.section_frame(a, q)?;
             let w = e.section_velocity(a, v)?;
             let [axial, curvature] = e.section_strain(a, q)?;
+            let [u, rot] = e.section_displacement(a)?;
             Some(vec![
-                p.x, p.y, p.z, r.w, r.x, r.y, r.z, w.x, w.y, w.z, axial, curvature,
+                p.x, p.y, p.z, r.w, r.x, r.y, r.z, w.x, w.y, w.z, axial, curvature, u.x, u.y, u.z,
+                rot.x, rot.y, rot.z,
             ])
         }
         5 if data.len() == 3 && (b == 0. || b == 1.) => {
@@ -111,10 +115,10 @@ fn query(
 }
 
 /// Queries of the element made by `ancf_cable_element_create`: 0 rest
-/// length, damping flag and mass matrix; 1 gravity forces of the
+/// length, damping flag, mass matrix and total mass; 1 gravity forces of the
 /// acceleration in DATA; 2 internal forces and 3 the KRM matrix with factors
-/// a, b, c of q and v in DATA; 4 section point, quaternion, velocity and
-/// strains at eta = a; 5 the generalized load of the force in DATA at u = a,
+/// a, b, c of q and v in DATA; 4 section point, quaternion, velocity,
+/// strains, displacement and rotation at eta = a; 5 the generalized load of the force in DATA at u = a,
 /// with b = 1 for the volume variant; 6 shape functions and their
 /// derivatives at xi = a for length b; 7 area and inertia of the circular
 /// section of diameter a. Returns the number of values written

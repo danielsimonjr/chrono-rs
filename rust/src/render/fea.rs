@@ -42,16 +42,19 @@ pub fn rectangular_section(y: f64, z: f64) -> Vec<SectionLine> {
     normals.iter().enumerate().map(side).collect()
 }
 
-/// `ChBeamSectionShapePolyline`: normals from central differences.
+/// `ChBeamSectionShapePolyline`: normals from central differences, with
+/// the C++ arithmetic. A line of fewer than two points or a zero chord
+/// (a division by zero in C++) gives `None`.
 pub fn polyline_section(lines: &[Vec<Vec3>]) -> Option<Vec<SectionLine>> {
     let line = |points: &Vec<Vec3>| {
         let last = points.len().checked_sub(1).filter(|&n| n > 0)?;
         let normal = |i: usize| {
             let d = points[(i + 1).min(last)] - points[i.saturating_sub(1)];
-            Vec3::new(0., -d.z, d.y).normalized()
+            let len = (d.y * d.y + d.z * d.z).sqrt();
+            (len > 0.).then(|| Vec3::new(0., -d.z / len, d.y / len))
         };
-        let normals: Vec<_> = (0..=last).map(normal).collect();
-        normals.iter().all(|n| n.norm() > 0.).then(|| SectionLine {
+        let normals = (0..=last).map(normal).collect::<Option<Vec<_>>>()?;
+        Some(SectionLine {
             points: points.clone(),
             normals,
         })

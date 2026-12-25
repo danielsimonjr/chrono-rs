@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
-ChBeamSectionTimoshenkoAdvancedGenericFPM()	48	missing	missing	missing — No implicit identity law. Both matrices required.
+ChBeamSectionTimoshenkoAdvancedGenericFPM()	48	rust/src/beam/timoshenko.rs Section::default	createTaperedTimoshenko beam.sectionA	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — unit stiffness and mass laws, damping 0.001 and alpha 0, shear factor 1, against compiled Chrono; an omitted stiffness or mass takes the unit law
 ChBeamSectionTimoshenkoAdvancedGenericFPM(...)	53	rust/src/beam/timoshenko.rs Section	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Explicit 6x6 stiffness and centerline mass. No additional independent inertia parameters.
-~ChBeamSectionTimoshenkoAdvancedGenericFPM()	93	missing	missing	missing — No mutable builder or pointer ownership interface.
+~ChBeamSectionTimoshenkoAdvancedGenericFPM()	93	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetStiffnessMatrixFPM(...)	97	rust/src/beam/timoshenko.rs Section::stiffness	sections[i].stiffness	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Symmetric positive definite matrix supplied at construction.
 GetStiffnessMatrixFPM()	108	rust/src/beam/timoshenko.rs Section::stiffness	station(eta).stiffness	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Use eta -1 or 1 at the respective end.
 SetMassMatrixFPM(matrix)	112	rust/src/beam/timoshenko.rs Section::mass	sections[i].mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Symmetric positive definite matrix supplied in centerline axes.
 SetMassMatrixFPM(mass reference)	126	rust/src/beam/timoshenko/mass.rs MassReference::matrix	sections[i].mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Rotation, first moments, product of inertia and mass reference Y/Z offsets.
 SetMassMatrixFPM(centerline components)	154	rust/src/beam/timoshenko/mass.rs MassReference::matrix	sections[i].mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Zero frame angle and center, including centerline first moments.
 GetMassMatrixFPM()	174	rust/src/beam/timoshenko.rs Section::mass	station(eta).mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Use eta -1 or 1 at the respective end.
-ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM()	185	missing	missing	missing — Both end sections required at construction.
-~ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM()	186	missing	missing	missing — No mutable builder or pointer ownership interface.
+ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM()	185	rust/src/beam/timoshenko.rs Section::default	createTaperedTimoshenko beam.sectionB	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — two default ends: their laws at eta 0.3 and the average FPM against compiled Chrono. The C++ default object keeps GAyy = GAzz = 0 beside its unit Klaw and ComputeAverageFPM reads those scalars; the port takes the diagonal of Klaw, as SetStiffnessMatrixFPM documents (entries 7 and 14 differ, asserted)
+~ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM()	186	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetSectionA(...)	189	rust/src/beam/timoshenko.rs Element::new	sections[0]	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Value supplied on construction.
 SetSectionB(...)	195	rust/src/beam/timoshenko.rs Element::new	sections[1]	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Value supplied on construction.
-GetSectionA()	201	rust/src/beam/timoshenko.rs Element::sections	missing	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Immutable reference to both ends. JS exposes interpolated matrices at eta=-1.
-GetSectionB()	203	rust/src/beam/timoshenko.rs Element::sections	missing	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Immutable reference to both ends. JS exposes interpolated matrices at eta=1.
+GetSectionA()	201	rust/src/beam/timoshenko.rs Element::sections	createTaperedTimoshenko beam.sectionA	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — end A as stored, read back from Wasm
+GetSectionB()	203	rust/src/beam/timoshenko.rs Element::sections	createTaperedTimoshenko beam.sectionB	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — end B as stored, read back from Wasm
 GetAverageFPM()	206	rust/src/beam/timoshenko.rs Element::average_stiffness	averageStiffness	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Geometrical progression diagonals and arithmetic off-diagonals.
 GetAverageKlaw()	209	rust/src/beam/timoshenko.rs Element::station	station(0).stiffness	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Arithmetic midpoint via the original interpolation.
 GetAverageMlaw()	212	rust/src/beam/timoshenko.rs Element::station	station(0).mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Arithmetic midpoint via the original interpolation.

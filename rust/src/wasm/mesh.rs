@@ -2559,6 +2559,27 @@ pub extern "C" fn mesh_read_bar(i: usize, j: usize) -> f64 {
     })
 }
 
+/// `ChElementBar` getters: node IDs A and B, area, density, Young's modulus
+/// and Rayleigh damping (6 values in DATA). Zero for an invalid bar.
+#[no_mangle]
+pub extern "C" fn mesh_bar_properties(i: usize) -> usize {
+    let Ok(p) = MESH.with_borrow(|m| m.bar_properties(i)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            p.nodes[0] as f64,
+            p.nodes[1] as f64,
+            p.area,
+            p.density,
+            p.young,
+            p.rayleigh_damping,
+        ]);
+        data.len()
+    })
+}
+
 /// `ChElementBar` forces on nodes A and B (6 values) or, with `matrix`, the
 /// 6 x 6 matrix k K + r R + m M (36 values, row-major), written to DATA.
 /// Returns the count, zero for an invalid bar or factor.

@@ -12,7 +12,8 @@ use crate::shell_reissner::linalg::{
     add, apply, mul, outer, scale, star, star2, sub, trace, transpose, Matrix3, EYE3,
 };
 
-const SERIES: [[f64; 9]; 6] = [
+/// `SerCoeff`: the denominators of the series of the coefficients a to f.
+pub const SERIES: [[f64; 9]; 6] = [
     [
         1.,
         -6.,
@@ -81,7 +82,12 @@ const SERIES: [[f64; 9]; 6] = [
     ],
 ];
 
-const THRESHOLD: [f64; 6] = [1.1, 1.3, 1.5, 1.6, 1.7, 1.8];
+/// `SerTrunc`: the number of series terms summed for each coefficient
+/// (up to phi^16).
+pub const TRUNCATION: [usize; 6] = [9; 6];
+/// `SerThrsh`: below these rotation angles (rad) the series replaces the
+/// closed form of each coefficient.
+pub const THRESHOLD: [f64; 6] = [1.1, 1.3, 1.5, 1.6, 1.7, 1.8];
 
 /// `RotCo(count, phi, phi, cf)`: the first `count` coefficients a, b, c, d, e, f of the rotation vector `phi`
 /// (`CoeffA` to `CoeffF` for `count` 1 to 6); the others are zero. `None` for a count outside 1 to 6.
@@ -98,7 +104,7 @@ fn series(count: usize, phi: Vec3) -> [f64; 6] {
             powers[j] = powers[j - 1] * phi2;
         }
         for (k, c) in cf.iter_mut().enumerate().take(count) {
-            for j in 0..9 {
+            for j in 0..TRUNCATION[k] {
                 *c += powers[j] / SERIES[k][j];
             }
         }
