@@ -9616,11 +9616,20 @@ function networkApi(wasm, n) {
 }
 
 function beamSectionMass({ massPerLength, polarInertiaPerLength,
-    massCenter = [0, 0], transverseInertiaPerLength }) {
-    check(massCenter?.length === 2);
+    massCenter = [0, 0], transverseInertiaPerLength, artificialInertia, quadraticTerms = true }) {
+    check(massCenter?.length === 2 && typeof quadraticTerms === "boolean");
     const custom = transverseInertiaPerLength !== undefined;
     const j = custom ? vector(transverseInertiaPerLength) : [0, 0, 0];
-    return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j];
+    return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j,
+        beamArtificialInertia(artificialInertia, custom), +quadraticTerms];
+}
+
+// SetArtificialJyyJzzFactor in m²: times the mass per length, added to Jyy and Jzz. Without a value it is that of
+// C++, 1/500, for an Euler section and zero for one with transverse moments.
+function beamArtificialInertia(value, transverse) {
+    if (value === undefined) return transverse ? 0 : 1 / 500;
+    check(Number.isFinite(value) && value >= 0);
+    return value;
 }
 
 // ChBeamSectionShape profile from the Wasm layout of section_shape.
@@ -10417,17 +10426,41 @@ export async function createIgaMotion(source, definition) {
 // one straight, undeformed beam extending along the frame's positive X axis.
 export async function createBeamInertia(source, properties) {
     check(Object.prototype.toString.call(properties) === "[object Object]");
-    const mass = beamSectionMass(properties);
+    let mass = beamSectionMass(properties);
     const wasm = await instantiate(source);
     const zero = [0,0,0];
-    function section(angularVelocity, angularAcceleration, acceleration) {
+    // Options: damping and stiffness false for zero Ri and Ki, numerical true for the forward differences of C++.
+    function section(angularVelocity, angularAcceleration, acceleration,
+        { damping = true, stiffness = true, numerical = false } = {}) {
+        check([damping, stiffness, numerical].every(x => typeof x === "boolean"));
         writeVectors(wasm, wasm.mesh_values, mass, vector(angularVelocity), vector(angularAcceleration), vector(acceleration));
-        const data = geometryResult(wasm, wasm.beam_section_inertia());
+        const data = geometryResult(wasm, wasm.beam_section_inertia(+damping + 2 * stiffness + 4 * numerical));
         return beamInertiaResponse(data);
     }
     section(zero, zero, zero);
+    const op = (code, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, mass, values);
+        return Array.from(geometryResult(wasm, wasm.beam_section_mass_op(code)));
+    };
     return {
         section,
+        // The present input of this function.
+        properties() {
+            const [massPerLength, polarInertiaPerLength, y, z, custom, ...j] = mass;
+            return { massPerLength, polarInertiaPerLength, massCenter: [y, z], artificialInertia: mass[8],
+                quadraticTerms: mass[9] === 1, ...(custom ? { transverseInertiaPerLength: j.slice(0, 3) } : {}) };
+        },
+        // Get and SetInertiaJxxPerUnitLength: the polar moment about the nodal line. A Rayleigh section refuses the
+        // second, since its polar moment is Jyy + Jzz.
+        polarInertiaAboutLine: () => op(0)[0],
+        setPolarInertiaAboutLine(jxx) { mass = op(2, jxx); },
+        // SetMainInertiasInMassReference: [Jyy, Jzz, angle] at the mass center, which makes a Rayleigh section, and
+        // GetMainInertiasInMassReference: the moments in rising order, null for an Euler section.
+        setMainInertias(moments) { mass = op(1, ...vector(moments)); },
+        mainInertias() {
+            const d = op(0);
+            return d.length === 4 ? d.slice(1) : null;
+        },
         support(length, root, gravity = zero) {
             check(Number.isFinite(length) && length > 0 && Object.prototype.toString.call(root) === "[object Object]");
             const { position = zero, orientation = [1,0,0,0], velocity = zero, angularVelocity = zero,
@@ -37897,8 +37930,63 @@ export async function createEulerBeam(source, options) {
 // in beam axes and rotation is about the beam's X axis, in radians.
 // Optional transverseInertiaPerLength [Jyy, Jzz, Jyz] selects the Rayleigh
 // beam with physical COM moments and zero artificial transverse inertia.
+// artificialInertia sets that one in m² (SetArtificialJyyJzzFactor).
 export async function createGenericEulerBeam(source, options) {
     return eulerBeam(source, options, true);
+}
+
+const SIMPLE_SECTION = ["area", "iyy", "izz", "j", "ksy", "ksz", "young", "shear", "density", "alpha", "beta",
+    "artificialInertia", "rayleigh"];
+
+function simpleSectionValues(section) {
+    check(Object.keys(section).length === SIMPLE_SECTION.length && typeof section.rayleigh === "boolean");
+    return SIMPLE_SECTION.map(name => {
+        const value = name === "rayleigh" ? +section[name] : section[name];
+        check(Number.isFinite(value));
+        return value;
+    });
+}
+
+// Sections by their area and moments. simple() is ChBeamSectionEulerSimple and simple({rayleigh: true})
+// ChBeamSectionRayleighSimple, both with the C++ defaults; values() is a section for createEulerBeam and
+// createEulerFrame. generic() and rayleigh() are the defaults of ChBeamSectionEulerAdvancedGeneric and
+// ChBeamSectionRayleighAdvancedGeneric, for createGenericEulerBeam and createEulerFrame.
+export async function createEulerSection(source) {
+    const wasm = await instantiate(source);
+    const run = (op, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        return Array.from(geometryResult(wasm, wasm.euler_section_op(op)));
+    };
+    const generic = op => {
+        const [ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, alpha, beta, artificialInertia, ...j] = run(op);
+        return {ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, alpha, beta, artificialInertia,
+            ...(j.length ? {transverseInertiaPerLength: j} : {})};
+    };
+    return {
+        simple({rayleigh = false} = {}) {
+            check(typeof rayleigh === "boolean");
+            let state = [...run(0).slice(0, 12), +rayleigh];
+            const values = () => Object.fromEntries(SIMPLE_SECTION.map((name, i) =>
+                [name, name === "rayleigh" ? state[i] === 1 : state[i]]));
+            return {
+                // GetArea, GetIyy, GetIzz, GetJ, GetKsy, GetKsz, GetYoungModulus, GetShearModulus, GetDensity,
+                // the Rayleigh damping and GetArtificialJyyJzzFactor, in m, Pa and kg.
+                values,
+                // The setters of the same values, by name. All or none of them take effect.
+                set(changes) {
+                    check(changes && typeof changes === "object");
+                    check(Object.keys(changes).every(name => SIMPLE_SECTION.includes(name)));
+                    state = run(1, ...simpleSectionValues({...values(), ...changes}));
+                },
+                // SetAsRectangularSection and SetAsCircularSection set the area, the moments and the shear factors.
+                setRectangular(widthY, widthZ) { state = run(2, ...state, widthY, widthZ); },
+                setCircular(diameter) { state = run(3, ...state, diameter); },
+                setShearModulusFromPoisson(poisson) { state = run(4, ...state, poisson); },
+            };
+        },
+        generic: () => generic(5),
+        rayleigh: () => generic(6),
+    };
 }
 
 function eulerProperties(input, generic) {
@@ -37913,10 +38001,14 @@ function eulerProperties(input, generic) {
     let inertia = [];
     if (generic) {
         const {ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, massCenter = [0, 0],
-            transverseInertiaPerLength, ...other} = section;
+            transverseInertiaPerLength, artificialInertia, ...other} = section;
         check(Object.keys(other).length === 0);
-        if (transverseInertiaPerLength !== undefined) inertia = vector(transverseInertiaPerLength);
-        params = [inertia.length ? 3 : 2, ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, ...yz(massCenter)];
+        const transverse = transverseInertiaPerLength !== undefined;
+        inertia = [beamArtificialInertia(artificialInertia, transverse), ...(transverse ? vector(transverseInertiaPerLength) : [])];
+        params = [transverse ? 3 : 2, ea, gj, eiy, eiz, massPerLength, polarInertiaPerLength, ...yz(massCenter)];
+    } else if (section.area !== undefined) {
+        const values = simpleSectionValues({alpha, beta, ...section});
+        return {advanced: true, offsets, params: [4, ...values]};
     } else {
         const {diameter, widthY, widthZ, young, shear, density, ...other} = section;
         check(Object.keys(other).length === 0);
@@ -37997,7 +38089,9 @@ async function eulerBeam(source, options, generic) {
 }
 
 function eulerMotion(wasm, count, elements, hinges = 0) {
-    const memberFlags = ["corotate", "geometricStiffness", "symmetricStiffness", "numericalTangent"];
+    const memberFlags = ["corotate", "geometricStiffness", "symmetricStiffness", "numericalTangent",
+        // compute_inertia_damping_matrix, compute_inertia_stiffness_matrix and compute_Ri_Ki_by_num_diff.
+        "inertiaDamping", "inertiaStiffness", "numericalInertia"];
     function state() {
         const data = geometryResult(wasm, wasm.euler_beam_state());
         check(data.length === 1 + 19 * count + 12 * elements);
@@ -38113,7 +38207,7 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
             check(typeof wasm.euler_set_member_options === "function");
             check(options && typeof options === "object" && !Array.isArray(options)
                 && !ArrayBuffer.isView(options));
-            let flags = 3;
+            let flags = 51;
             for (const [name, value] of Object.entries(options)) {
                 const index = memberFlags.indexOf(name);
                 check(index !== -1 && typeof value === "boolean");
@@ -38149,7 +38243,7 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
             location(element, 0);
             check(typeof wasm.euler_member_options === "function");
             const flags = wasm.euler_member_options(element);
-            check(Number.isInteger(flags) && flags >= 0 && flags <= 15);
+            check(Number.isInteger(flags) && flags >= 0 && flags <= 127);
             return Object.fromEntries(memberFlags.map((name, i) => [name, Boolean(flags & (1 << i))]));
         },
         // 12x12 M + dt R + dt² K, world translation then local rotation per end.
@@ -38195,12 +38289,13 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
         memberProperties(element) {
             location(element, 0);
             const d = geometryResult(wasm, wasm.euler_member_properties(element));
-            check(d.length === 20 || d.length === 23);
+            check(d.length === 22 || d.length === 25);
             const imposed = Array.from(d.subarray(16, 20));
-            const transverse = d.length === 23 ? {transverseInertiaPerLength: Array.from(d.subarray(20))} : {};
+            const transverse = d.length === 25 ? {transverseInertiaPerLength: Array.from(d.subarray(22))} : {};
             return {section: {ea: d[0], gj: d[1], eiy: d[2], eiz: d[3], rotation: d[4], centroid: [d[5], d[6]],
                 shearCenter: [d[7], d[8]], massPerLength: d[9], polarInertiaPerLength: d[10],
-                massCenter: [d[11], d[12]], alpha: d[13], beta: d[14], ...transverse}, restLength: d[15],
+                massCenter: [d[11], d[12]], alpha: d[13], beta: d[14],
+                artificialInertia: d[20], ...transverse}, quadraticTerms: d[21] === 1, restLength: d[15],
                 imposedRotation: imposed.some(x => x !== 0) ? imposed : null};
         },
         // The stiffness, the mass and the undeformed length follow the new rest length. The compiled class builds none

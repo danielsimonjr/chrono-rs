@@ -144,7 +144,7 @@ fn euler_section(case: usize) -> MemberSection {
                 mass_per_length: 1.125,
                 polar_inertia_per_length: 0.00025,
                 mass_center: [0.007, -0.004],
-                transverse_inertia_per_length: None,
+                ..SectionMass::default()
             },
             alpha: 0.25,
             beta: 0.003,

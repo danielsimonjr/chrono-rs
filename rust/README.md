@@ -2910,6 +2910,9 @@ elements, which take explicit frames. See the
 Use `setMemberOptions(i, options)` on a beam to replace the four
 settings `corotate`, `geometricStiffness`, `symmetricStiffness` and
 `numericalTangent`. The defaults are true, true, false and false.
+`inertiaDamping`, `inertiaStiffness` (both true) and `numericalInertia`
+(false) are the switches that C++ keeps in the section for the inertial
+matrices.
 `memberTangent(i, dt)` returns the 12 by 12 effective matrix
 M + dt R + dt² K before constraints. Numerical differentiation uses
 24 probes at fixed element axes and quaternion derivative.
@@ -2960,7 +2963,25 @@ and an optional `massCenter`. The transverse coordinates are local Y
 and Z. For Rayleigh inertia, supply `transverseInertiaPerLength` as
 `[Jyy, Jzz, Jyz]` at the mass center. The polar value must equal
 `Jyy + Jzz`. This configuration uses physical values with no artificial
-inertia correction.
+inertia correction unless `artificialInertia` gives one.
+
+#### Section mass and artificial inertia
+
+```js
+const sections = await createEulerSection(module);
+const s = sections.simple({rayleigh: true});  // ChBeamSectionRayleighSimple with the C++ defaults
+s.setRectangular(0.04, 0.025);                // m; area, moments and shear factors
+s.set({young: 2e7, shear: 8e6, density: 1250, artificialInertia: 0});
+await createEulerBeam(module, {start, end, up, elements: 3, ...s.values()});
+const mass = await createBeamInertia(module, {massPerLength: 3, polarInertiaPerLength: 0.03});
+mass.setMainInertias([0.01, 0.02, 0.42]);     // kg m, kg m, rad; a Rayleigh section
+mass.section(w, alpha, a, {numerical: true}).total;  // ComputeInertialForce
+```
+
+- `artificialInertia` is `SetArtificialJyyJzzFactor` in m². It times the mass per length is added to Jyy and Jzz, not to Jxx. An Euler section starts with the 1/500 m² of C++. One with `transverseInertiaPerLength` starts with zero here, where C++ keeps 1/500 m²; `createEulerSection().rayleigh()` gives the C++ values.
+- Without rotary and artificial inertia the mass matrix is singular, as the C++ header says.
+- The quadratic torque of `ChBeamSectionEulerAdvancedGeneric` leaves out the artificial inertia and the offset of the mass that its damping matrix contains, and `ChBeamSectionEulerSimple` has a damping matrix but no quadratic load. The forward differences of `numerical` follow the loads, so they differ from the closed forms for these sections, as in C++.
+- `euler-section.csv` replays 121 rows natively and in Wasm: closed forms within 1.1e-15 of the largest entry, forward differences within 1.3e-8 of the inertial wrench, and eight spinning beams within 6.1e-16 m and 3.1e-11 N (6.6e-11 m and 2.5e-8 N with forward differences).
 
 `beam.station(element, eta)` returns the world pose and local elastic
 force, torque, displacement and small rotation. The element coordinate

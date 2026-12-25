@@ -295,6 +295,7 @@ euler-beam-rayleigh.csv	euler-beam		euler-beam-rayleigh.csv
 euler-beam-sections.csv	euler-beam		euler-beam-sections.csv
 euler-beam-tangent.csv	euler-beam		euler-beam-tangent.csv
 euler-beam.csv	euler-beam		euler-beam.csv
+euler-section.csv	euler-section		euler-section.csv
 euler-frame.csv	euler-frame		euler-frame.csv
 euler-hinge.csv	euler-frame		euler-hinge.csv
 euler-pivot.csv	euler-frame		euler-pivot.csv

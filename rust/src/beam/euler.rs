@@ -6,7 +6,7 @@
 
 use super::{
     chain::{self, Equation},
-    Basis, Beam, Matrix12, Section as Placement, SectionMass,
+    Basis, Beam, InertiaOptions, Matrix12, Section as Placement, SectionMass,
 };
 use crate::{
     fea::node_load::{NodeBushing, NodeBushingEvaluation, NodeBushingLaw, Partner},
@@ -20,7 +20,9 @@ pub use hinge::{
 };
 mod member;
 mod recovery;
+mod simple;
 pub use recovery::Station;
+pub use simple::SimpleSection;
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
@@ -46,7 +48,7 @@ pub struct Section {
 /// The polar moment in `mass` is per unit length about the mass center.
 /// For Rayleigh beams provide the transverse inertias in mass-centered
 /// axes with `Jyy + Jzz = Jxx`. These correspond to
-/// `ChBeamSectionRayleighAdvancedGeneric` with artificial inertia disabled.
+/// `ChBeamSectionRayleighAdvancedGeneric`.
 #[derive(Clone, Copy, Debug)]
 pub struct GenericSection {
     pub ea: f64,
@@ -57,6 +59,36 @@ pub struct GenericSection {
     pub mass: SectionMass,
     pub alpha: f64,
     pub beta: f64,
+}
+
+impl Default for GenericSection {
+    /// `ChBeamSectionEulerAdvancedGeneric()`: unit rigidities, the mass of [`SectionMass::default`] and the stiffness
+    /// damping 0.01.
+    fn default() -> Self {
+        Self {
+            ea: 1.,
+            gj: 1.,
+            eiy: 1.,
+            eiz: 1.,
+            placement: Placement::default(),
+            mass: SectionMass::default(),
+            alpha: 0.,
+            beta: 0.01,
+        }
+    }
+}
+
+impl GenericSection {
+    /// `ChBeamSectionRayleighAdvancedGeneric()`: [`Self::default`] with Jyy = Jzz = 0.5 kg m.
+    pub fn rayleigh() -> Self {
+        Self {
+            mass: SectionMass {
+                transverse_inertia_per_length: Some([0.5, 0.5, 0.]),
+                ..SectionMass::default()
+            },
+            ..Self::default()
+        }
+    }
 }
 
 /// World force and node-local torque, as in `ChNodeFEAxyzrot`.
@@ -116,6 +148,8 @@ pub struct Member {
 #[derive(Clone, Copy, Debug)]
 pub enum MemberSection {
     Homogeneous(Section, Placement),
+    /// `ChBeamSectionEulerSimple` or `ChBeamSectionRayleighSimple` with its own area and moments.
+    Simple(SimpleSection, Placement),
     Generic(GenericSection),
 }
 
@@ -143,6 +177,9 @@ pub struct MemberOptions {
     /// Forward difference of internal forces. Overrides both analytical
     /// stiffness switches. More expensive than the default.
     pub numerical_tangent: bool,
+    /// The switches of the inertial tangents, which C++ keeps in the section.
+    /// [`Self::numerical_tangent`] uses none of them.
+    pub inertia: InertiaOptions,
 }
 
 impl Default for MemberOptions {
@@ -152,6 +189,7 @@ impl Default for MemberOptions {
             geometric_stiffness: true,
             symmetric_stiffness: false,
             numerical_tangent: false,
+            inertia: InertiaOptions::default(),
         }
     }
 }
@@ -166,7 +204,6 @@ struct Element {
     ends: [Quat; 2],
     reference: Quat,
     section: GenericSection,
-    generic: bool,
     rest: [Vec3; 2],
     k: Matrix12,
     geometric: Matrix12,
@@ -215,29 +252,7 @@ impl Shape {
 
 impl Section {
     fn properties(self, placement: Placement) -> Option<GenericSection> {
-        if ![self.young, self.shear, self.density]
-            .into_iter()
-            .all(positive)
-        {
-            return None;
-        }
-        let (area, iy, iz, j) = self.shape.moments()?;
-        let mass = SectionMass {
-            mass_per_length: area * self.density,
-            polar_inertia_per_length: (iy + iz) * self.density,
-            mass_center: [0.; 2],
-            transverse_inertia_per_length: None,
-        };
-        Some(GenericSection {
-            ea: area * self.young,
-            gj: j * self.shear,
-            eiy: iy * self.young,
-            eiz: iz * self.young,
-            mass,
-            placement,
-            alpha: self.alpha,
-            beta: self.beta,
-        })
+        SimpleSection::uniform(self)?.generic(placement)
     }
 }
 
@@ -318,7 +333,8 @@ impl Operators {
         );
         let geometric = geometric(length, section.placement.shear_center);
         let mass = section.mass.sectional_mass(AXES, length / 2.).ok()?;
-        ((0..6).all(|i| positive(mass[i][i]))
+        // The transverse moments are zero without the artificial inertia.
+        ((0..6).all(|i| positive(mass[i][i]) || (i > 3 && mass[i][i] == 0.))
             && (0..12).all(|i| positive(k[i][i]))
             && k.iter().chain(&geometric).flatten().all(|x| x.is_finite()))
         .then_some(Self { k, geometric, mass })
@@ -329,9 +345,10 @@ impl Element {
     fn new(all: &[State], member: Member, chain: bool) -> Option<Self> {
         let ids = member.nodes;
         let nodes = [*all.get(ids[0])?, *all.get(ids[1])?];
-        let (section, generic) = match member.section {
-            MemberSection::Homogeneous(s, p) => (s.properties(p)?, false),
-            MemberSection::Generic(s) => (s, true),
+        let section = match member.section {
+            MemberSection::Homogeneous(s, p) => s.properties(p)?,
+            MemberSection::Simple(s, p) => s.generic(p)?,
+            MemberSection::Generic(s) => s,
         };
         let p = section.placement;
         if ![section.ea, section.eiy, section.eiz, section.gj]
@@ -385,7 +402,6 @@ impl Element {
             ends,
             reference,
             section,
-            generic,
             length,
             rest,
             k,
@@ -455,18 +471,14 @@ impl Element {
             force: field(i * 2),
             torque: field(i * 2 + 1),
         });
-        // Only the generic section includes quadratic terms. The simple
-        // and advanced homogeneous sections have zero gyro torque.
-        if self.generic {
-            for (load, n) in internal.iter_mut().zip(nodes) {
-                let q = section
-                    .mass
-                    .inertia(n.spin, Vec3::ZERO, Vec3::ZERO)
-                    .ok()?
-                    .quadratic;
-                load.force -= n.rotation.rotate(q.force) * (0.5 * self.length);
-                load.torque -= q.torque * (0.5 * self.length);
-            }
+        for (load, n) in internal.iter_mut().zip(nodes) {
+            let q = section
+                .mass
+                .inertia(n.spin, Vec3::ZERO, Vec3::ZERO)
+                .ok()?
+                .quadratic;
+            load.force -= n.rotation.rotate(q.force) * (0.5 * self.length);
+            load.torque -= q.torque * (0.5 * self.length);
         }
         if !tension.is_finite() || !internal.iter().all(Load::finite) {
             return None;
@@ -590,7 +602,12 @@ impl Element {
                 let (linear, angular) = accel[id];
                 let inertia = s
                     .mass
-                    .inertia(n.spin, angular, n.rotation.conjugate().rotate(linear))
+                    .inertia_with(
+                        n.spin,
+                        angular,
+                        n.rotation.conjugate().rotate(linear),
+                        self.options.inertia,
+                    )
                     .ok()?;
                 for (a, row) in kr.iter_mut().enumerate() {
                     for (b, entry) in row.iter_mut().enumerate() {
@@ -850,7 +867,8 @@ impl Motion {
         )
     }
 
-    fn build(
+    /// [`Self::new`] with any kind of section.
+    pub fn build(
         start: Vec3,
         end: Vec3,
         up: Vec3,
