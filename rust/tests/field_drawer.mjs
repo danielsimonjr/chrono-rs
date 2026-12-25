@@ -3,8 +3,8 @@
 // through WebAssembly with createFieldDrawer, as field_drawer.rs does
 // natively, in the element order of row 1 of each case. Tolerance,
 // declared before the comparison: indices exact, positions, normals and
-// properties 1e-14 absolute.
-const TOLERANCE = 1e-14;
+// properties 4e-15 absolute (measured 4.4e-16).
+const TOLERANCE = 4e-15;
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createFieldDrawer } from "../web/chrono.mjs";

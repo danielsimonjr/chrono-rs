@@ -178,6 +178,18 @@ impl ScalarFieldLink {
         self.rhs += factor * self.ct();
     }
 
+    /// GetReactionOnNode, or GetReactionOnNode1 of a pair: what the
+    /// constraint adds to the equation of the first node, + `react`, since
+    /// the residual takes Cqᵀ L. The class of one node returns the opposite
+    /// (ChLinkFieldNode.h:79); `compiled_quirks` repeats that.
+    /// GetReactionOnNode2 is the opposite of the value of a pair.
+    pub fn reaction_on_node(&self, compiled_quirks: bool) -> f64 {
+        match self.link {
+            TemperatureLink::Node { .. } if compiled_quirks => -self.react,
+            _ => self.react,
+        }
+    }
+
     /// GetReaction1 along x: the multiplier `react`; GetReaction2 is its
     /// opposite.
     pub fn reaction(&self) -> f64 {

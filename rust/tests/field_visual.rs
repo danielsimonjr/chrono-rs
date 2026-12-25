@@ -8,8 +8,8 @@
 //! as VisualExtractor::von_mises, principal1, principal2, principal3, i1,
 //! i2, i3) and is_data_at_node, is_data_at_materialpoint.
 //!
-//! Tolerance, declared before the comparison: 1e-14 relative to the
-//! largest entry of the row's tensor or vector (1 at least); NaN where the
+//! Tolerance, declared before the comparison: 9e-17 relative to the
+//! largest entry of the row's tensor or vector (1 at least; measured 9.3e-18); NaN where the
 //! class gives NaN (√ of a negative eigenvalue).
 use chrono_rs::field::deformation::{PointTensor, PointTensors};
 use chrono_rs::field::node_field::{FieldData, FieldKind};
@@ -20,7 +20,7 @@ use chrono_rs::field::visual::{
 };
 use chrono_rs::math::Vec3;
 
-const TOLERANCE: f64 = 1e-14;
+const TOLERANCE: f64 = 9e-17;
 
 fn rows(tag: &str) -> Vec<Vec<f64>> {
     include_str!("field-visual.csv")

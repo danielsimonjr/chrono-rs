@@ -1078,7 +1078,7 @@ pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> 
         let mut other = ScalarFieldLink::new(link, fields).ok()?;
         other.set_reaction(v[15]).ok()?;
         other.archive_in(&l.archive_out()).ok()?;
-        out.push(other.reaction());
+        out.extend([other.reaction(), l.reaction_on_node(compiled_quirks)]);
         out.iter().all(|x| x.is_finite()).then_some(out)
     };
     run().map_or(0, publish)

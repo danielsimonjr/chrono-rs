@@ -9015,8 +9015,10 @@ reaction, which the empty archive methods of the class do not write. It acts
 on StateDt with the factor c_vel where every field is first order, and on
 State with c otherwise. The compiled ChLinkField ignores the clamp that its
 header documents (ChLinkFieldNode.cpp:130) while the pair applies it; the
-default clamps both, `compiled_quirks` repeats the class. In JavaScript,
-`scalarLink` of `createFieldFrameLink`. The [field-scalar-link](PARITY.md)
+default clamps both. ChLinkField also gives its reaction on the node with the
+opposite sign of the pair (ChLinkFieldNode.h:79); the default is what the
+constraint adds to the node. `compiled_quirks` repeats the class. In
+JavaScript, `scalarLink` of `createFieldFrameLink`. The [field-scalar-link](PARITY.md)
 replay matches six compiled rows exactly.
 
 ### Thermal materials and heat loads

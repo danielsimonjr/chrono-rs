@@ -8,8 +8,8 @@
 //! the order that row 1 of each case gives.
 //!
 //! Tolerance, declared before the comparison: indices and buffer sizes
-//! exact; positions, normals and properties 1e-14 absolute (all of order
-//! 1; the lengths of the port use hypot, the class a square root of the
+//! exact; positions, normals and properties 4e-15 absolute (all of order
+//! 1, measured 4.4e-16; the lengths of the port use hypot, the class a square root of the
 //! sum of squares).
 use chrono_rs::field::drawer::{
     auto_compute_normals, DrawMesh, DrawerDispatcher, ElementDrawer, MeshModel,
@@ -20,7 +20,7 @@ use chrono_rs::field::stress::{Elastic, StressMaterial};
 use chrono_rs::field::visual::{NodeQuantity, VisualExtractor};
 use chrono_rs::math::Vec3;
 
-const TOLERANCE: f64 = 1e-14;
+const TOLERANCE: f64 = 4e-15;
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("field-drawer.csv")

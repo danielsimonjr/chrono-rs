@@ -18,7 +18,8 @@
 #   GetFrame1Abs (3 + 4) and GetFrame2Abs (3 + 4), then with the reaction
 #   0.625 of IntStateScatterReactions: the characters that ArchiveOut
 #   writes into a ChArchiveOutJSON and GetReaction1 x after ArchiveIn into
-#   a link with reaction -8.
+#   a link with reaction -8, then with the reaction 0.625
+#   GetReactionOnNode of link 1 and GetReactionOnNode1 of link 2.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -52,6 +53,12 @@ void P(const ChFrame<>& f) {
 void P(const ChVectorDynamic<>& v) {
     for (int i = 0; i < v.size(); ++i)
         std::cout << ',' << v(i);
+}
+double OnNode(const ChLinkField& l) {
+    return l.GetReactionOnNode();
+}
+double OnNode(const ChLinkFieldField& l) {
+    return l.GetReactionOnNode1();
 }
 template <class L>
 void Row(int kind, int f1, int f2, L& l, L& other) {
@@ -91,7 +98,7 @@ void Row(int kind, int f1, int f2, L& l, L& other) {
     std::istringstream source("{}");
     ChArchiveInJSON in(source);
     other.ArchiveIn(in);
-    std::cout << ',' << other.GetReaction1().force.x() << '\n';
+    std::cout << ',' << other.GetReaction1().force.x() << ',' << OnNode(l) << '\n';
 }
 
 int main() {

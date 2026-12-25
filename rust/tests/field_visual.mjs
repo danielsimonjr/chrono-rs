@@ -1,9 +1,10 @@
 // Replays field-visual.csv (the extractors of ChVisualDataExtractor.h of
 // src/chrono/fea/multiphysics) through WebAssembly with createFieldVisual,
 // as field_visual.rs does natively. Tolerance, declared before the
-// comparison: 1e-14 relative to the largest entry of the row (1 at least);
+// comparison: 9e-17 relative to the largest entry of the row (1 at least;
+// measured 9.3e-18);
 // NaN where the class gives NaN.
-const TOLERANCE = 1e-14;
+const TOLERANCE = 9e-17;
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createFieldVisual } from "../web/chrono.mjs";

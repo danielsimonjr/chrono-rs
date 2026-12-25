@@ -6,8 +6,7 @@
 //! the vertices, and the colors.
 //!
 //! Tolerance: 3e-14 of the largest absolute entry of a row (at least 1;
-//! measured 3.4e-15), one unit of single precision for the colors (measured
-//! 0). The signs of eigenvectors are arbitrary, so each axis is compared up
+//! measured 3.4e-15), the colors exact. The signs of eigenvectors are arbitrary, so each axis is compared up
 //! to its sign, within 2e-14 (measured 2.9e-15).
 use chrono_rs::color::{Color, Colormap};
 use chrono_rs::field::deformation::PointTensor;
@@ -27,7 +26,7 @@ use chrono_rs::glyphs::Glyphs;
 use chrono_rs::math::{Quat, Vec3};
 
 const TOLERANCE: f64 = 3e-14;
-const COLOR: f64 = 1.2e-7;
+const COLOR: f64 = 0.;
 const AXES: f64 = 2e-14;
 
 fn rows() -> Vec<Vec<f64>> {
@@ -244,7 +243,7 @@ fn glyphs_and_meshes_match_the_classes() {
     let rows = rows();
     let models = Models::new(&rows);
     let (mut worst, mut worst_color, mut worst_axis) = (0f64, 0f64, 0f64);
-    let mut compared = 2;
+    let mut compared = 3;
     for c in 1..=13 {
         let of = |tag: f64| rows.iter().filter(move |r| r[0] == tag && r[1] == c as f64);
         let one = |tag| &of(tag).next().unwrap()[2..];
@@ -319,6 +318,11 @@ fn defaults_follow_the_documentation() {
     let m = models.deformation(2);
     let pos = VisualExtractor::Node(NodeQuantity::Pos);
     let speed = VisualExtractor::Node(NodeQuantity::PosDt);
+    // A new model of both classes is white.
+    let white = Falsecolor::default().color;
+    let row = rows.iter().find(|r| r[0] == 7.).unwrap();
+    let rgb = [white.r, white.g, white.b].map(f64::from);
+    assert_eq!([rgb, rgb].concat(), row[2..]);
     // A wrapper of node data draws the nodes, one of point data the points.
     let d = glyphs(&m, &[pos.length().unwrap()], false);
     assert_eq!((d.points.len(), d.mode), (13, GlyphMode::Point));

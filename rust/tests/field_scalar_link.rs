@@ -82,12 +82,16 @@ fn scalar_links_match_the_classes() {
         let link = if row[0] == 1. { node() } else { pair() };
         let mut l = ScalarFieldLink::new(link, on).unwrap();
         let got = state(&mut l, on, true);
-        assert_eq!(got, row[3..row.len() - 2], "{:?}", &row[..3]);
+        assert_eq!(got, row[3..row.len() - 3], "{:?}", &row[..3]);
         // The compiled archive writes no character and reads nothing: the
         // other link keeps its reaction -8. Here the offset and the reaction
         // come back.
-        assert_eq!(row[row.len() - 2..], [0., -8.]);
+        assert_eq!(row[row.len() - 3..row.len() - 1], [0., -8.]);
         l.set_reaction(0.625).unwrap();
+        // GetReactionOnNode of one node has the opposite sign of the pair.
+        assert_eq!(l.reaction_on_node(true), row[row.len() - 1]);
+        // The documented value is what Cqᵀ L adds to the node.
+        assert_eq!(l.reaction_on_node(false), 0.625);
         assert_eq!(l.archive_out(), [OFFSET, RATE, 0.625]);
         let plain = match link {
             TemperatureLink::Node { .. } => TemperatureLink::Node {

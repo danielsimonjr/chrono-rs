@@ -21403,8 +21403,10 @@ export async function createFieldFrameLink(source) {
         // {time, violation, loadC, loadCt, rightHandSideReset,
         // rightHandSideLoadC, rightHandSideLoadCt, frame1Abs, frame2Abs, archive:
         // [offset, rate, reaction], restoredReaction (another link with
-        // previousReaction after ArchiveIn)}. compiledQuirks adds the offset in
-        // the violation of a pair and ignores the clamp on one node.
+        // previousReaction after ArchiveIn), reactionOnNode (+ reaction, what
+        // the constraint adds to the first node)}. compiledQuirks adds the
+        // offset in the violation of a pair, ignores the clamp on one node and
+        // turns the sign of its reactionOnNode.
         scalarLink({ first, second = null, offset = 0, rate = 0, time = 0, c = 1, cVel = 1, recoveryClamp = null, factor = 1,
             rateFactor = 1, reaction = 0, previousReaction = 0 }, { compiledQuirks = false } = {}) {
             const kinds = { scalar: 0, temperature: 1, potential: 2 };
@@ -21418,7 +21420,7 @@ export async function createFieldFrameLink(source) {
             const frame = i => ({ position: Array.from(d.slice(i, i + 3)), rotation: Array.from(d.slice(i + 3, i + 7)) });
             return { time: d[0], violation: d[1], loadC: d[2], loadCt: d[3], rightHandSideReset: d[4], rightHandSideLoadC: d[5],
                 rightHandSideLoadCt: d[6], frame1Abs: frame(7), frame2Abs: frame(14), archive: Array.from(d.slice(21, 24)),
-                restoredReaction: d[24] };
+                restoredReaction: d[24], reactionOnNode: d[25] };
         },
     };
 }

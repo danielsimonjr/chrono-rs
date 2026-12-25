@@ -23,11 +23,15 @@ for (const row of rows) {
     // The class adds the loads into Qc = (1, 2, 3) at offset 1.
     const got = [free.time, free.violation, 1, 2 + free.loadC, 3, 1, 2 + clamped.loadC, 3, 1, 2 + free.loadCt, 3,
         free.rightHandSideReset, free.rightHandSideLoadC, free.rightHandSideLoadCt, ...frame(free.frame1Abs), ...frame(free.frame2Abs)];
-    assert.deepEqual(got, row.slice(3, -2));
+    assert.deepEqual(got, row.slice(3, -3));
     compared += got.length;
     // The compiled ArchiveOut writes no character, so ArchiveIn leaves the reaction -8.
-    assert.deepEqual(row.slice(-2), [0, -8]);
+    assert.deepEqual(row.slice(-3, -1), [0, -8]);
     assert.deepEqual([free.archive, free.restoredReaction], [[0.375, -1.25, 0.625], 0.625]);
+    // GetReactionOnNode of one node is compiled with the opposite sign of the pair.
+    assert.equal(free.reactionOnNode, row.at(-1));
+    assert.equal(scalarLink(s).reactionOnNode, 0.625);
+    compared += 1;
     // The documented results: the clamp holds, and the violation is the one that IntLoadConstraint_C loads.
     const documented = scalarLink({ ...s, c: 1, cVel: 1 });
     assert.equal(documented.violation, documented.loadC);

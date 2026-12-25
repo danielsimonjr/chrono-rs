@@ -28,6 +28,7 @@
 #     and the quaternion of each glyph
 #  5, 0, reference, position, speed and temperature of each node
 #  6, 0, temperature and position of each material point of model 4
+#  7, 0, GetColor of a new ChVisualModelGlyphs and a new ChVisualModelMesh
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -321,6 +322,12 @@ int main() {
     // The colormaps read their tables from the data folder.
     SetChronoDataPath(CHRONO_DATA);
     std::cout << std::setprecision(17);
+    {
+        ChVisualModelGlyphs g(nullptr);
+        ChVisualModelMesh m(nullptr);
+        auto a = g.GetColor(), b = m.GetColor();
+        Print(7, 0, {a.R, a.G, a.B, b.R, b.G, b.B});
+    }
     Row all;
     for (size_t k = 0; k < at.size(); ++k) {
         nodes.push_back(chrono_types::make_shared<ChNodeFEAfieldXYZ>(at[k]));
