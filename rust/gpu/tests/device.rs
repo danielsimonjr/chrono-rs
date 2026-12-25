@@ -133,3 +133,23 @@ fn threads_share_a_device() {
         }
     });
 }
+
+// The Vulkan loader walks its list of instances and devices without a lock while it
+// loads the functions of a new device. A thread that opened a device while another
+// thread was at another stage of its own open ended the process. Each thread opens
+// and closes its devices at its own pace, so the stages overlap.
+#[test]
+fn threads_open_devices_at_the_same_time() {
+    let Some(_) = common::gpu() else { return };
+    std::thread::scope(|scope| {
+        for thread in 0..6 {
+            scope.spawn(move || {
+                for round in 0..10 {
+                    let gpu = Gpu::new(Options::from_env().unwrap()).unwrap();
+                    let value = (10 * thread + round) as f32;
+                    assert_eq!(sum(&gpu, &[value, 1., 2.], 1.), Ok(f64::from(value) + 3.));
+                }
+            });
+        }
+    });
+}

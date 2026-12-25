@@ -4,10 +4,10 @@ ChMaterial3DThermalNonlinear()	39	rust/src/field/heat.rs ThermalMaterial::defaul
 ~ChMaterial3DThermalNonlinear()	45	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
 SetThermalConductivity(std::shared_ptr<ChFunction> mk)	51	rust/src/field/heat.rs ThermalMaterial::nonlinear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Interpolated knots only; other ChFunction types are not accepted.
 SetThermalConductivity(double mk)	55	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Constant.
-GetThermalConductivity()	61	rust/src/field/heat.rs ThermalMaterial::conductivity	missing: given by the caller	rust/src/field/heat/tests.rs — Value at T.
+GetThermalConductivity()	61	rust/src/field/heat.rs ThermalMaterial::conductivity	createFieldHeat material.properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — The function evaluated at T, below, between and above the knots.
 SetSpecificHeatCapacity(std::shared_ptr<ChFunction> mc)	65	rust/src/field/heat.rs ThermalMaterial::nonlinear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Interpolated knots.
 SetSpecificHeatCapacity(double mc)	69	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Constant.
-GetSpecificHeatCapacity()	75	rust/src/field/heat.rs ThermalMaterial::specific_heat	missing: given by the caller	rust/src/field/heat/tests.rs — Value at T.
+GetSpecificHeatCapacity()	75	rust/src/field/heat.rs ThermalMaterial::specific_heat	createFieldHeat material.properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — The function evaluated at T, below, between and above the knots.
 GetConductivityMatrix(double T)	79	rust/src/field/heat.rs ThermalMaterial::tangent	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k(T) I.
 Get_DtMultiplier()	86	rust/src/field/heat.rs ThermalMaterial::dt_multiplier	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The class throws; Rust evaluates ρ c(T) at the given temperature.
 ComputeHeatFlux(ChVector3d& q_flux	103	rust/src/field/heat.rs ThermalMaterial::heat_flux	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Below, between and above the knots.

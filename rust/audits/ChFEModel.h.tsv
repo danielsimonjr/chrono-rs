@@ -8,56 +8,56 @@ struct tuple_as_sharedptr	84	missing: C++ type helper	missing	missing: not neede
 struct tuple_as_sharedptr<std::tuple<Ts...>>	86	missing: C++ type helper	missing	missing: not needed
 make_basearray_from_tuple_IMPL( const Tuple& t, std::index_sequence<Is...>)	93	missing: C++ type helper	missing	missing: not needed
 make_basearray_from_tuple(const std::tuple<Ts...>& t)	97	missing: C++ type helper	missing	missing: not needed
-class ChFEModel	114	missing: no polymorphic model container	missing	missing: no port
+class ChFEModel	114	rust/src/field/fe_model.rs FieldModel	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The interface of the abstract class, implemented by the three field models; its bookkeeping matches the class on all three.
 AddElement(std::shared_ptr<ChFieldElement> melement)	119	rust/src/thermal.rs ThermalMesh::add_tetra	createThermalMesh addTetra	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only (the replay adds them to ChFEModelThermal).
-RemoveElement(std::shared_ptr<ChFieldElement> melement)	122	missing: elements cannot be removed	missing	missing: no port
-IsElementAdded(std::shared_ptr<ChFieldElement> melement)	125	missing: element indices are range-checked instead	missing	missing: no port
+RemoveElement(std::shared_ptr<ChFieldElement> melement)	122	rust/src/field/fe_model.rs FieldModel::remove_element	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The element leaves the counts, the iterator and the residual; its id stays empty.
+IsElementAdded(std::shared_ptr<ChFieldElement> melement)	125	rust/src/field/fe_model.rs FieldModel::is_element_added	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Before adding, after adding and after a removal.
 InitialDataSetup()	129	rust/src/field/model.rs DeformationModel::add_hexahedron	createFieldStressMaterial newton	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — Point data are created with the element and resized by set_quadrature_order; the class sizes them once at the first solve (ChFEModel.h:305), so a higher order after it writes past the end (ChFEModelDeformation.h:142).
-GetNumPerNodeCoordsPosLevel()	133	missing: no field bookkeeping	missing	missing: no port
-GetNumPerNodeCoordsVelLevel()	135	missing: no field bookkeeping	missing	missing: no port
-GetNumNodes()	137	missing: no field bookkeeping	missing	missing: no port
-GetNumFields()	140	missing: no field bookkeeping	missing	missing: no port
-GetField(int nfield)	142	missing: no field bookkeeping	missing	missing: no port
-class IteratorOnElements	150	missing: no element iterator	missing	missing: no port
-~IteratorOnElements()	152	missing: no element iterator	missing	missing: no port
-get_element()	153	missing: no element iterator	missing	missing: no port
+GetNumPerNodeCoordsPosLevel()	133	rust/src/field/fe_model.rs FieldModel::num_per_node_coords_pos_level	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — 1, 3 and 4; the class reads 0 until InitialDataSetup (ChFEModel.h:331).
+GetNumPerNodeCoordsVelLevel()	135	rust/src/field/fe_model.rs FieldModel::num_per_node_coords_vel_level	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — 1, 3 and 4, read back after setup.
+GetNumNodes()	137	rust/src/field/fe_model.rs FieldModel::num_nodes	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Each node once by default; with compiled_quirks the sum over the elements, 16 for three elements sharing nodes (ChFEModel.h:326).
+GetNumFields()	140	rust/src/field/fe_model.rs FieldModel::num_fields	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — One, one and two fields.
+GetField(int nfield)	142	rust/src/field/fe_model.rs FieldModel::field	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — State, StateDt, Load and IsFixed of every node of each field.
+class IteratorOnElements	150	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The elements in id order; the class order is that of its map, compared by element.
+~IteratorOnElements()	152	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+get_element()	153	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The shape and nodes of each element.
 get_data_per_element()	154	missing: no element iterator	missing	missing: no port
 get_data_per_matpoint(unsigned int i_matpoint)	155	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The generator reads the point data through this iterator.
-get_data_per_matpoint_aux(unsigned int i_matpoint)	156	missing: no element iterator	missing	missing: no port
-get_data_per_node(unsigned int i_node, unsigned int i_field)	157	missing: no element iterator	missing	missing: no port
-next()	158	missing: no element iterator	missing	missing: no port
-is_end()	159	missing: no element iterator	missing	missing: no port
-CreateIteratorOnElements()	161	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint_aux(unsigned int i_matpoint)	156	rust/src/field/model.rs DeformationModel::point_tensors	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — The auxiliary data of each point of each element.
+get_data_per_node(unsigned int i_node, unsigned int i_field)	157	rust/src/field/fe_model.rs FieldModel::element_node_data	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The State of each node of each element in each field.
+next()	158	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Steps through the live elements.
+is_end()	159	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Ends after the last live element.
+CreateIteratorOnElements()	161	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The iterator of the model.
 GetFieldStateBlock(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& S, unsigned int i_field)	167	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element positions block.
 GetFieldStateBlockDt(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& dSdt, unsigned int i_field)	173	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element velocities block.
-class ChFEModelImpl	206	missing: no generic model template or per-element data	missing	missing: no port
+class ChFEModelImpl	206	rust/src/field/fe_model.rs FieldModel	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The provided methods of the trait hold the bookkeeping of the template once for the three models.
 class DataPerElement	210	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — Only matpoints_data is kept, as one range per element; the auxiliary data are recomputed on demand.
 DataPerElement(int n_matpoints = 0, int n_nodes = 0)	212	missing: no generic model template or per-element data	missing	missing: no port
-DataPerElement(const DataPerElement&)	223	missing: no generic model template or per-element data	missing	missing: no port
-operator=(const DataPerElement&)	224	missing: no generic model template or per-element data	missing	missing: no port
-DataPerElement(DataPerElement&& other)	226	missing: no generic model template or per-element data	missing	missing: no port
-operator=(DataPerElement&& other)	232	missing: no generic model template or per-element data	missing	missing: no port
-ChFEModelImpl(typename tuple_as_sharedptr<T_per_node>::type mfields)	245	missing: no generic model template or per-element data	missing	missing: no port
-ElementData(std::shared_ptr<ChFieldElement> melement)	249	missing: no generic model template or per-element data	missing	missing: no port
+DataPerElement(const DataPerElement&)	223	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type
+operator=(const DataPerElement&)	224	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type
+DataPerElement(DataPerElement&& other)	226	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type
+operator=(DataPerElement&& other)	232	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type
+ChFEModelImpl(typename tuple_as_sharedptr<T_per_node>::type mfields)	245	rust/src/field/thermal_model.rs ThermoDeformationModel::new	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The fields in the order of the constructor: temperature, then displacement.
+ElementData(std::shared_ptr<ChFieldElement> melement)	249	rust/src/field/model.rs DeformationModel::point_data	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — None for an element the model does not hold; the class inserts it (ChFEModel.h:249), so IsElementAdded turns true.
 AddElement(std::shared_ptr<ChFieldElement> melement)	261	rust/src/thermal.rs ThermalMesh::add_tetra	createThermalMesh addTetra	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only (the replay adds them to ChFEModelThermal).
-RemoveElement(std::shared_ptr<ChFieldElement> melement)	266	missing: elements cannot be removed	missing	missing: no port
-IsElementAdded(std::shared_ptr<ChFieldElement> melement)	269	missing: element indices are range-checked instead	missing	missing: no port
+RemoveElement(std::shared_ptr<ChFieldElement> melement)	266	rust/src/field/fe_model.rs FieldModel::remove_element	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+IsElementAdded(std::shared_ptr<ChFieldElement> melement)	269	rust/src/field/fe_model.rs FieldModel::is_element_added	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
 InitialDataSetup()	274	rust/src/field/model.rs DeformationModel::add_hexahedron	createFieldStressMaterial newton	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — Point data are created with the element and resized by set_quadrature_order; the class sizes them once at the first solve (ChFEModel.h:305), so a higher order after it writes past the end (ChFEModelDeformation.h:142).
-GetNumPerNodeCoordsPosLevel()	331	missing: no field bookkeeping	missing	missing: no port
-GetNumPerNodeCoordsVelLevel()	332	missing: no field bookkeeping	missing	missing: no port
-GetNumNodes()	333	missing: no field bookkeeping	missing	missing: no port
-GetNumFields()	335	missing: no field bookkeeping	missing	missing: no port
-GetField(int nfield)	336	missing: no field bookkeeping	missing	missing: no port
-class IteratorOnElements	338	missing: no element iterator	missing	missing: no port
-IteratorOnElements(InternalIterator begin, InternalIterator end)	343	missing: no element iterator	missing	missing: no port
-get_element()	346	missing: no element iterator	missing	missing: no port
+GetNumPerNodeCoordsPosLevel()	331	rust/src/field/fe_model.rs FieldModel::num_per_node_coords_pos_level	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+GetNumPerNodeCoordsVelLevel()	332	rust/src/field/fe_model.rs FieldModel::num_per_node_coords_vel_level	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+GetNumNodes()	333	rust/src/field/fe_model.rs FieldModel::num_nodes	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+GetNumFields()	335	rust/src/field/fe_model.rs FieldModel::num_fields	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+GetField(int nfield)	336	rust/src/field/fe_model.rs FieldModel::field	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+class IteratorOnElements	338	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+IteratorOnElements(InternalIterator begin, InternalIterator end)	343	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Starts at the first live element.
+get_element()	346	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
 get_data_per_element()	349	missing: no element iterator	missing	missing: no port
 get_data_per_matpoint(unsigned int i_matpoint)	352	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The generator reads the point data through this iterator.
-get_data_per_matpoint_aux(unsigned int i_matpoint)	358	missing: no element iterator	missing	missing: no port
-get_data_per_node(unsigned int i_node, unsigned int i_field)	364	missing: no element iterator	missing	missing: no port
-next()	367	missing: no element iterator	missing	missing: no port
-is_end()	370	missing: no element iterator	missing	missing: no port
-CreateIteratorOnElements()	374	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint_aux(unsigned int i_matpoint)	358	rust/src/field/model.rs DeformationModel::point_tensors	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — As the base row.
+get_data_per_node(unsigned int i_node, unsigned int i_field)	364	rust/src/field/fe_model.rs FieldModel::element_node_data	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+next()	367	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+is_end()	370	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
+CreateIteratorOnElements()	374	rust/src/field/fe_model.rs FieldModel::elements	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — As the base row.
 GetFieldStateBlock(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& S, unsigned int i_field)	378	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element positions block.
 GetFieldStateBlockDt(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& dSdt, unsigned int i_field)	389	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element velocities block.
 GetFieldPackedStateBlock(std::shared_ptr<ChFieldElement> melement, DataPerElement& elementdata, ChMatrixDynamic<>& S_hh, unsigned int i_field)	406	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element positions block.
@@ -85,10 +85,10 @@ IntLoadResidual_Mv(const unsigned int off	754	rust/src/thermal/implicit.rs Therm
 IntLoadLumpedMass_Md(const unsigned int off	818	missing: ChSystem state exchange is not ported	missing	missing: system interface
 IntToDescriptor(	861	missing: ChSystem state exchange is not ported	missing	missing: system interface
 IntFromDescriptor(	885	missing: ChSystem state exchange is not ported	missing	missing: system interface
-InjectVariables(ChSystemDescriptor& descriptor)	906	missing: ChSystem state exchange is not ported	missing	missing: system interface
+InjectVariables(ChSystemDescriptor& descriptor)	906	missing — n/a: solver hook: inserts the ChVariables of the material-point states into the ChSystemDescriptor; rust/src/field/model.rs DeformationModel::step_euler_implicit assembles the system of the model, whose materials carry no point state	missing — n/a: solver hook: inserts the ChVariables of the material-point states into the ChSystemDescriptor; rust/src/field/model.rs DeformationModel::step_euler_implicit assembles the system of the model, whose materials carry no point state	missing — n/a: solver hook: inserts the ChVariables of the material-point states into the ChSystemDescriptor; rust/src/field/model.rs DeformationModel::step_euler_implicit assembles the system of the model, whose materials carry no point state
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	919	rust/src/thermal/implicit.rs ThermalMesh::step_implicit	createThermalMesh stepImplicit	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only: C + dt K on the free nodes.
-InjectKRMMatrices(ChSystemDescriptor& descriptor)	933	missing: ChSystem state exchange is not ported	missing	missing: system interface
-GetMaterial()	944	missing: no polymorphic material accessor	missing	missing: no port
+InjectKRMMatrices(ChSystemDescriptor& descriptor)	933	missing — n/a: solver hook: inserts the element ChKRMBlock into the ChSystemDescriptor; rust/src/field/model.rs DeformationModel::step_euler_implicit assembles the element matrices of the model	missing — n/a: solver hook: inserts the element ChKRMBlock into the ChSystemDescriptor; rust/src/field/model.rs DeformationModel::step_euler_implicit assembles the element matrices of the model	missing — n/a: solver hook: inserts the element ChKRMBlock into the ChSystemDescriptor; rust/src/field/model.rs DeformationModel::step_euler_implicit assembles the element matrices of the model
+GetMaterial()	944	rust/src/field/model.rs DeformationModel::material	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The default ChMaterial3DStressStVenant of the class: E, ν and density.
 class ChFEModelIntegrating	975	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Quadrature loop over FieldElement::quadrature.
 ChFEModelIntegrating(typename tuple_as_sharedptr<T_per_node>::type mfields)	981	missing: no generic model template	missing	missing: no port
 ElementComputeInternalLoads(std::shared_ptr<ChFieldElement> melement	986	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — s = w det J at each point of the element order; Rust rejects det J <= 0 where the class integrates a negative weight.

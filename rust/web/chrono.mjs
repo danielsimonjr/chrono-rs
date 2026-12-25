@@ -19813,6 +19813,34 @@ export async function createFieldStressMaterial(source) {
                 converged: d[k * width + 2] === 1, positions: points(k * width + 3), velocities: points(k * width + 3 + 3 * n),
                 residual: points(k * width + 3 + 6 * n), pointData: pointData(k * width + 3 + 9 * n) }));
         },
+        // The getters of a material after SetYoungModulus(youngModulus),
+        // SetShearModulus(shearModulus), SetRayleighDampingAlpha,
+        // SetRayleighDampingBeta and SetDensity on the material itself, in
+        // this order (undefined skips a setter): {kind, youngModulus, poissonRatio,
+        // shearModulus (Pa), density (kg/m^3), rayleighAlpha (1/s),
+        // rayleighBeta (s), volumetricDamping, deviatoricDamping (Pa s),
+        // materialA, materialB}, null where the class has no such getter. The
+        // values are read back from the Rust material.
+        properties(material, { youngModulus, shearModulus, rayleighAlpha, rayleighBeta, density, compiledQuirks = false } = {}) {
+            const opt = v => v === undefined ? NaN : (check(Number.isFinite(v)), v);
+            check(typeof compiledQuirks === "boolean");
+            const values = encode(material);
+            check(values.length <= 4096 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_stress_properties(opt(youngModulus), opt(shearModulus), opt(rayleighAlpha), opt(rayleighBeta), opt(density), compiledQuirks));
+            const kinds = [null, "stvenant", "neohookean", "ogden", "viscolinear", "visconewton", "parallel", "plastic"];
+            let at = 0;
+            const value = v => Number.isNaN(v) ? null : v;
+            const take = () => {
+                const r = d.slice(at, at += 9);
+                const out = { kind: kinds[r[0]], youngModulus: value(r[1]), poissonRatio: value(r[2]), shearModulus: value(r[3]),
+                    density: r[4], rayleighAlpha: value(r[5]), rayleighBeta: value(r[6]), volumetricDamping: value(r[7]),
+                    deviatoricDamping: value(r[8]), materialA: null, materialB: null };
+                if (r[0] === 6) { out.materialA = take(); out.materialB = take(); }
+                return out;
+            };
+            return take();
+        },
         // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
         ogdenEquivalent(young, poisson) {
             const d = geometryResult(wasm, wasm.field_ogden_equivalent(young, poisson));
@@ -19892,7 +19920,50 @@ export async function createFieldHeat(source) {
                     const d = geometryResult(wasm, wasm.field_thermal_evaluate(temperature, ...gradient));
                     return { flux: Array.from(d.slice(0, 3)), tangent: rows(d.slice(3, 12)), dtMultiplier: d[12] };
                 },
+                // GetThermalConductivity (W/(m K)) and GetSpecificHeatCapacity
+                // (J/(kg K)) at the temperature T (K), and GetDensity, read back
+                // from the Rust material.
+                properties(temperature) {
+                    check(Number.isFinite(temperature));
+                    writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+                    const d = geometryResult(wasm, wasm.field_heat_properties(1, temperature, 0, 0, 0));
+                    return { thermalConductivity: d[0], specificHeatCapacity: d[1], density: d[2] };
+                },
             };
+        },
+        // The getters of a heat loader of kind "flux" (ChLoaderHeatFlux),
+        // "convection", "radiation" or "source" (ChLoaderHeatVolumetricSource)
+        // after its setters {flux}, {convection, fluid}, {emissivity,
+        // environment} or {source}, or as constructed when settings are
+        // omitted: {surfaceHeatFlux, surfaceConvectionCoeff, fluidTemperature,
+        // surfaceEmissivity, environmentTemperature, volumeHeatFlux}, null for
+        // the getters of the other loaders.
+        loader(kind, settings) {
+            const code = { flux: 1, convection: 2, radiation: 3, source: 4 }[kind];
+            check(code !== undefined && (settings === undefined || (settings && typeof settings === "object")));
+            const s = settings ?? {};
+            const [a, b] = [[s.flux, 0], [s.convection, s.fluid], [s.emissivity, s.environment], [s.source, 0]][code - 1];
+            check(settings === undefined || (typeof a === "number" && typeof b === "number"));
+            const d = geometryResult(wasm, wasm.field_heat_properties(2, settings === undefined ? 1 : 0, code, a ?? 0, b ?? 0));
+            const value = v => Number.isNaN(v) ? null : v;
+            return { surfaceHeatFlux: value(d[0]), surfaceConvectionCoeff: value(d[1]), fluidTemperature: value(d[2]),
+                surfaceEmissivity: value(d[3]), environmentTemperature: value(d[4]), volumeHeatFlux: value(d[5]) };
+        },
+        // ChMaterial3DThermalStress of a stress material (as for
+        // createFieldStressMaterial) and a thermal material (as for material())
+        // after SetThermalExpansionCoefficient(expansion),
+        // SetRestTemperature(rest) and SetDensity(density) (undefined skips a
+        // setter): {thermalExpansionCoefficient (1/K), restTemperature (K),
+        // density, stressDensity, thermalDensity (kg/m^3),
+        // needsVelocityGradient}.
+        thermoelastic(stress, { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = {}, { expansion, rest, density } = {}) {
+            const opt = v => v === undefined ? NaN : (check(Number.isFinite(v)), v);
+            const values = [...encodeStressMaterial(stress), rho, ...property(conductivity), ...property(specificHeat)];
+            check(values.length <= 1 << 16 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_heat_properties(3, opt(expansion), opt(rest), opt(density), 0));
+            return { thermalExpansionCoefficient: d[0], restTemperature: d[1], density: d[2], stressDensity: d[3],
+                thermalDensity: d[4], needsVelocityGradient: d[5] === 1 };
         },
         // ChFEModelThermal over nodes [[x, y, z], ...] and elements of 4 or 8
         // node indices: `steps` ChTimestepperEulerImplicit steps of dt.
@@ -20014,6 +20085,484 @@ export async function createFieldHeat(source) {
         volumeSource(nodes, source, order = 1) {
             tet(nodes);
             return Array.from(geometryResult(wasm, wasm.field_heat_volume_source(source, order)));
+        },
+    };
+}
+
+// ChField and ChFieldData of the multiphysics FEA framework: the state of
+// each node in one field, with the gather and scatter of the system vectors.
+// field(kind, n) makes a field of kind "scalar" (ChFieldScalar), "vector",
+// "temperature", "potential" (ChFieldElectricPotential), "displacement"
+// (ChFieldDisplacement3D) or "generic" (ChField<ChFieldDataGeneric<n>>).
+// Nodes are integers chosen by the caller; addNode(node, reference) adds a
+// ChNodeFEAfieldXYZ at reference [x, y, z], where a displacement field
+// starts. The fields keep their nodes in insertion order (the class keeps an
+// unordered map) and live until clear(). The vector operations take and
+// return plain arrays: stateGather(offX, x, offV, v) returns {time, x, v};
+// a refused call throws and leaves the field unchanged. fieldNode(reference)
+// makes the getters of a ChNodeFEAfieldXYZ; element(kind, positions) the
+// queries of the field elements and their faces, lineJacobian and
+// surfaceJacobian the fallback ComputeJ, and field.loadable the loadable
+// wrapper of an element or face on that field.
+export async function createNodeField(source) {
+    const wasm = await instantiate(source);
+    const kinds = { scalar: 1, vector: 2, temperature: 3, potential: 4, displacement: 5, generic: 6 };
+    const write = values => writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+    const index = v => (check(Number.isInteger(v) && v >= 0 && v <= 0xffffffff), v);
+    const list = (v, name) => (check(Array.isArray(v) && v.length <= 1 << 19 && v.every(x => typeof x === "number"), name), v);
+    const elementKinds = { tetrahedron: 1, hexahedron: 2 };
+    const elementValues = (element, positions) => {
+        check(Array.isArray(positions) && positions.length === (element === 1 ? 4 : 8)
+            && positions.every(p => p?.length === 3 && Array.from(p).every(x => typeof x === "number")), "positions");
+        return positions.flatMap(p => Array.from(p));
+    };
+    const points = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(d.slice(3 * i, 3 * i + 3)));
+    return {
+        maxNodes: wasm.node_field_max_nodes(),
+        clear() { wasm.node_field_clear(); },
+        field(kind, n = 0) {
+            check(kind in kinds && Number.isInteger(n));
+            const h = wasm.node_field_create(kinds[kind], n) >>> 0;
+            check(h !== 0xffffffff, "field");
+            const set = (node, what, values) => { write(values); check(wasm.node_field_set(h, index(node), what) === 1, "node data"); };
+            const vectors = (op, offA, offB, c, nx, nv, parts) => {
+                check(Number.isFinite(c) && [nx, nv].every(Number.isInteger));
+                write(parts.flatMap((p, i) => list(p, `vector ${i}`)));
+                return geometryResult(wasm, wasm.node_field_vectors(h, op, index(offA), index(offB), c, nx, nv)).subarray(1);
+            };
+            const info = () => geometryResult(wasm, wasm.node_field_info(h));
+            const self = {
+                addNode(node, reference) {
+                    const r = reference === undefined ? [0, 0, 0] : (check(reference?.length === 3), reference);
+                    check(wasm.node_field_add_node(h, index(node), reference === undefined ? 0 : 1, ...r) === 1, "node");
+                },
+                removeNode: node => wasm.node_field_remove_node(h, index(node)) === 1,
+                isNodeAdded: node => wasm.node_field_is_node_added(h, index(node)) === 1,
+                numNodes: () => info()[0],
+                numFieldCoordsPosLevel: () => info()[1],
+                numFieldCoordsVelLevel: () => info()[2],
+                isFirstOrderField: () => info()[3] === 1,
+                numCoordsPosLevel: () => info()[4],
+                numCoordsVelLevel: () => info()[5],
+                time: () => info()[8],
+                // The nodes in the order of CreateIteratorOnNodes.
+                nodes: () => Array.from(info().slice(9)),
+                // The data of a node: {fixed, offsetPosLevel, offsetVelLevel (null
+                // before setup), state, stateDt, load, variables: {state, force},
+                // posDt2, vpos, nodeMass (null unless a displacement), dummy and
+                // value (T or V; null unless first order)}.
+                nodeData(node) {
+                    const d = geometryResult(wasm, wasm.node_field_get(h, index(node)));
+                    const n = (d.length - 12) / 5, at = k => Array.from(d.slice(3 + k * n, 3 + (k + 1) * n));
+                    const v = x => Number.isNaN(x) ? null : x;
+                    const p3 = k => Number.isNaN(d[k]) ? null : Array.from(d.slice(k, k + 3));
+                    const e = 3 + 5 * n;
+                    return { fixed: d[0] === 1, offsetPosLevel: d[1] < 0 ? null : d[1], offsetVelLevel: d[2] < 0 ? null : d[2],
+                        state: at(0), stateDt: at(1), load: at(2), variables: { state: at(3), force: at(4) },
+                        posDt2: p3(e), vpos: p3(e + 3), nodeMass: v(d[e + 6]), dummy: v(d[e + 7]), value: v(d[e + 8]) };
+                },
+                setState: (node, values) => set(node, 0, list(values)),
+                setStateDt: (node, values) => set(node, 1, list(values)),
+                setLoad: (node, values) => set(node, 2, list(values)),
+                setPos: (node, p) => set(node, 3, list(p)),
+                setPosDt: (node, p) => set(node, 4, list(p)),
+                setPosDt2: (node, p) => set(node, 5, list(p)),
+                setNodeMass: (node, m) => set(node, 6, [m]),
+                setFixed: (node, fixed) => (check(typeof fixed === "boolean"), set(node, 7, [Number(fixed)])),
+                setVariablesState: (node, q) => set(node, 8, list(q)),
+                // SetOffset_x, SetOffset_w and Setup.
+                setup(offsetX = 0, offsetW = 0) { check(wasm.node_field_setup(h, index(offsetX), index(offsetW)) === 1); },
+                update(time) { check(wasm.node_field_update(h, time) === 1, "time"); },
+                stateGather(offX, x, offV, v) {
+                    const d = vectors(1, offX, offV, 0, x.length, v.length, [x, v]);
+                    return { time: d[0], x: Array.from(d.slice(1, 1 + x.length)), v: Array.from(d.slice(1 + x.length)) };
+                },
+                stateScatter(offX, x, offV, v, time) { vectors(2, offX, offV, time, x.length, v.length, [x, v]); },
+                stateGatherAcceleration: (offA, a) => Array.from(vectors(3, offA, 0, 0, 0, a.length, [a])),
+                stateScatterAcceleration(offA, a) { vectors(4, offA, 0, 0, 0, a.length, [a]); },
+                stateIncrement: (offX, xNew, x, offV, dv) => Array.from(vectors(5, offX, offV, 0, x.length, dv.length,
+                    [(check(xNew.length === x.length), xNew), x, dv])),
+                stateGetIncrement: (offX, xNew, x, offV, dv) => Array.from(vectors(6, offX, offV, 0, x.length, dv.length,
+                    [(check(xNew.length === x.length), xNew), x, dv])),
+                loadResidualF: (off, r, c) => Array.from(vectors(7, off, 0, c, 0, r.length, [r])),
+                loadResidualMv: (off, r, w, c) => Array.from(vectors(8, off, 0, c, 0, r.length, [r, (check(w.length === r.length), w)])),
+                // Returns {md, error}.
+                loadLumpedMassMd(off, md, c) {
+                    const d = vectors(9, off, 0, c, 0, md.length, [md]);
+                    return { md: Array.from(d.slice(0, md.length)), error: d[md.length] };
+                },
+                toDescriptor(offV, v, r) { vectors(10, offV, 0, 0, 0, v.length, [v, (check(r.length === v.length), r)]); },
+                fromDescriptor: (offV, v) => Array.from(vectors(11, offV, 0, 0, 0, v.length, [v])),
+                // ChFieldElementLoadableVolume of an element ("tetrahedron" or
+                // "hexahedron" with its node positions) whose nodes are the field
+                // nodes `fieldNodes`, or with {face} the ChFieldElementLoadableSurface
+                // of that face, whose field nodes follow the face node order.
+                loadable(kind, positions, fieldNodes, { face } = {}) {
+                    const element = elementKinds[kind];
+                    check(element !== undefined && (face === undefined || Number.isInteger(face)), "loadable");
+                    const code = face === undefined ? element : element + 2;
+                    const call = (op, offA, offB, n, parts) => {
+                        write([...elementValues(element, positions), ...list(fieldNodes).map(index), ...parts.flat()]);
+                        return geometryResult(wasm, wasm.node_field_loadable(h, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
+                    };
+                    const vector = (v, name) => list(v, name);
+                    const loadable = {
+                        // {numCoordsPosLevel, numCoordsVelLevel, density (NaN for a
+                        // surface), isTetrahedronIntegrationNeeded,
+                        // isTrianglePrismIntegrationNeeded, isTriangleIntegrationNeeded,
+                        // numVariables, numFieldCoords}.
+                        info() {
+                            const d = call(0, 0, 0, 0, []);
+                            return { numCoordsPosLevel: d[0], numCoordsVelLevel: d[1], density: d[2],
+                                isTetrahedronIntegrationNeeded: d[3] === 1, isTrianglePrismIntegrationNeeded: d[4] === 1,
+                                isTriangleIntegrationNeeded: d[5] === 1, numVariables: d[6], numFieldCoords: d[7] };
+                        },
+                        // LoadableGetStateBlockPosLevel and LoadableGetStateBlockVelLevel
+                        // into a copy of x from offset off.
+                        stateBlockPosLevel: (off, x) => Array.from(call(1, off, 0, x.length, [vector(x)])),
+                        stateBlockVelLevel: (off, v) => Array.from(call(2, off, 0, v.length, [vector(v)])),
+                        // LoadableStateIncrement: x_new (same lengths) at offX and offV.
+                        stateIncrement(offX, xNew, x, offV, dv) {
+                            check(xNew.length === x.length && dv.length === x.length, "lengths");
+                            return Array.from(call(3, offX, offV, x.length, [vector(xNew), vector(x), vector(dv)]));
+                        },
+                        // LoadableGetVariables: [{state, force}] of each node.
+                        variables() {
+                            const n = loadable.info().numFieldCoords, d = call(4, 0, 0, 0, []);
+                            return Array.from({ length: d.length / (2 * n) }, (_, i) => ({
+                                state: Array.from(d.slice(2 * n * i, 2 * n * i + n)),
+                                force: Array.from(d.slice(2 * n * i + n, 2 * n * (i + 1))) }));
+                        },
+                    };
+                    return loadable;
+                },
+            };
+            return self;
+        },
+        // ChFieldElementTetrahedron4 or ChFieldElementHexahedron8 ("tetrahedron"
+        // or "hexahedron") on 4 or 8 positions [x, y, z]: query() gives the
+        // element queries, face(i, u, v) those of ChFieldTetrahedron4Face or
+        // ChFieldHexahedron8Face i at face coordinates (u, v); compiledQuirks
+        // gives the tangents of face 2 on tetrahedron face 3, as compiled.
+        element(kind, positions) {
+            const element = elementKinds[kind];
+            check(element !== undefined, "element");
+            const values = elementValues(element, positions);
+            return {
+                // {spatialDimensions, manifoldDimensions, numNodes, numFaces,
+                // isTetrahedronIntegrationCompatible,
+                // isTrianglePrismIntegrationCompatible, quadratureOrder, nodes}.
+                query() {
+                    write(values);
+                    const d = geometryResult(wasm, wasm.field_element_query(element, 0, 0, 0, false));
+                    return { spatialDimensions: d[0], manifoldDimensions: d[1], numNodes: d[2], numFaces: d[3],
+                        isTetrahedronIntegrationCompatible: d[4] === 1, isTrianglePrismIntegrationCompatible: d[5] === 1,
+                        quadratureOrder: d[6], nodes: points(d.slice(7)) };
+                },
+                // {spatialDimensions, manifoldDimensions, numNodes,
+                // isTriangleIntegrationCompatible, scale (the ComputeJ return), j
+                // (row-major), normal, shape (ComputeN), nodes, refused: the
+                // methods the class throws on}.
+                face(i, u, v, { compiledQuirks = false } = {}) {
+                    check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff && typeof compiledQuirks === "boolean", "face");
+                    write(values);
+                    const d = geometryResult(wasm, wasm.field_element_query(element + 2, i, u, v, compiledQuirks));
+                    const n = d[2], e = 17 + n;
+                    const refused = ["computedNde", "computeJinv", "numQuadraturePointsForOrder", "materialPointWeight"]
+                        .filter((_, k) => d[e + 3 * n + k] === 1);
+                    return { spatialDimensions: d[0], manifoldDimensions: d[1], numNodes: n,
+                        isTriangleIntegrationCompatible: d[3] === 1, scale: d[4], j: Array.from(d.slice(5, 14)),
+                        normal: Array.from(d.slice(14, 17)), shape: Array.from(d.slice(17, e)),
+                        nodes: points(d.slice(e, e + 3 * n)), refused };
+                },
+            };
+        },
+        // The fallback ComputeJ of ChFieldElementLine from node positions and
+        // dN/dη: {manifoldDimensions (GetManifoldDimensions), scale, j
+        // (row-major)}.
+        lineJacobian(positions, dNde) {
+            check(Array.isArray(positions) && Array.isArray(dNde) && positions.length === dNde.length
+                && positions.length > 0 && positions.length <= 64, "line");
+            write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde]);
+            const d = geometryResult(wasm, wasm.field_element_query(5, 0, 0, 0, false));
+            return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
+        },
+        // The fallback ComputeJ of ChFieldElementSurface from node positions and
+        // [dN/dη₀, dN/dη₁] of each node: {manifoldDimensions, scale, j}; scale is the area scale
+        // |J₀ × J₁|, or |J₀| as compiled with compiledQuirks.
+        surfaceJacobian(positions, dNde, { compiledQuirks = false } = {}) {
+            check(Array.isArray(positions) && Array.isArray(dNde) && positions.length === dNde.length
+                && positions.length > 0 && positions.length <= 64 && typeof compiledQuirks === "boolean", "surface");
+            write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde.flatMap(d => (check(d?.length === 2), d))]);
+            const d = geometryResult(wasm, wasm.field_element_query(6, 0, 0, 0, compiledQuirks));
+            return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
+        },
+        // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
+        // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,
+        // supportsCheckpoint, copyReferencePos}; compiledQuirks gives the copy
+        // of the compiled copy constructor, which drops the position.
+        fieldNode(reference = [0, 0, 0], next = reference, { compiledQuirks = false } = {}) {
+            check(reference?.length === 3 && next?.length === 3 && typeof compiledQuirks === "boolean");
+            const d = geometryResult(wasm, wasm.field_node_properties(...reference, ...next, compiledQuirks));
+            return { referencePos: Array.from(d.slice(0, 3)), isFixed: d[3] === 1, numCoordsPosLevel: d[4],
+                supportsCheckpoint: d[5] === 1, copyReferencePos: Array.from(d.slice(6, 9)) };
+        },
+    };
+}
+
+// The bookkeeping of ChFEModelThermal ("thermal"), ChFEModelDeformation
+// ("deformation") and ChFEModelThermoDeformation ("thermoDeformation") with
+// the default material of each class. query(kind, {nodes, elements,
+// removed, gravity}) builds the model: nodes [{reference, temperature,
+// heat, position, speed, force, fixed}] (position defaults to reference),
+// elements as lists of 4 or 8 node indices, removed the element ids given
+// to RemoveElement, gravity {acceleration, points} for SetAutomaticGravity.
+// It returns {isElementAdded (per element id), numFields,
+// numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes (each node
+// once), numNodesCompiled (a shared node once per element, as compiled),
+// elements: [{id, nodeData: State of get_data_per_node, node by node and
+// field by field}], fields: [{numNodes, numFieldCoordsPosLevel, nodes:
+// [{fixed, state, stateDt, load}]}], material (the three getters of
+// GetMaterial), automaticGravity}, or throws for a refused model.
+export async function createFieldModel(source) {
+    const wasm = await instantiate(source);
+    const kinds = { thermal: [1, [1]], deformation: [2, [3]], thermoDeformation: [3, [1, 3]] };
+    const vec = (v, name) => (check(v?.length === 3 && Array.from(v).every(Number.isFinite), name), Array.from(v));
+    return {
+        query(kind, { nodes = [], elements = [], removed = [], gravity = null } = {}) {
+            check(kind in kinds && Array.isArray(nodes) && Array.isArray(elements) && Array.isArray(removed), "model");
+            const [code, coords] = kinds[kind];
+            const values = [nodes.length];
+            for (const n of nodes) {
+                const reference = vec(n?.reference, "reference");
+                values.push(...reference, n.temperature ?? 0, n.heat ?? 0, ...vec(n.position ?? reference, "position"),
+                    ...vec(n.speed ?? [0, 0, 0], "speed"), ...vec(n.force ?? [0, 0, 0], "force"), Number(n.fixed === true));
+            }
+            values.push(elements.length);
+            for (const e of elements) {
+                check(Array.isArray(e) && (e.length === 4 || e.length === 8), "element");
+                values.push(e.length, ...e);
+            }
+            values.push(removed.length, ...removed);
+            values.push(gravity ? 1 : 0, ...(gravity ? vec(gravity.acceleration, "gravity") : [0, 0, 0]), gravity?.points ?? 0);
+            check(values.length <= 1 << 20 && values.every(Number.isFinite), "model size");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_model_query(code));
+            let at = 0;
+            const take = n => Array.from(d.slice(at, (at += n)));
+            const isElementAdded = take(elements.length).map(x => x === 1);
+            const [numFields, numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes, numNodesCompiled, live] = take(6);
+            const width = coords.reduce((a, b) => a + b, 0);
+            const iterated = Array.from({ length: live }, () => {
+                const [id, count] = take(2);
+                return { id, nodeData: take(count * width) };
+            });
+            const fields = coords.map(c => {
+                const [n, numFieldCoordsPosLevel] = take(2);
+                return { numNodes: n, numFieldCoordsPosLevel, nodes: Array.from({ length: n }, () => ({
+                    fixed: take(1)[0] === 1, state: take(c), stateDt: take(c), load: take(c) })) };
+            });
+            const material = take(3);
+            return { isElementAdded, numFields, numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes, numNodesCompiled,
+                elements: iterated, fields, material, automaticGravity: take(1)[0] === 1 };
+        },
+        // The material-point extractors after the internal loads: nodes
+        // [{reference, position, temperature}], elements as for query, the
+        // expansion and rest temperature of the thermo-deformation material.
+        // Returns per element the points [{deformationGradientF,
+        // rightCauchyGreenC, leftCauchyGreenB, greenLagrangeStrain,
+        // eulerAlmansiStrain, stress2ndPiolaKirchhoff, stressCauchy (9 values
+        // row-major, null where the extractor returns nothing), heatFlux}];
+        // compiledQuirks gives the empty stress extractors of the compiled
+        // thermo-deformation model.
+        extract(kind, { nodes = [], elements = [], expansion = 0, rest = 0, compiledQuirks = false } = {}) {
+            check(kind in kinds && Array.isArray(nodes) && Array.isArray(elements) && typeof compiledQuirks === "boolean", "model");
+            const [code] = kinds[kind];
+            const values = [nodes.length];
+            for (const n of nodes) {
+                const reference = vec(n?.reference, "reference");
+                values.push(...reference, ...vec(n.position ?? reference, "position"), n.temperature ?? 0);
+            }
+            values.push(elements.length);
+            for (const e of elements) {
+                check(Array.isArray(e) && (e.length === 4 || e.length === 8), "element");
+                values.push(e.length, ...e);
+            }
+            values.push(expansion, rest);
+            check(values.length <= 1 << 20 && values.every(Number.isFinite), "model size");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_extractor_query(code, compiledQuirks));
+            const names = ["deformationGradientF", "rightCauchyGreenC", "leftCauchyGreenB", "greenLagrangeStrain",
+                "eulerAlmansiStrain", "stress2ndPiolaKirchhoff", "stressCauchy"];
+            let at = 1;
+            const take = n => Array.from(d.slice(at, (at += n)));
+            return elements.map(() => Array.from({ length: take(1)[0] }, () => {
+                const point = {};
+                if (code !== 1) for (const name of names) {
+                    const m = take(9);
+                    point[name] = m.some(Number.isNaN) ? null : m;
+                }
+                if (code !== 2) point.heatFlux = take(3);
+                return point;
+            }));
+        },
+    };
+}
+
+// ChLinkFieldFrame: node 0 of a ChFieldDisplacement3D joined to a body.
+// evaluate({node, body, at, moved: {node, body}, multipliers, c,
+// recoveryClamp, rightHandSides, factor, reactFactor, attachInBody,
+// attachAbsolute, referenceInBody, referenceAbsolute}) initializes the link
+// with the node position and body {position, rotation [w, x, y, z]} (at,
+// optional, in absolute coordinates), moves both, then runs the operations
+// of the class in turn and returns {numAffectedCoords,
+// numConstraintsBilateral, attachPosition, attachRotation (after
+// Initialize), violation, frameNodeAbs, frame2Abs ({position, rotation}),
+// cqL (c Cqᵀ L on the node, then the body), loadC, loadCClamped,
+// reactionOnNode, reactionOnBody (after IntStateScatterReactions),
+// descriptorRightHandSides, fromDescriptor, rightHandSidesReset,
+// rightHandSidesLoadC, rightHandSidesLoadCt, fetchedReaction, then after
+// each setter attachInBodyPosition, attachAbsolutePosition,
+// referenceInBody and referenceAbsolute ({position, rotation})}.
+export async function createFieldFrameLink(source) {
+    const wasm = await instantiate(source);
+    const v3 = (v, name) => (check(v?.length === 3, name), Array.from(v));
+    const q4 = (q, name) => (check(q?.length === 4, name), Array.from(q));
+    const pose = (p, name) => [...v3(p?.position, name), ...q4(p?.rotation, name)];
+    return {
+        evaluate({ node, body, at = null, moved, multipliers, c = 1, recoveryClamp = 0.1, rightHandSides = [0, 0, 0],
+            factor = 1, reactFactor = 1, attachInBody = [0, 0, 0], attachAbsolute = [0, 0, 0],
+            referenceInBody = { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
+            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] } }) {
+            const values = [...v3(node, "node"), ...pose(body, "body"), at ? 1 : 0, ...(at ? v3(at, "at") : [0, 0, 0]),
+                ...v3(moved?.node, "moved node"), ...pose(moved?.body, "moved body"), ...v3(multipliers, "multipliers"),
+                c, recoveryClamp, ...v3(rightHandSides, "rightHandSides"), factor, reactFactor, ...v3(attachInBody, "attachInBody"),
+                ...v3(attachAbsolute, "attachAbsolute"), ...pose(referenceInBody, "referenceInBody"),
+                ...pose(referenceAbsolute, "referenceAbsolute")];
+            check(values.every(x => typeof x === "number"), "values");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_frame_link_query());
+            let i = 0;
+            const take = n => Array.from(d.slice(i, (i += n)));
+            const frame = () => ({ position: take(3), rotation: take(4) });
+            return { numAffectedCoords: take(1)[0], numConstraintsBilateral: take(1)[0], attachPosition: take(3),
+                attachRotation: take(4), violation: take(3), frameNodeAbs: frame(), frame2Abs: frame(), cqL: take(9),
+                loadC: take(3), loadCClamped: take(3), reactionOnNode: take(3), reactionOnBody: take(3),
+                descriptorRightHandSides: take(3), fromDescriptor: take(3), rightHandSidesReset: take(3),
+                rightHandSidesLoadC: take(3), rightHandSidesLoadCt: take(3), fetchedReaction: take(3),
+                attachInBodyPosition: take(3), attachAbsolutePosition: take(3), referenceInBody: frame(),
+                referenceAbsolute: frame() };
+        },
+    };
+}
+
+// ChVisualModelMesh::Update of ChDrawer.h on a ChFEModelDeformation: the triangle mesh of the tetrahedra and
+// hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals). build({ nodes, elements,
+// extractPosition, shrink, scalar, vector }) takes nodes as { reference, pos, vel } ([x, y, z] in m and m/s, at most
+// 4,000), elements as arrays of 4 or 8 node indices (at most 2,000), and returns { vertices, triangles, normals,
+// normalIndices, scalars, vectors } with the elements in input order, or throws.
+export async function createFieldDrawer(source) {
+    const wasm = await instantiate(source);
+    const vec = v => (check(v?.length === 3 && v.every(Number.isFinite), "vector"), v);
+    const triples = (d, k, n) => Array.from({ length: n }, (_, i) => Array.from(d.slice(k + 3 * i, k + 3 * i + 3)));
+    return {
+        build({ nodes, elements, extractPosition = false, shrink = 0, scalar = false, vector = false }) {
+            check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
+            const values = [nodes.length, ...nodes.flatMap(n => [...vec(n?.reference), ...vec(n?.pos), ...vec(n?.vel)]),
+                elements.length, ...elements.flatMap(e => (check(e?.length === 4 || e?.length === 8, "element"), [e.length, ...e])),
+                extractPosition ? 1 : 0, shrink, scalar ? 1 : 0, vector ? 1 : 0];
+            check(values.every(Number.isFinite), "not finite");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_drawer_query());
+            const [nv, nt, nn] = d;
+            let k = 3;
+            const triangles = triples(d, k, nt); k += 3 * nt;
+            const normalIndices = triples(d, k, nt); k += 3 * nt;
+            const vertices = triples(d, k, nv); k += 3 * nv;
+            const normals = triples(d, k, nn); k += 3 * nn;
+            const scalars = scalar ? Array.from(d.slice(k, k + nv)) : null; if (scalar) k += nv;
+            const vectors = vector ? triples(d, k, nv) : null;
+            return { vertices, triangles, normals, normalIndices, scalars, vectors };
+        },
+    };
+}
+
+// The extractors of ChVisualDataExtractor. evaluate({data, tensor},
+// {compiledQuirks}) reads node data ({pos, posDt, posDt2} of a
+// ChFieldDataPos3D, {temperature}, {potential} or {scalar}) and a 3×3
+// tensor (rows) taken as the deformation gradient of a material point, and
+// returns {node: {pos, posDt, posDt2, temperature, electricPotential} (null
+// where the data type does not hold it), components: {pos, posDt, posDt2}
+// as {x, y, z, length}, tensor: {vonMises, principal1, principal2,
+// principal3, i1, i2, i3} (principal n is √ of the n-th smallest
+// eigenvalue), location: {pos, posX, tensor, tensorVonMises} as
+// {isDataAtNode, isDataAtMaterialpoint}}.
+export async function createFieldVisual(source) {
+    const wasm = await instantiate(source);
+    const vector = (v, what) => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite), what), v);
+    return {
+        evaluate({ data, tensor }, { compiledQuirks = false } = {}) {
+            check(data && typeof data === "object" && Array.isArray(tensor) && tensor.length === 3, "visual input");
+            const rows = tensor.map(r => vector(r, "tensor row"));
+            let head;
+            if ("pos" in data) head = [0, ...vector(data.pos, "pos"), ...vector(data.posDt, "posDt"), ...vector(data.posDt2, "posDt2")];
+            else {
+                const kinds = [["temperature", 1], ["potential", 2], ["scalar", 3]].filter(([k]) => k in data);
+                check(kinds.length === 1 && Number.isFinite(data[kinds[0][0]]), "node data");
+                head = [kinds[0][1], data[kinds[0][0]]];
+            }
+            writeBytes(wasm, new Uint8Array(Float64Array.from([...head, ...rows.flat()]).buffer));
+            const d = Array.from(geometryResult(wasm, wasm.field_visual_query(compiledQuirks ? 1 : 0)));
+            const names = ["pos", "posDt", "posDt2", "temperature", "electricPotential"];
+            const node = Object.fromEntries(names.map((n, k) =>
+                [n, d[4 * k] ? (k < 3 ? d.slice(4 * k + 1, 4 * k + 4) : d[4 * k + 1]) : null]));
+            const components = Object.fromEntries(names.slice(0, 3).map((n, k) => {
+                const c = d.slice(20 + 4 * k, 24 + 4 * k).map(x => (Number.isNaN(x) ? null : x));
+                return [n, { x: c[0], y: c[1], z: c[2], length: c[3] }];
+            }));
+            const t = d.slice(32, 39);
+            const flags = d.slice(39, 47).map(Boolean);
+            const location = Object.fromEntries(["pos", "posX", "tensor", "tensorVonMises"].map((n, k) =>
+                [n, { isDataAtNode: flags[2 * k], isDataAtMaterialpoint: flags[2 * k + 1] }]));
+            return {
+                node, components, location,
+                tensor: { vonMises: t[0], principal1: t[1], principal2: t[2], principal3: t[3], i1: t[4], i2: t[5], i3: t[6] },
+            };
+        },
+    };
+}
+
+// Ch3DArrayOfItems and Ch2DArrayOfItems of ChBuilderVolume on numbers.
+// evaluate(dims, item, resizeTo, queries) makes an array of dims ([n, m, k]
+// or [n, m]), sets each item at(...index) = item(...index) in row-major
+// order, resizes it and returns {list (after the items are set), resized
+// (the list after Resize), at (the item of each query index, null out of
+// range)}.
+export async function createFieldArray(source) {
+    const wasm = await instantiate(source);
+    const index = v => (check(Number.isInteger(v) && v >= 0, "index"), v);
+    return {
+        evaluate(dims, item, resizeTo, queries = []) {
+            check(Array.isArray(dims) && (dims.length === 2 || dims.length === 3) && resizeTo?.length === dims.length
+                && typeof item === "function" && Array.isArray(queries), "array");
+            const size = dims.map(index).reduce((a, b) => a * b, 1);
+            check(size <= 1 << 20, "array size");
+            check(queries.length <= 1 << 16, "query count");
+            const items = [];
+            const visit = (prefix, d) => {
+                if (d === dims.length) items.push(item(...prefix));
+                else for (let i = 0; i < dims[d]; ++i) visit([...prefix, i], d + 1);
+            };
+            visit([], 0);
+            check(items.every(x => typeof x === "number"), "items");
+            const values = [...dims, ...items, ...resizeTo.map(index), queries.length,
+                ...queries.flatMap(q => (check(q?.length === dims.length, "query"), q.map(index)))];
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_array_query(dims.length));
+            const n = d[0], list = Array.from(d.slice(1, 1 + n));
+            const m = d[1 + n], resized = Array.from(d.slice(2 + n, 2 + n + m));
+            const at = Array.from(d.slice(2 + n + m)).map(x => (Number.isNaN(x) ? null : x));
+            return { list, resized, at };
         },
     };
 }
