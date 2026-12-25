@@ -2,7 +2,8 @@
 //! WriteFrame, against src/tests/rust/fea-mesh-files.sh.
 use chrono_rs::{
     beam::ancf::{CableElement, CableSection},
-    fea::export::{write_frame, write_mesh, ExportCell, ExportNode, MAX_ITEMS},
+    fea::elements::FeaElement,
+    fea::export::{write_frame, write_mesh, ExportCell, ExportNode, MAX_ITEMS, MAX_MESH_TEXT},
     math::Vec3,
     mbd_matrix::Matrix,
     mesh_io::{AncfShellMesh, BstShellMesh, Placement},
@@ -11,10 +12,12 @@ use chrono_rs::{
 };
 use std::rc::Rc;
 
-// Relative to the size of the values; measured 4.3e-16, 6.6e-16 and 1.2e-16.
+// Relative to the size of the values; measured 4.3e-16, 6.5e-16 and 1.1e-16.
 const GEOMETRY: f64 = 4e-15;
 const FORCES: f64 = 6e-15;
 const STRAIN: f64 = 1e-15;
+// Measured 2.5e-7: both codes take forward differences of the forces.
+const MATRIX: f64 = 1e-6;
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("fea-mesh-files.csv")
@@ -176,6 +179,7 @@ fn bst_shells_match_the_wavefront_loader() {
     material.set_density(1000.).unwrap();
     let material = Rc::new(material);
     let (mut worst, mut worst_force, mut largest) = (0., 0., 0f64);
+    let (mut worst_matrix, mut worst_residual) = (0., 0.);
     for (k, name) in ["cube.obj", "tetrahedron.obj", "edge.obj", "open.obj"]
         .into_iter()
         .enumerate()
@@ -211,6 +215,22 @@ fn bst_shells_match_the_wavefront_loader() {
             let f = e.compute_internal_forces(&nodes).unwrap();
             near(&f, r, size, &mut worst_force);
         }
+        // Stiffness, damping and mass, and the scatter of the forces: in the tetrahedron a node is there more than once.
+        for (e, r) in shells.iter_mut().zip(of(&rows, 9., file)) {
+            let size = r.iter().fold(0f64, |m, x| m.max(x.abs()));
+            let h = e.compute_krm_matrices_global(&nodes, 1., 0.1, 2.).unwrap();
+            near(&h, r, size, &mut worst_matrix);
+        }
+        for (i, n) in nodes.iter_mut().enumerate() {
+            n.set_offsets(3 * i as u32, 3 * i as u32);
+        }
+        let r = of(&rows, 10., file)[0];
+        let size = r.iter().fold(0f64, |m, x| m.max(x.abs()));
+        let mut residual = vec![0.; 3 * nodes.len()];
+        for e in &mut shells {
+            FeaElement::ele_int_load_residual_f(e, &nodes, &mut residual, -0.5).unwrap();
+        }
+        near(&residual, r, size, &mut worst_residual);
         // The same elements behind five other nodes.
         let (_, shifted) = mesh.build(5, 0.02, &material).unwrap();
         for (a, b) in shells.iter().zip(&shifted) {
@@ -218,9 +238,11 @@ fn bst_shells_match_the_wavefront_loader() {
             assert_eq!(a.node_neighbour(1).map(|n| n + 5), b.node_neighbour(1));
         }
     }
-    println!("bst shells: points {worst:e}, forces {worst_force:e} of up to {largest:e} N");
+    println!("bst shells: points {worst:e}, forces {worst_force:e} of up to {largest:e} N, matrices {worst_matrix:e}, residual {worst_residual:e}");
     assert!(worst <= GEOMETRY, "{worst:e}");
     assert!(worst_force <= FORCES, "{worst_force:e}");
+    assert!(worst_matrix <= MATRIX, "{worst_matrix:e}");
+    assert!(worst_residual <= FORCES, "{worst_residual:e}");
 
     let cube = text("cube.obj");
     let at = Placement::default();
@@ -422,6 +444,13 @@ fn refused_exports() {
         assert!(write_mesh(&many[1..], quirks).is_some());
         assert!(write(&vec![node; MAX_ITEMS + 1], "x\n", &[]).is_none());
     }
+    // The longest text of the accepted cells is the longest text that a frame takes.
+    let bricks = vec![ExportCell::Brick([MAX_ITEMS - 1; 8]); MAX_ITEMS];
+    let mut text = write_mesh(&bricks, false).unwrap();
+    assert_eq!(text.len(), MAX_MESH_TEXT);
+    assert!(write_frame(&[node], &text, &[], false).is_some());
+    text.push(' ');
+    assert!(write_frame(&[node], &text, &[], false).is_none());
     assert_eq!(
         write_mesh(&[], false).unwrap(),
         "\nCELLS 0 0\n\nCELL_TYPES 0\n"

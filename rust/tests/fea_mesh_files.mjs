@@ -22,6 +22,8 @@ const near = (got, want, scale) => {
 
 // Relative to the size of the values.
 const GEOMETRY = 4e-15, FORCES = 6e-15;
+// Both codes take forward differences of the forces.
+const MATRIX = 1e-6;
 
 let shells = 0;
 const sources = [await read("../../data/fea/Plate.mesh"), await read("../../data/fea/Torus.mesh"), texts["skew.mesh"]];
@@ -58,7 +60,7 @@ for (const bad of [{ scale: NaN }, { scale: 0 }, { scale: 1e308 }, { position: [
 const bst = await createShellBst(wasm);
 const material = bst.material("isotropic", [1e7, 0.3], 1000);
 const options = { material, thickness: 0.02 };
-let points = 0, forces = 0;
+let points = 0, forces = 0, matrices = 0, residual = 0;
 // Nodes and elements of the store before the import move the handles, not the result.
 bst.node([9, 9, 9]);
 bst.element();
@@ -82,9 +84,19 @@ for (const [k, name] of ["cube.obj", "tetrahedron.obj", "edge.obj", "open.obj"].
     of(8, file).forEach((r, i) => {
         forces = Math.max(forces, near(mesh.elements[i].computeInternalForces().forces, r, largest(r)));
     });
+    of(9, file).forEach((r, i) => {
+        matrices = Math.max(matrices, near(mesh.elements[i].computeKRMmatricesGlobal(1, 0.1, 2).flat(), r, largest(r)));
+    });
+    mesh.nodes.forEach((n, i) => n.setOffsetVelLevel(3 * i));
+    const [r] = of(10, file);
+    let sum = new Array(r.length).fill(0);
+    for (const e of mesh.elements) sum = e.eleIntLoadResidualF(sum, -0.5);
+    residual = Math.max(residual, near(sum, r, largest(r)));
 }
 assert(points <= GEOMETRY, `${points}`);
 assert(forces <= FORCES, `${forces}`);
+assert(matrices <= MATRIX, `${matrices}`);
+assert(residual <= FORCES, `${residual}`);
 for (const [text, change] of [["v 0 0 0\n", {}], [texts["cube.obj"].replace("f 4 5 8", "f 4 5 9"), {}],
     [texts["cube.obj"], { thickness: 0 }], [texts["cube.obj"], { thickness: NaN }],
     [texts["cube.obj"], { position: [0, 0, NaN] }], [texts["cube.obj"], { rotation: [[1, 0, 0]] }],
@@ -158,5 +170,7 @@ const bricks = new Array(count).fill({ type: "brick", nodes: new Array(8).fill(c
 let meshText;
 const write = await memory(async () => { meshText = await writeFeaMesh(wasm, bricks); });
 const frame = await memory(() => writeFeaFrame(wasm, { nodes, cells: bricks, meshText }));
-console.log(`shells ${shells}, BST points ${points}, forces ${forces}; memory ${medit}, ${write}, ${frame} MiB`);
+console.log(`shells ${shells}, BST points ${points}, forces ${forces}, matrices ${matrices}, residual ${residual}; memory ${medit}, ${write}, ${frame} MiB`);
+assert.equal(meshText.length, 5400040);
+await assert.rejects(writeFeaFrame(wasm, { nodes: [nodes[0]], cells: [], meshText: `${meshText} ` }));
 assert(Math.max(medit, write, frame) < 96);

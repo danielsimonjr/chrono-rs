@@ -17418,11 +17418,11 @@ export async function writeFeaMesh(source, cells, { compiledQuirks = false } = {
 }
 
 // ChMeshExporter::WriteFrame: a VTK file of nodes { position, velocity, acceleration } and cells, with the text of
-// writeFeaMesh. compiledQuirks omits the bricks from the CELL_DATA count and repeats the numbers of the cell before for
+// writeFeaMesh, at most 5400040 bytes (100000 bricks). compiledQuirks omits the bricks from the CELL_DATA count and repeats the numbers of the cell before for
 // them, as the compiled C++ does.
 export async function writeFeaFrame(source, { nodes, cells, meshText, compiledQuirks = false }) {
     check(typeof compiledQuirks === "boolean" && Array.isArray(nodes) && nodes.length <= 100000);
-    check(typeof meshText === "string" && meshText.length > 0 && meshText.length <= 1 << 24);
+    check(typeof meshText === "string" && meshText.length > 0 && meshText.length <= 5400040);
     const states = nodes.flatMap(({ position, velocity = [0, 0, 0], acceleration = [0, 0, 0] }) =>
         [...vector(position), ...vector(velocity), ...vector(acceleration)]);
     const values = states.concat(exportCells(cells, true));

@@ -23,6 +23,9 @@ use std::fmt::Write;
 
 /// Most nodes and most cells of a file.
 pub const MAX_ITEMS: usize = 100_000;
+/// Longest cell text of a frame in bytes: [`MAX_ITEMS`] bricks on nodes below [`MAX_ITEMS`], 54 bytes each, and the
+/// two headings.
+pub const MAX_MESH_TEXT: usize = 54 * MAX_ITEMS + 40;
 
 /// An element of the mesh, with the numbers that a frame has for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,14 +141,18 @@ pub fn write_mesh(cells: &[ExportCell], compiled_quirks: bool) -> Option<String>
 /// `ChMeshExporter::WriteFrame`: a VTK file of the mesh at its present state.
 /// `mesh_text` is the result of [`write_mesh`] for the same cells. `None` for
 /// more than [`MAX_ITEMS`] nodes or cells, a cell of a node that is not there,
-/// a number that is not finite or an empty `mesh_text`.
+/// a number that is not finite, or a `mesh_text` that is
+/// empty or longer than [`MAX_MESH_TEXT`].
 pub fn write_frame(
     nodes: &[ExportNode],
     mesh_text: &str,
     cells: &[ExportCell],
     compiled_quirks: bool,
 ) -> Option<String> {
-    (nodes.len().max(cells.len()) <= MAX_ITEMS && !mesh_text.is_empty()).then_some(())?;
+    (nodes.len().max(cells.len()) <= MAX_ITEMS).then_some(())?;
+    (1..=MAX_MESH_TEXT)
+        .contains(&mesh_text.len())
+        .then_some(())?;
     let finite = |n: &ExportNode| {
         n.position.is_finite() && n.velocity.is_finite() && n.acceleration.is_finite()
     };

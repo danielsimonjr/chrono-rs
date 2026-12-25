@@ -15,6 +15,8 @@
 #     (E 1e7, Poisson ratio 0.3, density 1000)
 #  8, file, element, ComputeInternalForces after SetupInitial and a shift of node i by 0.05 (sin(i+1), cos(2i+2),
 #     sin(3i+3)), three numbers for each node that the element has
+#  9, file, element, ComputeKRMmatricesGlobal(1, 0.1, 2) there, row by row
+#  10, file, 0, the sum of EleIntLoadResidual_F(R, -0.5) of all elements there
 #  5, mesh, node, position, velocity, acceleration (exported mesh 0 or 1)
 #  6, mesh, element, type (0 ANCF cable, 1 ANCF 3423, 2 ANCF 3813, 3 ChElementTetraCorot_4), nodes (8, -1: none),
 #     current less rest length or EvaluateDeflection, strain (3) that the element itself gives WriteFrame
@@ -255,6 +257,22 @@ void obj(int file, const std::string& name, const ChVector3d& pos, const ChMatri
         for (int k = 0; k < f.size(); ++k) N(f(k));
         csv << '\n';
     }
+    for (unsigned int i = 0; i < mesh->GetNumElements(); ++i) {
+        auto e = std::dynamic_pointer_cast<ChElementShellBST>(mesh->GetElement(i));
+        ChMatrixDynamic<> H(e->GetNumCoordsPosLevel(), e->GetNumCoordsPosLevel());
+        e->ComputeKRMmatricesGlobal(H, 1, 0.1, 2);
+        csv << 9 << ',' << file << ',' << i;
+        for (int k = 0; k < H.rows(); ++k)
+            for (int l = 0; l < H.cols(); ++l) N(H(k, l));
+        csv << '\n';
+    }
+    ChVectorDynamic<> R = ChVectorDynamic<>::Zero(3 * mesh->GetNumNodes());
+    for (unsigned int i = 0; i < mesh->GetNumNodes(); ++i)
+        std::dynamic_pointer_cast<ChNodeFEAbase>(mesh->GetNode(i))->NodeSetOffsetVelLevel(3 * i);
+    for (unsigned int i = 0; i < mesh->GetNumElements(); ++i) mesh->GetElement(i)->EleIntLoadResidual_F(R, -0.5);
+    csv << 10 << ',' << file << ",0";
+    for (int k = 0; k < R.size(); ++k) N(R(k));
+    csv << '\n';
 }
 
 // Mesh 0 has a tetrahedron and bricks between the cables and shells; mesh 1 has one cable, then shells.
