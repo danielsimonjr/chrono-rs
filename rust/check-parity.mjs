@@ -389,6 +389,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
             continue;
         }
+        if (name === "parser-urdf") {
+            // Case, row kind, then printed text or the names and numbers of a record; a missing name is a dash.
+            assert.ok(/^\d$/.test(fields[0]) && (/^(xml|names|tree|bodies|joints|joints1)$/.test(fields[1]) ||
+                (/^(material|link|visual|collision|joint)$/.test(fields[1]) && fields.slice(2).every(x => x.trim()) &&
+                    fields.slice(-3).some(x => Number.isFinite(Number(x))))), "Invalid URDF model row");
+            continue;
+        }
         if (name === "gnuplot-run") {
             // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
             assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),

@@ -2300,6 +2300,23 @@ console.log(columns.get("limb1_joint1"));
 
 Native Rust provides `urdf::Robot::parse`, `forward`, `jacobian` and `mass_properties`. Pass a coordinate for every joint in declaration order, including fixed joints. Use the returned poses in link order for mass properties and Jacobians. Native mass aggregation returns an error for a massless robot.
 
+#### Chrono parser for URDF
+
+`createUrdfParser` is ChParserURDF. It reads the model tree with all six joint types and holds the settings of the Chrono system.
+
+```js
+import { createUrdfParser } from "./chrono.mjs";
+const parser = await createUrdfParser(source, xml, { filename: "rs.urdf" });
+console.log(parser.printModelBodyTree());
+parser.setAllJointsActuationType("position");
+console.log(parser.printModelJoints());
+console.log(parser.model.links.filter(link => link.discarded).map(link => link.name));
+```
+
+- `model` lists links and joints in the order of their names, with visuals, collision shapes, materials, limits, safety, calibration, dynamics and mimic records. A link is `discarded` when it has no inertia or a mass or moment below 1e-6; its shapes go to the parent.
+- `xmlString`, `printModelBodyTree`, `printModelBodies` and `printModelJoints` return the text of the C++ functions byte for byte.
+- The reader refuses a malformed link, a repeated element, an axis of zero length, two parents for one link and a detached cycle, which urdfdom reports or ignores. It takes up to 8 MiB, 10,000 links and 256 joints in a chain. In Rust use `urdf::Parser`.
+
 #### Fixed-base dynamics
 
 Run `node gravity.mjs > gravity.csv` to compute RoboSimian holding torques in four poses. The example checks each torque against the change in gravitational potential per radian of joint rotation.

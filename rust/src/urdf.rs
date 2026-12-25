@@ -126,6 +126,11 @@ mod pair;
 mod pairs;
 mod self_contact;
 pub use collision::{Collider, Shape};
+pub use model::{
+    JointCalibration, JointDynamics, JointLimits, JointMimic, JointSafety, JointType, Model,
+    ModelJoint, ModelLink, ModelMaterial, Visual, MAX_DEPTH, MAX_LINKS,
+};
+pub use parser::{ActuationType, MeshCollisionType, Parser};
 mod dynamics;
 mod energy;
 mod ground;
@@ -133,6 +138,8 @@ mod inertia;
 mod joint;
 mod kinematics;
 mod mass;
+mod model;
+mod parser;
 mod passive;
 mod rnea;
 mod schur;

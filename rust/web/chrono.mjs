@@ -19511,6 +19511,77 @@ export async function parseMesh(source, format, text, elements) {
     };
 }
 
+// ActuationType of ChParserURDF.
+export const URDF_ACTUATION_TYPES = Object.freeze(["position", "speed", "force"]);
+
+// The fields of the JSON records that urdf_parser_new writes.
+function urdfModelTree(text) {
+    const raw = JSON.parse(text);
+    const frame = v => ({ position: v.slice(0, 3), rotation: v.slice(3, 7) });
+    const record = (names, values) => values && Object.fromEntries(names.map((name, i) => [name, values[i]]));
+    const shape = ([kind, origin, d, filename]) => ({ origin: frame(origin), ...[
+        { kind: "sphere", radius: d[0] }, { kind: "box", size: d }, { kind: "cylinder", radius: d[0], length: d[1] },
+        { kind: "mesh", filename, scale: d }][kind] });
+    const materials = raw.materials.map(([name, color, texture]) => ({ name, color, texture }));
+    const links = raw.links.map(([name, inertial, visuals, collisions, discarded]) => ({
+        name, parent: null, children: [],
+        inertial: inertial && { mass: inertial[0], origin: frame(inertial.slice(1, 8)),
+            inertia: [inertial.slice(8, 11), inertial.slice(11, 14), inertial.slice(14, 17)] },
+        visuals: visuals.map(([v, material]) => ({ ...shape(v), material: materials[material] ?? null })),
+        collisions: collisions.map(shape), discarded: discarded === 1,
+    }));
+    const byName = new Map(links.map(link => [link.name, link]));
+    const joints = raw.joints.map(([name, type, parent, child, origin, axis, limits, safety, calibration, dynamics, mimic]) => {
+        byName.get(child).parent = parent;
+        byName.get(parent).children.push(child);
+        return { name, type, parent, child, origin: frame(origin), axis,
+            limits: record(["lower", "upper", "effort", "velocity"], limits),
+            safety: record(["softLowerLimit", "softUpperLimit", "kPosition", "kVelocity"], safety),
+            calibration: record(["rising", "falling"], calibration), dynamics: record(["damping", "friction"], dynamics),
+            mimic: record(["joint", "multiplier", "offset"], mimic) };
+    });
+    return { name: raw.name, root: raw.root, links, joints, materials };
+}
+
+// ChParserURDF: the model of a URDF text and the settings of the Chrono system that it builds. `filename` is the name of
+// the file that the text comes from. The print functions return the text that C++ writes to the standard output. `model`
+// is the model tree with links and joints in the order of their names: { name, root, links, joints, materials }. A
+// refused text or setting throws a RangeError with its cause and changes nothing.
+export async function createUrdfParser(source, text, { filename = "", ...unknown } = {}) {
+    check(typeof text === "string" && text.length <= 1 << 23 && typeof filename === "string" && filename.length <= 4096);
+    check(Object.keys(unknown).length === 0);
+    const wasm = await instantiate(source);
+    const result = size => {
+        if (size < 0) throw new RangeError(readText(wasm, -size));
+        return size ? readText(wasm, size) : "";
+    };
+    const named = (name, run) => {
+        check(typeof name === "string");
+        writeBytes(wasm, new TextEncoder().encode(name));
+        return result(run());
+    };
+    const code = (names, name) => {
+        check(names.includes(name));
+        return names.indexOf(name);
+    };
+    const encoded = [filename, text].map(s => new TextEncoder().encode(s));
+    writeBytes(wasm, ...encoded);
+    const model = urdfModelTree(result(wasm.urdf_parser_new(encoded[0].length)));
+    return {
+        name: model.name, filename, model,
+        // GetXMLstring: the text with one more newline.
+        xmlString: () => result(wasm.urdf_parser_print(0)),
+        printModelBodyTree: () => result(wasm.urdf_parser_print(1)),
+        printModelBodies: () => result(wasm.urdf_parser_print(2)),
+        printModelJoints: () => result(wasm.urdf_parser_print(3)),
+        // SetJointActuationType: "position", "speed" or "force" for a revolute, continuous or prismatic joint.
+        setJointActuationType(joint, type) {
+            named(joint, () => wasm.urdf_parser_actuate(code(URDF_ACTUATION_TYPES, type), false));
+        },
+        setAllJointsActuationType(type) { result(wasm.urdf_parser_actuate(code(URDF_ACTUATION_TYPES, type), true)); },
+    };
+}
+
 // After setup the model is immutable. Each JS evaluation retains its own
 // coordinates so a later forward() cannot change an earlier Jacobian.
 // meshSweepRadii maps link names to radii in metres for mesh-mesh contact.
