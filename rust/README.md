@@ -9493,9 +9493,13 @@ In Rust, call `system.set_normalization(Normalization::Reference)` before steppi
 
 `counts()` returns what `ChPeridynamics` reports: `nodes`, `coordinates` (three per free node), `constraints` (one per unbroken implicit bond), the unbroken `bonds` and the `proximities` of the last search. `proximities()` lists these pairs. Two nodes are near when their boxes of half size `max(collisionRadius, horizon / 2)` overlap, and after the first step only boundary and liquid nodes have a box. A search that meets more than 1,000,000 pairs is rejected in Wasm. Rust has `System::counts` and `System::proximities`.
 
-`removeNode(node, { part })` (Rust `System::remove_node`) takes a node out of a part of a composite system together with its bonds there, and the node goes on as a free particle. The compiled `ChMatterPeri::RemoveNode` leaves the bonds, and the force of the node then adds up from step to step. `compiledQuirks: true` reproduces this, except in linear elastic and liquid parts, where the C++ crashes.
+`removeNode(node, { part })` (Rust `System::remove_node`) takes a node out of a part of a composite system together with its bonds there, and the node goes on as a free particle. The compiled `ChMatterPeri::RemoveNode` leaves the bonds, and the force of the node then adds up from step to step. `compiledQuirks: true` reproduces this, except in linear elastic and liquid parts, where the C++ crashes, and before the first step, where it reads uninitialized memory.
 
 With a `horizon` on every node, a pair is bonded within the mean of its two horizons, so the order of the nodes does not matter. C++ takes the horizon of the node with the lower address: `compiledHorizons: true` (Rust `HorizonRule::Compiled`) takes that of the lower index. `surfaces()` returns the contact surface of each part.
+
+#### Checkpoints of a cloud
+
+`checkpoint()` returns the whole state as bytes: nodes, bonds with their damage, materials, contact, obstacles and the histories of the last step. `resumePeridynamics(source, bytes)` returns a system in a new Wasm instance that continues bit for bit, broken bonds included, and `clone()` returns an independent copy of a running system. Rust has `System::checkpoint` and `System::from_checkpoint`. Damaged bytes, indices out of range and values that the constructors reject give no system. The C++ archives of `ChPeridynamics` and `ChMatterPeri` store neither nodes nor bonds.
 
 #### Glyphs of nodes and bonds
 

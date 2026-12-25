@@ -41,7 +41,7 @@ for (let scene = 0; scene < 8; ++scene) {
     const near = new Set(sim.proximities().map(String));
     assert.ok(listed.every(p => near.has(String(p))));
     for (let step = 0; step <= 8; ++step) {
-        if (step === 5 && scene >= 5) sim.removeNode(7, { compiledQuirks: true });
+        if (scene >= 5 && step === 5) sim.removeNode(7, { compiledQuirks: true });
         if (step) sim.step(1 / 256);
         const counts = sim.counts();
         const [count] = select(scene, step, 0);
@@ -72,8 +72,11 @@ const before = JSON.stringify(sim.state());
 for (const call of [() => sim.removeNode(7), () => sim.removeNode(18), () => sim.removeNode(3, { part: 1 }),
     () => sim.removeNode(3, { part: 0, compiledQuirks: 1 })]) assert.throws(call);
 assert.equal(JSON.stringify(sim.state()), before);
-// The compiled removal from a linear elastic part would crash.
+// Before the first step the compiled removal adds to uninitialized memory, and in a linear elastic part it crashes.
+const early = await make(0);
+assert.throws(() => early.removeNode(7, { compiledQuirks: true }));
 const linear = await make(3);
+linear.step(1 / 256);
 assert.throws(() => linear.removeNode(7, { compiledQuirks: true }));
 
 // The contact surface of each part, in single precision; none by default.

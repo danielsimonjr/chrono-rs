@@ -119,7 +119,7 @@ item or a test that never names the item.
 | src/chrono_parsers | 5 | 508 | 1 | 466 | 41 | 97.6% |
 | src/chrono_parsers/urdf | 2 | 45 | 33 | 10 | 2 | 5.7% |
 | src/chrono_parsers/yaml | 8 | 207 | 86 | 1 | 120 | 58.3% |
-| src/chrono_peridynamics | 9 | 248 | 9 | 54 | 185 | 95.4% |
+| src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 1 | 16 | 271 | 99.6% |
 | src/chrono_ros | 9 | 101 | 0 | 13 | 88 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5858 | 3848 | 21159 | 78.3% |
+| **All folders** | 1528 | 30865 | 5849 | 3848 | 21168 | 78.4% |
 
 ## Entries by header
 
@@ -1230,9 +1230,9 @@ item or a test that never names the item.
 | [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 0 | 0 | 19 | 0 / 0 / 19 | 0 / 0 / 19 | 0 / 0 / 19 | 100.0% | 100.0% | 100.0% |
-| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 4 | 15 | 25 | 3 / 15 / 26 | 3 / 15 / 26 | 3 / 15 / 26 | 89.7% | 89.7% | 89.7% |
-| [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 1 | 12 | 25 | 0 / 12 / 26 | 1 / 12 / 25 | 1 / 12 / 25 | 100.0% | 96.2% | 96.2% |
-| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 4 | 22 | 30 | 2 / 22 / 32 | 4 / 22 / 30 | 4 / 22 / 30 | 94.1% | 88.2% | 88.2% |
+| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 0 | 15 | 29 | 0 / 15 / 29 | 0 / 15 / 29 | 0 / 15 / 29 | 100.0% | 100.0% | 100.0% |
+| [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 0 | 12 | 26 | 0 / 12 / 26 | 0 / 12 / 26 | 0 / 12 / 26 | 100.0% | 100.0% | 100.0% |
+| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 0 | 22 | 34 | 0 / 22 / 34 | 0 / 22 / 34 | 0 / 22 / 34 | 100.0% | 100.0% | 100.0% |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 0 | 1 | 49 | 0 / 1 / 49 | 0 / 1 / 49 | 0 / 1 / 49 | 100.0% | 100.0% | 100.0% |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 0 | 0 | 44 | 0 / 0 / 44 | 0 / 0 / 44 | 0 / 0 / 44 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5858 | 3848 | 21159 | 4619 / 3853 / 22393 | 5193 / 3877 / 21795 | 5473 / 3894 / 21498 | 82.9% | 80.8% | 79.7% |
+| **All reviewed declarations** | 30865 | 5849 | 3848 | 21168 | 4614 / 3853 / 22398 | 5185 / 3877 / 21803 | 5465 / 3894 / 21506 | 82.9% | 80.8% | 79.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

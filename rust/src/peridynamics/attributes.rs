@@ -147,13 +147,17 @@ impl System {
     }
 
     /// The first part that holds each node, 0 for every node of one law and
-    /// `None` for a node of no part.
+    /// `None` for a node of no part. A node removed as compiled keeps its
+    /// collision model and so its part.
     pub(super) fn first_parts(&self) -> Vec<Option<usize>> {
         let mut first = vec![(self.parts().is_empty()).then_some(0); self.nodes.len()];
         for (k, part) in self.parts().iter().enumerate() {
             for &i in &part.nodes {
                 first[i].get_or_insert(k);
             }
+        }
+        for leak in &self.leaks {
+            first[leak.node] = Some(leak.part);
         }
         first
     }

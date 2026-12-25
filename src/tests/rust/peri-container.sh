@@ -18,6 +18,8 @@
 # ChMatterPeriLiquid the second step after it crashes: ComputeForces enters the node
 # again without its pointer (ChMatterPeriLinearElastic.cpp:62,
 # ChMatterPeriLiquid.cpp:40), which ComputeForcesReset dereferences.
+# A removal before step 1 has no defined result: the ChNodePeri constructor
+# leaves vol_accumulator uninitialized (ChNodePeri.cpp:26).
 # Rows of 11 columns (unused ones 0): scene, step, kind, then
 # kind 0: GetNnodes, GetNumCoordsPosLevel, GetNumConstraints,
 #   GetNproximities, bonds in the map, GetNnodes of the matter;

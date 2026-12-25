@@ -18,6 +18,7 @@ pub extern "C" fn checkpoint_save(kind: u32) -> usize {
                 WORLD.with_borrow(|world| TRAIN.with_borrow(|train| c.checkpoint(world, train)))
             })
             .and_then(super::wheeled_sync::wrap_checkpoint),
+        5 => super::peridynamics::save_checkpoint(),
         _ => None,
     };
     let Some(bytes) = bytes else { return 0 };
@@ -68,6 +69,7 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             count as i32
         }
         4 => super::wheeled_sync::load_coupled(bytes),
+        5 => super::peridynamics::load_checkpoint(bytes),
         _ => -1,
     })
 }

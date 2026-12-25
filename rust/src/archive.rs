@@ -27,6 +27,10 @@ impl Writer {
         bytes.extend(kind);
         Self(bytes)
     }
+    /// Room for `bytes` more, so that a large file is not copied as it grows.
+    pub(crate) fn reserve(&mut self, bytes: usize) -> Option<()> {
+        self.0.try_reserve_exact(bytes).ok()
+    }
     pub(crate) fn finish(mut self) -> Vec<u8> {
         self.0.extend(crc32(&self.0).to_le_bytes());
         self.0
@@ -89,6 +93,10 @@ impl<'a> Reader<'a> {
         let v = self.0.get(..N)?.try_into().ok()?;
         self.0 = &self.0[N..];
         Some(v)
+    }
+    /// Whether at least `bytes` are left.
+    pub(crate) fn holds(&self, bytes: usize) -> bool {
+        bytes <= self.0.len()
     }
     pub(crate) fn done(&self) -> bool {
         self.0.is_empty()

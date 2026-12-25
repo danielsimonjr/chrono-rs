@@ -1,5 +1,58 @@
 //! Counts, proximities, node removal and surfaces of the network.
 use super::{view::write, MODEL};
+use crate::{peridynamics::System, wasm::geometry::INPUT};
+
+/// [System::checkpoint] of the network, for `checkpoint_save(5)`.
+pub(in crate::wasm) fn save() -> Option<Vec<u8>> {
+    // The bytes of an earlier save are dropped before the new ones exist.
+    INPUT.take();
+    MODEL.with_borrow(|slot| slot.as_ref()?.checkpoint())
+}
+
+/// Most bytes that a checkpoint and the network it replaces may take as
+/// files together: both are in memory until the new one is accepted. The
+/// largest network fits in an instance without another one.
+const LOAD_LIMIT: usize = 40_000_000;
+
+/// Replace the network by that of a checkpoint, for `checkpoint_load(5)`.
+/// Returns the bond count, or -1 with the network unchanged for invalid
+/// bytes or beyond [LOAD_LIMIT].
+pub(in crate::wasm) fn load(bytes: &[u8]) -> i32 {
+    let held = MODEL.with_borrow(|slot| slot.as_ref().map_or(0, System::checkpoint_bound));
+    if bytes.len() > LOAD_LIMIT || held > LOAD_LIMIT - bytes.len() {
+        return -1;
+    }
+    let Some(model) = System::from_checkpoint(bytes) else {
+        return -1;
+    };
+    let count = model.bonds().len() as i32;
+    MODEL.with(|slot| slot.replace(Some(model)));
+    count
+}
+
+/// What a handle needs to read the network: nodes, bonds, parts (0 for a
+/// network of one law), obstacles, and 0 or 1 each for implicit bonds, a
+/// single linear elastic law and a single liquid law. Returns 7, or -1
+/// without a network.
+#[no_mangle]
+pub extern "C" fn peri_info() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let single = model.parts().is_empty();
+        let values = [
+            model.nodes().len(),
+            model.bonds().len(),
+            model.parts().len(),
+            model.obstacles().len(),
+            usize::from(model.is_implicit()),
+            usize::from(single && !model.response().fields.is_empty()),
+            usize::from(single && !model.response().liquid.is_empty()),
+        ];
+        write(7, values.into_iter().map(|v| v as f64))
+    })
+}
 
 /// Most pairs that one call of [peri_proximities] returns.
 const PAIR_PAGE: usize = 100_000;

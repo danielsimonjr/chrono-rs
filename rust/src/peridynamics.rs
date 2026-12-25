@@ -12,6 +12,7 @@ use crate::{
 mod attributes;
 use attributes::MatterKind;
 pub use attributes::NodeAttributes;
+mod checkpoint;
 mod contact;
 mod container;
 use container::Leak;
@@ -594,25 +595,19 @@ impl System {
         Self::composite(nodes, masses, parts, horizon, gravity, None)
     }
 
-    fn composite(
-        nodes: Vec<Node>,
-        masses: Vec<f64>,
-        parts: Vec<Part>,
-        horizon: f64,
-        gravity: Vec3,
-        horizons: Option<NodeReach>,
-    ) -> Result<Self, Error> {
-        let mut seen = vec![0u64; nodes.len()];
+    /// The rules of [System::new_composite] for the parts of `n` nodes.
+    fn check_parts(n: usize, masses: &[f64], parts: &[Part]) -> Result<(), Error> {
+        let mut seen = vec![0u64; n];
         if parts.is_empty()
             || parts.len() > MAX_PARTS
-            || masses.len() != nodes.len()
+            || masses.len() != n
             || masses.iter().any(|m| !m.is_finite() || *m <= 0.)
         {
             return Err(Error::InvalidInput);
         }
         for (k, part) in parts.iter().enumerate() {
             if !part.matter.valid()
-                || part.nodes.len() > nodes.len()
+                || part.nodes.len() > n
                 || part.horizon.is_some_and(|h| !(h.is_finite() && h > 0.))
             {
                 return Err(Error::InvalidInput);
@@ -633,6 +628,18 @@ impl System {
                 return Err(Error::InvalidInput);
             }
         }
+        Ok(())
+    }
+
+    fn composite(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizon: f64,
+        gravity: Vec3,
+        horizons: Option<NodeReach>,
+    ) -> Result<Self, Error> {
+        Self::check_parts(nodes.len(), &masses, &parts)?;
         let implicit = parts
             .iter()
             .any(|p| matches!(p.matter, Matter::Implicit { .. }))
@@ -1019,7 +1026,27 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        let mut model = Self {
+        let mut model = Self::assemble(nodes, bonds, law, gravity, horizon, implicit);
+        if let Some(reach) = horizons {
+            model.horizons = Some(reach.horizons);
+            model.horizon_rule = reach.rule;
+        }
+        model.colliding = model.initial_colliding();
+        model.response = forces::evaluate(&model)?;
+        Ok(model)
+    }
+
+    /// A system at time zero without contact, whose response is not
+    /// evaluated yet.
+    fn assemble(
+        nodes: Vec<Node>,
+        bonds: Vec<Bond>,
+        law: Law,
+        gravity: Vec3,
+        horizon: f64,
+        implicit: Option<Implicit>,
+    ) -> Self {
+        Self {
             implicit,
             law,
             response: Response::default(),
@@ -1037,8 +1064,8 @@ impl System {
             contact_quirks: false,
             horizon,
             surfaces: None,
-            horizon_rule: horizons.as_ref().map_or_else(Default::default, |h| h.rule),
-            horizons: horizons.map(|h| h.horizons),
+            horizon_rule: HorizonRule::default(),
+            horizons: None,
             linear_limits: Vec::new(),
             collision_radii: None,
             volume_sizes: vec![NodeAttributes::default().volume_size; nodes.len()],
@@ -1052,10 +1079,7 @@ impl System {
             bonds,
             gravity,
             time: 0.,
-        };
-        model.colliding = model.initial_colliding();
-        model.response = forces::evaluate(&model)?;
-        Ok(model)
+        }
     }
 
     fn reference_bonds(

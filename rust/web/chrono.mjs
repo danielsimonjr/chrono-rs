@@ -8795,8 +8795,6 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
         (Number.isFinite(horizon) && horizon > 0));
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
-    // Fracture flags and pending breaks are read for implicit bonds.
-    let extended = useImplicit && !composite;
     let perNode = false;
     let withRadii = false;
     const wasm = await instantiate(source);
@@ -8878,7 +8876,6 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
                     check(quirks === undefined || quirks === Number(compiledQuirks));
                     quirks = Number(compiledQuirks);
                 }
-                extended = true;
                 head = [4, e, c, fracture, breakStretch];
             } else {
                 const { bulk: k0, young: e = k0 === undefined ? k0 : periModuli(wasm, { bulk: k0 }).young,
@@ -8983,9 +8980,7 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
     }
     if (composite) input.set(partData, columns * n);
     writeVectors(wasm, wasm.mesh_values, input);
-    const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
-    let bonds = wasm[constructor](...properties);
-    check(bonds >= 0);
+    check(wasm[constructor](...properties) >= 0);
     if ((composite || useImplicit) && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
     if (composite && useImplicit) {
         check(typeof implicit === "object" && !Array.isArray(implicit));
@@ -9039,10 +9034,38 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
             check(wasm.peri_obstacles() === obstacleCount);
         }
     }
+    return peridynamicsHandle(source, wasm);
+}
+
+// Continue a peridynamic system from the bytes of its checkpoint(), bit for bit (System::from_checkpoint).
+export async function resumePeridynamics(source, bytes) {
+    const wasm = await instantiate(source);
+    loadCheckpoint(wasm, 5, bytes);
+    return peridynamicsHandle(source, wasm);
+}
+
+// The methods of a peridynamic system that `wasm` holds.
+function peridynamicsHandle(source, wasm) {
+    check(wasm.peri_info() === 7);
+    const info = Array.from(geometryResult(wasm, 7));
+    const [n, , parts, obstacleCount] = info;
+    let bonds = info[1];
+    const composite = parts > 0;
+    // Fracture flags and pending breaks are read for implicit bonds.
+    const [extended, linear, fluid] = info.slice(4).map(x => x !== 0);
+    const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
     const header = extended ? 4 : 3;
     const stride = extended ? 5 : 4;
     const bondStart = header + 10 * n;
     return {
+        // The whole state as bytes for resumePeridynamics(), broken bonds included.
+        checkpoint() {
+            return saveCheckpoint(wasm, 5);
+        },
+        // An independent copy in a new Wasm instance. The C++ copies share their nodes and matters.
+        async clone() {
+            return resumePeridynamics(source, saveCheckpoint(wasm, 5));
+        },
         step(dt, loads = []) {
             check(Number.isFinite(dt) && dt > 0 && (loads?.length === 0 || loads?.length === 3 * n));
             writeVectors(wasm, wasm.mesh_values, loads);

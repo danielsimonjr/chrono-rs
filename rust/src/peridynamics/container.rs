@@ -115,6 +115,12 @@ impl System {
             .collect())
     }
 
+    /// Whether some bonds are constraints of an implicit step
+    /// ([System::new_implicit], [Matter::Implicit]).
+    pub fn is_implicit(&self) -> bool {
+        self.implicit.is_some()
+    }
+
     /// The contact surface of each part ([System::set_surfaces]), empty when
     /// every node has the material of [System::set_contact]
     /// (ChMatterPeri::GetContactMaterial).
@@ -133,7 +139,9 @@ impl System {
     /// node, its force and its neighbor volume add up from step to step.
     /// `compiled_quirks` reproduces this for a node that no other part
     /// holds. It is rejected for a linear elastic or liquid part, where the
-    /// second step after it dereferences a null pointer in C++.
+    /// second step after it dereferences a null pointer in C++. Before the
+    /// first step it is rejected too: the C++ adds to a volume that the
+    /// ChNodePeri constructor leaves uninitialized (ChNodePeri.cpp:26).
     ///
     /// Rejected, with the system unchanged, for an unknown part, a node that
     /// the part does not hold, or forces that are not finite without it.
@@ -151,7 +159,7 @@ impl System {
             .and_then(|p| p.nodes.iter().position(|&n| n == i))
             .ok_or(Error::InvalidInput)?;
         let crash = matches!(kind, Some(MatterKind::Linear | MatterKind::Liquid));
-        if compiled_quirks && (crash || held > 1) {
+        if compiled_quirks && (crash || held > 1 || self.time == 0.) {
             return Err(Error::InvalidInput);
         }
         let mut next = self.clone();
@@ -159,12 +167,7 @@ impl System {
             parts[part].nodes.remove(place);
         }
         if compiled_quirks {
-            // The accumulator starts from zero, not from the own volume.
-            let volume = if self.time > 0. {
-                self.neighbor_volume(part, i, &self.fresh_fractures)
-            } else {
-                -self.nodes[i].volume
-            };
+            let volume = self.neighbor_volume(part, i, &self.fresh_fractures);
             next.leaks.push(Leak {
                 part,
                 node: i,

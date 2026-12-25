@@ -184,6 +184,15 @@ fn proximities_are_the_overlapping_boxes_of_the_last_search() {
     let all = boxes(&|_| 0.75, &|_| true);
     assert_eq!(all.len(), 89);
     assert_eq!(model.proximities().unwrap(), all);
+    // The box of a node reaches half its horizon: 1.48 m apart with a
+    // horizon of 1.5 m, not with 1.47 m.
+    for (horizon, near) in [(1.5, 1), (1.47, 0)] {
+        let mut nodes = cloud(false);
+        nodes.truncate(2);
+        nodes[1].position = Vec3::new(1.48, 1.48, 0.);
+        let pair = System::new(nodes, BRITTLE, horizon, Vec3::ZERO).unwrap();
+        assert_eq!(pair.proximities().unwrap().len(), near);
+    }
     // Later only the boundary nodes 2, 4 and 15 have a collision model.
     model.step(DT, &[]).unwrap();
     let edge = |i| [2, 4, 15].contains(&i);
@@ -251,6 +260,11 @@ fn rejected_removals_leave_the_system_unchanged() {
     // A liquid part has no compiled reference either.
     let mut liquid = system(2);
     assert_eq!(liquid.remove_node(0, 7, true), Err(Error::InvalidInput));
+    // Before the first step the C++ adds to an uninitialized volume.
+    let mut early = system(0);
+    let before = early.clone();
+    assert_eq!(early.remove_node(0, 7, true), Err(Error::InvalidInput));
+    assert_eq!(early, before);
     // A system of one law has no parts.
     let g = Vec3::ZERO;
     let mut single = System::new(cloud(true), BRITTLE, 1.5, g).unwrap();
