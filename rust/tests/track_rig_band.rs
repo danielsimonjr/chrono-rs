@@ -16,7 +16,8 @@
 //! setpoint of the step before.
 use chrono_rs::{
     driveline::track::{
-        RigCommand, RigDynamics, TrackAssembly, TrackAssemblyDescription, TrackShoe, TrackTestRig,
+        BandShoe, BandWeb, RigCommand, RigDynamics, TrackAssembly, TrackAssemblyDescription,
+        TrackShoe, TrackTestRig,
     },
     joints::Solver,
     math::{Quat, Vec3},
@@ -47,6 +48,13 @@ fn v3(r: &[f64]) -> Vec3 {
     Vec3::new(r[0], r[1], r[2])
 }
 
+fn set_segments(shoe: &mut BandShoe, count: usize) {
+    let BandWeb::Bushing { segments, .. } = &mut shoe.web else {
+        panic!("no web of bushings")
+    };
+    *segments = count;
+}
+
 /// The rig with the velocities of the C++ bodies after Initialize.
 fn build(rows: &[Vec<f64>], segments: usize) -> RigDynamics {
     let mut parts = TrackAssemblyDescription::from_json(&data(FILE).unwrap())
@@ -54,7 +62,7 @@ fn build(rows: &[Vec<f64>], segments: usize) -> RigDynamics {
         .load(data)
         .unwrap();
     if let TrackShoe::Band(shoe) = &mut parts.shoe {
-        shoe.web_segments = segments;
+        set_segments(shoe, segments);
     }
     let mut rig = TrackTestRig::new(&parts, true).unwrap();
     rig.compiled_quirks = true;
@@ -167,7 +175,7 @@ fn a_web_of_three_segments_is_a_closed_chain() {
     let TrackShoe::Band(mut shoe) = parts.shoe else {
         panic!()
     };
-    shoe.web_segments = 3;
+    set_segments(&mut shoe, 3);
     let (mass, inertia, length) = shoe.web_segment();
     assert_eq!((mass, length), (shoe.web_mass / 3., shoe.web_length / 3.));
     assert_eq!(inertia, shoe.web_inertia);

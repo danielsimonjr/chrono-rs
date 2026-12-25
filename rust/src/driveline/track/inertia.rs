@@ -97,6 +97,30 @@ impl PartInertia {
         })
     }
 
+    /// `ChTrackShoeBandANCF::UpdateInertiaProperties`: a part of the given `mass` at the frame
+    /// `transform` of its tread body, with the centre and the inertia of the tread and the `web`.
+    pub(super) fn shoe(
+        mass: f64,
+        transform: Frame,
+        tread_mass: f64,
+        tread_inertia: Vec3,
+        web: Component,
+    ) -> Option<Self> {
+        let tread = Component {
+            frame: transform,
+            mass: tread_mass,
+            inertia: diagonal(tread_inertia),
+            is_void: false,
+        };
+        let c = composite::from_components(&[tread, web])?;
+        Some(Self {
+            mass,
+            transform,
+            com: Frame::new(transform.inverse_transform_point(c.com), Quat::IDENTITY),
+            inertia: to_local(transform.rotation, c.inertia),
+        })
+    }
+
     /// The composite of `parts` as a part at `transform`; with `compiled_quirks` as the
     /// compiled `UpdateInertiaProperties` of [TrackAssembly::inertia] and of
     /// `ChTrackedVehicle` (ChTrackedVehicle.cpp:344 and :350, which repeat the errors of the assembly).

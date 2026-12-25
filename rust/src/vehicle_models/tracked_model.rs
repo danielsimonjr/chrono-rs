@@ -38,6 +38,7 @@ use super::{
     wrapper::{ChassisCollision, EngineKind, TransmissionKind},
     BrakeType,
 };
+pub use crate::driveline::track::{AncfElementType, MAX_ANCF_ELEMENTS};
 use crate::{
     chassis::Chassis,
     coupled::Couplings,
@@ -68,13 +69,6 @@ pub enum DrivelineTypeTv {
     Bds,
     /// The kinematic `SimpleTrackDriveline`.
     Simple,
-}
-
-/// `ChTrackShoeBandANCF::ElementType`: the shell element of the web.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AncfElementType {
-    Ancf4,
-    Ancf8,
 }
 
 /// The options of a tracked wrapper, with the defaults of its C++
@@ -151,10 +145,6 @@ pub const TRACKED_DEFAULTS: TrackedOptions = TrackedOptions {
     aerodynamic_drag: None,
     create_track: true,
 };
-
-/// The largest count of ANCF elements along or across a web that
-/// [TrackedModel::set_ancf_num_elements] takes.
-pub const MAX_ANCF_ELEMENTS: usize = 64;
 
 /// The classes of a tracked model family.
 #[derive(Clone, Copy, Debug, PartialEq)]

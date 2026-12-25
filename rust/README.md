@@ -6360,6 +6360,27 @@ and `world.trackRigRoadMessage()`. `src/tests/rust/track-outputs.sh` writes the
 compiled meshes and files.
 
 
+### Band tracks with ANCF webs
+
+`BandShoe::from_json` and `TrackAssemblyDescription::from_json` also read TrackShoeBandANCF
+and TrackAssemblyBandANCF files. `AncfBelt::assemble` wraps the belt around the wheels
+of such an assembly: the frames of the treads, one mesh of 4-node or 8-node ANCF shells
+with a steel layer between two of rubber, the links that hold the edges of each web to
+its tread and to the next one, the contact surface (nodes or triangles) and the inertia
+of the shoes. `AncfBelt::new` closes a belt of shoes at given frames. `AncfMotion` steps
+the treads and the shells of a belt together with the linearized implicit Euler step, and
+`tension(s)` is the force of the web on tread `s`. Wheels and wheel contacts are not part
+of this motion, and a `System` refuses an assembly with this belt. A held edge curvature
+is part of the belt but not of the motion.
+
+By default the steel layer is that of the file, a shoe has the inertia of its own web, and
+the tension is the sum over the edge. `compiled_quirks` gives the numbers of the C++
+library: the default steel, the web of the whole belt in each shoe, and the force of the
+first node. In JavaScript call `world.trackAncfBelt(json, parts, options)`,
+`world.trackAncfMotion(json, parts, { shoes, timeStep, steps })` and
+`world.trackAncfShapes(type)`. `src/tests/rust/track-ancf.sh` writes the compiled belts.
+
+
 ### Band track parts
 
 `driveline::track::BandShoe::from_json` reads a TrackShoeBandBushing file: belt

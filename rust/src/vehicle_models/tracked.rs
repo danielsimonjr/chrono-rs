@@ -191,7 +191,7 @@ pub fn part_visuals(class: &str, vis: VisualizationType) -> Option<Vec<Vec<Model
             let web = primitives(shoe.web_visual_shapes(), "");
             (
                 primitives(shoe.visual_shapes()?, tread_mesh_name(class)?),
-                vec![web; shoe.web_segments],
+                vec![web; shoe.web_segments()],
             )
         }
         _ => return None,

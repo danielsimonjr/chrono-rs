@@ -8,6 +8,7 @@ use crate::{
     shaft::{checkpoint::Train, Link},
 };
 
+mod ancf;
 mod assembly;
 mod band;
 mod components;
@@ -29,10 +30,14 @@ mod sprocket_mesh;
 mod test_rig;
 mod visual;
 mod wheel;
+pub use ancf::{
+    AncfBelt, AncfConnection, AncfContact, AncfElementType, AncfLayers, AncfMaterial, AncfMotion,
+    AncfWeb, BeltShape, MAX_ANCF_ELEMENTS, MAX_BELT_NODES,
+};
 pub use assembly::{PinLink, ShockLink, TensionerLink, TrackAssembly};
 pub use band::{
-    BandBox, BandContacts, BandFeature, BandHit, BandLayout, BandShoe, BandSpec, BandWheel,
-    BendingSpring, ToothArc, ToothArcs,
+    BandBox, BandContacts, BandFeature, BandHit, BandLayout, BandShoe, BandSpec, BandWeb,
+    BandWheel, BendingSpring, ToothArc, ToothArcs,
 };
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,

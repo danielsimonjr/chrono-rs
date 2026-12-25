@@ -5,7 +5,7 @@
 //! atan2 and sqrt, which different math libraries round differently in the last place.
 //! The bending torque is plain arithmetic and compares to 1e-15.
 use chrono_rs::{
-    driveline::track::{BandShoe, BendingSpring, TrackSprocket},
+    driveline::track::{BandShoe, BandWeb, BendingSpring, TrackSprocket},
     line_path::Piece,
 };
 use std::f64::consts::TAU;
@@ -181,8 +181,11 @@ fn band_parts_match_the_real_classes() {
 fn m113_band_shoe_values() {
     let shoe = BandShoe::from_json(SHOE).unwrap();
     assert_eq!(shoe.pitch(), 0.055016 + 0.03484);
-    assert_eq!(shoe.web_segments, 1);
-    assert_eq!(shoe.bushing.dof, Some([0., 0., 500., 25.]));
+    assert_eq!(shoe.web_segments(), 1);
+    let BandWeb::Bushing { bushing, .. } = &shoe.web else {
+        panic!()
+    };
+    assert_eq!(bushing.dof, Some([0., 0., 500., 25.]));
     let boxes = shoe.contact_boxes();
     assert_eq!(boxes[1].size.x, 0.055016);
     assert_eq!(boxes[2].center.z, (-0.019552 - 0.016328) / 2.);

@@ -2609,19 +2609,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 teeth: d[1], gearMass: d[2], gearInertia: d.slice(3, 6), axleInertia: d[6],
                 separation: d[7], backlash: d[8], assemblyRadius: d[15], numbers: d };
         },
-        // Band shoe of a Chrono TrackShoeBandBushing file with the tooth arcs, the profile
-        // points and the contact boxes of ChTrackShoeBand. numbers holds the flat list that
-        // the Rust to_numbers method documents; arcs is null when the tooth arc radius
-        // cannot join the base and tip points of a flank.
+        // Band shoe of a Chrono TrackShoeBandBushing or TrackShoeBandANCF file with the tooth arcs,
+        // the profile points and the contact boxes of ChTrackShoeBand. numbers holds the flat list
+        // that the Rust to_numbers method documents; arcs is null when the tooth arc radius
+        // cannot join the base and tip points of a flank. ancf is null for a web of bushings, else
+        // the shells of a web: nodes of an element (4 or 8), elements along and across the web, the
+        // thickness of the steel layer in m and whether the curvature of the edges is held.
         trackBandShoe(json) {
             check(typeof json === "string" && json.length > 0);
             writeText(wasm, json);
             const d = Array.from(geometryResult(wasm, wasm.track_band_shoe()));
-            check(d.length === 115);
+            check(d.length === 115 || d.length === 120);
+            const ancf = d.length === 120 ? { nodes: d[115] === 1 ? 8 : 4, elements: d.slice(116, 118),
+                steelThickness: d[118], constrainCurvature: d[119] === 1 } : null;
             const arcs = d[52] === 1 ? {
                 positive: { center: d.slice(53, 55), start: d[55], end: d[56] },
                 negative: { center: d.slice(57, 59), start: d[59], end: d[60] } } : null;
-            return { beltWidth: d[0], shoeHeight: d[1], pitch: d[48], guidePin: d.slice(49, 52), arcs, numbers: d };
+            return { beltWidth: d[0], shoeHeight: d[1], pitch: d[48], guidePin: d.slice(49, 52), arcs, ancf, numbers: d };
         },
         // ChSprocket::CreateVisualizationMesh for a sprocket file: the two gears as rings of thickness width between the
         // tooth outline and the circle radius, with points at most delta of arc length apart (at most 4096 points on the
@@ -3132,17 +3136,95 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [kind, maxTorque, inertia] = geometryResult(wasm, wasm.track_brake());
             return { template: kind === 1 ? "TrackBrakeShafts" : "TrackBrakeSimple", maxTorque, inertia };
         },
-        // Track assembly of a Chrono TrackAssemblySinglePin or TrackAssemblyDoublePin
-        // file. parts maps each file name that the assembly lists, and each file that
+        // Track assembly of a Chrono TrackAssemblySinglePin, TrackAssemblyDoublePin,
+        // TrackAssemblyBandBushing or TrackAssemblyBandANCF file. parts maps each file name that the assembly lists, and each file that
         // those files name in turn, to its text. numbers holds the flat list that the
         // Rust to_numbers method documents.
         trackAssembly(json, parts) {
             writePartCatalog(wasm, json, parts);
             const d = Array.from(geometryResult(wasm, wasm.track_assembly()));
-            return { template: ["TrackAssemblySinglePin", "TrackAssemblyDoublePin", "TrackAssemblyBandBushing"][d[0]],
+            return { template: ["TrackAssemblySinglePin", "TrackAssemblyDoublePin", "TrackAssemblyBandBushing",
+                "TrackAssemblyBandANCF"][d[0]],
                 shoes: d[1], suspensions: d[2], rollers: d[3], sprocket: d.slice(4, 7),
                 idler: d.slice(7, 10), rsda: d[10] === 1 ? { stiffness: d[11], damping: d[12] } : null,
                 bushing: d[13] === 1 ? d.slice(14, 22) : null, numbers: d };
+        },
+        // The belt of a TrackAssemblyBandANCF file (parts as for trackAssembly) as ChTrackAssemblyBandANCF::Initialize
+        // builds it, for the assembly at location [m] in the frame chassis. web replaces the shells of the shoe file:
+        // { nodes (4 or 8), elements [along, across], constrainCurvature }. contact is "none", "nodes" or "triangles".
+        // The result has the counts that Initialize prints, the element lengths and the layers { thickness [m], angle
+        // [deg] }, the materials { density, young, poisson, shear } with the damping, the contactMaterial { friction, restitution, kn, gn }, per shoe the tread { position,
+        // rotation } with mass [kg], com [m] and inertia [kg·m²] in its frame, the nodes { position, slope, curvature,
+        // flatSlope }, the node lists of the elements, the links { node, tread, point, rotation, fixedCurvature } and the
+        // contact { radius [m], faces }. compiledQuirks gives the numbers of the C++ library: the steel layer of the
+        // file ignored, and the web of the whole belt in the inertia of each shoe.
+        trackAncfBelt(json, parts, { web, contact = "none", location = [0, 0, 0],
+            chassis = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, compiledQuirks = false } = {}) {
+            const surface = ["none", "nodes", "triangles"].indexOf(contact);
+            check(surface >= 0 && location.length === 3 && chassis.position.length === 3 && chassis.rotation.length === 4);
+            check(typeof compiledQuirks === "boolean");
+            const shells = ancfWeb(web);
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, shells, [surface, Number(compiledQuirks)],
+                chassis.position, chassis.rotation, location);
+            const d = Array.from(geometryResult(wasm, wasm.track_ancf_belt()));
+            const [shoes, nodes, elements, size, links, faces, radius] = d;
+            let at = 7;
+            const take = n => d.slice(at, at += n);
+            const list = (n, make) => Array.from({ length: n }, make);
+            const counts = take(4), lengths = take(2), thickness = take(3), angles = take(3);
+            const material = () => ({ density: take(1)[0], young: take(3), poisson: take(3), shear: take(3) });
+            return { counts: { elements: counts[0], nodes: counts[1], states: counts[2], constraints: counts[3] },
+                elementLengths: lengths, layers: thickness.map((t, i) => ({ thickness: t, angle: angles[i] })),
+                rubber: material(), steel: material(), damping: take(1)[0],
+                contactMaterial: (([friction, restitution, kn, gn]) => ({ friction, restitution, kn, gn }))(take(4)),
+                treads: list(shoes, () => ({ position: take(3), rotation: take(4), mass: take(1)[0], com: take(3),
+                    inertia: take(9) })),
+                nodes: list(nodes, () => ({ position: take(3), slope: take(3), curvature: take(3), flatSlope: take(3) })),
+                elements: list(elements, () => take(size)),
+                links: list(links, () => ({ node: take(1)[0], tread: take(1)[0], point: take(3), rotation: take(4),
+                    fixedCurvature: take(1)[0] === 1 })),
+                contact: contact === "none" ? null : { radius, faces: list(faces, () => take(3)) } };
+        },
+        // The motion of a closed belt with the shoe and the layers of a TrackAssemblyBandANCF file (parts and web as for
+        // trackAncfBelt), without wheels and contacts. shoes lists 2 to 64 shoes { tread, web, fixed } with the frames
+        // { position, rotation } of the tread and of the centre of its web, each web joined to the next tread and the last
+        // to the first. steps (at most 64) of timeStep [s] with the implicit step of ChTimestepperEulerImplicitLinearized.
+        // Per step the treads { position, rotation, tension }, where tension is ChTrackShoeBandANCF::GetTension: the force
+        // [N] of the web on the tread, in the tread frame. compiledQuirks takes that of the first link alone, as the C++
+        // library. nodes holds the coordinates of the web nodes after the last step.
+        trackAncfMotion(json, parts, { shoes, web, gravity = [0, 0, -9.81], chassisRotation = [1, 0, 0, 0],
+            timeStep, steps = 1, compiledQuirks = false }) {
+            check(Array.isArray(shoes) && shoes.length >= 2 && shoes.length <= 64);
+            check(gravity.length === 3 && chassisRotation.length === 4 && typeof compiledQuirks === "boolean");
+            const shells = ancfWeb(web);
+            const rows = shoes.flatMap(({ tread, web: middle, fixed = false }) => {
+                check(typeof fixed === "boolean");
+                for (const f of [tread, middle]) check(f.position.length === 3 && f.rotation.length === 4);
+                return [Number(fixed), ...tread.position, ...tread.rotation, ...middle.position, ...middle.rotation];
+            });
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, shells, [Number(compiledQuirks)], gravity, chassisRotation,
+                [timeStep, steps, shoes.length], rows);
+            const d = Array.from(geometryResult(wasm, wasm.track_ancf_motion()));
+            const states = Array.from({ length: steps }, (_, i) => shoes.map((_, s) => {
+                const r = d.slice(10 * (i * shoes.length + s), 10 * (i * shoes.length + s + 1));
+                return { position: r.slice(0, 3), rotation: r.slice(3, 7), tension: r.slice(7) };
+            }));
+            return { steps: states, nodes: d.slice(10 * steps * shoes.length) };
+        },
+        // The shapes that ChTrackAssemblyBandANCF::AddVisualizationAssets adds to the mesh of the belt for the type "none",
+        // "primitives", "mesh" or "collision": { surface: { data, range, shrink, smooth, undeformed } or null, wireframe,
+        // nodeDots [m] or null }. data is the index of ChVisualShapeFEA::DataType.
+        trackAncfShapes(type = "primitives") {
+            const kind = VISUALIZATION_TYPES.indexOf(type);
+            check(kind >= 0);
+            const d = Array.from(geometryResult(wasm, wasm.track_ancf_shapes(kind)));
+            return Array.from({ length: d[0] }, (_, i) => {
+                const r = d.slice(1 + 11 * i, 12 + 11 * i);
+                return { surface: r[0] ? { data: r[1], range: r.slice(2, 4), shrink: r[4] ? r[5] : null, smooth: r[6] === 1,
+                    undeformed: r[7] === 1 } : null, wireframe: r[8] === 1, nodeDots: r[9] ? r[10] : null };
+            });
         },
         // Tracked vehicle of a Chrono TrackedVehicle file, placed at the chassis reference frame
         // { position, rotation [e0, e1, e2, e3] }. parts maps each file name that the vehicle
@@ -14306,6 +14388,14 @@ function partCatalog(json, parts, vehicleOptions) {
         fields.push(name, text);
     }
     return fields.join("\0");
+}
+
+// The web option of trackAncfBelt and trackAncfMotion: element type (-1 for that of the file), elements, held curvature.
+function ancfWeb(web) {
+    if (web === undefined) return [-1, 0, 0, 0];
+    const { nodes, elements, constrainCurvature = false } = web;
+    check((nodes === 4 || nodes === 8) && elements.length === 2 && typeof constrainCurvature === "boolean");
+    return [Number(nodes === 8), ...elements, Number(constrainCurvature)];
 }
 
 function writePartCatalog(wasm, json, parts, vehicleOptions) {

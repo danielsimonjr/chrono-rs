@@ -444,7 +444,7 @@ pub extern "C" fn track_test_rig() -> usize {
 }
 
 // An assembly file followed by pairs of file name and file text, all separated by NUL.
-fn catalog(text: &str) -> Option<track::TrackAssemblyParts> {
+pub(super) fn catalog(text: &str) -> Option<track::TrackAssemblyParts> {
     let mut fields = text.split('\0');
     let description = track::TrackAssemblyDescription::from_json(fields.next()?)?;
     let rest: Vec<&str> = fields.collect();

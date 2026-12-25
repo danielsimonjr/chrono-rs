@@ -1,8 +1,8 @@
 use super::{
     damper::{RateLaw, Shock, SuspensionForce},
     idler::Tensioner,
-    BandShoe, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology, SinglePinLayout,
-    TrackAssemblyParts, TrackShoe,
+    BandShoe, BandWeb, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology,
+    SinglePinLayout, TrackAssemblyParts, TrackShoe,
 };
 use crate::{
     coupled::Coupling,
@@ -567,6 +567,9 @@ impl Chain {
                 Some(chain)
             }
             TrackShoe::Band(shoe) => {
+                let BandWeb::Bushing { bushing, .. } = &shoe.web else {
+                    return None;
+                };
                 let layout = parts.band_spec(location)?.assemble()?;
                 let (mass, inertia, _) = shoe.web_segment();
                 let mut chain = Self::default();
@@ -577,7 +580,7 @@ impl Chain {
                     let web = web.iter().map(|&f| body(world, mass, chassis * f, inertia));
                     chain.connectors.push(web.collect::<Option<_>>()?);
                 }
-                chain.connect_band(world, shoe)?;
+                chain.connect_band(world, shoe, bushing)?;
                 Some(chain)
             }
         }
@@ -585,7 +588,12 @@ impl Chain {
 
     // ChTrackShoeBandBushing::Connect: a bushing from the tread to the first web segment,
     // between the segments, and from the last one to the next tread.
-    fn connect_band(&mut self, world: &mut System, shoe: &BandShoe) -> Option<()> {
+    fn connect_band(
+        &mut self,
+        world: &mut System,
+        shoe: &BandShoe,
+        bushing: &BushingData,
+    ) -> Option<()> {
         let (_, _, length) = shoe.web_segment();
         for i in 0..self.shoes.len() {
             let mut b = self.shoes[i];
@@ -593,7 +601,7 @@ impl Chain {
             let next = self.shoes[(i + 1) % self.shoes.len()];
             for (n, &a) in self.connectors[i].iter().chain([&next]).enumerate() {
                 let hinge = DoublePinJoint::Revolute;
-                let link = pin(world, hinge, a, b, ahead, Some(&shoe.bushing))?;
+                let link = pin(world, hinge, a, b, ahead, Some(bushing))?;
                 if n == 0 {
                     self.pins.push(vec![link]);
                 }

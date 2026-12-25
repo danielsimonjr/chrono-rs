@@ -31,7 +31,7 @@ pub struct MassProperties {
 }
 
 /// An element of the shell type of the mesh.
-enum Shell3 {
+pub(crate) enum ShellElement {
     Ancf4(Box<shell_ancf::Element>),
     Ancf8(Box<shell_ancf_3833::Element>),
     Reissner(Box<shell_reissner::Element>),
@@ -148,11 +148,11 @@ fn layer_materials(mesh: &TireMesh, compiled_quirks: bool) -> Vec<LayerMaterial>
 
 /// Build the shell element `index` in the reference state of the mesh, as
 /// `SetupInitial` does, with the layer materials `materials`.
-fn shell(
+pub(crate) fn shell(
     mesh: &TireMesh,
     element: &TireElement,
     materials: &[LayerMaterial],
-) -> Result<Shell3, Error> {
+) -> Result<ShellElement, Error> {
     let ids = &element.nodes;
     match mesh.shell {
         Shell::Ancf4 => {
@@ -160,14 +160,14 @@ fn shell(
             let layers = ancf_layers(materials, element)?;
             let [lx, ly] = element.lengths;
             shell_ancf::Element::new(&x, lx, ly, &layers, mesh.alpha)
-                .map(|e| Shell3::Ancf4(Box::new(e)))
+                .map(|e| ShellElement::Ancf4(Box::new(e)))
                 .map_err(|_| Error::Element)
         }
         Shell::Ancf8 => {
             let x = ancf8_coordinates(&mesh.nodes, ids, false);
             let layers = ancf_layers(materials, element)?;
             shell_ancf_3833::new(&x, &layers, mesh.alpha, 0., Method::ContInt)
-                .map(|e| Shell3::Ancf8(Box::new(e)))
+                .map(|e| ShellElement::Ancf8(Box::new(e)))
                 .map_err(|_| Error::Element)
         }
         Shell::Reissner => {
@@ -185,7 +185,7 @@ fn shell(
                 .collect::<Result<Vec<_>, _>>()?;
             let nodes = reissner_nodes(&mesh.nodes, ids);
             shell_reissner::Element::new(&nodes, layers, None)
-                .map(|e| Shell3::Reissner(Box::new(e)))
+                .map(|e| ShellElement::Reissner(Box::new(e)))
                 .map_err(|_| Error::Element)
         }
     }
@@ -202,7 +202,7 @@ fn nodal_masses(
     compiled_quirks: bool,
 ) -> Result<Vec<f64>, Error> {
     Ok(match shell(mesh, element, &mesh.materials)? {
-        Shell3::Ancf4(e) => {
+        ShellElement::Ancf4(e) => {
             // ChElementShellANCF_3423::ComputeNodalMass: the diagonal entry first.
             let m = e.mass_matrix();
             (0..4)
@@ -216,7 +216,7 @@ fn nodal_masses(
                 })
                 .collect()
         }
-        Shell3::Ancf8(e) => {
+        ShellElement::Ancf8(e) => {
             // ChElementShellANCF_3833::ComputeNodalMass: the position shapes in order.
             let m = e.mass_matrix();
             let n = 72;
@@ -230,7 +230,7 @@ fn nodal_masses(
                 })
                 .collect()
         }
-        Shell3::Reissner(mut e) => {
+        ShellElement::Reissner(mut e) => {
             if compiled_quirks {
                 vec![0.; 4]
             } else {
@@ -397,15 +397,15 @@ pub fn pressure_forces(
         let shell = shell(mesh, element, &mesh.materials)?;
         // ChLoaderPressure with SetPressure(-p) and two Gauss points per direction: F = p n.
         let q = match &shell {
-            Shell3::Ancf4(e) => {
+            ShellElement::Ancf4(e) => {
                 let x = ancf4_coordinates(state, ids);
                 pressure_load(PressureShell::Ancf4(e, &x), -pressure, 2)
             }
-            Shell3::Ancf8(e) => {
+            ShellElement::Ancf8(e) => {
                 let x = ancf8_coordinates(state, ids, false);
                 pressure_load(PressureShell::Ancf8(e, &x), -pressure, 2)
             }
-            Shell3::Reissner(e) => {
+            ShellElement::Reissner(e) => {
                 let nodes = reissner_nodes(state, ids);
                 pressure_load(PressureShell::Reissner(e, &nodes), -pressure, 2)
             }
@@ -436,20 +436,20 @@ pub fn internal_forces(
     for element in shells(mesh) {
         let ids = &element.nodes;
         let f = match shell(mesh, element, &materials)? {
-            Shell3::Ancf4(mut e) => e
+            ShellElement::Ancf4(mut e) => e
                 .internal_forces(
                     &ancf4_coordinates(state, ids),
                     &ancf4_velocities(state, ids),
                 )
                 .map_err(|_| Error::Element)?
                 .to_vec(),
-            Shell3::Ancf8(mut e) => e
+            ShellElement::Ancf8(mut e) => e
                 .internal_forces(
                     &ancf8_coordinates(state, ids, false),
                     &ancf8_coordinates(state, ids, true),
                 )
                 .map_err(|_| Error::Element)?,
-            Shell3::Reissner(mut e) => e
+            ShellElement::Reissner(mut e) => e
                 .internal_forces(&reissner_nodes(state, ids))
                 .map_err(|_| Error::Element)?
                 .to_vec(),

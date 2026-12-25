@@ -1,7 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! `ChFEATire::Initialize`: the pressure, contact surface and rim connections
 //! of a deformable tire, and the force of the tire on its wheel.
-use super::{Error, Region, Shell, TireMesh, TireSpec, WheelFrame};
+use super::{Error, Region, Shell, TireMesh, TireNode, TireSpec, WheelFrame};
 use crate::{
     hexa::FACE_NODES,
     math::{Quat, Vec3},
@@ -85,6 +85,32 @@ pub struct RimConnection {
     pub rotation: Quat,
     /// A `ChLinkMateFix` that holds the whole node frame.
     pub fixed: bool,
+}
+
+impl RimConnection {
+    /// The connection of the node `n` with the index `node` to the body `frame`, whole (`fixed`)
+    /// or by its position and slope direction.
+    pub(crate) fn new(
+        node: usize,
+        n: &TireNode,
+        fixed: bool,
+        frame: &WheelFrame,
+    ) -> Result<Self, Error> {
+        if !frame.is_valid() {
+            return Err(Error::InvalidInput);
+        }
+        let rotation = if fixed {
+            frame.rotation.conjugate() * n.rotation
+        } else {
+            along(frame.local(n.slope)).ok_or(Error::Element)?
+        };
+        Ok(Self {
+            node,
+            point: frame.local(n.position - frame.position),
+            rotation,
+            fixed,
+        })
+    }
 }
 
 /// A deformable tire as `Initialize` leaves it.
@@ -211,22 +237,13 @@ impl TireMesh {
         if !frame.is_valid() {
             return Err(Error::InvalidInput);
         }
-        let connect = |&node: &usize| {
-            let n = self.nodes.get(node).ok_or(Error::InvalidInput)?;
-            let fixed = self.shell == Shell::Reissner;
-            let rotation = if fixed {
-                frame.rotation.conjugate() * n.rotation
-            } else {
-                along(frame.local(n.slope)).ok_or(Error::Element)?
-            };
-            Ok(RimConnection {
-                node,
-                point: frame.local(n.position - frame.position),
-                rotation,
-                fixed,
+        self.rim_nodes
+            .iter()
+            .map(|&node| {
+                let n = self.nodes.get(node).ok_or(Error::InvalidInput)?;
+                RimConnection::new(node, n, self.shell == Shell::Reissner, frame)
             })
-        };
-        self.rim_nodes.iter().map(connect).collect()
+            .collect()
     }
 
     /// `GetConstraintViolation` of a connection for the present node states

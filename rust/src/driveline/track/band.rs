@@ -1,4 +1,4 @@
-//! ChTrackShoeBand through its JSON form TrackShoeBandBushing: the shoe
+//! ChTrackShoeBand through its JSON forms TrackShoeBandBushing and TrackShoeBandANCF: the shoe
 //! description, the pitch, the guide pin contact point, the three contact boxes
 //! of AddShoeContact and the tooth arcs and profile points that Construct and
 //! ProfilePoints derive from the tooth dimensions. The bending spring of
@@ -6,6 +6,7 @@
 //! metres, angles in radians, mass in kg and inertia in kg·m². The tread frame
 //! has X along the belt, Y across it and Z up; the tooth arcs lie in its XZ plane.
 use super::{
+    ancf::{AncfElementType, AncfWeb},
     description::BushingData,
     shoe::{index, material_numbers, positive},
     SprocketProfile, TrackSprocket,
@@ -89,8 +90,20 @@ pub struct ToothArcs {
     pub negative: ToothArc,
 }
 
-/// Parameters of a TrackShoeBandBushing: one tread body with a tooth and a guide
-/// pin, a rubber web of one or more segments, and the bushing between shoes.
+/// The flexible web between the treads of a band track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BandWeb {
+    /// `ChTrackShoeBandBushing`: rigid segments joined by a bushing.
+    Bushing {
+        segments: usize,
+        bushing: BushingData,
+    },
+    /// `ChTrackShoeBandANCF`: a mesh of ANCF shells.
+    Ancf(AncfWeb),
+}
+
+/// Parameters of a TrackShoeBandBushing or TrackShoeBandANCF: one tread body with a tooth
+/// and a guide pin, and the web to the next shoe.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BandShoe {
     pub belt_width: f64,
@@ -104,14 +117,13 @@ pub struct BandShoe {
     pub tooth_width: f64,
     pub tooth_height: f64,
     pub tooth_arc_radius: f64,
-    pub web_segments: usize,
+    pub web: BandWeb,
     pub web_mass: f64,
     pub web_inertia: Vec3,
     pub web_length: f64,
     pub web_thickness: f64,
     pub guide_dimensions: Vec3,
     pub guide_offset_x: f64,
-    pub bushing: BushingData,
     pub pad_material: Material,
     pub body_material: Material,
     pub guide_material: Material,
@@ -148,9 +160,11 @@ impl BandShoe {
             && vectors
                 .iter()
                 .all(|v| [v.x, v.y, v.z].into_iter().all(positive))
-            && self.web_segments >= 1
+            && match &self.web {
+                BandWeb::Bushing { segments, bushing } => *segments >= 1 && bushing.valid(),
+                BandWeb::Ancf(web) => web.valid() && web.steel_thickness < self.web_thickness,
+            }
             && self.guide_offset_x.is_finite()
-            && self.bushing.valid()
             && [
                 self.pad_material,
                 self.body_material,
@@ -159,6 +173,30 @@ impl BandShoe {
             ]
             .iter()
             .all(|m| m.valid())
+    }
+
+    /// `GetTemplateName` of ChTrackShoeBandBushing and ChTrackShoeBandANCF.
+    pub fn template_name(&self) -> &'static str {
+        match self.web {
+            BandWeb::Bushing { .. } => "TrackShoeBandBushing",
+            BandWeb::Ancf(_) => "TrackShoeBandANCF",
+        }
+    }
+
+    /// The number of parts of the web along the track: the rigid segments, or 1 for a mesh.
+    pub fn web_segments(&self) -> usize {
+        match self.web {
+            BandWeb::Bushing { segments, .. } => segments,
+            BandWeb::Ancf(_) => 1,
+        }
+    }
+
+    /// The shell mesh of a TrackShoeBandANCF.
+    pub fn ancf(&self) -> Option<&AncfWeb> {
+        match &self.web {
+            BandWeb::Bushing { .. } => None,
+            BandWeb::Ancf(web) => Some(web),
+        }
     }
 
     /// Distance between the pins of two shoes (GetPitch) in m.
@@ -170,7 +208,7 @@ impl BandShoe {
     /// (`ChTrackShoeBandBushing::Construct`): the share of the mass and of the length. As in
     /// Chrono, which marks it as an open point, every segment has the inertia of the whole web.
     pub fn web_segment(&self) -> (f64, Vec3, f64) {
-        let n = self.web_segments as f64;
+        let n = self.web_segments() as f64;
         (self.web_mass / n, self.web_inertia, self.web_length / n)
     }
 
@@ -315,7 +353,10 @@ impl BandShoe {
             self.tooth_width,
             self.tooth_height,
             self.tooth_arc_radius,
-            self.web_segments as f64,
+            match self.web {
+                BandWeb::Bushing { segments, .. } => segments as f64,
+                BandWeb::Ancf(_) => 0.,
+            },
             self.web_mass,
             self.web_inertia.x,
             self.web_inertia.y,
@@ -325,9 +366,14 @@ impl BandShoe {
         ];
         out.extend(v3(self.guide_dimensions));
         out.push(self.guide_offset_x);
-        out.extend(self.bushing.linear);
-        out.extend(self.bushing.rotational);
-        out.extend(self.bushing.dof.unwrap_or([0.; 4]));
+        match &self.web {
+            BandWeb::Bushing { bushing, .. } => {
+                out.extend(bushing.linear);
+                out.extend(bushing.rotational);
+                out.extend(bushing.dof.unwrap_or([0.; 4]));
+            }
+            BandWeb::Ancf(_) => out.extend([0.; 8]),
+        }
         for m in [
             &self.pad_material,
             &self.body_material,
@@ -354,16 +400,23 @@ impl BandShoe {
             }
             _ => out.extend([0.; 1 + 8 + 36 + 18]),
         }
+        if let BandWeb::Ancf(web) = &self.web {
+            out.extend(web.to_numbers());
+        }
         out
     }
 
-    /// Read a Chrono TrackShoeBandBushing description. The visualisation mesh is
-    /// not read.
+    /// Read a Chrono TrackShoeBandBushing or TrackShoeBandANCF description. The
+    /// visualisation mesh is not read. The file of an ANCF shoe does not name the element
+    /// type: it is the default of the C++ constructor, [AncfElementType::Ancf4] without the
+    /// curvature constraint.
     pub fn from_json(text: &str) -> Option<Self> {
         let fields = Object::parse_vehicle(text)?;
-        if fields.part()? != ("TrackShoe", "TrackShoeBandBushing") {
-            return None;
-        }
+        let ancf = match fields.part()? {
+            ("TrackShoe", "TrackShoeBandBushing") => false,
+            ("TrackShoe", "TrackShoeBandANCF") => true,
+            _ => return None,
+        };
         let tread = fields.object("Tread")?;
         let web = fields.object("Web")?;
         let guide = fields.object("Guide Pin")?;
@@ -381,14 +434,28 @@ impl BandShoe {
             tooth_width: tread.number("Tooth Width")?,
             tooth_height: tread.number("Tooth Height")?,
             tooth_arc_radius: tread.number("Tooth Arc Radius")?,
-            web_segments: index(web.number("Number Segments")?)?,
+            web: if ancf {
+                BandWeb::Ancf(AncfWeb {
+                    element: AncfElementType::Ancf4,
+                    elements: [
+                        index(web.number("Number Elements Length")?)?,
+                        index(web.number("Number Elements Width")?)?,
+                    ],
+                    steel_thickness: web.number("Steel Layer Thickness")?,
+                    constrain_curvature: false,
+                })
+            } else {
+                BandWeb::Bushing {
+                    segments: index(web.number("Number Segments")?)?,
+                    bushing: BushingData::from_object(fields.object("Bushing Data")?)?,
+                }
+            },
             web_mass: web.number("Mass")?,
             web_inertia: web.vector("Inertia")?,
             web_length: web.number("Length")?,
             web_thickness: web.number("Thickness")?,
             guide_dimensions: guide.vector("Dimensions")?,
             guide_offset_x: guide.number("Offset")?,
-            bushing: BushingData::from_object(fields.object("Bushing Data")?)?,
             pad_material: material("Pad Material")?,
             body_material: material("Body Material")?,
             guide_material: material("Guide Material")?,
