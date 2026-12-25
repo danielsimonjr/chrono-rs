@@ -9,7 +9,7 @@ use chrono_rs::{
     joints::{Joint, Rotation},
     json::Value,
     math::{Frame, Quat, Vec3},
-    physics::System,
+    physics::{Body, System},
     shaft::checkpoint::Train,
     vehicle_models::{
         self,
@@ -21,7 +21,7 @@ use chrono_rs::{
         wrapper::{DriveKind, EngineKind, SteeringKind, TireKind, TransmissionKind},
         BrakeType,
     },
-    wheel::HandlingModel,
+    wheel::{FialaTire, HandlingModel, RigidTire, WheelSpec},
     wheeled::WheelBrake,
 };
 
@@ -523,6 +523,13 @@ fn multi_link_joints_are_exact_or_compiled() {
         let systems = (&mut world, &mut train, &mut links);
         spec.install_powered([&texts[0], &texts[1]], systems, pose(), 0., [0.; 4])
             .unwrap();
+        // A checkpoint keeps the kind of the joints and takes the same step.
+        let mut copy = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        assert_eq!(copy.joints, world.joints);
+        let mut stepped = world.clone();
+        stepped.step(1e-3).unwrap();
+        copy.step(1e-3).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), stepped.checkpoint().unwrap());
         for world in [install(&spec, [0.; 4]).world, world] {
             let mut open: Vec<f64> = world
                 .joints
@@ -648,6 +655,78 @@ fn tires_by_type_match_cpp() {
         assert!(fit_tires(&mut world, [99; 4], &text, mesh).is_none());
     }
     eprintln!("tires: largest error {largest:.1e}");
+}
+
+#[test]
+fn a_fitted_rim_is_the_wheel_with_that_tire() {
+    let json = |class| vehicle_models::json(class).unwrap();
+    let rim = WheelSpec::from_json(&json("Generic_Wheel")).unwrap();
+    let (rigid, _) = RigidTire::from_json(&json("Generic_RigidTire"), |_| None).unwrap();
+    let fiala = FialaTire::from_json(&json("Generic_FialaTire")).unwrap();
+    let offset = 0.07;
+    let bare = |wheels: bool| {
+        let mut world = System::new(Vec3::ZERO);
+        for i in 0..2 {
+            let id = world.add_body(Body::new(10., f64::from(i) * 3. * Vec3::X).unwrap());
+            if wheels {
+                world.add_wheel(id, rim, offset, None).unwrap();
+            }
+        }
+        world
+    };
+    let (mut fitted, mut mounted) = (bare(true), bare(false));
+    fitted.fit_rigid(0, rigid.clone(), None).unwrap();
+    fitted.fit_fiala(1, fiala.clone()).unwrap();
+    mounted
+        .add_rigid_wheel(0, rim, offset, rigid.clone(), None)
+        .unwrap();
+    mounted
+        .add_wheel(1, rim, offset, Some(fiala.clone()))
+        .unwrap();
+    assert_eq!(fitted.checkpoint().unwrap(), mounted.checkpoint().unwrap());
+
+    let mut world = bare(true);
+    let before = world.checkpoint().unwrap();
+    for damping in [-1., f64::NAN, f64::INFINITY] {
+        let mut tire = fiala.clone();
+        tire.damping = damping;
+        assert!(world.fit_fiala(0, tire).is_none(), "{damping}");
+    }
+    let mut tire = rigid;
+    tire.width = 0.;
+    assert!(world.fit_rigid(0, tire, None).is_none());
+    assert!(world.fit_fiala(2, fiala).is_none());
+    assert_eq!(world.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn a_fixed_vehicle_with_a_powertrain_has_a_fixed_chassis() {
+    let texts = [
+        "Generic_EngineShafts",
+        "Generic_AutomaticTransmissionShafts",
+    ]
+    .map(|class| vehicle_models::json(class).unwrap());
+    for fixed in [false, true] {
+        let mut vehicle = GenericVehicle::new(
+            SuspensionKind::DoubleWishbone,
+            SuspensionKind::DoubleWishbone,
+            SteeringKind::RackPinion,
+            DriveKind::Awd,
+            BrakeType::Simple,
+        );
+        vehicle.fixed = fixed;
+        let mut world = System::new(Vec3::ZERO);
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let systems = (&mut world, &mut train, &mut links);
+        let car = vehicle
+            .spec()
+            .unwrap()
+            .install_powered([&texts[0], &texts[1]], systems, pose(), 0., [0.; 4])
+            .unwrap();
+        assert_eq!(world.body(car.car.chassis.body).unwrap().fixed, fixed);
+        let count = world.bodies().iter().filter(|b| b.fixed).count();
+        assert_eq!(count, usize::from(fixed));
+    }
 }
 
 #[test]
