@@ -763,6 +763,10 @@ peri-implicit-break.csv	peri-implicit-break		peri-implicit-break.csv
 peri-horizons.csv	peri-horizons		peri-horizons.csv
 peri-horizons-radius.csv	peri-horizons-radius		peri-horizons-radius.csv
 peri-surfaces.csv	peri-surfaces		peri-surfaces.csv
+peri-forces.csv	peri-forces		peri-forces.csv
+peri-defaults.csv	peri-defaults		peri-defaults.csv
+peri-visuals.csv	peri-visuals		peri-visuals.csv
+peri-container.csv	peri-container		peri-container.csv
 pjacobi-boxed.csv	pjacobi		boxed.csv
 pjacobi-contact.csv	pjacobi-contact		cpp.csv
 pjacobi-custom.csv	pjacobi-multiple	--custom	cpp.csv
