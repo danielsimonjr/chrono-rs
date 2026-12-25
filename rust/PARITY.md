@@ -19,9 +19,9 @@ measure inventory status and cannot be converted to a completion percentage.
 | Priority | Partial | Missing | Complete |
 | --- | ---: | ---: | ---: |
 | P0 | 6 | 0 | 1 |
-| P1 | 14 | 0 | 2 |
+| P1 | 13 | 0 | 3 |
 | P2 | 14 | 0 | 2 |
-| All | 34 | 0 | 5 |
+| All | 33 | 0 | 6 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5851 | 3825 | 21189 | 78.4% |
-| Rust items | 4637 | 3830 | 22398 | 82.8% |
-| JavaScript items | 5219 | 3854 | 21792 | 80.7% |
-| Tests | 5467 | 3871 | 21527 | 79.7% |
+| Entries | 5844 | 3832 | 21189 | 78.4% |
+| Rust items | 4634 | 3837 | 22394 | 82.9% |
+| JavaScript items | 5216 | 3861 | 21788 | 80.7% |
+| Tests | 5460 | 3878 | 21527 | 79.8% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -1135,7 +1135,7 @@ Paths in this and the following table are under `src`.
 | chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::hydro` (six-axis loads on several bodies, `tdpf_hydro.rs`), `tdpf::floating` (free bodies with coupled added mass, `tdpf_floating.rs`), `tdpf::constraints` (ChLinkLock joints and ChLinkTSDA springs with the added mass, `tdpf_joints.rs`), `tdpf::state_space` (state-space radiation, `tdpf_state_space.rs`), `tdpf::Heave`, `tdpf::bemio` | Port nonlinear hydrostatics on OBJ meshes. Audited gaps: no FEA overloads (ChFsiFluidSystemTDPF.h:123). |
 | chrono_dem | Complete P1 | Continuum | `dem`, `dem_units.rs`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `dem_mesh_seam.rs`, `dem_view.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | The audits of the 18 headers have no open entry. The solver runs in SI units and doubles, so it is compared with the contact functions of the CUDA kernels compiled on the host, not with a run on a CUDA device. The binary checkpoint and the particle and contact history files do the work of WriteCheckpointFile; its text format is not read. The WebGPU path refuses the settings that its kernels lack (`Dem::device_support`). |
 | chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs`, `peri_fracture.rs`, `peri_fill.rs`, `peri_materials.rs`, `peri_springs_breakable.rs`, `peri_bb_implicit.rs`, `peri_fill_layers.rs`, `peri_composite.rs` (several micro-brittle matters on one cloud), `peri_kinds.rs` (matters of different kinds on one cloud), `peri_implicit.rs` (implicit bond-based matters alone and among others), `peri_cloud.rs` (Fill and FillBox node masses, ForceToRest), `peri_horizons.rs` (nodes of different horizons in one matter) and `peri_surfaces.rs` (one contact surface per matter, one collision radius per node) | Compare the full fracture demo with friction and persistent manifolds on a floor. |
-| chrono_sensor | Partial P1 | Geometry | `sensor`, [dynamic sensors](tests/sensor_dynamics.rs), [the sensor manager](tests/sensor_manager.rs), [the filter graph](tests/sensor_graph.rs), [SPH sprites](tests/fsi_sph_render.rs), `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs`, [the CUDA filters](tests/sensor_cuda.rs), [`rays`](tests/optix_sensors.rs) on the CPU, [native GPUs](gpu/tests/rays.rs) and [browser WebGPU](tests/webgpu-rays.cjs) | Port the shading of NanoVDB volumes (camera_volumetric_shader.cuh), which no C++ program calls with a grid. The audits of optix/*, vulkan/*, metal/* and cuda/*.cuh map each header to the CPU and WGSL tracers. The C++ shaders dispatch none of the integrators VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT (optix-integrators.csv); the Rust estimators are checked against closed forms by [camera_integrators.rs](tests/camera_integrators.rs). The OptiX AI denoiser is a trained network outside the tree; [camera_denoise.rs](tests/camera_denoise.rs) measures the port's edge-avoiding à-trous filter in its place. The despeckle pass `denoiseMain` of the Metal back-end matches its host-compiled MSL source bit for bit ([metal_despeckle.rs](tests/metal_despeckle.rs)). |
+| chrono_sensor | Complete P1 | Geometry | `sensor`, [dynamic sensors](tests/sensor_dynamics.rs), [the sensor manager](tests/sensor_manager.rs), [the filter graph](tests/sensor_graph.rs), [SPH sprites](tests/fsi_sph_render.rs), `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs`, [the CUDA filters](tests/sensor_cuda.rs), [`rays`](tests/optix_sensors.rs) on the CPU, [native GPUs](gpu/tests/rays.rs) and [browser WebGPU](tests/webgpu-rays.cjs) | No header is open. camera_volumetric_shader.cuh is not ported: it does not compile with NanoVDB and is empty without it. The audits of optix/*, vulkan/*, metal/* and cuda/*.cuh map each header to the CPU and WGSL tracers. The C++ shaders dispatch none of the integrators VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT (optix-integrators.csv); the Rust estimators are checked against closed forms by [camera_integrators.rs](tests/camera_integrators.rs). The OptiX AI denoiser is a trained network outside the tree; [camera_denoise.rs](tests/camera_denoise.rs) measures the port's edge-avoiding à-trous filter in its place. The despeckle pass `denoiseMain` of the Metal back-end matches its host-compiled MSL source bit for bit ([metal_despeckle.rs](tests/metal_despeckle.rs)). |
 
 ## Backends, tools and external integrations
 
