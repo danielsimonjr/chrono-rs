@@ -5,6 +5,7 @@ use super::super::residuals::mass;
 use super::{Body, Error, JointRow, System};
 use crate::{
     descriptor::{ConstraintFlags, ConstraintMode, DescriptorRow, SystemDescriptor},
+    joints::{Joint, Rotation},
     variables::Variables,
 };
 
@@ -181,9 +182,9 @@ impl System {
         d.set_biases(&biases).map_err(|_| Error::ConstraintFailure)
     }
 
-    /// Store `factor` times the multipliers of the descriptor as the reactions of the joints. The universal,
-    /// revolute-spherical and revolute-translational links of C++ scale their forces but not the multipliers that
-    /// `StateGatherReactions` returns, which keep their old values; here all follow.
+    /// Store `factor` times the multipliers of the descriptor as the reactions of the joints. With
+    /// [super::super::CompiledQuirks::gathered_multipliers] the forces of the universal, revolute-spherical and
+    /// revolute-translational links follow, but not the multipliers of [System::state_gather_reactions].
     pub fn constraints_fetch_reactions(
         &mut self,
         d: &SystemDescriptor,
@@ -197,6 +198,28 @@ impl System {
         for value in &mut lambda {
             *value *= factor;
         }
-        self.state_scatter_reactions(&lambda)
+        let kept: Vec<(usize, Vec<f64>)> = if self.compiled_quirks.gathered_multipliers {
+            let stale = |joint: &Joint| {
+                matches!(
+                    joint,
+                    Joint::RevoluteSpherical { .. }
+                        | Joint::RevoluteTranslational { .. }
+                        | Joint::Anchored {
+                            rotation: Rotation::Universal { .. },
+                            ..
+                        }
+                )
+            };
+            let ids = (0..self.joints.len()).filter(|&i| stale(&self.joints[i]));
+            ids.map(|i| (i, self.multipliers.get(i).cloned().unwrap_or_default()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.state_scatter_reactions(&lambda)?;
+        for (id, multipliers) in kept {
+            self.multipliers[id] = multipliers;
+        }
+        Ok(())
     }
 }

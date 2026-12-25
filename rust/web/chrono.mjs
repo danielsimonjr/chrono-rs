@@ -4574,14 +4574,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
         // imposeMarkerTransform; rotationRateAlong gives referenceFrame the point speed that ChFrameMoving computes
         // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion;
-        // inertContactStiffness keeps the flag of setContactStiff without an effect.
+        // inertContactStiffness keeps the flag of setContactStiff without an effect; gatheredMultipliers makes
+        // stateGatherReactions return zero for the limits of a lock joint, and the values before
+        // constraintsFetchReactions for a universal, revolute-spherical or revolute-translational joint.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
                 revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
-                inertContactStiffness = false, ...unknown } = options;
+                inertContactStiffness = false, gatheredMultipliers = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness];
+                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness, gatheredMultipliers];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },

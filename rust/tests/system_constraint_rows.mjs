@@ -178,6 +178,14 @@ for (const r of records) {
     r.rest[3].forEach((v, i) => assert.equal(v, r.scene === 9 && i >= 5 ? 0 : l[i]));
     d.constraintsFetchReactions(0.5);
     assert.deepEqual(Array.from(s.stateGatherReactions()), l.map(v => 0.5 * v));
+    // The compiled values on request.
+    s.setCompiledQuirks({ gatheredMultipliers: true });
+    s.stateScatterReactions(l);
+    assert.deepEqual(Array.from(s.stateGatherReactions()), r.rest[3]);
+    d.constraintsFetchReactions(0.5);
+    assert.deepEqual(Array.from(s.stateGatherReactions()), r.rest[6]);
+    s.setCompiledQuirks();
+    s.stateScatterReactions(l.map(v => 0.5 * v));
     equal += exact ? 1 : 0;
     d.constraintsBiReset();
     assert.deepEqual(Array.from(d.biases()), zero);

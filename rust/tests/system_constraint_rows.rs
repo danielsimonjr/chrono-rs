@@ -619,3 +619,43 @@ fn rejected_vectors_change_nothing() {
     assert!(s.constraints_fetch_reactions(&d, 1.).is_err());
     assert_eq!(s.state_gather_reactions().unwrap(), before);
 }
+
+/// By default every multiplier is gathered, and a fetch scales all of them. With the compiled quirk the limits of a
+/// ChLinkLock are gathered as zero (ChLinkLock.cpp:952) and the universal, revolute-spherical and revolute-translational
+/// links keep their multipliers through a fetch (ChLinkUniversal.cpp:375), as the compiled system does in every scene.
+#[test]
+fn gathered_multipliers_follow_the_compiled_system_on_request() {
+    let (mut limits, mut stale) = (0, 0);
+    for (r, s) in systems() {
+        let l = &r.rest[2];
+        let zero = vec![0.; l.len()];
+        let d = s
+            .int_to_descriptor(0, &r.v, &[0.; 12], 0, l, &zero)
+            .unwrap();
+        for compiled in [false, true] {
+            let mut s = s.clone();
+            s.set_compiled_quirks(CompiledQuirks {
+                gathered_multipliers: compiled,
+                ..Default::default()
+            });
+            s.state_scatter_reactions(l).unwrap();
+            let gathered = s.state_gather_reactions().unwrap();
+            s.constraints_fetch_reactions(&d, 0.5).unwrap();
+            let fetched = s.state_gather_reactions().unwrap();
+            if compiled {
+                assert_eq!(
+                    (&gathered, &fetched),
+                    (&r.rest[3], &r.rest[6]),
+                    "{}",
+                    r.scene
+                );
+            } else {
+                let half: Vec<f64> = l.iter().map(|l| 0.5 * l).collect();
+                assert_eq!((&gathered, &fetched), (l, &half), "{}", r.scene);
+                limits += usize::from(gathered != r.rest[3]);
+                stale += usize::from(fetched != r.rest[6] && gathered == r.rest[3]);
+            }
+        }
+    }
+    assert_eq!((limits, stale), (3, 12));
+}

@@ -151,7 +151,7 @@ impl System {
     /// The multipliers of the last step, or those of [`System::state_scatter_reactions`], in the order of the rows
     /// (`StateGatherReactions`): N, or N m for a row in radians. They start at zero and are not part of a checkpoint.
     ///
-    /// ChLinkLock never gathers the multipliers of its limits (ChLinkLock.cpp:952); here they are in the result.
+    /// The multipliers of the limits are in the result, unless [`super::CompiledQuirks::gathered_multipliers`] is on.
     pub fn state_gather_reactions(&self) -> Result<Vec<f64>, Error> {
         let rows = self.load_constraint_jacobians()?;
         let of_joint = |group: &[ConstraintRow]| -> Vec<f64> {
@@ -166,7 +166,12 @@ impl System {
             }
             // The rows of a joint can change after the step, with its limits.
             let stored = self.multipliers.get(id).filter(|l| l.len() == group.len());
-            stored.map_or_else(|| vec![0.; group.len()], Vec::clone)
+            let mut values = stored.map_or_else(|| vec![0.; group.len()], Vec::clone);
+            if self.compiled_quirks.gathered_multipliers {
+                let limits = values.iter_mut().zip(group).filter(|(_, r)| r.unilateral);
+                limits.for_each(|(value, _)| *value = 0.);
+            }
+            values
         };
         Ok(rows
             .chunk_by(|a, b| a.joint == b.joint)
