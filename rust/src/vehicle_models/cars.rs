@@ -99,6 +99,12 @@ pub struct CarLog {
     pub constraints: Vec<(LogSection, NamedViolation)>,
 }
 
+fn compile_suspensions<D, B>(definition: &mut VehicleDefinition<D, B>) {
+    for axle in &mut definition.axles {
+        axle.suspension = axle.suspension.clone().with_compiled_quirks();
+    }
+}
+
 impl CarSpec {
     // Reads the description. None when a part does not fit or, as ConstructSuspension throws, when the front
     // suspension is not steerable.
@@ -112,10 +118,16 @@ impl CarSpec {
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        let definition = match ShaftVehicleSpec::from_json(&manifest, &parts) {
+        let mut definition = match ShaftVehicleSpec::from_json(&manifest, &parts) {
             Some(d) => Definition::Shaft(Box::new(d)),
             None => Definition::Simple(Box::new(SimpleVehicleSpec::from_json(&manifest, &parts)?)),
         };
+        if compiled_quirks {
+            match &mut definition {
+                Definition::Shaft(d) => compile_suspensions(d),
+                Definition::Simple(d) => compile_suspensions(d),
+            }
+        }
         let spec = Self {
             manifest,
             files,
@@ -248,7 +260,10 @@ impl CarSpec {
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        let spec = VehicleSpec::from_json(&self.manifest, &parts)?;
+        let mut spec = VehicleSpec::from_json(&self.manifest, &parts)?;
+        if self.compiled_quirks {
+            compile_suspensions(&mut spec);
+        }
         let shafts = ShaftPowertrainSpec::from_json(engine, transmission);
         let simple = match shafts {
             Some(_) => None,

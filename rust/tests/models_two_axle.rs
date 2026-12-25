@@ -6,7 +6,7 @@
 use chrono_rs::{
     composite::aggregate,
     coupled::Couplings,
-    joints::Joint,
+    joints::{Joint, Rotation},
     json::Value,
     math::{Frame, Quat, Vec3},
     physics::System,
@@ -30,14 +30,6 @@ const TOLERANCE: f64 = 1e-14;
 /// Spring and shock forces relative to max(1 kN, |value|), and constraint violations in m and rad. Measured
 /// 5.3e-14.
 const FORCE: f64 = 5e-13;
-
-/// The rotation rows of the two universal joints of Generic_MultiLink. Their axes are rounded, so that the quaternion that
-/// ChMultiLink.cpp:254-262 and 273-281 make of them has a norm of 1 - 1.7e-7 and 1 - 1.2e-4, which scales and tilts the
-/// axes of the compiled joint; the port takes unit axes at a right angle. Measured 2.6e-7 and 2.3e-4.
-const ROUNDED_AXES: [(&str, f64); 2] = [
-    ("Lateral-Chassis universal", 3e-7),
-    ("TL-Chassis universal", 3e-4),
-];
 
 const CSV: &str = include_str!("models-two-axle.csv");
 const SPEED: f64 = 3.;
@@ -317,7 +309,6 @@ fn norm(v: &[f64]) -> f64 {
 fn debug_log_matches_cpp() {
     let (mut forces, mut violations) = ([0_f64; 2], [0_f64; 2]);
     let mut counts = [0; 3];
-    let mut rounded = [0_f64; 2];
     for variant in 0..12 {
         let mut stand = install(&spec(variant), spin(variant));
         displace(&mut stand);
@@ -387,14 +378,6 @@ fn debug_log_matches_cpp() {
             };
             let ours = [v.1.violation.position, v.1.violation.rotation];
             counts[2] += 1;
-            if let Some(k) = ROUNDED_AXES.iter().position(|r| r.0 == name) {
-                check(&context, &ours[..1], &e[..1], 1., FORCE);
-                rounded[k] = f64::max(
-                    rounded[k],
-                    check(&context, &ours[1..], &e[1..], 1., ROUNDED_AXES[k].1),
-                );
-                continue;
-            }
             for i in 0..2 {
                 violations[i] = violations[i].max((ours[i] - e[i]).abs());
             }
@@ -409,10 +392,7 @@ fn debug_log_matches_cpp() {
         "{counts:?}: lengths {:.1e}, forces {:.1e}",
         forces[0], forces[1]
     );
-    eprintln!(
-        "violations {:.1e} m, {:.1e}, on rounded axes {:.1e} {:.1e}",
-        violations[0], violations[1], rounded[0], rounded[1]
-    );
+    eprintln!("violations {:.1e} m, {:.1e}", violations[0], violations[1]);
 }
 
 #[test]
@@ -520,6 +500,53 @@ fn the_default_start_moves_every_part() {
         for (id, shaft) in train.shafts.iter().enumerate() {
             let moves = axles.contains(&id) || !quirks;
             assert_eq!(shaft.speed != 0., moves, "shaft {id}");
+        }
+    }
+}
+
+/// The universal joints of Generic_MultiLink have unit axes at a right angle and start closed; with the quirks they keep
+/// the rounded axes of the class (ChMultiLink.cpp:254-262 and 273-281) and start open, also in a powered vehicle.
+#[test]
+fn multi_link_joints_are_exact_or_compiled() {
+    let (kind, rack) = (SuspensionKind::MultiLink, SteeringKind::RackPinion);
+    let mut vehicle = GenericVehicle::new(kind, kind, rack, DriveKind::Awd, BrakeType::Simple);
+    let powertrain = [
+        "Generic_EngineShafts",
+        "Generic_AutomaticTransmissionShafts",
+    ];
+    let texts = powertrain.map(|class| vehicle_models::json(class).unwrap());
+    for quirks in [false, true] {
+        vehicle.compiled_quirks = quirks;
+        let spec = vehicle.spec().unwrap();
+        let mut world = System::new(Vec3::ZERO);
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let systems = (&mut world, &mut train, &mut links);
+        spec.install_powered([&texts[0], &texts[1]], systems, pose(), 0., [0.; 4])
+            .unwrap();
+        for world in [install(&spec, [0.; 4]).world, world] {
+            let mut open: Vec<f64> = world
+                .joints
+                .iter()
+                .filter(|j| match j {
+                    Joint::Anchored { rotation, .. } => match rotation {
+                        Rotation::Universal { .. } => !quirks,
+                        Rotation::UniversalMarkers { .. } => quirks,
+                        _ => false,
+                    },
+                    _ => false,
+                })
+                .map(|j| j.violation(world.bodies()).unwrap().rotation)
+                .collect();
+            open.sort_by(f64::total_cmp);
+            assert_eq!(open.len(), 8);
+            if quirks {
+                assert!(
+                    open[0] > 1e-8 && (1e-5..1e-3).contains(&open[7]),
+                    "{open:?}"
+                );
+            } else {
+                assert!(open[7] < 1e-15, "{open:?}");
+            }
         }
     }
 }

@@ -86,7 +86,8 @@ pub struct GenericVehicle {
     pub antiroll_bar: bool,
     /// `fixed`: the chassis is fixed to the ground.
     pub fixed: bool,
-    /// Start as the compiled `Initialize`: [CarSpec::install].
+    /// Start as the compiled `Initialize`: [CarSpec::install]. `Generic_MultiLink` also has the compiled universal joints:
+    /// [crate::axle::MultiLinkSpec::compiled_quirks].
     pub compiled_quirks: bool,
 }
 

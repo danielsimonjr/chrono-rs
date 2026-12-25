@@ -5473,7 +5473,10 @@ The same generators then cover the Duro, Kraz (tractor and trailer), MTV (FMTV f
   (bodies within 1.7e-15, forces within 5.3e-14 of 1 kN or more). `SetRideHeight` of the C++ class has no effect after the
   constructor, and its `Initialize` gives the speed to the chassis body only; the port applies the first and moves every
   part, unless `compiled_quirks` is set. The compiled `ChShaftsDriveline4WD` also starts its driveshafts against the
-  sense of its gears.
+  sense of its gears. The compiled `ChMultiLink` puts the rounded axes of its universal joints into a quaternion that is
+  not normalized (`ChMultiLink.cpp:254-262` and `273-281`): the joints start open by up to 1e-4 and their axes are not at a
+  right angle. The port takes unit axes at a right angle, unless `compiled_quirks` is set
+  (`MultiLinkSpec::compiled_quirks`, `SuspensionSpec::with_compiled_quirks`, `addSuspension` with `compiledQuirks`).
   `generic::powertrain_classes` (`models.genericPowertrain`) names the parts of the 12 pairs of engine and transmission
   types. `install_powered` and `addSyncedWheeledVehicle` build five of them: `Generic_EngineShafts` with the automatic or
   manual transmission on shafts (the type AUTOMATIC_SIMPLE_CVT takes the automatic one), and `Generic_EngineSimple` or

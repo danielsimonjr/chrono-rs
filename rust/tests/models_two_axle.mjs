@@ -7,7 +7,7 @@ import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const TOLERANCE = 1e-14, FORCE = 5e-13, ROUNDED_AXES = { "Lateral-Chassis universal": 3e-7, "TL-Chassis universal": 3e-4 }, SPEED = 3;
+const TOLERANCE = 1e-14, FORCE = 5e-13, SPEED = 3;
 const lines = (await readFile(new URL("models-two-axle.csv", import.meta.url), "utf8")).trim().split("\n").map(l => l.split(","));
 const rows = (variant, kind) => lines.filter(r => r[0] === String(variant) && r[1] === kind).map(r => r.slice(2));
 const mesh = await readFile(new URL("../../data/vehicle/generic/tire/generic_tire_coarse.obj", import.meta.url), "utf8");
@@ -141,7 +141,7 @@ for (let variant = 0; variant < 12; variant++) {
             cylindrical: () => [norm(c.slice(0, 2)), norm(c.slice(2))], prismatic: () => [norm(c.slice(0, 2)), norm(c.slice(2))],
         }[kind]();
         check("violations", context, [v.position], [e[0]], 1, FORCE);
-        check(ROUNDED_AXES[joint] ? joint : "violations", context, [v.rotation], [e[1]], 1, ROUNDED_AXES[joint] ?? FORCE);
+        check("violations", context, [v.rotation], [e[1]], 1, FORCE);
         counts.V++;
     }
     assert.throws(() => car.suspension(2, 0), RangeError);
@@ -202,6 +202,16 @@ for (const variant of [0, 3]) {
     assert.ok(Math.abs(norm(velocity) - SPEED) < 1e-14);
     for (let id = 0; id < rows(variant, "B").length; id++)
         assert.ok(norm(world.state(id).velocity.map((x, k) => x - velocity[k])) < 1e-14);
+}
+
+// The universal joints of the multi-link start closed, and open with the rounded axes of the compiled class.
+for (const compiledQuirks of [false, true]) {
+    const options = { front: "multiLink", rear: "multiLink", steering: "rackPinion", drive: "awd", brake: "simple", compiledQuirks };
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const open = system.addTwoAxleModel("Generic_Vehicle", options).debugLog().constraints
+        .filter(c => c.name.endsWith("-Chassis universal")).map(c => c.rotation);
+    assert.equal(open.length, 8);
+    assert.ok(compiledQuirks ? Math.max(...open) > 1e-5 : Math.max(...open) < 1e-15, String(open));
 }
 
 const generic = choice(3)[1];
