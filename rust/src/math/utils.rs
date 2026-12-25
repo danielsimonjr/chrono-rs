@@ -115,6 +115,46 @@ fn length(a: Vec3) -> f64 {
     dot(a, a).sqrt()
 }
 
+/// ClosestLinesPoints of ChUtilsGeometry.h: the closest points `pa` and `pb` of the infinite
+/// lines through `p1`, `p2` and through `p3`, `p4`, and their parameters `ua` and `ub` (0 at the
+/// first point, 1 at the second), as `(pa, pb, ua, ub)`. None, where the C++ returns false, for a
+/// segment whose components are all below 1e-20 in magnitude and for parallel lines whose
+/// determinant is below 1e-20. Nearly parallel lines above that threshold give large parameters,
+/// as in C++.
+pub fn closest_lines_points(
+    p1: Vec3,
+    p2: Vec3,
+    p3: Vec3,
+    p4: Vec3,
+) -> Option<(Vec3, Vec3, f64, f64)> {
+    const EPS: f64 = 1e-20;
+    let small = |v: Vec3| v.x.abs() < EPS && v.y.abs() < EPS && v.z.abs() < EPS;
+    let p12 = Vec3::new(p2.x - p1.x, p2.y - p1.y, p2.z - p1.z);
+    if small(p12) {
+        return None;
+    }
+    let p34 = Vec3::new(p4.x - p3.x, p4.y - p3.y, p4.z - p3.z);
+    if small(p34) {
+        return None;
+    }
+    let p31 = Vec3::new(p1.x - p3.x, p1.y - p3.y, p1.z - p3.z);
+    let d3134 = dot(p31, p34);
+    let d3412 = dot(p34, p12);
+    let d3112 = dot(p31, p12);
+    let d3434 = dot(p34, p34);
+    let d1212 = dot(p12, p12);
+    let denom = d1212 * d3434 - d3412 * d3412;
+    if denom.abs() < EPS {
+        return None;
+    }
+    let numer = d3134 * d3412 - d3112 * d3434;
+    let ua = numer / denom;
+    let ub = (d3134 + d3412 * ua) / d3434;
+    let pa = Vec3::new(p1.x + ua * p12.x, p1.y + ua * p12.y, p1.z + ua * p12.z);
+    let pb = Vec3::new(p3.x + ub * p34.x, p3.y + ub * p34.y, p3.z + ub * p34.z);
+    Some((pa, pb, ua, ub))
+}
+
 /// PointLineDistance of ChUtilsGeometry.h: the distance from `b` to the
 /// line through `a1` and `a2`, the parameter `u` of the projection
 /// (0 at `a1`, 1 at `a2`) and whether it falls in the segment. As in C++

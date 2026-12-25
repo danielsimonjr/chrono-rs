@@ -2,7 +2,8 @@
 // single-precision sums, products, quotients and minima: tolerance zero.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { combineContactMaterials, createContactMaterial, defaultContactMaterial } from "../web/chrono.mjs";
+import { combineContactMaterials, contactMaterialMethod, createContactMaterial, defaultCompositeMaterial,
+    defaultContactMaterial } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -44,8 +45,22 @@ for (const [n, row] of rows.entries()) {
             close("created SMC", Object.values(await createContactMaterial(module, "smc", d)),
                 row.slice(at + 11, at + 25));
         }
+        // GetContactMethod of the default and created materials, as codes 0 and 1.
+        const methods = [];
+        for (const created of [false, true])
+            for (const m of ["nsc", "smc"]) methods.push(await contactMaterialMethod(module, m, { created }));
+        const order = methods.map(m => +(m === "smc"));
+        assert.deepEqual(order, row.slice(95));
+    } else if (row[0] === 3) {
+        // ChContactMaterialCompositeNSC() and ChContactMaterialCompositeSMC().
+        const zeros = [...Object.values(await defaultCompositeMaterial(module, "nsc")),
+            ...Object.values(await defaultCompositeMaterial(module, "smc"))];
+        close("composite defaults", zeros, row.slice(4));
     }
 }
+await assert.rejects(contactMaterialMethod(module, "fea"), RangeError);
+await assert.rejects(contactMaterialMethod(module, "nsc", { created: 1 }), RangeError);
+await assert.rejects(defaultCompositeMaterial(module, "NSC"), RangeError);
 
 // The default material combined with itself; omitted fields take the defaults.
 const both = await combineContactMaterials(module, "smc");
@@ -87,6 +102,17 @@ assert.equal(wasm.contact_material_default(2), -1);
 write([1, 2, 3]);
 assert.equal(wasm.contact_material_create(0), -1);
 assert.equal(wasm.contact_material_create(7), -1);
+// Unknown methods and kinds of the default objects, over and over, keep the memory.
+{
+    const memory = wasm.memory.buffer.byteLength;
+    for (let i = 0; i < 1000; i++) {
+        for (const [kind, code] of [[0, 2], [1, 2], [2, 0], [0xffffffff, 1], [0, 0xffffffff]])
+            assert.equal(wasm.contact_material_method(kind, code), -1);
+        for (const code of [2, 0xffffffff]) assert.equal(wasm.contact_material_composite_default(code), -1);
+        assert.deepEqual([0, 1].map(code => wasm.contact_material_composite_default(code)), [11, 13]);
+    }
+    assert.equal(wasm.memory.buffer.byteLength, memory);
+}
 console.log(`core-contact-material: ${rows.length} rows, Wasm matches`);
 
 // ChSystem::GetContactMethod of a system through the same module.

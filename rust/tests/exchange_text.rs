@@ -46,6 +46,34 @@ fn writer_csv_text_equals_cpp() {
     );
 }
 
+#[test]
+fn writer_csv_set_delimiter_equals_cpp() {
+    let mut csv = CsvWriter::new(",").unwrap();
+    csv.int(1).unwrap().real(2.5).unwrap();
+    csv.set_delimiter(" ; ").unwrap();
+    assert_eq!(csv.delimiter(), " ; ");
+    let delimiter = csv.delimiter().to_owned();
+    csv.int(3)
+        .unwrap()
+        .text(&delimiter)
+        .unwrap()
+        .endl()
+        .unwrap();
+    // A refused delimiter leaves the writer as it was.
+    let before = csv.as_text().to_owned();
+    for bad in ["", "a\nb", "12345678901234567"] {
+        assert!(csv.set_delimiter(bad).is_none());
+        assert_eq!(csv.delimiter(), " ; ");
+        assert_eq!(csv.as_text(), before);
+    }
+    csv.set_delimiter("|").unwrap();
+    csv.int(4).unwrap().text("x").unwrap().endl().unwrap();
+    assert_eq!(
+        csv.file_text("h"),
+        include_str!("exchange-writer-csv-delimiter.txt")
+    );
+}
+
 fn mesh_parts() -> (Vec<Vec3>, Vec<Vec3>, Vec<[usize; 3]>) {
     (
         vec![
