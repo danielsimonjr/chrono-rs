@@ -183,17 +183,14 @@ pub extern "C" fn cosim_wheeled_state() -> usize {
         .map_or(0, publish)
 }
 
-/// `SetDriver` with a `ChDataDriver` of `count` entries from DATA (time in s,
-/// steering, throttle, braking, clutch per entry), sorted by time. False,
-/// with the node unchanged, without a node, for another DATA length, more
-/// than 2^18 entries, no entry or a non-finite value.
-#[no_mangle]
-pub extern "C" fn cosim_wheeled_driver(count: u32) -> bool {
+/// A `ChDataDriver` of `count` entries from DATA, as [cosim_wheeled_driver] reads
+/// them. None for a table that it refuses.
+pub(super) fn table_driver(count: u32) -> Option<DataDriverInputs> {
     let count = count as usize;
     if count == 0 || count > MAX_DATA_ENTRIES {
-        return false;
+        return None;
     }
-    let Some(driver) = DATA.with_borrow(|data| {
+    DATA.with_borrow(|data| {
         if data.len() != 5 * count {
             return None;
         }
@@ -212,7 +209,16 @@ pub extern "C" fn cosim_wheeled_driver(count: u32) -> bool {
             })
             .collect();
         DataDriver::new(entries).map(DataDriverInputs::new)
-    }) else {
+    })
+}
+
+/// `SetDriver` with a `ChDataDriver` of `count` entries from DATA (time in s,
+/// steering, throttle, braking, clutch per entry), sorted by time. False,
+/// with the node unchanged, without a node, for another DATA length, more
+/// than 2^18 entries, no entry or a non-finite value.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_driver(count: u32) -> bool {
+    let Some(driver) = table_driver(count) else {
         return false;
     };
     NODE.with_borrow_mut(|node| match node.as_mut() {

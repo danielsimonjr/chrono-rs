@@ -41,6 +41,11 @@ pub(super) fn with_node<R>(f: impl FnOnce(&RigReplayNode) -> Option<R>) -> Optio
     NODE.with_borrow(|n| f(&n.as_ref()?.0))
 }
 
+/// [with_node] on the node itself, to set it up before its initialization.
+pub(super) fn with_node_mut<R>(f: impl FnOnce(&mut RigReplayNode) -> Option<R>) -> Option<R> {
+    NODE.with_borrow_mut(|n| f(&mut n.as_mut()?.0))
+}
+
 fn status(r: Result<(), CosimError>) -> i32 {
     match r {
         Ok(()) => 0,

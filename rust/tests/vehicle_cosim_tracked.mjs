@@ -122,11 +122,11 @@ await assert.rejects(createCosimTrackedRank(wasm, trace, 0, vehicle, { ...padded
 const fields = kind => rows.find(l => l.startsWith(kind)).slice(2).split(",");
 const writer = await createCosimTrackedRank(wasm, trace, 0, vehicle, files, { location: [-5, 0, 0.5] });
 assert.throws(() => writer.output()); // no position yet
-writer.initialize();
-// The receives of the initialization take the recorded messages (columns: rank, call, op, peer, tag, datatype, count, values).
-const received = rows.filter(l => l.startsWith("M,0,")).map(l => l.split(",").slice(3).map(Number)).filter(r => r[0] === 1);
-for (let op = writer.poll(); op !== null; op = writer.poll()) {
-    if (op.kind === "gather") writer.deliverGathered([1, 2]);
+// The receives of a node take the recorded messages (columns: rank, call, op, peer, tag, datatype, count, values).
+const messages = rows.filter(l => l.startsWith("M,0,")).map(l => l.split(",").slice(3).map(Number));
+const recorded = () => messages.filter(r => r[0] === 1);
+const feed = (node, received) => { for (let op = node.poll(); op !== null; op = node.poll()) {
+    if (op.kind === "gather") node.deliverGathered([1, 2]);
     if (op.kind !== "recv") continue;
     const [, peer, tag, datatype, , ...values] = received.shift();
     assert.deepEqual([op.source, op.tag, op.datatype], [peer, tag, datatype]);
@@ -135,8 +135,57 @@ for (let op = writer.poll(); op !== null; op = writer.poll()) {
     new DataView(frame.buffer).setInt32(0, tag, true);
     frame[4] = datatype;
     frame.set(payload, 5);
-    writer.deliver(peer, frame);
+    node.deliver(peer, frame);
+} };
+writer.initialize();
+feed(writer, recorded());
+// GetTrackShoeBody: the locations of the 63 and 64 shoes that the compiled node sent.
+const places = messages.find(r => r[0] === 0 && r[4] === 3 * 127).slice(5);
+for (let k = 0; k < 127; k++) {
+    const body = k < 63 ? writer.shoeBody(0, k) : writer.shoeBody(1, k - 63);
+    assert.equal(body.mass, 18.02);
+    body.position.forEach((x, j) => assert.ok(Math.abs(x - places[3 * k + j]) <= POSE, `shoe ${k}: ${x}`));
 }
+assert.throws(() => writer.shoeBody(0, 63), RangeError);
+assert.throws(() => writer.shoeBody(2, 0), RangeError);
+// SetDriver, SetChassisFixed and AttachDrawbarPullRig: what the node passed to its vehicle at the refused step 0.
+const stepped = async more => {
+    const node = await createCosimTrackedRank(wasm, trace, 0, vehicle, files, { location: [-5, 0, 0.5], ...more });
+    assert.throws(() => node.vehicleState(), RangeError);
+    const received = recorded();
+    node.initialize();
+    feed(node, received);
+    const before = node.vehicleState();
+    node.synchronize(0, 0);
+    feed(node, received);
+    assert.throws(() => node.advance(1e-3));
+    return [before, node.vehicleState()];
+};
+const chassis = messages.find(r => r[0] === 0 && r[2] === 0 && r[3] === 2 && r[4] === 3).slice(5);
+const rest = { chassisFixed: false, drivelineConnected: true, sprocketSpeed: null, steering: 0, throttle: 0, braking: 0 };
+const [placed, free] = (await stepped({})).map(({ chassis: c, ...state }) => {
+    c.forEach((x, j) => assert.ok(Math.abs(x - chassis[j]) <= POSE, `chassis ${x}`));
+    return state;
+});
+assert.deepEqual([placed, free], [rest, { ...rest, throttle: 0.5 }]); // throttle 0.5 without a driver
+// The inputs of a driver come before its synchronization: those of its constructor at step 0.
+const driver = [[0, 0.25, 0.75, 0.125, 0], [1, 0.25, 0.75, 0.125, 0]];
+const [, driven] = await stepped({ driver, chassisFixed: true });
+assert.deepEqual([driven.chassisFixed, driven.throttle, driven.steering], [true, 0, 0]);
+// The rig takes the place of the driver and drives the sprocket axles, whose speed starts at zero (the unit tests of
+// tracked_vehicle.rs hold the sign and the ramp); the driveline is disconnected at the initialization.
+const rig = { kind: "slip", actuation: "SET_ANG_VEL", baseVel: 2, slip: 0 };
+{
+    const [before, after] = await stepped({ driver, rig });
+    assert.deepEqual([before.drivelineConnected, before.sprocketSpeed], [false, null]);
+    assert.deepEqual([after.drivelineConnected, Math.abs(after.sprocketSpeed), after.throttle], [false, 0, 0]);
+    assert.notEqual(after.sprocketSpeed, null);
+}
+for (const bad of [{ driver: [] }, { driver: [[0, 0, NaN, 0, 0]] }, { chassisFixed: 1 }, { rig: { kind: "slip" } },
+    { rig: { ...rig, delay: -1 } }]) {
+    await assert.rejects(createCosimTrackedRank(wasm, trace, 0, vehicle, files, bad), RangeError, JSON.stringify(bad));
+}
+await assert.rejects(createCosimTrackedRank(wasm, trace, 1, vehicle, files, { driver }), RangeError);
 const text = writer.output([1, 0.5, 0.25, 0.125]);
 assert.equal(text.results, fields("R,").join("  ") + "  1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n");
 assert.equal(text.frame, fields("F,").join(" ") + " \n");

@@ -6,6 +6,7 @@
 //! rig motion and the terrain forces from the trace and compute the rest; the
 //! messages of every rank must equal the C++ messages byte for byte, in order,
 //! in one loop and over threads. vehicle-cosim-dbp.csv checks the rig logic.
+use chrono_rs::math::Vec3;
 use chrono_rs::vehicle_cosim::replay::{self, rig_replay, Recorder, ReplayTire, Trace, Traffic};
 use chrono_rs::vehicle_cosim::*;
 use std::time::Duration;
@@ -288,6 +289,22 @@ fn rigid_tire_geometry_from_its_files() {
     );
     tire.compiled_quirks = true;
     assert_eq!(tire.mass(), 0.);
+    // InitializeTire places the spindle at the initial location: the vertices
+    // of the first frame are those of the mesh moved there.
+    tire.initialize_tire(Vec3::new(1., -2., 0.5)).unwrap();
+    assert!(tire.initialize_tire(Vec3::new(f64::NAN, 0., 0.)).is_err());
+    let state = tire.output().unwrap().mesh_state;
+    let row: Vec<f64> = state
+        .lines()
+        .nth(2)
+        .unwrap()
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let first = tire.mesh().vertices[0] + Vec3::new(1., -2., 0.5);
+    for (a, b) in row.iter().zip([first.x, first.y, first.z]) {
+        assert!((a - b).abs() < 1e-5, "{a} for {b}, printed with six digits");
+    }
     // Mean triangle area per vertex: summed over vertices with their triangle
     // counts it gives three times the surface area.
     let mesh = tire.mesh();

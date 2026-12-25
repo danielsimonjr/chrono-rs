@@ -34340,6 +34340,12 @@ export async function createCosimNodeTools(source) {
     };
 }
 
+// The entries [time, steering, throttle, braking, clutch] of a ChDataDriver.
+function checkDriverEntries(entries) {
+    check(Array.isArray(entries) && entries.length > 0 && entries.length <= 2 ** 18);
+    check(entries.every(e => Array.isArray(e) && e.length === 5 && e.every(Number.isFinite)));
+}
+
 // The numbers of a drawbar-pull rig of createCosimWheeledVehicle and createCosimRigNode for the Wasm exports.
 function cosimDrawbarRig(rig) {
     const { kind, dbpWindow = 0.1, slipWindow = 0.1, delay = 0.2, ramp = 0.5, compiledQuirks = false } = rig ?? {};
@@ -34455,8 +34461,7 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
         },
         state: () => cosimWheeledState(Array.from(geometryResult(wasm, wasm.cosim_wheeled_state()))),
         setDriver(entries) {
-            check(Array.isArray(entries) && entries.length > 0 && entries.length <= 2 ** 18);
-            check(entries.every(e => Array.isArray(e) && e.length === 5 && e.every(Number.isFinite)));
+            checkDriverEntries(entries);
             writeVectors(wasm, wasm.mesh_values, entries.flat());
             check(wasm.cosim_wheeled_driver(entries.length));
         },
@@ -35066,9 +35071,14 @@ export async function replayTrackedVehicle(source, trace, vehicleJSON, files, { 
 // for one Web Worker per rank: rank 0 ChVehicleCosimTrackedVehicleNode with the vehicle of `vehicleJSON` and `files`
 // (as replayTrackedVehicle) at `location` with `yaw`, rank 1 the replay of the recorded terrain rank. It returns the
 // interface of createCosimReplay (initialize, synchronize, advance, poll, deliver, deliverGathered, errorsSoFar) and, on
-// rank 0, output(timers) with the text of OnOutputData. The
+// rank 0, output(timers) with the text of OnOutputData. chassisFixed is SetChassisFixed, rig (as for
+// createCosimWheeledVehicle) AttachDrawbarPullRig and driver, entries [time, steering, throttle, braking, clutch],
+// SetDriver with a ChDataDriver. After the initialization of rank 0, vehicleState() gives what the node passed to its
+// vehicle: { chassisFixed, drivelineConnected, sprocketSpeed (rad/s, null unless a rig drives the axles), steering,
+// throttle, braking, chassis (the center of mass, m) }, and shoeBody(side, shoe) the body of GetTrackShoeBody:
+// { mass (kg), position (m), rotation }, side 0 left or 1 right. The
 // port has no stepped tracked vehicle: rank 0 refuses the advance after the exchange of step 0.
-export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3 } = {}) {
+export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3, chassisFixed = false, rig, driver } = {}) {
     const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
     check((rank === 0 || rank === 1) && text(trace) && text(vehicleJSON) && files && typeof files === "object");
     check(Array.isArray(location) && location.length === 3 && location.every(Number.isFinite) && Number.isFinite(yaw));
@@ -35079,9 +35089,30 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
     }
     const wasm = await instantiate(source);
     writeText(wasm, fields.join("\0"));
+    check(typeof chassisFixed === "boolean" && (rank === 0 || !(chassisFixed || rig || driver)));
     check(wasm.cosim_tracked_open(rank, ...location, yaw, stepSize));
+    if (rank === 0) check(wasm.cosim_tracked_configure(chassisFixed, ...cosimDrawbarRig(rig)));
+    if (driver !== undefined) {
+        checkDriverEntries(driver);
+        writeVectors(wasm, wasm.mesh_values, driver.flat());
+        check(wasm.cosim_tracked_driver(driver.length));
+    }
     return {
         ...cosimRank(wasm, rank),
+        vehicleState() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_state()));
+            check(v.length === 10);
+            return {
+                chassisFixed: v[0] === 1, drivelineConnected: v[1] === 1, sprocketSpeed: v[2] === 1 ? v[3] : null,
+                steering: v[4], throttle: v[5], braking: v[6], chassis: v.slice(7, 10),
+            };
+        },
+        shoeBody(side, shoe) {
+            check((side === 0 || side === 1) && Number.isInteger(shoe) && shoe >= 0 && shoe < 2 ** 31);
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_shoe(side, shoe)));
+            check(v.length === 8);
+            return { mass: v[0], position: v.slice(1, 4), rotation: v.slice(4, 8) };
+        },
         // OnOutputData of rank 0: { results, frame } with the line of results.dat (solver timers `timers`, s) and the
         // frame file simulation/data_N.dat.
         output(timers = [0, 0, 0, 0]) {
