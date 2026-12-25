@@ -505,9 +505,7 @@ fn refused_options_leave_the_model_unchanged() {
     assert_eq!(m, before);
     assert!(m.set_ancf_num_elements(64, 1));
     // Options that the port does not build: the system stays unchanged.
-    let refused: [fn(&mut TrackedModel); 4] = [
-        |m| m.set_contact_method(ContactMethod::Smc),
-        |m| m.set_chassis_collision_type(ChassisCollision::Primitives),
+    let refused: [fn(&mut TrackedModel); 2] = [
         |m| {
             m.set_track_shoe_type(TrackShoeType::BandAncf);
         },

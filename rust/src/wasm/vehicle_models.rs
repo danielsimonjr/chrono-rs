@@ -467,6 +467,94 @@ pub extern "C" fn vehicle_model_tracked_belt(side: u32) -> usize {
     })
 }
 
+/// The contact setup that `Initialize` of the tracked wrapper of INPUT makes
+/// ([crate::vehicle_models::tracked_model::TrackedModel::chassis_collision_model]
+/// and `contact_materials`), with the options of [vehicle_model_tracked] and
+/// behind them, after a byte 1, the text of the Wavefront file of the chassis
+/// hulls. DATA receives the contact method (0 NSC, 1 SMC) and the shape count,
+/// the family (-1 without a model), the family group and the mask of the
+/// chassis; per shape its type (0 box, 1 convex hull), side lengths (m; 0 for a
+/// hull), position (m), rotation e0 e1 e2 e3, material, point count and
+/// points (m); then per material of a track the side (0 left, 1 right), the
+/// kind (1 sprocket, 3 idler wheel, 5 road wheel, 6 roller, 7 shoe, 8 shoe
+/// against the sprocket), the index of the part (of the contact shape for a
+/// shoe) and the material. A material is its friction, restitution, Young
+/// modulus (Pa), Poisson ratio, kn, gn, kt and gt; the last six are -1 in an
+/// NSC system. Returns the number of values, or 0 with DATA unchanged for
+/// refused options.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_contact() -> usize {
+    use crate::collision::ShapeGeometry;
+    use crate::physics::contact_material::{ContactMaterial, ContactMethod};
+    fn numbers(m: &ContactMaterial) -> [f64; 8] {
+        let (f, rest) = match m {
+            ContactMaterial::Nsc(m) => (m.friction, [-1.; 6]),
+            ContactMaterial::Smc(m) => (
+                m.friction,
+                [m.young_modulus, m.poisson_ratio, m.kn, m.gn, m.kt, m.gt],
+            ),
+        };
+        let mut out = [0.; 8];
+        out[..2].copy_from_slice(&[f.static_friction, f.restitution]);
+        out[2..].copy_from_slice(&rest);
+        out.map(f64::from)
+    }
+    let row = INPUT.with_borrow(|bytes| {
+        let (model, vis) = read_tracked(std::str::from_utf8(bytes).ok()?)?;
+        if !vis.is_empty() {
+            return None;
+        }
+        let method = model.options().contact_method;
+        let chassis = model.chassis_collision_model(method).ok()?;
+        let mut out = vec![f64::from(method == ContactMethod::Smc)];
+        out.extend(chassis.as_ref().map_or([0., -1., 0., 0.], |m| {
+            let count = m.num_shapes() as f64;
+            [
+                count,
+                f64::from(m.family()),
+                f64::from(m.family_group()),
+                f64::from(m.family_mask()),
+            ]
+        }));
+        for s in chassis.iter().flat_map(|m| m.shape_instances()) {
+            let (code, size, points) = match s.shape.geometry() {
+                ShapeGeometry::Box(Some(b)) => (0., b.lengths(), &[][..]),
+                ShapeGeometry::ConvexHull(points) => (1., crate::math::Vec3::ZERO, &points[..]),
+                _ => return None,
+            };
+            let (p, q) = (s.frame.position, s.frame.rotation);
+            out.extend([code, size.x, size.y, size.z, p.x, p.y, p.z]);
+            out.extend([q.w, q.x, q.y, q.z]);
+            out.extend(numbers(s.shape.material()?));
+            out.push(points.len() as f64);
+            out.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
+        }
+        for side in 0..2 {
+            let m = model.contact_materials(side)?;
+            let mut add = |kind: f64, list: &[_]| {
+                list.iter().enumerate().try_for_each(|(i, m)| {
+                    let m: &crate::physics::contact_material::ContactMaterialData = m;
+                    out.extend([side as f64, kind, i as f64]);
+                    out.extend(numbers(&m.create_material(method)?));
+                    Some(())
+                })
+            };
+            add(1., &[m.sprocket])?;
+            add(3., &[m.idler_wheel])?;
+            add(5., &m.road_wheels)?;
+            add(6., &m.rollers)?;
+            add(7., &m.shoe)?;
+            add(8., &[m.shoe_sprocket])?;
+        }
+        Some(out)
+    });
+    row.map_or(0, |values| {
+        let n = values.len();
+        super::geometry::DATA.with(|d| d.replace(values));
+        n
+    })
+}
+
 /// [crate::vehicle_models::tracked_model::InstalledTracked::visual_shapes]:
 /// build and `Initialize` the tracked wrapper of INPUT as
 /// [vehicle_model_tracked] does, give its subsystems the visualization types
@@ -581,8 +669,16 @@ pub(super) fn read_tracked(
         "visRoller",
         "visTrackShoe",
     ];
-    let (name, fields) = read_options(text)?;
+    // A Wavefront file with the hulls of the chassis can follow the options.
+    let (options, hulls) = match text.split_once('\u{1}') {
+        Some((options, hulls)) => (options, Some(hulls)),
+        None => (text, None),
+    };
+    let (name, fields) = read_options(options)?;
     let mut model = TrackedModel::new(name)?;
+    if hulls.is_some_and(|obj| !model.set_chassis_hulls(obj)) {
+        return None;
+    }
     let mut frame = model.options().init_position;
     let mut vis = Vec::new();
     for (key, numbers) in fields {

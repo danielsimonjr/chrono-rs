@@ -20,6 +20,7 @@ mod drive;
 mod idler;
 mod inertia;
 mod json;
+mod materials;
 mod record;
 mod rig_dynamics;
 mod shoe;
@@ -65,6 +66,8 @@ pub use drive::{
 };
 pub use idler::{CarrierPose, Idler, Tensioner};
 pub use inertia::PartInertia;
+pub(crate) use materials::material_data;
+pub use materials::TrackMaterials;
 pub use rig_dynamics::{RigDynamics, VEHICLE_BB_ITERATIONS};
 pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};

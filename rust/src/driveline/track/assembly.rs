@@ -209,6 +209,17 @@ fn joint(world: &mut System, joint: Option<Joint>) -> Option<usize> {
     Some(world.joints.len() - 1)
 }
 
+/// The material of each kind of body of an assembly, in any representation.
+pub(super) struct PartMaterials<T> {
+    pub sprocket: T,
+    pub road_wheels: Vec<T>,
+    pub idler_wheel: T,
+    pub rollers: Vec<T>,
+    pub shoe: T,
+    /// The connectors of a double-pin shoe or the webs of a band shoe.
+    pub link: Option<T>,
+}
+
 /// Round a material to the `float` values of Chrono.
 pub(super) fn float(m: Material) -> Material {
     let f = |v: Option<f64>| v.map(|v| f64::from(v as f32));
@@ -237,23 +248,39 @@ impl TrackAssembly {
             TrackShoe::DoublePin(shoe) => (first(&shoe.contact)?, Some(shoe.connector_material)),
             TrackShoe::Band(shoe) => (shoe.body_material, Some(shoe.body_material)),
         };
-        let mut set = |id: usize, m: Material| -> Option<()> {
+        let materials = PartMaterials {
+            sprocket: parts.sprocket.material,
+            road_wheels: parts.suspensions.iter().map(|s| s.wheel.material).collect(),
+            idler_wheel: parts.idler_wheel.material,
+            rollers: parts.rollers.iter().map(|p| p.material).collect(),
+            shoe,
+            link,
+        };
+        self.each_material(&materials, |id, m| {
             world.body_mut(id)?.material = float(m);
             Some(())
-        };
-        set(self.sprocket, parts.sprocket.material)?;
-        for (&w, s) in self.road_wheels.iter().zip(&parts.suspensions) {
-            set(w, s.wheel.material)?;
+        })
+    }
+
+    /// Call `set` with each body that has contacts and its material.
+    pub(super) fn each_material<T: Copy>(
+        &self,
+        parts: &PartMaterials<T>,
+        mut set: impl FnMut(usize, T) -> Option<()>,
+    ) -> Option<()> {
+        set(self.sprocket, parts.sprocket)?;
+        for (&w, &m) in self.road_wheels.iter().zip(&parts.road_wheels) {
+            set(w, m)?;
         }
-        set(self.idler_wheel, parts.idler_wheel.material)?;
-        for (&r, p) in self.rollers.iter().zip(&parts.rollers) {
-            set(r, p.material)?;
+        set(self.idler_wheel, parts.idler_wheel)?;
+        for (&r, &m) in self.rollers.iter().zip(&parts.rollers) {
+            set(r, m)?;
         }
         for &s in &self.shoes {
-            set(s, shoe)?;
+            set(s, parts.shoe)?;
         }
         for &c in self.connectors.iter().flatten() {
-            set(c, link?)?;
+            set(c, parts.link?)?;
         }
         Some(())
     }

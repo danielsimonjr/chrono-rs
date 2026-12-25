@@ -28,12 +28,13 @@ use super::geometry::CosimGeometry;
 use super::nodes::{TerrainNode, TrackedMbs, TrackedMbsNode, VehicleDriver};
 use super::replay::{traffic_error, Recorder, Trace, TraceTerrain, Traffic};
 use super::{serial, BodyState, CosimError, TerrainForce};
+use crate::driveline::track::material_data;
 use crate::driveline::track::{
     BodyKind, ShapeKind, SprocketProfile, TrackShoe, TrackedVehicleDescription, TrackedVehicleParts,
 };
 use crate::driver::DriverInputs;
 use crate::math::{Frame, Quat, Vec3};
-use crate::mbs_yaml::utils::{BoxShape, ContactMaterial, SphereShape};
+use crate::mbs_yaml::utils::{BoxShape, SphereShape};
 use crate::vehicle_json::Object;
 
 /// The `ChTrackedVehicle` calls of `ChVehicleCosimTrackedVehicleNode`; side 0
@@ -250,33 +251,6 @@ impl<V: TrackedVehicleModel> TrackedMbs for TrackedVehicleNode<V> {
         self.dbp_motor = Some(motor);
         Ok(())
     }
-}
-
-/// `ReadMaterialInfoJSON` into `ChContactMaterialData` (single precision):
-/// friction and restitution, then the optional Young modulus and Poisson
-/// ratio and the optional normal and tangential coefficients, with the
-/// defaults of `ChContactMaterialData`.
-fn material_data(o: &Object) -> Option<ContactMaterial> {
-    let d = ContactMaterial::default();
-    let f = |x: f64| x as f32;
-    let mut m = ContactMaterial {
-        mu: f(o.number("Coefficient of Friction")?),
-        cr: f(o.number("Coefficient of Restitution")?),
-        ..d
-    };
-    if o.contains("Properties") {
-        let p = o.object("Properties")?;
-        m.young = f(p.number("Young Modulus")?);
-        m.poisson = f(p.number("Poisson Ratio")?);
-    }
-    if o.contains("Coefficients") {
-        let c = o.object("Coefficients")?;
-        m.kn = f(c.number("Normal Stiffness")?);
-        m.gn = f(c.number("Normal Damping")?);
-        m.kt = f(c.number("Tangential Stiffness")?);
-        m.gt = f(c.number("Tangential Damping")?);
-    }
-    Some(m)
 }
 
 /// A tracked vehicle of the port's `TrackedVehicle` parts at its initialized

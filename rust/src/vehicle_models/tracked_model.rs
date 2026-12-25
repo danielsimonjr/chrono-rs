@@ -28,7 +28,7 @@
 //! `SetCollisionSystemType` chooses a collision back-end that the contact
 //! detection of [System] replaces. What the port does not build,
 //! [TrackedModel::initialize] refuses with [TrackedModelError] and leaves the
-//! system unchanged: SMC contact, chassis contact shapes, the ANCF band track
+//! system unchanged: the ANCF band track
 //! (`TrackShoeType::BAND_ANCF`), whose bodies and belts
 //! [TrackedModel::vehicle_parts] and [TrackedModel::ancf_belt] give without
 //! a system that steps them, and two double-pin connectors without track
@@ -43,17 +43,22 @@ use super::{
 pub use crate::driveline::track::{AncfElementType, MAX_ANCF_ELEMENTS};
 use crate::{
     chassis::Chassis,
+    collision::{CollisionModel, ModelDefaults},
     coupled::Couplings,
     driveline::track::{
         AncfBelt, AncfContact, BandWeb, DoublePinTopology, TrackAssembly, TrackAssemblyDescription,
-        TrackDriveline, TrackShoe, TrackedVehicleDescription, TrackedVehicleParts, VisualSelection,
-        VEHICLE_BB_ITERATIONS,
+        TrackDriveline, TrackMaterials, TrackShoe, TrackedVehicleDescription, TrackedVehicleParts,
+        VisualSelection, VisualShape, VEHICLE_BB_ITERATIONS,
     },
     joints::Solver,
     math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
-    physics::{contact_material::ContactMethod, BbContactSettings, Nsc, System},
+    physics::{
+        contact_material::{ContactMaterialData, ContactMethod},
+        BbContactSettings, Nsc, Smc, System,
+    },
     shaft::{checkpoint::Train, Shaft},
+    utils::body_geometry::{BodyGeometry, BoxShape, ConvexHullsShape},
 };
 
 /// `TrackShoeType` of ChSubsysDefs.h.
@@ -195,12 +200,16 @@ pub enum TrackedModelError {
     Invalid,
 }
 
+/// Largest text of [TrackedModel::set_chassis_hulls] in bytes.
+pub const MAX_HULLS_TEXT: usize = 1 << 18;
+
 /// A tracked wrapper class and its options, before `Initialize`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TrackedModel {
     classes: &'static TrackedClasses,
     options: TrackedOptions,
     compiled_quirks: bool,
+    hulls: Option<ConvexHullsShape>,
 }
 
 /// The classes that [TrackedModel::initialize] builds.
@@ -232,6 +241,7 @@ impl TrackedModel {
             classes,
             options: TRACKED_DEFAULTS,
             compiled_quirks: false,
+            hulls: None,
         })
     }
 
@@ -264,7 +274,9 @@ impl TrackedModel {
         self.classes.m113_setters
     }
 
-    /// `SetContactMethod`.
+    /// `SetContactMethod`: the kind of system that [TrackedModel::initialize]
+    /// makes, `ChSystemNSC` or `ChSystemSMC`. [TrackedModel::initialize_in]
+    /// takes the method of its system.
     pub fn set_contact_method(&mut self, method: ContactMethod) {
         self.options.contact_method = method;
     }
@@ -274,9 +286,87 @@ impl TrackedModel {
         self.options.chassis_fixed = fixed;
     }
 
-    /// `SetChassisCollisionType`.
+    /// `SetChassisCollisionType`: the shapes of
+    /// [TrackedModel::chassis_collision_model]. `Hulls` needs
+    /// [TrackedModel::set_chassis_hulls].
     pub fn set_chassis_collision_type(&mut self, collision: ChassisCollision) {
         self.options.chassis_collision = collision;
+    }
+
+    /// The text of the Wavefront file with the convex hulls of the chassis,
+    /// which the compiled class reads itself: `M113/meshes/Chassis_Hulls.obj`
+    /// or `Marder/Hull.obj` of the vehicle data. False, with the model
+    /// unchanged, for more than [MAX_HULLS_TEXT] bytes, an invalid file or one
+    /// without faces.
+    pub fn set_chassis_hulls(&mut self, obj: &str) -> bool {
+        let hulls = (obj.len() <= MAX_HULLS_TEXT)
+            .then(|| ConvexHullsShape::from_wavefront(obj, 0))
+            .flatten()
+            .filter(|h| !h.hulls.is_empty());
+        let ok = hulls.is_some();
+        if ok {
+            self.hulls = hulls;
+        }
+        ok
+    }
+
+    /// The collision model that `Initialize` gives the chassis body in a system
+    /// of `method`, in the chassis reference frame: two boxes (`PRIMITIVES`) or
+    /// the convex hulls of the file (`HULLS`) with the default
+    /// `ChContactMaterialData`, in the chassis family 0, which does not collide
+    /// with the idlers, the track wheels and the rollers
+    /// (`ChTrackedVehicle::Initialize`). `None` for `NONE` and for `MESH`, which
+    /// the chassis classes ignore. `Invalid` for hulls without their file.
+    pub fn chassis_collision_model(
+        &self,
+        method: ContactMethod,
+    ) -> Result<Option<CollisionModel>, TrackedModelError> {
+        /// `VehicleCollisionFamily`: idlers, track wheels and rollers.
+        const EXCLUDED: [i32; 3] = [3, 4, 5];
+        let invalid = TrackedModelError::Invalid;
+        let mut geometry = BodyGeometry {
+            materials: vec![ContactMaterialData::default()],
+            ..BodyGeometry::default()
+        };
+        match self.options.chassis_collision {
+            ChassisCollision::None | ChassisCollision::Mesh => return Ok(None),
+            ChassisCollision::Hulls => geometry.coll_hulls.push(self.hulls.clone().ok_or(invalid)?),
+            ChassisCollision::Primitives => {
+                let class = match self.classes.m113_setters {
+                    true => "M113_Chassis",
+                    false => "Marder_Chassis",
+                };
+                let shapes = part_visuals(class, VisualizationType::Primitives).ok_or(invalid)?;
+                for shape in shapes.iter().flatten() {
+                    if let ModelShape::Primitive {
+                        shape: VisualShape::Box { frame, size },
+                        ..
+                    } = shape
+                    {
+                        let (p, q) = (frame.position, frame.rotation);
+                        geometry.coll_boxes.push(BoxShape::new(p, q, *size, 0));
+                    }
+                }
+            }
+        }
+        let mut model = ModelDefaults::for_system(method).model();
+        geometry
+            .create_collision_shapes(&mut model, Frame::IDENTITY, 0, method)
+            .ok_or(invalid)?;
+        for family in EXCLUDED {
+            if !model.disallow_collisions_with(family) {
+                return Err(invalid);
+            }
+        }
+        Ok(Some(model))
+    }
+
+    /// The contact materials of the parts of `side` (0 left, 1 right), with
+    /// the values of a smooth-contact system.
+    pub fn contact_materials(&self, side: usize) -> Option<TrackMaterials> {
+        let name = self.parts().ok()?.assemblies.get(side).copied()?;
+        let text = tracked_json(name, self.options.brake, self.compiled_quirks)?;
+        TrackAssemblyDescription::from_json(&text)?.contact_materials(super::json)
     }
 
     /// `SetBrakeType`.
@@ -616,15 +706,18 @@ impl TrackedModel {
     }
 
     /// `Initialize` of a wrapper constructed without a system: a new [System]
-    /// with gravity -9.81 m/s² along Z, NSC contact with full position
-    /// correction, the Barzilai-Borwein solver with 150 iterations and a
+    /// with gravity -9.81 m/s² along Z, the contact method of the options (NSC
+    /// contact with full position correction or the SMC defaults), the Barzilai-Borwein solver with 150 iterations and a
     /// contact recovery speed of 0.6 m/s, as `ChVehicle` sets them.
     pub fn initialize(&self) -> Result<TrackedVehicle, TrackedModelError> {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
-        world.set_nsc(Some(Nsc {
-            recovery: 1.,
-            ..Nsc::default()
-        }));
+        match self.options.contact_method {
+            ContactMethod::Nsc => world.set_nsc(Some(Nsc {
+                recovery: 1.,
+                ..Nsc::default()
+            })),
+            ContactMethod::Smc => world.set_smc(Some(Smc::default())),
+        };
         world.joint_solver = Solver::ChronoBb;
         let settings = BbContactSettings {
             max_iterations: VEHICLE_BB_ITERATIONS,
@@ -656,17 +749,16 @@ impl TrackedModel {
         links: &mut Couplings,
     ) -> Result<InstalledTracked, TrackedModelError> {
         let o = &self.options;
-        if o.contact_method != ContactMethod::Nsc {
-            return Err(TrackedModelError::Unsupported("SMC contact"));
-        }
-        if o.chassis_collision != ChassisCollision::None {
-            return Err(TrackedModelError::Unsupported("chassis contact shapes"));
-        }
         if o.shoe == TrackShoeType::BandAncf {
             return Err(TrackedModelError::Unsupported(
                 "ANCF band track in a system",
             ));
         }
+        let method = match world.smc() {
+            Some(_) => ContactMethod::Smc,
+            None => ContactMethod::Nsc,
+        };
+        let chassis_collision = self.chassis_collision_model(method)?;
         let parts = self.parts()?;
         let vehicle = self.vehicle_parts()?;
         let invalid = TrackedModelError::Invalid;
@@ -703,7 +795,14 @@ impl TrackedModel {
                 shaft,
             )
             .ok_or(invalid)?;
-            installed.set_materials(&mut w, track).ok_or(invalid)?;
+            match method {
+                ContactMethod::Nsc => installed.set_materials(&mut w, track),
+                ContactMethod::Smc => {
+                    let materials = self.contact_materials(side).ok_or(invalid)?;
+                    installed.set_smooth_materials(&mut w, &materials, &track.shoe)
+                }
+            }
+            .ok_or(invalid)?;
             l.add(installed.coupling, &w, &t).ok_or(invalid)?;
             tracks.push(installed);
         }
@@ -715,6 +814,7 @@ impl TrackedModel {
             parts,
             vehicle,
             chassis,
+            chassis_collision,
             tracks: [left, right],
             gyration: o.gyration,
             aerodynamic_drag: o.aerodynamic_drag,
@@ -732,6 +832,10 @@ pub struct InstalledTracked {
     pub vehicle: TrackedVehicleParts,
     /// The chassis (`GetChassis`, `GetChassisBody`).
     pub chassis: Chassis,
+    /// The collision model of the chassis body in its reference frame
+    /// ([TrackedModel::chassis_collision_model]). As for the shoes and the
+    /// wheels, the body itself has no shapes: the caller gives the contacts.
+    pub chassis_collision: Option<CollisionModel>,
     /// The left and right track assemblies.
     pub tracks: [TrackAssembly; 2],
     /// `SetGyrationMode` of the driveline.

@@ -39227,7 +39227,8 @@ function trackedFields(wasm, name, options) {
         suspensionBushings: "suspensionBushings", trackStiffness: "trackStiffness", gyration: "gyration",
         createTrack: "track", ancfCurvature: "ancfCurvature", compiledQuirks: "quirks" };
     const fields = [name];
-    for (const [key, value] of Object.entries(options)) {
+    const { chassisHulls, ...others } = options;
+    for (const [key, value] of Object.entries(others)) {
         if (Object.hasOwn(choices, key)) {
             const code = choices[key][1].indexOf(value);
             check(code >= 0);
@@ -39240,6 +39241,10 @@ function trackedFields(wasm, name, options) {
             check(Object.hasOwn(flags, key) && typeof value === "boolean");
             fields.push(`${flags[key]}=${value ? 1 : 0}`);
         }
+    }
+    if (chassisHulls !== undefined) {
+        check(typeof chassisHulls === "string" && chassisHulls.length > 0 && chassisHulls.length <= 1 << 18);
+        fields.push(`${fields.pop()}\u0001${chassisHulls}`);
     }
     return fields;
 }
@@ -39353,6 +39358,46 @@ export async function createVehicleModels(source) {
             const n = wasm.vehicle_model_tracked_belt(index);
             if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
             return ancfBelt(geometryResult(wasm, n));
+        },
+        // The contacts that SetContactMethod and SetChassisCollisionType set up, with the options of trackedModel:
+        // { contactMethod "nsc" | "smc", chassis, tracks }. chassis is null without shapes (chassisCollision "none" or
+        // "mesh"), else { family, familyGroup, familyMask, shapes: [{ type "box" | "hull", size, position, rotation,
+        // material, points }] } in the chassis reference frame (m). tracks [left, right] hold { sprocket, idlerWheel,
+        // roadWheels, rollers, shoe, shoeSprocket }: shoe lists the material of each contact shape and shoeSprocket
+        // meets the sprocket. A material is { friction, restitution } and in an SMC system also { youngModulus (Pa),
+        // poissonRatio, kn, gn, kt, gt }.
+        trackedModelContact(name, options = {}) {
+            check(typeof wasm.vehicle_model_tracked_contact === "function");
+            writeText(wasm, trackedFields(wasm, name, options).join("\0"));
+            const n = wasm.vehicle_model_tracked_contact();
+            if (n === 0) throw new RangeError(`tracked model ${name} refused its options`);
+            const d = Array.from(geometryResult(wasm, n));
+            let at = 0;
+            const take = count => d.slice(at, at += count);
+            const material = () => {
+                const [friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt] = take(8);
+                return { friction, restitution, ...(d[0] === 1 && { youngModulus, poissonRatio, kn, gn, kt, gt }) };
+            };
+            const [smc, count, family, familyGroup, familyMask] = take(5);
+            const shapes = Array.from({ length: count }, () => {
+                const [type] = take(1);
+                const shape = { type: ["box", "hull"][type], size: take(3), position: take(3), rotation: take(4),
+                    material: material(), points: [] };
+                const [points] = take(1);
+                for (let i = 0; i < points; i++) shape.points.push(take(3));
+                return shape;
+            });
+            const tracks = [0, 1].map(() => ({ sprocket: null, idlerWheel: null, roadWheels: [], rollers: [], shoe: [],
+                shoeSprocket: null }));
+            const keys = { 1: "sprocket", 3: "idlerWheel", 5: "roadWheels", 6: "rollers", 7: "shoe", 8: "shoeSprocket" };
+            while (at < n) {
+                const [side, kind] = take(3);
+                const track = tracks[side];
+                if (Array.isArray(track[keys[kind]])) track[keys[kind]].push(material());
+                else track[keys[kind]] = material();
+            }
+            return { contactMethod: smc === 1 ? "smc" : "nsc",
+                chassis: count === 0 ? null : { family, familyGroup, familyMask, shapes }, tracks };
         },
         // InstalledTracked::visual_shapes: the shapes that the Set*VisualizationType methods of the wrapper add
         // after Initialize, with visualization { chassis, sprocket, idler, suspension, idlerWheel, roadWheel,
