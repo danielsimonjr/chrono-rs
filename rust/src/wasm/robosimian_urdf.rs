@@ -13,7 +13,7 @@ use crate::{
     robot::{
         robosimian::{
             urdf::{RoboSimianFiles, RoboSimianUrdf, MAX_CHECKPOINT, MAX_MODEL},
-            Limb, LocomotionMode,
+            Limb, LocomotionMode, MAX_NAME,
         },
         shapes::ShapeForm,
         Phase,
@@ -89,6 +89,9 @@ pub extern "C" fn robosimian_urdf_text(what: u32, index: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn robosimian_urdf_output(mode: usize) -> bool {
     INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_NAME {
+            return false;
+        }
         let mode = LocomotionMode::ALL.get(mode).copied();
         with_robot(|robot| {
             let mode = mode?;

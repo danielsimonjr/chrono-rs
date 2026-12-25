@@ -101,8 +101,7 @@ const compiled = `SYSTEM\n${head[1]}\n${head[2]} ${head[3]}\n${rows(6).map(v => 
         near("rate", [...torso.velocity, ...torso.angularVelocity], v.slice(9, 15), bounds[1], out, 1);
         // Later a wheel takes one more contact point in another step, see the Rust test.
         wheels.forEach((w, i) => {
-            const force = v.slice(18 + 6 * i, 21 + 6 * i);
-            near("force", w.contactForce, force, early ? 0.02 : 0.55 * force[2], out, 2);
+            near("force", w.contactForce, v.slice(18 + 6 * i, 21 + 6 * i), early ? 0.02 : 100, out, 2);
         });
     }
     assert.equal(rows(7).length, 30);

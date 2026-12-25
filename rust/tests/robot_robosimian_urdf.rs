@@ -175,8 +175,9 @@ fn actuation_matches_the_compiled_motor_functions() {
 fn compiled_checkpoint() -> String {
     let head = &rows(5.)[0];
     let mut text = format!("SYSTEM\n{:e}\n{} {}\n", head[1], head[2], head[3]);
+    // The C++ writes right-aligned columns.
     for v in rows(6.) {
-        text += &format!("{:e}\n", v[3]);
+        text += &format!("{:>23e}\n", v[3]);
     }
     text
 }
@@ -297,14 +298,7 @@ fn steps_after_the_checkpoint_match_the_compiled_robot() {
             // rounding only: 2.4e-4 m, 2.8e-2 m/s and 112 N in these steps (SHIFT of robot-robosimian-urdf.sh).
             compare("late pose", &pose, &places, 1e-4, &mut late[0]);
             compare("late rate", &rate, &v[9..15], 1e-2, &mut late[1]);
-            for (a, b) in force
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .zip(forces.as_chunks::<3>().0)
-            {
-                compare("late force", a, b, 0.55 * b[2], &mut late[2]);
-            }
+            compare("late force", &force, &forces, 100., &mut late[2]);
         }
     }
     println!("robot-robosimian-urdf floor: 18 samples, largest errors {worst:?}, 12 late samples {late:?}");
@@ -466,7 +460,9 @@ fn rejections_leave_the_robot_unchanged() {
     }
     assert_eq!(picture(&robot), before);
     // Text after the states is the block of a C++ file.
-    robot.load_checkpoint(&format!("{good}3 1 2 3\n")).unwrap();
+    robot
+        .load_checkpoint(&format!("{good} \n1044 256 1 -6.4e-15 0 0\n"))
+        .unwrap();
     // A free root has states, a floor is another body.
     robot.fix_torso(false);
     assert!(robot.checkpoint().is_err() && robot.load_checkpoint(&good).is_err());
