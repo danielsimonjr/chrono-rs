@@ -498,7 +498,7 @@ fn a_collision_mesh_is_scaled_and_placed_once() {
     for (quirks, lo, hi) in [
         // The wedge of 0.4 x 0.1 x 0.15 m turned to Y.
         (false, Vec3::new(-0.1, 0., 1.), Vec3::new(0., 0.4, 1.15)),
-        // ChParserURDF.cpp:473: not scaled, turned by half a turn and lifted twice.
+        // ChParserURDF.cpp:462: not scaled, turned by half a turn and lifted twice.
         (true, Vec3::new(-0.2, -0.1, 2.), Vec3::new(0., 0., 2.15)),
     ] {
         let (parser, _) = populated(&text, quirks);
@@ -534,7 +534,7 @@ fn bounding_boxes_follow_the_link_frame() {
     // The child is at x = 1 and its wedge spans 0.9..1 x 0..0.4 x 1..1.15.
     assert!(near(made.visualization_box.min, -half));
     assert!(near(made.visualization_box.max, Vec3::new(1., 0.5, 1.15)));
-    // ChParserURDF.cpp:274: the boxes are moved by the centre of mass, 0.5 m along Y.
+    // ChParserURDF.cpp:275: the boxes are moved by the centre of mass, 0.5 m along Y.
     let (parser, _) = populated(&text, true);
     let made = parser.population().unwrap();
     assert!(near(made.collision_box.min, Vec3::new(-0.5, 0., -0.5)));
@@ -626,7 +626,7 @@ fn a_sole_centred_shape_reaches_the_contacts() {
 
 #[test]
 fn chains_of_links_without_inertia_end_at_one_body() {
-    // C++ reads a null body here (ChParserURDF.cpp:508).
+    // C++ reads a null body here (ChParserURDF.cpp:520).
     let text = "<robot name='chain'><link name='ground'/>
         <link name='a'><collision><geometry><sphere radius='1'/></geometry></collision></link>
         <link name='b'><collision><geometry><sphere radius='2'/></geometry></collision></link>

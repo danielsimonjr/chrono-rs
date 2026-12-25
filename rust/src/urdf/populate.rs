@@ -12,16 +12,16 @@
 //! The defaults follow the documentation of ChParserURDF.h and of the URDF elements. [Parser::set_compiled_quirks]
 //! selects what the class builds instead (ChParserURDF.cpp):
 //! * :490 the collision geometry of a body is that of the last link merged into it;
-//! * :473 a triangle mesh or convex hull is placed twice by its frame, because the constructor of TrimeshShape moves the
-//!   vertices of the shared mesh; :459 the scale of a collision mesh is ignored, and an ASCII STL file is not read;
-//! * :274 the bounding boxes are placed by the centre of mass although the shapes are placed by the link frame, and a
+//! * :462 a triangle mesh or convex hull is placed twice by its frame, because the constructor of TrimeshShape moves the
+//!   vertices of the shared mesh; :451 the scale of a collision mesh is ignored, and an ASCII STL file is not read;
+//! * :275 the bounding boxes are placed by the centre of mass although the shapes are placed by the link frame, and a
 //!   visual mesh counts without its scale;
 //! * :575 parent and child are found by name in the whole system, so a second robot with the same names is joined to
-//!   the bodies of the first, which also take the shapes of its links without inertia (:509), see [Population::merged];
-//! * :629 a linear motor moves along the third axis of the joint frame, not along the joint axis;
-//! * :644 the limits of a revolute joint act on the turn of the parent in the child, with the wrong sign;
+//!   the bodies of the first, which also take the shapes of its links without inertia (:520), see [Population::merged];
+//! * :634 a linear motor moves along the third axis of the joint frame, not along the joint axis;
+//! * :645 the limits of a revolute joint act on the turn of the parent in the child, with the wrong sign;
 //! * :658 a passive prismatic joint gets its limits on the locked rotation, so its travel is free;
-//! * :679 a planar joint leaves all three rotations free.
+//! * :676 a planar joint leaves all three rotations free.
 use super::{ActuationType, JointType, MeshCollisionType, Model, Parser, Result, Shape};
 use crate::{
     assets::shape::ModelFileShape,
