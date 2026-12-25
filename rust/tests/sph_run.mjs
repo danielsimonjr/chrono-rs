@@ -284,6 +284,89 @@ await assert.rejects(createSphRun(module, { ...caseOptions(22), boundaryMethod: 
     const plain = await createSphRun(module, caseOptions(17));
     assert.throws(() => plain.terrainQuery([0, 0, 0]));
 }
+let coupledPeak = 0;
+// CRMTerrain::RegisterVehicle and Advance: case 6 with its wheel driven by a vehicle callback instead of setBody. Every
+// marker, load and patch move is that of the replayed steps above, up to the rounding of the angular rates, which the
+// multibody system holds in absolute axes; the callback gets the wheel loads of the last exchange.
+{
+    const r6 = caseRows(6), head = r6.find(r => r[0] === 1), dt = head[9];
+    const make = () => createSphRun(module, options(head, r6.find(r => r[0] === 16), r6.find(r => r[0] === 15), true));
+    const wheel = step => bodyState(wheelMotion(head.slice(22, 25), step, dt));
+    const plain = await make();
+    plain.setBody(0, wheel(0));
+    const terrain = (await make()).registerVehicle([wheel(0)], (time, step, loads) => {
+        assert.equal(step, dt);
+        seen.push(loads);
+        return [wheel(Math.round(time / dt) + 1)];
+    }, { stepCfd: dt });
+    const seen = [];
+    let moved = 0;
+    for (let step = 0; step < head[10]; step++) {
+        assert.equal(terrain.synchronize(wheel(step).pos[0]), plain.synchronize(wheel(step).pos[0]));
+        moved += Number(terrain.moved());
+        plain.step(dt);
+        plain.setBody(0, wheel(step + 1)); // the state exchange at the end of a coupling step
+        terrain.advance(dt);
+        const [a, b] = [plain.state(), terrain.state()];
+        const what = `vehicle step ${step}`;
+        a.markers.forEach((m, i) => {
+            const n = b.markers[i];
+            assert.equal(n.code, m.code, what);
+            for (const key of ["position", "velocity", "tauDiag", "tauOff", "mcc"]) close3(n[key], m[key], `${what} ${key} ${i}`);
+            for (const key of ["rho", "pressure", "viscosity"]) close(n[key], m[key], `${what} ${key} ${i}`);
+        });
+        close3(b.bodies[0].force, a.loads[0].force, `${what} force`);
+        close3(b.bodies[0].torque, a.loads[0].torque, `${what} torque`);
+        assert.deepEqual(b.bodies[0].position, wheel(step + 1).pos);
+        checked += b.markers.length;
+    }
+    assert.ok(moved > 0 && seen.length === head[10]);
+    assert.deepEqual(seen[0], [{ force: [0, 0, 0], torque: [0, 0, 0] }]);
+    assert.ok(seen.at(-1)[0].force[2] !== 0);
+
+    // A refused state or step keeps the terrain, and the run that was coupled is closed.
+    const before = JSON.stringify(terrain.state());
+    let states = [];
+    const bad = await make();
+    const other = bad.registerVehicle([wheel(0)], () => states, { stepCfd: dt });
+    assert.throws(() => bad.step(dt));
+    const start = JSON.stringify(other.state());
+    for (states of [[], [wheel(1), wheel(1)], [{ ...wheel(1), pos: [NaN, 0, 0] }], null]) assert.throws(() => other.advance(dt));
+    states = [wheel(1)];
+    assert.throws(() => other.advance(0));
+    assert.throws(() => other.advance(-dt));
+    assert.throws(() => other.synchronize(NaN));
+    assert.equal(JSON.stringify(other.state()), start);
+    assert.equal(JSON.stringify(terrain.state()), before);
+    const open = await make();
+    assert.throws(() => open.registerVehicle([], () => [], { stepCfd: dt }));
+    assert.throws(() => open.registerVehicle([wheel(0)], null, { stepCfd: dt }));
+    assert.throws(() => open.registerVehicle([{ ...wheel(0), rot: [0, 0, 0, 0] }], () => [], { stepCfd: dt }));
+    assert.throws(() => open.registerVehicle([wheel(0)], () => [], { stepCfd: 0 }));
+    open.step(dt);
+    const box = await createSphRun(module, caseOptions(17));
+    assert.throws(() => box.registerVehicle([wheel(0)], () => [wheel(1)], { stepCfd: dt }));
+
+    // A patch of 30,700 markers (of at most 2^15) at the widest support that its neighbor search admits.
+    const setup = options(head, r6.find(r => r[0] === 16), r6.find(r => r[0] === 15), true), still = { pos: [0.1, 0.1, 2] };
+    for (const [h, accepted] of [[1.6, true], [1.7, false]]) {
+        const wide = await createSphRun(module, { ...setup, h: h * setup.spacing, patch: { buffer: 0.07, shift: 0.02 },
+            box: { size: [0.25, 0.25, 0.25], sides: setup.box.sides } });
+        assert.equal(wide.markers, 30700);
+        const soil = wide.registerVehicle([still], () => [still], { stepCfd: 1e-5 });
+        if (accepted) {
+            for (let i = 0; i < 3; i++) soil.advance(1e-5);
+            assert.equal(soil.synchronize(0.25), true);
+            soil.advance(1e-5);
+            coupledPeak = memory.buffer.byteLength;
+            assert.ok(coupledPeak < 96 * 2 ** 20, `memory ${coupledPeak}`);
+        } else {
+            const start = JSON.stringify(soil.state());
+            assert.throws(() => soil.advance(1e-5));
+            assert.equal(JSON.stringify(soil.state()), start);
+        }
+    }
+}
 // The variable time step before the first step: the largest float for both limits and no current step size.
 {
     const run = await createSphRun(module, caseOptions(17));
@@ -407,4 +490,4 @@ await assert.rejects(createSphRun(module, { ...big, integrator: "implicit", impl
 await assert.rejects(createSphRun(module, { ...big, problem: "crm", integrator: "implicit" }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 0 }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 1.5 }));
-console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support, ${implicitPeak} for the implicit step`);
+console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support, ${implicitPeak} for the implicit step, ${coupledPeak} for a coupled patch`);

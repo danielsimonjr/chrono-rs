@@ -10864,6 +10864,19 @@ its SPH system) and the ChTerrain queries `height`, `point`, `normal` and `coeff
 the horizontal plane of the ISO frame, Z and 0, as CRMTerrain.h:83-90 returns them; `terrainQuery(location)` on the
 object of `createSphRun` with a patch) drive a vehicle over the moving patch, its active box following the wheel.
 
+In JavaScript `run.registerVehicle(states, advance, { stepCfd })` turns a run with a patch into the coupled terrain.
+`advance(time, step, loads)` receives the soil force and torque on each body at the last exchange and returns the
+body states at the end of the step; the module calls no JavaScript, so the callback runs before the fluid step:
+
+```js
+const terrain = run.registerVehicle([wheel(0)], (time, step, [load]) => {
+    vehicle.advance(step, load);     // load.force in N, load.torque in N m
+    return [wheel(time + step)];     // { pos, rot, velocity, acceleration, angularVelocity, angularAcceleration }
+}, { stepCfd: 1e-4 });
+terrain.synchronize(wheel(0).pos[0]);
+terrain.advance(1e-4);
+```
+
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
 same grid code. `synchronize(bodyX)` moves the walls, the computational domain and the rear slab of particles ahead of

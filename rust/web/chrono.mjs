@@ -8903,6 +8903,11 @@ function sineFrame(frame) {
 export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);
+    return sphFsiHandle(wasm, markers);
+}
+
+// The coupled system of an SPH fluid and rigid bodies (see createSphFsiFromYaml).
+function sphFsiHandle(wasm, markers) {
     const v3 = (d, k) => Array.from(d.subarray(k, k + 3));
     const timed = couplingClock(wasm, "sph_fsi", dt => wasm.sph_fsi_step(dt));
     return {
@@ -8940,6 +8945,15 @@ export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { refe
                 markers: Array.from({ length: (d.length - at) / 19 }, (_, i) => sphMarker(d, at + 19 * i)) };
         },
     };
+}
+
+// The 19 values of a body state: angular velocity and acceleration in body axes, the rest in absolute axes.
+function sphBodyState(state) {
+    check(state && typeof state === "object");
+    const { pos, rot = [1, 0, 0, 0], velocity = [0, 0, 0], acceleration = [0, 0, 0], angularVelocity = [0, 0, 0],
+        angularAcceleration = [0, 0, 0] } = state;
+    check(rot.length === 4);
+    return [...vector(pos), ...rot, ...[velocity, acceleration, angularVelocity, angularAcceleration].flatMap(vector)];
 }
 
 function sphRunHandle(wasm, markers) {
@@ -8988,11 +9002,40 @@ function sphRunHandle(wasm, markers) {
             check(moved >= 0);
             return moved === 1;
         },
-        setBody(id, { pos, rot = [1, 0, 0, 0], velocity = [0, 0, 0], acceleration = [0, 0, 0], angularVelocity = [0, 0, 0],
-            angularAcceleration = [0, 0, 0] }) {
-            check(Number.isInteger(id) && id >= 0 && rot.length === 4);
-            check(wasm.sph_run_set_body(id, ...vector(pos), ...rot, ...vector(velocity), ...vector(acceleration),
-                ...vector(angularVelocity), ...vector(angularAcceleration)) === 1);
+        setBody(id, state) {
+            check(Number.isInteger(id) && id >= 0 && wasm.sph_run_set_body(id, ...sphBodyState(state)) === 1);
+        },
+        // CRMTerrain::RegisterVehicle on a moving patch. `states` holds the state of each FSI body as in setBody. The
+        // vehicle advance(time, step, loads) returns their states at time + step (s); `loads` are the { force, torque }
+        // of the soil on them at the last exchange (N, N m, absolute axes). The terrain moves into the result and this run
+        // is closed: advance(step) is CRMTerrain::Advance with fluid steps of `stepCfd` (s), synchronize(bodyX) moves the patch, moved() is PatchMoved, and the rest is as on
+        // createSphFsiFromYaml. A step that the fluid refuses throws after the call of the vehicle, with the terrain unchanged.
+        registerVehicle(states, advance, { stepCfd }) {
+            check(Array.isArray(states) && typeof advance === "function" && wasm.sph_run_register_vehicle);
+            writeVectors(wasm, wasm.mesh_values, ...states.map(sphBodyState));
+            check(wasm.sph_run_register_vehicle(stepCfd) === 1);
+            const handle = sphFsiHandle(wasm, markers);
+            const { step: advanceBoth, setCouplingScheme, setGravity, setFrameAcceleration, ...rest } = handle;
+            let time = 0, moved = false;
+            return {
+                ...rest,
+                advance(step) {
+                    check(Number.isFinite(step) && step > 0);
+                    const d = geometryResult(wasm, wasm.sph_fsi_loads());
+                    const next = advance(time, step, loads(d, 0, d.length / 6));
+                    check(Array.isArray(next));
+                    writeVectors(wasm, wasm.mesh_values, ...next.map(sphBodyState));
+                    check(wasm.sph_fsi_vehicle() === 1);
+                    advanceBoth(step);
+                    time += step;
+                },
+                synchronize(bodyX) {
+                    const result = wasm.sph_fsi_synchronize(bodyX);
+                    check(result >= 0);
+                    return moved = result === 1;
+                },
+                moved: () => moved,
+            };
         },
         state() {
             const d = geometryResult(wasm, wasm.sph_run_state());

@@ -293,7 +293,7 @@ pub extern "C" fn sph_run_create() -> i32 {
     match create(&input) {
         Some((s, terrain)) => {
             let n = s.state().position.len() as i32;
-            fsi_mut(|slot| *slot = None);
+            replace_fsi(None, None);
             RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
             n
         }
@@ -359,14 +359,14 @@ pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
     match create_yaml(kind, quirks) {
         Ok(Built::Fluid(s)) => {
             let n = s.state().position.len() as i32;
-            fsi_mut(|slot| *slot = None);
+            replace_fsi(None, None);
             RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
             n
         }
         Ok(Built::Coupled(f)) => {
             let n = f.fsi.fluid().state().position.len() as i32;
             RUN.with_borrow_mut(|slot| *slot = None);
-            fsi_mut(|slot| *slot = Some(*f));
+            replace_fsi(Some(*f), None);
             n
         }
         Err(reason) => {
@@ -388,11 +388,19 @@ thread_local! {
     /// change of the coupled system drops the step.
     static CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FSI_STEP: RefCell<Option<StagedStep<System>>> = const { RefCell::new(None) };
+    /// The terrain of the coupled system, see [sph_run_register_vehicle].
+    static CRM: RefCell<Option<CrmTerrain>> = const { RefCell::new(None) };
 }
 
 fn fsi_mut<R>(f: impl FnOnce(&mut Option<SphFsi>) -> R) -> R {
     FSI_STEP.with_borrow_mut(|p| *p = None);
     FSI.with_borrow_mut(f)
+}
+
+// Replace the coupled system and the terrain of [sph_run_register_vehicle].
+fn replace_fsi(fsi: Option<SphFsi>, terrain: Option<CrmTerrain>) {
+    fsi_mut(|slot| *slot = fsi);
+    CRM.with_borrow_mut(|slot| *slot = terrain);
 }
 
 // One stage of a coupling step (see [sph_fsi_stage]).
@@ -1021,6 +1029,131 @@ pub extern "C" fn sph_run_step(dt: f64, record: bool) -> i32 {
             Err(_) => -1,
         }
     })
+}
+
+/// Values of a body state as in [sph_run_set_body].
+const STATE_VALUES: usize = 19;
+
+// Body states for the multibody system of a vehicle: position, quaternion, velocity, acceleration
+// (absolute axes), angular velocity and acceleration (body axes).
+fn vehicle_states(rows: &[f64], count: usize) -> Option<Vec<physics::Body>> {
+    if rows.len() != count * STATE_VALUES || !rows.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let (rows, _) = rows.as_chunks::<STATE_VALUES>();
+    rows.iter()
+        .map(|r| {
+            let mut b = physics::Body::new(1., v3(r)).ok()?;
+            b.orientation = Quat::new(r[3], r[4], r[5], r[6]);
+            b.velocity = v3(&r[7..]);
+            b.acceleration = v3(&r[10..]);
+            b.angular_velocity = b.orientation.rotate(v3(&r[13..]));
+            b.angular_acceleration = b.orientation.rotate(v3(&r[16..]));
+            b.validate().ok()?;
+            Some(b)
+        })
+        .collect()
+}
+
+/// `CRMTerrain` with a vehicle: move the moving patch of [sph_run_create] into the coupled system
+/// ([sph_fsi_step], [sph_fsi_state]), with the fluid step `step_cfd` (s). DATA holds the state of
+/// every FSI body, 19 values each as in [sph_run_set_body]. The vehicle that
+/// [sph_fsi_vehicle] registers moves these bodies. The system of [sph_run_create] is gone after it.
+/// Returns 1, or -1 (unchanged) without a moving patch with bodies or for a refused state or step.
+#[no_mangle]
+pub extern "C" fn sph_run_register_vehicle(step_cfd: f64) -> i32 {
+    let rows = DATA.with_borrow_mut(std::mem::take);
+    let bodies = RUN.with_borrow(|slot| match slot {
+        Some((s, _, Some(_))) if s.num_bodies() > 0 => vehicle_states(&rows, s.num_bodies()),
+        _ => None,
+    });
+    let Some(bodies) = bodies.filter(|_| step_cfd.is_finite() && step_cfd > 0.) else {
+        return -1;
+    };
+    let Some((fluid, _, terrain)) = RUN.take() else {
+        return -1;
+    };
+    let mut system = physics::System::new(Vec3::ZERO);
+    let ids: Vec<_> = bodies.into_iter().map(|b| system.add_body(b)).collect();
+    // The checks above leave no refusal: the states are finite and the slots are free.
+    let Ok(fsi) = FsiSystem::new(fluid, &mut system, &ids, step_cfd) else {
+        return -1;
+    };
+    let names = ids.iter().map(|&i| (String::new(), i)).collect();
+    let coupled = SphFsi {
+        fsi,
+        system,
+        ground: 0,
+        bodies: names,
+        removed: Vec::new(),
+        step: step_cfd,
+    };
+    replace_fsi(Some(coupled), terrain);
+    1
+}
+
+/// `RegisterVehicle` of the terrain of [sph_run_register_vehicle]: the vehicle of the next
+/// coupling step ([CrmTerrain::register_vehicle]) leaves the FSI bodies in the states in DATA, 19
+/// values each. Returns 1, or -1 (unchanged) without this terrain or for a refused state.
+#[no_mangle]
+pub extern "C" fn sph_fsi_vehicle() -> i32 {
+    let rows = DATA.with_borrow_mut(std::mem::take);
+    fsi_mut(|slot| {
+        CRM.with_borrow(|terrain| {
+            let (Some(f), Some(terrain)) = (slot.as_mut(), terrain) else {
+                return -1;
+            };
+            let Some(states) = vehicle_states(&rows, f.bodies.len()) else {
+                return -1;
+            };
+            let ids: Vec<_> = f.fsi.bodies().collect();
+            let advance = move |s: &mut physics::System, _step: f64, _threshold: f64| {
+                for (&id, state) in ids.iter().zip(&states) {
+                    let b = s.body_mut(id).ok_or(crate::fsi::Error::InvalidInput)?;
+                    b.position = state.position;
+                    b.orientation = state.orientation;
+                    b.velocity = state.velocity;
+                    b.acceleration = state.acceleration;
+                    b.angular_velocity = state.angular_velocity;
+                    b.angular_acceleration = state.angular_acceleration;
+                }
+                Ok(())
+            };
+            terrain.register_vehicle(&mut f.fsi, std::rc::Rc::new(advance));
+            1
+        })
+    })
+}
+
+/// `CRMTerrain::Synchronize` of the terrain of [sph_run_register_vehicle] with the monitored body
+/// at `body_x` (m). Returns 1 when the patch moved, 0 when it did not, or -1 without this terrain
+/// or for a non-finite position.
+#[no_mangle]
+pub extern "C" fn sph_fsi_synchronize(body_x: f64) -> i32 {
+    fsi_mut(|slot| {
+        CRM.with_borrow_mut(|terrain| match (slot.as_mut(), terrain) {
+            (Some(f), Some(t)) if body_x.is_finite() => {
+                i32::from(t.synchronize_system(f.fsi.fluid_mut(), body_x))
+            }
+            _ => -1,
+        })
+    })
+}
+
+/// Publish the fluid force (N) and torque (N m, about the center of mass) of each FSI body at the
+/// last exchange, absolute axes, 6 values each. Returns their number, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn sph_fsi_loads() -> i32 {
+    let out = FSI.with_borrow(|slot| {
+        let f = &slot.as_ref()?.fsi;
+        (0..f.bodies().count())
+            .map(|i| f.body_load(i).map(|(a, b)| [a.x, a.y, a.z, b.x, b.y, b.z]))
+            .collect::<Option<Vec<_>>>()
+    });
+    match out {
+        Some(v) => publish(v.concat()) as i32,
+        None => -1,
+    }
 }
 
 /// Set the state of body `id`: position (m), quaternion, velocity (m/s) and acceleration
