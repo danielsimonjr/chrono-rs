@@ -123,26 +123,30 @@ impl LinkBushing {
         )
     }
 
-    /// `ArchiveOut`: the type, then the archive of the lock joint ([LinkLock::write_archive]).
+    /// `ArchiveOut`: the type, then the archive of the lock joint ([LinkLock::write_archive]), in one checked record.
     pub fn write_archive(&self) -> Vec<u8> {
-        let mut out = vec![match self.kind {
-            BushingType::Mount => 0,
-            BushingType::Spherical => 1,
-        }];
-        out.extend(self.link.write_archive());
-        out
+        let mut w = crate::archive::Writer::new(*b"BUSH");
+        let ok = (|| {
+            w.u8(match self.kind {
+                BushingType::Mount => 0,
+                BushingType::Spherical => 1,
+            })?;
+            w.bytes(&self.link.write_archive())
+        })();
+        debug_assert!(ok.is_some());
+        w.finish()
     }
 
-    /// `ArchiveIn`: None for an unknown type, a lock joint that [LinkLock::read_archive] refuses, or a lock type
-    /// other than FREE.
+    /// `ArchiveIn`: None for a damaged record, an unknown type, a lock joint that [LinkLock::read_archive] refuses, or
+    /// a lock type other than FREE.
     pub fn read_archive(bytes: &[u8]) -> Option<Self> {
-        let (&tag, rest) = bytes.split_first()?;
-        let kind = match tag {
+        let mut r = crate::archive::Reader::new(bytes, *b"BUSH")?;
+        let kind = match r.u8()? {
             0 => BushingType::Mount,
             1 => BushingType::Spherical,
             _ => return None,
         };
-        let link = LinkLock::read_archive(rest)?;
-        (link.lock_type() == LockType::Free).then_some(Self { kind, link })
+        let link = LinkLock::read_archive(r.bytes()?)?;
+        (r.done() && link.lock_type() == LockType::Free).then_some(Self { kind, link })
     }
 }

@@ -170,9 +170,12 @@ fn write_archive_and_read_archive_restore_the_bushing() {
         assert_eq!(restored.bushing_type(), bushing.bushing_type());
         restored.update(0.37, &bodies[0], &bodies[1]).unwrap();
         assert_eq!(evaluate(&restored, &bodies), evaluate(&bushing, &bodies));
-        let mut bad = bytes.clone();
-        bad[0] = 7;
-        assert!(LinkBushing::read_archive(&bad).is_none());
+        // Every changed byte is refused, the one of the bushing type included.
+        for i in 0..bytes.len() {
+            let mut bad = bytes.clone();
+            bad[i] ^= 1;
+            assert!(LinkBushing::read_archive(&bad).is_none(), "byte {i}");
+        }
         assert!(LinkBushing::read_archive(&bytes[..bytes.len() - 1]).is_none());
     }
 }
