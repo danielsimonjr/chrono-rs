@@ -21,6 +21,7 @@ use chrono_rs::{
         wrapper::{DriveKind, EngineKind, SteeringKind, TireKind, TransmissionKind},
         BrakeType,
     },
+    wheel::HandlingModel,
     wheeled::WheelBrake,
 };
 
@@ -449,7 +450,23 @@ fn generic_constructor_rejects_what_the_class_cannot_build() {
     for drive in [DriveKind::Awd6, DriveKind::Awd8, DriveKind::SimpleXwd] {
         assert!(make(DoubleWishbone, rack, drive).is_none());
     }
-    // The mass of the tierod bodies and the bar on an axle that takes them.
+    // Reduced double wishbones have no tierod bodies.
+    for reduced in [false, true] {
+        let kind = if reduced {
+            DoubleWishboneReduced
+        } else {
+            DoubleWishbone
+        };
+        let mut vehicle = GenericVehicle::new(kind, kind, rack, awd, BrakeType::Simple);
+        vehicle.tierod_bodies = true;
+        let spec = vehicle.spec().unwrap();
+        for (class, text) in spec.files() {
+            let plain = vehicle_models::json(class).unwrap();
+            let bodies = !reduced && class.starts_with("Generic_DoubleWishbone");
+            assert_eq!(*text != plain, bodies, "{class}");
+        }
+    }
+    // The mass, radius and inertia of the tierod bodies.
     for row in rows(12, "R") {
         let (mass, radius, inertia) = TIEROD;
         let mut ours = vec![mass, radius];
@@ -536,6 +553,10 @@ fn tires_by_type_match_cpp() {
                 TireKind::Rigid | TireKind::RigidMesh | TireKind::Fiala
             );
             assert_eq!(world.tire_force_lag(id).unwrap_or(false), handling);
+            // Generic_Pac02Tire.tir was measured on the left, so that the right wheels mirror it.
+            if let Some(HandlingModel::Pac02(tire)) = world.handling_model(id) {
+                assert_eq!(tire.mirrored, i % 2 == 1);
+            }
             if i > 0 {
                 continue;
             }
