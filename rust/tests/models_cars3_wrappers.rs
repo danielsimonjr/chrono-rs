@@ -19,7 +19,7 @@ use chrono_rs::{
         wrapper::{BrakeType, EngineKind, ModelParts, TireKind, TransmissionKind, VehicleModel},
     },
     wheel::TMeasyModel,
-    wheeled::{BodyMotion, TireHistory, VehicleState, WheeledVehicle},
+    wheeled::{BodyMotion, BrakePart, TireHistory, VehicleState, WheeledVehicle},
 };
 
 const NAMES: [&str; 7] = [
@@ -394,6 +394,13 @@ fn replay(variant: usize) {
     if name == "G500" {
         drive_the_rear_axle_twice(&mut base);
     }
+    let axles = vehicle_spec(parts.vehicle).unwrap().axles;
+    let mut limits = axles.iter().flat_map(|a| &a.brakes).map(|b| match b {
+        Some(BrakePart::Hub(b)) => Some(b.max_torque),
+        Some(BrakePart::Shaft(b)) => Some(b.max_torque),
+        None => None,
+    });
+    let limits: [Option<f64>; 4] = std::array::from_fn(|_| limits.next().unwrap());
     let mut worst = [0_f64; 6];
     for pair in rows.windows(2) {
         let mut s = base.clone();
@@ -408,6 +415,13 @@ fn replay(variant: usize) {
                 .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
                 .unwrap();
         }
+        // GetBrakeTorque over the torque of the class, 0 for a wheel without a brake.
+        let torques = s.car.brake_torques(&s.world, &s.train).unwrap();
+        let commands = torques.iter().zip(limits).map(|(t, limit)| {
+            assert_eq!(t.is_some(), limit.is_some(), "{name}");
+            t.unwrap_or(0.) / limit.unwrap_or(1.)
+        });
+        assert_eq!(commands.collect::<Vec<_>>(), pair[1].brakes, "{name}");
         let e = errors(&s, &maps, &pair[1]);
         for (w, e) in worst.iter_mut().zip(e) {
             *w = w.max(e);

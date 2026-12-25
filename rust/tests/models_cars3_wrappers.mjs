@@ -59,6 +59,10 @@ for (const [variant, name] of NAMES.entries()) {
         if (key.endsWith("Input File")) parts[value] = text(value);
         return value;
     });
+    const limits = JSON.parse(text(vehicle)).Axles.flatMap(a => ["Left", "Right"].map(side => {
+        const file = a[`${side} Brake Input File`];
+        return file === undefined ? null : JSON.parse(parts[file])["Maximum Torque"];
+    }));
     const car = system.addSyncedWheeledVehicle(text(vehicle), parts, { engine: text(engine),
         transmission: text(transmission), position: [0, 0, height], speed: 8, spin: [front, front, rear, rear] });
     // The outer wheels of the twin rear wheels follow the first four.
@@ -128,6 +132,11 @@ for (const [variant, name] of NAMES.entries()) {
             t += 1e-3;
             car.advance(1e-3);
         }
+        // GetBrakeTorque over the torque of the class, 0 for a wheel without a brake.
+        assert.deepEqual(car.brakeTorques().map((torque, i) => {
+            assert.equal(torque === null, limits[i] === null, name);
+            return torque === null ? 0 : torque / limits[i];
+        }), next.brakes, name);
         const errors = Array(6).fill(0);
         const note = (kind, error) => { errors[kind] = Math.max(errors[kind], Math.abs(error)); };
         next.bodies.forEach((c, i) => {

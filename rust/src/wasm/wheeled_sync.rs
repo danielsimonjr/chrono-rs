@@ -708,6 +708,20 @@ pub extern "C" fn wheeled_sync_suspension(axle: usize, right: u32) -> usize {
     .unwrap_or(0)
 }
 
+/// GetBrakeTorque of the four brakes ([WheeledVehicle::brake_torques]) in N·m, front left to rear right: DATA receives
+/// them, NaN for a wheel without a brake. Returns 4, or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_brake_torques() -> usize {
+    let torques = with_vehicle(|car| {
+        WORLD.with_borrow(|world| TRAIN.with_borrow(|train| car.brake_torques(world, train)))
+    });
+    let Some(torques) = torques.flatten() else {
+        return 0;
+    };
+    DATA.set(torques.map(|t| t.unwrap_or(f64::NAN)).to_vec());
+    4
+}
+
 /// LogConstraintViolations ([WheeledVehicle::constraint_violations]): DATA receives per joint the axle, the side (0
 /// left, 1 right; -1 for the steering, whose index stands in place of the axle), the joint ID and the norms of its
 /// position (m) and rotation violations. INPUT receives the labels, one per line. Returns the length of INPUT, or -1.

@@ -14283,6 +14283,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     { length: d[k], deformation: d[k + 1], velocity: d[k + 2], force: d[k + 3] };
                 return { spring: part(0), shock: part(4) };
             },
+            // GetBrakeTorque of the four brakes (N m), front left to rear right: the largest torque at the braking input of
+            // the last synchronize; null for a wheel without a brake.
+            brakeTorques() {
+                check(wasm.wheeled_sync_brake_torques() === 4);
+                return Array.from(geometryResult(wasm, 4), t => Number.isNaN(t) ? null : t);
+            },
             // DebugLog of the model vehicle classes as data: springs and shocks ([front, rear][left, right], as
             // suspension()) and constraints, the blocks of LogConstraintViolations [{ axle, side, joints }, ...,
             // { steering, joints }] with joints [{ name, joint, position, rotation }] as suspensionViolations.
