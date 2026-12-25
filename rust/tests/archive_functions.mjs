@@ -34,9 +34,12 @@ async function cases(table, count) {
 // with a step of 1e-4. A function of functions is differenced with the step h = 4e-6 of
 // ChFunction::GetDer, whose weights sum to 8 / (2 h) = 1e6: the last bit of a sine or
 // power near 10 (2e-15), which depends on the math library, grows by 1e6 per derivative.
+// The module holds its own math library, so that these errors are the same on every host:
+// the bounds are ten times the largest. The third derivative of such a function is noise in
+// the compiled class too.
 function bound(c, column) {
-    if (/^rotation-(abc|bspline|squad)/.test(c.name) && column >= 4) return column < 7 ? 5e-10 : 5e-6;
-    if (/^(repeat|operator|derivative)/.test(c.name) && /ChFunctionSine|"POW"/.test(c.text)) return [1e-12, 2e-9, 2e-3, 2e3][column];
+    if (/^rotation-(abc|bspline|squad)/.test(c.name) && column >= 4) return column < 7 ? 4e-11 : 2e-7;
+    if (/^(repeat|operator|derivative)/.test(c.name) && /ChFunctionSine|"POW"/.test(c.text)) return [1e-12, 4e-10, 7e-5, 30][column];
     return 1e-12;
 }
 
@@ -146,6 +149,41 @@ const integral = n => JSON.stringify({ fun: {
     m_integration_order: 1, m_offset: 0, m_x_start: 0, m_x_end: 1, m_num_samples: n } });
 assert.ok(run(0, { ...ChFunction, members: integral(1000000) }) > 0);
 assert.equal(run(0, { ...ChFunction, members: integral(1000001) }), "the integrals hold more than 1000000 values");
+// Laws of several levels: a mirror of a mirror, and a sum of the level below with itself.
+let id = 0;
+const law = (type, members) => ({ _type: type, _object_ID: ++id, ...members });
+const reference = object => ({ _type: "", _reference_ID: object._object_ID });
+const members = fun => ({ ...ChFunction, members: JSON.stringify({ fun }) });
+const one = () => law("ChFunctionConst", { m_constant: 1 });
+const add = (a, b) => law("ChFunctionOperator", { m_first_fun: a, m_second_fun: b, operation_type: "ADD" });
+const mirrors = levels => {
+    let f = one();
+    for (let k = 1; k < levels; ++k) f = law("ChFunctionMirror", { m_operand_fun: f, m_mirror_axis: 1 });
+    return members(f);
+};
+assert.ok(run(1, mirrors(48)) > 0);
+assert.equal(run(1, mirrors(49)), "a graph of functions deeper than 48 levels");
+const doubled = levels => {
+    let f = one();
+    for (let k = 0; k < levels; ++k) f = add(f, reference(f));
+    return f;
+};
+assert.ok(run(1, members(doubled(15))) > 0);
+assert.equal(run(1, members(doubled(16))), "a graph of functions with more than 1048576 evaluations in a sample");
+// 15 (2^13 - 1) evaluations in a sample: 546 samples are below 2^26 evaluations.
+const costly = doubled(12);
+assert.equal(run(3, { ...members(costly), xs: Array(546).fill(0.5) }), 546 * 32);
+assert.equal(run(3, { ...members(costly), xs: Array(547).fill(0.5) }), "the samples take more than 67108864 evaluations");
+// All integrals of an archive share one limit of the work: 2 (2^13 - 1) for each value.
+const integrals = n => {
+    const table = integrand => law("ChFunctionIntegral", { m_integrand_fun: integrand, m_integration_order: 1, m_offset: 0,
+        m_x_start: 0, m_x_end: 1, m_num_samples: n });
+    let f = table(costly);
+    for (let k = 1; k < 4; ++k) f = add(f, table(reference(costly)));
+    return members(f);
+};
+assert.ok(run(0, integrals(256)) > 0);
+assert.equal(run(0, integrals(257)), "the tables of the integrals take more than 16777216 evaluations");
 // A polynomial that fills a document of 1 MiB, and one byte more.
 const poly = pad => {
     const head = '{"fun":{"_type":"ChFunctionPoly","_object_ID":1,"m_coeffs":[1';

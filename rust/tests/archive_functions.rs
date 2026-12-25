@@ -159,17 +159,18 @@ fn with_knots(name: &str) -> Option<RotationLaw> {
 }
 
 /// The bound of a column. A rotation curve is differenced twice with a step of 1e-4, which
-/// amplifies the rounding of a quaternion by 1e4 and 1e8 (core_squad.rs has the same
-/// bounds). A function of functions is differenced with the step h = 4e-6 of
+/// amplifies the rounding of a quaternion by 1e4 and 1e8. A function of functions is differenced with the step h = 4e-6 of
 /// ChFunction::GetDer, whose weights sum to 8 / (2 h) = 1e6: the last bit of a sine or
 /// power near 10 (2e-15), which depends on the math library, grows by 1e6 per derivative.
+/// The table comes from the GNU C library, with which the results are equal bit for bit;
+/// archive_functions.mjs bounds the results of the library in the WebAssembly module.
 fn bound(case: &Case, column: usize) -> f64 {
     let starts = |names: &[&str]| names.iter().any(|n| case.name.starts_with(n));
     if starts(&["rotation-abc", "rotation-bspline", "rotation-squad"]) && column >= 4 {
-        return if column < 7 { 5e-10 } else { 5e-6 };
+        return if column < 7 { 4e-11 } else { 2e-7 };
     }
     let library = case.text.contains("ChFunctionSine") || case.text.contains("\"POW\"");
-    if starts(&["repeat", "operator", "derivative"]) && library {
+    if starts(&["repeat", "operator", "derivative"]) && library && !cfg!(target_env = "gnu") {
         return [1e-12, 2e-9, 2e-3, 2e3][column];
     }
     1e-12
@@ -573,6 +574,16 @@ fn damaged_archives_are_refused() {
     assert_eq!(
         read(Family::Rotation, mirror).unwrap_err(),
         "a ChFunctionMirror is no ChFunctionRotation"
+    );
+    // The compiled class keeps the order of an integral and does not use it.
+    let order = |k: i32| format!("\"m_integration_order\"\t: {k}");
+    let third = integral.replacen(&order(1), &order(3), 1);
+    assert_ne!(&third, integral);
+    let kept = read(family, &third).unwrap();
+    assert_eq!(kept.write_json("fun", QUIRKS).unwrap(), third);
+    assert_eq!(
+        kept.sample(0.5, false),
+        read(family, integral).unwrap().sample(0.5, false)
     );
     // Neither a stream cut anywhere nor one with a byte more is a function.
     let stream = &case("repeat").stream;
