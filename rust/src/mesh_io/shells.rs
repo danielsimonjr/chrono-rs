@@ -68,12 +68,9 @@ impl AncfShellMesh {
     /// With `compiled_quirks` the corner areas of C and D are exchanged, as ChMeshFileLoader.cpp:628-650 adds
     /// them (it names the position of D `pos3`), which changes directors and areas where these differ.
     pub fn medit(text: &str, placement: Placement, compiled_quirks: bool) -> Result<Self, Error> {
-        let (mesh, elements) = medit::parse(text)?;
+        let (mesh, elements) = medit::parse(text, Some(Self::MAX_ITEMS))?;
         if elements.is_empty() {
             return Err(Error::new(0, "missing quadrilaterals"));
-        }
-        if elements.len().max(mesh.points.len()) > Self::MAX_ITEMS {
-            return Err(Error::new(0, "too many vertices or quadrilaterals"));
         }
         let points = placement.apply(&mesh.points)?;
         let mut normals = vec![Vec3::ZERO; points.len()];

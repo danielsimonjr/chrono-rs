@@ -25,8 +25,12 @@ impl<'a, I: Iterator<Item = (usize, &'a str)>> Tokens<'a, I> {
     }
 }
 
-/// The mesh and its quadrilaterals as the file gives them.
-pub(super) fn parse(text: &str) -> Result<(MeshData, Vec<[usize; 4]>), Error> {
+/// The mesh and its quadrilaterals as the file gives them. With `shells`, only the vertices and the quadrilaterals are
+/// kept, each at most that many: a larger count is refused before its records are read.
+pub(super) fn parse(
+    text: &str,
+    shells: Option<usize>,
+) -> Result<(MeshData, Vec<[usize; 4]>), Error> {
     let words = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -71,6 +75,17 @@ pub(super) fn parse(text: &str) -> Result<(MeshData, Vec<[usize; 4]>), Error> {
         if count > text.len() / (width + 1) || (section == "Vertices" && count == 0) {
             return Err(Error::new(input.line, "invalid Medit record count"));
         }
+        let held = match section {
+            "Vertices" => 0,
+            "Quadrilaterals" => quads.len(),
+            _ => usize::MAX,
+        };
+        if shells.is_some_and(|most| held < usize::MAX && count > most - held) {
+            return Err(Error::new(
+                input.line,
+                "too many vertices or quadrilaterals",
+            ));
+        }
         for _ in 0..count {
             let mut nodes = [0; 4];
             let ids = if section == "Vertices" {
@@ -94,6 +109,8 @@ pub(super) fn parse(text: &str) -> Result<(MeshData, Vec<[usize; 4]>), Error> {
                 }
                 let [a, b, c, d] = nodes;
                 match section {
+                    "Quadrilaterals" if shells.is_some() => quads.push(nodes),
+                    _ if shells.is_some() => {}
                     "Triangles" => mesh.triangles.push([a, b, c]),
                     "Quadrilaterals" => {
                         mesh.triangles.extend([[a, b, c], [a, c, d]]);
@@ -105,6 +122,9 @@ pub(super) fn parse(text: &str) -> Result<(MeshData, Vec<[usize; 4]>), Error> {
                 &nodes[..width]
             };
             let label: i64 = input.number()?;
+            if shells.is_some() {
+                continue;
+            }
             mesh.sets
                 .entry(format!("{kind}:{label}"))
                 .or_default()
@@ -174,7 +194,7 @@ mod tests {
             "Edges 1\n1 2",
             "End extra",
         ] {
-            assert!(parse(&format!("{header}{tail}")).is_err());
+            assert!(parse(&format!("{header}{tail}"), None).is_err());
         }
     }
 }

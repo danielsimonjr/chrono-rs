@@ -163,6 +163,23 @@ const strip = n => {
 };
 const medit = await memory(async () => assert.equal((await parseAncfShellMesh(wasm, strip(50000))).nodes.length, 100000));
 await assert.rejects(parseAncfShellMesh(wasm, strip(50001)), /too many/);
+// The longest refused texts stay below it too: the counts are checked before the records, and the records of the other
+// sections are not kept.
+const plate = "MeshVersionFormatted 2 Dimension 3 Vertices 4\n0 0 0 0\n1 0 0 0\n1 1 0 0\n0 1 0 0\n";
+const long = (head, record, name) => {
+    const n = Math.floor((16 * 2 ** 20 - 200) / record.length);
+    return `${head}${name} ${n}\n${record.repeat(n)}`;
+};
+const refusedMemory = [];
+for (const [text, message] of [
+    [long("MeshVersionFormatted 2 Dimension 3 ", "0 0 0 0\n", "Vertices"), /too many/],
+    [long(plate, "1 2 3 4 0\n", "Quadrilaterals"), /too many/],
+    [long(plate, "1 2 3 0\n", "Triangles"), /missing quadrilaterals/],
+    [long(plate, "1 2 0\n", "Edges"), /missing quadrilaterals/],
+    [long(plate, "1 2 3 4 0\n", "Tetrahedra"), /missing quadrilaterals/],
+]) refusedMemory.push(await memory(() => assert.rejects(parseAncfShellMesh(wasm, text), message)));
+console.log(`refused Medit texts: memory ${refusedMemory.join(", ")} MiB`);
+assert.ok(Math.max(...refusedMemory) < 96);
 const count = 100000;
 const nodes = Array.from({ length: count }, (_, i) => ({ position: [i + 0.123456, -1.23456e-5, 1.23456e-5],
     velocity: [-1.23456e-5, -1.23456e-5, -1.23456e-5], acceleration: [-1.23456e-5, -1.23456e-5, -1.23456e-5] }));

@@ -68,7 +68,7 @@ impl MeshData {
 
     /// Read a Medit ASCII mesh, splitting quadrilateral faces into triangles.
     pub fn medit(text: &str) -> Result<Self, Error> {
-        medit::parse(text)?.0.compact()
+        medit::parse(text, None)?.0.compact()
     }
 
     fn compact(mut self) -> Result<Self, Error> {
