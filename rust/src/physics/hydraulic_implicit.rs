@@ -216,9 +216,8 @@ impl System {
 
     /// Step mounted two- or three-volume hydraulic circuits and rigid bodies
     /// with Chrono's implicit Euler scheme. Supports spherical and direct
-    /// revolute joints or their lock forms ([crate::joints::Joint::lock_spherical]
-    /// and [crate::joints::Joint::lock_revolute]), up to 48 independent rows with
-    /// 3 and 5 respectively,
+    /// revolute joints and [crate::joints::Joint::lock_spherical] (up to 48
+    /// independent rows, 3 for a spherical and 5 for a revolute joint),
     /// gravity, one-step body forces and persistent accumulators.
     /// Collision geometry, speed limits, other joints and other mounts are
     /// unsupported. The ordinary [Self::step] retains its RK4 circuit update.

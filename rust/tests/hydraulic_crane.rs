@@ -2,7 +2,7 @@
 //! valve command. A second run applies a transverse force to the payload.
 use chrono_rs::{
     hydraulic::{Actuator, Cylinder, State},
-    joints::{Joint, Rotation},
+    joints::Joint,
     math::{Frame, Quat, Vec3},
     physics::{Body, HydraulicMarkers, System},
 };
@@ -526,22 +526,16 @@ fn oblique_spherical_marker_clamps_two_components() {
     }
 }
 
-/// The crane with its two joints as the lock joints of Chrono: ChLinkLockRevolute and ChLinkLockSpherical, which the
-/// trailer hitch, the balancer pins and the suspension templates build.
+/// The crane with its ball as ChLinkLockSpherical, which the trailer hitch and the suspension templates build.
 fn locked_crane() -> System {
     let mut world = crane();
-    let hinge = Frame::new(
-        Vec3::ZERO,
-        Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2),
-    );
     let tip = Vec3::new(FRAC_PI_6.cos(), 0., FRAC_PI_6.sin());
-    world.joints[0] = Joint::lock_revolute(0, 1, hinge, world.bodies()).unwrap();
     world.joints[1] = Joint::lock_spherical(1, 2, tip, world.bodies()).unwrap();
     world
 }
 
 #[test]
-fn lock_joints_step_as_the_direct_joints() {
+fn a_lock_spherical_steps_as_the_point_joint() {
     type Step = fn(&mut System, &HydraulicMarkers);
     let steps: [(&str, Step); 4] = [
         ("implicit", |w, _| {
@@ -586,15 +580,4 @@ fn lock_joints_step_as_the_direct_joints() {
             assert!((a.force - b.force).norm() < 1e-9 * a.force.norm(), "{name}");
         }
     }
-    // A marker that is not a rotation is refused.
-    let mut bad = locked_crane();
-    let Joint::Anchored {
-        rotation: Rotation::LockRevolute { marker_a, .. },
-        ..
-    } = &mut bad.joints[0]
-    else {
-        panic!("no lock revolute")
-    };
-    marker_a.w = 3.;
-    assert!(bad.step_implicit_hydraulics(DT, 50, 1e-4).is_err());
 }

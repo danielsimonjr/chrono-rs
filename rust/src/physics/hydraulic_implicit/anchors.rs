@@ -38,18 +38,13 @@ impl Row {
     }
 }
 
-/// The lock joints as the direct joints of this solver: ChLinkLockRevolute turns about Z of both markers, and the point
-/// rows of ChLinkLockSpherical span the same space in every frame. Other joints are unchanged.
+/// ChLinkLockSpherical as the point joint of this solver: its rows span the same space in every frame. Other joints are
+/// unchanged, so the lock revolute stays refused.
 fn direct(mut joint: Joint) -> Joint {
     if let Joint::Anchored { rotation, .. } = &mut joint {
-        *rotation = match *rotation {
-            Rotation::LockRevolute { marker_a, marker_b } => Rotation::Hinge {
-                axis_a: marker_a.rotate(Vec3::Z),
-                axis_b: marker_b.rotate(Vec3::Z),
-            },
-            Rotation::LockSpherical { .. } => Rotation::Free,
-            other => other,
-        };
+        if let Rotation::LockSpherical { .. } = rotation {
+            *rotation = Rotation::Free;
+        }
     }
     joint
 }
