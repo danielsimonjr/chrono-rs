@@ -163,8 +163,9 @@ that time are run again before their results count.
 
 ## Items, bodies of ChBodyEasy, mesh checkpoint, copies of a system
 
-Open rows of the lane: 212 at the start, 37 now (ChMesh 8, ChMassProperties 1, ChModalAnalysis 5, ChPhysicsItem 1,
-ChProximityContainer 2, ChSystem 17, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChObject and ChSystemNSC 0).
+Open rows of the lane: 212 at the start, 34 now (ChMesh 8, ChMassProperties 1, ChModalAnalysis 5, ChPhysicsItem 1,
+ChProximityContainer 2, ChSystem 17; ChAssembly, ChBodyEasy, ChObject, ChSystemNSC and ChSystemSMC 0). The last three rows of
+ChSystemSMC (102, 105, 127) were closed by the contact lane, not by this one.
 
 | Fixture | Content | Native samples, largest error | Wasm |
 |---|---|---|---|
@@ -195,10 +196,25 @@ ChProximityContainer 2, ChSystem 17, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChOb
 - ChSystem 611 and 614 cite the collision timers of main, to which C++ forwards.
 - `ChSystem(const ChSystem&)` copies no items (a TODO in ChAssembly). The port gives this result as `System::empty_copy`; Rust `Clone`
   stays a full copy.
-- For the merge with `rust-fea-rest3`: that branch adds `internal_state` and `load_internal_state` to `shell_ancf.rs` with the same layout.
-  The trait implementation of this branch should then call it.
+- `rust-fea-rest3` is in main now, with `internal_state` and `load_internal_state` of the ANCF shell. The mesh checkpoint calls them
+  (91fd8617f7); the second copy of this branch is gone.
 - Files of other lanes edited here: `rust/src/chrono_archive/{body,factory,auxref}.rs` (archive lane), element files `shell_ancf.rs`,
   `hexa_ancf_3813.rs`, `hexa_ancf_3813_9.rs` (the trait method only).
+
+## The merges of main
+
+- cabd066490: the sensor lane. Conflicts in the tables and in the fuzz list only.
+- 1eb5bb7711: the contact, fea-rest3 and fsi lanes. This lane merged second, so it resolved the conflicts. What needs a look:
+  - `add_contact` (contact lane) and the custom collision callbacks (this lane) did not fit together. A step with a callback set
+    the whole list again, which dropped the materials of the added contacts; in JavaScript it dropped the contacts too. The
+    contacts of the callbacks now follow the added ones, a failed step keeps the added ones, and `contact_candidates` lists both. The Wasm export
+    `system_custom_contacts` registers a callback instead of setting the list. Test: `collision_callbacks_keep_the_added_contacts`.
+  - A copy of a system kept the callback of `register_add_contact_callback`. C++ makes a new container for the copy
+    (`ChSystemSMC.cpp:64`) and copies the flag of stiff contacts (`:61`). The test failed first.
+  - The accelerated descent is refused when the matrix has K or R (`has_kr`, contact lane). A mesh counts as such, as before the
+    merge. Stiff contacts act in a system with a mesh; a mesh that touches nothing changes no bit of the bodies.
+  - The Euler beam has one routine for the rotated stiffness, that of main.
+- The bit comparison of 100 result lines of scenes without a mesh is still equal to the start of the lane, at 1eb5bb7711.
 
 ## What remains open, with the reason
 
@@ -212,8 +228,6 @@ ChProximityContainer 2, ChSystem 17, ChSystemSMC 3; ChAssembly, ChBodyEasy, ChOb
 | ChSystem 684 | WriteOutput. The writers of main take ready records. Missing: reactions in the link frames for all joints (five kinds of accessor now), and angle, speed and effort of every motor |
 | ChMesh 103, 170, 173, 176 | Contact of a mesh in the step of a system |
 | ChMesh 295 | ResetInitialization: an element of the port is initialized when it is made |
-| ChSystemSMC 102, 105 | The stiff contact formulation (contact lane) |
-| ChSystemSMC 127 | Ported as `surface_force`, which is private; no test names it (contact lane) |
 | ChPhysicsItem 46, ChMassProperties 30 | Default constructors: no Rust item without a kind; the C++ tensor has no value |
 | ChProximityContainer 99, 102 | Archives of the container |
 
