@@ -412,7 +412,7 @@ impl System {
     }
 
     /// The contacts of the callbacks at the current state.
-    fn callback_contacts(&self) -> Vec<Hit> {
+    pub(super) fn callback_contacts(&self) -> Vec<Hit> {
         let callbacks = self.items.collision.iter();
         callbacks.flat_map(|(_, callback)| callback(self)).collect()
     }
@@ -441,10 +441,12 @@ impl System {
         if let Some(pending) = &pending {
             let mut all = pending.clone();
             all.extend(self.callback_contacts());
-            if !self.set_custom_contacts(&all) {
+            if !self.accepts_custom_contacts(&all) {
                 self.step_failure = None;
                 return Err(super::Error::InvalidBody);
             }
+            // The contacts of the callbacks follow the pending ones, which keep the materials of add_contact.
+            self.custom_hits = all;
         }
         self.items.stepping = true;
         let report = step(self);

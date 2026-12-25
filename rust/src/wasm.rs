@@ -281,11 +281,12 @@ pub extern "C" fn system_num_threads() -> usize {
 /// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`,
 /// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
 /// 16 `CompiledQuirks::revolute_spherical_jacobian`, 32 `CompiledQuirks::cached_loads`,
-/// 64 `CompiledQuirks::marker_updates`, 128 `CompiledQuirks::rotation_rate_along`.
+/// 64 `CompiledQuirks::marker_updates`, 128 `CompiledQuirks::rotation_rate_along`,
+/// 256 `CompiledQuirks::inert_contact_stiffness`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 255 {
+    if bits > 511 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -297,6 +298,7 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         cached_loads: bits & 32 != 0,
         marker_updates: bits & 64 != 0,
         rotation_rate_along: bits & 128 != 0,
+        inert_contact_stiffness: bits & 256 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -476,7 +478,9 @@ mod constant_jerk;
 mod constrained_hht;
 mod constraint_rows;
 mod contact_material;
+mod contact_objects;
 mod contact_solver;
+mod contactable;
 mod continuum;
 mod controller;
 mod convex_decomposition;
@@ -501,6 +505,7 @@ mod emitter;
 mod explicit;
 mod external_dynamics;
 mod fea_contact;
+mod fea_extruder;
 mod fea_link;
 mod fea_lu;
 mod fea_node;
@@ -515,11 +520,11 @@ mod field_heat;
 mod field_nodes;
 mod field_stress;
 mod filters;
-mod fluid;
 mod fmi2;
 mod fmi_external;
 mod fmi_output;
 mod fmi_units;
+mod fsi_interface;
 mod function_analysis;
 mod function_archive;
 mod function_law;
@@ -538,6 +543,7 @@ mod image;
 mod independent;
 mod industrial_arm;
 mod integral;
+mod item_archive;
 mod joint_links;
 mod joint_trajectory;
 mod kirchhoff;
@@ -546,6 +552,8 @@ mod linear;
 mod link_lock;
 mod links;
 mod load_hooks;
+mod load_objects;
+mod loaders;
 mod loads;
 mod matrix;
 mod mbd_matrix;
@@ -611,8 +619,11 @@ mod sph_crm;
 mod sph_dynamics;
 mod sph_fea;
 mod sph_gpu;
+mod sph_isph;
+mod sph_output;
 mod sph_problem;
 mod sph_run;
+mod sph_run_fea;
 mod sph_shifting;
 mod spherical_arm;
 mod spline_function;

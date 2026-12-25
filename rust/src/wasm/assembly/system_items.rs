@@ -5,7 +5,7 @@ use super::{input_name, DATA, WORLD};
 use crate::{
     geometry::Contact,
     math::Vec3,
-    physics::{Hit, Item},
+    physics::{Hit, Item, System},
 };
 
 fn item(kind: u32, id: usize) -> Option<Item> {
@@ -126,7 +126,13 @@ pub extern "C" fn system_compute_collisions() -> i32 {
     WORLD.with_borrow_mut(|world| world.compute_collisions().map_or(-1, |n| n as i32))
 }
 
-/// The contacts that a custom collision callback adds to the next step: 13 values each, as `contact_geometry` writes them.
+thread_local! {
+    /// The handle of the callback of [system_custom_contacts].
+    static CUSTOM: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The contacts that the custom collision callbacks add to the next steps, beside those of `contact_add`: 13 values each,
+/// as `contact_geometry` writes them. They replace those of the call before; no values remove them.
 #[no_mangle]
 pub extern "C" fn system_custom_contacts() -> bool {
     DATA.with_borrow(|values| {
@@ -147,7 +153,26 @@ pub extern "C" fn system_custom_contacts() -> bool {
             })
         };
         let hits: Option<Vec<Hit>> = rows.iter().map(hit).collect();
-        rest.is_empty()
-            && hits.is_some_and(|h| WORLD.with_borrow_mut(|world| world.set_custom_contacts(&h)))
+        let Some(hits) = hits.filter(|_| rest.is_empty()) else {
+            return false;
+        };
+        WORLD.with_borrow_mut(|world| {
+            if !world.accepts_custom_contacts(&hits) {
+                return false;
+            }
+            if let Some(old) = CUSTOM.take() {
+                world.unregister_custom_collision_callback(old);
+            }
+            if hits.is_empty() {
+                return true;
+            }
+            let hits = std::sync::Arc::new(hits);
+            CUSTOM.set(
+                world.register_custom_collision_callback(std::sync::Arc::new(move |_: &System| {
+                    hits.to_vec()
+                })),
+            );
+            CUSTOM.get().is_some()
+        })
     })
 }

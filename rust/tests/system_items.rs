@@ -4,9 +4,11 @@ use chrono_rs::{
     geometry::Contact,
     joints::Joint,
     math::Vec3,
+    multicore_contact::contacts::AddContactCallback,
     physics::{
-        Body, Error, ExternalOde, Force, Hit, Item, LinearOde, Marker, NewItem, System, MAX_BATCH,
-        MAX_COLLISION_CALLBACKS,
+        contact_material::{ContactMaterial, ContactMaterialNsc, ContactMethod},
+        Body, Composite, Error, ExternalOde, Force, Hit, Item, LinearOde, Marker, NewItem, System,
+        MAX_BATCH, MAX_COLLISION_CALLBACKS,
     },
     shaft::Shaft,
     timestepper::{ExplicitMethod, ExplicitStepper},
@@ -378,4 +380,81 @@ fn callbacks_see_the_system_of_their_step() {
         .unwrap();
     assert!(free.step_explicit(DT, stepper).is_err() && free.time() == DT);
     assert!(free.custom_contacts().is_empty());
+}
+
+/// The contacts of a custom collision callback join those of `add_contact`, which keep their own materials, and the callback
+/// of `register_add_contact_callback` sees them. The replay of core_contact_objects holds the step with `add_contact` alone
+/// against the compiled containers; here the same contacts give the same bits.
+#[test]
+fn collision_callbacks_keep_the_added_contacts() {
+    let hit = |x: f64| {
+        let mut hit = extra();
+        hit.contact.depth = -0.01;
+        hit.contact.point_a = Vec3::new(x, 0., 0.5);
+        hit.contact.point_b = Vec3::new(x, 0., 0.49);
+        hit
+    };
+    let mut material = ContactMaterialNsc::default();
+    material.friction.sliding_friction = 0.05;
+    material.friction.static_friction = 0.05;
+    let own = Some([ContactMaterial::Nsc(material); 2]);
+    let world = || {
+        let mut w = System::create(ContactMethod::Nsc);
+        w.add_body(ball(0., "a"));
+        let mut top = ball(3., "b");
+        top.velocity = Vec3::new(2., 0., -1.);
+        w.add_body(top);
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = seen.clone();
+        w.register_add_contact_callback(Some(AddContactCallback::new(
+            move |hit: &Hit, m: &mut Composite| {
+                assert_eq!(hit.contact.point_a.x, 0.25);
+                count.fetch_add(1, Ordering::Relaxed);
+                if let Composite::Nsc(m) = m {
+                    m.static_friction = 0.125;
+                    m.sliding_friction = 0.125;
+                }
+            },
+        )));
+        (w, seen)
+    };
+    let state = |w: &System| {
+        let b = w.bodies();
+        [
+            b[0].velocity,
+            b[1].velocity,
+            b[0].angular_velocity,
+            b[1].angular_velocity,
+        ]
+    };
+    let (mut added, _) = world();
+    assert!(added.add_contact(hit(0.), own) && added.add_contact(hit(0.25), None));
+    let candidates = added.contact_candidates().unwrap();
+    added.step(DT).unwrap();
+
+    let (mut called, seen) = world();
+    assert!(called.add_contact(hit(0.), own));
+    called
+        .register_custom_collision_callback(Arc::new(move |_: &System| vec![hit(0.25)]))
+        .unwrap();
+    assert_eq!(called.contact_candidates().unwrap(), candidates);
+    assert_eq!(called.compute_collisions(), Ok(2));
+    // A failed step leaves the added contact and its materials for the next one.
+    let refused = called
+        .register_custom_collision_callback(Arc::new(|_: &System| vec![Hit { b: 7, ..extra() }]))
+        .unwrap();
+    assert!(called.step(DT).is_err());
+    assert!(called.unregister_custom_collision_callback(refused));
+    assert_eq!(called.custom_contacts(), [hit(0.)]);
+    called.step(DT).unwrap();
+    assert_eq!(state(&called), state(&added));
+    assert_eq!(seen.load(Ordering::Relaxed), 1);
+    assert!(called.custom_contacts().is_empty());
+
+    // The materials matter in this scene.
+    let (mut plain, _) = world();
+    plain.register_add_contact_callback(None);
+    assert!(plain.add_contact(hit(0.), None) && plain.add_contact(hit(0.25), None));
+    plain.step(DT).unwrap();
+    assert_ne!(state(&plain), state(&added));
 }

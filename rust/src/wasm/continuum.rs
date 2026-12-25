@@ -5,7 +5,8 @@
 use super::geometry::{index, Input, INPUT};
 use crate::fea::elements::continuum::Voigt;
 use crate::fea::elements::{
-    ContinuumDruckerPrager, ContinuumElastic, ContinuumElastoplastic, ContinuumVonMises,
+    ContinuumDruckerPrager, ContinuumElastic, ContinuumElastoplastic, ContinuumMaterial,
+    ContinuumVonMises,
 };
 use std::cell::RefCell;
 
@@ -14,6 +15,7 @@ const MAX_MATERIALS: usize = 4096;
 
 #[derive(Clone, Copy)]
 enum Continuum {
+    Base(ContinuumMaterial),
     Elastic(ContinuumElastic),
     VonMises(ContinuumVonMises),
     Drucker(ContinuumDruckerPrager),
@@ -24,25 +26,27 @@ thread_local! {
 }
 
 impl Continuum {
-    fn elastic(&self) -> &ContinuumElastic {
+    fn elastic(&self) -> Option<&ContinuumElastic> {
         match self {
-            Self::Elastic(e) => e,
-            Self::VonMises(m) => m.elastic(),
-            Self::Drucker(m) => m.elastic(),
+            Self::Base(_) => None,
+            Self::Elastic(e) => Some(e),
+            Self::VonMises(m) => Some(m.elastic()),
+            Self::Drucker(m) => Some(m.elastic()),
         }
     }
 
-    fn elastic_mut(&mut self) -> &mut ContinuumElastic {
+    fn elastic_mut(&mut self) -> Option<&mut ContinuumElastic> {
         match self {
-            Self::Elastic(e) => e,
-            Self::VonMises(m) => m.elastic_mut(),
-            Self::Drucker(m) => m.elastic_mut(),
+            Self::Base(_) => None,
+            Self::Elastic(e) => Some(e),
+            Self::VonMises(m) => Some(m.elastic_mut()),
+            Self::Drucker(m) => Some(m.elastic_mut()),
         }
     }
 
     fn plastic(&self) -> Option<&dyn ContinuumElastoplastic> {
         match self {
-            Self::Elastic(_) => None,
+            Self::Base(_) | Self::Elastic(_) => None,
             Self::VonMises(m) => Some(m),
             Self::Drucker(m) => Some(m),
         }
@@ -50,6 +54,7 @@ impl Continuum {
 
     fn archive_json(&self, name: &str) -> Option<String> {
         match self {
+            Self::Base(m) => m.archive_json(name),
             Self::Elastic(e) => e.archive_json(name),
             Self::VonMises(m) => m.archive_json(name),
             Self::Drucker(m) => m.archive_json(name),
@@ -58,6 +63,7 @@ impl Continuum {
 
     fn read_archive(&mut self, text: &str, name: &str) -> Option<()> {
         match self {
+            Self::Base(m) => m.read_archive(text, name),
             Self::Elastic(e) => e.read_archive(text, name),
             Self::VonMises(m) => m.read_archive(text, name),
             Self::Drucker(m) => m.read_archive(text, name),
@@ -74,11 +80,17 @@ fn tensors<const N: usize>(input: &[f64]) -> Option<[Voigt; N]> {
 }
 
 /// A material from `[kind, values...]`: 0 elastic (E, ν, ρ), 1 Von Mises (E, ν, ρ, elastic yield, plastic yield),
-/// 2 Drucker-Prager (E, ν, ρ, elastic yield, α, dilatancy). Returns its handle, or -1 when refused or full.
+/// 2 Drucker-Prager (E, ν, ρ, elastic yield, α, dilatancy), 3 the base class (ρ). A kind alone gives the defaults of C++.
+/// Returns its handle, or -1 when refused or full.
 #[no_mangle]
 pub extern "C" fn continuum_create() -> i32 {
     let input = Input::take();
     let material = match input.split_first() {
+        Some((0., [])) => Some(Continuum::Elastic(ContinuumElastic::default())),
+        Some((1., [])) => Some(Continuum::VonMises(ContinuumVonMises::default())),
+        Some((2., [])) => Some(Continuum::Drucker(ContinuumDruckerPrager::default())),
+        Some((3., [])) => Some(Continuum::Base(ContinuumMaterial::default())),
+        Some((3., &[r])) => ContinuumMaterial::new(r).map(Continuum::Base),
         Some((0., &[e, v, r])) => ContinuumElastic::new(e, v, r).map(Continuum::Elastic),
         Some((1., &[e, v, r, ey, py])) => {
             ContinuumVonMises::new(e, v, r, ey, py).map(Continuum::VonMises)
@@ -136,7 +148,7 @@ fn set_elastic(e: &mut ContinuumElastic, code: f64, value: f64) -> Option<()> {
 
 fn plastic_values(m: &Continuum) -> Option<Vec<f64>> {
     match m {
-        Continuum::Elastic(_) => None,
+        Continuum::Base(_) | Continuum::Elastic(_) => None,
         Continuum::VonMises(v) => Some(vec![
             v.elastic_yield(),
             v.plastic_yield(),
@@ -170,17 +182,23 @@ fn set_plastic(m: &mut Continuum, code: f64, value: f64) -> Option<()> {
 
 fn operate(m: &mut Continuum, op: u32, input: &[f64]) -> Option<Vec<f64>> {
     Some(match (op, input) {
-        (0, []) => elastic_values(m.elastic()),
+        (0, []) => match m {
+            Continuum::Base(b) => vec![b.density()],
+            _ => elastic_values(m.elastic()?),
+        },
         (1, &[code, value]) => {
-            set_elastic(m.elastic_mut(), code, value)?;
+            match m {
+                Continuum::Base(b) if code == 0. => b.set_density(value)?,
+                _ => set_elastic(m.elastic_mut()?, code, value)?,
+            }
             vec![1.]
         }
         (2, _) => m
-            .elastic()
+            .elastic()?
             .compute_elastic_stress(tensors::<1>(input)?[0])
             .to_vec(),
         (3, _) => m
-            .elastic()
+            .elastic()?
             .compute_elastic_strain(tensors::<1>(input)?[0])
             .to_vec(),
         (4, _) => vec![m.plastic()?.compute_yield_function(tensors::<1>(input)?[0])],
@@ -209,9 +227,18 @@ fn operate(m: &mut Continuum, op: u32, input: &[f64]) -> Option<Vec<f64>> {
             Continuum::Elastic(_) => 0.,
             Continuum::VonMises(_) => 1.,
             Continuum::Drucker(_) => 2.,
+            Continuum::Base(_) => 3.,
         }],
         (11, &[on]) if on == 0. || on == 1. => {
-            m.elastic_mut().set_compiled_quirks(on == 1.);
+            m.elastic_mut()?.set_compiled_quirks(on == 1.);
+            vec![1.]
+        }
+        (12, _) => {
+            let (rows, []) = input.as_chunks::<6>() else {
+                return None;
+            };
+            m.elastic_mut()?
+                .set_stress_strain_matrix(rows.try_into().ok()?)?;
             vec![1.]
         }
         _ => return None,
@@ -224,7 +251,8 @@ fn operate(m: &mut Continuum, op: u32, input: &[f64]) -> Option<Vec<f64>> {
 /// 5 plastic strain flow of a strain; 6 return mapping of `[increment, last elastic, last plastic]`; 7 plastic getters
 /// (Von Mises: elastic yield, plastic yield, flow rate; Drucker-Prager: elastic yield, α, dilatancy, hardening limit,
 /// hardening speed, flow rate); 8 `[code, value]` sets one of those in that order; 9 `[phi, cohesion, inner]`
-/// `SetFromMohrCoulomb`; 10 the kind (0 elastic, 1 Von Mises, 2 Drucker-Prager); 11 `[on]` the compiled quirks.
+/// `SetFromMohrCoulomb`; 10 the kind (0 elastic, 1 Von Mises, 2 Drucker-Prager, 3 base); 11 `[on]` the compiled quirks;
+/// 12 writes the 36 entries of the stress-strain matrix. The base class has the density of 0 and 1 only.
 #[no_mangle]
 pub extern "C" fn continuum_op(handle: u32, op: u32) -> usize {
     let input = Input::take();

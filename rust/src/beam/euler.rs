@@ -6,7 +6,7 @@
 
 use super::{
     chain::{self, Equation},
-    Basis, Beam, Matrix12, Section as Placement, SectionMass,
+    Basis, Beam, InertiaOptions, Matrix12, Section as Placement, SectionMass,
 };
 use crate::{
     fea::node_load::{NodeBushing, NodeBushingEvaluation, NodeBushingLaw, Partner},
@@ -20,8 +20,11 @@ pub use hinge::{
 };
 mod mesh_beam;
 pub use mesh_beam::EulerBeam;
+mod member;
 mod recovery;
+mod simple;
 pub use recovery::Station;
+pub use simple::SimpleSection;
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
@@ -47,7 +50,7 @@ pub struct Section {
 /// The polar moment in `mass` is per unit length about the mass center.
 /// For Rayleigh beams provide the transverse inertias in mass-centered
 /// axes with `Jyy + Jzz = Jxx`. These correspond to
-/// `ChBeamSectionRayleighAdvancedGeneric` with artificial inertia disabled.
+/// `ChBeamSectionRayleighAdvancedGeneric`.
 #[derive(Clone, Copy, Debug)]
 pub struct GenericSection {
     pub ea: f64,
@@ -58,6 +61,36 @@ pub struct GenericSection {
     pub mass: SectionMass,
     pub alpha: f64,
     pub beta: f64,
+}
+
+impl Default for GenericSection {
+    /// `ChBeamSectionEulerAdvancedGeneric()`: unit rigidities, the mass of [`SectionMass::default`] and the stiffness
+    /// damping 0.01.
+    fn default() -> Self {
+        Self {
+            ea: 1.,
+            gj: 1.,
+            eiy: 1.,
+            eiz: 1.,
+            placement: Placement::default(),
+            mass: SectionMass::default(),
+            alpha: 0.,
+            beta: 0.01,
+        }
+    }
+}
+
+impl GenericSection {
+    /// `ChBeamSectionRayleighAdvancedGeneric()`: [`Self::default`] with Jyy = Jzz = 0.5 kg m.
+    pub fn rayleigh() -> Self {
+        Self {
+            mass: SectionMass {
+                transverse_inertia_per_length: Some([0.5, 0.5, 0.]),
+                ..SectionMass::default()
+            },
+            ..Self::default()
+        }
+    }
 }
 
 /// World force and node-local torque, as in `ChNodeFEAxyzrot`.
@@ -117,16 +150,32 @@ pub struct Member {
 #[derive(Clone, Copy, Debug)]
 pub enum MemberSection {
     Homogeneous(Section, Placement),
+    /// `ChBeamSectionEulerSimple` or `ChBeamSectionRayleighSimple` with its own area and moments.
+    Simple(SimpleSection, Placement),
     Generic(GenericSection),
 }
 
 /// End rotations relative to the builder frame, setup axes from the
-/// original nodal Y directions, and current element axes in world space.
+/// original nodal Y directions, and the element axes computed from the nodes
+/// (`GetAbsoluteRotation`), also under an imposed rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MemberFrames {
     pub ends: [Quat; 2],
     pub reference: Quat,
     pub current: Quat,
+}
+
+/// The matrices of one member in world axes, as [`Motion::member_operators`] gives them.
+#[derive(Clone, Copy, Debug)]
+pub struct MemberOperators {
+    /// Tangent stiffness, end a then end b, each translation then rotation.
+    pub stiffness: Matrix12,
+    /// Lumped mass in the same order.
+    pub mass: Matrix12,
+    /// Internal loads on the ends; forces in world axes, torques in node axes.
+    pub internal: [Load; 2],
+    /// `GetRefRotation`: the element axes at the assembly.
+    pub reference: Quat,
 }
 
 /// Per-member controls from `ChElementBeamEuler`. The default follows
@@ -143,6 +192,9 @@ pub struct MemberOptions {
     /// Forward difference of internal forces. Overrides both analytical
     /// stiffness switches. More expensive than the default.
     pub numerical_tangent: bool,
+    /// The switches of the inertial tangents, which C++ keeps in the section.
+    /// [`Self::numerical_tangent`] uses none of them.
+    pub inertia: InertiaOptions,
 }
 
 impl Default for MemberOptions {
@@ -152,6 +204,7 @@ impl Default for MemberOptions {
             geometric_stiffness: true,
             symmetric_stiffness: false,
             numerical_tangent: false,
+            inertia: InertiaOptions::default(),
         }
     }
 }
@@ -181,11 +234,13 @@ impl Factors {
 #[derive(Clone, Debug)]
 struct Element {
     options: MemberOptions,
+    // The rotation of `Motion::set_imposed_rotation` and the axes it
+    // turns: those of the last state before it was imposed.
+    imposed: Option<[Quat; 2]>,
     ids: [usize; 2],
     ends: [Quat; 2],
     reference: Quat,
     section: GenericSection,
-    generic: bool,
     rest: [Vec3; 2],
     k: Matrix12,
     geometric: Matrix12,
@@ -200,6 +255,9 @@ struct Response {
     displacement: [Vec3; 4],
     internal: [Load; 2],
     tension: f64,
+    // Axes computed from the nodes. They differ from `frames[0]` only
+    // under an imposed rotation.
+    nodal: Quat,
 }
 
 fn positive(x: f64) -> bool {
@@ -232,29 +290,7 @@ impl Shape {
 
 impl Section {
     fn properties(self, placement: Placement) -> Option<GenericSection> {
-        if ![self.young, self.shear, self.density]
-            .into_iter()
-            .all(positive)
-        {
-            return None;
-        }
-        let (area, iy, iz, j) = self.shape.moments()?;
-        let mass = SectionMass {
-            mass_per_length: area * self.density,
-            polar_inertia_per_length: (iy + iz) * self.density,
-            mass_center: [0.; 2],
-            transverse_inertia_per_length: None,
-        };
-        Some(GenericSection {
-            ea: area * self.young,
-            gj: j * self.shear,
-            eiy: iy * self.young,
-            eiz: iz * self.young,
-            mass,
-            placement,
-            alpha: self.alpha,
-            beta: self.beta,
-        })
+        SimpleSection::uniform(self)?.generic(placement)
     }
 }
 
@@ -306,13 +342,51 @@ fn mul(row: &[f64; 12], x: &[Vec3; 4]) -> f64 {
         .sum()
 }
 
+// Element matrices that depend on the section and the rest length only.
+struct Operators {
+    k: Matrix12,
+    geometric: Matrix12,
+    mass: [[f64; 6]; 6],
+}
+
+impl Operators {
+    fn new(section: &GenericSection, length: f64) -> Option<Self> {
+        let beam = Beam {
+            a: 0,
+            b: 1,
+            up: Vec3::Y,
+            ea: section.ea,
+            gj: section.gj,
+            eiy: section.eiy,
+            eiz: section.eiz,
+        };
+        let k = beam.stiffness(
+            Basis {
+                length,
+                x: Vec3::X,
+                y: Vec3::Y,
+                z: Vec3::Z,
+            },
+            section.placement,
+        );
+        let geometric = geometric(length, section.placement.shear_center);
+        let mass = section.mass.sectional_mass(AXES, length / 2.).ok()?;
+        // The transverse moments are zero without the artificial inertia.
+        ((0..6).all(|i| positive(mass[i][i]) || (i > 3 && mass[i][i] == 0.))
+            && (0..12).all(|i| positive(k[i][i]))
+            && k.iter().chain(&geometric).flatten().all(|x| x.is_finite()))
+        .then_some(Self { k, geometric, mass })
+    }
+}
+
 impl Element {
     fn new(all: &[State], member: Member, chain: bool) -> Option<Self> {
         let ids = member.nodes;
         let nodes = [*all.get(ids[0])?, *all.get(ids[1])?];
-        let (section, generic) = match member.section {
-            MemberSection::Homogeneous(s, p) => (s.properties(p)?, false),
-            MemberSection::Generic(s) => (s, true),
+        let section = match member.section {
+            MemberSection::Homogeneous(s, p) => s.properties(p)?,
+            MemberSection::Simple(s, p) => s.generic(p)?,
+            MemberSection::Generic(s) => s,
         };
         let p = section.placement;
         if ![section.ea, section.eiy, section.eiz, section.gj]
@@ -330,16 +404,6 @@ impl Element {
         {
             return None;
         }
-        let beam = Beam {
-            a: ids[0],
-            b: ids[1],
-            up: member.up,
-            ea: section.ea,
-            gj: section.gj,
-            eiy: section.eiy,
-            eiz: section.eiz,
-        };
-
         let length = (nodes[1].position - nodes[0].position).norm();
         if !positive(length) {
             return None;
@@ -368,29 +432,14 @@ impl Element {
         };
         let inv = reference.conjugate();
         let rest = from_fn(|i| inv.rotate(nodes[i].position));
-        let k = beam.stiffness(
-            Basis {
-                length,
-                x: Vec3::X,
-                y: Vec3::Y,
-                z: Vec3::Z,
-            },
-            section.placement,
-        );
-        let geometric = geometric(length, section.placement.shear_center);
-        let mass = section.mass.sectional_mass(AXES, length / 2.).ok()?;
-        if !(0..6).all(|i| positive(mass[i][i]))
-            || !k.iter().chain(&geometric).flatten().all(|x| x.is_finite())
-        {
-            return None;
-        }
+        let Operators { k, geometric, mass } = Operators::new(&section, length)?;
         Some(Self {
             options: MemberOptions::default(),
+            imposed: None,
             ids,
             ends,
             reference,
             section,
-            generic,
             length,
             rest,
             k,
@@ -407,7 +456,7 @@ impl Element {
                 .rotate(self.ends[i].conjugate().rotate(Vec3::Y))
         };
         let chord = nodes[1].position - nodes[0].position;
-        let q = if self.options.corotate {
+        let nodal = if self.options.corotate {
             frame(chord, y(0) + y(1))?
         } else {
             if !chord.norm_squared().is_normal() {
@@ -415,7 +464,11 @@ impl Element {
             }
             self.reference
         };
-        self.response_in_frame(nodes, q)
+        let q = self.imposed.map_or(nodal, |[turn, free]| turn * free);
+        Some(Response {
+            nodal,
+            ..self.response_in_frame(nodes, q)?
+        })
     }
 
     fn response_in_frame(&self, nodes: [State; 2], q: Quat) -> Option<Response> {
@@ -456,18 +509,14 @@ impl Element {
             force: field(i * 2),
             torque: field(i * 2 + 1),
         });
-        // Only the generic section includes quadratic terms. The simple
-        // and advanced homogeneous sections have zero gyro torque.
-        if self.generic {
-            for (load, n) in internal.iter_mut().zip(nodes) {
-                let q = section
-                    .mass
-                    .inertia(n.spin, Vec3::ZERO, Vec3::ZERO)
-                    .ok()?
-                    .quadratic;
-                load.force -= n.rotation.rotate(q.force) * (0.5 * self.length);
-                load.torque -= q.torque * (0.5 * self.length);
-            }
+        for (load, n) in internal.iter_mut().zip(nodes) {
+            let q = section
+                .mass
+                .inertia(n.spin, Vec3::ZERO, Vec3::ZERO)
+                .ok()?
+                .quadratic;
+            load.force -= n.rotation.rotate(q.force) * (0.5 * self.length);
+            load.torque -= q.torque * (0.5 * self.length);
         }
         if !tension.is_finite() || !internal.iter().all(Load::finite) {
             return None;
@@ -477,45 +526,54 @@ impl Element {
             displacement,
             internal,
             tension,
+            nodal: q,
         })
     }
 
-    fn analytic_tangent(&self, r: &Response, f: Factors) -> Matrix12 {
-        let s = &self.section;
-        let tension = if self.options.geometric_stiffness {
-            r.tension
-        } else {
-            0.
-        };
-        let mut tangent = [[0.; 12]; 12];
+    /// `C (elastic K + geometric P Kg) C^T` with the rotations `frames` of the four vectors of the ends.
+    fn rotated_stiffness(
+        &self,
+        frames: &[Quat; 4],
+        tension: f64,
+        elastic: f64,
+        geometric: f64,
+    ) -> Matrix12 {
+        let mut out = [[0.; 12]; 12];
         // C H C^T with three by three rotation blocks. Apply C^T to
         // each column, then rotate the four resulting vectors with C.
         for j in 0..12 {
-            let col = r.frames[j / 3].conjugate().rotate(AXES[j % 3]);
+            let col = frames[j / 3].conjugate().rotate(AXES[j % 3]);
             let component = |i: usize| {
                 (0..3)
                     .map(|a| {
                         let b = 3 * (j / 3) + a;
                         col[a]
-                            * (self.k[i][b] * (f.k + f.r * s.beta)
-                                + match f.dt {
-                                    Some(dt) => self.geometric[i][b] * tension * dt * dt,
-                                    None => self.geometric[i][b] * tension * f.k,
-                                })
+                            * (self.k[i][b] * elastic + self.geometric[i][b] * tension * geometric)
                     })
                     .sum()
             };
-            for (k, q) in r.frames.iter().enumerate() {
+            for (k, q) in frames.iter().enumerate() {
                 let v = q.rotate(Vec3::new(
                     component(3 * k),
                     component(3 * k + 1),
                     component(3 * k + 2),
                 ));
                 for a in 0..3 {
-                    tangent[3 * k + a][j] = v[a];
+                    out[3 * k + a][j] = v[a];
                 }
             }
         }
+        out
+    }
+
+    fn analytic_tangent(&self, r: &Response, f: Factors) -> Matrix12 {
+        let tension = if self.options.geometric_stiffness {
+            r.tension
+        } else {
+            0.
+        };
+        let mut tangent =
+            self.rotated_stiffness(&r.frames, tension, f.k + f.r * self.section.beta, f.k);
         if self.options.symmetric_stiffness {
             #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
             for i in 0..12 {
@@ -595,7 +653,12 @@ impl Element {
                 let (linear, angular) = accel[id];
                 let inertia = s
                     .mass
-                    .inertia(n.spin, angular, n.rotation.conjugate().rotate(linear))
+                    .inertia_with(
+                        n.spin,
+                        angular,
+                        n.rotation.conjugate().rotate(linear),
+                        self.options.inertia,
+                    )
                     .ok()?;
                 for (a, row) in kr.iter_mut().enumerate() {
                     for (b, entry) in row.iter_mut().enumerate() {
@@ -760,7 +823,7 @@ impl Motion {
         Some(MemberFrames {
             ends: e.ends,
             reference: e.reference,
-            current: self.responses[element].frames[0],
+            current: self.responses[element].nodal,
         })
     }
 
@@ -804,6 +867,43 @@ impl Motion {
             .iter()
             .all(|x| x.is_finite())
             .then_some(eq.tangent)
+    }
+
+    /// Stiffness, mass, internal loads and reference axes of one member at the present pose of the nodes, with the
+    /// translations and the rotations of both ends in world axes (`ComputeKRMmatricesGlobal` and `GetRefRotation`,
+    /// whose rotations are in node axes).
+    pub fn member_operators(&self, element: usize) -> Option<MemberOperators> {
+        let e = self.elements.get(element)?;
+        let r = &self.responses[element];
+        let mut mass = [[0.; 12]; 12];
+        for (end, id) in e.ids.into_iter().enumerate() {
+            let q = self.nodes[id].rotation;
+            for j in 0..6 {
+                let column = q.conjugate().rotate(AXES[j % 3]);
+                for block in 0..2 {
+                    let m = |i: usize| {
+                        let row = &e.mass[3 * block + i][3 * (j / 3)..][..3];
+                        Vec3::new(row[0], row[1], row[2]).dot(column)
+                    };
+                    let v = q.rotate(Vec3::new(m(0), m(1), m(2)));
+                    for i in 0..3 {
+                        mass[6 * end + 3 * block + i][6 * end + j] = v[i];
+                    }
+                }
+            }
+        }
+        let axes = [r.frames[0]; 4];
+        let tension = if e.options.geometric_stiffness {
+            r.tension
+        } else {
+            0.
+        };
+        Some(MemberOperators {
+            stiffness: e.rotated_stiffness(&axes, tension, 1., 1.),
+            mass,
+            internal: r.internal,
+            reference: e.reference,
+        })
     }
 
     pub fn member_nodes(&self, element: usize) -> Option<[usize; 2]> {
@@ -875,7 +975,8 @@ impl Motion {
         )
     }
 
-    fn build(
+    /// [`Self::new`] with any kind of section.
+    pub fn build(
         start: Vec3,
         end: Vec3,
         up: Vec3,

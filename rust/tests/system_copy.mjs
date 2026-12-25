@@ -97,7 +97,11 @@ console.log(`system-copy.csv: ${samples} samples, largest error ${largest}`);
     let [collisions, ends] = [0, 0];
     const handle = world.registerCustomCollisionCallback(() => { collisions++; return []; });
     world.setEndOfStepCallback(() => { ends++; });
+    // The callback of the contact container does not go to the copy either.
+    world.registerAddContactCallback(() => {});
+    world.setContactStiff(true);
     const copy = await world.copy();
+    assert.deepEqual([copy.getAddContactCallback(), copy.isContactStiff()], [null, true]);
     addFree(copy);
     copy.step(DT);
     assert.deepEqual([collisions, ends], [1, 0]);

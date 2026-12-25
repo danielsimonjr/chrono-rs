@@ -34,11 +34,19 @@ pub(crate) struct Stiffness {
     momentum: BTreeMap<usize, f64>,
     /// Unknowns of finite element meshes: with them the whole step is one linear system.
     pub(crate) block: Option<Block>,
+    /// Whether a load gave `K` or `R`, and not mass alone (`ChKRMBlock::HasKRComponents`).
+    has_kr: bool,
 }
 
 impl Stiffness {
     /// Add the terms of a load between the bodies `ids`. Fixed bodies carry no degrees of freedom.
     pub(crate) fn add(&mut self, ids: [usize; 2], fixed: [bool; 2], terms: &ImplicitTerms) {
+        self.has_kr = true;
+        self.add_mass(ids, fixed, terms);
+    }
+
+    /// As [Self::add] for a load with mass alone (`ChKRMBlock::SetNoKRComponents`), which every solver of the world takes.
+    pub(crate) fn add_mass(&mut self, ids: [usize; 2], fixed: [bool; 2], terms: &ImplicitTerms) {
         for (i, &value) in terms.momentum.iter().enumerate() {
             if !fixed[i / 6] && value != 0. {
                 *self.momentum.entry(6 * ids[i / 6] + i % 6).or_insert(0.) += value;
@@ -52,6 +60,11 @@ impl Stiffness {
                 }
             }
         }
+    }
+
+    /// Whether the matrix has `K` or `R` terms. A finite element mesh always brings them.
+    pub(crate) fn has_kr(&self) -> bool {
+        self.has_kr || self.block.is_some()
     }
 
     pub(crate) fn is_empty(&self) -> bool {

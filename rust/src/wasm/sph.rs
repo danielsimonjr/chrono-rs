@@ -100,6 +100,12 @@ fn unit_grid(n: [f64; 3], flags: usize) -> Option<Grid> {
     )
 }
 
+/// `EPSILON` of SphGeneral.cuh.
+#[no_mangle]
+pub extern "C" fn sph_epsilon() -> f64 {
+    sph::EPSILON
+}
+
 #[no_mangle]
 pub extern "C" fn sph_kernel_value(kernel: usize, distance: f64, h: f64) -> f64 {
     KERNELS

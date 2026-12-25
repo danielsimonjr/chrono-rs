@@ -6,26 +6,39 @@
 //! implicit Euler step as `M + dt R + dt² K` (the KRM block of `ChLoadBase::LoadKRMMatrices` with the factors of
 //! `ChTimestepperEulerImplicitLinearized`), and `M w0` (`LoadIntLoadResidual_Mv`) enters its momentum, so the
 //! velocity after the step solves `(M_bodies + M + dt R + dt² K) v = M_bodies v0 + dt f + M w0`, as the compiled step.
-use super::{BodyLoadable, ImplicitTerms, LoadCustom};
+//!
+//! A [HydrodynamicLoad] is in the same list: its added mass joins the system matrix as an `M` of up to
+//! [crate::tdpf::added_mass::MAX_BODIES] bodies.
+use super::hydrodynamics::{add_hydrodynamic_terms, apply_hydrodynamics};
+use super::{BodyLoadable, HydrodynamicLoad, ImplicitTerms, LoadCustom};
 use crate::joints::implicit::Stiffness;
 use crate::math::Vec3;
 use crate::physics::{Body, System};
 
-/// A custom load of a [System] and the bodies of its loadables, in their order.
+/// A load of a [System] and its bodies, in the order of its loadables or added-mass blocks.
 #[derive(Debug, Clone)]
 pub struct SystemLoad {
-    bodies: Vec<usize>,
-    load: LoadCustom,
+    pub(super) bodies: Vec<usize>,
+    pub(super) kind: LoadKind,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum LoadKind {
+    Custom(LoadCustom),
+    Hydrodynamic(HydrodynamicLoad),
 }
 
 /// Largest number of custom loads of a system.
 pub const MAX_SYSTEM_LOADS: usize = 4096;
 
 impl SystemLoad {
-    /// The load at the current states of its bodies, updated (`ChLoadBase::Update`). None for a body that is gone or
-    /// a load that refuses the state.
+    /// The custom load at the current states of its bodies, updated (`ChLoadBase::Update`). None for a body that is
+    /// gone, a load that refuses the state or a hydrodynamic load.
     fn updated(&self, bodies: &[Body]) -> Option<LoadCustom> {
-        let mut load = self.load.clone();
+        let LoadKind::Custom(load) = &self.kind else {
+            return None;
+        };
+        let mut load = load.clone();
         let loadables = self
             .bodies
             .iter()
@@ -63,7 +76,7 @@ impl System {
         }
         let entry = SystemLoad {
             bodies: bodies.to_vec(),
-            load,
+            kind: LoadKind::Custom(load),
         };
         entry.updated(self.bodies())?;
         self.custom_loads.push(entry);
@@ -71,15 +84,18 @@ impl System {
     }
 
     /// The custom load `id` updated at the current body states: its `Q` and, for a stiff load, its Jacobians. None
-    /// for an unknown index or a refused state.
+    /// for an unknown index, a hydrodynamic load or a refused state.
     pub fn custom_load(&self, id: usize) -> Option<LoadCustom> {
         self.custom_loads.get(id)?.updated(self.bodies())
     }
 
-    /// Whether a custom load has Jacobians. The steppers, matrices and solves that hold only the masses of the bodies
-    /// refuse such a system: they have no place for the `M`, `R` and `K` of the load.
+    /// Whether a custom load has Jacobians or a hydrodynamic load adds mass. The steppers, matrices and solves that hold only
+    /// the masses of the bodies refuse such a system: they have no place for the `M`, `R` and `K` of the load.
     pub(crate) fn stiff_custom_loads(&self) -> bool {
-        self.custom_loads.iter().any(|entry| entry.load.is_stiff())
+        self.custom_loads.iter().any(|entry| match &entry.kind {
+            LoadKind::Custom(load) => load.is_stiff(),
+            LoadKind::Hydrodynamic(_) => true,
+        })
     }
 
     /// The bodies of custom load `id`.
@@ -88,10 +104,20 @@ impl System {
     }
 }
 
-/// Add `Q` of every custom load, updated at the states of `bodies`, to the forces of its free bodies: the world
-/// force, and the torque given in body axes.
+/// Add `Q` of every custom load, updated at the states of `bodies`, and the velocity force of every hydrodynamic load to
+/// the forces of the free bodies.
 pub(crate) fn apply_custom_loads(loads: &[SystemLoad], bodies: &mut [Body]) -> Option<()> {
+    apply_updated_loads(loads, bodies)?;
+    apply_hydrodynamics(loads, bodies)
+}
+
+/// The part of [apply_custom_loads] that `ChSystem::Update` evaluates: `Q` of the custom loads, the world force and the
+/// torque given in body axes.
+pub(super) fn apply_updated_loads(loads: &[SystemLoad], bodies: &mut [Body]) -> Option<()> {
     for entry in loads {
+        if let LoadKind::Hydrodynamic(_) = entry.kind {
+            continue;
+        }
         let load = entry.updated(bodies)?;
         for (k, &id) in entry.bodies.iter().enumerate() {
             let q = &load.q()[6 * k..6 * k + 6];
@@ -107,7 +133,7 @@ pub(crate) fn apply_custom_loads(loads: &[SystemLoad], bodies: &mut [Body]) -> O
 }
 
 /// Add the blocks `M + dt R + dt² K`, updated at the bodies `at`, and the momentum `M w0` at the velocities of `bodies`
-/// of the custom loads with Jacobians to `stiffness`.
+/// of the custom loads with Jacobians to `stiffness`, and the added mass and its momentum at `bodies`.
 pub(crate) fn add_custom_load_terms(
     loads: &[SystemLoad],
     at: &[Body],
@@ -116,6 +142,10 @@ pub(crate) fn add_custom_load_terms(
     stiffness: &mut Stiffness,
 ) -> Option<()> {
     for entry in loads {
+        if let LoadKind::Hydrodynamic(load) = &entry.kind {
+            add_hydrodynamic_terms(load, &entry.bodies, bodies, stiffness)?;
+            continue;
+        }
         let load = entry.updated(at)?;
         if load.jacobians().is_none() {
             continue;

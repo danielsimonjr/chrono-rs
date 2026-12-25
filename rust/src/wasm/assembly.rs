@@ -1790,7 +1790,7 @@ fn hit_record(hit: &crate::physics::Hit) -> [f64; 13] {
     ]
 }
 
-fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
+pub(super) fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
     out.extend(hit_record(hit));
 }
 

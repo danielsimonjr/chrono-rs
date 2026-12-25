@@ -47,7 +47,7 @@ fi
 node --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createDem, createFluid, createImageFilters, createSystem, parseObj, parseUrdf } from "./rust/web/chrono.mjs";
+import { createDem, createImageFilters, createSphRun, createSystem, parseObj, parseUrdf } from "./rust/web/chrono.mjs";
 
 const { packages } = JSON.parse(readFileSync("metadata.json", "utf8"));
 assert.deepEqual(packages.map(p => p.name), ["chrono_rs"]);
@@ -233,81 +233,16 @@ assert.equal(ground.level, 0.4375);
 assert.deepEqual(slope.scmSurface(1, 1), ground);
 assert.ok(Math.hypot(padForce[0], padForce[1] + 1, padForce[2] - 4) < 1e-12);
 
-// These particle options work on the CPU without a WebGPU adapter.
-const fluid = await createFluid(wasm, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
-    deltaSph: 0.1, xsph: 0.5,
+// The SPH step on the CPU without a WebGPU adapter: a block that fills a periodic box takes the body force alone.
+const block = await createSphRun(wasm, {
+    spacing: 0.0625, gravity: [0, 0, 0], bodyForce: [2, 0, 0], zeroHeight: 0,
+    box: { size: [0.375, 0.375, 0.375], pos: [0, 0, -0.1875], sides: 0 },
+    domain: { min: [-0.21875, -0.21875, -0.21875], max: [0.21875, 0.21875, 0.21875], periodic: [true, true, true] },
 });
-fluid.addParticle([0, 0, 0], [0, 1, 0], 1010);
-fluid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
-fluid.step(0.0001, "euler");
-const p = fluid.particle(0);
-assert.ok(p.density < 1010 && p.position[1] < 0.0001 && p.velocity[1] === 1);
-const stream = await createFluid(wasm, {
-    h: 0.125, mass: 2, restDensity: 1024, soundSpeed: 8,
-    artificialViscosity: 0.1,
-    periodic: { min: [0, -1, -1], max: [1, 1, 1], axes: [true, false, false] },
-});
-stream.addParticle([0.0625, 0, 0], [-1, 0, 0]);
-stream.addParticle([-0.0625, 0, 0], [1, 0, 0]);
-const wrappedX = stream.particle(1).position[0];
-const limits = stream.timeStepLimits();
-const used = stream.stepAdaptive(0.002, "euler");
-const after = stream.particle(0);
-assert.equal(wrappedX, 0.9375);
-assert.equal(used, 0.002);
-assert.ok(Math.abs(limits.recommended - 0.0037574404761904763) < 1e-15);
-assert.ok(Math.abs(after.velocity[0] + 0.9939489605794765) < 1e-12);
-const flow = await createFluid(wasm, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
-    consistency: { spacing: 1 },
-});
-for (const z of [-1, 0, 1]) {
-    for (const y of [-1, 0, 1]) {
-        for (const x of [-1, 0, 1]) {
-            flow.addParticle([x, y, z], [x, x * x, 0]);
-        }
-    }
-}
-const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
-assert.equal(centerRate.fluidNeighbors, 26);
-assert.ok(Math.abs(centerRate.densityRate + 2) < 1e-7);
-assert.ok(Math.abs(centerRate.acceleration[1] - 1) < 1e-7);
-const sampleFluid = await createFluid(wasm, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
-    densityReinit: { interval: 2 },
-});
-sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
-sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
-const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
-const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
-const updates = sampleFluid.reinitializeDensity();
-const refreshed = sampleFluid.particle(0).density;
-assert.deepEqual(ids, [0]);
-assert.equal(probeDensity.fluidNeighbors, 1);
-assert.equal(updates, 2);
-assert.equal(refreshed, probeDensity.shepardDensity);
-assert.ok(Math.abs(refreshed - 2.1) < 3e-6);
-const pair = await createFluid(wasm, {
-    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
-    shifting: { method: "ppst", spacing: 1 },
-});
-pair.addParticle([0, 0, 0], [0, 1, 0]);
-pair.addParticle([1, 0, 0], [0, 1, 0]);
-const stepSize = pair.stepAdaptive(0.01, "symplectic");
-const gap = pair.particle(1).position[0] - pair.particle(0).position[0];
-const velocityX = pair.particle(0).velocity[0];
-assert.equal(stepSize, 0.01);
-assert.ok(Math.abs(gap - 1.0009999998428984) < 1e-13);
-assert.equal(velocityX, 0);
-const diff = await createFluid(wasm, {
-    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
-    shifting: { method: "diffusion", spacing: 1, lower: 0, upper: 0.1 },
-});
-diff.addParticle([0, 0, 0], [0, 1, 0]);
-diff.addParticle([1, 0, 0], [0, 1, 0]);
-diff.step(0.01, "symplectic");
-assert.ok(Math.abs(diff.particle(0).position[0] + 0.002375939119334757) < 1e-14);
+block.step(0.001);
+const wet = block.state();
+assert.equal(wet.fluid, 343);
+assert.ok(wet.markers.every(m => Math.abs(m.velocity[0] - 0.002) < 1e-12 && Math.abs(m.rho - 1000) < 1e-6));
 const grains = await createDem(wasm, {
     radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
     min: [-5, -5, -5], max: [5, 5, 5], cohesionRatio: 2, adhesionRatio: 3,

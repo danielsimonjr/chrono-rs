@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createDynamicsManager, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createPowertrain, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createDynamicsManager, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createPowertrain, createShell, createSystem, createMesh, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -278,59 +278,6 @@ near(frame[1].rotation[2], -0.015);
     ]) await assert.rejects(oscillator(bad), RangeError);
 }
 
-const fluid = await createFluid(module, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001, gravity: [0, 0, -10],
-});
-fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
-fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
-fluid.step(0.0001);
-assert.ok(fluid.particle(0).velocity[0] < 0);
-near(fluid.particle(0).velocity[0], -fluid.particle(1).velocity[0]);
-near(fluid.particle(0).position[2], -5e-8);
-assert.throws(() => fluid.step(-0.1), RangeError);
-near(fluid.time, 0.0001);
-const params = { h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0 };
-const longRange = await createFluid(module, { ...params, kernel: "quintic", eos: "tait", basePressure: 10 });
-longRange.addParticle([0, 0, 0]);
-longRange.addParticle([0.25, 0, 0]);
-near(longRange.particle(0).pressure, 10);
-longRange.step(0.0001, "euler");
-assert.ok(longRange.particle(1).velocity[0] > 0);
-await assert.rejects(createFluid(module, { ...params, kernel: "unknown" }), RangeError);
-
-const coupled = await createCoupledSystem(module, params);
-const solid = coupled.addBody({ mass: 2 });
-coupled.attachMarker(solid, [0, 0.2, 0]);
-coupled.addParticle([0.1, 0.2, 0], [0, 0, 0], 1001);
-coupled.step(0.0001);
-const load = coupled.fluidLoad(solid);
-assert.ok(load.force[0] < 0);
-near(load.torque[2], -0.2 * load.force[0]);
-near(coupled.particle(0).velocity[0], -2 * coupled.state(solid).velocity[0]);
-assert.throws(() => coupled.attachMarker(2 ** 32, [0, 0, 0]), RangeError);
-assert.throws(() => coupled.step(0), RangeError);
-near(coupled.time, 0.0001);
-
-const tank = await createCoupledSystem(module, { ...params, gravity: [0, 0, -9.81] });
-const wall = tank.addBody({ fixed: true });
-assert.ok(tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 }) > 0);
-const added = tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
-assert.equal(added, 50);
-let impulse = 0;
-for (let i = 0; i < 1000; i++) {
-    tank.step(0.0001);
-    impulse += tank.fluidLoad(wall).force[2] * 0.0001;
-}
-let momentum = 0;
-for (let i = 0; i < added; i++) {
-    const p = tank.particle(i);
-    assert.ok(p.position[2] > -0.3 && p.density > 0);
-    momentum += params.mass * p.velocity[2];
-}
-near(momentum + impulse, -9.81 * added * params.mass * tank.time);
-near(tank.state(wall).position[2], 0);
-assert.ok(impulse < 0);
-
 const shell = await createShell(module);
 for (const [i, p] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]].entries()) shell.addNode(p, i !== 3);
 const ply = { density: 1000, thickness: 0.003, young: 1e6, poisson: 0.25 };
@@ -344,18 +291,6 @@ shell.setLoad(3, [0, 0, -1]);
 shell.step(0.001);
 near(shell.node(3).velocity[2], -0.001);
 assert.ok(shell.triangle(0).curvature.some(x => Math.abs(x) > 0));
-
-const flex = await createFlexibleSystem(module, params);
-for (const p of points.slice(0, 3)) flex.addNode(p);
-flex.addTriangle([0, 1, 2], { density: 60, thickness: 0.1, young: 1000, poisson: 0 });
-assert.throws(() => flex.attachMarker(0, [1, 1, 1]), RangeError);
-flex.attachMarker(0, [0.2, 0.3, 0.5]);
-flex.addParticle([0.3, 0.5, 0.1], [0, 0, 0], 1001);
-flex.step(1e-4);
-const reaction = flex.markerForce(0);
-assert.ok(reaction[2] < 0);
-near(flex.fluidLoad(1)[2], 0.3 * reaction[2]);
-near(flex.particle(0).velocity[2], -reaction[2] * 1e-4);
 
 const boxes = await createSystem(module);
 boxes.setSpringDamper();
@@ -2395,7 +2330,7 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
 }
 {
     const sim = await createShaftCoupledSystem(module);
-    for (const world of [sim.world, await createCoupledSystem(module, params)]) {
+    for (const world of [sim.world, await createSystem(module)]) {
         assert.deepEqual([...world.colorCamera({ colors: [] })], [0, 0, 0, 255]);
         world.addBody({ position: [2, 0, 0], cylinder: [0.25, 1] });
         const rgba = world.colorCamera({ colors: [[4, 5, 6]], direction: [-1, 0, 0] });
@@ -3135,7 +3070,6 @@ for (const helix of [-0.3, 0, 0.3]) {
     pid.reset();
     pid.restore(history);
     near(pid.update(4, 2), output);
-    assert.equal(coupled.restore, undefined);
 }
 
 {

@@ -297,6 +297,7 @@ pub struct Element {
     alpha_eas: Vec<[f64; 5]>,
     k_alpha: Vec<[[f64; 5]; 5]>,
     cache: Option<Cache>,
+    compiled_quirks: bool,
 }
 
 fn coordinate_matrix(x: &[f64; 24]) -> [[f64; 3]; 8] {
@@ -345,6 +346,7 @@ impl Element {
             alpha_eas: vec![[0.; 5]; layers.len()],
             k_alpha: vec![[[0.; 5]; 5]; layers.len()],
             cache: None,
+            compiled_quirks: false,
         };
         let mut z = 0.;
         for l in layers {
@@ -454,6 +456,145 @@ impl Element {
     /// EAS parameters of every layer from the last force evaluation.
     pub fn eas_parameters(&self) -> &[[f64; 5]] {
         &self.alpha_eas
+    }
+
+    /// Return the compiled results of [`Element::section_displacement`] and [`Element::section_velocity_norm`] in place of
+    /// the documented ones.
+    pub fn with_compiled_quirks(mut self, on: bool) -> Self {
+        self.compiled_quirks = on;
+        self
+    }
+
+    /// The mass in kg that `ComputeNodalMass` adds to each node: the row sum of the mass matrix over the positions.
+    pub fn nodal_masses(&self) -> [f64; 4] {
+        std::array::from_fn(|n| (0..4).map(|m| self.mass[6 * n][6 * m]).sum())
+    }
+
+    /// The numbers of the checkpoint block of `SaveInternalState`: the number of layers, then for every layer the enhanced
+    /// strain parameters (rows, columns, values) and their Jacobian (rows, columns, values column by column) of the last
+    /// force evaluation. The parameters are the first guess of the next evaluation.
+    pub fn internal_state(&self) -> Vec<f64> {
+        let mut out = vec![self.layers.len() as f64];
+        for (alpha, k) in self.alpha_eas.iter().zip(&self.k_alpha) {
+            out.extend([5., 1.]);
+            out.extend(alpha);
+            out.extend([5., 5.]);
+            out.extend(transpose(k).as_flattened());
+        }
+        out
+    }
+
+    /// Load a block of [`Element::internal_state`] (`LoadInternalState`). Refuses a block of another number of layers or
+    /// other matrix sizes, a wrong length and values that are not finite; the element keeps its state then.
+    pub fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        const LAYER: usize = 34;
+        let (count, rows) = block.split_first().ok_or(Error::InvalidInput)?;
+        let layers = self.layers.len();
+        let (rows, rest) = rows.as_chunks::<LAYER>();
+        if *count != layers as f64
+            || rows.len() != layers
+            || !rest.is_empty()
+            || !rows.as_flattened().iter().all(|v| v.is_finite())
+            || !rows
+                .iter()
+                .all(|r| [r[0], r[1], r[7], r[8]] == [5., 1., 5., 5.])
+        {
+            return Err(Error::InvalidInput);
+        }
+        for (l, r) in rows.iter().enumerate() {
+            self.alpha_eas[l] = std::array::from_fn(|i| r[2 + i]);
+            self.k_alpha[l] = std::array::from_fn(|i| std::array::from_fn(|j| r[9 + 5 * j + i]));
+        }
+        Ok(())
+    }
+
+    fn check_point(x: &[f64; 24], u: f64, v: f64) -> Result<(), Error> {
+        if x.iter().chain(&[u, v]).all(|a| a.is_finite()) {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput)
+        }
+    }
+
+    /// Position in m of the mid-surface point `(u, v)` for the coordinates `x` (`EvaluateSectionPoint`). With the rates of
+    /// the coordinates in place of `x` it is the velocity of the point.
+    pub fn section_point(&self, x: &[f64; 24], u: f64, v: f64) -> Result<[f64; 3], Error> {
+        Self::check_point(x, u, v)?;
+        Ok(row_times(
+            &self.shape_functions(u, v, 0.),
+            &coordinate_matrix(x),
+        ))
+    }
+
+    /// Position and orientation of the section at `(u, v)` for the coordinates `x` (`EvaluateSectionFrame`): the X axis is
+    /// the gradient along `u`, the Y axis follows the gradient along `v`.
+    pub fn section_frame(
+        &self,
+        x: &[f64; 24],
+        u: f64,
+        v: f64,
+    ) -> Result<([f64; 3], crate::math::Quat), Error> {
+        let point = self.section_point(x, u, v)?;
+        let d = coordinate_matrix(x);
+        let rotation = crate::ancf_core::solid::gradient_frame(
+            row_times(&self.shape_derivative_x(u, v, 0.), &d),
+            row_times(&self.shape_derivative_y(u, v, 0.), &d),
+        )?;
+        if !point.iter().all(|a| a.is_finite()) {
+            return Err(Error::NumericalFailure);
+        }
+        Ok((point, rotation))
+    }
+
+    /// Displacement in m and rotation vector in rad of the section at `(u, v)`, in global axes and measured from the
+    /// reference coordinates (`EvaluateSectionDisplacement`). The compiled method returns the absolute position of the point
+    /// and a zero rotation: see [`Element::with_compiled_quirks`].
+    pub fn section_displacement(
+        &self,
+        x: &[f64; 24],
+        u: f64,
+        v: f64,
+    ) -> Result<[[f64; 3]; 2], Error> {
+        if self.compiled_quirks {
+            return Ok([self.section_point(x, u, v)?, [0.; 3]]);
+        }
+        let to = self.section_frame(x, u, v)?;
+        let reference = std::array::from_fn(|i| self.d0[i / 3][i % 3]);
+        let from = self.section_frame(&reference, u, v)?;
+        crate::ancf_core::solid::frame_displacement(from, to)
+    }
+
+    /// Velocity in m/s of the mid-surface point `(u, v)` for the rates `rates` of the coordinates
+    /// (`EvaluateSectionVelNorm`). `incoming` is the value of the output argument before the call, to which the compiled
+    /// method adds: see [`Element::with_compiled_quirks`].
+    pub fn section_velocity_norm(
+        &self,
+        rates: &[f64; 24],
+        u: f64,
+        v: f64,
+        incoming: [f64; 3],
+    ) -> Result<[f64; 3], Error> {
+        let velocity = self.section_point(rates, u, v)?;
+        if self.compiled_quirks {
+            return Ok(std::array::from_fn(|c| incoming[c] + velocity[c]));
+        }
+        Ok(velocity)
+    }
+
+    /// Length in m of the mean displacement of the four nodes from the reference coordinates to `x`
+    /// (`EvaluateDeflection`).
+    pub fn deflection(&self, x: &[f64; 24]) -> Result<f64, Error> {
+        Self::check_point(x, 0., 0.)?;
+        let mean: [f64; 3] = std::array::from_fn(|c| {
+            let sum = |d: &[[f64; 3]; 8]| (0..4).map(|i| d[2 * i][c]).sum::<f64>();
+            (sum(&coordinate_matrix(x)) - sum(&self.d0)) / 4.
+        });
+        let length = dot(mean, mean).sqrt();
+        if length.is_finite() {
+            Ok(length)
+        } else {
+            Err(Error::NumericalFailure)
+        }
     }
 
     /// Total thickness of the layers.

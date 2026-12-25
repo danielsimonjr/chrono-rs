@@ -1,7 +1,7 @@
 // The items of a system as one list, its hooks and its update flag against a compiled ChSystem: rust/tests/system-items.csv.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "../web/chrono.mjs";
+import { createSystem, createSystemOf } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -163,5 +163,51 @@ assert.throws(() => w.registerCustomCollisionCallback(null), RangeError);
     assert.throws(() => s.step(dt), RangeError);
     assert.throws(() => s.computeCollisions(), RangeError);
     assert.equal(s.time, dt);
+}
+// The contacts of a custom collision callback join those of addContact, which keep their own materials, and the callback of
+// registerAddContactCallback sees them: the same step as with addContact alone, bit for bit.
+{
+    const contact = x => ({ ...extra, depth: -0.01, pointA: [x, 0, 0.5], pointB: [x, 0, 0.49], effectiveRadius: 0 });
+    const material = { staticFriction: 0.05, slidingFriction: 0.05 }, own = { materials: [material, material] };
+    const world = async () => {
+        const s = await createSystemOf(module, "nsc");
+        s.addBody(ball(0));
+        s.addBody(ball(3));
+        s.setVelocity(1, [2, 0, -1]);
+        const seen = [];
+        s.registerAddContactCallback((c, m) => {
+            seen.push(c.pointA[0]);
+            Object.assign(m, { staticFriction: 0.125, slidingFriction: 0.125 });
+        });
+        return { s, seen };
+    };
+    const state = s => [0, 1].map(k => s.state(k));
+    const added = await world();
+    added.s.addContact(contact(0), own);
+    added.s.addContact(contact(0.25));
+    const candidates = added.s.contactCandidates();
+    assert.equal(candidates.length, 1);
+    added.s.step(dt);
+    for (const filtered of [false, true]) {
+        const called = await world();
+        called.s.addContact(contact(0), own);
+        called.s.registerCustomCollisionCallback(() => [contact(0.25)]);
+        assert.deepEqual(called.s.contactCandidates(), candidates);
+        assert.equal(called.s.computeCollisions(), 2);
+        const refused = called.s.registerCustomCollisionCallback(() => [{ ...extra, b: 7 }]);
+        assert.throws(() => called.s.step(dt), RangeError);
+        called.s.unregisterCustomCollisionCallback(refused);
+        filtered ? called.s.stepFiltered(dt, {}) : called.s.step(dt);
+        assert.deepEqual(state(called.s), state(added.s));
+        assert.deepEqual(called.seen, [0.25]);
+        // Neither contact stays for the next step.
+        called.s.unregisterCustomCollisionCallback(0);
+        assert.equal(called.s.computeCollisions(), 0);
+    }
+    const plain = await world();
+    plain.s.registerAddContactCallback(null);
+    for (const x of [0, 0.25]) plain.s.addContact(contact(x));
+    plain.s.step(dt);
+    assert.notDeepEqual(state(plain.s), state(added.s));
 }
 console.log(`system items: ${samples} samples, largest error ${worst.toExponential(1)}`);

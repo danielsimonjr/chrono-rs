@@ -619,6 +619,8 @@ pub(crate) struct ContactStep<'a> {
     pub feeders: &'a [crate::physics::Feeder],
     /// One flag per hit when there are feeders: the compiled contact has the bodies of the hit in the other order.
     pub feeder_swaps: &'a [bool],
+    /// The composite material of each hit when the system has contact hooks, else none.
+    pub composites: &'a [crate::physics::Composite],
 }
 
 /// World-space reaction on body A about the anchor specified by the query.
@@ -1168,6 +1170,7 @@ pub(crate) fn project_stiff(
         hits,
         feeders,
         feeder_swaps,
+        composites,
         ..
     }) = contacts.as_ref()
     {
@@ -1176,9 +1179,19 @@ pub(crate) fn project_stiff(
         friction.reserve(hits.len());
         for (index, hit) in hits.iter().enumerate() {
             let first = constraints.len();
-            let coefficients =
-                contact::append(hit, material, previous, dt, &mut constraints, coupled)
-                    .map_err(|()| StepFailure::Contact([hit.a, hit.b]))?;
+            let composite = match composites.get(index) {
+                Some(crate::physics::Composite::Nsc(m)) => Some(m),
+                _ => None,
+            };
+            let coefficients = contact::append(
+                hit,
+                (material, composite),
+                previous,
+                dt,
+                &mut constraints,
+                coupled,
+            )
+            .map_err(|()| StepFailure::Contact([hit.a, hit.b]))?;
             let swapped = feeder_swaps.get(index).copied().unwrap_or(false);
             contact::feed(hit, swapped, feeders, coupled, &mut constraints[first..]);
             if coupled {
@@ -1225,8 +1238,9 @@ pub(crate) fn project_stiff(
         (Some(reduced), None) => (&mut reduced.rows, reduced.scalar),
         (None, None) => (&mut constraints, contact_start),
     };
-    if stiffness.is_some() && solver == Solver::Apgd && !rows.is_empty() {
-        // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too.
+    if stiffness.is_some_and(|s| s.has_kr()) && solver == Solver::Apgd && !rows.is_empty() {
+        // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too, and
+        // takes a load with mass alone.
         return Err(StepFailure::UnsupportedSolver);
     }
     let (mut velocity, stats) = if rows.is_empty() {

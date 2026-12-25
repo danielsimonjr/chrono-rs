@@ -3,15 +3,15 @@
 //! and `output_buffer`.
 use super::geometry::DATA;
 use crate::loads::{
-    BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadModel,
-    PairSpringLoad, MAX_LOADABLES,
+    BodyForceLoad, BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom,
+    LoadModel, PairSpringLoad, MAX_LOADABLES,
 };
 use crate::math::Vec3;
 
 /// Largest system velocity size of these hooks.
-const MAX_SYSTEM: usize = 6 * 4096;
+pub(super) const MAX_SYSTEM: usize = 6 * 4096;
 
-fn flag(x: f64) -> Option<bool> {
+pub(super) fn flag(x: f64) -> Option<bool> {
     match x {
         0. => Some(false),
         1. => Some(true),
@@ -19,14 +19,30 @@ fn flag(x: f64) -> Option<bool> {
     }
 }
 
-fn vec3(d: &[f64]) -> Vec3 {
+pub(super) fn vec3(d: &[f64]) -> Vec3 {
     Vec3::new(d[0], d[1], d[2])
+}
+
+/// The loadable of a body: x 7, w 6, acceleration 3, angular acceleration 3, offset, active.
+pub(super) fn body_loadable(b: &[f64; 21]) -> Option<BodyLoadable> {
+    let offset = b[19];
+    if !(0. ..=MAX_SYSTEM as f64).contains(&offset) || offset.fract() != 0. {
+        return None;
+    }
+    BodyLoadable::new(
+        b[0..7].try_into().ok()?,
+        b[7..13].try_into().ok()?,
+        b[13..16].try_into().ok()?,
+        b[16..19].try_into().ok()?,
+        offset as usize,
+        flag(b[20])?,
+    )
 }
 
 /// Read one load record from `d`: the number of bodies, 21 values per body (x 7, w 6, acceleration 3, angular
 /// acceleration 3, offset, active), then the parameters of model `kind` (0 inertia: offset 3, mass, xx 3, xy 3,
 /// gyroscopic, damping matrix, stiffness matrix; 1 center spring: rest 3, k, k3, c, kr, cr; 2 pair spring: rest 3,
-/// k, c). Returns the load and the values read.
+/// k, c; 3 body force: force 3, in body axes, point 3, in the body frame, factor). Returns the load and the values read.
 fn record(kind: f64, d: &[f64], quirks: bool) -> Option<(LoadCustom, usize)> {
     let &n = d.first()?;
     if !(1. ..=MAX_LOADABLES as f64).contains(&n) || n.fract() != 0. {
@@ -36,25 +52,15 @@ fn record(kind: f64, d: &[f64], quirks: bool) -> Option<(LoadCustom, usize)> {
     let bodies = d.get(1..1 + 21 * n)?;
     let mut loadables = Vec::with_capacity(n);
     for b in bodies.as_chunks::<21>().0 {
-        let offset = b[19];
-        if !(0. ..=MAX_SYSTEM as f64).contains(&offset) || offset.fract() != 0. {
-            return None;
-        }
-        loadables.push(BodyLoadable::new(
-            b[0..7].try_into().ok()?,
-            b[7..13].try_into().ok()?,
-            b[13..16].try_into().ok()?,
-            b[16..19].try_into().ok()?,
-            offset as usize,
-            flag(b[20])?,
-        )?);
+        loadables.push(body_loadable(b)?);
     }
     let (model, used) = model(kind, &d[1 + 21 * n..], n, quirks)?;
     Some((LoadCustom::new(loadables, model)?, 1 + 21 * n + used))
 }
 
 /// The model `kind` (see `record`) on `n` loadables from its parameters `p`, and the values read. `quirks` keeps the
-/// body-axes force rows of the compiled inertia load (BodyInertiaLoad::compiled_quirks).
+/// body-axes force rows of the compiled inertia load (BodyInertiaLoad::compiled_quirks) and the state of the compiled body
+/// force (BodyForceLoad::compiled_quirks).
 fn model(kind: f64, p: &[f64], n: usize, quirks: bool) -> Option<(Box<dyn LoadModel>, usize)> {
     let (model, used): (Box<dyn LoadModel>, usize) = match kind {
         0. => {
@@ -87,9 +93,23 @@ fn model(kind: f64, p: &[f64], n: usize, quirks: bool) -> Option<(Box<dyn LoadMo
             };
             (Box::new(m), 5)
         }
+        3. => {
+            let p = p.get(..9)?;
+            let m = BodyForceLoad {
+                force: vec3(&p[0..3]),
+                local_force: flag(p[3])?,
+                point: vec3(&p[4..7]),
+                local_point: flag(p[7])?,
+                scale: p[8],
+                compiled_quirks: quirks,
+            };
+            (Box::new(m), 9)
+        }
         _ => return None,
     };
-    if !p[..used].iter().all(|v| v.is_finite()) || (kind == 0. && n != 1) || (kind == 2. && n != 2)
+    if !p[..used].iter().all(|v| v.is_finite())
+        || (matches!(kind, 0. | 3.) && n != 1)
+        || (kind == 2. && n != 2)
     {
         return None;
     }
@@ -238,6 +258,14 @@ pub extern "C" fn custom_load_add(kind: f64) -> i32 {
         return -1;
     };
     i32::try_from(id).unwrap_or(-1)
+}
+
+/// `SupportsCheckpoint` of custom load `id` of the world: 1 or 0, or -1 for an unknown load.
+#[no_mangle]
+pub extern "C" fn custom_load_supports_checkpoint(id: usize) -> i32 {
+    super::WORLD
+        .with_borrow(|world| world.custom_load(id))
+        .map_or(-1, |load| i32::from(load.supports_checkpoint()))
 }
 
 /// Custom load `id` of the world updated at the body states (System::custom_load): Q, then K, R and M (row-major)

@@ -13,9 +13,9 @@
 //! moduli, three Poisson ratios and three shear moduli. The element
 //! specification of the shell 3443 is `len_x`, `len_y`, the damping
 //! coefficient, the midsurface offset and the layers; that of the shell 3833
-//! is the damping coefficient, the midsurface offset and the layers. A beam has no layers: its
-//! specification is the dimensions (`len_x`, `thickness_y`, `thickness_z` for the 3243, the two
-//! thicknesses for the 3333), the damping coefficient and the 14 values of the material (kind,
+//! is the same, where two zero lengths leave them unset. A beam has no layers: its
+//! specification is the dimensions (`len_x`, `thickness_y`, `thickness_z` for the 3243, a zero
+//! `len_x` leaves the length of the 3333 unset), the damping coefficient and the 14 values of the material (kind,
 //! density, three moduli, three Poisson ratios, three shear moduli, the shear correction factors
 //! `k1` and `k2` and the pairing of `D0`: 0 as documented, 1 as compiled in Chrono), so `layer_count` is zero. The brick 3843 has no layers either: its specification is
 //! the three element lengths, the damping coefficient and the 11 values of its material (kind, density, three
@@ -66,9 +66,10 @@ fn build(
             shell_3443(reference, head, &l, method)
         }
         SHELL_3833 => {
-            let head = take(data, 2).ok_or(Error::InvalidGeometry)?;
+            let head = take(data, 4).ok_or(Error::InvalidGeometry)?;
             let l = layers(data, layer_count)?;
-            shell_ancf_3833::new(reference, &l, head[0], head[1], method)
+            let e = shell_ancf_3833::new(reference, &l, head[2], head[3], method)?;
+            with_lengths(e, &head[..2])
         }
         BEAM_3243 => {
             let head = take(data, 4).ok_or(Error::InvalidGeometry)?;
@@ -82,9 +83,10 @@ fn build(
             )
         }
         BEAM_3333 => {
-            let head = take(data, 3).ok_or(Error::InvalidGeometry)?;
+            let head = take(data, 4).ok_or(Error::InvalidGeometry)?;
             let material = beam_material(data)?;
-            beam_ancf_3333::new(reference, [head[0], head[1]], &material, head[2], method)
+            let e = beam_ancf_3333::new(reference, [head[1], head[2]], &material, head[3], method)?;
+            with_lengths(e, &head[..1])
         }
         HEXA_3843 => {
             let head = take(data, 4).ok_or(Error::InvalidGeometry)?;
@@ -99,6 +101,14 @@ fn build(
         }
         _ => Err(Error::InvalidInput),
     }
+}
+
+// Zero lengths stay unset, as in Chrono before SetDimensions.
+fn with_lengths(e: Solid, lengths: &[f64]) -> Result<Solid, Error> {
+    if lengths.iter().all(|l| *l == 0.) {
+        return Ok(e);
+    }
+    e.with_lengths(lengths)
 }
 
 /// The brick material from 11 values: kind (0 isotropic from `E_x` and `nu_xy`, 1 orthotropic), density,
@@ -371,6 +381,63 @@ pub extern "C" fn ancf_solid_stress(section: usize, xi: f64, eta: f64, zeta: f64
             return 0;
         };
         publish(s.into_iter().chain(std::iter::once(vm)))
+    })
+}
+
+fn section_op(e: &Solid, op: u32, point: [f64; 3], quirks: bool, data: &[f64]) -> Option<Vec<f64>> {
+    let n = e.size();
+    let vector = |i: usize| -> Option<[f64; 3]> { data.get(i..i + 3)?.try_into().ok() };
+    let sized = |count: usize| (data.len() == count).then_some(());
+    match op {
+        0 => Some(e.dimensions().to_vec()),
+        1 => Some(e.nodal_masses()),
+        2 => {
+            let (p, q) = e.section_frame(data, point).ok()?;
+            Some(p.into_iter().chain([q.w, q.x, q.y, q.z]).collect())
+        }
+        3 => {
+            sized(n + 6)?;
+            let incoming = [vector(n)?, vector(n + 3)?];
+            let x = &data[..n];
+            let out = if quirks {
+                e.clone()
+                    .with_compiled_quirks(true)
+                    .section_displacement(x, point, incoming)
+            } else {
+                e.section_displacement(x, point, incoming)
+            };
+            Some(out.ok()?.as_flattened().to_vec())
+        }
+        4 => sized(3).and_then(|()| Some(e.section_strain(vector(0)?).to_vec())),
+        5 => sized(6).and_then(|()| {
+            Some(
+                e.section_force_torque(vector(0)?, vector(3)?)
+                    .as_flattened()
+                    .to_vec(),
+            )
+        }),
+        _ => None,
+    }
+}
+
+/// Section queries at `(xi, eta, zeta)`. `op` 0: the three dimensions. 1: the mass of every node. 2: position and
+/// quaternion of the section; input: the coordinates. 3: displacement and rotation vector; input: the coordinates and
+/// the six values that `compiled_quirks` returns unchanged. 4 and 5: the section strain (3) and the force and torque (6)
+/// of the input, which the beams return unchanged.
+#[no_mangle]
+pub extern "C" fn ancf_solid_section(
+    op: u32,
+    xi: f64,
+    eta: f64,
+    zeta: f64,
+    compiled_quirks: u32,
+) -> usize {
+    let values = input();
+    ELEMENT.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|_| compiled_quirks <= 1)
+            .and_then(|e| section_op(e, op, [xi, eta, zeta], compiled_quirks == 1, &values))
+            .map_or(0, publish)
     })
 }
 

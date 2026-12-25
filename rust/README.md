@@ -167,7 +167,31 @@ node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoad
 
 - The spring acts along B→A with `-K (|r| - d0) - R (v · r̂)`. Coincident nodes push along +X, as `ChVector3::GetNormalized` does.
 - Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
-- The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
+- The table replays bit for bit natively and in Wasm. These are force evaluations; the next section has the load objects.
+
+### Load objects on nodes
+
+`createNodeLoad(source, options)` is a load object of ChLoadsNodeXYZ.h: on one node, between two nodes (`nodeB`) or between a node and a body (`body`). In Rust use `loads::NodeLoad`.
+
+```js
+const load = await createNodeLoad(source, {
+    node: { position: [0, 0, 2] }, body: { position: [0, 0, 0] },
+    law: { type: "spring", stiffness: 100, restLength: 1 }, stiff: true,
+});
+load.setApplicationFrameB({ position: [0, 0, 0], rotation: [1, 0, 0, 0] });
+load.force();           // [0, 0, -100], GetForce on the node in N
+load.q();               // the force on the node, then the force and the body torque on the body
+load.jacobians().k[2];  // K = -dQ/dx by differences of 1e-8
+load.setLaw((position, velocity) => position.map((x, i) => -100 * x - 2 * velocity[i])); // ComputeForce
+```
+
+- The laws are the absolute force with a modulation, the spring, the bushing and a function, which is the `ComputeForce` of a derived class. It must give the same force for the same input.
+- Between a node and a body the application frame starts at the node with the world axes and stays on the body. `applicationFrameB()` and `absoluteFrameB()` read it.
+- `force()` is in world axes, as the header says. The compiled `ChLoadNodeXYZBody::GetForce` returns the force in the axes of the application frame (ChLoadsNodeXYZ.h:309): `localForce()`, or `force()` with `compiledQuirks: true`.
+- A load on one node also takes a node with a `slope`, which carries no load. Between two participants the nodes have a position alone: a node with gradients is refused, because the compiled classes read its slopes as the second participant.
+- A fixed node has no rows in `residual`. The compiled classes load the rows at its offset (`ChNodeXYZ::IsSubBlockActive` is always true, ChNodeXYZ.h:100), which are those of the next free node of the mesh; `compiledQuirks: true` keeps that. The same holds for a `world.createLoad` on a node.
+- A ChLoadNodeXYZ is `world.createLoad` with a node, the rule `"atomicUVW"` and a force of kind `"force"`. Its `clone()` has its own force; the compiled `Clone` shares the loader, so that `SetForce` on one changes both.
+- `clone()` copies the load, and a refused change throws and leaves it as it was.
 
 ### FEA node objects
 
@@ -186,6 +210,66 @@ node.nodeIntStateGather(2, Array(11).fill(0), 1, Array(10).fill(0)); // position
 - `archiveJSON(name)` and `readArchive(text, name)` write and read the ChArchiveOutJSON record of the node (keys sorted, compact); the replay compares them with the archives of the compiled classes.
 - `frameNode(position, [w, x, y, z])` is a ChNodeFEAxyzrot (Rust `fea::elements::FeaFrameNode`): 7 position coordinates, 6 velocity coordinates (world linear, angular in node axes), a 6×6 mass of point mass and inertia, `setTorque` in node axes and `accumulateWrench(idx, worldForce, localTorque)`; its residual adds the gyroscopic torque `−ω × Jω` and `nodeIntLoadLumpedMassMd` the off-diagonal inertia to the error. `fea-node-rot.csv` replays it natively and in Wasm within 2.2e-16.
 - A hook that would reach past an array throws and leaves the node unchanged. One instance holds at most 4096 nodes, a vector at most 4096 entries and a node at most 64 force accumulators.
+
+`element(kind, nodes)` is the node bookkeeping and the ChLoadable interface of the 19 element classes of `src/chrono/fea` (Rust `fea::elements::ElementNodes`), written once for all of them: node and coordinate counts, sub blocks, position and velocity blocks, `loadableStateIncrement` and the solver proxies. The kind is the C++ class name without `ChElement`.
+
+```js
+const cable = fea.element("CableANCF", [fea.node("xyzD", [[0, 0, 0], [1, 0, 0]]), fea.node("xyzD", [[1, 0, 0], [1, 0, 0]])]);
+cable.loadableGetStateBlockPosLevel(0, Array(12).fill(0));  // position and slope of both nodes
+```
+
+- By default the results follow the headers; `{ compiledQuirks: true }` gives the compiled ones where they differ: `ChElementHexaANCF_3813::LoadableStateIncrement` writes every node over node 1 (ChElementHexaANCF_3813.cpp:1830), `ChElementTetraCorot_4_P` declares 12 loadable coordinates for its four field values (ChElementTetraCorot_4.h:306), and the active count of the ANCF elements includes fixed slopes, or is 0 for the bricks 3813 and 3813_9.
+- `fea-element-nodes.csv` replays 45 elements with free nodes, a fixed node and a fixed slope, natively and in Wasm: equal, except for the quaternions and the angular velocity of frame nodes (within 1.2e-16).
+
+### Section queries of the ANCF elements
+
+`ancf_core::solid::Solid` (beams 3243 and 3333, shells 3443 and 3833, brick 3843) and `shell_ancf::Element` (shell 3423) answer the queries that Chrono uses for plots and nodal output: `nodal_masses`, `section_frame`, `section_displacement` and the dimensions; the shell 3423 also `section_point`, `section_velocity_norm`, `deflection` and the checkpoint block of its enhanced strain parameters.
+
+```js
+const beam = (await createAncfBeam3333(source)).element(x0, { lengthX: 1, thicknessY: 0.1, thicknessZ: 0.2, material });
+beam.sectionFrame(x, [0.5, 0, 0]);         // { point, rotation }
+beam.sectionDisplacement(x, [0.5, 0, 0]);  // { displacement, rotation } from the reference, global axes
+```
+
+- The headers document `EvaluateSectionDisplacement` as the displacement and rotation of the section. The compiled bodies of the five compact elements are empty (for example ChElementBeamANCF_3243.h:223), and the shell 3423 returns the absolute position without a rotation (ChElementShellANCF_3423.cpp:1469). The default is the documented value; `compiled_quirks` returns the compiled one.
+- `EvaluateSectionVelNorm` of the shell 3423 adds to its output argument (ChElementShellANCF_3423.cpp:1564); by default the port returns the velocity.
+- `EvaluateSectionStrain` and `EvaluateSectionForceTorque` of the beams 3243 and 3333 are documented dummies and return their arguments.
+- `fea-ancf-queries.csv` replays 95 rows natively and in Wasm: frames within 2.2e-16, nodal masses within 7.3e-15, the checkpoint block within 1.1e-12 (relative above 1).
+
+### Imposed axes, rest length and section queries of the beams
+
+`beam::euler::Motion`, `beam::timoshenko::Corotated`, `beam::cosserat::iga::Iga` and `beam::ancf::CableElement` cover the settings of `ChElementBeam`.
+
+```js
+const frame = await createEulerFrame(source, { nodes, members });
+frame.setNodes(states);                     // positions, quaternions, velocities and local angular velocities
+frame.setImposedRotation(0, [w, x, y, z]);  // the axes stop following the nodes; clearImposedRotation(0) undoes it
+frame.setRestLength(1, 1.02 * length);      // m; the member is then compressed
+frame.memberProperties(0);                  // { section, restLength, imposedRotation }
+frame.sectionStrain(0, 0.25);               // [extension, curvature Y, curvature Z]
+```
+
+- An imposed rotation turns the axes that the element had before it. The section forces stay in the axes computed from the nodes, as in C++.
+- `SetRestLength` is documented for beams that are compressed when they are built. The compiled Euler beam changes its length only and never builds its stiffness again, so no force results (ChElementBeam.h:65, ChElementBeamEuler.cpp:463). The default agrees with a compiled element that was built at the new length; `compiled_quirks` gives the compiled result. The cable of C++ already works as documented.
+- `ComputeNF` of the tapered FPM beam ignores the abscissa and gives the whole load to the first node (ChElementBeamTaperedTimoshenkoFPM.cpp:428). The default is `N(U)^T F`, as in its base class.
+- `EvaluateSectionStrain` of the Euler, FPM and IGA beams and `EvaluateSectionDisplacement` and `EvaluateSectionForceTorque` of the IGA beam have empty bodies in C++; the port returns the documented values. With `compiledQuirks: true` these queries return their `incoming` arguments, as the compiled methods leave them (Rust: `compiled_section_strain`, `Station::compiled_axial_bending`, `Iga::compiled_section`).
+- The average stiffness of a tapered FPM section reads GAyy and GAzz, which a default section keeps at 0 beside its unit law (ChBeamSectionTaperedTimoshenko.h:119). `averageStiffness` takes the law; `compiledAverageStiffness()` gives the compiled zeros.
+- `fea-beam-queries.csv` replays 65 rows natively and in Wasm: internal forces within 2.0e-11 N (up to 535 N), section forces within 2.6e-11, tangents within 1.2e-12, IGA strains within 4.5e-16.
+
+### Section queries of the Reissner shell and element data
+
+```js
+const shell = (await createReissnerShell(source)).element(reference, layers);
+shell.section(nodes, 0.5, -0.5);  // { point, rotation, displacement, rotationVector, velocity }
+shell.points(nodes);              // { averageRotation, gaussPoints, nodePoints, easDofs }
+shell.setAsNeutral(nodes);        // these nodes are now the state of zero strain
+```
+
+- The rotation of `section` is the frame that the element interpolates for its strains, equal to the compiled `T_i` at the Gauss points. The compiled `EvaluateSectionFrame` returns the identity and `EvaluateSectionDisplacement` the absolute position (ChElementShellReissner4.cpp:1106 and 1116); `compiledQuirks` selects them.
+- The compiled `SetAsNeutral` has no effect on an element in use, because the element never reads the reference poses that it writes (ChElementShellReissner4.cpp:404). By default the port moves the state of zero strain.
+- `Corotational::strain_matrix` of the quadratic tetrahedron is `GetMatrB` of the four Gauss points.
+- `ContinuumMaterial` is the base class of the continuum materials with its archive. `ContinuumElastic::set_stress_strain_matrix` writes over the matrix that C++ exposes by reference; the element types of the port take `hexa::Material` and do not read it.
+- `fea-element-queries.csv` replays 36 rows natively and in Wasm: points and frames within 1.1e-15, forces within 1.2e-10 N of up to 7.0e4 N.
 
 ### Mass-independent smooth contact
 
@@ -949,6 +1033,37 @@ const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 }
 - A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.
 - The rigid solver's NSC compliance and damping laws, its SMC effective moduli and its user SMC coefficient means call the same functions; its per-body `physics::Material` friction, restitution and penalty means remain f64 laws of their own. [core_contact_material.rs](tests/core_contact_material.rs) and [its Wasm replay](tests/core_contact_material.mjs) compare 102 rows with the compiled classes with zero tolerance.
 
+### Archives of contact materials, containers and feeders
+
+`physics::item_archive` writes and reads the ChArchiveOutJSON documents of the contact classes, with the C++ field order and class versions: `ContactMaterial`, `ContactMaterialData`, `CompositeNsc`, `CompositeSmc`, the composition strategy, `ContactContainer`, `Feeder`, the load container and the base classes ChIndexedNodes and ChIndexedParticles.
+
+```js
+const text = await contactMaterialArchive(wasm, "smc", await defaultContactMaterial(wasm, "smc"));
+const { method, material } = await contactMaterialFromArchive(wasm, "material", text);
+const item = world.feederFromArchive(feeder, world.feederArchive(feeder, { name: "shaker", tag: 3, time: world.time }));
+```
+
+- The `{ name, tag, time }` of an item (`ItemRecord`) is an argument, because contact containers and feeders have none here. A name with quotes, backslashes or control characters, or of more than 4096 bytes, is refused: C++ writes names without escapes.
+- The text holds what C++ writes. The document of a container has no contacts, that of a feeder has no feeder object, that of an SMC composite has no coefficients and that of a load container is empty. `System::checkpoint` (`world.checkpoint`) holds the feeders with their objects.
+- A text of more than 2 MiB, an unknown or missing field, another class version and a value that the class refuses are rejected with nothing changed. The [core-contact-archives](tests/core-contact-archives.txt) table has the compiled text of every class.
+
+### Archives and copies of particle clouds and conveyors
+
+`ParticleCloud::to_archive` and `restore_archive` write and read the ChArchiveOutJSON document of ChParticleCloud, and those of `Conveyor` the document of ChConveyor with its truss, plate, markers and lock. `duplicate` is the C++ copy constructor: new bodies with the same settings. `Clone` gives another handle of the same bodies.
+
+```js
+const text = world.particleCloudArchive(cloud, { item: { name: "gravel", tag: 5, time: world.time } });
+const { item, surface } = world.particleCloudFromArchive(cloud, text);
+const other = world.copyConveyor(belt);
+world.conveyorFromArchive(other, world.conveyorArchive(belt));
+```
+
+- The names, tags and times of the items (`CloudRecord`, `ConveyorRecord`) and the surface of the collision shape are arguments and results, because the bodies here have their own.
+- C++ leaves the mass, inertia and fixed flag of the particles and the collision family out of the text. The default text has them, and `compiled_quirks` (`compiledQuirks: true`) gives the C++ text. A cloud that reads a C++ text keeps its own mass, inertia and fixed flag.
+- A text must have the collision shape of the cloud or conveyor that reads it. A cloud also needs its own envelope, a conveyor takes that of the text. The plate rates, applied forces and ramp start of a conveyor are computed again and not restored.
+- The particles of a copied cloud are at rest at the origin, without user loads or callbacks, as in C++.
+- A text of more than 2 MiB is refused in both directions, which limits a cloud of spheres to between 2000 and 4000 particles. A refused text changes nothing.
+
 ### Object identity
 
 Each `physics::Body` carries the ChObj identity (`physics::object::ObjectInfo`): an identifier from one counter starting at 1 (one per process natively, one per Wasm instance), the default name `_obj_<identifier>` and the default tag -1. `Body::clone` follows the ChBody copy constructor (a new identifier, tag -1, the same name), while the step and a clone of the whole system keep identities. `System::search_body` and `search_body_id` port `ChAssembly::SearchBody` and `SearchBodyID`; in JavaScript use `bodyIdentifier`, `bodyName`, `setBodyName`, `bodyTag`, `setBodyTag`, `duplicateBody`, `searchBody` and `searchBodyId`. Names are limited to 4096 bytes. Checkpoints keep names and tags that were set, not identifiers. [core_body_identity.rs](tests/core_body_identity.rs) replays a compiled ChSystemNSC exactly. ChUpdateFlags is not ported: C++ branches only on VISUAL_ASSETS, which refreshes visual models that the Rust system does not hold.
@@ -1391,7 +1506,27 @@ world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], sp
 console.log(world.conveyorState(belt).beltVelocity);
 ```
 
-`physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A system with a feeder has no checkpoint. The [core-feeder](tests/core-feeder.csv) table compares eight scenes with the compiled feeder. The compiled feeder reads the speed at the witness point of body B and the sign along the normal from A to B, so the port takes the body order of the Bullet manifold: the body that was added first, a compound before a single shape, a capsule before a box. A vibration without a normal part therefore drives the object the other way when the bodies are added in the other order.
+`System::contactable(index)` (`world.contactable(body)`) is the ChContactable interface of a ChBody: its type, activity and mass, the frame and the collision model of its shape, its state blocks and their increment, contact points and speeds at a given or the stored state, the wrench of a contact added to a residual or to generalized forces, and its half of the contact and rolling Jacobians. `Body::set_user_data` attaches any value to a body. The compiled `ChBody::GetContactPointSpeed` at a given state crosses the angular velocity with an arm in body axes; the default rotates the arm first, as the stored-state overload does, and `with_compiled_quirks(true)` (`{ compiledQuirks: true }`) gives the compiled value. The [core-contactable](tests/core-contactable.csv) table compares five bodies.
+
+```js
+const contactable = world.contactable(body);
+contactable.setUserData({ soil: "clay" });
+const { n, u, v } = contactable.jacobianForContactPart([0, 0, 0.5], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], false);
+```
+
+`System::register_add_contact_callback` (`world.registerAddContactCallback`) changes the composite material of each contact of a step, as `ChContactContainer::AddContactCallback` does, and `System::add_contact` (`world.addContact`) adds a contact to the next step with the materials of the bodies or with two of its own. `System::report_all_contacts` (`world.reportAllContacts`) visits the contacts of the last step until the visitor returns false. A composite that is not valid fails the step, which leaves the world unchanged.
+
+```js
+world.registerAddContactCallback((contact, composite) => {
+    if (contact.a === floor || contact.b === floor) composite.staticFriction = 0.2;
+});
+world.step(1e-3);
+world.reportAllContacts(contact => { console.log(contact.force, contact.torque); });
+```
+
+`NscContact`, `SmcContact` and `ContactContainer` (`world.createNscContact`, `createSmcContact`, `createContactContainer`) are the contact objects themselves, outside the steps: ChContactNSC and ChContactNSCrolling with their constraint rows and descriptor hooks, ChContactSMC with its force, generalized forces and Jacobians, and the two containers. `System::set_contact_stiff` (`world.setContactStiff`) adds the stiffness and damping of penalty contacts to the implicit step; C++ stores that flag, but the code behind it is in comments: `CompiledQuirks::inert_contact_stiffness` (`setCompiledQuirks({ inertContactStiffness: true })`) gives that result. By default a reused NSC contact drops the compliance of the contact before it, a visitor that returns false ends the whole report, and `calculate_q` takes the points in the center-of-mass frame; `set_compiled_quirks(true)` on an object gives the compiled results. The [core-contact-objects](tests/core-contact-objects.csv) table covers all of them.
+
+`physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A checkpoint of the system holds its feeders. The [core-feeder](tests/core-feeder.csv) table compares eight scenes with the compiled feeder. The compiled feeder reads the speed at the witness point of body B and the sign along the normal from A to B, so the port takes the body order of the Bullet manifold: the body that was added first, a compound before a single shape, a capsule before a box. A vibration without a normal part therefore drives the object the other way when the bodies are added in the other order.
 
 ```js
 const feeder = world.addFeeder(floor);
@@ -1402,6 +1537,8 @@ world.configureFeeder(feeder, { vibration: { frame: { position: [0, 0, 0], rotat
 ### Load hooks
 
 `loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; `System::add_custom_load` steps such a load with the bodies. The compiled ChLoadBodyInertia computes its centrifugal force and the force rows of `M`, `R` and `K` in body axes and loads them as world forces (ChLoadsBody.cpp:221-227, 257-276). The default turns them to world axes, so that `Q`, `M`, `R` and `K` are the inertial force of the offset mass and its derivatives; `BodyInertiaLoad::compiled_quirks` keeps the compiled form. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.
+
+`loads::Loader` is ChLoader with its classes: a force field (`LoaderForce`, or the given `FieldForce`, `ForceOnSurface` and `element_load::Gravity`) at one point or at Gauss points in U, UV or UVW. `loads::Load` is ChLoad, a `LoadCustom` whose model is a loader, on any `loads::Loadable`: a `BodyLoadable`, or an `ElementLoadable` of an ANCF cable, a hexahedron, a tetrahedron, a face of one, a BST shell or a node. Three compiled behaviours are behind `set_compiled_quirks`. The triangle prism takes its thickness coordinate from the `v` roots of the triangle (ChLoaderUVW.cpp), so an odd load through the thickness does not cancel. A block behind an inactive one takes the rows of that one in the residual and mass hooks (ChLoad.cpp:142-201, 280-339, 477-535). The Jacobian leaves `Q` at its last difference. In JavaScript `world.createLoad` gives the same object.
 
 `LoadContainer` holds at most 2²⁰ Jacobian entries per matrix. `LoadCustom::set_compiled_quirks` keeps `Q` at the last finite-difference perturbation and `LoadContainer::set_compiled_quirks` reports the lumping error of the last load, as the compiled C++ does (option `compiledQuirks` of `loadCustomHooks` and `loadContainerHooks`); the defaults keep `Q(x, w)` and sum the errors.
 
@@ -2915,11 +3052,27 @@ element node pairs and reference rotations. `buildCableSegment(module,
 elements, which take explicit frames. See the
 [replay](tests/fea_sections.mjs).
 
+`createBeamExtruder(module, {order, length, speed, outlet})` is
+`ChExtruderBeamEuler` (order 0) or `ChExtruderBeamIGA`: a beam that grows
+out of an outlet along its z axis. `update(position)` takes the position of
+the newest node after a step and names the new node, the new element, the
+nodes of the first IGA row and the elements with new knots. `motor()` gives
+the frames, offset and speed of the `ChLinkMotorLinearSpeed` on the newest
+node, and `setContact(radius)` starts the contact cloud. The extruder does
+not step anything: no mesh of the port drives a node with this motor yet.
+The compiled extruders add the outlet position twice to a new node and give
+the nodes before the first IGA element no contact; `compiledQuirks: true`
+does the same. The replay `fea_extruder` feeds the positions of seven
+compiled runs and finds the layouts equal, positions within 3.2e-17 m.
+
 ### Three-dimensional Euler beams
 
 Use `setMemberOptions(i, options)` on a beam to replace the four
 settings `corotate`, `geometricStiffness`, `symmetricStiffness` and
 `numericalTangent`. The defaults are true, true, false and false.
+`inertiaDamping`, `inertiaStiffness` (both true) and `numericalInertia`
+(false) are the switches that C++ keeps in the section for the inertial
+matrices.
 `memberTangent(i, dt)` returns the 12 by 12 effective matrix
 M + dt R + dt² K before constraints. Numerical differentiation uses
 24 probes at fixed element axes and quaternion derivative.
@@ -2970,7 +3123,25 @@ and an optional `massCenter`. The transverse coordinates are local Y
 and Z. For Rayleigh inertia, supply `transverseInertiaPerLength` as
 `[Jyy, Jzz, Jyz]` at the mass center. The polar value must equal
 `Jyy + Jzz`. This configuration uses physical values with no artificial
-inertia correction.
+inertia correction unless `artificialInertia` gives one.
+
+#### Section mass and artificial inertia
+
+```js
+const sections = await createEulerSection(module);
+const s = sections.simple({rayleigh: true});  // ChBeamSectionRayleighSimple with the C++ defaults
+s.setRectangular(0.04, 0.025);                // m; area, moments and shear factors
+s.set({young: 2e7, shear: 8e6, density: 1250, artificialInertia: 0});
+await createEulerBeam(module, {start, end, up, elements: 3, ...s.values()});
+const mass = await createBeamInertia(module, {massPerLength: 3, polarInertiaPerLength: 0.03});
+mass.setMainInertias([0.01, 0.02, 0.42]);     // kg m, kg m, rad; a Rayleigh section
+mass.section(w, alpha, a, {numerical: true}).total;  // ComputeInertialForce
+```
+
+- `artificialInertia` is `SetArtificialJyyJzzFactor` in m². It times the mass per length is added to Jyy and Jzz, not to Jxx. An Euler section starts with the 1/500 m² of C++. One with `transverseInertiaPerLength` starts with zero here, where C++ keeps 1/500 m²; `createEulerSection().rayleigh()` gives the C++ values.
+- Without rotary and artificial inertia the mass matrix is singular, as the C++ header says.
+- The quadratic torque of `ChBeamSectionEulerAdvancedGeneric` leaves out the artificial inertia and the offset of the mass that its damping matrix contains, and `ChBeamSectionEulerSimple` has a damping matrix but no quadratic load. The forward differences of `numerical` follow the loads, so they differ from the closed forms for these sections, as in C++.
+- `euler-section.csv` replays 121 rows natively and in Wasm: closed forms within 1.1e-15 of the largest entry, forward differences within 1.3e-8 of the inertial wrench, and eight spinning beams within 6.1e-16 m and 3.1e-11 N (6.6e-11 m and 2.5e-8 N with forward differences).
 
 `beam.station(element, eta)` returns the world pose and local elastic
 force, torque, displacement and small rotation. The element coordinate
@@ -4835,6 +5006,8 @@ Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation 
 
 - `system.addLoad(body, { force, local, point, pointLocal, modulation })` registers a force in newtons sampled at the start of every step. The vector uses world axes unless `local: true`. The application point defaults to the body origin and uses body coordinates unless `pointLocal: false`. For a torque, supply `torque` in N·m instead of `force`. An optional `reaction` body receives the opposite torque. A torque with a `reaction` body is `ChLoadBodyBodyTorque` (`BodyLoad::body_body_torque` in Rust), with the loaded body as C++ body B: a local torque acts in the axes of B, a world torque as given. The compiled class keeps the frame of B at construction, so its torque turns with `R_B(t) R_B0^T`: `compiledQuirks: true` (`compiled_quirks`) gives that result, and the [replay](tests/loads_body_torque.rs) matches four compiled scenes to 9.4e-14.
 - `modulation` multiplies the vector. Supply a constant number (default 1), `{ type: "ramp", intercept, slope }`, `{ type: "sine", amplitude, frequencyHz, phase, shift }` or `{ type: "sineStep", start, end, from, to }`. Times are seconds. Sine phase in radians and vertical shift default to zero.
+- `system.setLoadModulation(load, modulation)` is `SetModulationFunction` on a registered load. It takes a modulation as above or any law of `system.functionLaws()`, which makes the `ChFunction` classes of `createFunctionLaw`; the load reads the law at each step. In Rust use `System::set_body_load_modulation`, or `System::set_body_load_function` with a `loads::LoadFunction` over any `ScalarFunction` or closure. `checkpoint()` refuses a system with such a function. The [replay](tests/core_load_modulation.rs) follows 30 compiled steps to 1.4e-14.
+- `checkpoint()` stores the inertia loads of `addCustomLoad` and the hydrodynamic loads, and refuses a system with another custom load, whose force law is code; `customLoadSupportsCheckpoint(load)` tells which.
 - `system.addBushing(a, b, { position, rotation, stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` captures a common world attachment frame and returns its index. Rotations are quaternions in wxyz order. Each matrix accepts a six-entry diagonal or 36 row-major entries ordered translation XYZ then rotation XYZ. Optional neutral offsets adjust relative displacement. The six-component preload is subtracted from the spring and damping wrench.
 - `yieldForce: [fx, fy, fz]` enables perfectly plastic translations with positive yield limits. Use positive translational stiffness, nonnegative translational damping, and zero rotational terms, coupling terms and preload torques.
 - `world.step(dt)` throws a `RangeError` if it cannot satisfy the joints, loads and contacts, and the state stays the one before the step. The message names the cause: `Failed simulation step: the contact solver did not converge`. The other causes are a joint, a shaft coupling or a contact without valid rows (with its index), a singular system matrix, a solver that does not support stiff loads, joint rows that no velocity satisfies, and a result that is not finite. In Rust, `System::step` returns `Error::ConstraintFailure`, and `System::step_failure()` returns the cause as a `StepFailure`. After a failed `Couplings::step`, read the cause from the same world. An invalid argument keeps the general message.
@@ -4844,7 +5017,7 @@ Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation 
 - `system.bushingJacobians(index)` (`Bushing::jacobians` in Rust) returns `ChLoadCustomMultiple::ComputeJacobian` of the bushing at the current state: `q`, the generalized force (per body, the world force in N, then the torque in N·m in the body frame), and `stiffness` K = -dQ/dx and `damping` R = -dQ/dv as 12 rows of 12, by forward differences of 1e-8 with the rotation incremented in the body frame. The implicit step adds `dt R + dt² K` from the same matrices. The [replay](tests/loads_body_jacobian.rs) compares the spherical, mate, generic (coupled, with neutral force, torque and displacement) and plastic bushings with the compiled matrices in one moving state: Q within 1.9e-14 relative, K and R within 1.6% of a declared bound of `64 eps S L / 1e-8` (S the largest stiffness, L = 1 m), which is the rounding of Q divided by the difference step.
 - `system.bodyLoad(index)` returns a registered load: `force` (or `torque`), `local`, `point` and `pointLocal`, and `value`, `ChLoadBodyForce::GetForce` or `ChLoadBodyTorque::GetTorque`: the base vector times the modulation at the system time, or times 1 on a fixed body (`System::body_load_force`, `body_load_torque`, `body_load_application_point`). `system.setLoadForce(index, force, { local })`, `setLoadPoint(index, point, { local })` and `setLoadTorque(index, torque, { local })` change a registered load (`System::set_body_load_force`, `set_body_load_application_point`, `set_body_load_torque`). The next step applies the change. The compiled step loads the `Q` of the last update, so in C++ a change between steps acts one step later; `loads_body_access` replays that order and measures it.
 - `system.bushingParameters(index)` returns the application frames of a bushing in the axes of A and B, its bodies, neutral frame, preload, yield limit, plastic deformation and the stiffness and damping matrices. `system.bushingFrames(index)` returns `GetAbsoluteFrameA` and `GetAbsoluteFrameB` at the current state (`Bushing::absolute_frames`), and `system.setBushingFrames(index, { a, b })` sets `SetApplicationFrameA` and `SetApplicationFrameB` (`System::set_bushing_application_frames`). `system.setBushingLaw(index, { stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` changes the coefficients of a registered bushing (`System::set_bushing_law`); a value left out keeps its setting, and the plastic deformation stays. A setter acts in the next step. The compiled step reads the loads of the last `ChSystem::Update`, which runs before the accelerations are scattered (ChTimestepperImplicit.cpp:593-594), so there a setter acts one step late and the inertial stiffness of `ChLoadBodyInertia` reads the accelerations of the step before: 1 N on 2 kg changed to 4 N after the first of three steps of 0.5 s gives 1.5 m/s in place of 2.25 m/s. `CompiledQuirks { cached_loads: true }` (JavaScript `setCompiledQuirks({ cachedLoads: true })`) gives the compiled rule. Before the first update of a compiled system these getters hold their defaults (a scale of 1, identity frames); the port evaluates them at the state.
-- `system.addCustomLoad({ kind, bodies, ...parameters }, { compiledQuirks })` adds a load of a `ChLoadContainer` on one or two bodies (`System::add_custom_load` with a `loads::LoadCustom`): `inertia` (`ChLoadBodyInertia`), `centerSpring` or `pairSpring`, with the parameters of `loadCustomHooks`. Each step of the default stepper applies its `Q` and puts `M + dt R + dt² K` into the system matrix and `M w0` into the momentum, as `ChTimestepperEulerImplicitLinearized`; `system.customLoad(index)` returns `q` and, for a stiff load, `k`, `r` and `m` at the current state. `load_step` replays the three loads against the compiled container. The compiled inertial stiffness `K` of `ChLoadBodyInertia` reads the accelerations of the step before the last one, because the step updates the loads before it stores the new accelerations; the replay feeds those. The steppers, matrices and solves that hold only the masses of the bodies (`systemMatrix`, `loadResidualMv`, the explicit, implicit and hydraulic steps) refuse a system with a stiff custom load; a custom load without Jacobians works in all but the hydraulic step and the mesh impact step. A system with a custom load has no checkpoint.
+- `system.addCustomLoad({ kind, bodies, ...parameters }, { compiledQuirks })` adds a load of a `ChLoadContainer` on one or two bodies (`System::add_custom_load` with a `loads::LoadCustom`): `inertia` (`ChLoadBodyInertia`), `bodyForce` (`ChLoadBodyForce`), `centerSpring` or `pairSpring`, with the parameters of `loadCustomHooks`. Each step of the default stepper applies its `Q` and puts `M + dt R + dt² K` into the system matrix and `M w0` into the momentum, as `ChTimestepperEulerImplicitLinearized`; `system.customLoad(index)` returns `q` and, for a stiff load, `k`, `r` and `m` at the current state. `load_step` replays the three loads against the compiled container. The compiled inertial stiffness `K` of `ChLoadBodyInertia` reads the accelerations of the step before the last one, because the step updates the loads before it stores the new accelerations; the replay feeds those. The steppers, matrices and solves that hold only the masses of the bodies (`systemMatrix`, `loadResidualMv`, the explicit, implicit and hydraulic steps) refuse a system with a stiff custom load; a custom load without Jacobians works in all but the hydraulic step and the mesh impact step. A system with a custom load other than an inertia load has no checkpoint.
 
 The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations. The matrices can be any finite linear matrices. The caller checks passivity.
 
@@ -6765,7 +6938,7 @@ console.log(result.x, result.iterations, result.relativeResidual); // x ≈ [1, 
 
 - Supply zero-based row, column and value triplets for a real square matrix. The right-hand side determines its size. Duplicate entries add together. Both solvers accept an optional initial vector. The zero right-hand side returns a zero solution.
 - The example shows the defaults. Set `method: "bicgstab"` for a fixed number of workspace vectors. GMRES retains up to `restart` basis vectors, with the iteration budget shared across restarts. Right diagonal preconditioning uses unit scaling when a diagonal magnitude is at most 10⁻⁹, following `ChIterativeSolverLS.cpp`.
-- The returned relative residual is the Euclidean norm of `rhs - A*x` divided by the norm of `rhs`, with zero defined for a zero load. Invalid inputs, numerical breakdown and iteration exhaustion throw a RangeError. BiCGSTAB can break down even for nonsingular matrices. Try GMRES in that case.
+- The returned relative residual is the Euclidean norm of `rhs - A*x` divided by the norm of `rhs`, with zero defined for a zero load. With `verbose: true`, `log` is the line that the Krylov solvers of Chrono::FSI print for the last iteration (SetVerbose). Invalid inputs, numerical breakdown and iteration exhaustion throw a RangeError. BiCGSTAB can break down even for nonsingular matrices. Try GMRES in that case.
 - The WebAssembly interface accepts up to 100,000 unknowns, 1,000,000 triplets and 100,000 iterations. GMRES allows a restart size from 1 to 256 and up to 4,000,000 entries in the basis, counting the smaller of restart size, dimension and iteration budget.
 - Native Rust exposes `linear::CsrMatrix::from_triplets` and `solve_krylov(rhs, initial, options)` with `KrylovOptions`, `KrylovMethod` and `KrylovSolution`. Existing conjugate gradient and MINRES methods still check symmetry.
 
@@ -7566,9 +7739,17 @@ its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and
 The surface itself builds its proxies as C++ does: `addAllSegments` takes the beam elements of a mesh (a cable, an
 ANCF 3243 or 3333 beam, an Euler beam) and gives each segment the end nodes that no earlier segment owns;
 `constructFromTrimesh` adds the faces of a triangle mesh with the node and edge ownership and the wing node of each
-shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
+shared edge; `addFacesFromBoundary` finds the skin of a finite element mesh; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
 `disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
 matches these against the compiled surfaces.
+
+`addFacesFromBoundary` takes the elements by type and node index: tetrahedra and hexahedra, of a mesh or of a field
+model, give the faces that no other element shares, the ANCF 3423, 3443 and 3833, Reissner and BST shells give the
+triangles of one side (`ccw` selects it), and Euler beams, ANCF beams and cables give capsules around the box of
+their section. `sphereSwept` is the radius of the triangles and, when positive, of the Euler beams; ANCF beams and
+cables keep the radius of their section, as in C++. One call takes at most 100000 elements. The replay
+`fea_boundary_faces` finds the 395 faces of eight compiled surfaces equal, natively and in Wasm; the largest call uses
+76 MiB there.
 
 `surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
 is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay
@@ -8427,6 +8608,9 @@ const vtk = grid.vtk({ scalar: { name: "load_y_N", values: forces.map(v => v[1])
 - `"medit"` accepts ASCII .mesh files with vertices, edges, triangles, quadrilaterals or tetrahedra. Quads split into triangles. Labels produce node sets such as `edge:3`. Two-dimensional coordinates use Z = 0.
 - `boundary()` extracts outward-facing triangles of a tetrahedral volume and checks manifold connectivity. It does not detect intersections between unrelated cells. For shells use `triangles` directly. Positive `pressureLoad(faces, pressure)` acts opposite the winding normal and returns one XYZ force per point.
 - `vtk({ displacement, scalar })` returns an ASCII VTK unstructured grid. Both fields are optional. Provide one displacement vector and one scalar value per point when enabled. Scalar names accept ASCII letters, digits, underscores, periods and hyphens. Node sets are omitted.
+- `parseAncfShellMesh(source, text, { scale, position, rotation })` reads the quadrilaterals of a Medit file as ANCF 3423 shells, as `ChMeshFileLoader::ANCFShellFromGMFFile`: a node has its position, director, average area and boundary mark, a shell its nodes and dimensions. The C++ loader ignores its material, so the shells have no layer. It also exchanges the corner areas of the nodes C and D; `compiledQuirks: true` does the same. A vertex without a quadrilateral is refused (C++ gives it a director that is not a number). Rust: `mesh_io::AncfShellMesh`.
+- `createShellBst(source).fromObj(text, { material, thickness, position, rotation })` makes one BST shell for each triangle of a Wavefront file, with its three neighbours, as `ChMeshFileLoader::BSTShellFromObjFile`. An edge of one triangle has no neighbour; C++ reads outside its array there. Rust: `mesh_io::BstShellMesh`.
+- `writeFeaMesh(source, cells)` and `writeFeaFrame(source, { nodes, cells, meshText })` are `ChMeshExporter::WriteMesh` and `WriteFrame` as text: a VTK file of cables, ANCF 3423 shells and ANCF 3813 bricks with deflection, strain, velocity and acceleration. With `compiledQuirks: true` the texts equal the compiled files. The default corrects their counts: C++ omits the bricks from CELL_DATA, repeats the numbers of the element before for them, and counts elements that it does not write. Rust: `fea::export`, whose `ExportCell::cable` and `ExportCell::shell` take the numbers from the elements.
 - Rust callers use `mesh_io::MeshData` with `tetgen`, `abaqus`, `medit`, `boundary`, `pressure_load` and `vtk`. The native mesh loader and Wasm wrapper use the same parsers.
 
 ### Harmonic analysis of imported solids
@@ -8515,7 +8699,7 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 
 - `alpha` is `SetAlphaDamp`; damping is active when `|alpha| > 1e-10`, so a negative value gives negative damping, as compiled.
 - `rayleighDamping` is stored but, as in Chrono, never used by the element.
-- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
+- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros. `EvaluateSectionForceTorque` is empty in Chrono (ChElementCableANCF.cpp:712): `section_force_torque` gives the elastic moment `M = E I κ / |r'|` and traction `E A ε |r'| - M κ` of the strain energy in the section axes, measured from the reference, and the compiled result with `compiled_quirks`.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
 ### Gravity and pressure loaders on tetrahedra
@@ -10279,182 +10463,25 @@ println!("{:?}", grains.state()?.wall_forces()[4]);
 
 The native crate has its own workspace. The main crate has no third-party packages.
 
-### Fluid particles
+### Periodic SPH flow
+
+`createSphRun` (`sph::run::System` in Rust) advances SPH fluid, alone or with bodies and FEA meshes. The example
+`periodic.mjs` drives a viscous fluid between two fixed walls with a body force along X, where the domain is periodic.
 
 ```js
-import { createFluid } from "./chrono.mjs";
+import { createSphRun } from "./chrono.mjs";
 const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
-const fluid = await createFluid(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
-    gravity: [0, 0, -9.81],
+const run = await createSphRun(source, {
+    spacing: 0.04, density: 1000, viscosity: 50, soundSpeed: 10, gravity: [0, 0, 0], bodyForce: [2, 0, 0], zeroHeight: 0,
+    box: { size: [0.32, 0.32, 0.2], sides: (1 << 5) | (1 << 4) },
+    domain: { min: [-0.18, -0.18, -0.32], max: [0.18, 0.18, 0.52], periodic: [true, true, false] },
 });
-fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
-fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
-fluid.step(0.0001);
-console.log(fluid.time, fluid.particle(0));
+run.step(1e-3);
+console.log(run.state().markers[0]);
 ```
 
-Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
-
-Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. The fluid model uses equal-mass particles and defaults to free space.
-
-#### Periodic flow and adaptive stepping
-
-Use a periodic axis for a repeating channel or a wave that leaves one side of a box and reappears on the other. In this example two particles approach one another across the X boundary.
-
-```js
-const stream = await createFluid(source, {
-    h: 0.125, mass: 2, restDensity: 1024, soundSpeed: 8,
-    artificialViscosity: 0.1,
-    periodic: { min: [0, -1, -1], max: [1, 1, 1], axes: [true, false, false] },
-});
-stream.addParticle([0.0625, 0, 0], [-1, 0, 0]);
-stream.addParticle([-0.0625, 0, 0], [1, 0, 0]);
-const wrappedX = stream.particle(1).position[0];
-const limits = stream.timeStepLimits();
-const used = stream.stepAdaptive(0.002, "euler");
-const after = stream.particle(0);
-```
-
-The second particle starts at X = 0.9375 m after wrapping. The particles are 0.125 m apart across the boundary. The recommended step is about 3.757 ms. The requested cap limits it to 2 ms and the first particle slows to 0.993949 m/s.
-
-- **Periodic domain.** Supply three finite, increasing pairs of bounds in metres. The optional `axes` array defaults to three true values. Each enabled axis must span at least three support radii, or 6h for the cubic spline and 9h for the quintic spline. Each particle wraps into `[min, max)` on insertion and at each integration stage. Other axes remain unbounded. A sparse 27-cell search uses the closest periodic image for pressure, viscosity, density, shifting and Adami wall extrapolation. The box introduces no pressure jump. Bodies and shells stay in world coordinates, including the moment arms used for reaction torques.
-- **Viscosity.** Supply `viscosity` for laminar flow, or `artificialViscosity` for Chrono’s unilateral artificial viscosity. The latter takes precedence when both are present. Its dimensionless coefficient must be finite and nonnegative. A value of 0.02 matches Chrono’s default coefficient. Zero disables viscous forces. The artificial term damps only approaching particles along the line joining their centers. Separating particles and purely transverse motion generate no artificial damping. The port retains the measured separation for momentum and the Courant estimate, including below 0.01h where Chrono substitutes an X offset.
-- **Time step.** `timeStepLimits()` estimates three durations in seconds at the current state without advancing it. The Courant limit is `h / (soundSpeed + u)`, where `u` is the largest `h |v · r| / (|r|² + 0.01 h²)` over fluid pairs using relative speed and separation vectors. The acceleration limit is `sqrt(h / maxAcceleration)` including gravity. It is infinite at zero acceleration. The recommended step is 0.3 times the smaller limit. These estimates use double precision. The CUDA acceleration calculation uses single-precision square roots.
-- **Advancing.** `stepAdaptive(maxDt)` uses the smaller of the recommendation and your positive cap. It returns the accepted duration. The default is midpoint RK2. Pass `"symplectic"` as the second argument to select the symplectic scheme. The standalone API also accepts `"euler"`. At least one particle is required. A rejected update preserves the state. Reduce the cap and retry if density becomes nonpositive. The estimate cannot guarantee stability. To sample at a target time, advance repeatedly with a cap no greater than the remaining time.
-- **Coupled systems.** Both `createCoupledSystem` and `createFlexibleSystem` accept the same periodic and viscosity settings. Call `fluidTimeStepLimits()` to include the current boundary markers in fluid acceleration. The Courant estimate uses fluid pairs only. `stepAdaptive(maxDt)` advances both systems with one shared duration and midpoint fluid integration by default. Set the cap to respect any structural stability limit.
-- **Native Rust.** Call `Fluid::set_periodic_domain(min, max, axes)` before adding particles. `set_artificial_viscosity(Some(alpha))` enables unilateral damping and `None` restores the original laminar viscosity. Use `time_step_limits()` and `step_adaptive(max_dt, midpoint)` for particles alone. With prescribed markers use `time_step_limits_with_markers(markers)` and `step_markers_adaptive(max_dt, markers)`. The latter returns the duration and midpoint reactions. Both coupling types offer `fluid_time_step_limits` and `step_adaptive`.
-
-Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package to follow a compression pulse around a 1.2 m periodic channel. At 80 ms the density range is 7.082 kg/m³ with coefficient 0.1 and 8.000 kg/m³ with zero viscosity. Both runs conserve momentum. From the source root run `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 41 samples.
-
-#### Consistent gradients and Laplacians
-
-For well sampled flows, Chrono can correct the pressure gradient, velocity divergence and viscous Laplacian locally. The option is off by default. This example samples the velocity field `[x, x², 0]` on a 3 × 3 × 3 lattice.
-
-```js
-const flow = await createFluid(source, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
-    consistency: { spacing: 1 },
-});
-for (const z of [-1, 0, 1]) {
-    for (const y of [-1, 0, 1]) {
-        for (const x of [-1, 0, 1]) {
-            flow.addParticle([x, y, z], [x, x * x, 0]);
-        }
-    }
-}
-const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
-```
-
-At the center, `centerRate.densityRate` is approximately −2 kg/m³/s and `centerRate.acceleration[1]` is approximately 1 m/s². The divergence is 1, the Y component has a Laplacian of 2 and the kinematic viscosity is 0.5 m²/s.
-
-- For standalone, rigidly coupled or shell-coupled fluid, pass `consistency: { spacing }` with the nominal initial particle spacing in metres. In Rust use `Fluid::set_consistency(Some(spacing))`, or `None` to restore the default. This enables both Chrono consistency flags together. The spacing passed to `fluidDiagnostics` controls only the reported position divergence and surface flag.
-- The force calculation uses the current neighborhood at each integration stage. Like `CfdCalcRHS_D`, it applies corrections only when the nominal kernel sum including self exceeds 0.9 and both correction matrix determinants are strictly between 0.9 and 1.1. It retains the original pair rates elsewhere, including singular Laplacian systems. The two correction matrices pass through single precision before the determinant tests and field operations.
-- Corrected particles use the dynamic viscosity divided by rest density. The corrected rates replace artificial viscosity and δ-SPH contributions locally. Boundary markers enter the local calculation through their Adami states. Reactions still use the original pair forces. Particle-specific corrections can break exact momentum balance, especially where corrected and uncorrected regions meet.
-
-Run `node consistency.mjs > consistency.csv` in the Wasm package and `cargo run --locked --example consistency -- path/to/consistency.csv` from the source root. The example measures the decay of a periodic shear wave. After 39.0625 ms the continuum solution retains 49.57% of its amplitude, the standard discretization retains 52.30% and the consistent discretization retains 52.73%. This six-layer grid resolves the wavelength coarsely. A correction that reproduces a local polynomial need not reduce the error for a sinusoidal wave.
-
-#### Density correction and particle diagnostics
-
-To inspect a particle before filtering, call `fluidDiagnostics` on the current state. This example selects particle 0, predicts its density from particle 1 and updates both particles without advancing time.
-
-```js
-const sampleFluid = await createFluid(source, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
-    densityReinit: { interval: 2 },
-});
-sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
-sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
-const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
-const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
-const updates = sampleFluid.reinitializeDensity();
-const refreshed = sampleFluid.particle(0).density;
-```
-
-Here `ids` is `[0]`, `updates` is 2 and `refreshed` equals `probeDensity.shepardDensity`, about 2.099997 kg/m³. The three fluid constructors accept these options, including systems coupled to rigid bodies or flexible shells.
-
-- **Scheduling** is off by default. Pass `densityReinit: { method: "shepard", interval: 5 }` to filter after every five successful steps. The interval is an integer from 1 through 4294967295. Each accepted step counts once, including adaptive and two-stage steps. Manual `reinitializeDensity(method)` restarts the interval and returns the number of updated particles. A failed correction leaves the state and schedule unchanged.
-- **Shepard filtering** is the default method. For each particle, it computes `sum(m W) / (1e-7 + sum(m W / rho))` over other fluid particles using their original densities. It skips particles with no positive neighbor weight. Chrono's `calcRho_kernel` would produce zero there. This port schedules by accepted steps because the CUDA caller counts force evaluations and can pass a positive counter to a kernel that writes only at zero.
-- **Direct summation** uses `"summation"` to compute `sum(m W)` including self and Adami markers, following `ReCalcDensityD_F1`. Each marker contributes one fluid particle mass. Scheduled corrections predict the final marker locations from the starting position, velocity and acceleration. Manual corrections use current locations. Summation can underestimate density near an open surface. Both methods use a minimum distance of 0.01h, respect periodic boundaries and update pressure from the selected equation of state immediately.
-- **Measurements** from `fluidDiagnostics({ spacing, threshold: 2.4 })` are in particle ID order. Each entry contains `acceleration` including gravity, `force` (mass times acceleration), `densityRate`, `fluidNeighbors` excluding self, `boundaryNeighbors`, `summedDensity` and `shepardDensity`. Use the nominal particle spacing in metres. The position divergence `positionDivergence` sums `-spacing³ r · grad W` over neighbors including walls. The flag `freeSurface` is true strictly below the threshold, which defaults to 2.4. Measurements leave time, density, the correction schedule and the last reaction loads unchanged.
-- **Box selection** with `findParticlesInBox({ center, size, rotation })` takes full positive dimensions in metres and a nonzero quaternion in `[w, x, y, z]` order. The defaults are the origin and identity rotation. It includes faces and returns IDs in insertion order, using stored positions with no periodic copies.
-- **Native Rust** exposes `Fluid::set_density_reinitialization(Some((DensityMethod::Shepard, 5)))`, `reinitialize_density`, `diagnostics` and `find_particles_in_box(frame, size)`. Use `None` to disable the schedule. For prescribed walls use `reinitialize_density_with_markers` and `diagnostics_with_markers`. Both coupling types provide `reinitialize_density` and `fluid_diagnostics` with their attached markers.
-
-Run `node density.mjs > density.csv` in the Wasm package and `cargo run --locked --example density -- path/to/density.csv` from the source root. The 216 particles travel through a periodic box with alternating layer densities of 995 and 1005 kg/m³. The unfiltered gap stays at 10 kg/m³. After eight corrections over 40 midpoint steps the Shepard gap is about 0.00000372 kg/m³. Direct summation removes the gap but gives 997.958 kg/m³ for this spacing and kernel.
-
-#### Particle shifting and symplectic stepping
-
-Two particles move together at 1 m/s along Y. Particle shifting increases the gap along X while their physical velocities stay parallel.
-
-```js
-const pair = await createFluid(source, {
-    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
-    shifting: { method: "ppst", spacing: 1 },
-});
-pair.addParticle([0, 0, 0], [0, 1, 0]);
-pair.addParticle([1, 0, 0], [0, 1, 0]);
-const stepSize = pair.stepAdaptive(0.01, "symplectic");
-const gap = pair.particle(1).position[0] - pair.particle(0).position[0];
-const velocityX = pair.particle(0).velocity[0];
-```
-
-The step lasts 0.01 s. The gap grows from 1 m to about 1.001 m, and the X velocity stays zero. The correction affects transport only. Changing positions can affect pressure and other forces on later evaluations.
-
-All three fluid factories accept an optional `shifting` object. Use a positive nominal particle `spacing` in metres, which can differ from the kernel smoothing length `h`. Choose one method and supply finite, nonnegative coefficients. Omitting the object keeps the previous behavior.
-
-- `{ method: "ppst", spacing, push: 3, pull: 1 }` uses Chrono's pairwise particle shifting technique. It treats fluid neighbors as spheres of diameter 1.241 times the spacing. It pushes overlapping neighbors apart and attracts separated neighbors within 1.25 diameters, subject to kernel support. The shift is limited to about 5% of the distance traveled at the current speed. The limiter uses the accepted full timestep during both evaluations. The values shown for `push` and `pull` are the defaults. Boundary markers are excluded.
-- `{ method: "diffusion", spacing, coefficient: 1, lower: 2, upper: 2.9 }` shifts down the concentration gradient. Both the gradient and the position divergence include Adami wall markers. The latter uses the cube of the nominal spacing as its volume. The correction is zero up to `lower`, ramps linearly to full strength at `upper` and stays there above it. The upper threshold must exceed the lower one. The values shown are the defaults. This free-surface taper can suppress shifting altogether in sparse clouds.
-- Both methods use the physical speed at the evaluation stage. They can run alongside density diffusion (`deltaSph`) and velocity smoothing (`xsph`). The Rust solver adds the fluid-only XSPH correction when requested. In this checkout the CUDA `DIFFUSION_XSPH` branch omits the XSPH sum in `ShiftingAccumulateNeighborContrib`, so that combined mode can give different positions. For separations below 0.01h, the shifting terms follow Chrono's positive-X distance substitution in both directions.
-- `step(dt, "symplectic")` and `stepAdaptive(maxDt, "symplectic")` select Chrono's two-stage symplectic fluid scheme for standalone, rigid and shell systems. After a half-step prediction it advances position by `dt * (initialVelocity + midpointShift) + 0.5 * dt² * midpointAcceleration`. Velocity and density use midpoint rates. Periodic coordinates wrap after both stages. The default remains midpoint RK2. Both schemes return midpoint reactions for coupled motion. Structural timestep limits still apply.
-- In Rust call `Fluid::set_shifting(Some(Shifting::Ppst { spacing, push, pull }))` or use `Shifting::Diffusion { spacing, coefficient, lower, upper }`. Pass `None` to switch redistribution off. Choose `fluid::Integrator::{Euler, Midpoint, Symplectic}` with `step_with(dt, method)`, `step_adaptive_with(cap, method)`, `step_markers_with(dt, markers, method)` or `step_markers_adaptive_with(cap, markers, method)`. The two coupling types provide `step_symplectic` and `step_symplectic_adaptive` with the same arguments as their default counterparts.
-
-Run `node shifting.mjs > shifting.csv` in the Wasm package and `cargo run --locked --example shifting -- path/to/shifting.csv` from the source root. A periodic 6 × 6 × 6 block drifts while falling under gravity. Alternating gaps start 15% above and below the nominal X spacing. After 62.5 ms the RMS spacing errors are 15% without shifting, 4.40% with PPST and 0.18% with diffusion. The example checks all 41 samples, momentum including gravity, and the height of a freely falling particle. The measured reduction depends on this particle distribution and parameter choice.
-
-#### Density diffusion and particle transport
-
-The fluid, rigid coupling and flexible coupling APIs accept two optional dimensionless coefficients from 0 to 1. Both default to zero. In native Rust, call `Fluid::set_stabilization(delta_sph, xsph)` before stepping.
-
-- `deltaSph` enables δ-SPH diffusion of density differences between neighbors. It also uses the interpolated density of Adami boundary markers.
-- `xsph` smooths the velocity used to advance particle positions. It averages only over other fluid particles. Pressure, viscosity and momentum use the physical velocities. At a midpoint stage, the new positions can change the subsequent forces.
-- Both terms use Chrono's minimum separation of 0.01 times the smoothing length. The existing force and continuity calculations retain the actual displacement. Reduce the step size if density changes become too large.
-
-Here two neighbors have a small initial density contrast and opposite transverse velocities. After one Euler step the contrast shrinks. The particles move less than 0.1 mm in Y while their transverse speeds remain 1 m/s.
-
-```js
-const liquid = await createFluid(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
-    deltaSph: 0.1, xsph: 0.5,
-});
-liquid.addParticle([0, 0, 0], [0, 1, 0], 1010);
-liquid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
-liquid.step(0.0001, "euler");
-const left = liquid.particle(0);
-const right = liquid.particle(1);
-```
-
-Run `node fluid.mjs chrono_rs.wasm > fluid.csv` in the Wasm package for a multi-step comparison with both terms enabled and disabled. In this 64-particle example, the final density range at 10 ms falls from 15.68 to 7.92 kg/m³ with stabilization. Both runs conserve total momentum. From the source root run `cargo run --locked --example fluid -- path/to/fluid.csv` to compare the same samples in Rust.
-
-### Prescribed wave piston
-
-In a standalone fluid use `Fluid::step_piston` or call the following
-method after adding particles. Supply the same rest coordinates on every
-step. A delayed cosine translates the moving markers along world +X.
-Align a step boundary with the delay. Marker acceleration uses the
-right-hand limit there and stays constant during the midpoint prediction.
-
-```js
-const { displacement, velocity, acceleration, force, impulse } =
-    fluid.stepPiston(1 / 4096, {
-        moving: [[0, 0, 0]], fixed: [[0.125, 0, 0]],
-        delay: 0.125, stroke: 0.001, frequency: 2,
-    });
-```
-
-The three scalars describe the start of this step in SI units. The vectors
-are the midpoint fluid force and the impulse over this step on the moving
-markers. Wall reactions are excluded. Use a stroke in metres and a positive
-frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
-and 1 Hz.
+Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package. From the source root run
+`cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 21 samples with the native step.
 
 ### SPH kernels, equations of state and grid helpers
 
@@ -10582,6 +10609,20 @@ const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
 // tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
 ```
 
+Four operations place more of ChFsiProblemSPH. `waveTank` is ChFsiProblemWavetank::ConstructWaveTank: a piston or flap wave
+maker, a bottom `profile`, side walls or a periodic Y axis, and an end wall or a beach (`Problem::construct_wave_tank`);
+`createBeachProfile(source, { type: "ramp" | "parabolic", start, alpha })` (`sph::problem::Beach`) is WaveTankRampBeach or
+WaveTankParabolicBeach.
+`solid` is an FSI body with primitive shapes and closed triangle meshes; the particles inside its marker voxels go
+(ProcessBodyMesh), and an open mesh or an interior point outside it is an error. `feaMesh` prunes at the markers of a cable or shell surface. `points` reads the two
+files of `Construct(sph_file, bce_file, ...)`. The result holds the wave maker with its motor frame, the marker count of
+each body, the text of `SetVerbose(true)` and the files of `SaveInitialMarkers`. `sph-wavetank` replays 20 problems of
+the real member functions to rounding, and 180 steps of the piston and flap motors to 1.7e-14. Two results differ from the
+compiled code unless `compiledQuirks` is set. The periodic domain of the C++ tank ends at the grid points beside the
+outer particle rows (ChFsiProblemSPH.cpp:1253), two rows short of a period; the port uses one spacing for each row. ProcessBody and ProcessBodyMesh place the geometry of a body in its center-of-mass frame, while the solid markers are in its
+reference frame; the port prunes in the reference frame. On the cylindrical grid ProcessBodyMesh often finds a closed mesh
+not watertight, because the angular cells there are narrower than the marker spacing; the port returns the same error.
+
 Natively, `Problem::build_fsi(system, bodies, props, config, step)` is the rest of `ChFsiProblemSPH::Initialize` and
 the `ChFsiSystemSPH` that couples the fluid with the multibody system: it removes the particles inside each `RigidBody`,
 builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
@@ -10620,19 +10661,55 @@ with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each pa
 DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
 `calcRho_kernel`, which writes the density only for a zero counter, so the compiled re-initialisation changes nothing
 unless `density_reinit_steps` is zero; the documented re-initialisation is the default and `compiled_quirks` gives the
-compiled one. With the generic interface (`ChFsiSystemSPH(..., use_generic_interface = true)`) `GetFsiBodyForce` and
-`GetFsiBodyTorque` stay zero, because only ChFsiInterfaceSPH stores the loads that it applies; `FsiSystem::body_load`
-reports them, as ChFsiInterfaceSPH does.
+compiled one.
+
+`fsi::Interface` is `ChFsiInterface`: the bodies and the FEA meshes of a coupling. `FsiSystem::add_fea_mesh_1d` and
+`add_fea_mesh_2d` couple the segments or triangles with xyz nodes of a `ContactSurface`, `FeaMesh` picks that surface of
+a mesh as `ChFsiSystem::AddFeaMesh1D(mesh)` does, and `store_solid_states`, `load_solid_forces` and the checks of the
+vector sizes are those of the C++ (`createFsiSpringCoupling(...).fsiInterface` in JavaScript). The FEA nodes advance
+outside the coupling: the caller gives their states to `set_nodes` and takes the fluid forces of `node_forces`, before
+the step with the CONCURRENT scheme and after it with SEQUENTIAL. `sph::run::System` takes both
+kinds of meshes, see `sph-fea-run` below. `fsi-interface` replays ten coupled steps of two bodies and nine nodes to 3.8e-13, natively and in Wasm.
+Two results differ from the compiled code unless `compiled_quirks` is set. With the generic interface
+(`InterfaceKind::Generic`) `GetFsiBodyForce` and `GetFsiBodyTorque` of the C++ stay zero, because only ChFsiInterfaceSPH
+stores the loads that it applies; the port reports the applied loads. The node directions of `NodeDirectionsMode::AVERAGE`
+are documented as unit vectors, but the C++ averages the segment vectors and triangle normals as they are; the port
+returns unit vectors.
+
+The SPH solver moves the markers of FEA meshes. `Problem::add_fea_mesh` is `ChFsiProblemSPH::AddFeaMesh` (op `feaMesh` of
+`buildSphProblem`), `System::add_fea_surface` takes one surface, and a `FsiSystem` over `sph::run::System` adds its meshes
+itself with the patterns of `set_bce_pattern_1d` and `set_bce_pattern_2d`. `set_mesh_states` places the markers on the
+nodes and `mesh_forces` returns the fluid force on each node; `use_node_directions` selects straight elements, averaged or
+given directions. `add_boundary` is `AddFsiBoundary`, fixed markers at points in a frame, and `set_active_domain_mesh_1d`
+and `set_active_domain_mesh_2d` give the nodes of one mesh their own active box. In JavaScript these are the option
+`meshes` and the functions `setMeshStates`, `meshForces`, `useNodeDirections`, `addFsiBoundary`, `setActiveDomainMesh1D`
+and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays four runs of the real kernels with two cables and two
+shells: RK2 with averaged directions, the implicit step with given directions, boxes of single meshes, and a Cam-Clay
+block. `add_rigid_body` (`addRigidBody`) is `ChFsiSystemSPH::AddRigidBody` with explicit markers at points in a frame
+relative to the body. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
+directions arrive, because the C++ reads an empty direction array there. The boundary and the direction mode are fixed
+once the run has stepped.
+
+`fsi::benchmark` is ChFsiBenchmarkTest and ChFsiBenchmarkFixture: `Benchmark::simulate` takes a batch of steps of a
+`BenchmarkTest` and adds up the timers of the coupling, the fluid and the multibody system, `report` gives the counters in
+ms, and `benchmark({ executeStep, skipSteps })` of both Wasm couplings does the same with the clock of `setClock`. The
+repetitions and statistics of the Google benchmark library stay with the caller. ChFsiBenchmarkTest::ResetTimers adds the
+step timer of the coupling once, before the batch, so the compiled Step_Total holds the previous coupling step and the
+multibody steps; the port sums the step timer of the coupling, and `compiled_quirks` gives the compiled sum.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then
 MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`, `implicit: { absTol, maxIter, beta,
-densityProjection }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity correction and
-the shifting; `record("solves")` gives the iterations; at most 2^19 neighbor entries in Wasm; the compiled self term of
+densityProjection, solver, relTol }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity
+correction and the shifting; `solver: "BICGSTAB"` or `"GMRES"` solves the pressure by that method to `absTol` or
+`relTol`, falling back on the Jacobi iteration; `record("solves")` gives the iterations and the mean density error; at most 2^19
+neighbor entries in Wasm; the compiled self term of
 the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
 `num_proximity_search_steps`; `domain: { min, max, periodic }` is SetComputationalDomain with periodic axes, which
 wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, not after the midpoint stage of SYMPLECTIC
-(SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps) for a fluid (`problem: "cfd"`) or
+(SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps; `consistentGradient` and
+`consistentLaplacian`, both set, correct the operators of the explicit fluid step as SetConsistentDerivativeDiscretization)
+for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them to rounding over 20 steps (natively 8.7e-18 for the held sphere, bit for bit for the still block and the
@@ -10650,6 +10727,15 @@ step and in `build_fsi`, which both start from the depth pressure. ProcessBody r
 the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+The functions behind the step also run one by one, against the real kernels compiled on the host (`sph-parts`, to
+4.8e-15): `createSph(source)` gives `implicitKernels` (`sph::isph::kernels`: densities, operators, the correction
+tensors of the non-conservative form, the Herschel-Bulkley viscosity, UpdateDensity and the Jacobi sweeps, which no
+setter of ChFsiFluidSystemSPH reaches all), `prescribedMotion` (BCE_Vel_Acc), `pairOperators`, `crmPairRate`,
+`modifyPressure`, `reorderMarkers`, `copySortedToOriginal`, `indexOfIndex`, `cubicSolve` and `cubicEigen`. Where the
+compiled function is wrong, `compiledQuirks` keeps its result: the volume factor in the density rate of UpdateDensity,
+the swapped node weights of a segment in BCE_Vel_Acc, and CubicSolve, which returns zeros for many cubics with real
+roots.
 
 `createSphRunFromYaml(source, label, text, catalog, { reference, compiledQuirks })` builds the same system from a fluid
 file of ChParserSphYAML and the model and solver files that it names (`Problem::from_description`,
@@ -10705,6 +10791,14 @@ run.step(1e-4);
 const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
 ```
 
+`viscosityMethod` is "laminar", or "artificialUnilateral" for a granular problem, by default. The settings that
+CheckSPHParameters refuses are errors: a granular problem with the laminar viscosity or the implicit scheme, a fluid with
+the bilateral viscosity, and Cam-Clay parameters without `mccLambda > mccKappa > 0`, `mccM > 0` and `mccVLambda > 0`. So is
+`mu2 < muS` for mu(I) (SetElasticSPH). The free-surface threshold (2.4), the shifting coefficients and the elastic and mu(I)
+parameters default to those of SPHParameters and ElasticMaterialProperties. Other defaults differ from SPHParameters: `h` is
+the spacing (there 1.2 times it), without shifting (XSPH), artificial viscosity (0.02) and delta-SPH (0.1), Tait equation of
+state (isothermal), and M = 1, kappa = 0.01 and lambda = 0.05 for Cam-Clay (zeros, which CheckSPHParameters refuses).
+
 `CrmTerrain::advance` (Advance: `FsiSystem::step` of the coupled system), `register_vehicle` (RegisterVehicle: an
 `fsi::MbdAdvance` closure that advances the vehicle), `set_active_domain` (SetActiveDomain with SetFreeFlowDuration on
 its SPH system) and the ChTerrain queries `height`, `point`, `normal` and `coefficient_friction` (0, the projection on
@@ -10728,6 +10822,21 @@ the 6-digit stream format of the C++, and `command(settings, inFile, outFile)` t
 WriteReconstructedSurface, returned instead of run. `sph-splashsurf` compares both texts byte for byte. A file holds at
 least one and at most 2^16 particles; the C++ reads the position at index -1 when there is none.
 
+`createSphOutput(source)` writes the output files of the SPH module (`sph::output` and `sph::types` natively):
+`markerFiles(markers, options)` returns the files of SaveAllCFD or SaveAllCRM at each `OutputLevel`, `particleFile` the text of
+writeParticleFileCSV, `bodyRow` and `nodeRow` the lines of the solid files, `accelerations` and `forces` the getters of a
+`MarkerGroup`, `streamVector` and `printStruct` the text forms of Real2 to Real4, and `definitions` the enumerators of
+ChFsiDefinitionsSPH.h. A running system gives the same with `createSphRun(...).outputFiles(level, frame)`, `particleFile()`
+and `group(name)`; `findParticlesInBox({ pos, rot, size }, group)` gives the indices of the markers in a box
+(FindParticlesInBox; `findInBox` of `createSphOutput` for given positions), `freeSurfaceFlags(group)` the active particles
+close to the free surface in the last force evaluation (GetFreeSurfaceFlags) and `labels()` the names of the problem and of the
+integration scheme. The caller stores the files and counts the frames, which the C++ counts in a static variable that all
+systems share. Upstream, a fluid file at `CFD_FULL` has no header and empty lines, a granular file at that level is empty,
+and the `CRM_FULL` file of a fluid has a header of 16 names over 12 values and a separator without a value
+(SphUtilsPrint.cu:47, :55 and :258). By default both full levels of a fluid write its full rows under a header that names
+them, and a granular file at `CFD_FULL` has the columns of `STATE_PRESSURE`; `compiledQuirks` keeps the compiled files. The
+files of a running implicit system leave the strain-rate columns out. A call takes at most 2^15 markers in Wasm.
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
@@ -10736,28 +10845,6 @@ outside a non-periodic axis, yet writes it into its list, so the last entry spil
 `{ compiledQuirks: true }` reproduces that in host order, the default lists every marker with all its neighbors. As in the C++ grid setup, a periodic
 axis with fewer than 3 cells and a cell shorter than the support radius are rejected; one search runs at most 2^28
 distance tests.
-
-### Fluid boundaries and rigid bodies
-
-Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
-
-```js
-import { createCoupledSystem } from "./chrono.mjs";
-const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
-const tank = await createCoupledSystem(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
-    gravity: [0, 0, -9.81],
-});
-const wall = tank.addBody({ fixed: true });
-tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 });
-tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
-tank.step(0.0001);
-console.log(tank.fluidLoad(wall));
-```
-
-- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. In Wasm one fluid holds at most 65,536 particles and one rigid or flexible coupling (or one wave tank) at most 65,536 boundary markers; a fluid or DEM step whose neighbor search exceeds 2,097,152 pairs fails and leaves the state unchanged. With every limit reached, one coupled step measured 67.6 MiB of Wasm memory ([fluid_limits.mjs](tests/fluid_limits.mjs)). Native builds keep the 4,194,304-marker limit and no particle or pair limit.
-- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, a "sphere" with radius, a Z-axis "cylinder" with radius and height, a "cone" with radius, `tipRadius` and height (base at z = 0) or an "annulus" with `innerRadius`, radius and height. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
-- Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
 
 ### Triangular shells
 
@@ -11329,10 +11416,6 @@ const rimHits = drums.cylinderContacts(0, dt, options);
 const drumCount = drums.step(dt, [options], [false]);
 ```
 
-### Flexible boundaries
-
-`await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
-
 ### FEA markers of the SPH step
 
 `createSph(source).feaMarkers({ kind, nodeDirections, elements, normals, markers, nodes, derivatives, markerMass })` runs the per-step kernels of SphBceManager.cu for the markers of one cable (`kind: "cable"`, two nodes per segment, with a reference normal per segment) or shell (`"shell"`, three nodes per triangle) mesh, whose `markers` come from `bceCable` or `bceShell`. It returns the node directions (`CalcNodeDirections1D`: the normalized sum of the unit segment directions; `CalcNodeDirections2D`: the average of the triangle normals), the segment normals carried over to the current nodes, the position and velocity of each marker (`UpdateMeshMarker1DState_D`: a straight segment, or with `nodeDirections` `"average"` or `"exact"` the cubic Hermite curve through the node directions; `UpdateMeshMarker2DState_D`: the barycentric point plus the offset along the triangle normal), the marker accelerations and the node forces of an explicit step (`derivVelRhoD` times the marker mass) and of the implicit step (the rates themselves), summed in the order of the device's 256-thread block tree. In Rust the same kernels are `chrono_rs::sph::fea`. All values replay the kernels compiled on the host bit for bit, natively and in Wasm ([sph_fea_markers.rs](tests/sph_fea_markers.rs), [sph_fea_markers.mjs](tests/sph_fea_markers.mjs)). One call takes at most 2^17 nodes, elements and markers in Wasm (2^24 natively); the largest stays below 96 MiB.
@@ -11572,9 +11655,10 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 - `ffrf::skew`, `ffrf::left_coefficients`, `ffrf::inverse_left` and `ffrfRotationMaps(source, theta)` port `ffrf_rotation` of ChFfrfRotation.h, the inverse SO(3) left Jacobian `I - [theta]/2 + a [theta]^2` with a series below 0.1 rad; `ffrf::measured_limit` gives the text of `ffrf_tolerances::MeasuredLimit`. [fea_ffrf_rotation.rs](tests/fea_ffrf_rotation.rs) and [fea_ffrf_rotation.mjs](tests/fea_ffrf_rotation.mjs) replay 42 compiled rotation vectors to 3.5e-16 relative and eight texts exactly. The functions accept any finite vector as C++ does; `Model::evaluate` keeps the rejection of a nodal rotation of pi or more that ChFfrfBody applies first.
 - `ffrf::surface::SurfaceBuilder` and `ffrfSurface(source, { positions, faces | tetrahedra })` port `ffrf_surface::SurfaceBuilder` of ChFfrfSurface.h: the faces of solid elements that belong to one element only, turned away from the element center, quadrilaterals split in two; `ffrf::scale_operator` and `ffrfScaleOperator` port `ffrf_tolerances::ScaleOperator`, and `ffrfMeasuredLimit` gives the text of `MeasuredLimit` through Wasm. [fea_ffrf_surface.rs](tests/fea_ffrf_surface.rs) and [fea_ffrf_surface.mjs](tests/fea_ffrf_surface.mjs) replay ten compiled builders with exact triangles and three scaled operators to one rounding.
 - `ffrf::reduction::Reduction::build_from_matrices` and `createFfrfReduction(source, { positions, mass, stiffness, boundary, numModes, gravityShapes, tetrahedra })` port `ChFfrfReduction::BuildFromMatrices`: the Craig-Bampton reduction of a displacement-only model to the constant operators of `ChFfrfReducedModel` (Mbar, Kbar, Gamma, M0, C, H) with the recovery basis Psi, the tetrahedron stress operators and the surface; `set_rayleigh_damping`, `set_modal_damping` and `ReductionResult::recover` port the damping setters and `ChFfrfReductionResult::Recover` for nodes and solids, and `ReducedModel::online` hands the model to `ffrf::Model`. The full operators are dense: up to 512 FE coordinates, 256 internal and 85 reduced coordinates. Above 64 internal coordinates the C++ uses its Lanczos solver; the port solves the same problem densely and keeps the compiled rules for completing a repeated cutoff group and for refusing a request near the end of the spectrum. A singular fixed-interface stiffness is refused by a relative pivot test, the documented outcome, where the compiled LDLT outcome depends on the sign of a roundoff pivot. [fea_ffrf_reduction.rs](tests/fea_ffrf_reduction.rs) and [fea_ffrf_reduction.mjs](tests/fea_ffrf_reduction.mjs) replay five compiled reductions to 1.3e-13 relative (repeated pairs through basis-invariant quantities) and 23 compiled rejection texts exactly.
+- `ffrf::reduction::Reduction::build` and `build_with_rotations` with `ffrf::reduction::SourceMesh`, and `createFfrfReductionFromMesh(source, { nodes, elements, boundary, numModes, gravityShapes, boundaryRotations })`, port `ChFfrfReduction::Build` and `BuildWithRotations`: a mesh at rest of corotational tetrahedra (4 or 10 nodes), hexahedra (8 or 20 nodes), Euler beams, and other elements with three coordinates per node given by their matrices. The checks of the source model run in the order of the C++ with its messages. The loads, contact surfaces and constraint rows that the C++ finds in the system of the mesh are lists of nodes here. Quadratic tetrahedra use the exact Gauss rule unless `compiled_quirks` (`compiledQuirks`) asks for the compiled one. A mesh has at most 4096 elements within the limits of `build_from_matrices`. `beam::euler::Motion::member_operators` gives the stiffness and mass of one Euler beam in world axes. [fea_ffrf_mesh.rs](tests/fea_ffrf_mesh.rs) and [fea_ffrf_mesh.mjs](tests/fea_ffrf_mesh.mjs) replay nine compiled reductions, 1.5e-15 relative for the assembled operators and 5.3e-12 for the reduced ones, and 25 compiled outcomes.
 - `ffrf::nastran::NastranLoader::load` and `loadFfrfNastran(source, { bdf, op4, f06 })` port `ChFfrfNastranLoader::Load` and `ChFfrfNastranModel::GetNodeIndex`: the bulk data deck, the binary OUTPUT4 file with KGG and MGG and the F06 degree-of-freedom table, passed as bytes with the names the messages quote. Files are limited to 8 MiB of text and 32 MiB of OUTPUT4. [fea_ffrf_nastran.rs](tests/fea_ffrf_nastran.rs) and [fea_ffrf_nastran.mjs](tests/fea_ffrf_nastran.mjs) replay the compiled model exactly, the texts of 27 compiled rejections of malformed files, and a deck at the size limit and one byte above.
 - `ffrf::reduction::ReductionResult::read_file`, `write_file`, `write_vtk` and `BeamRecovery::recover` with `readFfrfComponent(source, { name, text })` port the component file (ChFfrfComponentFile.cpp), WriteVTK and the beam recovery of ChFfrfReduction.h: the versioned JSON document with every refusal and message of the C++, written in RapidJSON's layout with its Grisu2 number forms (`ffrf::dtoa::rapidjson_dtoa`), so a compiled document is reproduced byte for byte; documents and VTK files are text in and out, with no file system in WebAssembly, and a document is limited to 4 MiB. The end loads of an Euler beam are `K_e u` in the current section axes of each end with the inverse left Jacobian on the moment, and `RecoveredBeam::section` and `section_rotation` interpolate them along the element; the beam colors of the flexible-body renderer use the same recovery.
-- `ffrf::body::Body` and `createFfrfBody(source, { name, text, gravity })` port `ChFfrfBody`: the floating-frame body of a reduced model with its boundary nodes in absolute coordinates, `Initialize` from the modal tail or the complete elastic vector (the boundary part completed on the mean axes), `SetState`, `Evaluate` with its cache, counters and the modified Newton tangent, and the state vector of the C++ in an `Integrable` that the implicit timesteppers advance (`step(dt)` is one EULER_IMPLICIT_LINEARIZED step with the dense saddle-point solve of the body in place of the system's direct solver). `state_get_increment` and `stateGetIncrement(xNew, x)` port `IntStateGetIncrement`, the inverse of the timestepper increment. `ffrf::body::HistoryWriter` and `historyWriter()` port `ChFfrfHistoryWriter`, returning the CSV text; the WebAssembly history stops at 16 MiB of text (`MAX_HISTORY_BYTES`). The Nastran loader stores at most 2^19 nonzero OUTPUT4 entries (`MAX_OP4_ENTRIES`). The contact node cloud of the boundary nodes, its collision models and checkpoints are not ported yet.
+- `ffrf::body::Body` and `createFfrfBody(source, { name, text, gravity })` port `ChFfrfBody`: the floating-frame body of a reduced model with its boundary nodes in absolute coordinates, `Initialize` from the modal tail or the complete elastic vector (the boundary part completed on the mean axes), `SetState`, `Evaluate` with its cache, counters and the modified Newton tangent, and the state vector of the C++ in an `Integrable` that the implicit timesteppers advance (`step(dt)` is one EULER_IMPLICIT_LINEARIZED step with the dense saddle-point solve of the body in place of the system's direct solver). `state_get_increment` and `stateGetIncrement(xNew, x)` port `IntStateGetIncrement`, the inverse of the timestepper increment. `ffrf::body::HistoryWriter` and `historyWriter()` port `ChFfrfHistoryWriter`, returning the CSV text; the WebAssembly history stops at 16 MiB of text (`MAX_HISTORY_BYTES`). The Nastran loader stores at most 2^19 nonzero OUTPUT4 entries (`MAX_OP4_ENTRIES`). `reset_evaluation_statistics(true)` with `set_evaluation_clock` times the parts of an evaluation with the clock of the caller; in JavaScript `resetEvaluationStatistics({ timeEvaluation: true })` times `evaluate()` with `now()`, and the evaluations inside `step()` are counted and not timed. `set_boundary_load` and `setBoundaryLoad(index, { force, torque })` put a load on a boundary node; `load_residual_f_applied` and `loadResidualFApplied(c)` return these loads alone. The contact node cloud of the boundary nodes, its collision models and checkpoints are not ported yet.
 - `driveline::differential_power` and `train.differentialPower(differential, clutch)` report `input`, `outputs` and `lockLoss` in watts for a symmetric planetary link and its locking clutch. Read the powers immediately after stepping. Positive loss means dissipation.
 - `thermal::ThermalMesh` and `createThermalMesh` support changing temperature constraints. Mark a node with `set_fixed` or `setFixed`. Prescribe endpoint values with `step_prescribed`, `step_direct_prescribed` or `stepPrescribed(dt, new Map([[id, temperature]]), {direct: true})`. Omitted fixed nodes hold their temperatures. Released nodes retain their temperatures and applied power. The report includes rates, reservoir reactions in watts and thermal energy in joules.
 - `System::fiala_kinematics(id)` and `world.fialaKinematics(id)` report the mounted Fiala tire’s contact flag, nominal longitudinal slip, slip angle, camber and the internal slip and angle used by its force law. Read the values before stepping to compare with the loads for that step. Clear wheels report zeros. Angles use radians.
@@ -13248,7 +13332,35 @@ Speed, torque and angle motors already exist as `Drive::rotation`,
 `bodyMeshState(id)` returns vertex positions and velocities in world axes.
 `setBodyMeshForces(id, forces, indices)` replaces the force set. The
 [mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
-These loads use checkpoint section `LL01`.
+These loads use checkpoint section `LL01`. `world.bodyMeshLoad(id)`
+(`System::body_mesh_load`, a `loads::BodyMeshLoad`) is the same load as a
+`ChLoadBase`: the coordinates and states, `Q`, the Jacobians, the residuals and
+the KRM blocks of one `ChLoadBodyForce` for each force. `world.setBodyMesh`
+replaces the mesh (`SetContactMesh`). `ChLoadBodyForce` itself is the load kind
+`bodyForce` of `loadCustomHooks` and `addCustomLoad` (`loads::BodyForceLoad`).
+Its local force and point follow the state of the evaluation, so `K` is the
+derivative of `Q`; the compiled class leaves both at the state of the body
+(ChLoadsBody.cpp:39-68), and `compiledQuirks` does the same. The
+[load replay](tests/core_body_mesh.rs) covers both.
+
+### Added mass in a fluid
+
+`world.addHydrodynamicLoad({ bodies, blocks, frame })` follows
+`ChLoadHydrodynamics` (`System::add_hydrodynamic_load` with a
+`loads::HydrodynamicLoad`). Each body has a block of 6 rows and 6n columns of
+added-mass coefficients about its reference frame, constant in inertial or in
+body axes. Each step adds the matrix to the system matrix and the velocity
+force to the bodies. `world.hydrodynamicLoad(id)` changes the blocks and the
+axes between steps and gives the residuals and the matrix. The load works with
+every solver of the default stepper, also with APGD, which refuses loads with
+stiffness. The other steppers refuse it, as they refuse stiff custom loads. A
+fixed body in the load has no rows; the compiled class adds its rows to those
+of the first moving body (ChLoadHydrodynamics.cpp:266-311), which
+`compiledQuirks` reproduces. The load is in the checkpoint (section `HL01`).
+The [replay](tests/core_hydrodynamics.rs) covers steps with three solvers, a
+joint and a sliding contact. ChSolverBB runs there without its preconditioner,
+which stops short of the solution of a sliding contact when the mass matrix is
+full (ChSystemDescriptor.cpp:540-543).
 
 ### Linear actuator
 

@@ -5,7 +5,12 @@
 //! of a step, before `StateScatterAcceleration` (ChTimestepperImplicit.cpp:593-594), and the next step updates again only
 //! when the system is out of date (ChSystem.cpp:1662-1672). A setter called between two steps therefore acts one step
 //! late, and a load that reads the acceleration of a body takes that of the step before.
-use super::{apply_custom_loads, BodyLoad, Bushing};
+use super::{
+    body::{apply_scaled_loads, load_scales},
+    hydrodynamics::apply_hydrodynamics,
+    step::apply_updated_loads,
+    BodyLoad, Bushing,
+};
 use crate::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -20,6 +25,8 @@ pub(crate) struct HeldLoads {
     /// The bodies at the update, with the accelerations of the step before it.
     bodies: Vec<Body>,
     loads: Vec<BodyLoad>,
+    /// The scale of each load at the update: a function that changes afterwards acts from the next update on.
+    scales: Vec<Option<f64>>,
     bushings: Vec<Bushing>,
     /// The second derivative of the quaternion of each body, which `ChFrameMoving` keeps between the scatters.
     rates: Vec<Quat>,
@@ -51,20 +58,19 @@ impl HeldLoads {
         plastic: &mut Vec<Vec3>,
     ) -> Option<()> {
         let mut work = self.bodies.clone();
-        for load in &self.loads {
-            load.apply(&mut work, self.time)?;
-        }
+        apply_scaled_loads(&self.loads, &self.scales, &mut work)?;
         for mount in &self.bushings {
             plastic.push(mount.apply(&mut work)?);
         }
-        apply_custom_loads(custom, &mut work)?;
-        for (from, to) in work.iter().zip(next).filter(|(_, to)| !to.fixed) {
+        apply_updated_loads(custom, &mut work)?;
+        for (from, to) in work.iter().zip(&mut *next).filter(|(_, to)| !to.fixed) {
             let (force, torque) = from.accumulated_loads();
             let turn = to.orientation * from.orientation.conjugate();
             to.apply_force(force);
             to.apply_torque(turn.rotate(torque));
         }
-        Some(())
+        // ChLoadHydrodynamics::IntLoadResidual_F reads the bodies when the step asks for it.
+        apply_hydrodynamics(custom, next)
     }
 }
 
@@ -110,6 +116,7 @@ impl System {
             items: Some(items),
             bodies,
             loads: self.loads.clone(),
+            scales: load_scales(&self.loads, &self.load_functions, self.time()),
             bushings: self.bushings.clone(),
             rates,
         })

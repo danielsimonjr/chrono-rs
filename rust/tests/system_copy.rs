@@ -6,6 +6,7 @@ use chrono_rs::{
     fea::step::{CorotTetra, Element, Mesh},
     joints::{Joint, Mode, Solver},
     math::Vec3,
+    multicore_contact::contacts::AddContactCallback,
     physics::{
         contact_material::ContactMethod, Body, ExternalOde, Item, LinearOde, NewItem, Nsc, Smc,
         SmcAdhesion, SmcModel, System,
@@ -237,7 +238,11 @@ fn copies_drop_what_belongs_to_the_original() {
     world.set_end_of_step_callback(Some(Arc::new(|w: &mut System| {
         w.gravity = Vec3::ZERO;
     })));
+    // The callback belongs to the contact container, the flag of stiff contacts to the system (ChSystemSMC.cpp:61-67).
+    world.register_add_contact_callback(Some(AddContactCallback::new(|_, _| ())));
+    world.set_contact_stiff(true);
     let mut copy = world.empty_copy().unwrap();
+    assert!(copy.add_contact_callback().is_none() && copy.contact_stiff());
     assert_eq!(copy.nsc().unwrap(), Nsc::default());
     let body = copy.add_body(free_body());
     copy.step(DT).unwrap();

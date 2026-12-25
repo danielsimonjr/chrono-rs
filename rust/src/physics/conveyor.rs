@@ -13,6 +13,10 @@
 //! first body of the system). `SetMaterialSurface` replaces the stored material but not the material of the plate
 //! shape, which keeps the NSC material of the constructor, and a smooth contact with an NSC shape is dropped.
 //! [Conveyor::set_material_surface] sets the plate materials.
+mod archive;
+
+pub use archive::ConveyorRecord;
+
 use super::{Body, Error, Material, SmcMaterial, System};
 use crate::math::{Frame, Quat, Vec3};
 
@@ -93,13 +97,23 @@ impl Conveyor {
         self.write_speed(world)
     }
 
+    /// The velocity of a plate at `pose` with the belt speed `speed`.
+    fn belt(&self, pose: Frame, speed: f64) -> Vec3 {
+        let belt = pose.rotation.rotate(Vec3::new(speed, 0., 0.));
+        if self.compiled_quirks {
+            belt + pose.position
+        } else {
+            belt
+        }
+    }
+
     fn write_speed(&self, world: &mut System) -> Result<(), Error> {
         let truss = world.body(self.truss).ok_or(Error::InvalidBody)?;
-        let (rotation, position) = (truss.orientation, truss.position);
-        let mut belt = rotation.rotate(Vec3::new(self.speed, 0., 0.));
-        if self.compiled_quirks {
-            belt += position;
-        }
+        let pose = Frame {
+            position: truss.position,
+            rotation: truss.orientation,
+        };
+        let belt = self.belt(pose, self.speed);
         let plate = world.body_mut(self.plate).ok_or(Error::InvalidBody)?;
         plate.velocity = belt;
         plate.angular_velocity = Vec3::ZERO;

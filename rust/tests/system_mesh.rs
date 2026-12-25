@@ -10,7 +10,7 @@ use chrono_rs::{
     fea::step::{CorotTetra, Element, Mesh},
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Body, Error, Nsc, StepFailure, System, MAX_MESHES},
+    physics::{Body, Error, Nsc, Smc, StepFailure, System, MAX_MESHES},
     shaft::Shaft,
     tetra::Rayleigh,
     timestepper::Type,
@@ -369,4 +369,54 @@ fn a_cleared_mesh_of_a_system_is_refused_or_steps() {
     world.mesh_mut(mesh).unwrap().clear_nodes();
     world.step(1e-3).unwrap();
     assert!((world.bodies()[body].velocity.z + 1e-2).abs() < 1e-14);
+}
+
+/// Chrono refuses the accelerated descent with a stiffness matrix, and a mesh always has one.
+#[test]
+fn the_accelerated_descent_refuses_the_contacts_of_a_system_with_a_mesh() {
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    assert!(world.set_nsc(Some(Nsc::default())));
+    world.joint_solver = Solver::Apgd;
+    for (z, fixed) in [(-1., true), (-0.01, false)] {
+        let mut ball = Body::new(1., Vec3::new(0., 0., z)).unwrap();
+        (ball.radius, ball.fixed) = (0.5, fixed);
+        world.add_body(ball);
+    }
+    world.step(1e-3).unwrap();
+    world.add_mesh(tetra(9.).0).unwrap();
+    assert_eq!(world.step(1e-3), Err(Error::ConstraintFailure));
+    assert_eq!(world.step_failure(), Some(StepFailure::UnsupportedSolver));
+}
+
+/// The Jacobians of stiff penalty contacts join the matrix of the step with a mesh: a mesh that touches nothing leaves the
+/// bodies as they move without it.
+#[test]
+fn stiff_contacts_act_beside_a_mesh() {
+    let run = |mesh: bool, stiff: bool| {
+        let mut world = System::new(Vec3::new(0., 0., -10.));
+        assert!(world.set_smc(Some(Smc::default())));
+        world.set_contact_stiff(stiff);
+        for (x, z, fixed) in [(0., -1., true), (0.1, -0.02, false)] {
+            let mut ball = Body::new(1., Vec3::new(x, 0., z)).unwrap();
+            (ball.radius, ball.fixed) = (0.5, fixed);
+            ball.velocity.y = 0.5;
+            world.add_body(ball);
+        }
+        if mesh {
+            world.add_mesh(tetra(9.).0).unwrap();
+        }
+        for _ in 0..20 {
+            world.step(1e-3).unwrap();
+        }
+        let ball = &world.bodies()[1];
+        [ball.position, ball.velocity, ball.angular_velocity]
+    };
+    let error = |a: [Vec3; 3], b: [Vec3; 3]| {
+        let d = a.iter().zip(b).map(|(a, b)| (*a - b).norm());
+        d.fold(0., f64::max)
+    };
+    let alone = run(false, true);
+    let largest = error(run(true, true), alone);
+    assert_eq!(largest, 0.);
+    assert!(error(run(false, false), alone) > 1e-6);
 }
