@@ -66,6 +66,7 @@ impl Applied {
         for mount in &system.bushings {
             mount.apply(&mut bodies)?;
         }
+        crate::loads::apply_custom_loads(&system.custom_loads, &mut bodies)?;
         for spring in &system.springs {
             spring.apply(&mut bodies, &system.bodies);
         }

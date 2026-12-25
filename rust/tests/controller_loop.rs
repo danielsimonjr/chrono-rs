@@ -34,6 +34,8 @@ fn closed_curve_tracks_both_seam_directions() {
         )
         .unwrap();
         let mut speed = Pid::new(0.4, 0.125, 0.03125).unwrap();
+        // GetOutput without limits: the raw output column of the same table.
+        let mut raw_speed = speed;
         assert_eq!(steer.tracked_segment(), 0);
         let mut switches = Vec::new();
         let mut clipped = [0; 4];
@@ -64,6 +66,7 @@ fn closed_curve_tracks_both_seam_directions() {
             if reset {
                 steer.reset(pose).unwrap();
                 speed.reset();
+                raw_speed.reset();
             }
             // A failed trial at the seam must not consume a segment or PID error.
             if (!rear && matches!(i, 14 | 59)) || (rear && i == 28) {
@@ -73,6 +76,11 @@ fn closed_curve_tracks_both_seam_directions() {
             }
             let steering = steer.advance(pose, row[4]).unwrap();
             let drive = speed.update_limited(row[12], row[3], -1., 1.).unwrap();
+            let unlimited = raw_speed.update(row[12], row[3]).unwrap();
+            assert!(
+                (unlimited - row[22]).abs() < 1e-11,
+                "GetOutput at step {i}: {unlimited}"
+            );
             let (s, t) = (steering.sentinel, steering.target);
             let actual = [
                 s.x,

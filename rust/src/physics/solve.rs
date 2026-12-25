@@ -15,7 +15,8 @@ impl System {
     pub(super) fn check_rigid_solve(&self, projected: bool) -> Result<(), Error> {
         if !self.joints.iter().all(|joint| {
             matches!(joint, Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if projected || *mode == Mode::Rod)
-        }) || !self.hydraulics.is_empty()
+        }) || self.stiff_custom_loads()
+            || !self.hydraulics.is_empty()
             || !self.wheels.is_empty()
             || self.scm.is_some()
             || !self.contact_reports.is_empty()

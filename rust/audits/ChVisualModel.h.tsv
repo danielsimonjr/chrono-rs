@@ -9,19 +9,19 @@ class ChApi ChVisualModel	47	rust/src/assets.rs VisualModel	createVisualModel	ru
 ChVisualModel()	49	rust/src/assets.rs VisualModel::default	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Empty model.
 ~ChVisualModel()	50	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 AddShape	53	rust/src/assets.rs VisualModel::add_instance	createVisualModel.addInstance	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh shapes only. Frame and wireframe flag per instance.
-AddShapeFEA	60	missing	missing	missing — FEA shapes are drawn by rust/src/render/fea.rs, not held in a model.
-GetNumShapes	64	rust/src/assets.rs Snapshot.instances	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Length of the instance list.
+AddShapeFEA	60	rust/src/assets.rs VisualModel::add_fea_shape	createVisualModel m.addShapeFea	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The settings of the ChVisualShapeFEA; its surface mesh and glyphs count in num_shapes and are drawn by render::fea, not listed as instances.
+GetNumShapes	64	rust/src/assets.rs VisualModel::num_shapes	createVisualModel m.getNumShapes	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The instances and two shapes for each FEA shape.
 GetShapeInstances	67	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Insertion order, hidden instances included.
 GetShape	70	rust/src/assets.rs VisualModel::mesh	createVisualModel.mesh	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh geometry by ID.
 GetShapeFrame	73	rust/src/assets.rs Placement.frame	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Composed with the parent frame passed to snapshot.
-EnableWireframe(bool val = true)	76	missing	missing	missing — Set per instance when it is added.
+EnableWireframe(bool val = true)	76	rust/src/assets.rs VisualModel::set_wireframe_all	createVisualModel m.enableWireframe	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — Against the C++ flags.
 EnableWireframe(unsigned int i, bool val = true)	79	rust/src/assets.rs VisualModel::add_instance	createVisualModel.addInstance	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Only when the instance is added.
 UseWireframe	82	rust/src/assets.rs Placement.wireframe	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Flag per instance.
-GetNumShapesFEA	86	missing	missing	missing — No FEA shapes in a model.
-GetShapesFEA	89	missing	missing	missing — No FEA shapes in a model.
-GetShapeFEA	92	missing	missing	missing — No FEA shapes in a model.
-Clear	96	missing	missing	missing — IDs are stable and never removed.
-Erase	99	missing	missing	missing — IDs are stable and never removed. Use set_visible to hide a shape.
+GetNumShapesFEA	86	rust/src/assets.rs VisualModel::fea_shapes	createVisualModel m.getNumShapesFea	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The length of the shapes.
+GetShapesFEA	89	rust/src/assets.rs VisualModel::fea_shapes	createVisualModel m.getShapesFea	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — In the order added.
+GetShapeFEA	92	rust/src/assets.rs VisualModel::fea_shape	createVisualModel m.getShapeFea	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — None outside the shapes.
+Clear	96	rust/src/assets.rs VisualModel::clear	createVisualModel m.clear	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — Instances and FEA shapes; meshes and materials stay valid.
+Erase	99	rust/src/assets.rs VisualModel::erase	createVisualModel m.erase	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The documentation erases the shape, so every instance goes; compiled_quirks removes only the first, as ChVisualModel.cpp:45-50 does.
 GetBoundingBox	102	rust/src/assets.rs Snapshot.bounds	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Model box in world coordinates, hidden shapes included. None for an empty model.
 ArchiveOut	105	missing	missing	missing — Visual asset serialization.
 ArchiveIn	108	missing	missing	missing — Visual asset deserialization.

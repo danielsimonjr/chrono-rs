@@ -27,7 +27,7 @@ fn vec3(d: &[f64]) -> Vec3 {
 /// acceleration 3, offset, active), then the parameters of model `kind` (0 inertia: offset 3, mass, xx 3, xy 3,
 /// gyroscopic, damping matrix, stiffness matrix; 1 center spring: rest 3, k, k3, c, kr, cr; 2 pair spring: rest 3,
 /// k, c). Returns the load and the values read.
-fn record(kind: f64, d: &[f64]) -> Option<(LoadCustom, usize)> {
+fn record(kind: f64, d: &[f64], quirks: bool) -> Option<(LoadCustom, usize)> {
     let &n = d.first()?;
     if !(1. ..=MAX_LOADABLES as f64).contains(&n) || n.fract() != 0. {
         return None;
@@ -49,7 +49,13 @@ fn record(kind: f64, d: &[f64]) -> Option<(LoadCustom, usize)> {
             flag(b[20])?,
         )?);
     }
-    let p = &d[1 + 21 * n..];
+    let (model, used) = model(kind, &d[1 + 21 * n..], n, quirks)?;
+    Some((LoadCustom::new(loadables, model)?, 1 + 21 * n + used))
+}
+
+/// The model `kind` (see `record`) on `n` loadables from its parameters `p`, and the values read. `quirks` keeps the
+/// body-axes force rows of the compiled inertia load (BodyInertiaLoad::compiled_quirks).
+fn model(kind: f64, p: &[f64], n: usize, quirks: bool) -> Option<(Box<dyn LoadModel>, usize)> {
     let (model, used): (Box<dyn LoadModel>, usize) = match kind {
         0. => {
             let p = p.get(..13)?;
@@ -57,6 +63,7 @@ fn record(kind: f64, d: &[f64]) -> Option<(LoadCustom, usize)> {
                 BodyInertiaLoad::new(vec3(&p[0..3]), p[3], vec3(&p[4..7]), vec3(&p[7..10]))?;
             (m.gyroscopic_torque, m.damping_matrix, m.stiffness_matrix) =
                 (flag(p[10])?, flag(p[11])?, flag(p[12])?);
+            m.compiled_quirks = quirks;
             (Box::new(m), 13)
         }
         1. => {
@@ -86,7 +93,7 @@ fn record(kind: f64, d: &[f64]) -> Option<(LoadCustom, usize)> {
     {
         return None;
     }
-    Some((LoadCustom::new(loadables, model)?, 1 + 21 * n + used))
+    Some((model, used))
 }
 
 fn reply(out: Vec<f64>) -> i32 {
@@ -100,7 +107,7 @@ fn reply(out: Vec<f64>) -> i32 {
 /// c of Mv, c of Md, Kfactor, Rfactor, Mfactor. Writes the position, velocity and field coordinates and the stiff
 /// flag, Q, K, R, M, the residual, Mv, Md, the lumping error, the KRM block, the incremented state and the states x
 /// and w, after ComputeJacobian and ComputeQ at the state of the loadables, then Q after ComputeJacobian alone
-/// (`LoadCustom::set_compiled_quirks` with `quirks` 1). Returns the length, or -1.
+/// (`LoadCustom::set_compiled_quirks` and `BodyInertiaLoad::compiled_quirks` with `quirks` 1). Returns the length, or -1.
 #[no_mangle]
 pub extern "C" fn load_custom_hooks(kind: f64, size: u32, quirks: u32) -> i32 {
     let size = size as usize;
@@ -108,7 +115,7 @@ pub extern "C" fn load_custom_hooks(kind: f64, size: u32, quirks: u32) -> i32 {
         return -1;
     }
     let Some(out) = DATA.with_borrow(|d| {
-        let (mut load, used) = record(kind, d)?;
+        let (mut load, used) = record(kind, d, quirks == 1)?;
         let nw = load.num_coords_vel_level();
         let rest = d.get(used..)?;
         if rest.len() != size + nw + 6 || !rest.iter().all(|v| v.is_finite()) {
@@ -153,7 +160,8 @@ pub extern "C" fn load_custom_hooks(kind: f64, size: u32, quirks: u32) -> i32 {
 /// A ChLoadContainer of `count` loads in a system of `size` velocity coordinates: the values buffer holds, for each
 /// load, its kind and record (see `record`), then `w` (size) and the factors of the residual, Mv and Md. Each load
 /// computes Q and its Jacobians at the state of its loadables. Writes the residual, Mv, Md and the summed lumping
-/// error (with `quirks` 1, that of the last load: `LoadContainer::set_compiled_quirks`), and returns the length, or
+/// error (with `quirks` 1, that of the last load, `LoadContainer::set_compiled_quirks`, and the inertia loads of
+/// `BodyInertiaLoad::compiled_quirks`), and returns the length, or
 /// -1.
 #[no_mangle]
 pub extern "C" fn load_container_hooks(count: u32, size: u32, quirks: u32) -> i32 {
@@ -166,7 +174,7 @@ pub extern "C" fn load_container_hooks(count: u32, size: u32, quirks: u32) -> i3
         container.set_compiled_quirks(quirks == 1);
         let mut at = 0;
         for _ in 0..count {
-            let (mut load, used) = record(*d.get(at)?, d.get(at + 1..)?)?;
+            let (mut load, used) = record(*d.get(at)?, d.get(at + 1..)?, quirks == 1)?;
             let (x, v) = (load.state_block_x(), load.state_block_w());
             load.compute_jacobian(&x, &v)?;
             container.add(load)?;
@@ -190,5 +198,58 @@ pub extern "C" fn load_container_hooks(count: u32, size: u32, quirks: u32) -> i3
     }) else {
         return -1;
     };
+    reply(out)
+}
+
+/// `ChLoadContainer::Add` of a custom load on bodies of the world (System::add_custom_load). The values buffer holds the
+/// number of bodies (1 or 2), their indices, the parameters of model `kind` (see `record`) and the `compiled_quirks`
+/// flag (LoadCustom::set_compiled_quirks and BodyInertiaLoad::compiled_quirks). Returns the load index, or -1 with the world unchanged.
+#[no_mangle]
+pub extern "C" fn custom_load_add(kind: f64) -> i32 {
+    let Some(id) = DATA.with_borrow(|d| {
+        let &n = d.first()?;
+        if n != 1. && n != 2. {
+            return None;
+        }
+        let n = n as usize;
+        let ids = d.get(1..1 + n)?;
+        // The flag is the last value; the length check below refuses a buffer with another layout.
+        let quirks = flag(*d.last()?)?;
+        let (model, used) = model(kind, d.get(1 + n..)?, n, quirks)?;
+        if d.len() != 2 + n + used {
+            return None;
+        }
+        super::WORLD.with_borrow_mut(|world| {
+            let mut bodies = Vec::with_capacity(n);
+            let mut loadables = Vec::with_capacity(n);
+            for (k, &id) in ids.iter().enumerate() {
+                if !(0. ..=u32::MAX as f64).contains(&id) || id.fract() != 0. {
+                    return None;
+                }
+                let body = world.bodies().get(id as usize)?;
+                loadables.push(BodyLoadable::from_body(body, 6 * k)?);
+                bodies.push(id as usize);
+            }
+            let mut load = LoadCustom::new(loadables, model)?;
+            load.set_compiled_quirks(quirks);
+            world.add_custom_load(&bodies, load)
+        })
+    }) else {
+        return -1;
+    };
+    i32::try_from(id).unwrap_or(-1)
+}
+
+/// Custom load `id` of the world updated at the body states (System::custom_load): Q, then K, R and M (row-major)
+/// when the load is stiff. Returns the length, or -1 for an unknown load or a refused state.
+#[no_mangle]
+pub extern "C" fn custom_load_query(id: usize) -> i32 {
+    let Some(load) = super::WORLD.with_borrow(|world| world.custom_load(id)) else {
+        return -1;
+    };
+    let mut out = load.q().to_vec();
+    if let Some(j) = load.jacobians() {
+        out.extend(j.k.iter().chain(&j.r).chain(&j.m));
+    }
     reply(out)
 }

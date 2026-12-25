@@ -237,6 +237,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn write_and_read_round_trip_every_setting() {
+        // ChLinkForce::ArchiveOut and ArchiveIn: the flag, the three coefficients and the three modulations.
+        let mut f = LinkForce::new();
+        f.set_active(true);
+        assert!(f.set_actuator_force_torque(-2.5));
+        assert!(f.set_spring_coefficient(40.));
+        assert!(f.set_damping_coefficient(0.75));
+        assert!(f.set_damper_modulation(Modulation::Sine {
+            amplitude: 0.5,
+            frequency_hz: 2.,
+            phase: 0.1,
+            shift: 1.
+        }));
+        let mut w = crate::archive::Writer::new(*b"LFRC");
+        f.write(&mut w).unwrap();
+        let bytes = w.finish();
+        let mut r = crate::archive::Reader::new(&bytes, *b"LFRC").unwrap();
+        assert_eq!(LinkForce::read(&mut r), Some(f));
+        assert!(r.done());
+        // A truncated record reads as nothing.
+        let mut short = crate::archive::Reader::new(&bytes[..bytes.len() - 8], *b"LFRC");
+        assert!(short.as_mut().and_then(LinkForce::read).is_none());
+    }
+
+    #[test]
     fn inactive_term_is_zero_and_active_term_sums_three_parts() {
         let mut f = LinkForce::new();
         assert!(f.set_actuator_force_torque(3.));

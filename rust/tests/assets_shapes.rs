@@ -154,10 +154,13 @@ fn defaults_and_rejections() {
     ] {
         let zero = Shape::zero(name).unwrap();
         assert_eq!(zero.type_name(), name);
+        // The default shape has a box of zeros, as in C++ (assets-shape-geometry.txt).
+        let b = zero.bounding_box().unwrap();
+        assert_eq!((b.min, b.max), (v(0., 0., 0.), v(0., 0., 0.)), "{name}");
     }
     assert!(Shape::zero("GLYPH").is_none() && Shape::zero("LINE").is_none());
-    // Zero and negative sizes have no geometry, so no bounding box.
-    assert!(Shape::zero("SPHERE").unwrap().bounding_box().is_none());
+    // Negative sizes have no geometry, so no bounding box.
+    assert!(Shape::Die(v(1., -1., 1.)).bounding_box().is_none());
     assert!(Shape::Cylinder {
         radius: -1.,
         height: 1.
