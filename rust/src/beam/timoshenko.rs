@@ -51,6 +51,23 @@ pub struct Section {
     pub shear_center: [f64; 2],
 }
 
+impl Default for Section {
+    /// `ChBeamSectionTimoshenkoAdvancedGenericFPM()`: unit stiffness and
+    /// mass laws, the default damping and no offsets or rotation. Two of
+    /// them give the default ends of
+    /// `ChBeamSectionTaperedTimoshenkoAdvancedGenericFPM`.
+    fn default() -> Self {
+        Self {
+            stiffness: eye(),
+            mass: eye(),
+            damping: Damping::default(),
+            rotation: 0.,
+            centroid: [0.; 2],
+            shear_center: [0.; 2],
+        }
+    }
+}
+
 impl Section {
     fn validate(&self) -> Option<()> {
         Cholesky::new(self.stiffness.0.as_flattened()).ok()?;

@@ -1,14 +1,14 @@
 name	line	rust	js	evidence
 class ChGaussPoint	30	rust/src/gauss_rule.rs GaussPoint	gaussPoints	rust/tests/core_gauss.rs (not named) + rust/tests/core_gauss.mjs — Number, natural coordinates and weight.
-ChMatrixDynamic<>* MatrB	32	missing — element-owned storage	missing	missing — Elements keep their own B matrices. The C++ constructor allocates a 1 x 1 matrix that the destructor never frees (ChGaussPoint.cpp:20).
-ChStrainTensor<> Strain	33	missing — element-owned storage	missing	missing — Strains are returned by element queries.
-ChStressTensor<> Stress	34	missing — element-owned storage	missing	missing — Stresses are returned by element queries.
-ChGaussPoint(int number, ChVector3d* coord, double weight)	37	rust/src/gauss_rule.rs GaussPoint	gaussPoints	rust/tests/core_gauss.rs (not named) + rust/tests/core_gauss.mjs — Plain struct construction.
+ChMatrixDynamic<>* MatrB	32	rust/src/gauss_rule.rs GaussPoint::matrix_b	createGaussPoint().matrB	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — MatrB is 1 x 1. C++ leaves its entry uninitialised and never frees it (ChGaussPoint.cpp:20); the port stores zero.
+ChStrainTensor<> Strain	33	rust/src/gauss_rule.rs GaussPoint::strain	createGaussPoint().strain	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — Strain, a zero Voigt tensor at creation.
+ChStressTensor<> Stress	34	rust/src/gauss_rule.rs GaussPoint::stress	createGaussPoint().stress	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — Stress, a zero Voigt tensor at creation.
+ChGaussPoint(int number, ChVector3d* coord, double weight)	37	rust/src/gauss_rule.rs GaussPoint::new	createGaussPoint	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — ChGaussPoint(3, (0.1, -0.2, 0.3), 0.5); non-finite input is rejected.
 ~ChGaussPoint()	39	rust/src/gauss_rule.rs GaussPoint drop	gaussPoints	rust/tests/core_gauss.rs (not named) + rust/tests/core_gauss.mjs — Plain Copy data.
 GetLocalCoordinates()	42	rust/src/gauss_rule.rs GaussPoint::coordinates	gaussPoints().coordinates	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — Natural coordinates.
 SetLocalCoordinates(const ChVector3d& c)	43	rust/src/gauss_rule.rs GaussPoint::coordinates	gaussPoints().coordinates	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — Public field.
-GetCoordinates()	46	missing — no absolute coordinates	missing	missing — C++ returns the local coordinates until SetCoordinates stores absolute ones; no FEA element in src/chrono calls it.
-SetCoordinates(const ChVector3d& c)	49	missing — no absolute coordinates	missing	missing — See GetCoordinates. The class has no copy constructor, so a copy would delete the stored pointer twice.
+GetCoordinates()	46	rust/src/gauss_rule.rs GaussPoint::absolute_coordinates	createGaussPoint().getCoordinates	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — GetCoordinates returns the local coordinates until SetCoordinates stores absolute ones.
+SetCoordinates(const ChVector3d& c)	49	rust/src/gauss_rule.rs GaussPoint::set_absolute_coordinates	createGaussPoint().setCoordinates	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — SetCoordinates twice keeps the last; non-finite input is rejected with the point unchanged.
 GetWeight()	52	rust/src/gauss_rule.rs GaussPoint::weight	gaussPoints().weight	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — Weight on the natural domain.
 SetWeight(double w)	53	rust/src/gauss_rule.rs GaussPoint::weight	gaussPoints().weight	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — Public field.
 GetNumber()	56	rust/src/gauss_rule.rs GaussPoint::number	gaussPoints().number	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — One-based number in element order.

@@ -5,20 +5,20 @@ ChElementBar()	34	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea
 GetNumNodes()	37	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Two nodes.
 GetNumCoordsPosLevel()	39	rust/src/fea.rs Mesh::krm	mesh.barMatrix	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Six coordinates, 6 x 6 matrix.
 GetNodeNumCoordsPosLevel(unsigned int n)	41	rust/src/fea.rs Mesh::krm	mesh.barMatrix	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Three per node.
-GetNode(unsigned int n)	43	missing — bars store node IDs	missing	missing — No node objects; Mesh::node reads a node by ID.
+GetNode(unsigned int n)	43	rust/src/fea.rs BarProperties::node	createMesh().barProperties().nodes	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — GetNode(n): the node ID, whose reference position matches GetX0.
 SetNodes(std::shared_ptr<ChNodeFEAxyz> nodeA, std::shared_ptr<ChNodeFEAxyz> nodeB)	45	rust/src/fea.rs Mesh::add_bar	createMesh addBar	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Node IDs; coincident reference positions are rejected (Chrono divides by the zero rest length).
 GetStateBlock(ChVectorDynamic<>& mD)	53	rust/src/fea.rs Mesh::node	mesh.node	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Positions are node state.
 ComputeNodalMass()	56	rust/src/fea.rs Mesh::add_bar	mesh.node(i).mass	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Half the bar mass on each node. Chrono never initializes ChNodeFEAbase::m_TotalMass (ChNodeFEAbase.h:78); only ChMesh zeroes it (ChMesh.cpp:449), so the generator zeroes it as the mesh does.
 ComputeKRMmatricesGlobal(ChMatrixRef H,	61	rust/src/fea.rs Mesh::krm	mesh.barMatrix	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Material and geometric stiffness, damping r E A / L and lumped mass, factors (1,0,0) and (0.4,0.3,2).
 ComputeInternalForces(ChVectorDynamic<>& Fi)	68	rust/src/fea.rs Mesh::bar_forces	mesh.barForces	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Force along the unit vector from A to B on A, opposite on B. A bar collapsed to a point is refused (set_position keeps the state).
 SetArea(double ma)	75	rust/src/fea.rs Mesh::add_bar	addBar({area})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — m², positive.
-GetArea()	76	missing — a constructor argument	missing	missing — No accessor.
+GetArea()	76	rust/src/fea.rs Mesh::bar_properties	createMesh().barProperties().area	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — GetArea after SetArea(0.02).
 SetDensity(double md)	79	rust/src/fea.rs Mesh::add_bar	addBar({density})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — kg/m³, positive.
-GetDensity()	80	missing — a constructor argument	missing	missing — No accessor.
+GetDensity()	80	rust/src/fea.rs Mesh::bar_properties	createMesh().barProperties().density	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — GetDensity after SetDensity(7800).
 SetYoungModulus(double mE)	83	rust/src/fea.rs Mesh::add_bar	addBar({young})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Pa, positive.
-GetYoungModulus()	84	missing — a constructor argument	missing	missing — No accessor.
+GetYoungModulus()	84	rust/src/fea.rs Mesh::bar_properties	createMesh().barProperties().young	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — GetYoungModulus after SetYoungModulus(2.1e11).
 SetRayleighDamping(double mr)	87	rust/src/fea.rs Mesh::add_bar	addBar({damping})	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Ratio in s, R = r K. Chrono accepts a negative ratio; Rust rejects it.
-GetRayleighDamping()	88	missing — a constructor argument	missing	missing — No accessor.
+GetRayleighDamping()	88	rust/src/fea.rs Mesh::bar_properties	createMesh().barProperties().rayleighDamping	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs replay fea-sections-misc.csv (exact) — GetRayleighDamping after SetRayleighDamping(0.015).
 GetMass()	91	rust/src/fea.rs BarState::mass	mesh.bar(i).mass	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — L0 A rho.
 GetRestLength()	94	rust/src/fea.rs BarState::rest_length	mesh.bar(i).restLength	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Length at set-up.
 GetCurrentLength()	97	rust/src/fea.rs BarState::length	mesh.bar(i).length	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Distance of the nodes.

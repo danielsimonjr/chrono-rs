@@ -31,6 +31,44 @@ fn section(values: &[f64; 83]) -> Section {
     }
 }
 
+fn push_section(data: &mut Vec<f64>, s: &Section) {
+    data.extend_from_slice(s.stiffness.0.as_flattened());
+    data.extend_from_slice(s.mass.0.as_flattened());
+    data.push(s.rotation);
+    data.extend(s.centroid);
+    data.extend(s.shear_center);
+    data.extend(s.damping.coefficients);
+    data.extend([s.damping.alpha, s.damping.shear_factor]);
+}
+
+/// `GetSectionA` and `GetSectionB` of the installed element: two times
+/// the 83 values of the section input; 0 without an element.
+#[no_mangle]
+pub extern "C" fn tapered_sections() -> usize {
+    DATA.with_borrow_mut(|data| {
+        ELEMENT.with_borrow(|slot| {
+            let Some(element) = slot else {
+                return 0;
+            };
+            data.clear();
+            for s in element.sections() {
+                push_section(data, s);
+            }
+            data.len()
+        })
+    })
+}
+
+/// The 83 values of `ChBeamSectionTimoshenkoAdvancedGenericFPM()`.
+#[no_mangle]
+pub extern "C" fn tapered_section_default() -> usize {
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        push_section(data, &Section::default());
+        data.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn tapered_fpm(length: f64, order: usize) -> usize {
     initialize(length, order, false)

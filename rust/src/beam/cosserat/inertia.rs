@@ -11,6 +11,16 @@ pub struct Inertia {
     mass: SectionMass,
     reference: [f64; 3],
     principal: [f64; 3],
+    /// Density, area, Iyy and Izz of `ChInertiaCosseratSimple`.
+    uniform: Option<[f64; 4]>,
+}
+
+impl Default for Inertia {
+    /// `ChInertiaCosseratAdvanced()` and `ChInertiaCosseratMassref()`:
+    /// 1 kg/m on the reference line with unit moments.
+    fn default() -> Self {
+        Self::from_reference(1., [0.; 2], [1., 1., 0.]).expect("unit inertia")
+    }
 }
 
 /// Control assembly of gyroscopic damping and inertial stiffness.
@@ -33,6 +43,10 @@ impl Default for InertiaOptions {
 }
 
 impl Inertia {
+    /// `ChInertiaCosseratSimple()` defaults: density 1000 kg/m³, area 1 m²
+    /// and unit second moments, as `[density, area, iyy, izz]`.
+    pub const UNIFORM_DEFAULT: [f64; 4] = [1000., 1., 1., 1.];
+
     /// Centered section with uniform density (kg/m³), area (m²) and
     /// second moments of area about Y and Z (m⁴).
     pub fn uniform(density: f64, area: f64, iyy: f64, izz: f64) -> Option<Self> {
@@ -42,7 +56,48 @@ impl Inertia {
         {
             return None;
         }
-        Self::from_principal(density * area, [0.; 2], [density * iyy, density * izz, 0.])
+        let mut inertia =
+            Self::from_principal(density * area, [0.; 2], [density * iyy, density * izz, 0.])?;
+        inertia.uniform = Some([density, area, iyy, izz]);
+        Some(inertia)
+    }
+
+    /// `GetDensity` of a uniform section (kg/m³); `None` for the others.
+    pub fn density(self) -> Option<f64> {
+        Some(self.uniform?[0])
+    }
+    /// `GetArea` of a uniform section (m²).
+    pub fn area(self) -> Option<f64> {
+        Some(self.uniform?[1])
+    }
+    /// `GetIyy` of a uniform section (m⁴).
+    pub fn iyy(self) -> Option<f64> {
+        Some(self.uniform?[2])
+    }
+    /// `GetIzz` of a uniform section (m⁴).
+    pub fn izz(self) -> Option<f64> {
+        Some(self.uniform?[3])
+    }
+
+    /// `SetInertiasPerUnitLength` with the mass and center kept: new
+    /// moments `[Jyy, Jzz, Jyz]` about the reference line. The principal
+    /// moments follow, as the C++ documentation states. With
+    /// `compiled_quirks` they stay as before, as in the compiled
+    /// `ChInertiaCosseratMassref`, whose override reads its own cached
+    /// values back instead of recomputing them. Invalid moments leave the
+    /// inertia unchanged and return `None`.
+    pub fn set_inertias_per_unit_length(
+        &mut self,
+        reference: [f64; 3],
+        compiled_quirks: bool,
+    ) -> Option<()> {
+        let mut next =
+            Self::from_reference(self.mass.mass_per_length, self.mass.mass_center, reference)?;
+        if compiled_quirks {
+            next.principal = self.principal;
+        }
+        *self = next;
+        Some(())
     }
 
     /// Centered circular or rectangular section of uniform density.
@@ -127,6 +182,7 @@ impl Inertia {
             mass,
             reference,
             principal,
+            uniform: None,
         })
     }
 
