@@ -26818,6 +26818,7 @@ function convexRecord(s, points) {
     const record = [convexCodes[s.type], ...vec(s.position ?? [0, 0, 0]), ...rotation, ...vec(dims), s.sweep ?? 0,
         ...tri.flatMap(vec)];
     if (!points) return record;
+    if (s.indices) check(s.type === "tetrahedron" && Array.isArray(s.nodes) && s.indices.length === 4);
     const extra = s.type === "hull" ? s.points : s.type !== "tetrahedron" ? []
         : s.indices ? s.indices.map(i => s.nodes[i]) : s.nodes;
     check(Array.isArray(extra) && extra.length <= 4096);
@@ -27373,24 +27374,33 @@ export async function createCollisionUtils(source, {compiledQuirks = false} = {}
         return Array.from(geometryResult(wasm, size));
     };
     const flat = {plane: 1, disk: 2, rectangle: 3};
+    // A vector of another length would shift the values after it.
+    const vec = v => {
+        check(v?.length === 3);
+        return [...v];
+    };
+    const list = (v, n = v?.length) => {
+        check(Array.isArray(v) && v.length === n);
+        return v.map(vec);
+    };
     return {
-        hashDecode: (index, bins) => call(0, index, bins),
+        hashDecode: (index, bins) => call(0, index, vec(bins)),
         flatSupport(shape, direction) {
             check(shape && Object.hasOwn(flat, shape.type));
-            const out = call(flat[shape.type], shape.type === "disk" ? [shape.radius, 0, 0] : shape.half, direction);
+            const out = call(flat[shape.type], shape.type === "disk" ? [shape.radius, 0, 0] : vec(shape.half), vec(direction));
             return {point: out.slice(0, 3), center: out.slice(3)};
         },
         snapToTriangle(triangle, p) {
-            const out = call(4, triangle, p);
+            const out = call(4, list(triangle, 3), vec(p));
             return {onEdge: out[0] === 1, point: out.slice(1, 4), barycentric: out.slice(4)};
         },
         findTriIndex(p, indices, nodes) {
             check(indices?.length === 4);
-            const out = call(5, p, indices, nodes);
+            const out = call(5, vec(p), [...indices], list(nodes));
             return {face: out[0], barycentric: out.slice(1)};
         },
-        faceNormal: (point, code) => call(6, point, code),
-        closestCorner: (half, direction) => call(7, half, direction),
+        faceNormal: (point, code) => call(6, vec(point), code),
+        closestCorner: (half, direction) => call(7, vec(half), vec(direction)),
     };
 }
 

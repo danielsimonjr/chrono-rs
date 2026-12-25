@@ -110,6 +110,8 @@ for (const [shape, n, options] of [
     [{type: "other"}, up, {}],
     [{type: "tetrahedron", nodes, indices: [0, 1, 2, 4]}, up, {}],
     [{type: "box", half: [1, 1, 1], rotation: [2, 0, 0, 0]}, up, {}],
+    [{type: "tetrahedron", nodes, indices: [0, 1, 2, 9]}, up, {}],
+    [{type: "tetrahedron", nodes, indices: [0, 1, 2]}, up, {}],
 ]) await assert.rejects(convexSupport(module, shape, n, options));
 for (const f of [
     () => utils.hashDecode(3, [0, 1, 1]), () => utils.hashDecode(-1, [1, 1, 1]), () => utils.hashDecode(0.5, [1, 1, 1]),
@@ -117,6 +119,10 @@ for (const f of [
     () => utils.closestCorner([-1, 1, 1], up), () => utils.flatSupport({type: "disk", radius: -1}, up),
     () => utils.flatSupport({type: "sphere", radius: 1}, up), () => utils.snapToTriangle(nodes.slice(0, 2), up),
     () => utils.snapToTriangle([[NaN, 0, 0], ...nodes.slice(0, 2)], up),
+    // Vectors of a wrong length whose values add up to a valid record.
+    () => utils.faceNormal([1, 1], [1, 1]), () => utils.closestCorner([1, 1], [1, 0, 0, 1]),
+    () => utils.flatSupport({type: "plane", half: [1, 1]}, [1, 0, 0, 1]),
+    () => utils.snapToTriangle([[0, 0], [0, 1, 0, 0], [0, 1, 0]], up),
     () => utils.findTriIndex(up, [0, 1, 2, 4], nodes), () => utils.findTriIndex(up, [0, 1, 2], nodes),
 ]) assert.throws(f, RangeError);
 for (const density of [0, -1, NaN, 1e12]) await assert.rejects(gridLeaves(module, scene, density), RangeError);
