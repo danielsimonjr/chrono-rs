@@ -260,8 +260,9 @@ impl DirectLink {
 
     /// Whether the joint does what the compiled classes do against their documentation: the second row of a
     /// revolute-spherical joint takes a wrong rotation of body 1 (ChLinkRevoluteSpherical.cpp, `Update`), the reactions of
-    /// a revolute-translational joint are zero (`IntStateScatterReactions`), and a link frame made of axes that a
-    /// violated joint does not hold perpendicular has no unit quaternion.
+    /// a revolute-translational joint are zero (`IntStateScatterReactions`), `IntLoadResidual_CqL` of these two joints
+    /// gives their loads also when disabled, and a link frame made of axes that a violated joint does not hold
+    /// perpendicular has no unit quaternion.
     pub fn compiled_quirks(&self) -> bool {
         self.compiled
     }
@@ -558,13 +559,13 @@ impl DirectLink {
     }
 
     /// `IntLoadResidual_CqL`: c · Cqᵀ · L for body 1 and body 2 (force in world axes, torque in body axes). Zero when
-    /// disabled; None for another count of multipliers.
+    /// disabled, except as [Self::compiled_quirks] says; None for another count of multipliers.
     pub fn int_load_residual_cql(&self, l: &[f64], c: f64) -> Option<[[f64; 6]; 2]> {
         if l.len() != self.rows.len() {
             return None;
         }
         let mut out = [[0.; 6]; 2];
-        if !self.disabled {
+        if !self.disabled || (self.compiled && self.kind.joins_points()) {
             for (r, l) in self.rows.iter().zip(l) {
                 for (i, v) in r[1..].iter().enumerate() {
                     out[i / 6][i % 6] += v * l * c;

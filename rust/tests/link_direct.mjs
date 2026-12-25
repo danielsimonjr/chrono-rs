@@ -75,8 +75,7 @@ for (const [c, { input, rows }] of cases.entries()) {
         const got = step(link, row), want = row.slice(16);
         assert.equal(got.length, want.length);
         got.forEach((g, i) => {
-            // The compiled IntLoadResidual_CqL of the joints of points does not test IsActive; the assembly does.
-            const w = row[1] === 1 && i >= 66 && (i - 66) % 15 > 2 ? 0 : want[i];
+            const w = want[i];
             const e = Math.abs(g - w) / Math.max(1, Math.abs(w));
             assert.ok(e <= TOL, `case ${c} step ${k} column ${i}: ${g} against ${w}`);
             worst = Math.max(worst, e);

@@ -130,12 +130,6 @@ fn compiled_joints_match_chrono() {
             let (got, want) = (step(&mut link, row), &row[16..]);
             assert_eq!(got.len(), want.len());
             for (i, (g, w)) in got.iter().zip(want).enumerate() {
-                // The compiled IntLoadResidual_CqL of the joints of points does not test IsActive; the assembly does.
-                let w = if row[1] == 1. && i >= 66 && (i - 66) % 15 > 2 {
-                    0.
-                } else {
-                    *w
-                };
                 let e = (g - w).abs() / w.abs().max(1.);
                 assert!(e <= TOL, "case {c} step {k} column {i}: {g} against {w}");
                 worst = worst.max(e);
@@ -169,6 +163,26 @@ fn a_distance_link_starts_blank() {
         DistanceArchive::from_json(&ready.to_json().unwrap()),
         Some(ready)
     );
+}
+
+/// A disabled joint has no loads. The compiled joints of points do not test `IsActive` in `IntLoadResidual_CqL`.
+#[test]
+fn a_disabled_joint_has_no_loads() {
+    for (input, rows) in cases() {
+        for compiled in [false, true] {
+            let mut link = make(&input, bodies(&rows[0]), compiled);
+            let l = multipliers(&link, 1);
+            let on = link.int_load_residual_cql(&l, 1.).unwrap();
+            link.set_disabled(true);
+            let off = link.int_load_residual_cql(&l, 1.).unwrap();
+            let points = matches!(
+                link.kind(),
+                DirectType::RevoluteSpherical | DirectType::RevoluteTranslational
+            );
+            let want = if compiled && points { on } else { [[0.; 6]; 2] };
+            assert_eq!(off, want, "{:?} {compiled}", link.kind());
+        }
+    }
 }
 
 /// The load of a wrench given in frame `f` on a body at `b`: the force in world axes, the torque about the body center in
