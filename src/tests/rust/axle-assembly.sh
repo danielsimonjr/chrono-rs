@@ -36,7 +36,7 @@ FILES[double]="generic/suspension/DoubleWishbone.json generic/suspension/DoubleW
 FILES[strut]="generic/suspension/MacPhersonStrut.json"
 FILES[multilink]="generic/suspension/MultiLink.json audi/json/audi_MultiLink.json variant:univ-unit"
 FILES[three]="generic/suspension/ThreeLinkIRS.json hmmwv/suspension/HMMWV_ThreeLinkIRS.json Polaris/Polaris_Rear_TrailingArm.json"
-FILES[semi]="generic/suspension/SemiTrailingArm.json"
+FILES[semi]="generic/suspension/SemiTrailingArm.json variant:semi-bushing"
 FILES[arb]="generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json"
 FILES[single]="gator/json/Gator_SingleWishboneFront.json variant:arm-level"
 FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_microbus/json/van_SemiTrailingArm.json"
@@ -50,10 +50,16 @@ FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_mic
 #   body frame (SetInertiaXY).
 # vehicle-frame: the HMMWV front double wishbone with its moments in the chassis frame (ChPart::TransformInertiaMatrix gives
 #   the arms a full tensor in their own frames).
+# semi-bushing: the generic semi-trailing arm with bushing data on its chassis pivot (SemiTrailingArm::getCABushingData), so
+#   that ChJoint builds a ChLoadBodyBodyBushingGeneric with a free rotational stiffness and damping about the pivot axis.
+#   Its shock damping is 1.5 kN s/m: the explicit 20 kN s/m shock of the file on the arm, which the bushing lets translate
+#   (about 3 kg), has c dt / m near 7 and makes both codes diverge within 40 steps.
+# A VARIANT is source|old|new, with more old|new pairs after it; each pair replaces every occurrence, in order.
 declare -A VARIANT
 VARIANT[arm-level]='gator/json/Gator_SingleWishboneFront.json|"Location Upright": [ 0, 0.48, -0.02 ]|"Location Upright": [ 0, 0.48, 0 ]'
 VARIANT[univ-unit]='generic/suspension/MultiLink.json|"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]|"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'
 VARIANT[wishbone-products]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Products of Inertia": [ 0, 0, 0 ]|"Products of Inertia": [ 0.005, -0.004, 0.003 ]'
+VARIANT[semi-bushing]='generic/suspension/SemiTrailingArm.json|"Location Spindle":         [0.0, 0.9, 0.0]|"Location Spindle": [0.0, 0.9, 0.0], "Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 800, "Damping Rotational": 40 } }|"Damping Coefficient":      20000.000|"Damping Coefficient":      1500.000'
 VARIANT[vehicle-frame]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Vehicle-Frame Inertia": false|"Vehicle-Frame Inertia": true'
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/axle-assembly.XXXXXXXX")
@@ -254,9 +260,14 @@ for family in $families; do
     files=()
     for f in ${FILES[$family]}; do
         if [[ $f == variant:* ]]; then
-            IFS='|' read -r source old new <<< "${VARIANT[${f#variant:}]}"
-            text=$(<"$data/$source")
-            printf '%s\n' "${text//"$old"/"$new"}" > "$tmp/${f#variant:}.json"
+            # source|old|new[|old|new...]: every pair replaces every occurrence of its old text, in order.
+            IFS='|' read -r -a parts <<< "${VARIANT[${f#variant:}]}"
+            text=$(<"$data/${parts[0]}")
+            for ((k = 1; k < ${#parts[@]}; k += 2)); do
+                [[ $text == *"${parts[k]}"* ]] || { echo "variant ${f#variant:}: text not found: ${parts[k]}" >&2; exit 1; }
+                text=${text//"${parts[k]}"/"${parts[k + 1]}"}
+            done
+            printf '%s\n' "$text" > "$tmp/${f#variant:}.json"
             files+=("$tmp/${f#variant:}.json")
             continue
         fi

@@ -100,5 +100,6 @@ three-link-irs	generic/suspension/ThreeLinkIRS.json	"Damping Coefficient":      
 semi-trailing	generic/suspension/SemiTrailingArm.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
 semi-trailing	generic/suspension/SemiTrailingArm.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
 semi-trailing	generic/suspension/SemiTrailingArm.json	"Damping Coefficient":      20000.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 20000.000
+semi-trailing	generic/suspension/SemiTrailingArm.json	"Location Spindle":         [0.0, 0.9, 0.0]	"Bushing Data": { "Stiffness Linear": 61000000, "Damping Linear": 31000, "Stiffness Rotational": 140000, "Damping Rotational": 470, "DOF": { "Stiffness Linear": 13000, "Damping Linear": 210, "Stiffness Rotational": 760, "Damping Rotational": 37 } }, "Location Spindle": [0.0, 0.9, 0.0]
 single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Camber Angle (deg)": 0	"Camber Angle (deg)": 1.5
 single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Toe Angle (deg)": 0	"Toe Angle (deg)": -0.75

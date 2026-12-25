@@ -11426,9 +11426,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }
             return base;
         }
-        if (data.length === 17) {
-            return { ...axle, arms: data.slice(8, 10), hinges: data.slice(10, 12),
-                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16] };
+        if (data.length === 19) {
+            // A semi-trailing arm: the pivot of each arm is a revolute hinge or, with bushing data, a bushing.
+            const optional = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+            return { ...axle, arms: data.slice(8, 10), hinges: optional(10),
+                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16], bushings: optional(17) };
         }
         if (data.length === 29) {
             // Ball joints on each side connect the arm to chassis, upper link and lower link.
@@ -11708,7 +11710,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             solid: [wasm.solid_axle_add, 42, true],
             truck: [wasm.truck_axle_add, 38, true],
             three: [wasm.three_axle_add, 29, false],
-            semi: [wasm.semi_axle_add, 17, false],
+            semi: [wasm.semi_axle_add, 19, false],
             reduced: [lockHubs ? wasm.reduced_axle_add_with_hubs : wasm.reduced_axle_add, 23, true],
             double: [wasm.double_axle_add, 39, true],
             strut: [wasm.strut_axle_add, 30, true],

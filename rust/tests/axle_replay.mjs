@@ -38,7 +38,7 @@ const families = {
     single: [null, "variant:arm-level"],
     multilink: [null, null, "variant:univ-unit"],
     three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json"],
-    semi: ["generic/suspension/SemiTrailingArm.json"],
+    semi: ["generic/suspension/SemiTrailingArm.json", "variant:semi-bushing"],
     unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null],
     arb: [
         "generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json",
@@ -49,11 +49,15 @@ const families = {
 // WheeledTrailer files on the fixed HMMWV chassis. "fifth:" replaces the connector by a fifth wheel.
 families["trailer-hitch"] = ["trailer:ultra_tow/UT_Trailer.json", "trailer:utv_trailer/UTV_Trailer.json"];
 families["trailer-fifth"] = ["trailer:fifth:ultra_tow/UT_Trailer.json", "trailer:fifth:utv_trailer/UTV_Trailer.json"];
-// Data files with one text replacement, as in the VARIANT table of axle-assembly.sh: [source, old text, new text].
+// Data files with text replacements, as in the VARIANT table of axle-assembly.sh: [source, old text, new text, ...]. Each
+// pair replaces every occurrence of its old text, in order.
 const variants = {
     "arm-level": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]'],
     "univ-unit": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'],
     "wishbone-products": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Products of Inertia": [ 0, 0, 0 ]', '"Products of Inertia": [ 0.005, -0.004, 0.003 ]'],
+    "semi-bushing": ["generic/suspension/SemiTrailingArm.json", '"Location Spindle":         [0.0, 0.9, 0.0]',
+        '"Location Spindle": [0.0, 0.9, 0.0], "Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 800, "Damping Rotational": 40 } }',
+        '"Damping Coefficient":      20000.000', '"Damping Coefficient":      1500.000'],
     "vehicle-frame": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Vehicle-Frame Inertia": false', '"Vehicle-Frame Inertia": true'],
 };
 const tables = {
@@ -133,10 +137,12 @@ async function stand(spec) {
     const [file, barFile] = spec.split("+");
     let json;
     if (file.startsWith("variant:")) {
-        const [source, old, replacement] = variants[file.slice(8)];
+        const [source, ...pairs] = variants[file.slice(8)];
         json = await read(source);
-        assert.ok(json.includes(old), `${file}: nothing to replace`);
-        json = json.replace(old, replacement);
+        for (let k = 0; k < pairs.length; k += 2) {
+            assert.ok(json.includes(pairs[k]), `${file}: nothing to replace`);
+            json = json.replaceAll(pairs[k], () => pairs[k + 1]);
+        }
     } else json = await read(file);
     const template = json.match(/"Template"\s*:\s*"([^"]+)"/)[1];
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);

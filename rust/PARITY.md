@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6467 | 3726 | 20672 | 76.2% |
+| Entries | 6465 | 3726 | 20674 | 76.2% |
 | Rust items | 5277 | 3731 | 21857 | 80.6% |
 | JavaScript items | 5909 | 3755 | 21201 | 78.2% |
-| Tests | 6035 | 3772 | 21058 | 77.7% |
+| Tests | 6033 | 3772 | 21060 | 77.7% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -291,7 +291,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [axle-single](tests/axle-single.csv) | 60 × 9/10/12/13/16/43 | ChSingleWishbone on the Gator data file and on a copy with a horizontal control arm; Chrono skews the frame of a slanted arm (ChSingleWishbone.cpp:144-154), so only the copy is replayed and the data file is checked in closed form | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
 | [axle-multilink](tests/axle-multilink.csv) | 132 × 9/10/12/13/16/49 | ChMultiLink on two data files and on a copy with a unit universal-joint axis; the non-unit axis of the data files makes Chrono skew the joint frame, so the copy is replayed and the data files are checked at assembly and for the first-step defect | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
 | [axle-three](tests/axle-three.csv) | 114 × 9/10/12/16/49 | ChThreeLinkIRS on the generic, HMMWV and Polaris trailing-arm data files | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
-| [axle-semi](tests/axle-semi.csv) | 26 × 9/10/12/16/49 | ChSemiTrailingArm: assembly and load phases | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
+| [axle-semi](tests/axle-semi.csv) | 50 × 9/10/12/16/49 | ChSemiTrailingArm: assembly and load phases, with a rigid pivot and with a bushed pivot (variant semi-bushing) | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
 | [axle-arb](tests/axle-arb.csv) | 126 × 9/10/12/13/16/43/49 | ChAntirollBarRSD on a wishbone, a reduced wishbone and the HMMWV front wishbone (replayed for 10 steps: its droplink reaches a dead centre at step 33) | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
 | [antiroll-inertia](tests/antiroll-inertia.csv) | 3 × 30 | ChAntirollBarRSD of Vehicle_DoubleWishbones_ARB.json on a chassis at three poses: arm positions and the InitializeInertiaProperties and UpdateInertiaProperties mass, COM and inertia in the bar frame | [Rust](tests/antiroll_inertia.rs) · [Wasm](tests/antiroll_inertia.mjs) | [Generator](../src/tests/rust/antiroll-inertia.sh) |
 | [axle-unsolved](tests/axle-unsolved.csv) | 64 × 9/10/12/16/49 | ChDoubleWishbone with bushed joints (stiff loads in the system matrix, 160 steps) and the VW van semi-trailing arm, whose spring-damper diverges in Chrono and Rust alike (agreement through step 2) | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |

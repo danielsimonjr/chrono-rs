@@ -27,40 +27,75 @@ const FORCE: f64 = 0.1;
 const DT: f64 = 1e-3;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 
-/// Data files with one text replacement, named as in the VARIANT table of axle-assembly.sh: (name, source, old text, new text).
-const VARIANTS: [(&str, &str, &str, &str); 4] = [
+/// Data files with text replacements, named as in the VARIANT table of axle-assembly.sh: (name, source, pairs of old and
+/// new text). Each pair replaces every occurrence of its old text, in order.
+#[allow(clippy::type_complexity)]
+const VARIANTS: [(&str, &str, &[(&str, &str)]); 5] = [
     (
         "arm-level",
         "gator/json/Gator_SingleWishboneFront.json",
-        "\"Location Upright\": [ 0, 0.48, -0.02 ]",
-        "\"Location Upright\": [ 0, 0.48, 0 ]",
+        &[
+            (
+                "\"Location Upright\": [ 0, 0.48, -0.02 ]",
+                "\"Location Upright\": [ 0, 0.48, 0 ]",
+            ),
+        ],
     ),
     (
         "univ-unit",
         "generic/suspension/MultiLink.json",
-        "\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]",
-        "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]",
+        &[
+            (
+                "\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]",
+                "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]",
+            ),
+        ],
     ),
     (
         "wishbone-products",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
-        "\"Products of Inertia\": [ 0, 0, 0 ]",
-        "\"Products of Inertia\": [ 0.005, -0.004, 0.003 ]",
+        &[
+            (
+                "\"Products of Inertia\": [ 0, 0, 0 ]",
+                "\"Products of Inertia\": [ 0.005, -0.004, 0.003 ]",
+            ),
+        ],
+    ),
+    (
+        "semi-bushing",
+        "generic/suspension/SemiTrailingArm.json",
+        &[
+            (
+                "\"Location Spindle\":         [0.0, 0.9, 0.0]",
+                "\"Location Spindle\": [0.0, 0.9, 0.0], \"Bushing Data\": { \"Stiffness Linear\": 7e7, \"Damping Linear\": 3.5e4, \"Stiffness Rotational\": 1e5, \"Damping Rotational\": 500, \"DOF\": { \"Stiffness Linear\": 0, \"Damping Linear\": 0, \"Stiffness Rotational\": 800, \"Damping Rotational\": 40 } }",
+            ),
+            (
+                "\"Damping Coefficient\":      20000.000",
+                "\"Damping Coefficient\":      1500.000",
+            ),
+        ],
     ),
     (
         "vehicle-frame",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
-        "\"Vehicle-Frame Inertia\": false",
-        "\"Vehicle-Frame Inertia\": true",
+        &[
+            (
+                "\"Vehicle-Frame Inertia\": false",
+                "\"Vehicle-Frame Inertia\": true",
+            ),
+        ],
     ),
 ];
 
 fn data(path: &str) -> String {
     if let Some(name) = path.strip_prefix("variant:") {
-        let (_, source, old, new) = VARIANTS.iter().find(|v| v.0 == name).expect("variant");
-        let text = data(source);
-        assert!(text.contains(old), "{name}: nothing to replace");
-        return text.replace(old, new);
+        let (_, source, pairs) = VARIANTS.iter().find(|v| v.0 == name).expect("variant");
+        let mut text = data(source);
+        for (old, new) in pairs.iter() {
+            assert!(text.contains(old), "{name}: nothing to replace");
+            text = text.replace(old, new);
+        }
+        return text;
     }
     let file = format!("{}/../data/vehicle/{path}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
@@ -987,7 +1022,10 @@ fn semi_trailing_arm_matches_chrono_vehicle() {
     replay(
         "semi",
         include_str!("axle-semi.csv"),
-        &["generic/suspension/SemiTrailingArm.json"],
+        &[
+            "generic/suspension/SemiTrailingArm.json",
+            "variant:semi-bushing",
+        ],
     );
 }
 

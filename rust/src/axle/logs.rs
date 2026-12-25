@@ -210,7 +210,7 @@ impl Axle {
                 ("Upper universal", a.universals[side][0]),
                 ("Lower universal", a.universals[side][1]),
             ]),
-            Self::Semi(a) => out.push(("LCA revolute", a.hinges[side])),
+            Self::Semi(a) => out.extend(a.hinges[side].map(|id| ("LCA revolute", id))),
             Self::Single(a) => out.extend([
                 ("LCA revolute", a.hinges[side]),
                 ("UCA revolute", a.kingpins[side]),

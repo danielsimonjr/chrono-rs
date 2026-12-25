@@ -1,6 +1,6 @@
 //! GenericWheeledSuspension assemblies with named rigid bodies. The JSON reader
 //! expands mirrored parts and resolves their connections before installation.
-use super::{connect, positive, LinkShape, Mount, PivotSpec, Spindle, Upright};
+use super::{connect, positive, JointType, LinkShape, Mount, PivotSpec, Spindle, Upright};
 use crate::{
     coupled::Couplings,
     joints::{Joint, Rotation},
@@ -173,20 +173,15 @@ enum Kind {
 impl Kind {
     /// The diagonals of ChJoint::CreateBushing, from the linear, rotational and free rotational value. None for the
     /// sliding joints, which Chrono refuses.
-    fn bushing(self, [linear, rotation, free]: [f64; 3]) -> Option<Matrix6> {
-        let turn = match self {
-            Self::Lock => [rotation; 3],
-            Self::Spherical => [free; 3],
-            Self::Revolute => [rotation, rotation, free],
-            Self::Universal => [free, free, rotation],
+    fn bushing(self, values: [f64; 3]) -> Option<Matrix6> {
+        let kind = match self {
+            Self::Lock => JointType::Lock,
+            Self::Spherical => JointType::Spherical,
+            Self::Revolute => JointType::Revolute,
+            Self::Universal => JointType::Universal,
             _ => return None,
         };
-        let mut matrix = [[0.; 6]; 6];
-        for i in 0..3 {
-            matrix[i][i] = linear;
-            matrix[i + 3][i + 3] = turn[i];
-        }
-        Some(matrix)
+        Some(kind.bushing_matrix(values))
     }
 
     fn joint(self, [a, b]: [usize; 2], frame: Frame, bodies: &[Body]) -> Option<Joint> {

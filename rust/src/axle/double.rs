@@ -1,11 +1,11 @@
 //! Double wishbones with two rigid control arms per side. Each arm pivots
 //! about its two inboard hardpoints and meets the upright at a ball joint.
-use super::{connect, mirror, Hub, Mount};
+use super::{add_vehicle_joint, connect, mirror, Hub, JointType, Mount};
 use crate::{
     composite::MassProperties,
     coupled::Couplings,
     joints::Joint,
-    loads::{Bushing, Matrix6},
+    loads::Matrix6,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::checkpoint::Train,
@@ -85,16 +85,9 @@ struct Side {
     spring: usize,
 }
 
-// ChJoint::REVOLUTE uses a separate rotational coefficient about local Z.
-pub(crate) fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
-    let mut matrix = [[0.; 6]; 6];
-    for (i, value) in [linear, linear, linear, rotational, rotational, axial]
-        .into_iter()
-        .enumerate()
-    {
-        matrix[i][i] = value;
-    }
-    matrix
+/// The diagonal of a revolute ChJoint bushing: [JointType::bushing_matrix] of [JointType::Revolute].
+pub(crate) fn pivot_matrix(values: [f64; 3]) -> Matrix6 {
+    JointType::Revolute.bushing_matrix(values)
 }
 
 impl TierodSpec {
@@ -182,34 +175,17 @@ impl ControlArm {
         }
         let arm = trial.add_body(body);
         let center = (front + back) * 0.5;
-        let (hinge, bushing) = if let Some(spec) = &self.bushing {
-            // The arm body uses X for the pivot axis and Z for the arm
-            // plane normal. The joint uses Z and Y respectively.
-            let frame = Frame::new(center, Quat::from_axes(y, z, x));
-            let pivot = Bushing::new(
-                chassis,
-                arm,
-                frame,
-                pivot_matrix(spec.stiffness),
-                pivot_matrix(spec.damping),
-                trial.bodies(),
-            )?;
-            (None, Some(trial.add_bushing(pivot)?))
-        } else {
-            // The pivot is a ChLinkLockRevolute(chassis, arm) on the frame of Z along the pivot and Y normal to the arm
-            // plane (ChDoubleWishbone.cpp:208-222, ChMacPhersonStrut.cpp:215-227, ChMultiLink.cpp:222-237): the
-            // separation in the axes of the chassis marker and two quaternion rows, each clamped on its own at the
-            // recovery speed.
-            let id = trial.joints.len();
-            let pivot = Joint::lock_revolute(
-                chassis,
-                arm,
-                Frame::new(center, Quat::from_axes(y, z, x)),
-                trial.bodies(),
-            )?;
-            trial.joints.push(pivot);
-            (Some(id), None)
-        };
+        // The pivot is ChJoint::REVOLUTE(chassis, arm) on the frame of Z along the pivot and Y normal to the arm plane
+        // (ChDoubleWishbone.cpp:208-222, ChMacPhersonStrut.cpp:215-227, ChMultiLink.cpp:222-237): a
+        // ChLinkLockRevolute, whose separation is measured in the axes of the chassis marker with two quaternion rows,
+        // each clamped on its own at the recovery speed, or a bushing with the arm's bushing data.
+        let (hinge, bushing) = add_vehicle_joint(
+            trial,
+            JointType::Revolute,
+            [chassis, arm],
+            Frame::new(center, Quat::from_axes(y, z, x)),
+            self.bushing.as_ref(),
+        )?;
         // The ball joint is a ChLinkLockSpherical(arm, upright) on `ball_axes`: the chassis axes in
         // ChDoubleWishbone.cpp:225-227, world axes (QUNIT) in ChMacPhersonStrut.cpp:233-234 and ChMultiLink.cpp:240-244.
         // The separation is measured in the axes of the upright marker.

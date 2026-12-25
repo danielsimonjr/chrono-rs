@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/driveline | 10 | 103 | 1 | 10 | 92 | 98.9% |
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 0 | 7 | 154 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
-| src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1244 | 68 | 30 | 1146 | 94.4% |
+| src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1244 | 66 | 30 | 1148 | 94.6% |
 | src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 27 | 20 | 90 | 76.9% |
 | src/chrono_vehicle/wheeled_vehicle/tire | 21 | 399 | 5 | 26 | 368 | 98.7% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 0 | 2 | 12 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 6467 | 3726 | 20672 | 76.2% |
+| **All folders** | 1528 | 30865 | 6465 | 3726 | 20674 | 76.2% |
 
 ## Entries by header
 
@@ -1644,7 +1644,7 @@ item or a test that never names the item.
 | [ChRigidSuspension.h](ChRigidSuspension.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChSAELeafspringAxle.h](ChSAELeafspringAxle.h.tsv) | 45 | 3 | 0 | 42 | 0 / 0 / 45 | 0 / 0 / 45 | 3 / 0 / 42 | 100.0% | 100.0% | 93.3% |
 | [ChSAEToeBarLeafspringAxle.h](ChSAEToeBarLeafspringAxle.h.tsv) | 54 | 3 | 0 | 51 | 0 / 0 / 54 | 0 / 0 / 54 | 3 / 0 / 51 | 100.0% | 100.0% | 94.4% |
-| [ChSemiTrailingArm.h](ChSemiTrailingArm.h.tsv) | 36 | 1 | 1 | 34 | 0 / 1 / 35 | 0 / 1 / 35 | 1 / 1 / 34 | 100.0% | 100.0% | 97.1% |
+| [ChSemiTrailingArm.h](ChSemiTrailingArm.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChSingleWishbone.h](ChSingleWishbone.h.tsv) | 40 | 8 | 1 | 31 | 0 / 1 / 39 | 0 / 1 / 39 | 8 / 1 / 31 | 100.0% | 100.0% | 79.5% |
 | [ChSolidAxle.h](ChSolidAxle.h.tsv) | 51 | 0 | 0 | 51 | 0 / 0 / 51 | 0 / 0 / 51 | 0 / 0 / 51 | 100.0% | 100.0% | 100.0% |
 | [ChSolidBellcrankThreeLinkAxle.h](ChSolidBellcrankThreeLinkAxle.h.tsv) | 42 | 0 | 0 | 42 | 0 / 0 / 42 | 0 / 0 / 42 | 0 / 0 / 42 | 100.0% | 100.0% | 100.0% |
@@ -1668,7 +1668,7 @@ item or a test that never names the item.
 | [RigidSuspension.h](RigidSuspension.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [SAELeafspringAxle.h](SAELeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [SAEToeBarLeafspringAxle.h](SAEToeBarLeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [SemiTrailingArm.h](SemiTrailingArm.h.tsv) | 18 | 1 | 1 | 16 | 0 / 1 / 17 | 0 / 1 / 17 | 1 / 1 / 16 | 100.0% | 100.0% | 94.1% |
+| [SemiTrailingArm.h](SemiTrailingArm.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [SingleWishbone.h](SingleWishbone.h.tsv) | 26 | 8 | 1 | 17 | 0 / 1 / 25 | 0 / 1 / 25 | 8 / 1 / 17 | 100.0% | 100.0% | 68.0% |
 | [SolidAxle.h](SolidAxle.h.tsv) | 39 | 0 | 1 | 38 | 0 / 1 / 38 | 0 / 1 / 38 | 0 / 1 / 38 | 100.0% | 100.0% | 100.0% |
 | [SolidBellcrankThreeLinkAxle.h](SolidBellcrankThreeLinkAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 6467 | 3726 | 20672 | 5277 / 3731 / 21857 | 5909 / 3755 / 21201 | 6035 / 3772 / 21058 | 80.6% | 78.2% | 77.7% |
+| **All reviewed declarations** | 30865 | 6465 | 3726 | 20674 | 5277 / 3731 / 21857 | 5909 / 3755 / 21201 | 6033 / 3772 / 21060 | 80.6% | 78.2% | 77.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -457,7 +457,7 @@ impl SuspensionSpec {
                 t.elements(&s.spring.law, &s.shock.law);
                 t.parts
                     .push(part("Arm", s.arm.mass, s.arm.inertia, Some(s.arm.radius)));
-                t.bushing("getCABushingData", None);
+                t.bushing("getCABushingData", s.arm.bushing);
                 t
             }
             SuspensionSpec::Single(s) => {

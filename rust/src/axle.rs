@@ -4,6 +4,7 @@
 use crate::{
     coupled::{Coupling, Couplings},
     joints::Joint,
+    loads,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::{checkpoint::Train, Shaft},
@@ -166,6 +167,72 @@ fn reference_base(base: &Body, reference: crate::math::Frame) -> Option<Body> {
 
 fn mirror(point: Vec3, side: f64) -> Vec3 {
     Vec3::new(point.x, side * point.y, point.z)
+}
+
+/// The types of ChJoint (ChJoint::Type) that a suspension template may build as a bushing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JointType {
+    Lock,
+    Spherical,
+    Revolute,
+    Universal,
+}
+
+impl JointType {
+    /// The stiffness or damping diagonal of ChJoint::CreateBushing from the linear, rotational and free rotational
+    /// value (BushingData K_lin, K_rot, K_rot_dof or D_lin, D_rot, D_rot_dof): the free rotations of the joint, about
+    /// all axes of a spherical, Z of a revolute and X and Y of a universal, take the free value.
+    pub(crate) fn bushing_matrix(self, [linear, rotation, free]: [f64; 3]) -> loads::Matrix6 {
+        let turn = match self {
+            Self::Lock => [rotation; 3],
+            Self::Spherical => [free; 3],
+            Self::Revolute => [rotation, rotation, free],
+            Self::Universal => [free, free, rotation],
+        };
+        let mut matrix = [[0.; 6]; 6];
+        for i in 0..3 {
+            matrix[i][i] = linear;
+            matrix[i + 3][i + 3] = turn[i];
+        }
+        matrix
+    }
+}
+
+/// One ChJoint of a template (ChJoint::ChJoint(type, name, body1, body2, frame, bushing data)): without bushing data
+/// the kinematic link of ChJoint::CreateLink (ChLinkLockRevolute, ChLinkLockSpherical or ChLinkUniversal on `frame`),
+/// with bushing data a ChLoadBodyBodyBushingGeneric on `frame` with the diagonals of [JointType::bushing_matrix].
+/// Returns the joint ID or the bushing ID ([System::bushing]); the other is None. None when a body or the frame is
+/// invalid, and for a rigid lock, which no template builds here.
+pub(crate) fn add_vehicle_joint(
+    trial: &mut System,
+    kind: JointType,
+    [a, b]: [usize; 2],
+    frame: Frame,
+    bushing: Option<&PivotSpec>,
+) -> Option<(Option<usize>, Option<usize>)> {
+    if let Some(data) = bushing {
+        let mount = loads::Bushing::new(
+            a,
+            b,
+            frame,
+            kind.bushing_matrix(data.stiffness),
+            kind.bushing_matrix(data.damping),
+            trial.bodies(),
+        )?;
+        return Some((None, Some(trial.add_bushing(mount)?)));
+    }
+    let joint = match kind {
+        JointType::Revolute => Joint::lock_revolute(a, b, frame, trial.bodies())?,
+        JointType::Spherical => Joint::lock_spherical_frame(a, b, frame, trial.bodies())?,
+        JointType::Universal => {
+            let [x, y] = [Vec3::X, Vec3::Y].map(|v| frame.rotation.rotate(v));
+            Joint::universal(a, b, frame.position, x, y, trial.bodies())?
+        }
+        JointType::Lock => return None,
+    };
+    let id = trial.joints.len();
+    trial.joints.push(joint);
+    Some((Some(id), None))
 }
 
 impl Mount<'_> {
