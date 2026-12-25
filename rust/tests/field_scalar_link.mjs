@@ -8,6 +8,13 @@ import { createFieldFrameLink, createScalarFunctions } from "../web/chrono.mjs";
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm";
 const bytes = await readFile(path);
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
 const { scalarLink } = await createFieldFrameLink(bytes);
 const { sine } = await createScalarFunctions(bytes);
 const rows = (await readFile(new URL("field-scalar-link.csv", import.meta.url), "utf8"))
@@ -68,4 +75,5 @@ for (const name of ["residualFactor", "multiplier", "rightHandSide", "reactFacto
 assert.throws(() => scalarLink({ ...base, multiplier: Number.MAX_VALUE, reactFactor: 2 }));
 assert.throws(() => scalarLink({ ...base, time: Infinity }));
 assert.throws(() => scalarLink({ ...base, c: Number.MAX_VALUE, cVel: Number.MAX_VALUE }));
+assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`field-scalar-link: ${compared} values equal through WebAssembly`);

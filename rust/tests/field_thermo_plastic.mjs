@@ -11,6 +11,13 @@ import { readFile } from "node:fs/promises";
 import { createFieldHeat, createNodeField } from "../web/chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
 const { thermoModel } = await createFieldHeat(bytes);
 const { thermoStrainMatrix } = await createNodeField(bytes);
 const rows = (await readFile(new URL("field-thermo-plastic.csv", import.meta.url), "utf8"))
@@ -78,4 +85,5 @@ for (const row of matrices) {
 const eye = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 assert.equal(thermoStrainMatrix(Array(64).fill([1, 2, 3]), eye)[0].length, 256);
 assert.throws(() => thermoStrainMatrix(Array(65).fill([1, 2, 3]), eye));
+assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`field-thermo-plastic: ${compared} values compared through WebAssembly, largest relative errors ${JSON.stringify(worst)}`);
