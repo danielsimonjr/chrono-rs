@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    joints::{Rotation, Solver},
+    joints::{Joint, Rotation, Solver},
     physics::Body,
 };
 
@@ -43,6 +43,16 @@ fn tilted_chassis_mirrors_points_and_axes_before_world_frame_construction() {
         let point = |p| base.point_to_world(location + mirror(p, side));
         let arm = world.body(axle.arms[i]).unwrap();
         near(arm.position, point(spec.arm.com));
+        // The arm is the second body of the three spherical joints (ChThreeLinkIRS.cpp:193-206).
+        let supports = [0, axle.upper[i], axle.lower[i]];
+        let points = [spec.arm.chassis, spec.upper.arm, spec.lower.arm];
+        for ((ball, support), p) in axle.balls[i].into_iter().zip(supports).zip(points) {
+            let Joint::Anchored { a, b, local_b, .. } = world.joints[ball.unwrap()] else {
+                panic!()
+            };
+            assert_eq!((a, b), (support, axle.arms[i]));
+            near(arm.point_to_world(local_b), point(p));
+        }
         near(
             arm.velocity,
             base.point_velocity(location + mirror(spec.arm.com, side)),
@@ -74,7 +84,7 @@ fn tilted_chassis_mirrors_points_and_axes_before_world_frame_construction() {
             local_a,
             local_b,
             rotation: Rotation::Universal { axis_a, axis_b },
-        } = world.joints[axle.universals[i][0]]
+        } = world.joints[axle.universals[i][0].unwrap()]
         else {
             panic!()
         };
@@ -134,4 +144,44 @@ fn singular_right_universal_rolls_back_both_sides() {
         .install(&mut world, &mut train, &mut links, 0, Vec3::ZERO, [0.; 2])
         .is_none());
     assert_eq!(before, links.checkpoint(&world, &train).unwrap());
+}
+
+const BUSHING: &str = r#"{ "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }"#;
+
+/// ThreeLinkIRS::Create reads "Bushing Data Chassis" of the trailing arm and "Bushing Data Arm" and "Bushing Data
+/// Chassis" of each link (ThreeLinkIRS.cpp:104-137); ChThreeLinkIRS.cpp:192-230 then builds those joints as bushings.
+#[test]
+fn bushing_data_turns_each_joint_into_a_bushing() {
+    let with = |text: String, part: &str, key: &str| {
+        let open = format!("\"{part}\":\n  {{");
+        assert!(text.contains(&open));
+        text.replacen(&open, &format!("{open}\"{key}\": {BUSHING},"), 1)
+    };
+    let text = with(GENERIC.to_string(), "Trailing Arm", "Bushing Data Chassis");
+    let text = with(text, "Upper Link", "Bushing Data Arm");
+    let text = with(text, "Lower Link", "Bushing Data Chassis");
+    let spec = ThreeLinkSpec::from_json(&text).unwrap();
+    assert!(spec.arm.chassis_bushing.is_some() && spec.upper.arm_bushing.is_some());
+    assert!(spec.upper.chassis_bushing.is_none() && spec.lower.chassis_bushing.is_some());
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(500., Vec3::ZERO).unwrap());
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let axle = spec
+        .install(&mut world, &mut train, &mut links, 0, Vec3::ZERO, [0.; 2])
+        .unwrap();
+    for side in 0..2 {
+        let joints = [
+            axle.balls[side][0],
+            axle.balls[side][1],
+            axle.balls[side][2],
+            axle.universals[side][0],
+            axle.universals[side][1],
+        ];
+        for (k, joint) in joints.into_iter().enumerate() {
+            let bushed = [0, 1, 4].contains(&k);
+            assert_eq!(joint.is_none(), bushed);
+            assert_eq!(axle.bushings[side][k].is_some(), bushed);
+        }
+        assert!(world.bushing(axle.bushings[side][4].unwrap()).is_some());
+    }
 }

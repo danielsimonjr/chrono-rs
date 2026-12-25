@@ -1,6 +1,9 @@
 //! ChMultiLink suspension with an upper wishbone and two lower links.
 //! Both elastic elements act on the trailing link.
-use super::{connect, mirror, ControlArm, Element, Hub, Mount, Spindle, Upright};
+use super::{
+    connect, mirror, ControlArm, Element, Hub, Mount, PivotSpec, Spindle, Tierod, TierodSpec,
+    Upright,
+};
 use crate::{
     coupled::Couplings,
     joints::Joint,
@@ -19,8 +22,12 @@ pub struct MultiLinkSpec {
     pub upper: ControlArm,
     pub lateral: MultiLinkRod,
     pub trailing: MultiLinkRod,
-    /// Inboard and outboard ends of the massless tie rod.
+    /// Inboard and outboard ends of the tie rod.
     pub tierod: [Vec3; 2],
+    /// A tie rod body (MultiLink::UseTierodBodies), None for a distance constraint.
+    pub tierod_body: Option<TierodSpec>,
+    /// The bushing data of both joints of a tie rod body (getTierodBushingData).
+    pub tierod_bushing: Option<PivotSpec>,
     pub spring: Element,
     pub shock: Element,
     pub axle_inertia: f64,
@@ -58,7 +65,10 @@ pub struct MultiLinkAxle {
     pub lateral: [usize; 2],
     pub trailing: [usize; 2],
     pub hinges: [usize; 2],
-    pub tierods: [usize; 2],
+    /// Distance constraints of the tie rods, None where the tie rods are bodies.
+    pub tierods: [Option<usize>; 2],
+    /// The tie rod bodies and their joints (UseTierodBodies).
+    pub links: Option<[Tierod; 2]>,
     /// Upper arm, lateral and trailing link ball joints on each upright.
     pub balls: [[usize; 3]; 2],
     /// Lateral and trailing pivots on each side.
@@ -74,7 +84,8 @@ struct Side {
     lateral: usize,
     trailing: usize,
     hinge: usize,
-    tierod: usize,
+    tierod: Option<usize>,
+    link: Option<Tierod>,
     balls: [usize; 3],
     universals: [usize; 2],
     shock: usize,
@@ -139,7 +150,7 @@ impl MultiLinkSpec {
                 // and remove the small projection due to rounded JSON axes.
                 let x = direction(rod.axis_chassis.normalized());
                 let y = direction(rod.axis_link.normalized());
-                let ball = Joint::spherical(id, upright, point(rod.upright), trial.bodies())?;
+                let ball = Joint::lock_spherical(id, upright, point(rod.upright), trial.bodies())?;
                 let universal = Joint::universal(
                     id,
                     chassis,
@@ -154,7 +165,25 @@ impl MultiLinkSpec {
             };
             let (lateral, lat_ball, lat_pivot) = add_rod(self.lateral, self.trailing.upright)?;
             let (trailing, trail_ball, trail_pivot) = add_rod(self.trailing, self.spring.arm)?;
-            let tierod = mount.rod(&mut trial, support, upright, side, self.tierod)?;
+            let (tierod, link) = if let Some(spec) = &self.tierod_body {
+                // The spherical joint of the tie rod has the world axes (ChMultiLink.cpp:303-304).
+                let points = self.tierod.map(|p| mirror(p, side));
+                let link = spec.install(
+                    &mount,
+                    &mut trial,
+                    support,
+                    upright,
+                    points,
+                    Quat::IDENTITY,
+                    self.tierod_bushing.as_ref(),
+                )?;
+                (None, Some(link))
+            } else {
+                (
+                    Some(mount.rod(&mut trial, support, upright, side, self.tierod)?),
+                    None,
+                )
+            };
             let mut element = |e: &Element| {
                 let anchor = trial.body(trailing)?.point_to_local(point(e.arm));
                 let id = trial
@@ -170,6 +199,7 @@ impl MultiLinkSpec {
                 trailing,
                 hinge: upper.hinge?,
                 tierod,
+                link,
                 balls: [upper.ball, lat_ball, trail_ball],
                 universals: [lat_pivot, trail_pivot],
                 shock: element(&self.shock)?,
@@ -177,6 +207,11 @@ impl MultiLinkSpec {
             })
         };
         let sides = [add_side(1., spin[0])?, add_side(-1., spin[1])?];
+        let links = match sides.map(|s| s.link) {
+            [Some(left), Some(right)] => Some([left, right]),
+            [None, None] => None,
+            _ => return None,
+        };
         let hubs = sides.map(|s| s.hub);
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);
@@ -193,6 +228,7 @@ impl MultiLinkSpec {
             trailing: sides.map(|s| s.trailing),
             hinges: sides.map(|s| s.hinge),
             tierods: sides.map(|s| s.tierod),
+            links,
             balls: sides.map(|s| s.balls),
             universals: sides.map(|s| s.universals),
             track: 2. * self.spindle.com.y,

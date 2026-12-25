@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChFunctionLambda	28	rust/src/functions.rs ScalarFunction	createFunctionLambda	rust/tests/core_lambda.rs (not named) + rust/tests/core_lambda.mjs — Any Fn(f64) -> f64 implements the trait.
-ChFunctionLambda()	30	rust/src/function_law.rs LambdaFunction::default	missing	rust/tests/core_function_law.rs — Without a closure the samples are NaN, where C++ calls an empty std::function. A JavaScript closure is the JavaScript form.
+ChFunctionLambda()	30	rust/src/function_law.rs LambdaFunction::default	createFunctionLambda	rust/tests/core_function_law.rs + rust/tests/core_lambda.mjs — Without a closure the samples are NaN (a RangeError in JavaScript), where C++ calls an empty std::function.
 ChFunctionLambda(std::function<double(double)> function)	31	rust/src/functions.rs sample	createFunctionLambda	rust/tests/core_lambda.rs + rust/tests/core_lambda.mjs — Three closures, 24 rows.
 ~ChFunctionLambda()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 Clone()	34	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
-SetFunction(std::function<double(double)> function)	36	rust/src/function_law.rs LambdaFunction::set_function	missing	rust/tests/core_function_law.rs — Samples of x^3 against C++. A JavaScript closure is the JavaScript form.
-GetFunction()	38	rust/src/function_law.rs LambdaFunction::function	missing	rust/tests/core_function_law.rs — None before SetFunction.
+SetFunction(std::function<double(double)> function)	36	rust/src/function_law.rs LambdaFunction::set_function	createFunctionLambda f.setFunction	rust/tests/core_function_law.rs + rust/tests/core_lambda.mjs — Samples of x^3 and |x| against C++.
+GetFunction()	38	rust/src/function_law.rs LambdaFunction::function	createFunctionLambda f.getFunction	rust/tests/core_function_law.rs + rust/tests/core_lambda.mjs — None before SetFunction.
 GetVal(double x)	40	rust/src/functions.rs ScalarFunction::value	createFunctionLambda	rust/tests/core_lambda.rs (not named) + rust/tests/core_lambda.mjs — Value column. Derivatives are nested forward differences, as in C++.
 GetType()	42	rust/src/function_law.rs LambdaFunction::function_type	createFunctionLaw types	rust/tests/core_function_law.rs — LAMBDA, the C++ value 10.

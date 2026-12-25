@@ -42,7 +42,7 @@ function compare(what, got, want, tol) {
     });
 }
 
-const counts = [0, 0, 0, 0];
+const counts = [0, 0, 0, 0, 0];
 for (const row of expected) {
     const what = row.slice(0, 5).join(",");
     ++counts[row[0]];
@@ -75,6 +75,18 @@ for (const row of expected) {
         // hexahedron 1, 5, 6, 2 (GetFaceNodeMapping).
         const nodes = row[2] === 1 ? p.map((_, k) => k) : row[1] === 1 ? [0, 2, 3] : [1, 5, 6, 2];
         const l = field.loadable(kinds[row[1]], p, nodes, row[2] === 1 ? {} : { face: 1 });
+        if (row[0] === 4) {
+            // SetField: the wrapper made with the displacement field answers for the temperature field.
+            const heat = fields.field("temperature");
+            p.forEach((_, k) => {
+                heat.addNode(k);
+                heat.setState(k, [0.5 * k]);
+                heat.setStateDt(k, [300 + k]);
+            });
+            assert.throws(() => l.setField({}));
+            assert.equal(l.info().numFieldCoords, 3, "a refused SetField keeps the field");
+            l.setField(heat);
+        }
         const info = l.info();
         const n = info.numCoordsPosLevel;
         assert.equal(l.variables().length, info.numVariables);
@@ -91,7 +103,7 @@ for (const row of expected) {
         fields.clear();
     }
 }
-assert.deepEqual(counts, [2, 16, 2, 4]);
+assert.deepEqual(counts, [2, 16, 2, 4, 2]);
 
 // The documented results: the tetrahedron face 3 takes its own tangents, and
 // the surface fallback returns the area scale.

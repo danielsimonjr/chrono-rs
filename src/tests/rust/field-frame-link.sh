@@ -27,6 +27,9 @@
 #     GetAttachReference (7); SetAttachReferenceInAbsoluteCoords((1, 0, 0),
 #     0.6 rad about y), GetAttachReference (7); Clone and the copy
 #     constructor: their GetAttachReference (7) and GetReactionOnNode (3)
+#  4, case, 1 when GetConstrainedBodyFrame is the body of Initialize,
+#     GetChTime after Update(0.25), the characters that ArchiveOut writes
+#     into a ChArchiveOutJSON, GetReactionOnNode (3) after ArchiveIn
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -39,9 +42,11 @@ cat > "$out/link.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include "chrono/physics/ChBody.h"
 #include "chrono/fea/multiphysics/ChField.h"
 #include "chrono/fea/multiphysics/ChNodeFEAfieldXYZ.h"
+#include "chrono/serialization/ChArchiveJSON.h"
 // The right-hand sides of the three constraints are private members.
 #define private public
 #include "chrono/fea/multiphysics/ChLinkFieldNode.h"
@@ -153,6 +158,19 @@ int main() {
         P(copy.GetAttachReference().pos);
         P(copy.GetAttachReference().rot);
         P(copy.GetReactionOnNode());
+        std::cout << '\n';
+
+        l.Update(0.25, UpdateFlags::UPDATE_ALL);
+        std::ostringstream text;
+        ChArchiveOutJSON json(text);
+        size_t before = text.str().size();
+        l.ArchiveOut(json);
+        std::cout << 4 << ',' << c << ',' << (l.GetConstrainedBodyFrame() == body) << ',' << l.GetChTime() << ','
+                  << text.str().size() - before;
+        std::istringstream source("{}");
+        ChArchiveInJSON in(source);
+        l.ArchiveIn(in);
+        P(l.GetReactionOnNode());
         std::cout << '\n';
     }
 }

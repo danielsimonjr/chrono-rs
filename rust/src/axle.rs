@@ -3,7 +3,8 @@
 //! All dynamical state lives in the regular rigid and shaft systems.
 use crate::{
     coupled::{Coupling, Couplings},
-    joints::Joint,
+    joints::{Joint, Rotation},
+    loads,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::{checkpoint::Train, Shaft},
@@ -166,6 +167,104 @@ fn reference_base(base: &Body, reference: crate::math::Frame) -> Option<Body> {
 
 fn mirror(point: Vec3, side: f64) -> Vec3 {
     Vec3::new(point.x, side * point.y, point.z)
+}
+
+/// The types of ChJoint (ChJoint::Type) that a suspension template may build as a bushing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JointType {
+    Lock,
+    Spherical,
+    Revolute,
+    Universal,
+}
+
+impl JointType {
+    /// The stiffness or damping diagonal of ChJoint::CreateBushing from the linear, rotational and free rotational
+    /// value (BushingData K_lin, K_rot, K_rot_dof or D_lin, D_rot, D_rot_dof): the free rotations of the joint, about
+    /// all axes of a spherical, Z of a revolute and X and Y of a universal, take the free value.
+    pub(crate) fn bushing_matrix(self, [linear, rotation, free]: [f64; 3]) -> loads::Matrix6 {
+        let turn = match self {
+            Self::Lock => [rotation; 3],
+            Self::Spherical => [free; 3],
+            Self::Revolute => [rotation, rotation, free],
+            Self::Universal => [free, free, rotation],
+        };
+        let mut matrix = [[0.; 6]; 6];
+        for i in 0..3 {
+            matrix[i][i] = linear;
+            matrix[i + 3][i + 3] = turn[i];
+        }
+        matrix
+    }
+}
+
+/// ChLinkLockRevolute(body1, body2) about a world axis through a point. The templates choose the X axis of the marker,
+/// which does not change the constraint.
+fn lock_hinge(a: usize, b: usize, point: Vec3, axis: Vec3, bodies: &[Body]) -> Option<Joint> {
+    if !axis.is_finite() || !axis.norm().is_normal() {
+        return None;
+    }
+    let z = axis.normalized();
+    let y = z
+        .cross(if z.x.abs() < 0.6 { Vec3::X } else { Vec3::Y })
+        .normalized();
+    let frame = Frame::new(point, Quat::from_axes(y.cross(z), y, z));
+    Joint::lock_revolute(a, b, frame, bodies)
+}
+
+/// One ChJoint of a template (ChJoint::ChJoint(type, name, body1, body2, frame, bushing data)): without bushing data
+/// the kinematic link of ChJoint::CreateLink (ChLinkLockLock, ChLinkLockRevolute, ChLinkLockSpherical or
+/// ChLinkUniversal on `frame`),
+/// with bushing data a ChLoadBodyBodyBushingGeneric on `frame` with the diagonals of [JointType::bushing_matrix].
+/// Returns the joint ID or the bushing ID ([System::bushing]); the other is None. None when a body or the frame is
+/// invalid.
+pub(crate) fn add_vehicle_joint(
+    trial: &mut System,
+    kind: JointType,
+    [a, b]: [usize; 2],
+    frame: Frame,
+    bushing: Option<&PivotSpec>,
+) -> Option<(Option<usize>, Option<usize>)> {
+    if let Some(data) = bushing {
+        let mount = loads::Bushing::new(
+            a,
+            b,
+            frame,
+            kind.bushing_matrix(data.stiffness),
+            kind.bushing_matrix(data.damping),
+            trial.bodies(),
+        )?;
+        return Some((None, Some(trial.add_bushing(mount)?)));
+    }
+    let joint = match kind {
+        JointType::Revolute => Joint::lock_revolute(a, b, frame, trial.bodies())?,
+        JointType::Spherical => Joint::lock_spherical_frame(a, b, frame, trial.bodies())?,
+        JointType::Universal => {
+            let [x, y] = [Vec3::X, Vec3::Y].map(|v| frame.rotation.rotate(v));
+            Joint::universal(a, b, frame.position, x, y, trial.bodies())?
+        }
+        JointType::Lock => {
+            let mut joint = Joint::weld_at(a, b, frame.position, trial.bodies())?;
+            // ChLinkLockLock::Initialize takes the axes of the frame, Joint::weld_at the world axes.
+            let Joint::Anchored {
+                rotation: Rotation::LockFixed { marker_a, marker_b },
+                ..
+            } = &mut joint
+            else {
+                return None;
+            };
+            if !frame.rotation.norm().is_normal() {
+                return None;
+            }
+            for marker in [marker_a, marker_b] {
+                *marker = (*marker * frame.rotation.normalized()).normalized();
+            }
+            joint
+        }
+    };
+    let id = trial.joints.len();
+    trial.joints.push(joint);
+    Some((Some(id), None))
 }
 
 impl Mount<'_> {
@@ -355,8 +454,9 @@ impl Mount<'_> {
         // `spindleRot * QuatFromAngleX(pi / 2)` (ChDoubleWishbone.cpp:202-205; -pi / 2 for ChMacPhersonStrut.cpp:178),
         // whose Z axis is the hinge. Its rows are the separation in the axes of the support marker and two
         // quaternion components, each clamped on its own at the recovery speed: after a drift that the clamp
-        // saturates they take it back with other velocities than world-axis rows and angle rows. A hinge that is not
-        // the spindle Y axis keeps a revolute about that axis.
+        // saturates they take it back with other velocities than world-axis rows and angle rows. Where toe or camber
+        // turns the hinge away from the spindle Y axis (ChToeBarLeafspringAxle.cpp:303, ChSolidAxle.cpp:327), the
+        // marker takes that axis.
         let along = orientation
             .normalized()
             .rotate(Vec3::Y)
@@ -371,7 +471,7 @@ impl Mount<'_> {
             };
             Joint::lock_revolute(first, second, Frame::new(point, marker), trial.bodies())?
         } else {
-            Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?
+            lock_hinge(spindle, support, point, hinge_axis, trial.bodies())?
         };
         trial.joints.push(hinge);
         Some(Hub {
@@ -444,7 +544,7 @@ impl RigidAxleSpec {
         let (tube, pin) = if let Some(t) = self.tube {
             let id = trial.add_body(mount.component(t.mass, t.inertia, t.com)?);
             let anchor = base.point_to_world(location + t.pin);
-            let joint = Joint::revolute(
+            let joint = lock_hinge(
                 id,
                 chassis,
                 anchor,

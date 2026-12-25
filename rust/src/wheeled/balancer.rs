@@ -193,9 +193,9 @@ impl BalancerSpec {
             }
             body.validate().ok()?;
             let beam = trial.add_body(body);
-            if let Some(pin) = self.bushing {
-                // ChJoint puts the hinge axis along Z. The matrices are
-                // isotropic in the plane across it.
+            // ChJoint puts the hinge axis along Z (ChBalancer.cpp:97-99). The bushing matrices are isotropic in the
+            // plane across it.
+            let joint_frame = {
                 let side = if direction.z.abs() < 0.8 {
                     Vec3::Z
                 } else {
@@ -203,17 +203,20 @@ impl BalancerSpec {
                 };
                 let v = side.cross(direction).normalized();
                 let rotation = Quat::from_axes(v.cross(direction), v, direction);
+                Frame::new(pivot, rotation)
+            };
+            if let Some(pin) = self.bushing {
                 let mount = Bushing::new(
                     beam,
                     chassis.body,
-                    Frame::new(pivot, rotation),
+                    joint_frame,
                     pivot_matrix(pin.stiffness),
                     pivot_matrix(pin.damping),
                     trial.bodies(),
                 )?;
                 return Some((beam, trial.add_bushing(mount)?, 0));
             }
-            let hinge = Joint::revolute(beam, chassis.body, pivot, direction, trial.bodies())?;
+            let hinge = Joint::lock_revolute(beam, chassis.body, joint_frame, trial.bodies())?;
             let limit = Joint::distance_at(
                 beam,
                 chassis.body,

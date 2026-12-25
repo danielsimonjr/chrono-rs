@@ -57,6 +57,28 @@ pub extern "C" fn suspension_add(
         [left, right],
         steering,
         [-1, -1],
+        false,
+    )
+}
+
+/// [suspension_add] with the spec as the compiled C++ reader stores it (SuspensionSpec::with_compiled_quirks).
+#[no_mangle]
+pub extern "C" fn suspension_add_compiled(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> i32 {
+    add(
+        chassis,
+        Vec3::new(x, y, z),
+        [left, right],
+        steering,
+        [-1, -1],
+        true,
     )
 }
 
@@ -84,10 +106,18 @@ pub extern "C" fn suspension_add_on(
         [left, right],
         steering,
         [left_beam, right_beam],
+        false,
     )
 }
 
-fn add(chassis: usize, location: Vec3, spin: [f64; 2], steering: i32, beams: [i32; 2]) -> i32 {
+fn add(
+    chassis: usize,
+    location: Vec3,
+    spin: [f64; 2],
+    steering: i32,
+    beams: [i32; 2],
+    compiled_quirks: bool,
+) -> i32 {
     if steering < -1 || !location.is_finite() || !spin.iter().all(|s| s.is_finite()) {
         return -1;
     }
@@ -101,6 +131,11 @@ fn add(chassis: usize, location: Vec3, spin: [f64; 2], steering: i32, beams: [i3
         INPUT.with_borrow(|bytes| SuspensionSpec::from_json(std::str::from_utf8(bytes).ok()?))
     else {
         return -1;
+    };
+    let spec = if compiled_quirks {
+        spec.with_compiled_quirks()
+    } else {
+        spec
     };
     let link = usize::try_from(steering).ok();
     let axle = WORLD.with_borrow_mut(|world| {

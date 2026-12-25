@@ -1,0 +1,119 @@
+dedion	generic/suspension/DeDionAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+dedion	generic/suspension/DeDionAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+dedion	generic/suspension/DeDionAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+dedion	generic/suspension/DeDionAxle.json	"Damping Coefficient":          16336.2817986669	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 16336.2817986669
+dedion	generic/suspension/DeDionAxle.json	"Degressivity Compression":     3,	
+dedion	generic/suspension/DeDionAxle.json	"Degressivity Expansion":       1	"Preload": 120
+toebar-dedion	generic/suspension/ToeBarDeDionAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+toebar-dedion	generic/suspension/ToeBarDeDionAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+toebar-dedion	generic/suspension/ToeBarDeDionAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+toebar-dedion	generic/suspension/ToeBarDeDionAxle.json	"Damping Coefficient":          20792.69215	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 20792.69215
+toebar-dedion	generic/suspension/ToeBarDeDionAxle.json	"Degressivity Compression":     3,	
+toebar-dedion	generic/suspension/ToeBarDeDionAxle.json	"Degressivity Expansion":       1	"Preload": 120
+leafspring	citybus/suspension/CityBus_LeafspringAxle.json	"Template":                       "LeafspringAxle",	"Template": "LeafspringAxle", "Camber Angle (deg)": 1.5, "Toe Angle (deg)": -0.75,
+leafspring	citybus/suspension/CityBus_LeafspringAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+leafspring	citybus/suspension/CityBus_LeafspringAxle.json	"Damping Coefficient":          76070.3517588	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 76070.3517588
+leafspring	citybus/suspension/CityBus_LeafspringAxle.json	"Degressivity Compression":     3,	
+leafspring	citybus/suspension/CityBus_LeafspringAxle.json	"Degressivity Expansion":       1	"Preload": 120
+toebar-leafspring	citybus/suspension/CityBus_ToeLeafspringAxle.json	"Template":                       "ToeBarLeafspringAxle",	"Template": "ToeBarLeafspringAxle", "Camber Angle (deg)": 1.5, "Toe Angle (deg)": -0.75,
+toebar-leafspring	citybus/suspension/CityBus_ToeLeafspringAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+toebar-leafspring	citybus/suspension/CityBus_ToeLeafspringAxle.json	"Damping Coefficient":          60552	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 60552
+toebar-leafspring	citybus/suspension/CityBus_ToeLeafspringAxle.json	"Degressivity Compression":     3,	
+toebar-leafspring	citybus/suspension/CityBus_ToeLeafspringAxle.json	"Degressivity Expansion":       1	"Preload": 120
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"Damping Coefficient":          16336.2817986669	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 16336.2817986669
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"Degressivity Compression":     3,	
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"Degressivity Expansion":       1	"Preload": 120
+sae-leafspring	uaz/suspension/UAZBUS_RearSAELeafspringAxle.json	"Frontleaf" :	"Shackle Bushing Data": { "Stiffness Linear": 31000000, "Damping Linear": 16000, "Stiffness Rotational": 41000, "Damping Rotational": 210, "DOF": { "Stiffness Linear": 7100, "Damping Linear": 110, "Stiffness Rotational": 310, "Damping Rotational": 17 } }, "Clamp Bushing Data": { "Stiffness Linear": 42000000, "Damping Linear": 21000, "Stiffness Rotational": 52000, "Damping Rotational": 260, "DOF": { "Stiffness Linear": 8200, "Damping Linear": 130, "Stiffness Rotational": 360, "Damping Rotational": 19 } }, "Leafspring Bushing Data": { "Stiffness Linear": 53000000, "Damping Linear": 26000, "Stiffness Rotational": 63000, "Damping Rotational": 310, "DOF": { "Stiffness Linear": 9300, "Damping Linear": 150, "Stiffness Rotational": 410, "Damping Rotational": 23 } }, "Frontleaf" :
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"Damping Coefficient":          16336.2817986669	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 16336.2817986669
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"Degressivity Compression":     3,	
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"Degressivity Expansion":       1	"Preload": 120
+sae-toebar-leafspring	uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json	"Frontleaf" :	"Shackle Bushing Data": { "Stiffness Linear": 34000000, "Damping Linear": 17000, "Stiffness Rotational": 44000, "Damping Rotational": 220, "DOF": { "Stiffness Linear": 7400, "Damping Linear": 115, "Stiffness Rotational": 320, "Damping Rotational": 18 } }, "Clamp Bushing Data": { "Stiffness Linear": 45000000, "Damping Linear": 22000, "Stiffness Rotational": 55000, "Damping Rotational": 270, "DOF": { "Stiffness Linear": 8500, "Damping Linear": 135, "Stiffness Rotational": 370, "Damping Rotational": 20 } }, "Leafspring Bushing Data": { "Stiffness Linear": 56000000, "Damping Linear": 27000, "Stiffness Rotational": 66000, "Damping Rotational": 320, "DOF": { "Stiffness Linear": 9600, "Damping Linear": 155, "Stiffness Rotational": 420, "Damping Rotational": 24 } }, "Frontleaf" :
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"Portal Offset":                0.0	"Portal Offset": 0.045
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"Damping Coefficient":          16336.2817986669	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 16336.2817986669
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"Degressivity Compression":     3,	
+push-pipe	uaz/suspension/UAZBUS_RearPushPipeAxle.json	"Degressivity Expansion":       1	"Preload": 120
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"Portal Offset":                0.0	"Portal Offset": 0.045
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"Damping Coefficient":          16336.2817986669	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 16336.2817986669
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"Degressivity Compression":     3,	
+toebar-push-pipe	uaz/suspension/UAZBUS_FrontPushPipeAxle.json	"Degressivity Expansion":       1	"Preload": 120
+panhard	gclass/suspension/G500_RearAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+panhard	gclass/suspension/G500_RearAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+panhard	gclass/suspension/G500_RearAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+panhard	gclass/suspension/G500_RearAxle.json	"Damping Coefficient":          16336.2817986669	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 16336.2817986669
+panhard	gclass/suspension/G500_RearAxle.json	"Degressivity Compression":     3,	
+panhard	gclass/suspension/G500_RearAxle.json	"Degressivity Expansion":       1	"Preload": 120
+toebar-panhard	gclass/suspension/G500_FrontAxle.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+toebar-panhard	gclass/suspension/G500_FrontAxle.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+toebar-panhard	gclass/suspension/G500_FrontAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+toebar-panhard	gclass/suspension/G500_FrontAxle.json	"Damping Coefficient":          15079.644737231	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 15079.644737231
+toebar-panhard	gclass/suspension/G500_FrontAxle.json	"Degressivity Compression":     3,	
+toebar-panhard	gclass/suspension/G500_FrontAxle.json	"Degressivity Expansion":       1	"Preload": 120
+three-link-axle	MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json	"Template": "SolidThreeLinkAxle",	"Template": "SolidThreeLinkAxle", "Camber Angle (deg)": 1.5, "Toe Angle (deg)": -0.75,
+three-link-axle	MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json	"COM": [ 0, 0, 0 ]	"COM": [0.012, 0.034, -0.021]
+three-link-axle	MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json	"Damping Curve Data":	"Free Length": 0.61, "Spring Curve Data": [[-0.1, -5000], [0, 0], [0.1, 6000]], "Damping Curve Data":
+bellcrank-three-link-axle	MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json	"Template": "SolidBellcrankThreeLinkAxle",	"Template": "SolidBellcrankThreeLinkAxle", "Camber Angle (deg)": 1.5, "Toe Angle (deg)": -0.75,
+bellcrank-three-link-axle	MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json	"COM": [ 0, 0, 0 ]	"COM": [0.012, 0.034, -0.021]
+bellcrank-three-link-axle	MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json	"Damping Curve Data":	"Free Length": 0.61, "Spring Curve Data": [[-0.1, -5000], [0, 0], [0.1, 6000]], "Damping Curve Data":
+solid-axle	generic/suspension/SolidAxle.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
+solid-axle	generic/suspension/SolidAxle.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
+solid-axle	generic/suspension/SolidAxle.json	"COM":                          [0, 0, 0]	"COM": [0.012, 0.034, -0.021]
+solid-axle	generic/suspension/SolidAxle.json	"Damping Coefficient":          22459.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 22459.000
+pinned-axle	generic/suspension/RigidPinnedAxle.json	"COM":                      [0.0, 0.0, 0.0]	"COM": [0.012, 0.034, -0.021]
+primaxx	generic/suspension/HendricksonPRIMAXX.json	"COM": [ 0.0, 0.0, 0.0 ]	"COM": [0.012, 0.034, -0.021]
+primaxx	generic/suspension/HendricksonPRIMAXX.json	"Location Chassis": [ -0.091, 0.400, -0.079 ],	"Mass": 3.1, "Radius": 0.018, "Inertia": [0.07, 0.075, 0.003], "Bushing Data": { "Stiffness Linear": 54000000, "Damping Linear": 26000, "Stiffness Rotational": 83000, "Damping Rotational": 420, "DOF": { "Stiffness Linear": 10500, "Damping Linear": 185, "Stiffness Rotational": 520, "Damping Rotational": 31 } }, "Location Chassis": [ -0.091, 0.400, -0.079 ],
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Camber Angle (deg)": 0	"Camber Angle (deg)": 1.5
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Toe Angle (deg)": 0	"Toe Angle (deg)": -0.75
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Products of Inertia": [ 0, 0, 0 ]	"Products of Inertia": [ -0.003, 0.001, 0.004 ]
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Products of Inertia": [ 0, 0, 0 ]	"Products of Inertia": [ 0.004, -0.003, 0.002 ]
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Products of Inertia": [ 0, 0, 0 ]	"Products of Inertia": [ 0.006, 0.002, -0.005 ]
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Rotational": 0.5e3	"Damping Rotational": 520
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Rotational": 0.5e3	"Damping Rotational": 580
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Stiffness Linear": 0,	"Stiffness Linear": 19000,
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Linear": 0,	"Damping Linear": 270,
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Stiffness Rotational": 0,	"Stiffness Rotational": 830,
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Rotational": 0	"Damping Rotational": 41
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Stiffness Linear": 0,	"Stiffness Linear": 23000,
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Linear": 0,	"Damping Linear": 310,
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Stiffness Rotational": 0,	"Stiffness Rotational": 970,
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Rotational": 0	"Damping Rotational": 53
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Inertia": [ 0.05, 0.05, 0.5 ],	"Inertia": [ 0.05, 0.05, 0.5 ], "Bushing Data": { "Stiffness Linear": 53000000, "Damping Linear": 27000, "Stiffness Rotational": 86000, "Damping Rotational": 430, "DOF": { "Stiffness Linear": 11000, "Damping Linear": 190, "Stiffness Rotational": 540, "Damping Rotational": 33 } },
+wishbone-bushings	hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json	"Damping Coefficient": 19015.5692	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 19015.5692
+wishbone-reduced	hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
+wishbone-reduced	hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
+strut	generic/suspension/MacPhersonStrut.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
+strut	generic/suspension/MacPhersonStrut.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
+strut	generic/suspension/MacPhersonStrut.json	"Damping Coefficient":      22459.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 22459.000
+strut	generic/suspension/MacPhersonStrut.json	"Location Chassis Front":   [0.220, 0.520, -0.156],	"Bushing Data": { "Stiffness Linear": 71000000, "Damping Linear": 33000, "Stiffness Rotational": 120000, "Damping Rotational": 610, "DOF": { "Stiffness Linear": 19000, "Damping Linear": 270, "Stiffness Rotational": 830, "Damping Rotational": 41 } }, "Location Chassis Front": [0.220, 0.520, -0.156],
+strut	generic/suspension/MacPhersonStrut.json	"Location Chassis":         [-0.300, 0.520, -0.059],	"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.045, 0.002], "Bushing Data": { "Stiffness Linear": 53000000, "Damping Linear": 27000, "Stiffness Rotational": 86000, "Damping Rotational": 430, "DOF": { "Stiffness Linear": 11000, "Damping Linear": 190, "Stiffness Rotational": 540, "Damping Rotational": 33 } }, "Location Chassis": [-0.300, 0.520, -0.059],
+multilink	generic/suspension/MultiLink.json	"Camber Angle (deg)":                   0	"Camber Angle (deg)": 1.5
+multilink	generic/suspension/MultiLink.json	"Toe Angle (deg)":                      0	"Toe Angle (deg)": -0.75
+multilink	generic/suspension/MultiLink.json	"Damping Coefficient":          12000.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 12000.000
+multilink	generic/suspension/MultiLink.json	"Location Chassis":             [-0.257, 0.320, -0.116],	"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.038, 0.0018], "Bushing Data": { "Stiffness Linear": 59000000, "Damping Linear": 29000, "Stiffness Rotational": 91000, "Damping Rotational": 440, "DOF": { "Stiffness Linear": 12000, "Damping Linear": 200, "Stiffness Rotational": 580, "Damping Rotational": 36 } }, "Location Chassis": [-0.257, 0.320, -0.116],
+three-link-irs	generic/suspension/ThreeLinkIRS.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
+three-link-irs	generic/suspension/ThreeLinkIRS.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
+three-link-irs	generic/suspension/ThreeLinkIRS.json	"Damping Coefficient":      5000.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 5000.000
+three-link-irs	generic/suspension/ThreeLinkIRS.json	"Location Spindle":         [0.0, 0.9, 0.0]	"Bushing Data Chassis": { "Stiffness Linear": 72000000, "Damping Linear": 36000, "Stiffness Rotational": 110000, "Damping Rotational": 510, "DOF": { "Stiffness Linear": 14000, "Damping Linear": 220, "Stiffness Rotational": 910, "Damping Rotational": 46 } }, "Location Spindle": [0.0, 0.9, 0.0]
+three-link-irs	generic/suspension/ThreeLinkIRS.json	"Location Arm":             [-0.1, 0.9, 0.1],	"Bushing Data Arm": { "Stiffness Linear": 51000000, "Damping Linear": 24000, "Stiffness Rotational": 81000, "Damping Rotational": 390, "DOF": { "Stiffness Linear": 10000, "Damping Linear": 170, "Stiffness Rotational": 490, "Damping Rotational": 29 } }, "Bushing Data Chassis": { "Stiffness Linear": 61000000, "Damping Linear": 29000, "Stiffness Rotational": 92000, "Damping Rotational": 440, "DOF": { "Stiffness Linear": 12500, "Damping Linear": 205, "Stiffness Rotational": 610, "Damping Rotational": 36 } }, "Location Arm": [-0.1, 0.9, 0.1],
+three-link-irs	generic/suspension/ThreeLinkIRS.json	"Location Arm":             [-0.1, 0.9, 0.0],	"Bushing Data Arm": { "Stiffness Linear": 56000000, "Damping Linear": 26000, "Stiffness Rotational": 86000, "Damping Rotational": 415, "DOF": { "Stiffness Linear": 11000, "Damping Linear": 180, "Stiffness Rotational": 545, "Damping Rotational": 31 } }, "Bushing Data Chassis": { "Stiffness Linear": 66000000, "Damping Linear": 33000, "Stiffness Rotational": 97000, "Damping Rotational": 465, "DOF": { "Stiffness Linear": 13500, "Damping Linear": 215, "Stiffness Rotational": 655, "Damping Rotational": 39 } }, "Location Arm": [-0.1, 0.9, 0.0],
+semi-trailing	generic/suspension/SemiTrailingArm.json	"Camber Angle (deg)":               0	"Camber Angle (deg)": 1.5
+semi-trailing	generic/suspension/SemiTrailingArm.json	"Toe Angle (deg)":                  0	"Toe Angle (deg)": -0.75
+semi-trailing	generic/suspension/SemiTrailingArm.json	"Damping Coefficient":      20000.000	"Spring Coefficient": 41000, "Free Length": 0.53, "Damping Coefficient": 20000.000
+semi-trailing	generic/suspension/SemiTrailingArm.json	"Location Spindle":         [0.0, 0.9, 0.0]	"Bushing Data": { "Stiffness Linear": 61000000, "Damping Linear": 31000, "Stiffness Rotational": 140000, "Damping Rotational": 470, "DOF": { "Stiffness Linear": 13000, "Damping Linear": 210, "Stiffness Rotational": 760, "Damping Rotational": 37 } }, "Location Spindle": [0.0, 0.9, 0.0]
+single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Camber Angle (deg)": 0	"Camber Angle (deg)": 1.5
+single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Toe Angle (deg)": 0	"Toe Angle (deg)": -0.75
+single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Products of Inertia": [ 0, 0, 0 ]	"Products of Inertia": [ 0.0011, -0.0007, 0.0004 ]
+single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Products of Inertia": [ 0, 0, 0 ]	"Products of Inertia": [ 0.0021, -0.0013, 0.0009 ]
+single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Location Chassis": [ 0, 0.06, 0 ],	"Bushing Data": { "Stiffness Linear": 67000000, "Damping Linear": 34000, "Stiffness Rotational": 130000, "Damping Rotational": 520, "DOF": { "Stiffness Linear": 15000, "Damping Linear": 230, "Stiffness Rotational": 880, "Damping Rotational": 43 } }, "Location Chassis": [ 0, 0.06, 0 ],
+single-wishbone	gator/json/Gator_SingleWishboneFront.json	"Location Chassis": [ -0.05, 0.21, 0.08 ],	"Mass": 1.4, "Radius": 0.012, "Inertia": [0.012, 0.013, 0.0009], "Bushing Data": { "Stiffness Linear": 56000000, "Damping Linear": 28000, "Stiffness Rotational": 89000, "Damping Rotational": 410, "DOF": { "Stiffness Linear": 11500, "Damping Linear": 195, "Stiffness Rotational": 560, "Damping Rotational": 34 } }, "Location Chassis": [ -0.05, 0.21, 0.08 ],
