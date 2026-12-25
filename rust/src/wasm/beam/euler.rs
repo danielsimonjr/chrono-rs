@@ -108,7 +108,7 @@ pub extern "C" fn euler_section_op(op: u32) -> usize {
     })
 }
 
-fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
+pub(in crate::wasm) fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
     let (placement, rest) = if offset {
         let (&[rotation, cy, cz, sy, sz], tail) = rest.split_first_chunk::<5>()?;
         (

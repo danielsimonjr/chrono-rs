@@ -33964,6 +33964,67 @@ export async function createFfrfReduction(source, { positions, mass, stiffness, 
     return ffrfReductionResult(wasm);
 }
 
+// ChFfrfReduction::Build of ChFfrfReduction.h, or BuildWithRotations with boundaryRotations: true, on a mesh at rest.
+// nodes: { position, rotation (wxyz; a node with rotations), mass, inertia (3 x 3 in node axes), fixed, force, torque,
+// current: { position, rotation } (default: the reference pose) }. elements, by their fields:
+//   { nodes: [4, 8, 10 or 20 ids], young, poisson, density }: a corotational tetrahedron or hexahedron;
+//   { nodes, stiffness, mass, force }: another element with three coordinates per node, matrices row-major;
+//   { nodes: [a, b], up, section, sectionShape: [[[y, z], ...], ...] }: an Euler beam, section as for createEulerFrame.
+// loads and contacts: a node list per load or contact surface; constraints: per row the [node, coordinate] pairs it
+// uses. They are refused on coordinates that are not retained. compiledQuirks: the compiled stiffness of quadratic
+// tetrahedra. Returns the result object of createFfrfReduction; throws with the C++ message for a refused mesh. Limits
+// of createFfrfReduction, and 4096 elements.
+export async function createFfrfReductionFromMesh(source, { nodes, elements, boundary, numModes = 0, gravityShapes = true,
+    boundaryRotations = false, loads = [], contacts = [], constraints = [], compiledQuirks = false }) {
+    const lists = [nodes, elements, boundary, loads, contacts, constraints];
+    check(lists.every(l => Array.isArray(l) && l.length <= 4096) && Number.isInteger(numModes) && numModes >= 0 && numModes <= 256);
+    const list = l => { check(Array.isArray(l) && l.length <= 1 << 16); return [l.length, ...l]; };
+    const quaternion = q => { check(q?.length === 4); return Array.from(q); };
+    const data = [[nodes.length]];
+    for (const { position, rotation, mass = 0, inertia = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], fixed = false, force = [0, 0, 0],
+        torque = [0, 0, 0], current = {}, ...other } of nodes) {
+        check(Object.keys(other).length === 0 && Array.isArray(inertia) && inertia.length === 3 && typeof mass === "number");
+        const reference = [...vector(position), ...quaternion(rotation ?? [1, 0, 0, 0])];
+        const { position: p = position, rotation: r = rotation ?? [1, 0, 0, 0] } = current;
+        data.push([...reference, ...vector(p), ...quaternion(r), rotation === undefined ? 0 : 1, fixed ? 1 : 0, mass,
+            ...inertia.flatMap(vector), ...vector(force), ...vector(torque)]);
+    }
+    data.push([elements.length]);
+    for (const { nodes: ids, ...element } of elements) {
+        if (element.section !== undefined) {
+            const { up, section, sectionShape = [], ...other } = element;
+            check(Object.keys(other).length === 0 && section && typeof section === "object" && Array.isArray(sectionShape));
+            const { offsets, params } = eulerProperties(section, section.ea !== undefined);
+            data.push([2], list(ids), vector(up), offsets, params, [sectionShape.length]);
+            for (const line of sectionShape) {
+                check(Array.isArray(line) && line.every(p => p?.length === 2));
+                data.push([line.length], line.flat());
+            }
+        } else if (element.stiffness !== undefined) {
+            const { stiffness, mass, force, ...other } = element;
+            const n = 3 * ids?.length;
+            check(Object.keys(other).length === 0 && stiffness?.length === n * n && mass?.length === n * n && force?.length === n);
+            data.push([1], list(ids), stiffness, mass, force);
+        } else {
+            const { young, poisson, density, ...other } = element;
+            check(Object.keys(other).length === 0);
+            data.push([0], list(ids), vector([young, poisson, density]));
+        }
+    }
+    for (const items of [loads, contacts]) data.push([items.length], ...items.map(list));
+    data.push([constraints.length]);
+    for (const row of constraints) {
+        check(Array.isArray(row) && row.every(p => p?.length === 2));
+        data.push([row.length], row.flat());
+    }
+    data.push(list(boundary));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...data);
+    if (wasm.ffrf_reduction_mesh(numModes, gravityShapes ? 1 : 0, boundaryRotations ? 1 : 0, compiledQuirks ? 1 : 0) === 0)
+        throw new Error(readText(wasm, wasm.ffrf_reduction_error()));
+    return ffrfReductionResult(wasm);
+}
+
 // ChFfrfReductionResult::ReadFile of ChFfrfReduction.h (ChFfrfComponentFile.cpp): the reduction result held by a
 // component document. name: the file name the messages quote; text: the document (a string or a Uint8Array, at most
 // 4 MiB). Returns the same result object as createFfrfReduction (without the full mass and stiffness, which the

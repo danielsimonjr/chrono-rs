@@ -1,6 +1,6 @@
 mod ancf;
 mod cosserat;
-mod euler;
+pub(super) mod euler;
 mod iga;
 mod parts;
 mod timoshenko;

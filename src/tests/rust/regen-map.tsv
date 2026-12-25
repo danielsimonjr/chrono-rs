@@ -436,6 +436,8 @@ fea-ffrf-nastran.csv	fea-ffrf-nastran		fea-ffrf-nastran.csv
 fea-ffrf-nastran.f06	fea-ffrf-nastran		fea-ffrf-nastran.f06
 fea-ffrf-nastran.op4	fea-ffrf-nastran		fea-ffrf-nastran.op4
 fea-ffrf-nastran.txt	fea-ffrf-nastran		fea-ffrf-nastran.txt
+fea-ffrf-mesh.csv	fea-ffrf-mesh		fea-ffrf-mesh.csv
+fea-ffrf-mesh.txt	fea-ffrf-mesh		fea-ffrf-mesh.txt
 fea-ffrf-reduction.csv	fea-ffrf-reduction		fea-ffrf-reduction.csv
 fea-ffrf-reduction.txt	fea-ffrf-reduction		fea-ffrf-reduction.txt
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv

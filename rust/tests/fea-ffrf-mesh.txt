@@ -1,0 +1,25 @@
+few_boundary	FFRF boundary count is insufficient or exceeds the source node count; retain one xyzrot node or three noncollinear xyz nodes
+no_rotational_boundary	FFRF boundary count is insufficient or exceeds the source node count; retain one xyzrot node or three noncollinear xyz nodes
+fixed_node	FFRF source node 4 is fixed or unsupported
+nonfinite_node	FFRF source node 4 is not at a finite reference position
+moved_node	FFRF source node 4 position differs from reference (1.000000e-06, limit 2.941730e-12)
+turned_node	FFRF source node 2 is not at a finite reference pose
+unlisted_node	FFRF element 10 local node 2 is unlisted or has incompatible coordinates
+coordinates	FFRF element 9 has unsupported coordinates; supported: displacement-only elements and Euler beams
+reference_force	FFRF element 4 has nonzero elastic reference forces (5.000000e-01, limit 1.200000e-05)
+nonfinite_operators	FFRF element 4 has nonfinite operators
+element_rigid	FFRF element 3 stiffness does not annihilate all six rigid motions (7.000000e+00, limit 3.428581e-05)
+offset_mass	FFRF element 0 local node 0 has translation-rotation mass coupling (offset mass center) (2.839372e-03, limit 2.027604e-14)
+boundary_null	FFRF boundary node 2 is null, unlisted, or duplicated
+boundary_duplicate	FFRF boundary node 3 is null, unlisted, or duplicated
+applied_force	FFRF source node 4 has an applied force; make it a boundary node and apply the load in the reduced system
+applied_frame_force	FFRF source node 2 has an applied force; make it a boundary node and apply the load in the reduced system
+applied_torque	FFRF source node 2 has an applied torque on internal rotations; make it a boundary node and apply the load in the reduced system
+applied_boundary_torque	FFRF source node 3 has an applied torque on internal rotations; make it a boundary node and apply the load in the reduced system
+applied_boundary_force	no exception
+load	FFRF source node 5 has attached load 1 on internal coordinates; make it a boundary node and apply the load in the reduced system
+load_on_rotations	FFRF source node 1 has attached load 0 on internal coordinates; make it a boundary node and apply the load in the reduced system
+contact	FFRF source node 8 has contact surface 1 on internal coordinates; make it a boundary node and apply the load in the reduced system
+constraint	FFRF constraint 3 references source node 7 internal coordinates; recreate it on boundary nodes in the reduced system
+boundary_constraint	no exception
+too_many_modes	FFRF requested mode count exceeds the internal coordinate count

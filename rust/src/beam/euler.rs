@@ -163,6 +163,19 @@ pub struct MemberFrames {
     pub current: Quat,
 }
 
+/// The matrices of one member in world axes, as [`Motion::member_operators`] gives them.
+#[derive(Clone, Copy, Debug)]
+pub struct MemberOperators {
+    /// Tangent stiffness, end a then end b, each translation then rotation.
+    pub stiffness: Matrix12,
+    /// Lumped mass in the same order.
+    pub mass: Matrix12,
+    /// Internal loads on the ends; forces in world axes, torques in node axes.
+    pub internal: [Load; 2],
+    /// `GetRefRotation`: the element axes at the assembly.
+    pub reference: Quat,
+}
+
 /// Per-member controls from `ChElementBeamEuler`. The default follows
 /// the rotating element frame and uses the analytical tangent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,39 +505,54 @@ impl Element {
         })
     }
 
-    fn analytic_tangent(&self, r: &Response, dt: f64) -> Matrix12 {
-        let s = &self.section;
-        let tension = if self.options.geometric_stiffness {
-            r.tension
-        } else {
-            0.
-        };
-        let mut tangent = [[0.; 12]; 12];
+    /// `C (elastic K + geometric P Kg) C^T` with the rotations `frames` of the four vectors of the ends.
+    fn rotated_stiffness(
+        &self,
+        frames: &[Quat; 4],
+        tension: f64,
+        elastic: f64,
+        geometric: f64,
+    ) -> Matrix12 {
+        let mut out = [[0.; 12]; 12];
         // C H C^T with three by three rotation blocks. Apply C^T to
         // each column, then rotate the four resulting vectors with C.
         for j in 0..12 {
-            let col = r.frames[j / 3].conjugate().rotate(AXES[j % 3]);
+            let col = frames[j / 3].conjugate().rotate(AXES[j % 3]);
             let component = |i: usize| {
                 (0..3)
                     .map(|a| {
                         let b = 3 * (j / 3) + a;
                         col[a]
-                            * (self.k[i][b] * (dt * dt + dt * s.beta)
-                                + self.geometric[i][b] * tension * dt * dt)
+                            * (self.k[i][b] * elastic + self.geometric[i][b] * tension * geometric)
                     })
                     .sum()
             };
-            for (k, q) in r.frames.iter().enumerate() {
+            for (k, q) in frames.iter().enumerate() {
                 let v = q.rotate(Vec3::new(
                     component(3 * k),
                     component(3 * k + 1),
                     component(3 * k + 2),
                 ));
                 for a in 0..3 {
-                    tangent[3 * k + a][j] = v[a];
+                    out[3 * k + a][j] = v[a];
                 }
             }
         }
+        out
+    }
+
+    fn analytic_tangent(&self, r: &Response, dt: f64) -> Matrix12 {
+        let tension = if self.options.geometric_stiffness {
+            r.tension
+        } else {
+            0.
+        };
+        let mut tangent = self.rotated_stiffness(
+            &r.frames,
+            tension,
+            dt * dt + dt * self.section.beta,
+            dt * dt,
+        );
         if self.options.symmetric_stiffness {
             #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
             for i in 0..12 {
@@ -796,6 +824,43 @@ impl Motion {
             .iter()
             .all(|x| x.is_finite())
             .then_some(eq.tangent)
+    }
+
+    /// Stiffness, mass, internal loads and reference axes of one member at the present pose of the nodes, with the
+    /// translations and the rotations of both ends in world axes (`ComputeKRMmatricesGlobal` and `GetRefRotation`,
+    /// whose rotations are in node axes).
+    pub fn member_operators(&self, element: usize) -> Option<MemberOperators> {
+        let e = self.elements.get(element)?;
+        let r = &self.responses[element];
+        let mut mass = [[0.; 12]; 12];
+        for (end, id) in e.ids.into_iter().enumerate() {
+            let q = self.nodes[id].rotation;
+            for j in 0..6 {
+                let column = q.conjugate().rotate(AXES[j % 3]);
+                for block in 0..2 {
+                    let m = |i: usize| {
+                        let row = &e.mass[3 * block + i][3 * (j / 3)..][..3];
+                        Vec3::new(row[0], row[1], row[2]).dot(column)
+                    };
+                    let v = q.rotate(Vec3::new(m(0), m(1), m(2)));
+                    for i in 0..3 {
+                        mass[6 * end + 3 * block + i][6 * end + j] = v[i];
+                    }
+                }
+            }
+        }
+        let axes = [r.frames[0]; 4];
+        let tension = if e.options.geometric_stiffness {
+            r.tension
+        } else {
+            0.
+        };
+        Some(MemberOperators {
+            stiffness: e.rotated_stiffness(&axes, tension, 1., 1.),
+            mass,
+            internal: r.internal,
+            reference: e.reference,
+        })
     }
 
     pub fn member_nodes(&self, element: usize) -> Option<[usize; 2]> {

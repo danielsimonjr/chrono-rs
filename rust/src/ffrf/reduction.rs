@@ -18,6 +18,9 @@ use crate::{
 };
 use std::fmt;
 
+mod mesh;
+pub use mesh::{SourceElement, SourceMesh, SourceNode};
+
 /// Largest number of FE velocity coordinates of a reduced model (the rows of `Psi`).
 pub const MAX_FULL_COORDINATES: usize = 512;
 /// Largest number of internal (not retained) coordinates, solved densely.
@@ -524,7 +527,8 @@ fn inverse4(a: &[[f64; 4]; 4], det: f64) -> [[f64; 4]; 4] {
     inv
 }
 
-/// `ChFfrfReduction`: Craig–Bampton reduction of an unconstrained, unstressed FE model.
+/// `ChFfrfReduction`: Craig–Bampton reduction of an unconstrained, unstressed FE model, given as matrices or as a
+/// [SourceMesh].
 pub struct Reduction;
 
 impl Reduction {
