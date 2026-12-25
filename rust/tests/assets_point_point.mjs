@@ -83,3 +83,13 @@ rot.update(1);
 const spiral = rot.segments();
 assert.throws(() => rot.update(NaN), RangeError);
 assert.deepEqual(rot.segments(), spiral);
+// Points that overflow in the frame of the shape, and a spiral that does.
+const far = pointPoint.createSegment();
+far.update([1, 2, 3], [4, 5, 6]);
+const kept = far.segments();
+assert.throws(() => far.update([1.7e308, 0, 0], [0, 0, 0], { position: [-1.7e308, 0, 0], rotation: [1, 0, 0, 0] }), RangeError);
+assert.deepEqual([far.segments(), far.getPoint1Abs()], [kept, [1, 2, 3]]);
+const wide = pointPoint.createRotSpring(1e308, 8);
+assert.throws(() => wide.update(1e300), RangeError);
+assert.deepEqual(wide.segments(), [[[0, 0, 0], [0, 0, 0]]]);
+assert.throws(() => pointPoint.createSpring().setGeometryUpdatesDisabled("no"), RangeError);

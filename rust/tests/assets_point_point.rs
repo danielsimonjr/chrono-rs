@@ -131,3 +131,18 @@ fn getters_defaults_and_rejections() {
     assert!(rot.update(f64::NAN).is_none());
     assert_eq!(rot.segments(), before);
 }
+
+#[test]
+fn overflowing_lines_leave_the_shape_unchanged() {
+    let mut s = PointPointShape::segment();
+    s.update(Vec3::X, Vec3::Y, Frame::IDENTITY).unwrap();
+    let kept = s.segments().to_vec();
+    let far = Frame::new(Vec3::X * -1.7e308, Quat::IDENTITY);
+    assert!(s.update(Vec3::X * 1.7e308, Vec3::Y, far).is_none());
+    assert_eq!((s.segments(), s.point1_abs()), (&kept[..], Vec3::X));
+    let mut r = RotSpringShape::new(1e308, 8).unwrap();
+    r.update(1.).unwrap();
+    let kept = r.segments().to_vec();
+    assert!(r.update(1e300).is_none());
+    assert_eq!(r.segments(), kept);
+}

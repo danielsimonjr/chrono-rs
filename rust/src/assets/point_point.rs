@@ -158,7 +158,8 @@ impl PointPointShape {
 
     /// Update(updater, frame): store the absolute end points that C++ reads from the link and
     /// rebuild the line geometry in `frame`, the frame of the visual model. A spring with
-    /// geometry updates disabled keeps its line. None for non-finite input.
+    /// geometry updates disabled keeps its line. None for non-finite input and for a line whose
+    /// points overflow.
     pub fn update(&mut self, point1: Vec3, point2: Vec3, frame: Frame) -> Option<()> {
         let finite = point1.is_finite()
             && point2.is_finite()
@@ -172,7 +173,7 @@ impl PointPointShape {
             frame.inverse_transform_point(point2),
         );
         let segments = match self.kind {
-            PointPointKind::Segment => Some(vec![[a, b]]),
+            PointPointKind::Segment => Some(finite_line(vec![[a, b]])?),
             PointPointKind::Spring {
                 updates_disabled: true,
                 ..
@@ -211,11 +212,13 @@ fn helix(a: Vec3, b: Vec3, radius: f64, resolution: usize, turns: f64) -> Option
         segments.push([frame.transform_point(v1), frame.transform_point(v2)]);
         (phase_a, height_a) = (phase_b, height_b);
     }
-    segments
-        .iter()
-        .flatten()
-        .all(|p| p.is_finite())
-        .then_some(segments)
+    finite_line(segments)
+}
+
+/// The segments, or None when a point overflowed.
+fn finite_line(segments: Vec<[Vec3; 2]>) -> Option<Vec<[Vec3; 2]>> {
+    let ok = segments.iter().flatten().all(|p| p.is_finite());
+    ok.then_some(segments)
 }
 
 /// ChVisualShapeRotSpring: a planar spiral in the XY plane of the RSDA frame on body 1, which
@@ -262,7 +265,7 @@ impl RotSpringShape {
     }
 
     /// Update(rsda, frame) with the angle that C++ reads from ChLinkRSDA::GetAngle. None for a
-    /// non-finite angle.
+    /// non-finite angle and for a spiral whose points overflow.
     pub fn update(&mut self, angle: f64) -> Option<()> {
         if !angle.is_finite() {
             return None;
@@ -271,7 +274,7 @@ impl RotSpringShape {
             Vec::new()
         } else {
             let points = rotational_spring(self.radius, [0., angle], self.resolution);
-            points.windows(2).map(|w| [w[0], w[1]]).collect()
+            finite_line(points.windows(2).map(|w| [w[0], w[1]]).collect())?
         };
         Some(())
     }

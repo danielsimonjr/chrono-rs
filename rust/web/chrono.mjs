@@ -27182,7 +27182,7 @@ export async function createAssetShapes(source) {
                 getRadius: () => pointPointState().v[6],
                 getResolution: () => pointPointState().v[7],
                 getTurns: () => pointPointState().v[8],
-                setGeometryUpdatesDisabled: on => ok(wasm.asset_point_point_disable(Boolean(on))),
+                setGeometryUpdatesDisabled: on => { check(typeof on === "boolean"); ok(wasm.asset_point_point_disable(on)); },
             };
         },
         createRotSpring(radius, resolution = 65) {
