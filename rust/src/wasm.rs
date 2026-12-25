@@ -538,6 +538,7 @@ mod linear;
 mod link_direct;
 mod link_lock;
 mod link_lock_law;
+mod link_mate;
 mod link_rsda;
 mod link_tsda;
 mod links;

@@ -26,7 +26,7 @@ fn kind(value: f64) -> Option<DirectType> {
     })
 }
 
-fn frames(v: &[f64]) -> Option<[Frame; 2]> {
+pub(super) fn frames(v: &[f64]) -> Option<[Frame; 2]> {
     Some([frame(&v[..FRAME_VALUES])?, frame(&v[FRAME_VALUES..])?])
 }
 

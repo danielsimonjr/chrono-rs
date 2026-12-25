@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
 Initialize(body1,body2,absframe)	89	rust/src/beam/euler/hinge.rs Motion::assemble_hinged, Motion::assemble_offset_hinged	createEulerFrame with hinges	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Beam-specific inherited overload with common world frame between two independently rotated nodes. Checked with both centered and offset pivots.
 ChLinkMateRevolute()	328	rust/src/beam/euler/hinge.rs Hinge, Joint::rows + rust/src/beam/chain.rs solve_indexed	createEulerFrame with hinges	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Beam release only. Solve three translations and two relative quaternion constraints, recover post-step reaction on B and transfer moments to both node origins.
-ChLinkMateRevolute(other)	329	missing	missing	missing — No public copy of an active beam joint and solver state.
-Clone()	333	missing	missing	missing — No polymorphic hinge object.
-SetFlipped(bool)	336	missing	missing	missing — Beam end hinge initialized from one common absolute frame.
-IsFlipped()	337	missing	missing	missing — No axis flip flag.
-Initialize(body1,body2,relative,points,directions)	344	missing	missing	missing — No specialized two-origin two-direction beam hinge constructor.
+ChLinkMateRevolute(other)	329	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.
+Clone()	333	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.	missing — n/a: copy of a value type; MateLink derives Clone.
+SetFlipped(bool)	336	rust/src/joints/mate.rs MateLink::set_flipped	createLinkMate setFlipped	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — Before and after Initialize.
+IsFlipped()	337	rust/src/joints/mate.rs MateLink::is_flipped	createLinkMate isFlipped	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — As set.
+Initialize(body1,body2,relative,points,directions)	344	rust/src/joints/mate.rs MateLink::initialize_points	createLinkMate initializePoints	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — On the bodies and in world axes, flipped or not.
 GetRelativeAngle()	354	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::angle	frame.hinge(i).angle	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative rotation vector Z component wrapped to a signed turn.
 GetRelativeAngleDt()	357	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::speed	frame.hinge(i).speed	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative spin projected onto A's current hinge axis.
 GetRelativeAngleDt2()	360	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::acceleration	frame.hinge(i).acceleration	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative acceleration in B's rotating frame projected onto A's hinge axis.
-ArchiveOut(archive)	363	missing	missing	missing — No beam hinge checkpoint export.
-ArchiveIn(archive)	366	missing	missing	missing — No beam hinge checkpoint import.
+ArchiveOut(archive)	363	rust/src/joints/mate.rs MateLink::write_archive	createLinkMate checkpoint	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — A restored joint goes on with the same bits.
+ArchiveIn(archive)	366	rust/src/joints/mate.rs MateLink::read_archive	createLinkMate restore	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — A restored joint goes on with the same bits; damaged records are refused.
 ChLinkMateSpherical()	432	rust/src/joints.rs Joint::lock_spherical (Rotation::LockSpherical)	addLockSpherical(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs (scene 5) — ball joint between two tumbling bodies, displaced after setup; point rows in the axes of marker 2 (world axes at setup, then fixed to body 2) against the compiled class
-ChLinkMateFix	590	rust/src/ancf_core/mesh.rs Link::MateFix in Mesh::step_chrono_implicit (fea::step), between a rotation node and a body	createMixedMesh().addMateLink	rust/tests/fea_mixed_step.rs + rust/tests/fea_mixed_step.mjs replay fea-mixed-mate; rust/src/ancf_core/mesh.rs link_jacobians_are_the_derivatives_of_the_rows checks the rows with offset frames
+ChLinkMateFix	590	rust/src/joints/mate.rs MateLink::fix; rust/src/joints.rs Joint::weld and Joint::mate in a world	createLinkMate (no `constrain`)	rust/tests/link_mate.rs + rust/tests/link_mate.mjs — Eight poses of two turned bodies; the class only holds every movement.
 ChLinkMateFix()	592	rust/src/joints.rs Joint::weld_at (Rotation::LockFixed)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of marker B (world axes at setup, then fixed to body B; arm r_B + C) and the vector part of the relative quaternion, against the compiled class; scenes 6 and 7 exceed the recovery clamp of 0.6 per second with body B turned against the marker axes
 Initialize(body1,body2)	604	rust/src/ancf_core/mesh.rs Mesh::mate_fix_link	createMixedMesh().addMateLink	rust/tests/fea_mixed_step.rs + rust/tests/fea_mixed_step.mjs

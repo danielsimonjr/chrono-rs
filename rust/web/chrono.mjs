@@ -27749,6 +27749,130 @@ export async function createDirectLink(source, options = {}) {
     return link;
 }
 
+const LINK_COORDS = ["x", "y", "z", "rx", "ry", "rz"];
+const ANGLE_SEQUENCES = ["euler-zxz", "cardan-zxy", "cardan-zyx", "cardan-xyz"];
+
+// The motion of a ChLinkMotionImposed as the 31 values of link_mate_create.
+function motionLaws({ position, angles, sequence = "cardan-xyz", ...rest }) {
+    check(Object.keys(rest).length === 0 && position?.length === 3 && angles?.length === 3);
+    const code = ANGLE_SEQUENCES.indexOf(sequence);
+    check(code >= 0);
+    return [code, ...[...position, ...angles].flatMap(modulationArguments)];
+}
+
+// ChLinkMateGeneric between two body frames { position, rotation }: `constrain` names the movements of frame 1 with
+// respect to frame 2 that it holds, of "x", "y", "z", "rx", "ry" and "rz" (all by default). With `revolute: true` a
+// ChLinkMateRevolute, free only about Z. With `motion` { position, angles, sequence } a ChLinkMotionImposed: three laws
+// (constant, ramp or sine modulations) for the position in the axes of frame 2 and three for the angles, in the order "euler-zxz",
+// "cardan-zxy", "cardan-zyx" or "cardan-xyz" (default).
+export async function createLinkMate(source, options = {}) {
+    const { constrain, revolute = false, motion, flipped = false, tangentStiffness = false, compiledQuirks = false } = options;
+    check([revolute, flipped, tangentStiffness, compiledQuirks].every(f => typeof f === "boolean"));
+    check(!revolute || constrain === undefined && motion === undefined);
+    const bits = names => {
+        check(Array.isArray(names) && new Set(names).size === names.length && names.every(n => LINK_COORDS.includes(n)));
+        return names.reduce((m, n) => m | 1 << LINK_COORDS.indexOf(n), 0);
+    };
+    const coords = bits(constrain ?? LINK_COORDS.slice(0, revolute ? 5 : 6));
+    const laws = motion === undefined ? undefined : motionLaws(motion);
+    const wasm = await instantiate(source);
+    const put = values => writeVectors(wasm, wasm.mesh_values, values);
+    if (laws) put(laws);
+    check(wasm.link_mate_create(coords, laws !== undefined));
+    const flag = (op, on) => { check(typeof on === "boolean"); check(wasm.link_mate_flag(op, on)); };
+    const read = () => Array.from(geometryResult(wasm, wasm.link_mate_state()));
+    const frameAt = at => () => { const v = read(); return { position: v.slice(at, at + 3), rotation: v.slice(at + 3, at + 7) }; };
+    const wrenchAt = at => () => { const v = read(); return { force: v.slice(at, at + 3), torque: v.slice(at + 3, at + 6) }; };
+    const multipliers = l => { check(Array.isArray(l) && l.length <= 6 && l.every(Number.isFinite)); put(l); return l.length; };
+    const relative = on => { check(typeof on === "boolean"); return on; };
+    const lawObjects = from => {
+        const v = Array.from(geometryResult(wasm, wasm.link_mate_laws()));
+        return [0, 1, 2].map(i => modulationObject(v.slice(1 + 5 * (from + i), 6 + 5 * (from + i))));
+    };
+    const link = {
+        // Initialize(body1, body2, frame) with one world frame, or with two frames on the bodies when `local`.
+        initialize(body1, body2, frame1, frame2 = frame1, { local = false } = {}) {
+            const on = relative(local);
+            put([body1, body2, frame1, frame2].flatMap(lockFrame));
+            check(wasm.link_mate_initialize(0, on));
+        },
+        // Initialize with a point and the direction of the Z axis of the link frame on each body.
+        initializePoints(body1, body2, { point1, point2, direction1, direction2, local = false }) {
+            const on = relative(local);
+            put([...lockFrame(body1), ...lockFrame(body2), ...[point1, point2, direction1, direction2].flatMap(v => vector(v))]);
+            check(wasm.link_mate_initialize(1, on));
+        },
+        setFlipped(on) { flag(2, on); },
+        isFlipped: () => read()[4] === 1,
+        setDisabled(on) { flag(0, on); },
+        isDisabled: () => read()[2] === 1,
+        setCompiledQuirks(on) { flag(1, on); },
+        getCompiledQuirks: () => read()[3] === 1,
+        setUseTangentStiffness(on) { flag(3, on); },
+        setConstrainedCoords(names) { check(wasm.link_mate_coords(bits(names))); },
+        getConstrainedCoords() { const m = read()[1]; return LINK_COORDS.filter((_, i) => m >> i & 1); },
+        // SetPositionFunction and SetRotationFunction, for a joint made with `motion`.
+        setMotion(motion) { put(motionLaws(motion)); check(wasm.link_mate_set_laws()); },
+        getPositionFunction: () => lawObjects(0),
+        getRotationFunction() {
+            const angles = lawObjects(3);
+            return { angles, sequence: ANGLE_SEQUENCES[geometryResult(wasm, wasm.link_mate_laws())[0]] };
+        },
+        update(time, body1, body2) {
+            check(Number.isFinite(time));
+            put([...lockFrame(body1), ...lockFrame(body2)]);
+            check(wasm.link_mate_update(time));
+        },
+        getNumConstraints: () => read()[0],
+        // The active rows: the violation, the multiplier and the Jacobian (translation in world axes, rotation in body axes).
+        rows() {
+            const v = read();
+            return Array.from({ length: v[0] }, (_, i) => v.slice(59 + 14 * i, 73 + 14 * i))
+                .map(r => ({ violation: r[0], multiplier: r[1], cq1: r.slice(2, 8), cq2: r.slice(8) }));
+        },
+        getFrame1Rel: frameAt(5),
+        getFrame2Rel: frameAt(12),
+        getFrame1Abs: frameAt(19),
+        getFrame2Abs: frameAt(26),
+        getVisualModelFrame: frameAt(33),
+        // The moving frame of an imposed motion in the axes of frame 2.
+        getFrameM2: frameAt(40),
+        // Force and torque on body 1 in link frame 1, on body 2 in link frame 2, after scatterReactions.
+        getReaction1: wrenchAt(47),
+        getReaction2: wrenchAt(53),
+        // IntStateScatterReactions: one multiplier for each active row.
+        scatterReactions(l) { check(wasm.link_mate_scatter(multipliers(l))); },
+        // IntLoadResidual_CqL (12) for the multipliers, IntLoadConstraint_C, within ±recoveryClamp when that is given, and
+        // IntLoadConstraint_Ct.
+        loads(l, { cCqL = 1, c = 1, cCt = 1, recoveryClamp } = {}) {
+            check([cCqL, c, cCt].every(Number.isFinite)
+                && (recoveryClamp === undefined || recoveryClamp >= 0 && recoveryClamp < Infinity));
+            const n = multipliers(l);
+            const v = Array.from(geometryResult(wasm, wasm.link_mate_loads(n, cCqL, c, recoveryClamp ?? -1, cCt)));
+            return { residualCqL: v.slice(0, 12), constraintC: v.slice(12, 12 + n), constraintCt: v.slice(12 + n) };
+        },
+        // LoadKRMMatrices: 12 rows of 12, or null without the tangent stiffness or when disabled.
+        loadKRM(kFactor = 1) {
+            check(Number.isFinite(kFactor));
+            const n = wasm.link_mate_krm(kFactor);
+            if (n === 0) return null;
+            const v = Array.from(geometryResult(wasm, n));
+            return Array.from({ length: 12 }, (_, i) => v.slice(12 * i, 12 * i + 12));
+        },
+        // ArchiveOut and ArchiveIn, with the state of the last update.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_mate_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            put(Array.from(bytes));
+            check(wasm.link_mate_restore(bytes.length));
+        },
+    };
+    link.setFlipped(flipped);
+    link.setUseTangentStiffness(tangentStiffness);
+    link.setCompiledQuirks(compiledQuirks);
+    return link;
+}
+
 // ChLinkTSDA: a spring-damper-actuator between a point of body 1 and a point of body 2. A force functor and an ODE get a
 // sample { time, restLength, length, velocity, states, points }. An ODE is { initialConditions, rhs(sample),
 // jacobian(sample, rhs) }: the first an array or a function that returns one, the last optional (rows of df/dy).

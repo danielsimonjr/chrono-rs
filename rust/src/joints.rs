@@ -1514,6 +1514,7 @@ pub(crate) mod implicit;
 mod link;
 pub(crate) mod lock;
 mod marker;
+mod mate;
 mod motion_imposed;
 mod motor_rotation;
 mod prismatic;
@@ -1533,6 +1534,7 @@ pub use lock::{
     RotRepresentation,
 };
 pub use marker::{LineSegment, LinkParameters, MarkerLink, MarkerRule};
+pub use mate::{MateLink, MotionLaws};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
 pub use motor_rotation::{motor_angle_wrapped, motor_num_turns, RotationSpeedLink};

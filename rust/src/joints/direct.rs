@@ -70,7 +70,7 @@ pub struct DirectLink {
     reaction: Wrench,
 }
 
-fn unit_frame(f: Frame) -> bool {
+pub(super) fn unit_frame(f: Frame) -> bool {
     f.position.is_finite() && f.rotation.is_finite() && (f.rotation.norm() - 1.).abs() <= 1e-10
 }
 
@@ -78,7 +78,7 @@ fn direction(v: Vec3) -> Option<Vec3> {
     (v.is_finite() && v.norm() >= f64::MIN_POSITIVE).then(|| v.normalized())
 }
 
-fn local_frame(body: Frame, f: Frame) -> Frame {
+pub(super) fn local_frame(body: Frame, f: Frame) -> Frame {
     Frame {
         position: body.inverse_transform_point(f.position),
         rotation: (body.rotation.conjugate() * f.rotation).normalized(),
@@ -115,7 +115,7 @@ fn columns(q: Quat) -> [Vec3; 3] {
 }
 
 /// The opposite of the wrench `w` in frame `from`, in frame `to`: how ChLink moves a reaction to the other body.
-fn opposite(w: Wrench, from: Frame, to: Frame) -> Wrench {
+pub(super) fn opposite(w: Wrench, from: Frame, to: Frame) -> Wrench {
     let ([fx, fy, fz], [tx, ty, tz]) = (columns(from.rotation), columns(to.rotation));
     let out = |v: Vec3| -(fx * v.x + fy * v.y + fz * v.z);
     let into = |v: Vec3| Vec3::new(tx.dot(v), ty.dot(v), tz.dot(v));
@@ -634,7 +634,7 @@ impl DirectLink {
     }
 }
 
-fn row(c: f64, move1: Vec3, turn1: Vec3, move2: Vec3, turn2: Vec3) -> Row {
+pub(super) fn row(c: f64, move1: Vec3, turn1: Vec3, move2: Vec3, turn2: Vec3) -> Row {
     let mut out = [c; 13];
     for (i, v) in [move1, turn1, move2, turn2].into_iter().enumerate() {
         out[1 + 3 * i..4 + 3 * i].copy_from_slice(&[v.x, v.y, v.z]);
