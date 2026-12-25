@@ -1,0 +1,281 @@
+sedan	Sedan_BrakeShafts	Name	s	Sedan_BrakeShafts
+sedan	Sedan_BrakeShafts	Type	s	Brake
+sedan	Sedan_BrakeShafts	Template	s	BrakeShafts
+sedan	Sedan_BrakeShafts	Maximum Torque	n	2000
+sedan	Sedan_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+sedan	Sedan_Vehicle	Name	s	Sedan_Vehicle
+sedan	Sedan_Vehicle	Type	s	Vehicle
+sedan	Sedan_Vehicle	Template	s	WheeledVehicle
+sedan	Sedan_Vehicle	Chassis|Input File	s	Sedan_Chassis
+sedan	Sedan_Vehicle	Axles[0]|Suspension Input File	s	Sedan_DoubleWishbone
+sedan	Sedan_Vehicle	Axles[0]|Suspension Location	v	1.3879999999999999,0,0.25
+sedan	Sedan_Vehicle	Axles[0]|Steering Index	n	0
+sedan	Sedan_Vehicle	Axles[0]|Left Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle	Axles[0]|Right Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle	Axles[0]|Left Brake Input File	s	Sedan_BrakeSimple
+sedan	Sedan_Vehicle	Axles[0]|Right Brake Input File	s	Sedan_BrakeSimple
+sedan	Sedan_Vehicle	Axles[1]|Suspension Input File	s	Sedan_MultiLink
+sedan	Sedan_Vehicle	Axles[1]|Suspension Location	v	-1.3879999999999999,0,0.125
+sedan	Sedan_Vehicle	Axles[1]|Left Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle	Axles[1]|Right Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle	Axles[1]|Left Brake Input File	s	Sedan_BrakeSimple
+sedan	Sedan_Vehicle	Axles[1]|Right Brake Input File	s	Sedan_BrakeSimple
+sedan	Sedan_Vehicle	Steering Subsystems[0]|Input File	s	Sedan_RackPinion
+sedan	Sedan_Vehicle	Steering Subsystems[0]|Location	v	1.2,0,0.14000000000000001
+sedan	Sedan_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+sedan	Sedan_Vehicle	Wheelbase	n	2.7759999999999998
+sedan	Sedan_Vehicle	Minimum Turning Radius	n	7.5999999999999996
+sedan	Sedan_Vehicle	Maximum Steering Angle (deg)	n	25
+sedan	Sedan_Vehicle	Driveline|Input File	s	Sedan_Driveline2WD
+sedan	Sedan_Vehicle	Driveline|Suspension Indexes	v	0
+sedan	Sedan_Vehicle_Shafts	Name	s	Sedan_Vehicle_Shafts
+sedan	Sedan_Vehicle_Shafts	Type	s	Vehicle
+sedan	Sedan_Vehicle_Shafts	Template	s	WheeledVehicle
+sedan	Sedan_Vehicle_Shafts	Chassis|Input File	s	Sedan_Chassis
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Suspension Input File	s	Sedan_DoubleWishbone
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Suspension Location	v	1.3879999999999999,0,0.25
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	Sedan_BrakeShafts
+sedan	Sedan_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	Sedan_BrakeShafts
+sedan	Sedan_Vehicle_Shafts	Axles[1]|Suspension Input File	s	Sedan_MultiLink
+sedan	Sedan_Vehicle_Shafts	Axles[1]|Suspension Location	v	-1.3879999999999999,0,0.125
+sedan	Sedan_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	Sedan_Wheel
+sedan	Sedan_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	Sedan_BrakeShafts
+sedan	Sedan_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	Sedan_BrakeShafts
+sedan	Sedan_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	Sedan_RackPinion
+sedan	Sedan_Vehicle_Shafts	Steering Subsystems[0]|Location	v	1.2,0,0.14000000000000001
+sedan	Sedan_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+sedan	Sedan_Vehicle_Shafts	Wheelbase	n	2.7759999999999998
+sedan	Sedan_Vehicle_Shafts	Minimum Turning Radius	n	7.5999999999999996
+sedan	Sedan_Vehicle_Shafts	Maximum Steering Angle (deg)	n	25
+sedan	Sedan_Vehicle_Shafts	Driveline|Input File	s	Sedan_Driveline2WD
+sedan	Sedan_Vehicle_Shafts	Driveline|Suspension Indexes	v	0
+bmw	BMW_E90_Vehicle	Name	s	BMW_E90_Vehicle
+bmw	BMW_E90_Vehicle	Type	s	Vehicle
+bmw	BMW_E90_Vehicle	Template	s	WheeledVehicle
+bmw	BMW_E90_Vehicle	Chassis|Input File	s	BMW_E90_Chassis
+bmw	BMW_E90_Vehicle	Axles[0]|Suspension Input File	s	BMW_E90_MacPhersonStrut
+bmw	BMW_E90_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+bmw	BMW_E90_Vehicle	Axles[0]|Steering Index	n	0
+bmw	BMW_E90_Vehicle	Axles[0]|Antirollbar Input File	s	BMW_E90_AntiRollBarFront
+bmw	BMW_E90_Vehicle	Axles[0]|Antirollbar Location	v	-0.20000000000000001,0,0.10000000000000001
+bmw	BMW_E90_Vehicle	Axles[0]|Left Wheel Input File	s	BMW_E90_FrontWheel
+bmw	BMW_E90_Vehicle	Axles[0]|Right Wheel Input File	s	BMW_E90_FrontWheel
+bmw	BMW_E90_Vehicle	Axles[0]|Left Brake Input File	s	BMW_E90_BrakeShafts
+bmw	BMW_E90_Vehicle	Axles[0]|Right Brake Input File	s	BMW_E90_BrakeShafts
+bmw	BMW_E90_Vehicle	Axles[1]|Suspension Input File	s	BMW_E90_DoubleWishbone
+bmw	BMW_E90_Vehicle	Axles[1]|Suspension Location	v	-2.7571699999999999,0,0
+bmw	BMW_E90_Vehicle	Axles[1]|Antirollbar Input File	s	BMW_E90_AntiRollBarRear
+bmw	BMW_E90_Vehicle	Axles[1]|Antirollbar Location	v	-2.4571700000000001,0,0
+bmw	BMW_E90_Vehicle	Axles[1]|Left Wheel Input File	s	BMW_E90_RearWheel
+bmw	BMW_E90_Vehicle	Axles[1]|Right Wheel Input File	s	BMW_E90_RearWheel
+bmw	BMW_E90_Vehicle	Axles[1]|Left Brake Input File	s	BMW_E90_BrakeShafts
+bmw	BMW_E90_Vehicle	Axles[1]|Right Brake Input File	s	BMW_E90_BrakeShafts
+bmw	BMW_E90_Vehicle	Steering Subsystems[0]|Input File	s	BMW_E90_Steering
+bmw	BMW_E90_Vehicle	Steering Subsystems[0]|Location	v	-0.20000000000000001,0,-0.050000000000000003
+bmw	BMW_E90_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+bmw	BMW_E90_Vehicle	Wheelbase	n	2.7759999999999998
+bmw	BMW_E90_Vehicle	Minimum Turning Radius	n	4.702
+bmw	BMW_E90_Vehicle	Maximum Steering Angle (deg)	n	35.905603443242811
+bmw	BMW_E90_Vehicle	Driveline|Input File	s	BMW_E90_Driveline
+bmw	BMW_E90_Vehicle	Driveline|Suspension Indexes	v	1
+artcar	ARTcar_Vehicle	Name	s	ARTcar_Vehicle
+artcar	ARTcar_Vehicle	Type	s	Vehicle
+artcar	ARTcar_Vehicle	Template	s	WheeledVehicle
+artcar	ARTcar_Vehicle	Chassis|Input File	s	ARTcar_Chassis
+artcar	ARTcar_Vehicle	Axles[0]|Suspension Input File	s	ARTcar_DoubleWishboneFront
+artcar	ARTcar_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+artcar	ARTcar_Vehicle	Axles[0]|Steering Index	n	0
+artcar	ARTcar_Vehicle	Axles[0]|Left Wheel Input File	s	ARTcar_WheelLeft
+artcar	ARTcar_Vehicle	Axles[0]|Right Wheel Input File	s	ARTcar_WheelLeft
+artcar	ARTcar_Vehicle	Axles[0]|Left Brake Input File	s	ARTcar_BrakeShafts
+artcar	ARTcar_Vehicle	Axles[0]|Right Brake Input File	s	ARTcar_BrakeShafts
+artcar	ARTcar_Vehicle	Axles[1]|Suspension Input File	s	ARTcar_DoubleWishboneRear
+artcar	ARTcar_Vehicle	Axles[1]|Suspension Location	v	0,0,0
+artcar	ARTcar_Vehicle	Axles[1]|Left Wheel Input File	s	ARTcar_WheelLeft
+artcar	ARTcar_Vehicle	Axles[1]|Right Wheel Input File	s	ARTcar_WheelLeft
+artcar	ARTcar_Vehicle	Axles[1]|Left Brake Input File	s	ARTcar_BrakeShafts
+artcar	ARTcar_Vehicle	Axles[1]|Right Brake Input File	s	ARTcar_BrakeShafts
+artcar	ARTcar_Vehicle	Steering Subsystems[0]|Input File	s	ARTcar_PitmanArm
+artcar	ARTcar_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+artcar	ARTcar_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+artcar	ARTcar_Vehicle	Wheelbase	n	2.7759999999999998
+artcar	ARTcar_Vehicle	Minimum Turning Radius	n	7.5999999999999996
+artcar	ARTcar_Vehicle	Maximum Steering Angle (deg)	n	25
+artcar	ARTcar_Vehicle	Driveline|Input File	s	ARTcar_Driveline4WD
+artcar	ARTcar_Vehicle	Driveline|Suspension Indexes	v	0,1
+gclass	G500_Vehicle	Name	s	G500_Vehicle
+gclass	G500_Vehicle	Type	s	Vehicle
+gclass	G500_Vehicle	Template	s	WheeledVehicle
+gclass	G500_Vehicle	Chassis|Input File	s	G500_Chassis
+gclass	G500_Vehicle	Axles[0]|Suspension Input File	s	G500_FrontAxle
+gclass	G500_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+gclass	G500_Vehicle	Axles[0]|Steering Index	n	0
+gclass	G500_Vehicle	Axles[0]|Left Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle	Axles[0]|Right Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle	Axles[0]|Left Brake Input File	s	G500_BrakeSimpleFront
+gclass	G500_Vehicle	Axles[0]|Right Brake Input File	s	G500_BrakeSimpleFront
+gclass	G500_Vehicle	Axles[1]|Suspension Input File	s	G500_RearAxle
+gclass	G500_Vehicle	Axles[1]|Suspension Location	v	-2.8500000000000001,0,0
+gclass	G500_Vehicle	Axles[1]|Left Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle	Axles[1]|Right Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle	Axles[1]|Left Brake Input File	s	G500_BrakeSimpleRear
+gclass	G500_Vehicle	Axles[1]|Right Brake Input File	s	G500_BrakeSimpleRear
+gclass	G500_Vehicle	Steering Subsystems[0]|Input File	s	G500_RotaryArm
+gclass	G500_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+gclass	G500_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+gclass	G500_Vehicle	Wheelbase	n	2.2999999999999998
+gclass	G500_Vehicle	Minimum Turning Radius	n	5.7999999999999998
+gclass	G500_Vehicle	Maximum Steering Angle (deg)	n	27
+gclass	G500_Vehicle	Driveline|Input File	s	G500_Driveline4WD
+gclass	G500_Vehicle	Driveline|Suspension Indexes	v	0,1
+gclass	G500_Vehicle	Driveline|Suspension Indexes	V	1,1
+gclass	G500_Vehicle_Shafts	Name	s	G500_Vehicle_Shafts
+gclass	G500_Vehicle_Shafts	Type	s	Vehicle
+gclass	G500_Vehicle_Shafts	Template	s	WheeledVehicle
+gclass	G500_Vehicle_Shafts	Chassis|Input File	s	G500_Chassis
+gclass	G500_Vehicle_Shafts	Axles[0]|Suspension Input File	s	G500_FrontAxle
+gclass	G500_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+gclass	G500_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+gclass	G500_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	G500_BrakeShaftsFront
+gclass	G500_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	G500_BrakeShaftsFront
+gclass	G500_Vehicle_Shafts	Axles[1]|Suspension Input File	s	G500_RearAxle
+gclass	G500_Vehicle_Shafts	Axles[1]|Suspension Location	v	-2.8500000000000001,0,0
+gclass	G500_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	G500_Wheel
+gclass	G500_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	G500_BrakeShaftsRear
+gclass	G500_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	G500_BrakeShaftsRear
+gclass	G500_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	G500_RotaryArm
+gclass	G500_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+gclass	G500_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+gclass	G500_Vehicle_Shafts	Wheelbase	n	2.2999999999999998
+gclass	G500_Vehicle_Shafts	Minimum Turning Radius	n	5.7999999999999998
+gclass	G500_Vehicle_Shafts	Maximum Steering Angle (deg)	n	27
+gclass	G500_Vehicle_Shafts	Driveline|Input File	s	G500_Driveline4WD
+gclass	G500_Vehicle_Shafts	Driveline|Suspension Indexes	v	0,1
+gclass	G500_Vehicle_Shafts	Driveline|Suspension Indexes	V	1,1
+gator	Gator_Vehicle	Name	s	Gator_Vehicle
+gator	Gator_Vehicle	Type	s	Vehicle
+gator	Gator_Vehicle	Template	s	WheeledVehicle
+gator	Gator_Vehicle	Chassis|Input File	s	Gator_Chassis
+gator	Gator_Vehicle	Axles[0]|Suspension Input File	s	Gator_SingleWishbone
+gator	Gator_Vehicle	Axles[0]|Suspension Location	v	0.96999999999999997,0,0
+gator	Gator_Vehicle	Axles[0]|Steering Index	n	0
+gator	Gator_Vehicle	Axles[0]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle	Axles[0]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle	Axles[1]|Suspension Input File	s	Gator_RigidSuspension
+gator	Gator_Vehicle	Axles[1]|Suspension Location	v	-0.96999999999999997,0,0
+gator	Gator_Vehicle	Axles[1]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle	Axles[1]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle	Axles[1]|Left Brake Input File	s	Gator_BrakeSimple
+gator	Gator_Vehicle	Axles[1]|Right Brake Input File	s	Gator_BrakeSimple
+gator	Gator_Vehicle	Steering Subsystems[0]|Input File	s	Gator_RackPinion
+gator	Gator_Vehicle	Steering Subsystems[0]|Location	v	0.92000000000000004,0,0.080000000000000002
+gator	Gator_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+gator	Gator_Vehicle	Wheelbase	n	2.7759999999999998
+gator	Gator_Vehicle	Minimum Turning Radius	n	7.5999999999999996
+gator	Gator_Vehicle	Maximum Steering Angle (deg)	n	25
+gator	Gator_Vehicle	Driveline|Input File	s	Gator_SimpleDriveline
+gator	Gator_Vehicle	Driveline|Suspension Indexes	v	1
+gator	Gator_Vehicle_Shafts	Name	s	Gator_Vehicle_Shafts
+gator	Gator_Vehicle_Shafts	Type	s	Vehicle
+gator	Gator_Vehicle_Shafts	Template	s	WheeledVehicle
+gator	Gator_Vehicle_Shafts	Chassis|Input File	s	Gator_Chassis
+gator	Gator_Vehicle_Shafts	Axles[0]|Suspension Input File	s	Gator_SingleWishbone
+gator	Gator_Vehicle_Shafts	Axles[0]|Suspension Location	v	0.96999999999999997,0,0
+gator	Gator_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+gator	Gator_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_Shafts	Axles[1]|Suspension Input File	s	Gator_RigidSuspension
+gator	Gator_Vehicle_Shafts	Axles[1]|Suspension Location	v	-0.96999999999999997,0,0
+gator	Gator_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	Gator_BrakeShafts
+gator	Gator_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	Gator_BrakeShafts
+gator	Gator_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	Gator_RackPinion
+gator	Gator_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0.92000000000000004,0,0.080000000000000002
+gator	Gator_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+gator	Gator_Vehicle_Shafts	Wheelbase	n	2.7759999999999998
+gator	Gator_Vehicle_Shafts	Minimum Turning Radius	n	7.5999999999999996
+gator	Gator_Vehicle_Shafts	Maximum Steering Angle (deg)	n	25
+gator	Gator_Vehicle_Shafts	Driveline|Input File	s	Gator_SimpleDriveline
+gator	Gator_Vehicle_Shafts	Driveline|Suspension Indexes	v	1
+gator	Gator_Vehicle_RWD	Name	s	Gator_Vehicle_RWD
+gator	Gator_Vehicle_RWD	Type	s	Vehicle
+gator	Gator_Vehicle_RWD	Template	s	WheeledVehicle
+gator	Gator_Vehicle_RWD	Chassis|Input File	s	Gator_Chassis
+gator	Gator_Vehicle_RWD	Axles[0]|Suspension Input File	s	Gator_SingleWishbone
+gator	Gator_Vehicle_RWD	Axles[0]|Suspension Location	v	0.96999999999999997,0,0
+gator	Gator_Vehicle_RWD	Axles[0]|Steering Index	n	0
+gator	Gator_Vehicle_RWD	Axles[0]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD	Axles[0]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD	Axles[1]|Suspension Input File	s	Gator_RigidSuspension
+gator	Gator_Vehicle_RWD	Axles[1]|Suspension Location	v	-0.96999999999999997,0,0
+gator	Gator_Vehicle_RWD	Axles[1]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD	Axles[1]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD	Axles[1]|Left Brake Input File	s	Gator_BrakeSimple
+gator	Gator_Vehicle_RWD	Axles[1]|Right Brake Input File	s	Gator_BrakeSimple
+gator	Gator_Vehicle_RWD	Steering Subsystems[0]|Input File	s	Gator_RackPinion
+gator	Gator_Vehicle_RWD	Steering Subsystems[0]|Location	v	0.92000000000000004,0,0.080000000000000002
+gator	Gator_Vehicle_RWD	Steering Subsystems[0]|Orientation	v	1,0,0,0
+gator	Gator_Vehicle_RWD	Wheelbase	n	2.7759999999999998
+gator	Gator_Vehicle_RWD	Minimum Turning Radius	n	7.5999999999999996
+gator	Gator_Vehicle_RWD	Maximum Steering Angle (deg)	n	25
+gator	Gator_Vehicle_RWD	Driveline|Input File	s	Gator_Driveline2WD
+gator	Gator_Vehicle_RWD	Driveline|Suspension Indexes	v	1
+gator	Gator_Vehicle_RWD_Shafts	Name	s	Gator_Vehicle_RWD_Shafts
+gator	Gator_Vehicle_RWD_Shafts	Type	s	Vehicle
+gator	Gator_Vehicle_RWD_Shafts	Template	s	WheeledVehicle
+gator	Gator_Vehicle_RWD_Shafts	Chassis|Input File	s	Gator_Chassis
+gator	Gator_Vehicle_RWD_Shafts	Axles[0]|Suspension Input File	s	Gator_SingleWishbone
+gator	Gator_Vehicle_RWD_Shafts	Axles[0]|Suspension Location	v	0.96999999999999997,0,0
+gator	Gator_Vehicle_RWD_Shafts	Axles[0]|Steering Index	n	0
+gator	Gator_Vehicle_RWD_Shafts	Axles[0]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD_Shafts	Axles[0]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD_Shafts	Axles[1]|Suspension Input File	s	Gator_RigidSuspension
+gator	Gator_Vehicle_RWD_Shafts	Axles[1]|Suspension Location	v	-0.96999999999999997,0,0
+gator	Gator_Vehicle_RWD_Shafts	Axles[1]|Left Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD_Shafts	Axles[1]|Right Wheel Input File	s	Gator_Wheel
+gator	Gator_Vehicle_RWD_Shafts	Axles[1]|Left Brake Input File	s	Gator_BrakeShafts
+gator	Gator_Vehicle_RWD_Shafts	Axles[1]|Right Brake Input File	s	Gator_BrakeShafts
+gator	Gator_Vehicle_RWD_Shafts	Steering Subsystems[0]|Input File	s	Gator_RackPinion
+gator	Gator_Vehicle_RWD_Shafts	Steering Subsystems[0]|Location	v	0.92000000000000004,0,0.080000000000000002
+gator	Gator_Vehicle_RWD_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+gator	Gator_Vehicle_RWD_Shafts	Wheelbase	n	2.7759999999999998
+gator	Gator_Vehicle_RWD_Shafts	Minimum Turning Radius	n	7.5999999999999996
+gator	Gator_Vehicle_RWD_Shafts	Maximum Steering Angle (deg)	n	25
+gator	Gator_Vehicle_RWD_Shafts	Driveline|Input File	s	Gator_Driveline2WD
+gator	Gator_Vehicle_RWD_Shafts	Driveline|Suspension Indexes	v	1
+citybus	CityBus_Vehicle_Shafts	Name	s	CityBus_Vehicle_Shafts
+citybus	CityBus_Vehicle_Shafts	Type	s	Vehicle
+citybus	CityBus_Vehicle_Shafts	Template	s	WheeledVehicle
+citybus	CityBus_Vehicle_Shafts	Chassis|Input File	s	CityBus_Chassis
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Suspension Input File	s	CityBus_ToeBarLeafspringAxle
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0.54500000000000004
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	CityBus_BrakeShafts
+citybus	CityBus_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	CityBus_BrakeShafts
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Suspension Input File	s	CityBus_LeafspringAxle
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Suspension Location	v	-7.1840000000000002,0,0.54500000000000004
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Wheel Separation	n	0.33528000000000002
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Left Inside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Right Inside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Left Outside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Right Outside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	CityBus_BrakeShafts
+citybus	CityBus_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	CityBus_BrakeShafts
+citybus	CityBus_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	CityBus_RotaryArm
+citybus	CityBus_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0.54500000000000004
+citybus	CityBus_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+citybus	CityBus_Vehicle_Shafts	Wheelbase	n	7.1840000000000002
+citybus	CityBus_Vehicle_Shafts	Minimum Turning Radius	n	13.1
+citybus	CityBus_Vehicle_Shafts	Maximum Steering Angle (deg)	n	27
+citybus	CityBus_Vehicle_Shafts	Driveline|Input File	s	CityBus_Driveline2WD
+citybus	CityBus_Vehicle_Shafts	Driveline|Suspension Indexes	v	1

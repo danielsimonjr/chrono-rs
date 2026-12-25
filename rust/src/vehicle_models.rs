@@ -109,7 +109,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 26] = [
+const TABLES: [&str; 28] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -140,6 +140,8 @@ const TABLES: [&str; 26] = [
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
 const TIR: [(&str, &str); 9] = [
+    include_str!("vehicle_models/cars3-visual.tsv"),
+    include_str!("vehicle_models/cars3-vehicles.tsv"),
     (
         "hmmwv/tire/HMMWV_Pac02Tire.tir",
         include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir"),
@@ -515,7 +517,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 389);
+        assert_eq!(names.len(), 403);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
