@@ -1,4 +1,4 @@
-OPEN: who owns Synchronize/Advance for wheeled vehicles with 3 and 4 axles?
+ANSWERED: models-man extends sync.rs and tandem.rs to N axles and lifts the three wrapper refusals; models-cars3 owns the brake kinds and the analytical driveline.
 
 Lane models-man, branch rust-models-man.
 
