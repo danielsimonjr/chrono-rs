@@ -345,13 +345,12 @@ impl NodeLoad {
 
     /// Move the participants: as many as before, of the same kinds.
     pub fn set_loadables(&mut self, on: Vec<NodeLoadable>) -> Option<()> {
-        // A node class has its number of coordinates, and a body has no nodes.
-        let kind = |l: &NodeLoadable| match l {
-            NodeLoadable::Node(n) => (n.nodes().len(), n.loadable_num_coords_pos_level()),
-            NodeLoadable::Body(b) => (0, b.loadable_num_coords_pos_level()),
+        // The base class compares the sizes; an element can have as many coordinates as a node with gradients.
+        let single = |l: &NodeLoadable| match l {
+            NodeLoadable::Node(n) => n.nodes().len() == 1,
+            NodeLoadable::Body(_) => true,
         };
-        let own = self.load.loadables().iter().map(kind);
-        on.iter().map(kind).eq(own).then_some(())?;
+        on.iter().all(single).then_some(())?;
         self.load.set_loadables(on)
     }
 

@@ -368,6 +368,14 @@ fn refused_node_loads() {
     let slope = NodeLoadable::Node(ElementLoadable::node(slope).unwrap());
     assert!(load.set_loadables(vec![slope]).is_none());
     assert_eq!(load.node().unwrap().value(1), None);
+    // Nor does an element with as many coordinates as the node.
+    let node = FeaNode::xyz_dd(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap();
+    let mut load = NodeLoad::on_node(node, absolute(1.)).unwrap();
+    let face = [Vec3::ZERO, Vec3::X, Vec3::Y].map(at).to_vec();
+    let face = NodeLoadable::Node(ElementLoadable::tetrahedron_face(face).unwrap());
+    assert_eq!(face.loadable_num_coords_vel_level(), 9);
+    assert!(load.set_loadables(vec![face]).is_none());
+    assert_eq!(load.node().unwrap().value(1), Some(Vec3::X));
     assert!(NodeLoad::on_node(at(Vec3::X), absolute(f64::NAN)).is_none());
     assert!(NodeLoad::on_node(at(Vec3::X), spring(1.)).is_none());
     assert!(NodeLoad::between_nodes(at(Vec3::X), at(Vec3::Y), absolute(1.)).is_none());
