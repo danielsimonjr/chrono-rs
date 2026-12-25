@@ -159,6 +159,10 @@ fn builder_replay() {
         surface.add_faces_from_boundary(false).unwrap();
         assert_eq!(surface.faces()[before.len()..], all);
         let list = surface.faces().to_vec();
+        let mut compiled = ModelSurface::new(Some(&m));
+        compiled.add_faces_from_boundary(true).unwrap();
+        assert_eq!(compiled.faces(), faces_from_boundary(&m, true));
+        assert_ne!(compiled.faces(), all);
         surface.set_model(None);
         assert_eq!(surface.faces(), list);
         let again = ModelSurface::with_faces(Some(&m), &list).unwrap();

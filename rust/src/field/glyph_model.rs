@@ -197,9 +197,8 @@ impl GlyphModel {
     /// at every material point when one reads material-point data, with the
     /// values of all properties there. A node takes its position from the
     /// first field where the position extractor finds data, or its reference
-    /// position. At a point, a scalar or vector of the auxiliary data goes
-    /// over one of the material states, and a tensor of the states over one
-    /// of the auxiliary data. None when the point data of an element cannot
+    /// position. At a point, a value of the auxiliary data goes over one of
+    /// the material states. None when the point data of an element cannot
     /// be computed, or above [MAX_GLYPHS].
     ///
     /// `compiled_quirks` repeats three defects of the class.
@@ -272,7 +271,6 @@ impl GlyphModel {
                     };
                     out.push(match mode(x) {
                         GlyphMode::Point if !read => None,
-                        GlyphMode::Tensor => state.or(own),
                         _ => own.or(state),
                     })?;
                 }

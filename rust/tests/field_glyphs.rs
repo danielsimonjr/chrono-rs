@@ -350,6 +350,16 @@ fn defaults_follow_the_documentation() {
     let d = glyphs(&g, &both, false);
     assert_eq!(scalars(&d.properties[0])[13..], [0.; 9]);
     assert_eq!(scalars(&glyphs(&g, &both, true).properties[0])[13..], want);
+    // Of two fields of one kind the later one gives the value at a node.
+    let two = [FieldKind::Temperature; 2];
+    let mut pair = GenericModel::new(&two, &[], false, ElementMatrices(vec![])).unwrap();
+    let node = pair.add_node(Vec3::ZERO).unwrap();
+    for (f, t) in [(0, 280.), (1, 310.)] {
+        let d = pair.node_data_mut(f, node).unwrap();
+        d.set_state_dt(&[t]).unwrap();
+    }
+    let d = glyphs(&pair, &both[..1], false);
+    assert_eq!(scalars(&d.properties[0]), [310.]);
     // A tensor colors by the length of its eigenvalues.
     let strain = VisualExtractor::Point(PointTensor::GreenLagrangeStrain);
     let d = glyphs(&m, &[speed.clone(), strain.clone()], false);
