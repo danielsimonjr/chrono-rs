@@ -1,25 +1,25 @@
 name	line	rust	js	evidence
-class ChApi ChFeeder : public ChPhysicsItem	28	missing — No feeder item	missing	missing — Class not ported; no contact callback imposes a tangential surface velocity on a static part.
-ChFeeder()	30	missing — No feeder item	missing	missing — Not ported.
-ChFeeder(const ChFeeder& other)	31	missing — No feeder item	missing	missing — Not ported.
-~ChFeeder()	32	missing — No feeder item	missing	missing — Not ported.
-Clone() const override	35	missing — No feeder item	missing	missing — Not ported.
-SetFeederObject(std::shared_ptr<ChContactable> mfeeder)	38	missing — No feeder item	missing	missing — Not ported.
-GetFeederObject()	41	missing — No feeder item	missing	missing — Not ported.
-ChFrame<> reference;	43	missing — No feeder item	missing	missing — Not ported.
-double v_x;	44	missing — No feeder item	missing	missing — Not ported.
-double v_y;	45	missing — No feeder item	missing	missing — Not ported.
-double v_z;	46	missing — No feeder item	missing	missing — Not ported.
-double w_x;	47	missing — No feeder item	missing	missing — Not ported.
-double w_y;	48	missing — No feeder item	missing	missing — Not ported.
-double w_z;	49	missing — No feeder item	missing	missing — Not ported.
-SetFeederVibration(ChFrame<> ref, double vx, double vy, double vz, double wx, double wy, double wz)	54	missing — No feeder item	missing	missing — No vibration mode or imposed contact speed.
-GetFeederVibration(ChFrame<>& ref, double& vx, double& vy, double& vz, double& wx, double& wy, double& wz)	57	missing — No feeder item	missing	missing — Not ported.
-GetNumCoordsPosLevel() override	60	missing — No feeder item	missing	missing — Not ported (zero coordinates).
-GetNumCoordsVelLevel() override	63	missing — No feeder item	missing	missing — Not ported (zero coordinates).
-GetNumConstraintsBilateral() override	66	missing — No feeder item	missing	missing — Not ported (zero constraints).
-SupportsCheckpoint() const override	69	missing — No feeder item	missing	missing — Not ported.
-ArchiveOut(ChArchiveOut& archive_out) override	72	missing — No feeder item	missing	missing — Not ported.
-ArchiveIn(ChArchiveIn& archive_in) override	75	missing — No feeder item	missing	missing — Not ported.
-Update(double time, UpdateFlags update_flags) override [private]	80	missing — No feeder item	missing	missing — Not ported.
-IntLoadConstraint_Ct(...) [private]	81	missing — No feeder item	missing	missing — Not ported (contact speed offset).
+class ChApi ChFeeder : public ChPhysicsItem	28	rust/src/physics/feeder.rs Feeder	createSystem world.addFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Four scenes of 300 steps against the compiled feeder at 1e-11.
+ChFeeder()	30	rust/src/physics/feeder.rs Feeder::new	createSystem world.addFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Identity frame and zero speeds (Feeder::new), read back by feederState.
+ChFeeder(const ChFeeder& other)	31	missing — n/a: copy of a value type; Feeder derives Clone and Copy.	missing — n/a: copy of a value type; Feeder derives Clone and Copy.	missing — n/a: copy of a value type; Feeder derives Clone and Copy.
+~ChFeeder()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone() const override	35	missing — n/a: copy of a value type; Feeder derives Clone and Copy.	missing — n/a: copy of a value type; Feeder derives Clone and Copy.	missing — n/a: copy of a value type; Feeder derives Clone and Copy.
+SetFeederObject(std::shared_ptr<ChContactable> mfeeder)	38	rust/src/physics/feeder.rs System::set_feeder_object	createSystem world.configureFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — set_feeder_object moves the feeder to the sphere; a missing body or feeder is refused with the feeder unchanged.
+GetFeederObject()	41	rust/src/physics/feeder.rs Feeder::body	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — The feeder body (Feeder::body) after add_feeder and set_feeder_object.
+ChFrame<> reference;	43	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+double v_x;	44	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+double v_y;	45	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+double v_z;	46	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+double w_x;	47	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+double w_y;	48	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+double w_z;	49	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Private fields read and written through vibration and set_vibration.
+SetFeederVibration(ChFrame<> ref, double vx, double vy, double vz, double wx, double wy, double wz)	54	rust/src/physics/feeder.rs System::set_feeder_vibration; rust/src/physics/feeder.rs Feeder::set_vibration	createSystem world.configureFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — set_feeder_vibration of every scene; a non-unit quaternion or a speed that is not finite is refused with the feeder unchanged.
+GetFeederVibration(ChFrame<>& ref, double& vx, double& vy, double& vz, double& wx, double& wy, double& wz)	57	rust/src/physics/feeder.rs Feeder::vibration	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — The frame and the six speeds read back (Feeder::vibration).
+GetNumCoordsPosLevel() override	60	rust/src/physics/feeder.rs Feeder::NUM_COORDS_POS_LEVEL	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Zero (NUM_COORDS_POS_LEVEL).
+GetNumCoordsVelLevel() override	63	rust/src/physics/feeder.rs Feeder::NUM_COORDS_VEL_LEVEL	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Zero (NUM_COORDS_VEL_LEVEL).
+GetNumConstraintsBilateral() override	66	rust/src/physics/feeder.rs Feeder::NUM_CONSTRAINTS_BILATERAL	createSystem world.feederState	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — Zero (NUM_CONSTRAINTS_BILATERAL).
+SupportsCheckpoint() const override	69	missing — n/a: a solver hook whose work rust/src/physics/checkpoint.rs System::checkpoint does: it returns None for a system with a feeder, as the compiled archive drops the feeder object.	missing — n/a: a solver hook whose work System::checkpoint does.	missing — n/a: a solver hook whose work System::checkpoint does.
+ArchiveOut(ChArchiveOut& archive_out) override	72	missing — n/a: a solver hook whose work rust/src/physics/checkpoint.rs System::checkpoint does: no record holds a feeder; the compiled ArchiveOut omits the feeder object.	missing — n/a: a solver hook whose work System::checkpoint does.	missing — n/a: a solver hook whose work System::checkpoint does.
+ArchiveIn(ChArchiveIn& archive_in) override	75	missing — n/a: a solver hook whose work rust/src/physics/checkpoint.rs System::checkpoint does: no record holds a feeder.	missing — n/a: a solver hook whose work System::checkpoint does.	missing — n/a: a solver hook whose work System::checkpoint does.
+Update(double time, UpdateFlags update_flags) override [private]	80	missing — n/a: a solver hook whose work rust/src/physics/feeder.rs Feeder::contact_ct does: the feeder has no state to update.	missing — n/a: a solver hook whose work Feeder::contact_ct does.	missing — n/a: a solver hook whose work Feeder::contact_ct does.
+IntLoadConstraint_Ct(...) [private]	81	rust/src/physics/feeder.rs Feeder::contact_ct; rust/src/physics/feeder.rs feed (crate-visible)	createSystem world.configureFeeder	rust/tests/core_feeder.rs + rust/tests/core_feeder.mjs — The Ct terms (contact_ct) of both signs of the normal speed, and the compiled overwrite of the normal row with compiled_quirks; the default keeps the gap term (unit tests in feeder.rs).

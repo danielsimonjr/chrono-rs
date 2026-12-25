@@ -182,6 +182,7 @@ core-gravity-update.csv	core-gravity-update		core-gravity-update.csv
 core-inactive-load.csv	core-inactive-load		cpp.csv
 core-sleeping-order.csv	core-sleeping-order		core-sleeping-order.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
+core-feeder.csv	core-feeder		core-feeder.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
 core-collision-switch.csv	core-collision-switch		core-collision-switch.csv

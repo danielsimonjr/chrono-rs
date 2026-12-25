@@ -1343,6 +1343,14 @@ world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], sp
 console.log(world.conveyorState(belt).beltVelocity);
 ```
 
+`physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A system with a feeder has no checkpoint. The [core-feeder](tests/core-feeder.csv) table compares four scenes with the compiled feeder.
+
+```js
+const feeder = world.addFeeder(floor);
+world.configureFeeder(feeder, { vibration: { frame: { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
+    velocity: [0.3, 0, 0.05], angularVelocity: [0, 0, 0] } });
+```
+
 ### Load hooks
 
 `loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; the rigid step of `physics::System` takes its loads through `BodyLoad` and `Bushing`. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.

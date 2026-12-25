@@ -1,0 +1,81 @@
+// Replays rust/tests/core-feeder.csv (src/tests/rust/core-feeder.sh) through Wasm with the tolerance of
+// core_feeder.rs: a sphere on a fixed floor that is the object of a ChFeeder, in a ChSystemNSC, then the getters and
+// rejections of addFeeder, configureFeeder and feederState.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const tolerance = 1e-11;
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("core-feeder.csv", import.meta.url), "utf8");
+const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(table.length, 1200);
+const dt = 1e-3, rest = 0.5 - 1 / 2048;
+// The compiled material holds friction 0.4f, at which the sliding rows saturate.
+const friction = Math.fround(0.4);
+// Start height and vertical speed, linear and angular speed of the vibration of each scene.
+const scenes = [[rest, 0, [0.3, 0.1, 0.05], [0, 0, 0.5]], [0.505, -0.5, [0.3, 0.1, 0.05], [0, 0, 0.5]],
+    [rest, 0, [0.3, 0, -0.05], [0, 0, -0.25]], [rest, 0, [0, 0, 0], [0, 0, 0]]];
+const frame = { position: [0.5, -0.2, 0.1], rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)] };
+
+async function scene([z, vz, velocity, angularVelocity]) {
+    const world = await createSystem(module, [0, 0, -9.81]);
+    world.setJointSolver("chrono-psor");
+    world.setMeshContactMode("auto");
+    world.setNsc({ friction: 0.4, bounceThreshold: 0.15 });
+    const floor = world.addBody({ mass: 1, position: [0, 0, -0.5], fixed: true, box: [8, 8, 1] });
+    world.setMaterial(floor, { friction });
+    world.setCollisionEnvelope(floor, 0.01);
+    world.setMeshBoxMargin(floor, 0);
+    const sphere = world.addBody({ mass: 1, position: [0, 0, z], radius: 0.5, inertia: [0.1, 0.1, 0.1] });
+    world.setMaterial(sphere, { friction });
+    world.setCollisionEnvelope(sphere, 0.01);
+    world.setVelocity(sphere, [0, 0, vz]);
+    const feeder = world.addFeeder(floor);
+    world.configureFeeder(feeder, { vibration: { frame, velocity, angularVelocity }, compiledQuirks: true });
+    return { world, sphere, feeder, floor };
+}
+
+for (const [id, settings] of scenes.entries()) {
+    const { world, sphere } = await scene(settings);
+    const rows = table.filter(r => r[0] === id);
+    assert.equal(rows.length, 300);
+    let worst = 0;
+    for (const [step, row] of rows.entries()) {
+        world.step(dt);
+        assert.deepEqual(row.slice(0, 2), [id, step]);
+        const { position, orientation, velocity, angularVelocity } = world.state(sphere);
+        [...position, ...orientation, ...velocity, ...angularVelocity].forEach((value, k) => {
+            worst = Math.max(worst, Math.abs(value - row[2 + k]));
+        });
+    }
+    console.log(`scene ${id}: largest error ${worst}`);
+    assert.ok(worst <= tolerance, `scene ${id}: ${worst}`);
+}
+
+// Getters, and rejections that leave the feeder unchanged.
+{
+    const { world, feeder, floor, sphere } = await scene(scenes[0]);
+    const state = world.feederState(feeder);
+    assert.deepEqual(state, { object: floor, vibration: { frame, velocity: [0.3, 0.1, 0.05], angularVelocity: [0, 0, 0.5] },
+        compiledQuirks: true, numCoordsPosLevel: 0, numCoordsVelLevel: 0, numConstraintsBilateral: 0 });
+    const before = JSON.stringify(state);
+    assert.throws(() => world.addFeeder(7));
+    assert.throws(() => world.addFeeder(-1));
+    assert.throws(() => world.addFeeder(0.5));
+    assert.throws(() => world.configureFeeder(feeder, { object: 9 }));
+    assert.throws(() => world.configureFeeder(feeder, { speed: 1 }));
+    assert.throws(() => world.configureFeeder(feeder, { vibration: { frame: { position: [0, 0, 0], rotation: [2, 0, 0, 0] },
+        velocity: [0, 0, 0], angularVelocity: [0, 0, 0] } }));
+    assert.throws(() => world.configureFeeder(feeder, { vibration: { frame, velocity: [NaN, 0, 0], angularVelocity: [0, 0, 0] } }));
+    assert.throws(() => world.configureFeeder(feeder, { vibration: { frame, velocity: [0, 0], angularVelocity: [0, 0, 0] } }));
+    assert.throws(() => world.configureFeeder(feeder, { compiledQuirks: 1 }));
+    assert.throws(() => world.configureFeeder(3, { compiledQuirks: false }));
+    assert.throws(() => world.feederState(3));
+    assert.equal(JSON.stringify(world.feederState(feeder)), before);
+    world.configureFeeder(feeder, { object: sphere, compiledQuirks: false });
+    assert.equal(world.feederState(feeder).object, sphere);
+    assert.equal(world.feederState(feeder).compiledQuirks, false);
+}
+console.log("core_feeder: ok");

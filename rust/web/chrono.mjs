@@ -3523,6 +3523,43 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 materialSurface: { friction: d[15], kn: d[16], kt: d[17], gn: d[18], gt: d[19] },
                 beltVelocity: Array.from(d.slice(20, 23)), compiledQuirks: d[23] === 1 };
         },
+        // ChFeeder of the body `object`, with a zero vibration: in the NSC step it sets the tangential speed of the
+        // contacts of that body. Returns the feeder index. A system with a feeder has no checkpoint.
+        addFeeder(object) {
+            check(Number.isInteger(object) && object >= 0 && object <= 0xffffffff);
+            const id = wasm.feeder_add(object);
+            check(id >= 0);
+            return id;
+        },
+        // Settings of a feeder: object (body index), vibration { frame: { position, rotation }, velocity, angularVelocity }
+        // with the speeds in the frame axes, compiledQuirks (true: the normal row loses its gap term, as the compiled
+        // ChFeeder). A refused setting throws with the feeder unchanged.
+        configureFeeder(handle, settings) {
+            check(isArchiveRecord(settings));
+            const f = index(handle, 1024);
+            const { object, vibration, compiledQuirks, ...unknown } = settings;
+            check(!Object.keys(unknown).length);
+            const apply = (op, value = 0, data = [0]) => {
+                writeVectors(wasm, wasm.mesh_values, data);
+                check(wasm.feeder_set(f, op, value) === 0);
+            };
+            if (object !== undefined) { check(Number.isInteger(object) && object >= 0); apply(0, object); }
+            if (vibration !== undefined) {
+                const { frame, velocity, angularVelocity, ...extra } = vibration ?? {};
+                check(!Object.keys(extra).length && frame?.position?.length === 3 && frame.rotation?.length === 4
+                    && velocity?.length === 3 && angularVelocity?.length === 3);
+                apply(1, 0, [...frame.position, ...frame.rotation, ...velocity, ...angularVelocity]);
+            }
+            if (compiledQuirks !== undefined) { check(typeof compiledQuirks === "boolean"); apply(2, +compiledQuirks); }
+        },
+        // The feeder: object, vibration, compiledQuirks and the sizes of its state (all zero).
+        feederState(handle) {
+            const d = geometryResult(wasm, wasm.feeder_state(index(handle, 1024)));
+            return { object: d[0], vibration: { frame: { position: Array.from(d.slice(1, 4)),
+                rotation: Array.from(d.slice(4, 8)) }, velocity: Array.from(d.slice(8, 11)),
+                angularVelocity: Array.from(d.slice(11, 14)) }, compiledQuirks: d[14] === 1,
+                numCoordsPosLevel: d[15], numCoordsVelLevel: d[16], numConstraintsBilateral: d[17] };
+        },
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
         // analytic (Jacobian of the model, else finite differences). Returns the item index.
