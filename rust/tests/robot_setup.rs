@@ -367,7 +367,7 @@ fn operation_space_functions_and_times() {
         (Position::Bezier, Rotation::Squad),
     ];
     for (i, (position, rotation)) in laws.into_iter().enumerate() {
-        let timing = Timing::Single(TimeLaw::Poly345);
+        let timing = [Timing::Single(TimeLaw::Poly345); 2];
         assert!(path.setup(5., &points, position, rotation, timing, None));
         let middle = path.evaluate(2.5);
         assert!(!path.setup(5., &points[..1], position, rotation, timing, None));

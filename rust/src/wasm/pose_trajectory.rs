@@ -9,19 +9,20 @@ thread_local! {
     static TRAJECTORY:RefCell<Option<PoseTrajectory>>=const { RefCell::new(None) };
 }
 
-// Flat xyz + signed wxyz per waypoint, followed by optional leg durations.
+// Flat xyz + signed wxyz per waypoint, followed by optional leg durations. `laws` holds the law of the position plus
+// eight times that of the rotation.
 #[no_mangle]
 pub extern "C" fn pose_trajectory_new(
     n: usize,
     duration: f64,
     position: u32,
     rotation: u32,
-    law: u32,
+    laws: u32,
 ) -> usize {
-    if !(2..=100_000).contains(&n) || law >= 8 {
+    if !(2..=100_000).contains(&n) || laws >= 64 {
         return 0;
     }
-    let Some(path) = DATA.with_borrow_mut(|data| {
+    let accepted = DATA.with_borrow_mut(|data| {
         let manual = match data.len() {
             size if size == 7 * n => None,
             size if size == 8 * n - 1 => Some(&data[7 * n..]),
@@ -38,23 +39,34 @@ pub extern "C" fn pose_trajectory_new(
             *[Position::Line, Position::BSpline2, Position::Bezier].get(position as usize)?;
         let rotation =
             *[Rotation::BSpline1, Rotation::BSpline2, Rotation::Squad].get(rotation as usize)?;
-        let base = [
-            TimeLaw::Linear,
-            TimeLaw::Poly345,
-            TimeLaw::ConstAcc,
-            TimeLaw::Cycloidal,
-        ][law as usize % 4];
-        let timing = if law < 4 {
-            Timing::Single(base)
-        } else {
-            Timing::Piecewise(base)
-        };
-        PoseTrajectory::new(duration, &frames, position, rotation, timing, manual)
-    }) else {
-        return 0;
-    };
-    TRAJECTORY.with(|slot| slot.replace(Some(path)));
-    pose_trajectory_times()
+        let timings = [laws % 8, laws / 8].map(|law| {
+            let base = [
+                TimeLaw::Linear,
+                TimeLaw::Poly345,
+                TimeLaw::ConstAcc,
+                TimeLaw::Cycloidal,
+            ][law as usize % 4];
+            if law < 4 {
+                Timing::Single(base)
+            } else {
+                Timing::Piecewise(base)
+            }
+        });
+        TRAJECTORY.with_borrow_mut(|slot| {
+            let path = slot.get_or_insert_default();
+            path.setup(duration, &frames, position, rotation, timings, manual)
+                .then_some(())
+        })
+    });
+    accepted.map_or(0, |()| pose_trajectory_times())
+}
+
+/// `true` for the next `pose_trajectory_new` as compiled.
+#[no_mangle]
+pub extern "C" fn pose_trajectory_quirks(compiled: bool) {
+    TRAJECTORY.with_borrow_mut(|slot| {
+        slot.get_or_insert_default().set_compiled_quirks(compiled);
+    });
 }
 
 /// `TrajectoryInterpolatorOperationSpace()`: no waypoints and no times.
@@ -131,10 +143,16 @@ pub extern "C" fn pose_trajectory_geometry(u: f64) -> usize {
 }
 
 #[no_mangle]
-pub extern "C" fn pose_trajectory_parameter(time: f64) -> f64 {
+pub extern "C" fn pose_trajectory_parameter(time: f64, rotation: bool) -> f64 {
     TRAJECTORY.with_borrow(|slot| {
         slot.as_ref()
-            .and_then(|path| path.parameter(time))
+            .and_then(|path| {
+                if rotation {
+                    path.rotation_parameter(time)
+                } else {
+                    path.parameter(time)
+                }
+            })
             .unwrap_or(f64::NAN)
     })
 }

@@ -27107,7 +27107,8 @@ export async function createJointTrajectory(source, options = {}) {
     });
 }
 
-// TrajectoryInterpolatorOperationSpace uses one law for both channels.
+// TrajectoryInterpolatorOperationSpace. The law and piecewise options are those of the rotation; positionLaw and
+// positionPiecewise default to them. With compiledQuirks the position takes those of the rotation, as compiled.
 // The path restarts at its first pose at and beyond the sequence end.
 // Without options it is TrajectoryInterpolatorOperationSpace(): no waypoints until setup.
 export async function createPoseTrajectory(source, options) {
@@ -27126,7 +27127,8 @@ export async function createPoseTrajectory(source, options) {
         // GetPositions and GetRotations.
         positions: () => poseWaypoints(wasm).map(row => row.slice(0, 3)),
         rotations: () => poseWaypoints(wasm).map(row => row.slice(3)),
-        // GetPositionFunction and GetRotationFunction at the path coordinate u from 0 to 1; parameter(time) gives u.
+        // GetPositionFunction and GetRotationFunction at the path coordinate u from 0 to 1: parameter(time) and
+        // rotationParameter(time).
         positionAt(u) {
             coordinate(u);
             return Array.from(geometryResult(wasm, wasm.pose_trajectory_geometry(u))).slice(0, 3);
@@ -27135,18 +27137,22 @@ export async function createPoseTrajectory(source, options) {
             coordinate(u);
             return Array.from(geometryResult(wasm, wasm.pose_trajectory_geometry(u))).slice(3);
         },
-        parameter(time) {
-            check(Number.isFinite(time));
-            const u = wasm.pose_trajectory_parameter(time);
-            check(Number.isFinite(u));
-            return u;
-        },
+        // GetPositionSpaceFunction and GetRotationSpaceFunction.
+        parameter: time => poseParameter(wasm, time, false),
+        rotationParameter: time => poseParameter(wasm, time, true),
         evaluate(time) {
             check(Number.isFinite(time));
             const pose = geometryResult(wasm, wasm.pose_trajectory_evaluate(time));
             return { position: Array.from(pose.subarray(0, 3)), rotation: Array.from(pose.subarray(3)) };
         },
     });
+}
+
+function poseParameter(wasm, time, rotation) {
+    check(Number.isFinite(time));
+    const u = wasm.pose_trajectory_parameter(time, rotation);
+    check(Number.isFinite(u));
+    return u;
 }
 
 function poseWaypoints(wasm) {
@@ -27157,12 +27163,18 @@ function poseWaypoints(wasm) {
 
 function setupPoseTrajectory(wasm, options) {
     const { waypoints, duration, durations, position = "line", rotation = "bspline1",
-        law = "linear", piecewise = false, ...rest } = options;
-    check(!Object.keys(rest).length && Number.isFinite(duration) && duration > 0);
+        law = "linear", piecewise = false, positionLaw = law, positionPiecewise = piecewise, compiledQuirks = false,
+        ...rest } = options;
+    check(typeof compiledQuirks === "boolean" && !Object.keys(rest).length && Number.isFinite(duration) && duration > 0);
     const p = ["line", "bspline2", "bezier"].indexOf(position);
     const r = ["bspline1", "bspline2", "squad"].indexOf(rotation);
-    const profile = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(law);
-    check(p >= 0 && r >= 0 && profile >= 0 && typeof piecewise === "boolean");
+    const profile = (name, legs) => {
+        const index = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(name);
+        check(index >= 0 && typeof legs === "boolean");
+        return index + (legs ? 4 : 0);
+    };
+    const laws = profile(positionLaw, positionPiecewise) + 8 * profile(law, piecewise);
+    check(p >= 0 && r >= 0);
     check(Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 100_000);
     const n = waypoints.length;
     const poses = new Float64Array(7 * n);
@@ -27177,7 +27189,8 @@ function setupPoseTrajectory(wasm, options) {
     }
     check(durations === undefined || durations?.length === n - 1);
     writeVectors(wasm, wasm.mesh_values, poses, durations ?? []);
-    check(wasm.pose_trajectory_new(n, duration, p, r, profile + (piecewise ? 4 : 0)));
+    wasm.pose_trajectory_quirks(compiledQuirks);
+    check(wasm.pose_trajectory_new(n, duration, p, r, laws));
 }
 
 // The instance is private and its buffer is allocated just once. Views remain

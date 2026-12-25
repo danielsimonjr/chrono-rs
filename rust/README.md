@@ -1932,9 +1932,13 @@ For a pure rotation, set durations explicitly.
 - `createPoseTrajectory` accepts frame waypoints and combines
   `position` (`line`, `bspline2`, `bezier`) with `rotation` (`bspline1`,
   `bspline2`, `squad`). Use unit quaternions and at least three poses for
-  quadratic splines. Chrono uses the rotation timing law for both channels.
-  Set `piecewise: true` to repeat the profile on each leg. `parameter(t)`
-  returns the curve parameter and `evaluate(t)` returns the pose.
+  quadratic splines. `law` and
+  `piecewise` (the profile repeated on each leg) are those of the rotation;
+  `positionLaw` and `positionPiecewise` default to them. Chrono uses the
+  rotation law for both channels (`TrajectoryInterpolator.cpp:155`):
+  `compiledQuirks: true` gives that. `parameter(t)` and
+  `rotationParameter(t)` return the curve parameters and `evaluate(t)` the
+  pose.
 
 The final boundary is excluded. At the end of the sequence, joint
 displacements return to zero and tool motion returns to its first pose.
