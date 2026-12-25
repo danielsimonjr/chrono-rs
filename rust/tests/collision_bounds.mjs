@@ -29,6 +29,8 @@ for (let i=0; i<24; i+=6) {
         if (kind===3) world.setMeshCylinderMargin(id,margin);
         assert.deepEqual(world.modelBounds(id,true),bounds(row,12));
         assert.deepEqual(world.modelBounds(id),bounds(row,18));
+        const b = bounds(row,18);
+        assert.deepEqual(world.modelCenter(id),b.min.map((v,k)=>(v+b.max[k])/2));
     }
     assert.deepEqual(world.collisionBounds(),bounds(rows[i],24));
 }
@@ -36,6 +38,7 @@ const world = await createSystem(source,zero);
 world.setSpringDamper();
 const bare = world.addBody({position:[100,0,0]});
 assert.equal(world.modelBounds(bare),null);
+assert.equal(world.modelCenter(bare),null);
 assert.deepEqual(world.collisionBounds(),{min:zero,max:zero});
 assert.throws(()=>world.modelBounds(1));
 assert.throws(()=>world.modelBounds(bare,"false"));

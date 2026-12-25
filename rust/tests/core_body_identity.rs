@@ -97,4 +97,11 @@ fn rejected_names_and_snapshots() {
     // A clone of the whole system keeps the identities, as a state snapshot.
     let snapshot = world.clone();
     assert_eq!(snapshot.body(0).unwrap().identifier(), id);
+    // A removed body leaves both searches, as ChAssembly::RemoveBody takes it off the list.
+    assert_eq!(world.search_body("arm"), Some(0));
+    assert!(world.remove_body(0));
+    assert_eq!(
+        (world.search_body("arm"), world.search_body_id(id)),
+        (None, None)
+    );
 }

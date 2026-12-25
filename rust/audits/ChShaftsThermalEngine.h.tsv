@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 ChShaftsThermalEngine()	28	rust/src/shaft/engine.rs Engine::new	train.addEngine	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Uses shaft indices and default constant maps. Native valid checks bounds.
 ChShaftsThermalEngine(const ChShaftsThermalEngine& other)	29	rust/src/shaft/engine.rs Engine::clone	copy.restore(train.checkpoint())	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Deep copies maps with shaft IDs. JS copies whole train via snapshot. No C++ polymorphic clone.
-~ChShaftsThermalEngine()	30	missing	missing	missing — Value ownership. No public destructor.
+~ChShaftsThermalEngine()	30	missing — n/a: destructor; the Train value owns the shafts and links (rust/src/shaft/checkpoint.rs Train)	missing — n/a: destructor; the Train value owns the shafts and links (rust/src/shaft/checkpoint.rs Train)	missing — n/a: destructor; the Train value owns the shafts and links (rust/src/shaft/checkpoint.rs Train)
 Clone() const	33	rust/src/shaft/engine.rs Engine::clone	copy.restore(train.checkpoint())	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Deep copies maps with shaft IDs. JS copies whole train via snapshot. No C++ polymorphic clone.
 SetTorqueCurve(std::shared_ptr<ChFunction> mf)	37	rust/src/shaft/engine.rs Engine::set_torque_curve	train.setTorqueCurve	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Piecewise linear maps held at endpoints. JS getters return copies.
 GetTorqueCurve() const	40	rust/src/shaft/engine.rs Engine.torque	train.engineCurves(id).torque	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Piecewise linear maps held at endpoints. JS getters return copies.
 SetThrottle(double mt)	45	rust/src/shaft/engine.rs Engine::set_throttle	train.setThrottle	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Finite fraction restricted to documented range [0,1].
 GetThrottle() const	48	rust/src/shaft/engine.rs Engine.throttle	train.engineState(id).throttle	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Compared to original C++ at each step.
 IsRotatingBackward() const	52	rust/src/shaft/engine.rs EngineState.backward	train.engineState(id).backward	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Compared to original C++ at each step.
-ArchiveOut(ChArchiveOut& archive_out)	55	missing	missing	missing — No C++ object archive conversion. Train checkpoint includes component maps.
-ArchiveIn(ChArchiveIn& archive_in)	58	missing	missing	missing — No C++ object archive conversion. Train checkpoint includes component maps.
+ArchiveOut(ChArchiveOut& archive_out)	55	rust/src/shaft/checkpoint.rs save_train	train.checkpoint	rust/tests/shaft_archive.rs + rust/tests/shaft_archive.mjs — A train with one item of every kind is written after 40 steps; the copy equals it and steps bit for bit for 60 more.
+ArchiveIn(ChArchiveIn& archive_in)	58	rust/src/shaft/checkpoint.rs load	train.restore	rust/tests/shaft_archive.rs + rust/tests/shaft_archive.mjs — Restored train equal to the saved one; truncated and longer records are rejected and leave the instance unchanged.
 ComputeTorque() [private]	67	rust/src/shaft/engine.rs Engine::evaluate	train.engineState(id).drive	rust/tests/shaft_power.rs + rust/tests/shaft_power.mjs — Scaled signed curve. Separate unthrottled brake contributes to net reaction.
