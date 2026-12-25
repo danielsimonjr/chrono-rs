@@ -192,6 +192,11 @@ impl Corotational {
     }
 
     /// Volume of the corner tetrahedron in m³ (`GetVolume`).
+    /// The ten reference node positions.
+    pub fn reference(&self) -> &[Vec3; 10] {
+        &self.reference
+    }
+
     pub fn volume(&self) -> f64 {
         self.volume
     }

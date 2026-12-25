@@ -6,7 +6,9 @@
 
 use super::{Formulation, Link, SystemSolver};
 use crate::{
+    joints::lock::{cqw_row, lock_jacobians},
     math::{Frame, Quat, Vec3, Wrench},
+    mbd_matrix::gl,
     physics::Body,
     robot::motor::unwrap_turns,
     solver::Constraint,
@@ -350,6 +352,57 @@ impl Anchor {
             return None;
         }
         let [first, second] = [self.link.first, self.link.second];
+        let correction = |c: f64| (c / dt).clamp(-recovery, recovery);
+        let capacity = if bodies[first].fixed || bodies[second].fixed {
+            6
+        } else {
+            12
+        };
+        if matches!(
+            self.link.formulation,
+            Formulation::Lock(_) | Formulation::Prismatic(_) | Formulation::Spherical(_)
+        ) {
+            // The ChLinkLock rows of the general lock joint: X, Y, Z, E1, E2, E3 of its seven lock rows.
+            let frame = |f: Frame| (f.position, f.rotation);
+            let (b1, b2) = (&bodies[first], &bodies[second]);
+            let jac = lock_jacobians(
+                [frame(self.link.local[0]), frame(self.link.local[1])],
+                (b1.position, b1.orientation),
+                (b2.position, b2.orientation),
+                None,
+            );
+            let (gl1, gl2) = (gl(b1.orientation).0, gl(b2.orientation).0);
+            let values = [
+                jac.rel_pos.x,
+                jac.rel_pos.y,
+                jac.rel_pos.z,
+                jac.rel_rot.x,
+                jac.rel_rot.y,
+                jac.rel_rot.z,
+            ];
+            for (i, active) in self.link.mask().into_iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                let row = if i < 3 { i } else { i + 1 };
+                let w1 = cqw_row(&jac.cq1[row], &gl1);
+                let w2 = cqw_row(&jac.cq2[row], &gl2);
+                let block =
+                    |w: [f64; 6]| (Vec3::new(w[0], w[1], w[2]), Vec3::new(w[3], w[4], w[5]));
+                let mut row_jac = Vec::with_capacity(capacity);
+                if !b1.fixed {
+                    let (v, w) = block(w1);
+                    append_block(&mut row_jac, offsets[first], v, w);
+                }
+                if !b2.fixed {
+                    let (v, w) = block(w2);
+                    append_block(&mut row_jac, offsets[second], v, w);
+                }
+                let bias = correction(values[i]) - if i == 5 { 0.5 * command.rate } else { 0. };
+                rows.push(Constraint::bilateral(row_jac, bias));
+            }
+            return Some(());
+        }
         let error = a.position - b.position;
         // Both derivatives use the first anchor. The second marker's axes
         // rotate with body 2, adding the separation to its moment arm.
@@ -362,12 +415,6 @@ impl Anchor {
             arm_b += local_b.rotate(error);
         }
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        let correction = |c: f64| (c / dt).clamp(-recovery, recovery);
-        let capacity = if bodies[first].fixed || bodies[second].fixed {
-            6
-        } else {
-            12
-        };
         let mask = self.link.mask();
         let active = |rows: &[bool]| {
             axes.into_iter()

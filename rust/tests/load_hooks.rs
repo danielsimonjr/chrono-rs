@@ -6,7 +6,7 @@ use chrono_rs::{
         BodyInertiaLoad, BodyLoadable, CenterSpringLoad, LoadContainer, LoadCustom, LoadJacobians,
         LoadModel, PairSpringLoad, LOAD_FD_DELTA,
     },
-    math::Vec3,
+    math::{Quat, Vec3},
 };
 
 const TABLE: &str = include_str!("load-hooks.csv");
@@ -49,14 +49,17 @@ fn body(i: usize) -> BodyLoadable {
     BodyLoadable::new(x, w, acc, ang, info[4] as usize, info[6] == 1.).unwrap()
 }
 
+/// The load of the table, with the body-axes force rows of the compiled class.
 fn inertia() -> BodyInertiaLoad {
-    BodyInertiaLoad::new(
+    let mut load = BodyInertiaLoad::new(
         Vec3::new(0.05, -0.1, 0.2),
         0.7,
         Vec3::new(0.02, 0.03, 0.04),
         Vec3::new(0.002, -0.001, 0.003),
     )
-    .unwrap()
+    .unwrap();
+    load.compiled_quirks = true;
+    load
 }
 
 fn spring() -> CenterSpringLoad {
@@ -364,4 +367,64 @@ fn compiled_quirks_report_the_lumping_error_of_the_last_load() {
     let last = container.load_lumped_mass(&mut md, 0.5).unwrap();
     // The last load added is load 0, the inertia load with off-diagonal mass terms.
     assert!(errors[0] != 0. && (last - errors[0]).abs() < 1e-15);
+}
+
+/// The inertial force of an offset mass on a turned body, `f = m (a + A (α × c + ω × (ω × c)))` in world axes and
+/// `t = m c × Aᵀ a + I α + ω × I ω` in body axes, for the state `x`, `w` and the accelerations `a` (world, then body).
+fn inertial(load: &BodyInertiaLoad, x: &[f64], w: &[f64], a: &[f64]) -> [f64; 6] {
+    let v = |d: &[f64]| Vec3::new(d[0], d[1], d[2]);
+    let turn = Quat::new(x[3], x[4], x[5], x[6]);
+    let tensor = |u: Vec3| {
+        let row = |i: usize| v(&load.inertia[i]).dot(u);
+        Vec3::new(row(0), row(1), row(2))
+    };
+    let (c, om, acc, al) = (load.offset, v(&w[3..]), v(a), v(&a[3..]));
+    let f = (acc + turn.rotate(al.cross(c) + om.cross(om.cross(c)))) * load.mass;
+    let t = c.cross(turn.conjugate().rotate(acc)) * load.mass + tensor(al) + om.cross(tensor(om));
+    [f.x, f.y, f.z, t.x, t.y, t.z]
+}
+
+/// By default the inertia load is the inertial force of the offset mass: `Q` is its part without accelerations, `M`,
+/// `R` and `K` its derivatives and `load_residual_mv` its product with `M`. The compiled class agrees with it only on a
+/// body without a rotation (ChLoadsBody.cpp:221-227, :257-259, :265, :274-276).
+#[test]
+fn the_inertia_load_is_the_inertial_force_of_the_offset_mass() {
+    let mut model = inertia();
+    model.compiled_quirks = false;
+    let b = body(0);
+    let (acc, ang) = ([0.3, 0.1, -0.4], [0.2, -0.5, 0.9]);
+    let a = [acc, ang].concat();
+    let mut load = LoadCustom::new(vec![b], Box::new(model)).unwrap();
+    let (x, w) = (load.state_block_x(), load.state_block_w());
+    load.compute_jacobian(&x, &w).unwrap();
+    let rest = inertial(&model, &x, &w, &[0.; 6]).map(|v| -v);
+    close(load.q(), &rest, 1e-15, "Q");
+    let j = load.jacobians().unwrap();
+    // Central differences of a quadratic (w), linear (a) and trigonometric (x) law.
+    let h = 1e-5;
+    let step =
+        |k: usize, s: f64| -> [f64; 6] { std::array::from_fn(|i| if i == k { s } else { 0. }) };
+    let add =
+        |u: &[f64], d: [f64; 6]| -> Vec<f64> { u.iter().zip(d).map(|(u, d)| u + d).collect() };
+    for k in 0..6 {
+        let column = |side: &dyn Fn(f64) -> [f64; 6], scale: f64| -> [f64; 6] {
+            let (p, m) = (side(scale), side(-scale));
+            std::array::from_fn(|i| (p[i] - m[i]) / (2. * scale))
+        };
+        let of = |m: &[f64]| -> [f64; 6] { std::array::from_fn(|i| m[6 * i + k]) };
+        let m = column(&|s| inertial(&model, &x, &w, &add(&a, step(k, s))), 1.);
+        close(&of(&j.m), &m, 1e-14, &format!("M column {k}"));
+        let r = column(&|s| inertial(&model, &x, &add(&w, step(k, s)), &a), 1.);
+        close(&of(&j.r), &r, 1e-14, &format!("R column {k}"));
+        let moved = |s| b.loadable_state_increment(&b.loadable_state_block_x(), &step(k, s));
+        let stiff = column(&|s| inertial(&model, &moved(s), &w, &a), h);
+        close(&of(&j.k), &stiff, 1e-9, &format!("K column {k}"));
+    }
+    let u = w12();
+    let mut mv = vec![0.; 12];
+    load.load_residual_mv(&mut mv, &u, 1.).unwrap();
+    let product: Vec<f64> = (0..6)
+        .map(|i| (0..6).map(|k| j.m[6 * i + k] * u[k]).sum())
+        .collect();
+    close(&mv[..6], &product, 1e-15, "Mv");
 }

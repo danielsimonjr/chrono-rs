@@ -280,11 +280,11 @@ pub extern "C" fn system_num_threads() -> usize {
 
 /// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`,
 /// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
-/// 16 `CompiledQuirks::revolute_spherical_jacobian`.
+/// 16 `CompiledQuirks::revolute_spherical_jacobian`, 32 `CompiledQuirks::cached_loads`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 31 {
+    if bits > 63 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -293,6 +293,7 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         raw_thread_counts: bits & 4 != 0,
         shaft_sleep_counts_bodies: bits & 8 != 0,
         revolute_spherical_jacobian: bits & 16 != 0,
+        cached_loads: bits & 32 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -453,6 +454,7 @@ mod cam;
 mod camera;
 mod chassis;
 mod checkpoint;
+mod checkpoint_block;
 mod chrono_archive;
 mod chrono_checkpoint;
 mod cms;
@@ -495,8 +497,10 @@ mod fea_contact;
 mod fea_link;
 mod fea_lu;
 mod fea_node;
+mod fea_sections;
 mod fea_step;
 mod fea_terrain;
+mod feeder;
 mod ffrf;
 mod field_heat;
 mod field_nodes;
@@ -529,6 +533,7 @@ mod joint_trajectory;
 mod kirchhoff;
 mod line_path;
 mod linear;
+mod link_lock;
 mod links;
 mod load_hooks;
 mod loads;

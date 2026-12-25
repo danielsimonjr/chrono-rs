@@ -24,6 +24,8 @@ const config = { closed: true, lookahead: 2.5, gains: [.65, .125, .03125] };
 for (const rear of [false, true]) {
     const loop = await createPathSteering(source, curve(rear), { ...config, rear, lookahead: rear ? -2.5 : 2.5 });
     const speed = await createPid(source, .4, .125, .03125);
+    // GetOutput without limits, on a copy made through clone().
+    const rawSpeed = await speed.clone();
     assert.equal(loop.trackedSegment(), 0);
     const transitions = [];
     let previous = 0;
@@ -36,6 +38,7 @@ for (const rear of [false, true]) {
         if (row[2]) {
             loop.reset(pose);
             speed.reset();
+            rawSpeed.reset();
         }
         if (rear ? i === 28 : i === 14 || i === 59) {
             assert.equal(loop.trackedSegment(), previous);
@@ -45,6 +48,8 @@ for (const rear of [false, true]) {
         }
         const { sentinel, target, error, raw, steering } = loop.advance(pose, row[4]);
         const clipped = speed.updateLimited(row[12], time);
+        const unlimited = rawSpeed.update(row[12], time);
+        assert.ok(Math.abs(unlimited - row[22]) < 1e-11, `GetOutput at step ${i}: ${unlimited}`);
         const actual = [...sentinel, ...target, error, raw, steering, speed.output(), clipped];
         actual.forEach((value, j) => assert.ok(Math.abs(value - row[13 + j]) < 1e-11,
             [rear, i, j, value, row[13 + j]].join(",")));
@@ -64,6 +69,16 @@ const fresh = await createPathSteering(source, curve(true), config);
 const rotation = [1, 0, 0, 0];
 loop.advance({ position: [9.5, 2, 0], rotation }, .125);
 assert.equal(loop.trackedSegment(), 0);
+// A clone in the middle of a history goes on as the original and then on its own.
+const original = await createPid(source, .4, .125, .03125);
+original.update(1, 0);
+original.update(.5, .25);
+const copy = await original.clone();
+assert.deepEqual(copy.terms(), original.terms());
+assert.equal(copy.update(-.25, .5), original.update(-.25, .5));
+copy.reset();
+assert.notDeepEqual(copy.terms(), original.terms());
+
 const distant = { position: [-14.5, -2, 0], rotation };
 loop.reset(distant);
 fresh.reset(distant);

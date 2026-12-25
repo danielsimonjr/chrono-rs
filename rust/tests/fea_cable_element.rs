@@ -22,6 +22,7 @@ use chrono_rs::{
     beam::ancf::{
         cable_shape, cable_shape_derivatives, cable_shape_derivatives2, CableElement, CableSection,
     },
+    fea::element_traits::BeamElement,
     math::Vec3,
 };
 
@@ -218,6 +219,9 @@ fn cable_element_matches_chrono() {
                 assert_eq!(row.len(), 160);
                 c.group("length", &[e.rest_length()], &row[2..3], CLOSED);
                 c.group("density", &[e.linear_density()], &row[3..4], CLOSED);
+                // ChElementBeam::GetMass: length times area times density.
+                c.group("mass", &[BeamElement::mass(e)], &[row[2] * row[3]], CLOSED);
+                assert_eq!(BeamElement::rest_length(e), e.rest_length());
                 c.group("M", e.mass_matrix().as_flattened(), &row[4..148], CLOSED);
                 let g = e.gravity_forces(Vec3::new(0.2, -9.81, 0.3)).unwrap();
                 c.group("Fg", &g, &row[148..160], CLOSED);
@@ -259,6 +263,9 @@ fn cable_element_matches_chrono() {
                     &row[7..11],
                     CLOSED,
                 );
+                // EvaluateSectionDisplacement: zero for the cable, as in C++.
+                assert_eq!(e.section_displacement(row[3]), Some([Vec3::ZERO; 2]));
+                assert_eq!(BeamElement::section_frame(e, row[3], q), Some((p, rot)));
                 let lv = e.section_velocity(row[3], v).unwrap();
                 c.group("velocity", &[lv.x, lv.y, lv.z], &row[11..14], CLOSED);
                 let strain = e.section_strain(row[3], q).unwrap();

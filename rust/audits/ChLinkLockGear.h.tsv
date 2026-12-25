@@ -1,23 +1,23 @@
 name	line	rust	js	evidence
 ChLinkLockGear()	52	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Ten scenes; markers placed at construction, where the C++ needs a ChSystem::Update call before the first step.
-ChLinkLockGear(const ChLinkLockGear& other)	53	rust/src/joints/gear.rs GearState (Copy)	missing	rust/tests/joint_lock_gear.rs (not named) — Value copy compared after a checkpoint round trip.
-~ChLinkLockGear()	54	missing	missing	missing — Rust and Wasm own the system lifetime.
-Clone()	57	rust/src/joints/gear.rs GearState (Copy)	missing	missing — No virtual clone API.
+ChLinkLockGear(const ChLinkLockGear& other)	53	missing — n/a: copy of a value type; GearState derives Copy.	missing — n/a: copy of a value type; GearState derives Copy.	missing — n/a: copy of a value type; GearState derives Copy.
+~ChLinkLockGear()	54	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone()	57	missing — n/a: copy of a value type; GearState derives Copy.	missing — n/a: copy of a value type; GearState derives Copy.	missing — n/a: copy of a value type; GearState derives Copy.
 Update(double time, UpdateFlags update_flags)	60	rust/src/joints/gear.rs GearState::update, Joint::advance_gear	step	rust/tests/joint_lock_gear.rs (not named) + rust/tests/joint_lock_gear.mjs (not named) — Rotations, radii, marker frames, flank, phase and shaft shift after every step, in ten scenes that reach every branch of the update.
-GetTransmissionRatio()	64	rust/src/joints/gear.rs GearSpec::ratio	missing	missing — The ratio is an input; no getter on the joint.
+GetTransmissionRatio()	64	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear spec.ratio)	linkParameters().transmissionRatio	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Positive for inner and outer gears.
 SetTransmissionRatio(double mset)	68	rust/src/joints/gear.rs GearSpec::ratio (absolute value)	addLockGear ratio	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Ratios 0.5, 0.25, 0.8 and 1.5; a negative ratio is stored as its absolute value.
 SetTransmissionRatio(double mz1, double mz2)	72	missing	missing	missing — Pass mz1 / mz2 as the ratio.
-GetPressureAngle()	75	rust/src/joints/gear.rs GearSpec::pressure_angle	missing	missing — Input only.
+GetPressureAngle()	75	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear spec.pressure_angle)	linkParameters().pressureAngle	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Radians.
 SetPressureAngle(double mset)	78	rust/src/joints/gear.rs GearSpec::pressure_angle	addLockGear pressureAngle	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Turned by the transpose of SetFromCardanAnglesXYZ on the flank of the reaction of the step before; flips at the torque reversal.
-GetPitchAngle()	81	rust/src/joints/gear.rs GearSpec::helix_angle	missing	missing — Input only.
+GetPitchAngle()	81	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear spec.helix_angle)	linkParameters().pitchAngle	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Radians.
 SetPitchAngle(double mset)	84	rust/src/joints/gear.rs GearSpec::helix_angle	addLockGear helixAngle	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Helix angle 0.2 in the internal gear scene; its sign mutation fails.
 GetPhase()	87	rust/src/joints/gear.rs GearReport::phase	gearReport().phase	rust/tests/joint_lock_gear.rs — Phase after the automatic setup, constant over the steps.
 SetPhase(double mset)	90	rust/src/joints/gear.rs GearSpec::phase	addLockGear phase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Fixed phase 0.2 from a misaligned start: the correction saturates at 45 degrees.
 SetPhaseAutomatically()	95	rust/src/joints/gear.rs GearSpec::automatic_phase	addLockGear automaticPhase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Phase taken at the first update.
-GetEpicyclic()	98	rust/src/joints/gear.rs GearSpec::epicyclic	missing	missing — Input only.
+GetEpicyclic()	98	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear spec.epicyclic)	linkParameters().epicyclic	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Inner teeth on the bigger wheel.
 SetEpicyclic(bool mset)	101	rust/src/joints/gear.rs GearSpec::epicyclic	addLockGear epicyclic	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Internal gear radii and the inverted flank rule; ratio one (division by tau - 1 = 0 in the C++) rejected.
 SetEnforcePhase(bool mset)	112	rust/src/joints/gear.rs GearSpec::enforce_phase	addLockGear enforcePhase	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Phase loop stable as in the C++; a halved correction fails.
-GetEnforcePhase()	114	rust/src/joints/gear.rs GearSpec::enforce_phase	missing	missing — Input only.
+GetEnforcePhase()	114	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear spec.enforce_phase)	linkParameters().enforcePhase	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — Phase check flag.
 GetRotation1()	117	rust/src/joints/gear.rs GearReport::rotations	gearReport().rotations	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Total rotation unwrapped against the last update.
 GetRotation2()	120	rust/src/joints/gear.rs GearReport::rotations	gearReport().rotations	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Including the branch jumps of the bevel scene.
 ResetRotations()	123	missing	missing	missing — No reset of the counted turns.
@@ -25,12 +25,12 @@ GetRadius1()	126	rust/src/joints/gear.rs GearReport::radii	gearReport().radii	ru
 GetRadius2()	129	rust/src/joints/gear.rs GearReport::radii	gearReport().radii	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Spur, internal and bevel radii, negative with bevel shafts toward the apex.
 GetFrameShaft1()	133	rust/src/joints/gear.rs GearReport::shaft_a (position)	gearReport().shaftA	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Shaft moved onto the contact plane once, and at every step with bevel shafts toward the apex.
 SetFrameShaft1(ChFrame<double> mf)	140	rust/src/joints/gear.rs Joint::lock_gear shaft_a	addLockGear shaftA	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Given as a world pose at construction.
-GetFrameShaft2()	144	missing	missing	missing — Shaft 2 is an input and does not move.
+GetFrameShaft2()	144	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear frames)	linkParameters().frames	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — frames[1], shaft 2 in the axes of B.
 SetFrameShaft2(ChFrame<double> mf)	148	rust/src/joints/gear.rs Joint::lock_gear shaft_b	addLockGear shaftB	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rotated shaft 2 of the bevel scene.
-GetDirShaft1()	151	missing	missing	missing — Not exposed; used inside the update.
-GetDirShaft2()	154	missing	missing	missing — Not exposed; used inside the update.
-GetPosShaft1()	157	missing	missing	missing — Not exposed; used inside the update.
-GetPosShaft2()	160	missing	missing	missing — Not exposed; used inside the update.
+GetDirShaft1()	151	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear directions)	linkParameters().directions	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — directions[0], world axes.
+GetDirShaft2()	154	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear directions)	linkParameters().directions	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — directions[1], world axes.
+GetPosShaft1()	157	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear positions)	linkParameters().positions	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — positions[0], world axes.
+GetPosShaft2()	160	rust/src/joints/marker.rs Joint::link_parameters (LinkParameters::Gear positions)	linkParameters().positions	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — positions[1], world axes.
 SetTeethCompliant(bool mset, double mstiffness = 1e4, double mdamping = 1.0)	164	missing	missing	missing — Compliant teeth are not ported.
 SetTeethRigid()	167	rust/src/joints/gear.rs (rigid teeth only)	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — The only mode.
 IsTeethCompliant()	170	missing	missing	missing — Compliant teeth are not ported.
@@ -44,7 +44,7 @@ IntLoadResidual_F(const unsigned int off,	205	missing	missing	missing — Compli
 IntLoadConstraint_C(const unsigned int off,	212	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs (not named) + rust/tests/joint_lock_gear.mjs (not named) — Rigid teeth: the residual of the X row, clamped at the recovery speed.
 IntLoadResidual_CqL(const unsigned int off_L,	220	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs (not named) + rust/tests/joint_lock_gear.mjs (not named) — Rigid teeth: the Jacobian of the X row with rigid markers.
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	226	missing	missing	missing — Compliant teeth only.
-SaveInternalState(ChCheckpointWriter& writer)	233	rust/src/joints/checkpoint.rs Joint::write, marker tag 5	missing	rust/tests/joint_lock_gear.rs (not named) — Rotations, radii, moved shaft and reaction kept; the restored system steps as the original.
-LoadInternalState(ChCheckpointReader& reader)	236	rust/src/joints/checkpoint.rs Joint::read, marker tag 5	missing	rust/tests/joint_lock_gear.rs (not named) — Rejects an invalid gear record.
-ArchiveOut(ChArchiveOut& archive_out)	241	missing	missing	missing — No JSON archive of the gear.
-ArchiveIn(ChArchiveIn& archive_in)	244	missing	missing	missing — No JSON archive of the gear.
+SaveInternalState(ChCheckpointWriter& writer)	233	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs — Rotations, radii, moved shaft and reaction kept: the restored world steps bit for bit.
+LoadInternalState(ChCheckpointReader& reader)	236	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/link_parameters.rs — The restored gear reads back its settings and steps bit for bit.
+ArchiveOut(ChArchiveOut& archive_out)	241	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.
+ArchiveIn(ChArchiveIn& archive_in)	244	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	rust/tests/link_parameters.rs + rust/tests/link_parameters.mjs — The binary system checkpoint, not the Chrono archive layout: the settings read back equal and the restored world steps bit for bit.

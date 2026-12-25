@@ -21,7 +21,7 @@ thread_local! {
     static LIMIT: RefCell<LinkLimit> = RefCell::new(LinkLimit::new());
 }
 
-fn modulation(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<Modulation> {
+pub(super) fn modulation(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<Modulation> {
     Modulation::unpack(kind, [a, b, c, d])
 }
 
@@ -29,7 +29,7 @@ fn motor_function(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<MotorFunc
     MotorFunction::unpack(u8::try_from(index(kind)?).ok()?, [a, b, c, d])
 }
 
-fn publish(values: &[f64]) -> usize {
+pub(super) fn publish(values: &[f64]) -> usize {
     if !values.iter().all(|v| v.is_finite()) {
         return 0;
     }
@@ -42,7 +42,7 @@ fn publish(values: &[f64]) -> usize {
 
 // Field 0 is the active flag (0 or 1), 1 the actuator force, 2 the spring
 // coefficient and 3 the damping coefficient.
-fn force_set(f: &mut LinkForce, field: f64, value: f64) -> bool {
+pub(super) fn force_set(f: &mut LinkForce, field: f64, value: f64) -> bool {
     let Some(field) = index(field) else {
         return false;
     };
@@ -59,7 +59,7 @@ fn force_set(f: &mut LinkForce, field: f64, value: f64) -> bool {
 }
 
 // Target 0 is the actuator modulation, 1 the spring and 2 the damper.
-fn force_modulate(f: &mut LinkForce, target: f64, value: Option<Modulation>) -> bool {
+pub(super) fn force_modulate(f: &mut LinkForce, target: f64, value: Option<Modulation>) -> bool {
     let (Some(target), Some(value)) = (index(target), value) else {
         return false;
     };
@@ -74,7 +74,7 @@ fn force_modulate(f: &mut LinkForce, target: f64, value: Option<Modulation>) -> 
 // Operations: 0 SetMax, 1 SetMin, 2 SetMaxCushion, 3 SetMinCushion, 4 spring
 // coefficient max, 5 min, 6 damping coefficient max, 7 min, 8 active flag,
 // 9 penalty flag, 10 lower row active, 11 upper row active. Flags take 0 or 1.
-fn limit_set(l: &mut LinkLimit, op: f64, value: f64) -> bool {
+pub(super) fn limit_set(l: &mut LinkLimit, op: f64, value: f64) -> bool {
     let Some(op) = index(op) else {
         return false;
     };
@@ -105,7 +105,7 @@ fn limit_set(l: &mut LinkLimit, op: f64, value: f64) -> bool {
 }
 
 // Targets: 0 spring max, 1 spring min, 2 damper max, 3 damper min, 4 polar angle max.
-fn limit_modulate(l: &mut LinkLimit, target: f64, value: Option<Modulation>) -> bool {
+pub(super) fn limit_modulate(l: &mut LinkLimit, target: f64, value: Option<Modulation>) -> bool {
     let (Some(target), Some(value)) = (index(target), value) else {
         return false;
     };
@@ -164,6 +164,29 @@ pub extern "C" fn link_force_eval(x: f64, x_dt: f64, t: f64) -> usize {
     FORCE.with_borrow(|f| force_values(f, x, x_dt, t))
 }
 
+/// Writes the settings of the standalone ChLinkForce: the active flag (0 or 1), the actuator force, the spring and the
+/// damping coefficient, then the actuator, spring and damper modulations, each as the five values of
+/// `Modulation::pack`. Returns the value count (19).
+#[no_mangle]
+pub extern "C" fn link_force_state() -> usize {
+    FORCE.with_borrow(|f| {
+        let mut values = vec![
+            f64::from(f.is_active()),
+            f.actuator_force_torque(),
+            f.spring_coefficient(),
+            f.damping_coefficient(),
+        ];
+        for m in [
+            f.actuator_modulation(),
+            f.spring_modulation(),
+            f.damper_modulation(),
+        ] {
+            values.extend(m.pack());
+        }
+        publish(&values)
+    })
+}
+
 /// Replace the standalone limit by a new inactive ChLinkLimit.
 #[no_mangle]
 pub extern "C" fn link_limit_init() {
@@ -206,6 +229,31 @@ fn limit_state_values(l: &LinkLimit) -> usize {
 #[no_mangle]
 pub extern "C" fn link_limit_state() -> usize {
     LIMIT.with_borrow(limit_state_values)
+}
+
+/// Writes the coefficients of the standalone ChLinkLimit: spring max, spring min, damping max, damping min, then the
+/// spring max, spring min, damper max, damper min and polar angle max modulations, each as the five values of
+/// `Modulation::pack`. Returns the value count (29).
+#[no_mangle]
+pub extern "C" fn link_limit_coefficients() -> usize {
+    LIMIT.with_borrow(|l| {
+        let mut values = vec![
+            l.spring_coefficient_max(),
+            l.spring_coefficient_min(),
+            l.damping_coefficient_max(),
+            l.damping_coefficient_min(),
+        ];
+        for m in [
+            l.spring_modulation_max(),
+            l.spring_modulation_min(),
+            l.damper_modulation_max(),
+            l.damper_modulation_min(),
+            l.polar_angle_modulation_max(),
+        ] {
+            values.extend(m.pack());
+        }
+        publish(&values)
+    })
 }
 
 /// Writes violation, cushion force, polar angle maximum and polar force.

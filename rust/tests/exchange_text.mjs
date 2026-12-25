@@ -21,6 +21,14 @@ const parts = [
     await writeCsv(module, { precision: 2, format: "e", rows: [[12345, 0]] }),
 ];
 assert.equal(parts.join(""), await fixture("exchange-writer-csv.txt"));
+// ChWriterCSV::SetDelimiter in the middle of a row.
+assert.equal(await writeCsv(module, {
+    header: "h",
+    rows: [[{ int: 1 }, 2.5, { delimiter: " ; " }, { int: 3 }, { getDelimiter: true }], [{ delimiter: "|" }, { int: 4 }, "x"]],
+}), await fixture("exchange-writer-csv-delimiter.txt"));
+await assert.rejects(writeCsv(module, { rows: [[{ delimiter: "" }]] }), RangeError);
+await assert.rejects(writeCsv(module, { rows: [[{ getDelimiter: false }]] }), RangeError);
+await assert.rejects(writeCsv(module, { rows: [[{ delimiter: "a\tb" }]] }), RangeError);
 
 // WriteMeshPovray.
 const obj = "v 1 2 3\nv 0 0 0\nv 1 0 0\nv 0.5 -1 0.25\nf 1 2 3\nf 2 4 3\n";

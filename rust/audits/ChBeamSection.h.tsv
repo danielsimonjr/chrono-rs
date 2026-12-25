@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
-ChBeamMaterialInternalData	32	missing — the plastic beam sections keep their history in their own types, e.g. rust/src/beam/cosserat.rs	missing — per section family	missing — no common replay
-ChBeamMaterialInternalData()	34	missing — per section family	missing — per section family	missing — no common replay
-~ChBeamMaterialInternalData()	36	missing — a destructor	missing — a destructor	missing — a destructor
-Copy()	38	missing — the Rust histories are Copy or Clone values	missing — per section family	missing — no common replay
-SaveCheckpoint()	41	missing — no checkpoint of beam sections	missing — no checkpoint	missing — no checkpoint
-LoadCheckpoint()	44	missing — no checkpoint of beam sections	missing — no checkpoint	missing — no checkpoint
-p_strain_acc	46	rust/src/beam/cosserat/plastic.rs PlasticState keeps the accumulated plastic strain of the Cosserat plasticity	missing — per section family	rust/tests/beam_sections.rs (not named) replays the Cosserat sections
-ChBeamSection	52	missing — no shared section base; rust/src/beam.rs Beam, rust/src/beam/euler.rs and rust/src/beam/cosserat.rs carry their section data	missing — per section family	missing — an option of the visual shape that changes no number
-ChBeamSection()	54	missing — per section family	missing — per section family	missing — per section family
-~ChBeamSection()	59	missing — a destructor	missing — a destructor	missing — a destructor
-SetDrawShape()	65	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
-GetDrawShape()	69	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
-SetDrawThickness()	75	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
-SetDrawCircularRadius()	83	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
-SetCircular()	88	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
+ChBeamMaterialInternalData	32	rust/src/beam/cosserat/plastic.rs PlasticState	createCosseratSection point.checkpoint	rust/tests/cosserat_section.rs + rust/tests/cosserat_section.mjs — the history of ChInternalDataLumpedCosserat, the one derived class, after plastic steps against compiled Chrono
+ChBeamMaterialInternalData()	34	rust/src/beam/cosserat/plastic.rs PlasticState::default	createCosseratSection point.reset	rust/tests/cosserat_section.rs + rust/tests/cosserat_section.mjs — an unloaded history with zero accumulated flow
+~ChBeamMaterialInternalData()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Copy()	38	missing — n/a: copy of a value type: PlasticState is Copy	missing — n/a: copy of a value type: PlasticState is Copy	missing — n/a: copy of a value type: PlasticState is Copy
+SaveCheckpoint()	41	rust/src/beam/cosserat/plastic.rs PlasticState::checkpoint	createCosseratSection point.checkpoint	rust/tests/cosserat_section.rs + rust/tests/cosserat_section.mjs — p_strain_acc is entry 0 of the checkpoint
+LoadCheckpoint()	44	rust/src/beam/cosserat/plastic.rs PlasticState::from_checkpoint	createCosseratSection point.restore	rust/tests/cosserat_section.rs + rust/tests/cosserat_section.mjs — restore of a saved block; a block whose entry 0 is not the sum of the accumulators is rejected
+p_strain_acc	46	rust/src/beam/cosserat/plastic.rs PlasticState::accumulated_flow	createCosseratSection point.totalFlow	rust/tests/cosserat_section.rs + rust/tests/cosserat_section.mjs — accumulated flow after loading and unloading against compiled Chrono
+ChBeamSection	52	rust/src/fea/sections.rs BeamSection	createBeamSection	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — the drawing part shared by the Euler, Cosserat and Timoshenko sections
+ChBeamSection()	54	rust/src/fea/sections.rs BeamSection::default	createBeamSection section.drawShape	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — default profile: a 1 cm square, against compiled Chrono
+~ChBeamSection()	59	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetDrawShape()	65	rust/src/fea/sections.rs BeamSection::set_draw_shape	createBeamSection section.setDrawShape	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — replaces the profile
+GetDrawShape()	69	rust/src/fea/sections.rs BeamSection::draw_shape	createBeamSection section.drawShape	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — the profile after each setter
+SetDrawThickness()	75	rust/src/fea/sections.rs BeamSection::set_draw_thickness	createBeamSection section.setDrawThickness	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — a 0.05 x 0.01 rectangle against compiled Chrono; a rejected width keeps the profile
+SetDrawCircularRadius()	83	rust/src/fea/sections.rs BeamSection::set_draw_circular_radius	createBeamSection section.setDrawCircularRadius	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — a circle of radius 0.02 with ten segments against compiled Chrono; a rejected radius keeps the profile
+SetCircular()	88	rust/src/fea/sections.rs BeamSection::set_circular	createBeamSection setCircular	rust/tests/fea_sections.rs + rust/tests/fea_sections.mjs — the obsolete C++ setter has an empty body: both flags leave the profile unchanged

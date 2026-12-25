@@ -5,10 +5,10 @@
 //! A [LoadCustom] evaluates the generalized load `Q(x, w)` of its loadables and its Jacobians `K = -dQ/dx`,
 //! `R = -dQ/dw` and `M = -dQ/da`, and loads them into the residual, the lumped mass and the KRM block with the
 //! offsets of the loadables, as the C++ hooks do. The rigid step of `physics::System` takes its loads through
-//! [super::BodyLoad] and [super::Bushing]; it has no block for the added mass of `ChLoadBodyInertia`, so these hooks
-//! evaluate a load at a state without stepping it.
+//! [super::BodyLoad], [super::Bushing] and `System::add_custom_load`, which steps the loads of this module.
 //!
-//! Two C++ behaviours are not copied. `ChLoadCustom::ComputeJacobian` (and `ChLoad::ComputeJacobian`) leaves `Q` at
+//! Three C++ behaviours are not copied. `ChLoadBodyInertia` computes its force rows in body axes and loads them as
+//! world forces (see [BodyInertiaLoad::compiled_quirks]). `ChLoadCustom::ComputeJacobian` (and `ChLoad::ComputeJacobian`) leaves `Q` at
 //! its last perturbed evaluation `Q(x, w + δ e_n)`, which `ChLoadBase::Update` then loads into the residual of a stiff
 //! load; [LoadCustom::compute_jacobian] restores `Q(x, w)`. `ChLoadCustom::LoadIntLoadLumpedMass_Md` assigns the
 //! lumping error instead of adding to it, so `ChLoadContainer` reports the error of its last load only;
@@ -282,6 +282,11 @@ pub struct BodyInertiaLoad {
     pub stiffness_matrix: bool,
     /// `ChLoadBodyInertia::use_gyroscopic_torque`.
     pub gyroscopic_torque: bool,
+    /// Off (the default): the force rows of `Q`, `M`, `R` and `K` are in world axes and the torque rows read the linear
+    /// acceleration in body axes, as the coordinates of a `ChBody` need. On: the terms of the compiled class, which
+    /// computes them in body axes and loads them without a rotation (ChLoadsBody.cpp:221-227, :257-259, :265, :274-276,
+    /// :293-296). The two agree on a body without a rotation.
+    pub compiled_quirks: bool,
 }
 
 impl BodyInertiaLoad {
@@ -294,6 +299,7 @@ impl BodyInertiaLoad {
             damping_matrix: true,
             stiffness_matrix: true,
             gyroscopic_torque: true,
+            compiled_quirks: false,
         };
         load.set_inertia_xx(inertia_xx)?;
         load.set_inertia_xy(inertia_xy)?;
@@ -345,6 +351,16 @@ impl BodyInertiaLoad {
     fn c(&self) -> [f64; 3] {
         [self.offset.x, self.offset.y, self.offset.z]
     }
+
+    /// The matrix from the axes of the offset to those of the force rows, at the state `x`: the rotation of the body,
+    /// or the identity with `compiled_quirks`.
+    fn force_axes(&self, x: &[f64]) -> M3 {
+        if self.compiled_quirks {
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+        } else {
+            rotation_matrix([x[3], x[4], x[5], x[6]])
+        }
+    }
 }
 
 impl LoadModel for BodyInertiaLoad {
@@ -361,7 +377,7 @@ impl LoadModel for BodyInertiaLoad {
     fn compute_q(
         &self,
         loadables: &[BodyLoadable],
-        _x: &[f64],
+        x: &[f64],
         w: &[f64],
         q: &mut [f64],
     ) -> Option<()> {
@@ -370,7 +386,8 @@ impl LoadModel for BodyInertiaLoad {
         }
         let v_w = [w[3], w[4], w[5]];
         let c = self.c();
-        let quadratic_x = cross(v_w, cross(v_w, c)).map(|v| self.mass * v);
+        let centrifugal = cross(v_w, cross(v_w, c)).map(|v| self.mass * v);
+        let quadratic_x = mat_vec(&self.force_axes(x), centrifugal);
         let quadratic_w = if self.gyroscopic_torque {
             cross(v_w, mat_vec(&self.inertia, v_w))
         } else {
@@ -392,11 +409,12 @@ impl LoadModel for BodyInertiaLoad {
         j: &mut LoadJacobians,
     ) -> Option<bool> {
         let body = loadables.first()?;
-        let _ = x;
         let v_w = [w[3], w[4], w[5]];
+        let transpose =
+            |a: &M3| -> M3 { std::array::from_fn(|i| std::array::from_fn(|k| a[k][i])) };
         let rot = rotation_matrix([body.x[3], body.x[4], body.x[5], body.x[6]]);
-        let transposed: M3 = std::array::from_fn(|i| std::array::from_fn(|k| rot[k][i]));
-        let a_x = mat_vec(&transposed, body.acceleration);
+        let a_x = mat_vec(&transpose(&rot), body.acceleration);
+        let axes = self.force_axes(x);
         let a_w = body.angular_acceleration;
         let (wt, c) = (star(v_w), self.c());
         let ct = star(c);
@@ -415,14 +433,16 @@ impl LoadModel for BodyInertiaLoad {
         for i in 0..3 {
             j.m[i * 6 + i] = m;
         }
-        set(&mut j.m, 0, 3, &scale(m, &star(c.map(|v| -v))));
-        set(&mut j.m, 3, 0, &scale(m, &star(c)));
+        let offset = scale(m, &star(c.map(|v| -v)));
+        set(&mut j.m, 0, 3, &mat_mat(&axes, &offset));
+        let offset = scale(m, &star(c));
+        set(&mut j.m, 3, 0, &mat_mat(&offset, &transpose(&axes)));
         set(&mut j.m, 3, 3, &self.inertia);
         if self.damping_matrix {
             let wc = mat_mat(&wt, &ct);
             let s = star(mat_vec(&wt, c));
             let sum: M3 = std::array::from_fn(|i| std::array::from_fn(|k| wc[i][k] + s[i][k]));
-            set(&mut j.r, 0, 3, &scale(-m, &sum));
+            set(&mut j.r, 0, 3, &mat_mat(&axes, &scale(-m, &sum)));
             let wi = mat_mat(&wt, &self.inertia);
             let s = star(mat_vec(&self.inertia, v_w));
             set(
@@ -436,12 +456,9 @@ impl LoadModel for BodyInertiaLoad {
             let at = star(a_w);
             let s1 = star(mat_vec(&at, c));
             let s2 = star(mat_vec(&wt, mat_vec(&wt, c)));
-            set(
-                &mut j.k,
-                0,
-                3,
-                &std::array::from_fn(|i| std::array::from_fn(|k| -m * s1[i][k] - m * s2[i][k])),
-            );
+            let force: M3 =
+                std::array::from_fn(|i| std::array::from_fn(|k| -m * s1[i][k] - m * s2[i][k]));
+            set(&mut j.k, 0, 3, &mat_mat(&axes, &force));
             set(&mut j.k, 3, 3, &mat_mat(&scale(m, &ct), &star(a_x)));
         }
         Some(true)
@@ -462,8 +479,13 @@ impl LoadModel for BodyInertiaLoad {
         let o = body.offset;
         let (a_x, a_w) = ([w[o], w[o + 1], w[o + 2]], [w[o + 3], w[o + 4], w[o + 5]]);
         let cm = self.c();
-        let aw_c = cross(a_w, cm);
-        let c_ax = cross(cm, a_x);
+        let axes = self.force_axes(&body.x);
+        let aw_c = mat_vec(&axes, cross(a_w, cm));
+        // The transpose of `axes` takes a_x to body axes.
+        let local: [f64; 3] = std::array::from_fn(|i| {
+            axes[0][i] * a_x[0] + axes[1][i] * a_x[1] + axes[2][i] * a_x[2]
+        });
+        let c_ax = cross(cm, local);
         let ia = mat_vec(&self.inertia, a_w);
         for i in 0..3 {
             r[o + i] += c * (self.mass * (a_x[i] + aw_c[i]));

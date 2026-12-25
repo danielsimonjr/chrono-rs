@@ -2183,7 +2183,6 @@ const reviewedFolders = ["src/chrono/core/", "src/chrono/geometry/", "src/chrono
     "src/chrono/solver/", "src/chrono/timestepper/", "src/chrono/collision/", "src/chrono/fea/", "src/chrono_modal/"];
 const pendingAudits = new Set([
     "src/chrono/collision/ChCollisionModel.h",
-    "src/chrono/fea/ChBeamSectionShape.h",
     "src/chrono/fea/ChContactSurfaceMesh.h",
     "src/chrono/fea/ChContactSurfaceSegmentSet.h",
     "src/chrono/fea/ChLinkNodeFrame.h",
@@ -2193,8 +2192,6 @@ const pendingAudits = new Set([
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
-    "src/chrono/physics/ChContactMaterial.h",
-    "src/chrono/physics/ChContactMaterialSMC.h",
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
