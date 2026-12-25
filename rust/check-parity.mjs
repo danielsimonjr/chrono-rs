@@ -415,10 +415,10 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 x.trim() && Number.isFinite(Number(x)))), "Invalid powertrain query row");
             continue;
         }
-        if (name === "vehicle-record") {
-            // Case, table, key and a value: a number, a quoted string, a flag, an empty list or a checkpoint line.
+        if (name === "vehicle-record" || name === "tracked-record") {
+            // Case, table, key and a value: a number, a quoted string, a flag, null, an empty list or a checkpoint line.
             assert.ok(/^\d$/.test(fields[0]) && /^[a-z]+$/.test(fields[1]) && fields[2] &&
-                (/^(true|false|\[\]|\{\}|"[^"]*"|COMPONENT)$/.test(fields[3]) ||
+                (/^(true|false|null|\[\]|\{\}|"[^"]*"|COMPONENT)$/.test(fields[3]) ||
                     fields[3].trim().split(/\s+/).every(x => x && Number.isFinite(Number(x)))), "Invalid vehicle record row");
             continue;
         }

@@ -167,16 +167,16 @@ item or a test that never names the item.
 | src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver | 1 | 12 | 0 | 1 | 11 | 100.0% |
 | src/chrono_vehicle/powertrain | 14 | 139 | 0 | 13 | 126 | 100.0% |
 | src/chrono_vehicle/terrain | 13 | 244 | 28 | 33 | 183 | 86.7% |
-| src/chrono_vehicle/tracked_vehicle | 12 | 273 | 86 | 23 | 164 | 65.6% |
+| src/chrono_vehicle/tracked_vehicle | 12 | 273 | 21 | 23 | 229 | 91.6% |
 | src/chrono_vehicle/tracked_vehicle/brake | 4 | 27 | 2 | 4 | 21 | 91.3% |
 | src/chrono_vehicle/tracked_vehicle/driveline | 4 | 41 | 3 | 4 | 34 | 91.9% |
-| src/chrono_vehicle/tracked_vehicle/idler | 4 | 56 | 6 | 4 | 46 | 88.5% |
-| src/chrono_vehicle/tracked_vehicle/sprocket | 6 | 81 | 1 | 6 | 74 | 98.7% |
-| src/chrono_vehicle/tracked_vehicle/suspension | 4 | 60 | 6 | 4 | 50 | 89.3% |
+| src/chrono_vehicle/tracked_vehicle/idler | 4 | 56 | 0 | 4 | 52 | 100.0% |
+| src/chrono_vehicle/tracked_vehicle/sprocket | 6 | 81 | 0 | 6 | 75 | 100.0% |
+| src/chrono_vehicle/tracked_vehicle/suspension | 4 | 60 | 2 | 4 | 54 | 96.4% |
 | src/chrono_vehicle/tracked_vehicle/test_rig | 7 | 74 | 3 | 21 | 50 | 94.3% |
-| src/chrono_vehicle/tracked_vehicle/track_assembly | 10 | 96 | 33 | 10 | 53 | 61.6% |
-| src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 190 | 41 | 10 | 139 | 77.2% |
-| src/chrono_vehicle/tracked_vehicle/track_wheel | 4 | 36 | 2 | 4 | 30 | 93.8% |
+| src/chrono_vehicle/tracked_vehicle/track_assembly | 10 | 96 | 30 | 10 | 56 | 65.1% |
+| src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 190 | 34 | 10 | 146 | 81.1% |
+| src/chrono_vehicle/tracked_vehicle/track_wheel | 4 | 36 | 1 | 4 | 31 | 96.9% |
 | src/chrono_vehicle/tracked_vehicle/vehicle | 1 | 6 | 0 | 1 | 5 | 100.0% |
 | src/chrono_vehicle/utils | 5 | 100 | 0 | 1 | 99 | 100.0% |
 | src/chrono_vehicle/visualization | 3 | 34 | 0 | 34 | 0 | — |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 3901 | 4275 | 22689 | 85.3% |
+| **All folders** | 1528 | 30865 | 3814 | 4275 | 22776 | 85.7% |
 
 ## Entries by header
 
@@ -1518,15 +1518,15 @@ item or a test that never names the item.
 | [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
 | [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 21 | 2 | 45 | 20 / 2 / 46 | 21 / 2 / 45 | 20 / 2 / 46 | 69.7% | 68.2% | 69.7% |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 1 | 1 | 6 | 1 / 1 / 6 | 1 / 1 / 6 | 1 / 1 / 6 | 85.7% | 85.7% | 85.7% |
-| [ChIdler.h](ChIdler.h.tsv) | 16 | 9 | 1 | 6 | 9 / 1 / 6 | 9 / 1 / 6 | 9 / 1 / 6 | 40.0% | 40.0% | 40.0% |
-| [ChSprocket.h](ChSprocket.h.tsv) | 32 | 7 | 1 | 24 | 7 / 1 / 24 | 7 / 1 / 24 | 7 / 1 / 24 | 77.4% | 77.4% | 77.4% |
-| [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 52 | 10 | 1 | 41 | 10 / 1 / 41 | 10 / 1 / 41 | 10 / 1 / 41 | 80.4% | 80.4% | 80.4% |
-| [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 2 | 1 | 6 | 2 / 1 / 6 | 2 / 1 / 6 | 2 / 1 / 6 | 75.0% | 75.0% | 75.0% |
+| [ChIdler.h](ChIdler.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChSprocket.h](ChSprocket.h.tsv) | 32 | 1 | 1 | 30 | 1 / 1 / 30 | 1 / 1 / 30 | 1 / 1 / 30 | 96.8% | 96.8% | 96.8% |
+| [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 52 | 2 | 1 | 49 | 2 / 1 / 49 | 2 / 1 / 49 | 2 / 1 / 49 | 96.1% | 96.1% | 96.1% |
+| [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 1 | 1 | 7 | 1 / 1 / 7 | 1 / 1 / 7 | 1 / 1 / 7 | 87.5% | 87.5% | 87.5% |
 | [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 6 | 1 | 22 | 2 / 1 / 26 | 6 / 1 / 22 | 3 / 1 / 25 | 92.9% | 78.6% | 89.3% |
-| [ChTrackShoe.h](ChTrackShoe.h.tsv) | 18 | 6 | 1 | 11 | 6 / 1 / 11 | 6 / 1 / 11 | 6 / 1 / 11 | 64.7% | 64.7% | 64.7% |
-| [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 9 | 1 | 18 | 9 / 1 / 18 | 9 / 1 / 18 | 9 / 1 / 18 | 66.7% | 66.7% | 66.7% |
-| [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 4 | 1 | 10 | 4 / 1 / 10 | 4 / 1 / 10 | 4 / 1 / 10 | 71.4% | 71.4% | 71.4% |
-| [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 31 | 1 | 20 | 27 / 1 / 24 | 31 / 1 / 20 | 29 / 1 / 22 | 47.1% | 39.2% | 43.1% |
+| [ChTrackShoe.h](ChTrackShoe.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 2 | 1 | 25 | 2 / 1 / 25 | 2 / 1 / 25 | 2 / 1 / 25 | 92.6% | 92.6% | 92.6% |
+| [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 7 | 1 | 44 | 4 / 1 / 47 | 6 / 1 / 45 | 6 / 1 / 45 | 92.2% | 88.2% | 88.2% |
 | [ChTrackedVehicleVisualSystemIrrlicht.h](ChTrackedVehicleVisualSystemIrrlicht.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
 | [ChTrackedVehicleVisualSystemVSG.h](ChTrackedVehicleVisualSystemVSG.h.tsv) | 5 | 1 | 4 | 0 | 1 / 4 / 0 | 1 / 4 / 0 | 1 / 4 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 1 | 1 | 6 | 0 / 1 / 7 | 1 / 1 / 6 | 0 / 1 / 7 | 100.0% | 85.7% | 100.0% |
@@ -1537,18 +1537,18 @@ item or a test that never names the item.
 | [ChTrackDrivelineBDS.h](ChTrackDrivelineBDS.h.tsv) | 17 | 2 | 1 | 14 | 2 / 1 / 14 | 2 / 1 / 14 | 2 / 1 / 14 | 87.5% | 87.5% | 87.5% |
 | [SimpleTrackDriveline.h](SimpleTrackDriveline.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [TrackDrivelineBDS.h](TrackDrivelineBDS.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
-| [ChDistanceIdler.h](ChDistanceIdler.h.tsv) | 17 | 3 | 1 | 13 | 3 / 1 / 13 | 3 / 1 / 13 | 3 / 1 / 13 | 81.3% | 81.3% | 81.3% |
-| [ChTranslationalIdler.h](ChTranslationalIdler.h.tsv) | 18 | 3 | 1 | 14 | 3 / 1 / 14 | 3 / 1 / 14 | 3 / 1 / 14 | 82.4% | 82.4% | 82.4% |
+| [ChDistanceIdler.h](ChDistanceIdler.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChTranslationalIdler.h](ChTranslationalIdler.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [DistanceIdler.h](DistanceIdler.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [TranslationalIdler.h](TranslationalIdler.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChSprocketBand.h](ChSprocketBand.h.tsv) | 10 | 1 | 1 | 8 | 1 / 1 / 8 | 1 / 1 / 8 | 1 / 1 / 8 | 88.9% | 88.9% | 88.9% |
+| [ChSprocketBand.h](ChSprocketBand.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChSprocketDoublePin.h](ChSprocketDoublePin.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChSprocketSinglePin.h](ChSprocketSinglePin.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [SprocketBand.h](SprocketBand.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
 | [SprocketDoublePin.h](SprocketDoublePin.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [SprocketSinglePin.h](SprocketSinglePin.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
-| [ChRotationalDamperSuspension.h](ChRotationalDamperSuspension.h.tsv) | 19 | 3 | 1 | 15 | 3 / 1 / 15 | 3 / 1 / 15 | 3 / 1 / 15 | 83.3% | 83.3% | 83.3% |
-| [ChTranslationalDamperSuspension.h](ChTranslationalDamperSuspension.h.tsv) | 20 | 3 | 1 | 16 | 3 / 1 / 16 | 3 / 1 / 16 | 3 / 1 / 16 | 84.2% | 84.2% | 84.2% |
+| [ChRotationalDamperSuspension.h](ChRotationalDamperSuspension.h.tsv) | 19 | 1 | 1 | 17 | 1 / 1 / 17 | 1 / 1 / 17 | 1 / 1 / 17 | 94.4% | 94.4% | 94.4% |
+| [ChTranslationalDamperSuspension.h](ChTranslationalDamperSuspension.h.tsv) | 20 | 1 | 1 | 18 | 1 / 1 / 18 | 1 / 1 / 18 | 1 / 1 / 18 | 94.7% | 94.7% | 94.7% |
 | [RotationalDamperSuspension.h](RotationalDamperSuspension.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [TranslationalDamperSuspension.h](TranslationalDamperSuspension.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChTrackTestRig.h](ChTrackTestRig.h.tsv) | 20 | 1 | 1 | 18 | 1 / 1 / 18 | 1 / 1 / 18 | 1 / 1 / 18 | 94.7% | 94.7% | 94.7% |
@@ -1558,27 +1558,27 @@ item or a test that never names the item.
 | [ChTrackTestRigRoadDriver.h](ChTrackTestRigRoadDriver.h.tsv) | 6 | 1 | 1 | 4 | 1 / 1 / 4 | 1 / 1 / 4 | 1 / 1 / 4 | 80.0% | 80.0% | 80.0% |
 | [ChTrackTestRigVisualSystemIRR.h](ChTrackTestRigVisualSystemIRR.h.tsv) | 12 | 0 | 12 | 0 | 0 / 12 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | — | — | — |
 | [ChTrackTestRigVisualSystemVSG.h](ChTrackTestRigVisualSystemVSG.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
-| [ChTrackAssemblyBand.h](ChTrackAssemblyBand.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
+| [ChTrackAssemblyBand.h](ChTrackAssemblyBand.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChTrackAssemblyBandANCF.h](ChTrackAssemblyBandANCF.h.tsv) | 17 | 16 | 1 | 0 | 16 / 1 / 0 | 16 / 1 / 0 | 16 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChTrackAssemblyBandBushing.h](ChTrackAssemblyBandBushing.h.tsv) | 7 | 2 | 1 | 4 | 2 / 1 / 4 | 2 / 1 / 4 | 2 / 1 / 4 | 66.7% | 66.7% | 66.7% |
+| [ChTrackAssemblyBandBushing.h](ChTrackAssemblyBandBushing.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
 | [ChTrackAssemblyDoublePin.h](ChTrackAssemblyDoublePin.h.tsv) | 9 | 1 | 1 | 7 | 1 / 1 / 7 | 1 / 1 / 7 | 1 / 1 / 7 | 87.5% | 87.5% | 87.5% |
-| [ChTrackAssemblySegmented.h](ChTrackAssemblySegmented.h.tsv) | 7 | 2 | 1 | 4 | 2 / 1 / 4 | 2 / 1 / 4 | 2 / 1 / 4 | 66.7% | 66.7% | 66.7% |
+| [ChTrackAssemblySegmented.h](ChTrackAssemblySegmented.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 1 | 1 | 6 | 1 / 1 / 6 | 1 / 1 / 6 | 1 / 1 / 6 | 85.7% | 85.7% | 85.7% |
 | [TrackAssemblyBandANCF.h](TrackAssemblyBandANCF.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [TrackAssemblyBandBushing.h](TrackAssemblyBandBushing.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [TrackAssemblyDoublePin.h](TrackAssemblyDoublePin.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [TrackAssemblySinglePin.h](TrackAssemblySinglePin.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
-| [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 40 | 5 | 1 | 34 | 5 / 1 / 34 | 5 / 1 / 34 | 5 / 1 / 34 | 87.2% | 87.2% | 87.2% |
+| [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 40 | 4 | 1 | 35 | 4 / 1 / 35 | 4 / 1 / 35 | 4 / 1 / 35 | 89.7% | 89.7% | 89.7% |
 | [ChTrackShoeBandANCF.h](ChTrackShoeBandANCF.h.tsv) | 18 | 17 | 1 | 0 | 17 / 1 / 0 | 17 / 1 / 0 | 17 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChTrackShoeBandBushing.h](ChTrackShoeBandBushing.h.tsv) | 18 | 4 | 1 | 13 | 3 / 1 / 14 | 4 / 1 / 13 | 4 / 1 / 13 | 82.4% | 76.5% | 76.5% |
-| [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 2 | 1 | 24 | 2 / 1 / 24 | 2 / 1 / 24 | 2 / 1 / 24 | 92.3% | 92.3% | 92.3% |
-| [ChTrackShoeSegmented.h](ChTrackShoeSegmented.h.tsv) | 7 | 2 | 1 | 4 | 2 / 1 / 4 | 2 / 1 / 4 | 2 / 1 / 4 | 66.7% | 66.7% | 66.7% |
-| [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 2 | 1 | 12 | 2 / 1 / 12 | 2 / 1 / 12 | 2 / 1 / 12 | 85.7% | 85.7% | 85.7% |
+| [ChTrackShoeBandBushing.h](ChTrackShoeBandBushing.h.tsv) | 18 | 2 | 1 | 15 | 1 / 1 / 16 | 2 / 1 / 15 | 2 / 1 / 15 | 94.1% | 88.2% | 88.2% |
+| [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 1 | 1 | 25 | 1 / 1 / 25 | 1 / 1 / 25 | 1 / 1 / 25 | 96.2% | 96.2% | 96.2% |
+| [ChTrackShoeSegmented.h](ChTrackShoeSegmented.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
+| [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 1 | 1 | 13 | 1 / 1 / 13 | 1 / 1 / 13 | 1 / 1 / 13 | 92.9% | 92.9% | 92.9% |
 | [TrackShoeBandANCF.h](TrackShoeBandANCF.h.tsv) | 8 | 7 | 1 | 0 | 7 / 1 / 0 | 7 / 1 / 0 | 7 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [TrackShoeBandBushing.h](TrackShoeBandBushing.h.tsv) | 26 | 2 | 1 | 23 | 2 / 1 / 23 | 2 / 1 / 23 | 2 / 1 / 23 | 92.0% | 92.0% | 92.0% |
+| [TrackShoeBandBushing.h](TrackShoeBandBushing.h.tsv) | 26 | 1 | 1 | 24 | 1 / 1 / 24 | 1 / 1 / 24 | 1 / 1 / 24 | 96.0% | 96.0% | 96.0% |
 | [TrackShoeDoublePin.h](TrackShoeDoublePin.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
 | [TrackShoeSinglePin.h](TrackShoeSinglePin.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
-| [ChDoubleTrackWheel.h](ChDoubleTrackWheel.h.tsv) | 8 | 1 | 1 | 6 | 1 / 1 / 6 | 1 / 1 / 6 | 1 / 1 / 6 | 85.7% | 85.7% | 85.7% |
+| [ChDoubleTrackWheel.h](ChDoubleTrackWheel.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChSingleTrackWheel.h](ChSingleTrackWheel.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
 | [DoubleTrackWheel.h](DoubleTrackWheel.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [SingleTrackWheel.h](SingleTrackWheel.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 3901 | 4275 | 22689 | 3341 / 4280 / 23244 | 3653 / 4304 / 22908 | 3673 / 4307 / 22885 | 87.4% | 86.2% | 86.2% |
+| **All reviewed declarations** | 30865 | 3814 | 4275 | 22776 | 3255 / 4280 / 23330 | 3565 / 4304 / 22996 | 3587 / 4307 / 22971 | 87.8% | 86.6% | 86.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

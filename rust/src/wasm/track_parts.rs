@@ -555,6 +555,30 @@ pub extern "C" fn track_rig_inertia() -> usize {
     out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }
 
+/// [track::TrackAssembly::record] of the track assembly of a rig after Initialize: the text input is
+/// the JSON of the [crate::vehicle_core::record::TrackNames], the byte 1 and the catalog of
+/// [track_rig_step]; it receives the JSON of the [crate::vehicle_core::record::TrackRecord].
+/// Returns the length in bytes, or -1 with nothing changed for an invalid catalog, names that do not
+/// cover the parts or a text above 1 MiB.
+#[no_mangle]
+pub extern "C" fn track_rig_record() -> i32 {
+    let answer = parse(|text| {
+        let (names, files) = text.split_once('\u{1}').filter(|_| text.len() <= 1 << 20)?;
+        let names = crate::json::Value::parse(names)?;
+        let names = crate::vehicle_core::record::TrackNames::from_value(&names)?;
+        let parts = catalog(files)?;
+        let rig = track::TrackTestRig::new(&parts, true)?;
+        let rig = track::RigDynamics::new(&parts, rig, true)?;
+        let record = rig.assembly.record(&rig.world, &parts, &names)?;
+        Some(record.to_value().to_text())
+    });
+    let Some(size) = answer.as_ref().and_then(|a| i32::try_from(a.len()).ok()) else {
+        return -1;
+    };
+    INPUT.set(answer.unwrap_or_default().into_bytes());
+    size
+}
+
 /// `ChTrackTestRigDriver::LogInit` and `Log` of the data driver of the text input (a table
 /// as for [track::TestRigDataDriver::from_text]): the numbers are the post count n (1 to
 /// 4,096), the delay in s, the time count k (1 to 4,096; (n + 2) k at most 262,144) and k

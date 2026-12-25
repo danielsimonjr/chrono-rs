@@ -99,8 +99,18 @@ pub struct TrackAssembly {
     pub tensioner: TensionerLink,
     /// The shock of each suspension, if it has one.
     pub shocks: Vec<Option<ShockLink>>,
+    /// The torsion index ([System::torsion]) of the spring of each suspension arm.
+    pub arm_springs: Vec<usize>,
     /// The joint index of the gear revolute.
     pub sprocket_joint: usize,
+    /// The joint index of each arm on the chassis and of each road wheel on its arm.
+    pub arm_joints: Vec<usize>,
+    pub road_wheel_joints: Vec<usize>,
+    /// The joint index of the idler carrier (prismatic or revolute), of the idler wheel and
+    /// of each roller.
+    pub idler_joint: usize,
+    pub idler_wheel_joint: usize,
+    pub roller_joints: Vec<usize>,
     /// The coupling of the axle shaft (the shaft index given to the installer) to
     /// the gear.
     pub coupling: Coupling,
@@ -237,6 +247,9 @@ impl TrackAssembly {
         let mut arms = Vec::new();
         let mut road_wheels = Vec::new();
         let mut shocks = Vec::new();
+        let mut arm_joints = Vec::new();
+        let mut arm_springs = Vec::new();
+        let mut road_wheel_joints = Vec::new();
         for (r, p) in d.suspensions.iter().zip(&parts.suspensions) {
             let susp = &p.suspension;
             // The torsion spring of RotationalDamperSuspension (LinearSpringTorque) has no
@@ -253,10 +266,10 @@ impl TrackAssembly {
             } else {
                 Joint::lock_revolute(chassis, arm, pose.joint, bodies)
             };
-            joint(world, pin)?;
+            arm_joints.push(joint(world, pin)?);
             let frames = in_bodies(world, [chassis, arm], pose.joint.rotation)?;
             let spring = [linear(&susp.spring)?, spring_damping, susp.preload];
-            rsda(world, [chassis, arm], frames, spring)?;
+            arm_springs.push(rsda(world, [chassis, arm], frames, spring)?);
             if susp.rest_angle != 0. {
                 return None;
             }
@@ -289,7 +302,9 @@ impl TrackAssembly {
                     )?))
                 }
             };
-            let wheel = wheel(world, &p.wheel, chassis_frame, location + r.location, arm)?;
+            let (wheel, revolute) =
+                wheel(world, &p.wheel, chassis_frame, location + r.location, arm)?;
+            road_wheel_joints.push(revolute);
             arms.push(arm);
             road_wheels.push(wheel);
             shocks.push(shock);
@@ -305,6 +320,7 @@ impl TrackAssembly {
             idler.carrier_inertia,
         )?;
         let bodies = world.bodies();
+        let idler_joint = world.joints.len();
         let tensioner = match &idler.tensioner {
             Tensioner::Spring {
                 free_length,
@@ -368,7 +384,7 @@ impl TrackAssembly {
                 link
             }
         };
-        let idler_wheel = wheel(
+        let (idler_wheel, idler_wheel_joint) = wheel(
             world,
             &parts.idler_wheel,
             chassis_frame,
@@ -377,14 +393,11 @@ impl TrackAssembly {
         )?;
         // Rollers: ChTrackAssembly::Initialize, always on the chassis body.
         let mut rollers = Vec::new();
+        let mut roller_joints = Vec::new();
         for (r, p) in d.rollers.iter().zip(&parts.rollers) {
-            rollers.push(wheel(
-                world,
-                p,
-                chassis_frame,
-                location + r.location,
-                chassis,
-            )?);
+            let (id, revolute) = wheel(world, p, chassis_frame, location + r.location, chassis)?;
+            rollers.push(id);
+            roller_joints.push(revolute);
         }
         let chain = if create_shoes {
             Chain::install(world, parts, chassis_frame, location)?
@@ -403,7 +416,13 @@ impl TrackAssembly {
             pins: chain.pins,
             tensioner,
             shocks,
+            arm_springs,
             sprocket_joint,
+            arm_joints,
+            road_wheel_joints,
+            idler_joint,
+            idler_wheel_joint,
+            roller_joints,
             coupling,
             axle_inertia: s.axle_inertia,
             ccw: !chain.clockwise,
@@ -700,6 +719,25 @@ impl TensionerLink {
         )
     }
 
+    /// The distance of the two points of a distance tensioner at the current poses minus the
+    /// distance that its actuator imposes at the current time, in m. `None` for a spring.
+    pub(super) fn extension_error(&self, world: &System) -> Option<f64> {
+        let Self::Actuator {
+            initial,
+            distance,
+            time,
+            offset,
+            holding,
+            ..
+        } = *self
+        else {
+            return None;
+        };
+        let part = if holding { 1. } else { world.time() / time };
+        let target = initial + (distance - initial) * part + offset;
+        Some(self.state(world)?[0] - target)
+    }
+
     /// Switch a distance tensioner to the final distance once the time of `world` reaches
     /// the extension time. A spring tensioner is left as it is.
     pub fn update(&mut self, world: &mut System) -> Option<()> {
@@ -809,20 +847,20 @@ fn local(world: &System, a: usize, b: usize, pa: Vec3, pb: Vec3) -> Option<(Vec3
 }
 
 // ChTrackWheel::Initialize: the wheel at `location` with the chassis orientation, on a
-// revolute about its Y axis to the carrier.
+// revolute about its Y axis to the carrier. Returns the body and the joint index.
 fn wheel(
     world: &mut System,
     parts: &super::TrackWheel,
     chassis: Frame,
     location: Vec3,
     carrier: usize,
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     if !parts.double {
         return None;
     }
     let pose = parts.pose(chassis, location)?;
     let id = body(world, parts.mass, pose.wheel, parts.inertia)?;
     let bodies = world.bodies();
-    joint(world, Joint::lock_revolute(carrier, id, pose.joint, bodies))?;
-    Some(id)
+    let revolute = Joint::lock_revolute(carrier, id, pose.joint, bodies);
+    Some((id, joint(world, revolute)?))
 }

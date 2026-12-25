@@ -2754,6 +2754,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { ...results.at(-1), steps: results };
         },
+        // TrackAssembly::record of the track assembly of the rig (json and parts as for trackRigStep) after Initialize:
+        // the names, frames and component lists of the parts, as a track of createTrackedVehicleRecord, with the names
+        // of trackedModelRecord.
+        trackRigRecord(json, parts, names) {
+            check(names && typeof names === "object" && !Array.isArray(names));
+            writeText(wasm, `${JSON.stringify(names)}\u0001${partCatalog(json, parts)}`);
+            const n = wasm.track_rig_record();
+            check(n > 0);
+            return JSON.parse(pathString(wasm, n));
+        },
         // ChPart inertia properties of the parts of the track assembly of the rig (json and parts as for
         // trackRigStep) after Initialize: per part { kind, index, mass, transform: { position, rotation }, com:
         // { position, rotation }, inertia (3x3 rows) }, kind one of sprocket, brake, idler, idlerWheel,
@@ -14116,7 +14126,7 @@ function writeText(wasm, text) {
 }
 
 // Complete vehicle manifests reserve a second field for the optional tire.
-function writePartCatalog(wasm, json, parts, vehicleOptions) {
+function partCatalog(json, parts, vehicleOptions) {
     const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
     check(validText(json) && parts && typeof parts === "object" && !Array.isArray(parts));
     const fields = [json];
@@ -14129,7 +14139,11 @@ function writePartCatalog(wasm, json, parts, vehicleOptions) {
         check(validText(name) && validText(text));
         fields.push(name, text);
     }
-    writeText(wasm, fields.join("\0"));
+    return fields.join("\0");
+}
+
+function writePartCatalog(wasm, json, parts, vehicleOptions) {
+    writeText(wasm, partCatalog(json, parts, vehicleOptions));
 }
 
 function writeBytes(wasm, bytes, suffix) {
@@ -14556,6 +14570,55 @@ export async function createVehicleRecord(source, initial) {
             run("configureRig", rig, suspension, steering, subchassis, wheel, tire);
         },
         subsystemTypes({ compiledQuirks = false } = {}) { return run("subsystemTypes", compiledQuirks); },
+    };
+}
+
+// The records of a tracked vehicle (ChTrackedVehicle, ChTrackAssembly, ChSprocket, ChIdler, ChTrackSuspension,
+// ChTrackWheel, ChTrackShoe) as TrackedVehicleRecord of rust/src/vehicle_core/record/tracked.rs, with two tracks.
+// `side` is "left" or "right" and `parts` one of "sprocket", "idler" (the carrier), "idlerWheel", "suspension" (the
+// arms), "roadWheel", "roller" and "shoe". compiledQuirks gives what the C++ classes do against their documentation.
+export async function createTrackedVehicleRecord(source, initial) {
+    const { run, record } = recordCaller(await instantiate(source), "tracked", initial);
+    return {
+        // name, template, tag, chassis, rearChassis, connectors, tracks, driveline, powertrain, output and
+        // chassisVehicleCollide; a track has part, sprocket, brake, idler, suspensions, rollers and shoes.
+        get record() { return record(); },
+        get name() { return record().name; },
+        get template() { return record().template; },
+        setName(name) { run("setName", name); },
+        hasBushings() { return run("hasBushings"); },
+        track(side) { return run("track", side); },
+        // GetType of the idler, of each suspension and of the shoes: "central" or "lateral" guide pins.
+        guidePins(side) { return run("guidePins", side); },
+        // ChTrackAssembly::ReportTrackLength in metres.
+        trackLength(side) { return run("trackLength", side); },
+        removeTrackShoes(side) { run("removeTrackShoes", side); },
+        // ChTrackedVehicle::GetBodyList as {name, id}; the C++ list has no idler wheels and road wheels.
+        bodyList({ compiledQuirks = false } = {}) { return run("bodyList", compiledQuirks); },
+        // ChTrackedVehicle::ExportComponentList as an object.
+        componentList({ compiledQuirks = false } = {}) { return run("componentList", compiledQuirks); },
+        // Also `parts` "chassis" and "rearChassis".
+        setVisualization(parts, type) { run("setVisualization", parts, type); },
+        // SetSprocketCollide, SetIdlerCollide ("idlerWheel"), SetRoadWheelCollide, SetRollerCollide,
+        // SetTrackShoeCollide and SetChassisCollide ("chassis").
+        setCollide(parts, state) { run("setCollide", parts, state); },
+        // The bits of constants().collisionFlag of createVehicleCore for the parts that collide.
+        enableCollision(flags) { run("enableCollision", flags); },
+        setChassisVehicleCollide(state) { run("setChassisVehicleCollide", state); },
+        setChassisOutput(state) { run("setChassisOutput", state); },
+        setTrackAssemblyOutput(side, state, { compiledQuirks = false } = {}) {
+            run("setTrackAssemblyOutput", side, state, compiledQuirks);
+        },
+        setDrivelineOutput(state) { run("setDrivelineOutput", state); },
+        // The output settings and the checkpoint files work as for createVehicleRecord.
+        setOutput({ format, mode = "frames", dir = "", name, step }) { run("setOutput", format, mode, dir, name, step); },
+        outputDue(time) { return run("outputDue", time); },
+        outputTargets() { return run("outputTargets"); },
+        checkpointParts({ compiledQuirks = false } = {}) { return run("checkpointParts", compiledQuirks); },
+        readCheckpoint(text, { compiledQuirks = false } = {}) { return run("readCheckpoint", text, compiledQuirks); },
+        // [{side, part, index, joints: [{name, violations}]}], part "sprocket", "idler", "suspension" or "roller".
+        constraintViolations() { return run("constraintViolations"); },
+        subsystemTypes() { return run("subsystemTypes"); },
     };
 }
 
@@ -36947,6 +37010,17 @@ export async function createVehicleModels(source) {
             const kinds = ["chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
                 "connector0", "connector1", "web"];
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
+        },
+        // TrackAssembly::record of both tracks after Initialize: the names, frames and component lists of the parts as
+        // the [left, right] tracks of createTrackedVehicleRecord. `names` holds, for each track, { assembly, sprocket,
+        // brake, idler, idlerWheel, suspensions, roadWheels, rollers, shoe, chassisBody } with one name per
+        // suspension, road wheel and roller; "{}" in `shoe` stands for the index of the shoe.
+        trackedModelRecord(name, options = {}, names) {
+            check(typeof wasm.vehicle_model_tracked_record === "function" && Array.isArray(names));
+            writeText(wasm, `${trackedFields(name, options).join("\0")}\u0001${JSON.stringify(names)}`);
+            const n = wasm.vehicle_model_tracked_record();
+            if (n < 0) throw new RangeError(`tracked model ${name} refused its options or names`);
+            return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation

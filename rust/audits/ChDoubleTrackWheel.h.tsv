@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChDoubleTrackWheel()	37	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+ChDoubleTrackWheel()	37	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The name given to the constructor is the name of the part and starts those of its bodies and joints.
 ~ChDoubleTrackWheel()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	43	rust/src/driveline/track/wheel.rs TrackWheel::template_name	trackWheel().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — DoubleTrackWheel of the M113 road wheel.
 GetType()	46	rust/src/driveline/track/wheel.rs TrackWheel::double	trackWheel().template	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The guide pin type follows the wheel topology.

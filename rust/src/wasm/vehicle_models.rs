@@ -491,6 +491,42 @@ pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
     output(Some(format!("[{}]", items.join(","))))
 }
 
+/// [crate::driveline::track::TrackAssembly::record] of both tracks after
+/// `Initialize`: INPUT holds the wrapper as in [vehicle_model_tracked], the
+/// byte 1 and the JSON array of the left and right
+/// [crate::vehicle_core::record::TrackNames]; it receives the JSON array of
+/// the left and right [crate::vehicle_core::record::TrackRecord]. Returns the
+/// length in bytes, or -1 with nothing changed for refused options, names that
+/// do not cover the parts or a text above 1 MiB.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tracked_record() -> i32 {
+    use crate::{json::Value, vehicle_core::record::TrackNames};
+    let answer = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes)
+            .ok()
+            .filter(|t| t.len() <= 1 << 20)?;
+        let (options, names) = text.split_once('\u{1}')?;
+        let (model, vis) = read_tracked(options)?;
+        let names = Value::parse(names)?;
+        let [left, right] = names.as_array()? else {
+            return None;
+        };
+        let names = [
+            TrackNames::from_value(left)?,
+            TrackNames::from_value(right)?,
+        ];
+        if !vis.is_empty() {
+            return None;
+        }
+        let v = model.initialize().ok()?;
+        let i = &v.installed;
+        let tracks = i.tracks.iter().zip(&i.vehicle.tracks).zip(&names);
+        let records = tracks.map(|((t, p), n)| Some(t.record(&v.world, p, n)?.to_value()));
+        Some(Value::Array(records.collect::<Option<_>>()?).to_text())
+    });
+    output(answer)
+}
+
 // A visualization setting of [vehicle_model_tracked_visuals]: the subsystem
 // (0 chassis, 1 sprocket, 2 idler, 3 suspension, 4 idler wheel, 5 road wheel,
 // 6 roller, 7 track shoe) and the type.

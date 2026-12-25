@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChTrackShoeBandBushing(	37	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+ChTrackShoeBandBushing(	37	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The name given to the constructor is the name of the part and starts those of its bodies and joints.
 ~ChTrackShoeBandBushing()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	43	rust/src/driveline/track/band.rs BandShoe::from_json	trackBandShoe()	rust/tests/track_band.rs + rust/tests/track_band.mjs — The reader accepts the template name TrackShoeBandBushing only.
 GetTension()	47	rust/src/driveline/track/rig_dynamics.rs RigDynamics::tension	trackRigStep().steps[i].tensions	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The force of the bushing between the tread and the first web segment, 420 values within 24 N of up to 6.9 MN.
@@ -16,4 +16,4 @@ AddWebContact(	83	missing	missing	missing — Body, joint and force creation nee
 Connect(	88	rust/src/driveline/track/assembly.rs TrackAssembly::install	trackRigStep()	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The bushings from tread to segment, between segments and to the next tread, through four steps of a whipping belt.
 AddWebVisualization(	95	rust/src/driveline/track/visual.rs BandShoe::web_visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — The box and the hinge of a web segment.
 Initialize(	100	rust/src/driveline/track/assembly.rs TrackAssembly::install	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The poses of the tread and the web segments from the belt layout.
-PopulateComponentList()	104	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+PopulateComponentList()	104	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — Tread, web segments and bushings with their stiffness and damping matrices, listed always; the C++ list stays empty unless the output was enabled before Initialize (ChTrackShoeBandBushing.cpp:209).

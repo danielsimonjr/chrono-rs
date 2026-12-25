@@ -5031,6 +5031,8 @@ without installing it.
 
 `chassis::ChassisShapes` reads the visualization and collision shapes of a chassis file for such a record (`chassisShapes(source, json)` in JavaScript).
 
+`TrackedVehicleRecord` does the same for ChTrackedVehicle: two `TrackRecord`s, each with a sprocket, a brake, an idler, suspensions, rollers and shoes. It adds the collision switches of the parts, `track_length` and `body_list`. `TrackAssembly::record` fills a `TrackRecord` from an installed track. By default every shoe has output and is saved once, and `body_list` holds all bodies; `compiled_quirks` gives the C++ results (output of shoe 0 only, shoe 0 saved for each shoe, no idler wheels and road wheels in the list). In JavaScript use `createTrackedVehicleRecord(source, record)`, `trackedModelRecord(name, options, names)` of `createVehicleModels` for the M113 and the Marder, and `trackRigRecord(json, parts, names)` of `createSystem` for a track test rig.
+
 In JavaScript use `createPartRecord(source, record)`, `createVehicleRecord(source, record)` and `createVehicleClock(source)`. One message holds at most 1 MiB.
 
 ```js

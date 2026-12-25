@@ -18,6 +18,7 @@ mod drive;
 mod idler;
 mod inertia;
 mod json;
+mod record;
 mod rig_dynamics;
 mod shoe;
 mod simple;

@@ -5,4 +5,4 @@ GetTorqueFunctor()	49	rust/src/driveline/track/band.rs BendingSpring::torque	tra
 GetBushingData()	53	rust/src/driveline/track/description.rs TrackAssemblyDescription::from_json	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The bushing data of a pin assembly. A band assembly has none.
 TrackBendingFunctor(	59	rust/src/driveline/track/band.rs BendingSpring	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — Stiffness, damping and preload.
 evaluate(	60	rust/src/driveline/track/band.rs BendingSpring::torque	trackBendingTorque()	rust/tests/track_band.rs + rust/tests/track_band.mjs — 336 evaluations of the real functor at angles between -7 and 7 rad. The rows below -pi differ from Rust by design.
-ChTrackAssemblySegmented(	72	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+ChTrackAssemblySegmented(	72	rust/src/driveline/track/record.rs TrackAssembly::record	createVehicleModels models.trackedModelRecord	rust/tests/tracked_record.rs + rust/tests/tracked_record.mjs — The name given to the constructor is the name of the part.
