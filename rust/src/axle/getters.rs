@@ -266,13 +266,13 @@ impl SuspensionSpec {
                     t.values
                         .push((name, torque(r.vertical, r.vertical_damping, r.preload)));
                 }
-                // The reader refuses bushing data: every joint is kinematic.
-                for name in [
-                    "getShackleBushingData",
-                    "getClampBushingData",
-                    "getLeafspringBushingData",
+                // As read; SaeSpec::with_compiled_quirks gives the data that the C++ readers store.
+                for (name, data) in [
+                    ("getShackleBushingData", s.shackle_bushing),
+                    ("getClampBushingData", s.clamp_bushing),
+                    ("getLeafspringBushingData", s.leafspring_bushing),
                 ] {
-                    t.bushing(name, None);
+                    t.bushing(name, data);
                 }
                 t
             }

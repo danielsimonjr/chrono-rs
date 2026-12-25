@@ -115,7 +115,12 @@ fn every_getter_matches_chrono() {
     let cases = cases();
     let specs: Vec<SuspensionSpec> = cases
         .iter()
-        .map(|(f, text)| SuspensionSpec::from_json(text).unwrap_or_else(|| panic!("{f}")))
+        // The C++ CSV holds what the compiled readers store (SAELeafspringAxle.cpp:166-168).
+        .map(|(f, text)| {
+            SuspensionSpec::from_json(text)
+                .unwrap_or_else(|| panic!("{f}"))
+                .with_compiled_quirks()
+        })
         .collect();
     let mut worst = [0f64; 2];
     let close = |a: f64, b: f64, tol: f64, worst: &mut f64, what: &str| {

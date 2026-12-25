@@ -190,7 +190,8 @@ pub(super) fn write_guided(data: &mut Vec<f64>, axle: GuidedAxle) {
     }
 }
 
-pub(super) const SAE_SIZE: usize = 26 + 2 * 16;
+/// The leaf axle, two leaf assemblies of 16 values and five bushing IDs per side.
+pub(super) const SAE_SIZE: usize = 26 + 2 * 16 + 2 * 5;
 
 /// Install an SAE leaf-spring axle, optionally with toe-bar steering.
 #[no_mangle]
@@ -225,19 +226,24 @@ pub extern "C" fn sae_axle_add(
 /// Common leaf axle followed by left and right assemblies, front ID first.
 pub(super) fn write_sae(data: &mut Vec<f64>, axle: SaeAxle) {
     write_leaf(data, axle.base);
+    let optional = |id: Option<usize>| id.map_or(-1., |id| id as f64);
     for side in axle.sides {
-        data.extend([side.shackle as f64, side.shackle_hinge as f64]);
-        for pair in [
-            side.leaves,
-            side.clamps,
-            side.balls,
-            side.leaf_hinges,
-            side.clamp_hinges,
-            side.vertical,
-            side.lateral,
-        ] {
+        data.extend([side.shackle as f64, optional(side.shackle_hinge)]);
+        for pair in [side.leaves, side.clamps, side.balls] {
             data.extend(pair.map(|id| id as f64));
         }
+        for pair in [side.leaf_hinges, side.clamp_hinges] {
+            data.extend(pair.map(optional));
+        }
+        for pair in [side.vertical, side.lateral] {
+            data.extend(pair.map(|id| id as f64));
+        }
+    }
+    // The bushings of each side: shackle, clamp-leaf front and rear, clamp-tube front and rear (-1 for a joint).
+    for side in axle.sides {
+        data.push(optional(side.shackle_bushing));
+        data.extend(side.leaf_bushings.map(optional));
+        data.extend(side.clamp_bushings.map(optional));
     }
 }
 

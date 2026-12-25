@@ -11394,7 +11394,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 tierodBall: data[35], tierodUniversal: data[36], draglinkBall: data[37],
                 draglinkUniversal: data[38], bellHinge: data[39], bellPlane: data[40], track: data[41] };
         }
-        if (data.length === 26 || data.length === 36 || data.length === 58) {
+        if (data.length === 26 || data.length === 36 || data.length === 68) {
             const deDion = data.length === 36 && data[26] === 1;
             const steering = data[14] < 0 ? null : {
                 knuckles: data.slice(14, 16), kingpins: data.slice(16, 18),
@@ -11405,16 +11405,20 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const base = { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
                 tube: data[12], guide: data[13], steering, track: data[25] };
             if (data.length === 26) return base;
-            if (data.length === 58) {
-                // SAE leaf assemblies are left/right with front/rear component pairs.
-                const side = i => ({
-                    shackle: data[i], shackleHinge: data[i + 1],
+            if (data.length === 68) {
+                // SAE leaf assemblies are left/right with front/rear component pairs. A revolute with bushing data is
+                // null and its bushing ID is in shackleBushing, leafBushings or clampBushings (world.bushingState).
+                const id = v => v < 0 ? null : v;
+                const side = (i, k) => ({
+                    shackle: data[i], shackleHinge: id(data[i + 1]),
                     leaves: data.slice(i + 2, i + 4), clamps: data.slice(i + 4, i + 6),
-                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10),
-                    clampHinges: data.slice(i + 10, i + 12),
+                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10).map(id),
+                    clampHinges: data.slice(i + 10, i + 12).map(id),
                     vertical: data.slice(i + 12, i + 14), lateral: data.slice(i + 14, i + 16),
+                    shackleBushing: id(data[k]), leafBushings: data.slice(k + 1, k + 3).map(id),
+                    clampBushings: data.slice(k + 3, k + 5).map(id),
                 });
-                return { ...base, sides: [side(26), side(42)] };
+                return { ...base, sides: [side(26, 58), side(42, 63)] };
             }
             if (deDion) {
                 base.guidance = { kind: "deDion", center: data[27], sides: data.slice(28, 30),
@@ -11728,7 +11732,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             rigid: [wasm.rigid_axle_add, 11, false],
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
-            sae: [wasm.sae_axle_add, 58, true],
+            sae: [wasm.sae_axle_add, 68, true],
             generic: [wasm.generic_axle_add, 24, true],
             solid: [wasm.solid_axle_add, 42, true],
             truck: [wasm.truck_axle_add, 38, true],
@@ -12066,7 +12070,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
         // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
         // per world. subchassis: the left and right beams of addBalancer, for a GenericWheeledSuspension that names it.
-        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis } = {}) {
+        // `compiledQuirks` installs the spec as the compiled C++ reader stores it (the SAE leaf spring bushing data).
+        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis, compiledQuirks = false } = {}) {
             index(chassis, counts.bodies);
             const point = vector(location);
             check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
@@ -12074,7 +12079,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, json);
             const beams = subchassis?.map(id => index(id, counts.bodies)) ?? [];
             check(beams.length === 0 || beams.length === 2);
-            const add = beams.length ? wasm.suspension_add_on : wasm.suspension_add;
+            check(typeof compiledQuirks === "boolean" && !(compiledQuirks && beams.length));
+            const add = beams.length ? wasm.suspension_add_on : compiledQuirks ? wasm.suspension_add_compiled : wasm.suspension_add;
             const handle = add(chassis, ...point, spin[0], spin[1], link, ...beams);
             check(handle >= 0);
             counts.bodies = wasm.body_count();

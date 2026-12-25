@@ -46,7 +46,8 @@ const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
 const handles = [];
 for (const [i, text] of texts.entries()) {
     const chassis = system.world.addBody({ mass: 2000, position: [10 * i, 0, 0], fixed: true });
-    handles.push(system.addSuspension(chassis, text, [0, 0, 0], [0, 0]).handle);
+    // The C++ CSV holds what the compiled readers store (SAELeafspringAxle.cpp:166-168).
+    handles.push(system.addSuspension(chassis, text, [0, 0, 0], [0, 0], undefined, { compiledQuirks: true }).handle);
 }
 // The reduced double wishbone reports one spring rest length for its single spring-damper.
 const reduced = new Set(texts.flatMap((t, i) => /"Template":\s*"DoubleWishboneReduced"/.test(t) ? [i] : []));

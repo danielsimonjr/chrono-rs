@@ -71,15 +71,17 @@ impl Axle {
             Self::Sae(a) => {
                 toe(&mut out, &a.base.steering);
                 let s = &a.sides[side];
-                out.extend([
+                let named = [
                     ("Shackle revolute", s.shackle_hinge),
-                    ("Front leaf spherical", s.balls[0]),
-                    ("Rear leaf spherical", s.balls[1]),
+                    ("Front leaf spherical", Some(s.balls[0])),
+                    ("Rear leaf spherical", Some(s.balls[1])),
                     ("Clamp A revolute", s.clamp_hinges[0]),
                     ("Clamp B revolute", s.clamp_hinges[1]),
                     ("Front leaf revolute", s.leaf_hinges[0]),
                     ("Rear leaf revolute", s.leaf_hinges[1]),
-                ]);
+                ];
+                // A joint with bushing data has no constraint violation to log.
+                out.extend(named.into_iter().filter_map(|(name, id)| Some((name, id?))));
             }
             Self::Guided(a) => {
                 toe(&mut out, &a.base.steering);

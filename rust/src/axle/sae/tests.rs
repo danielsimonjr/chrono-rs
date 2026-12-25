@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    joints::{Rotation, Solver},
+    joints::{Joint, Rotation, Solver},
     math::Quat,
     physics::Body,
 };
@@ -45,7 +45,7 @@ fn sae_toe_bar_aligns_wheels_and_mirrors_both_spring_halves() {
     let (axle, world, _, _) = assemble(&spec, q);
     assert_eq!((world.bodies().len(), world.joints.len()), (18, 22));
     assert_eq!(world.torsion_count(), 8);
-    assert_eq!(axle.base.guide, axle.sides[0].shackle_hinge);
+    assert_eq!(Some(axle.base.guide), axle.sides[0].shackle_hinge);
     let bar = axle.base.steering.unwrap();
     assert_eq!(bar.actuated, 0);
     let body = |id| world.body(id).unwrap();
@@ -72,11 +72,12 @@ fn sae_toe_bar_aligns_wheels_and_mirrors_both_spring_halves() {
             let clamp = spec.clamps[j];
             near(body(side.leaves[j]).position, point((clamp + end) * 0.5));
             near(body(side.clamps[j]).position, point((clamp + middle) * 0.5));
+            // ChLinkLockSpherical on QUNIT (ChSAELeafspringAxle.cpp:261-282).
             let Joint::Anchored {
                 a,
                 b,
                 local_a,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { .. },
                 ..
             } = world.joints[side.balls[j]]
             else {
@@ -88,18 +89,19 @@ fn sae_toe_bar_aligns_wheels_and_mirrors_both_spring_halves() {
                 (side.clamp_hinges[j], axle.base.tube, Vec3::Z),
                 (side.leaf_hinges[j], side.leaves[j], -Vec3::Y),
             ] {
+                // ChJoint::REVOLUTE: a ChLinkLockRevolute whose marker Z is the hinge axis.
                 let Joint::Anchored {
                     a,
                     b,
                     local_a,
-                    rotation: Rotation::Hinge { axis_a, .. },
+                    rotation: Rotation::LockRevolute { marker_a, .. },
                     ..
-                } = world.joints[id]
+                } = world.joints[id.unwrap()]
                 else {
                     panic!()
                 };
                 assert_eq!((a, b), (side.clamps[j], target));
-                near(axis_a, axis);
+                near(marker_a.rotate(Vec3::Z), axis);
                 near(body(a).point_to_world(local_a), point(clamp));
             }
         }
@@ -193,7 +195,7 @@ fn loaded_rear_axle_flexes_and_replays() {
 }
 
 #[test]
-fn rejects_unsupported_bushings_degenerate_geometry_and_invalid_models() {
+fn rejects_invalid_bushings_degenerate_geometry_and_invalid_models() {
     for invalid in [
         FRONT.replace("SAEToeBarLeafspringAxle", "SAELeafspringAxle"),
         FRONT.replace("Auxiliary Spring", "Spring"),
@@ -204,6 +206,10 @@ fn rejects_unsupported_bushings_degenerate_geometry_and_invalid_models() {
         FRONT.replace(
             r#""Frontleaf" :"#,
             r#""Shackle Bushing Data": {}, "Frontleaf" :"#,
+        ),
+        FRONT.replace(
+            r#""Frontleaf" :"#,
+            r#""Leafspring Bushing Data": {"Stiffness Linear": -1}, "Frontleaf" :"#,
         ),
     ] {
         assert_ne!(invalid, FRONT);
@@ -225,4 +231,56 @@ fn rejects_unsupported_bushings_degenerate_geometry_and_invalid_models() {
         )
         .is_none());
     assert_eq!(links.checkpoint(&world, &train).unwrap(), saved);
+}
+
+const BUSHING: &str = r#"{ "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }"#;
+
+/// SAELeafspringAxle::Create reads "Shackle Bushing Data", "Clamp Bushing Data" and "Leafspring Bushing Data", and
+/// stores the last in the shackle data (SAELeafspringAxle.cpp:166-168): the documented reading builds each bushing on
+/// its own joints, SaeSpec::with_compiled_quirks the C++ one, with the shackle on the leaf spring data and the
+/// clamp-leaf revolutes kinematic.
+#[test]
+fn bushing_data_documented_and_as_the_compiled_reader_stores_it() {
+    let shackle = BUSHING.replace("7e7", "3e7");
+    let text = REAR.replacen(
+        r#""Frontleaf" :"#,
+        &format!(r#""Shackle Bushing Data": {shackle}, "Clamp Bushing Data": {BUSHING}, "Leafspring Bushing Data": {BUSHING}, "Frontleaf" :"#),
+        1,
+    );
+    let spec = SaeSpec::from_json(&text).unwrap();
+    assert_eq!(spec.shackle_bushing.unwrap().stiffness[0], 3e7);
+    let compiled = spec.with_compiled_quirks();
+    assert_eq!(compiled.shackle_bushing, spec.leafspring_bushing);
+    assert!(compiled.leafspring_bushing.is_none() && compiled.clamp_bushing == spec.clamp_bushing);
+    let (axle, world, _, _) = assemble(&spec, Quat::IDENTITY);
+    for side in axle.sides {
+        assert!(side.shackle_hinge.is_none() && side.shackle_bushing.is_some());
+        assert_eq!(side.leaf_hinges, [None; 2]);
+        assert_eq!(side.clamp_hinges, [None; 2]);
+        assert!(side
+            .leaf_bushings
+            .iter()
+            .chain(&side.clamp_bushings)
+            .all(|b| world.bushing(b.unwrap()).is_some()));
+    }
+    assert_eq!(axle.base.guide, axle.sides[0].balls[0]);
+    for (name, documented, stored) in [
+        ("getShackleBushingData", 3e7, Some(7e7)),
+        ("getClampBushingData", 7e7, Some(7e7)),
+        ("getLeafspringBushingData", 7e7, None),
+    ] {
+        let value = |s: &SaeSpec| match crate::wheeled::SuspensionSpec::Sae(Box::new(s.clone()))
+            .getter(name)
+        {
+            Some(crate::axle::Getter::Bushing(b)) => b.map(|b| b[0]),
+            other => panic!("{name}: {other:?}"),
+        };
+        assert_eq!(value(&spec), Some(documented), "{name}");
+        assert_eq!(value(&compiled), stored, "{name}");
+    }
+    let (axle, ..) = assemble(&compiled, Quat::IDENTITY);
+    for side in axle.sides {
+        assert!(side.shackle_bushing.is_some() && side.leaf_hinges.iter().all(Option::is_some));
+        assert_eq!(side.leaf_bushings, [None; 2]);
+    }
 }
