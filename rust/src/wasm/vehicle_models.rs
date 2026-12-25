@@ -441,8 +441,8 @@ pub extern "C" fn vehicle_model_tracked() -> usize {
 /// with the JSON array of the shapes: `{side, kind, index, shape}` with the
 /// body codes of [vehicle_model_tracked] and the shapes of
 /// [vehicle_model_get] kind 9. Returns the length in bytes, or -1 with
-/// nothing changed for refused options or a type that the setter refuses
-/// (the chassis and single-pin or double-pin shoes take only NONE).
+/// nothing changed for refused options. The shapes of the chassis are in its
+/// reference frame.
 #[no_mangle]
 pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
     let Some((model, vis)) =
@@ -455,23 +455,15 @@ pub extern "C" fn vehicle_model_tracked_visuals() -> i32 {
     };
     let i = &mut v.installed;
     for (k, t) in vis {
-        let ok = match k {
+        match k {
             0 => i.set_chassis_visualization_type(t),
-            7 => i.set_track_shoe_visualization_type(t),
-            _ => {
-                match k {
-                    1 => i.set_sprocket_visualization_type(t),
-                    2 => i.set_idler_visualization_type(t),
-                    3 => i.set_suspension_visualization_type(t),
-                    4 => i.set_idler_wheel_visualization_type(t),
-                    5 => i.set_road_wheel_visualization_type(t),
-                    _ => i.set_roller_visualization_type(t),
-                }
-                true
-            }
-        };
-        if !ok {
-            return -1;
+            1 => i.set_sprocket_visualization_type(t),
+            2 => i.set_idler_visualization_type(t),
+            3 => i.set_suspension_visualization_type(t),
+            4 => i.set_idler_wheel_visualization_type(t),
+            5 => i.set_road_wheel_visualization_type(t),
+            6 => i.set_roller_visualization_type(t),
+            _ => i.set_track_shoe_visualization_type(t),
         }
     }
     let Some(shapes) = v.installed.visual_shapes() else {

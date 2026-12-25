@@ -21,7 +21,11 @@ const names = models.classes().filter(c => (c.vehicle === "m113" || c.vehicle ==
     && !/Engine|Transmission/.test(c.name)).map(c => c.name);
 const rows = (await readFile(new URL("models-tracked.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, names.length);
+// One row for each description, and the layers of the two ANCF assemblies (group 10) after theirs.
+const layerRows = rows.filter(row => row[1] === 10).length;
+assert.equal(layerRows, names.filter(name => /BandANCF(Left|Right)$/.test(name)).length);
+assert.equal(layerRows, 2);
+assert.equal(rows.length, names.length + layerRows);
 
 // Every description that a description names, and those that they name in turn.
 function catalog(json) {
@@ -125,17 +129,17 @@ for (const row of rows) {
         const { mass, center, inertia } = chassis.massProperties();
         const driver = JSON.parse(json)["Driver Position"];
         compare(name, e, [mass, ...center, ...inertia.flat(), ...driver.Location, ...driver.Orientation]);
-    } else {
-        const v = world.trackedVehicle(json, catalog(json));
-        const side = s => [s.shoes, ...s.sprocket, ...s.idlerWheel];
-        compare(name, e, [...v.offsets, v.chassisMass, ...side(v.left), ...side(v.right)]);
-        assert.equal(e.length, 17);
     } else if (group === 10) {
         const { rubber, steel, layers, damping, contactMaterial: m, contact } =
             world.trackAncfBelt(json, catalog(json), { contact: "triangles" });
         const flat = l => [l.density, ...l.young, ...l.poisson, ...l.shear];
         compare(name, e, [...flat(rubber), ...flat(steel), ...layers.map(l => l.angle * Math.PI / 180), damping,
             m.friction, m.restitution, m.kn, m.gn, contact.faces.length > 0 ? 1 : 0]);
+    } else {
+        const v = world.trackedVehicle(json, catalog(json));
+        const side = s => [s.shoes, ...s.sprocket, ...s.idlerWheel];
+        compare(name, e, [...v.offsets, v.chassisMass, ...side(v.left), ...side(v.right)]);
+        assert.equal(e.length, 17);
     }
 }
 assert.equal(next, names.length);

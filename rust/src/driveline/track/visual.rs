@@ -288,6 +288,37 @@ fn primitives(list: &[ShapeKind], index: usize) -> Vec<(VisualShape, Rgb)> {
     out.concat()
 }
 
+impl super::TrackShoe {
+    /// The shapes of the bodies of the pin shoe file `text`, which `self` was read from: the shoe,
+    /// then its connectors (`ChTrackShoeSegmented::AddVisualizationAssets`,
+    /// `ChTrackShoeDoublePin::AddVisualizationAssets`). With `collision` the shoe has the shapes
+    /// of its contact, else the primitives of the file. `None` for a band shoe.
+    pub(crate) fn pin_shoe_visuals(
+        &self,
+        text: &str,
+        collision: bool,
+    ) -> Option<Vec<Vec<VisualShape>>> {
+        let (contact, connectors) = match self {
+            Self::SinglePin(shoe) => (&shoe.contact, Vec::new()),
+            Self::DoublePin(spec) => {
+                let (shapes, _) = spec.connector_visual_shapes();
+                let two = spec.shoe.topology == super::DoublePinTopology::TwoConnectors;
+                (&spec.contact, vec![shapes; 1 + usize::from(two)])
+            }
+            Self::Band(_) => return None,
+        };
+        let drawn = if collision {
+            contact.shapes.iter().map(|s| s.kind.clone()).collect()
+        } else {
+            ShapeKind::visual_primitives(text, contact)?
+        };
+        let shoe = primitives(&drawn, 0).into_iter().map(|(shape, _)| shape);
+        let mut out = vec![shoe.collect()];
+        out.extend(connectors);
+        Some(out)
+    }
+}
+
 impl DoublePinShoeSpec {
     /// `AddConnectorVisualization1` and `AddConnectorVisualization2`: the shapes of one connector
     /// body, two end caps and a box per connector, and their color.

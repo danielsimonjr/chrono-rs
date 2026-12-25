@@ -384,46 +384,62 @@ fn a_second_vehicle_joins_a_given_system() {
     assert!(w.bodies().len() > 2 * n);
 }
 
-/// Type code, mesh vertex and face counts and size (cylinder radius, box
-/// length along x) of a shape, the columns of models-tracked-wrapper-visual.csv.
-fn shape_numbers(shape: &ModelShape) -> [f64; 4] {
+/// The columns of models-tracked-wrapper-visual.csv of a shape: type code,
+/// mesh vertex and face counts, size, centre and z axis.
+fn shape_numbers(shape: &ModelShape) -> [f64; 12] {
+    let numbers = |kind: f64, counts: [f64; 2], size: Vec3, at: Vec3, z: Vec3| {
+        let mut n = [0.; 12];
+        n[..3].copy_from_slice(&[kind, counts[0], counts[1]]);
+        for (k, v) in [size, at, z].into_iter().enumerate() {
+            n[3 + 3 * k..6 + 3 * k].copy_from_slice(&[v.x, v.y, v.z]);
+        }
+        n
+    };
+    let plain = |kind, counts| numbers(kind, counts, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
     match shape {
         ModelShape::MeshFile { file, .. } => {
-            let text = std::fs::read_to_string(format!(
-                "{}/../data/vehicle/{file}",
-                env!("CARGO_MANIFEST_DIR")
-            ))
-            .unwrap();
+            let path = format!("{}/../data/vehicle/{file}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(path).unwrap();
             let mesh = ObjReport::from_obj(&text, false, false).unwrap();
-            [
-                0.,
-                mesh.vertices.len() as f64,
-                mesh.indices.len() as f64,
-                0.,
-            ]
+            plain(0., [mesh.vertices.len() as f64, mesh.indices.len() as f64])
         }
         // The gear mesh of ChSprocket::CreateVisualizationMesh is not built: its
         // counts are not compared (NaN).
-        ModelShape::GearMesh { .. } => [0., f64::NAN, f64::NAN, 0.],
+        ModelShape::GearMesh { .. } => plain(0., [f64::NAN; 2]),
         ModelShape::Primitive { shape, .. } => match shape {
             VisualShape::Mesh { vertices, faces } => {
-                [0., vertices.len() as f64, faces.len() as f64, 0.]
+                plain(0., [vertices.len() as f64, faces.len() as f64])
             }
-            VisualShape::Cylinder { radius, .. } => [1., 0., 0., *radius],
-            VisualShape::Box { size, .. } => [2., 0., 0., size.x],
-            VisualShape::Outline { .. } => [3., 0., 0., 0.],
-            VisualShape::Sphere { .. } => [4., 0., 0., 0.],
+            VisualShape::Cylinder { ends, radius } => {
+                let span = ends[1] - ends[0];
+                let size = Vec3::new(*radius, span.norm(), 0.);
+                let center = (ends[0] + ends[1]) * 0.5;
+                numbers(1., [0.; 2], size, center, span * (1. / span.norm()))
+            }
+            VisualShape::Box { frame, size } => {
+                let z = frame.rotation.rotate(Vec3::Z);
+                numbers(2., [0.; 2], *size, frame.position, z)
+            }
+            VisualShape::Outline { .. } => plain(3., [0.; 2]),
+            VisualShape::Sphere { .. } => plain(4., [0.; 2]),
         },
     }
 }
 
 /// The wrapper of a vehicle of the visual rows with the visualization types
-/// of a run: subsystem k gets type (k + run) % 4; the chassis and segmented
-/// shoes stay NONE.
+/// of a run: subsystem k gets type (k + run) % 4; shoes whose mesh file is
+/// missing get NONE for MESH.
 fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
-    let mut m = TrackedModel::new(if vehicle < 2 { "M113" } else { "Marder" }).unwrap();
+    let mut m = TrackedModel::new(if vehicle == 2 { "Marder" } else { "M113" }).unwrap();
     if vehicle == 1 {
         assert!(m.set_track_shoe_type(TrackShoeType::BandBushing));
+    }
+    if vehicle > 2 {
+        assert!(m.set_track_shoe_type(TrackShoeType::DoublePin));
+    }
+    if vehicle == 4 {
+        assert!(m.set_double_pin_track_shoe_type(DoublePinTopology::TwoConnectors));
+        assert!(m.set_track_bushings(true));
     }
     let mut v = m.initialize().unwrap();
     let types = [
@@ -434,7 +450,7 @@ fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
     ];
     let vis = |k: usize| types[(k + run) % 4];
     let i = &mut v.installed;
-    assert!(i.set_chassis_visualization_type(VisualizationType::None));
+    i.set_chassis_visualization_type(vis(7));
     i.set_sprocket_visualization_type(vis(0));
     i.set_idler_visualization_type(vis(1));
     i.set_suspension_visualization_type(vis(2));
@@ -443,12 +459,10 @@ fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
     if vehicle == 2 {
         i.set_roller_visualization_type(vis(5));
     }
-    let shoe = if vehicle == 1 {
-        vis(6)
-    } else {
-        VisualizationType::None
-    };
-    assert!(i.set_track_shoe_visualization_type(shoe));
+    i.set_track_shoe_visualization_type(match vis(6) {
+        VisualizationType::Mesh if vehicle > 1 => VisualizationType::None,
+        vis => vis,
+    });
     v
 }
 
@@ -459,7 +473,7 @@ fn visualization_types_match_the_compiled_wrappers() {
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
     let mut shapes = 0;
-    for vehicle in 0..3 {
+    for vehicle in 0..5 {
         for run in 0..4 {
             let v = visual_case(vehicle, run);
             let port = v.installed.visual_shapes().unwrap();
@@ -472,18 +486,20 @@ fn visualization_types_match_the_compiled_wrappers() {
             for r in &mine {
                 let (side, kind, index) = (r[2] as i64, r[3] as i64, r[4] as usize);
                 let id = match kind {
+                    0 => v.installed.chassis.body,
+                    8 | 9 => v.installed.tracks[side as usize].connectors[0][kind as usize - 8],
                     10 => v.installed.tracks[side as usize].connectors[0][index],
                     _ => body(&v, side, kind, index),
                 };
                 if !bodies.insert(id) {
                     continue;
                 }
-                let want: Vec<[f64; 4]> = mine
+                let want: Vec<&[f64]> = mine
                     .iter()
                     .filter(|b| b[2..5] == r[2..5] && b[5] >= 0.)
-                    .map(|b| [b[6], b[7], b[8], b[9]])
+                    .map(|b| &b[6..])
                     .collect();
-                let got: Vec<[f64; 4]> = port
+                let got: Vec<[f64; 12]> = port
                     .iter()
                     .filter(|(b, _)| *b == id)
                     .map(|(_, s)| shape_numbers(s))
@@ -495,7 +511,13 @@ fn visualization_types_match_the_compiled_wrappers() {
                     if !g[1].is_nan() {
                         assert_eq!([g[1], g[2]], [w[1], w[2]], "{at}");
                     }
-                    near(&at, g[3], w[3]);
+                    // A cylinder is the same with its axis turned round.
+                    let dot: f64 = (9..12).map(|k| g[k] * w[k]).sum();
+                    let turned = g[0] == 1. && dot < 0.;
+                    for k in 3..12 {
+                        let sign = if turned && k > 8 { -1. } else { 1. };
+                        near(&at, sign * g[k], w[k]);
+                    }
                 }
                 shapes += want.len();
             }
@@ -518,16 +540,27 @@ fn visualization_types_match_the_compiled_wrappers() {
     println!("visual: {shapes} shapes");
 }
 
+/// The double-pin shoe and the Marder shoe name mesh files that data/vehicle
+/// does not hold; the compiled classes crash, the port names the file.
 #[test]
-fn refused_visualization_types_leave_the_vehicle_unchanged() {
-    let mut v = TrackedModel::new("M113").unwrap().initialize().unwrap();
-    let before = v.installed.visualization;
-    assert!(!v
-        .installed
-        .set_chassis_visualization_type(VisualizationType::Mesh));
-    assert!(!v
-        .installed
-        .set_track_shoe_visualization_type(VisualizationType::Primitives));
-    assert_eq!(v.installed.visualization, before);
-    assert!(v.installed.visual_shapes().unwrap().is_empty());
+fn missing_shoe_meshes_name_their_file() {
+    for (vehicle, file) in [
+        (3, "M113/meshes/TrackShoeDoublePin.obj"),
+        (2, "vehicle/M113/TrackShoe.obj"),
+    ] {
+        let mut v = visual_case(vehicle, 1);
+        v.installed.visualization = Default::default();
+        assert!(v.installed.visual_shapes().unwrap().is_empty());
+        v.installed
+            .set_track_shoe_visualization_type(VisualizationType::Mesh);
+        let shapes = v.installed.visual_shapes().unwrap();
+        let shoe = v.installed.tracks[1].shoes[0];
+        let mine: Vec<_> = shapes.iter().filter(|(b, _)| *b == shoe).collect();
+        let [(_, ModelShape::MeshFile { file: named, .. })] = mine[..] else {
+            panic!("{mine:?}");
+        };
+        assert_eq!(named, file);
+        let root = env!("CARGO_MANIFEST_DIR");
+        assert!(!std::path::Path::new(&format!("{root}/../data/vehicle/{file}")).exists());
+    }
 }

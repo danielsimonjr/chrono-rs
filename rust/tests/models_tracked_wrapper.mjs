@@ -82,12 +82,14 @@ for (const r of rows.filter(row => row[0] === 0)) {
 }
 
 // The shapes of the Set*VisualizationType methods (models-tracked-wrapper-visual.csv): vehicle 0 M113, 1 M113 band
-// bushing, 2 Marder; in run r subsystem k gets type (k + r) % 4. Per body the count, type, mesh counts (the mesh files
-// as inspectConnectedObj reads them without normals and texture coordinates; not for the gear mesh, which is not
-// built) and the cylinder radius or box length along x.
+// bushing, 2 Marder, 3 M113 double pin, 4 with two connectors; in run r subsystem k gets type (k + r) % 4, the shoes
+// whose mesh file is missing "none" for "mesh". Per body the count, type, mesh counts (the mesh files as
+// inspectConnectedObj reads them without normals and texture coordinates; not for the gear mesh, which is not built),
+// and the size, centre and z axis of boxes and cylinders.
 const visualRows = (await readFile(new URL("models-tracked-wrapper-visual.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const meshCounts = new Map();
+const zeros = new Array(9).fill(0);
 async function shapeNumbers(shape) {
     switch (shape.type) {
         case "meshFile": {
@@ -96,27 +98,36 @@ async function shapeNumbers(shape) {
                 const obj = await inspectConnectedObj(module, text, { loadNormals: false, loadUV: false });
                 meshCounts.set(shape.file, [obj.positions.length / 3, obj.indices.length / 3]);
             }
-            return [0, ...meshCounts.get(shape.file), 0];
+            return [0, ...meshCounts.get(shape.file), ...zeros];
         }
-        case "gearMesh": return [0, Number.NaN, Number.NaN, 0];
-        case "mesh": return [0, shape.vertices.length, shape.faces.length, 0];
-        case "cylinder": return [1, 0, 0, shape.radius];
-        case "box": return [2, 0, 0, shape.size[0]];
-        case "outline": return [3, 0, 0, 0];
-        default: return [4, 0, 0, 0];
+        case "gearMesh": return [0, Number.NaN, Number.NaN, ...zeros];
+        case "mesh": return [0, shape.vertices.length, shape.faces.length, ...zeros];
+        case "cylinder": {
+            const [a, b] = shape.ends, span = b.map((x, i) => x - a[i]), length = Math.hypot(...span);
+            return [1, 0, 0, shape.radius, length, 0, ...a.map((x, i) => (x + b[i]) / 2), ...span.map(x => x / length)];
+        }
+        case "box": {
+            const [w, x, y, z] = shape.rotation;
+            return [2, 0, 0, ...shape.size, ...shape.position,
+                2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+        }
+        case "outline": return [3, 0, 0, ...zeros];
+        default: return [4, 0, 0, ...zeros];
     }
 }
-const subsystems = ["sprocket", "idler", "suspension", "idlerWheel", "roadWheel", "roller", "trackShoe"];
+const subsystems = ["sprocket", "idler", "suspension", "idlerWheel", "roadWheel", "roller", "trackShoe",
+    "chassis"];
 const visTypes = ["none", "primitives", "mesh", "collision"];
 let visualShapes = 0;
-for (let vehicle = 0; vehicle < 3; vehicle++) {
+for (let vehicle = 0; vehicle < 5; vehicle++) {
     for (let run = 0; run < 4; run++) {
-        const visualization = { chassis: "none" };
+        const visualization = {};
         subsystems.forEach((s, k) => { visualization[s] = visTypes[(k + run) % 4]; });
         if (vehicle !== 2) delete visualization.roller;
-        if (vehicle !== 1) visualization.trackShoe = "none";
-        const options = vehicle === 1 ? { trackShoe: "bandBushing" } : {};
-        const shapes = models.trackedModelVisuals(vehicle < 2 ? "M113" : "Marder", options, visualization);
+        if (vehicle > 1 && visualization.trackShoe === "mesh") visualization.trackShoe = "none";
+        const options = [{}, { trackShoe: "bandBushing" }, {}, { trackShoe: "doublePin" },
+            { trackShoe: "doublePin", doublePinShoe: "twoConnectors", trackBushings: true }][vehicle];
+        const shapes = models.trackedModelVisuals(vehicle === 2 ? "Marder" : "M113", options, visualization);
         const mine = visualRows.filter(r => r[0] === vehicle && r[1] === run);
         const seen = new Set();
         for (const r of mine) {
@@ -124,7 +135,7 @@ for (let vehicle = 0; vehicle < 3; vehicle++) {
             if (seen.has(key)) continue;
             seen.add(key);
             // The web segments of shoe 0 have the index 1000 * 0 + segment in trackedModel.
-            const want = mine.filter(b => b.slice(2, 5).join(" ") === key && b[5] >= 0).map(b => b.slice(6, 10));
+            const want = mine.filter(b => b.slice(2, 5).join(" ") === key && b[5] >= 0).map(b => b.slice(6));
             const got = [];
             for (const s of shapes.filter(x => x.side === r[2] && x.kind === kinds[r[3]] && x.index === r[4])) {
                 got.push(await shapeNumbers(s.shape));
@@ -134,14 +145,17 @@ for (let vehicle = 0; vehicle < 3; vehicle++) {
             got.forEach((g, i) => {
                 assert.equal(g[0], want[i][0], at);
                 if (!Number.isNaN(g[1])) assert.deepEqual(g.slice(1, 3), want[i].slice(1, 3), at);
-                near(at, g[3], want[i][3]);
+                // A cylinder is the same with its axis turned round.
+                const turned = g[0] === 1 && g.slice(9).reduce((sum, x, k) => sum + x * want[i][9 + k], 0) < 0;
+                for (let k = 3; k < 12; k++) near(at, turned && k > 8 ? -g[k] : g[k], want[i][k]);
             });
             visualShapes += want.length;
         }
     }
 }
-assert.throws(() => models.trackedModelVisuals("M113", {}, { chassis: "mesh" }), RangeError);
-assert.throws(() => models.trackedModelVisuals("M113", {}, { trackShoe: "primitives" }), RangeError);
+// The Marder shoe names a file that data/vehicle does not hold.
+assert.equal(models.trackedModelVisuals("Marder", {}, { trackShoe: "mesh" })[0].shape.file, "vehicle/M113/TrackShoe.obj");
+assert.throws(() => models.trackedModelVisuals("M113", {}, { chassis: "hulls" }));
 assert.equal(models.trackedModelVisuals("M113").length, 0);
 
 // Refused options throw and change nothing: unknown names and keys, setters of the M113 alone on the Marder, values

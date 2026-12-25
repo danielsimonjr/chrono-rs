@@ -43,7 +43,7 @@ use crate::{
     chassis::Chassis,
     coupled::Couplings,
     driveline::track::{
-        DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline, TrackShoe,
+        DoublePinTopology, TrackAssembly, TrackAssemblyDescription, TrackDriveline,
         TrackedVehicleDescription, TrackedVehicleParts, VisualSelection, VEHICLE_BB_ITERATIONS,
     },
     joints::Solver,
@@ -721,15 +721,9 @@ impl Default for TrackedVisualization {
 }
 
 impl InstalledTracked {
-    /// `SetChassisVisualizationType`: only `NONE` is accepted (false
-    /// otherwise, unchanged): the box primitives and the mesh file of
-    /// `M113_Chassis` and `Marder_Chassis` are not in the tables.
-    pub fn set_chassis_visualization_type(&mut self, vis: VisualizationType) -> bool {
-        let ok = vis == VisualizationType::None;
-        if ok {
-            self.visualization.chassis = vis;
-        }
-        ok
+    /// `SetChassisVisualizationType`.
+    pub fn set_chassis_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.chassis = vis;
     }
 
     /// `SetSprocketVisualizationType`.
@@ -764,24 +758,21 @@ impl InstalledTracked {
         self.visualization.roller = vis;
     }
 
-    /// `SetTrackShoeVisualizationType`: any type for band shoes; only `NONE`
-    /// for single-pin and double-pin shoes (false otherwise, unchanged): the
-    /// boxes, cylinders and mesh file of their classes are not in the tables.
-    pub fn set_track_shoe_visualization_type(&mut self, vis: VisualizationType) -> bool {
-        let band = matches!(self.vehicle.tracks[0].shoe, TrackShoe::Band(_));
-        let ok = band || vis == VisualizationType::None;
-        if ok {
-            self.visualization.track_shoe = vis;
-        }
-        ok
+    /// `SetTrackShoeVisualizationType`. `MESH` gives a shape with the file that
+    /// the class names, which `data/vehicle` lacks for the double-pin shoe and
+    /// the Marder shoe ([super::tracked::part_visuals]).
+    pub fn set_track_shoe_visualization_type(&mut self, vis: VisualizationType) {
+        self.visualization.track_shoe = vis;
     }
 
     /// The visualization shapes of the subsystems after their
     /// `Set*VisualizationType` calls, as `(body ID, shape)` pairs: the
-    /// sprocket gears, the track wheels and the band shoes with their web
-    /// segments take the shapes of [super::tracked::part_visuals] of their
-    /// classes, the idler carriers and the suspension arms those of
-    /// [TrackAssembly::visuals]. Bodies in the order of the left track then
+    /// chassis, the sprocket gears, the track wheels and the shoes with their web
+    /// segments or connectors take the shapes of [super::tracked::part_visuals]
+    /// of their classes, the idler carriers and the suspension arms those of
+    /// [TrackAssembly::visuals]. A shape is in the frame of its body, that of the
+    /// chassis in its reference frame ([Chassis::reference_frame]). Bodies in the
+    /// order of the chassis, the left track then
     /// the right: sprocket, idler carrier, idler wheel, suspension arms, road
     /// wheels, rollers, shoes. `None` when a part class has no shapes in the
     /// tables.
@@ -802,6 +793,8 @@ impl InstalledTracked {
             }
             Some(())
         };
+        let chassis = &self.vehicle.description.chassis;
+        add(&mut out, &[self.chassis.body], chassis, v.chassis)?;
         for (a, p) in self.tracks.iter().zip(&self.vehicle.tracks) {
             let d = &p.description;
             add(&mut out, &[a.sprocket], &d.sprocket.file, v.sprocket)?;
@@ -837,9 +830,9 @@ impl InstalledTracked {
                 add(&mut out, &[body], &r.file, v.roller)?;
             }
             if v.track_shoe != V::None {
-                for (&shoe, webs) in a.shoes.iter().zip(&a.connectors) {
+                for (&shoe, links) in a.shoes.iter().zip(&a.connectors) {
                     let bodies: Vec<usize> =
-                        std::iter::once(shoe).chain(webs.iter().copied()).collect();
+                        std::iter::once(shoe).chain(links.iter().copied()).collect();
                     add(&mut out, &bodies, &d.shoes.file, v.track_shoe)?;
                 }
             }

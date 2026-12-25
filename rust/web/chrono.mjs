@@ -3137,9 +3137,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { template: kind === 1 ? "TrackBrakeShafts" : "TrackBrakeSimple", maxTorque, inertia };
         },
         // Track assembly of a Chrono TrackAssemblySinglePin, TrackAssemblyDoublePin,
-        // TrackAssemblyBandBushing or TrackAssemblyBandANCF file. parts maps each file name that the assembly lists, and each file that
-        // those files name in turn, to its text. numbers holds the flat list that the
-        // Rust to_numbers method documents.
+        // TrackAssemblyBandBushing or TrackAssemblyBandANCF file. parts maps each file name that the
+        // assembly lists, and each file that those files name in turn, to its text. numbers holds the
+        // flat list that the Rust to_numbers method documents.
         trackAssembly(json, parts) {
             writePartCatalog(wasm, json, parts);
             const d = Array.from(geometryResult(wasm, wasm.track_assembly()));
@@ -3153,8 +3153,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // builds it, for the assembly at location [m] in the frame chassis. web replaces the shells of the shoe file:
         // { nodes (4 or 8), elements [along, across], constrainCurvature }. contact is "none", "nodes" or "triangles".
         // The result has the counts that Initialize prints, the element lengths and the layers { thickness [m], angle
-        // [deg] }, the materials { density, young, poisson, shear } with the damping, the contactMaterial { friction, restitution, kn, gn }, per shoe the tread { position,
-        // rotation } with mass [kg], com [m] and inertia [kg·m²] in its frame, the nodes { position, slope, curvature,
+        // [deg] }, the materials { density, young, poisson, shear } with the damping, the contactMaterial { friction,
+        // restitution, kn, gn }, per shoe the tread { position, rotation } with mass [kg], com [m] and inertia [kg·m²] in its frame, the nodes { position, slope, curvature,
         // flatSlope }, the node lists of the elements, the links { node, tread, point, rotation, fixedCurvature } and the
         // contact { radius [m], faces }. compiledQuirks gives the numbers of the C++ library: the steel layer of the
         // file ignored, and the web of the whole belt in the inertia of each shoe.
@@ -37209,9 +37209,9 @@ export async function createVehicleModels(source) {
         // "CENTRAL_PIN", "LATERAL_PIN"), treadMeshName, armBushing ([linear stiffness, linear damping, rotational
         // stiffness, rotational damping] of getArmBushingData with use_bushings) }, null where the class has none.
         trackedPart(name) { return JSON.parse(get(8, name)); },
-        // The shapes that AddVisualizationAssets(vis) of a sprocket, track wheel or band shoe class adds, per body
-        // (the gear, the wheel, or the tread and its web segments); vis is "none", "primitives", "mesh" or
-        // "collision". A shape is a primitive of the template ({ type: "cylinder", ends, radius }, "box",
+        // The shapes that AddVisualizationAssets(vis) of a sprocket, track wheel, track shoe or chassis class adds,
+        // per body (the gear, the wheel, the chassis in its reference frame, the tread and its web segments, or a pin
+        // shoe and its connectors); vis is "none", "primitives", "mesh" or "collision". A shape is a primitive of the template ({ type: "cylinder", ends, radius }, "box",
         // "outline", "sphere", "mesh" with vertices and faces), { type: "meshFile", file, name } or
         // { type: "gearMesh", radius, width, delta, name } (ChSprocket::CreateVisualizationMesh).
         trackedPartVisuals(name, vis) {
@@ -37253,8 +37253,9 @@ export async function createVehicleModels(source) {
         // InstalledTracked::visual_shapes: the shapes that the Set*VisualizationType methods of the wrapper add
         // after Initialize, with visualization { chassis, sprocket, idler, suspension, idlerWheel, roadWheel,
         // roller, trackShoe } each "none" (the default), "primitives", "mesh" or "collision". Returns
-        // [{ side, kind, index, shape }] with the body codes of trackedModel and the shapes of trackedPartVisuals.
-        // The chassis and single-pin or double-pin shoes take only "none"; other types throw.
+        // [{ side, kind, index, shape }] with the body codes of trackedModel and the shapes of trackedPartVisuals,
+        // those of the chassis in its reference frame. "mesh" names a file that data/vehicle lacks for the double-pin
+        // shoe and the Marder shoe.
         trackedModelVisuals(name, options = {}, visualization = {}) {
             check(typeof wasm.vehicle_model_tracked_visuals === "function");
             check(visualization && typeof visualization === "object");

@@ -264,7 +264,7 @@ fn arm_bushing_follows_use_bushings() {
 
 #[test]
 fn other_classes_have_no_visuals() {
-    for class in ["M113_Chassis", "M113_Suspension_Left", "no such class"] {
+    for class in ["M113_BrakeSimple", "M113_Suspension_Left", "no such class"] {
         assert_eq!(
             tracked::part_visuals(class, VisualizationType::Mesh),
             None,

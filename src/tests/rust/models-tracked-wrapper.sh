@@ -16,12 +16,16 @@
 #    centre of mass frame e0..e3, after Initialize. Shoes and their connectors: the first two and the last of each
 #    side; web segments of the first shoe.
 # and OUT/wrapper-visual.csv, the shapes that the Set*VisualizationType methods of the wrappers add after Initialize,
-# one row per shape: vehicle (0 M113 single pin, 1 M113 band bushing, 2 Marder), run r (0 to 3: subsystem k of
-# sprocket, idler, suspension, idler wheel, road wheel, roller, track shoe gets the type (k + r) % 4 of NONE,
-# PRIMITIVES, MESH, COLLISION; the chassis and segmented shoes stay NONE), side, body kind and index as in
-# wrapper.csv (shoe 0 and the web segments of shoe 0), shape index in the visual model of the body (-1 for a body
+# one row per shape: vehicle (0 M113 single pin, 1 M113 band bushing, 2 Marder, 3 M113 double pin with one connector,
+# 4 M113 double pin with two connectors and track bushings), run r (0 to 3: subsystem k of sprocket, idler,
+# suspension, idler wheel, road wheel, roller, track shoe, chassis gets the type (k + r) % 4 of NONE, PRIMITIVES,
+# MESH, COLLISION; the shoes of vehicles 2, 3 and 4 get NONE for MESH, since their classes name a file that
+# data/vehicle does not hold and the compiled class then crashes), side, body kind and index as in
+# wrapper.csv (shoe 0, its connectors and its web segments), shape index in the visual model of the body (-1 for a body
 # without shapes), shape type (0 triangle mesh, 1 cylinder, 2 box, 3 line, 4 sphere, 9 other), vertex and face
-# count of a mesh (0 otherwise), the cylinder radius or the box length along x [m] (0 otherwise).
+# count of a mesh (0 otherwise), the size (box lengths xyz, cylinder radius, height and 0, else 0) [m], and for boxes
+# and cylinders the centre xyz [m] and the z axis xyz of the shape in the frame of the body, the reference frame of
+# the chassis (0 otherwise).
 # The cases (see rust/tests/models_tracked_wrapper.rs):
 #   0 M113 defaults; 1 M113 double pin with BDS driveline, shafts brake, an initial pose and forward speed;
 #   2 M113 double pin with two connectors, track bushings and RSDA, simple engine, fixed chassis with forward speed;
@@ -86,7 +90,7 @@ static void visuals(int vehicle, int run, ChTrackedVehicle& t) {
         size_t index;
         ChBody* body;
     };
-    std::vector<Row> rows;
+    std::vector<Row> rows{{-1, 0, 0, t.GetChassisBody().get()}};
     for (auto side : {LEFT, RIGHT}) {
         auto a = t.GetTrackAssembly(side);
         rows.push_back({side, 1, 0, a->GetSprocket()->GetGearBody().get()});
@@ -103,6 +107,11 @@ static void visuals(int vehicle, int run, ChTrackedVehicle& t) {
         if (auto bb = std::dynamic_pointer_cast<ChTrackShoeBandBushing>(s))
             for (size_t k = 0; k < bb->m_web_segments.size(); k++)
                 rows.push_back({side, 10, k, bb->m_web_segments[k].get()});
+        if (auto dp = std::dynamic_pointer_cast<ChTrackShoeDoublePin>(s)) {
+            rows.push_back({side, 8, 0, dp->m_connector_L.get()});
+            if (dp->m_connector_R)
+                rows.push_back({side, 9, 0, dp->m_connector_R.get()});
+        }
     }
     for (auto& r : rows) {
         const auto model = r.body->GetVisualModel();
@@ -110,41 +119,49 @@ static void visuals(int vehicle, int run, ChTrackedVehicle& t) {
         auto start = [&](long i) { vis_csv << vehicle << ',' << run << ',' << r.side << ',' << r.kind << ',' << r.index << ',' << i; };
         if (n == 0) {
             start(-1);
-            vis_csv << ",9,0,0,0\n";
+            vis_csv << ",9,0,0,0,0,0,0,0,0,0,0,0\n";
         }
         for (size_t i = 0; i < n; i++) {
             auto shape = model->GetShape(i);
             int type = 9;
             size_t nv = 0, nf = 0;
-            double size = 0;
+            ChVector3d size(0), center(0), axis(0);
+            const auto& frame = model->GetShapeFrame(i);
             if (auto m = std::dynamic_pointer_cast<ChVisualShapeTriangleMesh>(shape)) {
                 type = 0;
                 nv = m->GetMesh()->GetCoordsVertices().size();
                 nf = m->GetMesh()->GetIndicesVertices().size();
             } else if (auto c = std::dynamic_pointer_cast<ChVisualShapeCylinder>(shape)) {
                 type = 1;
-                size = c->GetRadius();
+                size = ChVector3d(c->GetRadius(), c->GetHeight(), 0);
             } else if (auto b = std::dynamic_pointer_cast<ChVisualShapeBox>(shape)) {
                 type = 2;
-                size = b->GetLengths().x();
+                size = b->GetLengths();
             } else if (std::dynamic_pointer_cast<ChVisualShapeLine>(shape)) {
                 type = 3;
             } else if (std::dynamic_pointer_cast<ChVisualShapeSphere>(shape)) {
                 type = 4;
             }
+            if (type == 1 || type == 2) {
+                center = frame.GetPos();
+                axis = frame.GetRot().GetAxisZ();
+            }
             start(long(i));
-            vis_csv << ',' << type << ',' << nv << ',' << nf << ',' << size << '\n';
+            vis_csv << ',' << type << ',' << nv << ',' << nf;
+            for (auto& x : {size, center, axis})
+                vis_csv << ',' << x.x() << ',' << x.y() << ',' << x.z();
+            vis_csv << '\n';
         }
     }
 }
 
-// Subsystem k gets the visualization type (k + run) % 4; the chassis, and the track shoes unless band, NONE.
+// Subsystem k gets the visualization type (k + run) % 4; track shoes without a mesh file get NONE for MESH.
 template <class W>
-static void set_visuals(W& m, int run, bool band, bool rollers) {
+static void set_visuals(W& m, int run, bool shoe_mesh, bool rollers) {
     const VisualizationType types[] = {VisualizationType::NONE, VisualizationType::PRIMITIVES, VisualizationType::MESH,
                                        VisualizationType::COLLISION};
     auto vis = [&](int k) { return types[(k + run) % 4]; };
-    m.SetChassisVisualizationType(VisualizationType::NONE);
+    m.SetChassisVisualizationType(vis(7));
     m.SetSprocketVisualizationType(vis(0));
     m.SetIdlerVisualizationType(vis(1));
     m.SetSuspensionVisualizationType(vis(2));
@@ -153,7 +170,7 @@ static void set_visuals(W& m, int run, bool band, bool rollers) {
     if constexpr (std::is_same_v<W, marder::Marder>)
         if (rollers)
             m.SetRollerVisualizationType(vis(5));
-    m.SetTrackShoeVisualizationType(band ? vis(6) : VisualizationType::NONE);
+    m.SetTrackShoeVisualizationType(vis(6) == VisualizationType::MESH && !shoe_mesh ? VisualizationType::NONE : vis(6));
 }
 
 static void record(int c, ChTrackedVehicle& t) {
@@ -357,7 +374,7 @@ int main(int, char** argv) {
         {
             m113::M113 m;
             m.Initialize();
-            set_visuals(m, run, false, false);
+            set_visuals(m, run, true, false);
             visuals(0, run, m.GetVehicle());
         }
         {
@@ -372,6 +389,17 @@ int main(int, char** argv) {
             m.Initialize();
             set_visuals(m, run, false, true);
             visuals(2, run, m.GetVehicle());
+        }
+        for (int two = 0; two < 2; two++) {
+            m113::M113 m;
+            m.SetTrackShoeType(TrackShoeType::DOUBLE_PIN);
+            if (two) {
+                m.SetDoublePinTrackShoeType(DoublePinTrackShoeType::TWO_CONNECTORS);
+                m.SetTrackBushings(true);
+            }
+            m.Initialize();
+            set_visuals(m, run, false, false);
+            visuals(3 + two, run, m.GetVehicle());
         }
     }
     if (!csv || !vis_csv)
