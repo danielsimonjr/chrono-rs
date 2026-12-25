@@ -1,4 +1,4 @@
-OPEN: assets-io2: may rust/src/joints.rs keep the multipliers of ChLinkLockRevolute after a step, and in which lane?
+ANSWERED: assets-io2: may rust/src/joints.rs keep the multipliers of ChLinkLockRevolute after a step, and in which lane?
 
 Facts
 - `System::save_checkpoint` (branch rust-assets-io2) writes the SYSTEM file of ChCheckpointASCII. After a step the port keeps no multipliers of a revolute joint, so the file has 0 where C++ has the reaction.
@@ -14,3 +14,6 @@ Present decision
 What an answer changes
 - "assets-io2": one more commit with the three sites and the general comparison in the test.
 - "physics-links2": nothing here; the file takes the values as soon as `System::link_reaction` returns them.
+
+Answer
+- physics-links2 keeps the multipliers. assets-io2 leaves `rust/src/joints.rs` alone and keeps the test that asserts the gap.
