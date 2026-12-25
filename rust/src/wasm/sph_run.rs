@@ -5,7 +5,7 @@ use super::{
     sph::publish,
     sph_problem::shape,
 };
-use crate::fsi::{CouplingScheme, FluidPhase, FsiSystem, StagedStep};
+use crate::fsi::{benchmark::BenchmarkTimers, CouplingScheme, FluidPhase, FsiSystem, StagedStep};
 use crate::geometry::Aabb;
 use crate::mbs_yaml::fsi::{FsiDescription, SphFsi};
 use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
@@ -27,7 +27,7 @@ use crate::{
         Eos, Kernel,
     },
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Values of the configuration block of [sph_run_create].
 pub const CONFIG_VALUES: usize = 49;
@@ -787,6 +787,54 @@ pub extern "C" fn fsi_spring_stage(begin: bool, dt: f64, now: f64) -> i32 {
         };
         let dt = begin.then_some(dt);
         SPRING_STEP.with_borrow_mut(|p| stage(fsi, system, p, dt, now))
+    })
+}
+
+// The timers of the current batch of [sph_fsi_benchmark] and [fsi_spring_benchmark].
+thread_local! {
+    static BENCHMARK: Cell<BenchmarkTimers> = const { Cell::new(BenchmarkTimers {
+        step: 0.,
+        cfd: 0.,
+        mbs: 0.,
+        compiled_quirks: false,
+    }) };
+}
+
+fn benchmark<F: FluidPhase>(fsi: &FsiSystem<F>, action: u32, quirks: bool) -> i32 {
+    let mut t = BENCHMARK.get();
+    t.compiled_quirks = quirks;
+    match action {
+        0 => t.reset(fsi),
+        1 => t.update(fsi),
+        2 => {
+            let report = t.report().map(|c| c.1);
+            return publish([&[t.step, t.cfd, t.mbs], &report[..]].concat()) as i32;
+        }
+        _ => return -1,
+    }
+    BENCHMARK.set(t);
+    1
+}
+
+/// `ChFsiBenchmarkTest` (`fsi::benchmark::BenchmarkTimers`) on the system of
+/// [sph_run_create_yaml]: `ResetTimers` (action 0), `UpdateTimers` (1) after a step with a clock, or
+/// (2) publish the sums of the step, fluid and multibody timers (s) and the three counters of
+/// `Report` (ms). One batch at a time per instance. Returns 1 or the value count, or -1 without a
+/// system or for another action.
+#[no_mangle]
+pub extern "C" fn sph_fsi_benchmark(action: u32, quirks: bool) -> i32 {
+    FSI.with_borrow(|slot| {
+        slot.as_ref()
+            .map_or(-1, |f| benchmark(&f.fsi, action, quirks))
+    })
+}
+
+/// [sph_fsi_benchmark] for the system of [fsi_spring_create].
+#[no_mangle]
+pub extern "C" fn fsi_spring_benchmark(action: u32, quirks: bool) -> i32 {
+    SPRING.with_borrow(|slot| {
+        slot.as_ref()
+            .map_or(-1, |(fsi, _)| benchmark(fsi, action, quirks))
     })
 }
 

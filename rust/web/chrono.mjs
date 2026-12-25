@@ -7282,6 +7282,28 @@ function couplingClock(wasm, prefix, plain) {
             const d = values();
             return { scheme: ["concurrent", "sequential"][d[8]], stepCfd: d[9], stepMbd: d[10], verbose: d[11] === 1 };
         },
+        // ChFsiBenchmarkTest and ChFsiBenchmarkFixture: executeStep() takes one step of this coupling, on the clock of
+        // setClock, and skipSteps of them are the hot start. simulate(steps) returns the sums of the batch (s)
+        // { step, cfd, mbs }, report() its counters (ms) { Step_Total, CFD_Total, MBS_Total }. The compiled step sum holds the
+        // coupling step before the batch and then the multibody steps alone (compiledQuirks); the sums of a coupling hold
+        // one batch at a time.
+        benchmark({ executeStep, skipSteps = 0, compiledQuirks = false }) {
+            check(typeof executeStep === "function" && typeof compiledQuirks === "boolean" && clock !== null);
+            const call = wasm[`${prefix}_benchmark`], act = action => call(action, compiledQuirks);
+            const sums = () => geometryResult(wasm, act(2));
+            const simulate = steps => {
+                check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 20 && act(0) === 1);
+                for (let i = 0; i < steps; i++) {
+                    executeStep();
+                    check(act(1) === 1);
+                }
+                const [step, cfd, mbs] = sums();
+                return { step, cfd, mbs };
+            };
+            check(Number.isInteger(skipSteps) && skipSteps >= 0);
+            if (skipSteps > 0) simulate(skipSteps);
+            return { simulate, report() { const d = sums(); return { Step_Total: d[3], CFD_Total: d[4], MBS_Total: d[5] }; } };
+        },
     };
 }
 
@@ -7458,6 +7480,7 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
         setClock: timed.setClock,
         // GetTimerStep, GetTimerCFD, GetTimerMBD, GetTimerFSI (s), GetRtf, GetRtfCFD, GetRtfMBD and GetRatioMBD.
         timers: timed.timers,
+        benchmark: timed.benchmark,
         // GetCouplingScheme, GetStepSizeCFD, GetStepSizeMBD (s) and the verbose flag.
         settings: timed.settings,
         setRtf(rtf) {
@@ -7568,6 +7591,7 @@ export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { refe
         // The clock, timers and settings of ChFsiSystem, as on createFsiSpringCoupling.
         setClock: timed.setClock,
         timers: timed.timers,
+        benchmark: timed.benchmark,
         settings: timed.settings,
         setCouplingScheme(scheme) {
             check(wasm.sph_fsi_scheme(["concurrent", "sequential"].indexOf(scheme)) === 1);

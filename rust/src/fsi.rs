@@ -26,6 +26,7 @@ use crate::{
 };
 use std::{collections::BTreeMap, rc::Rc};
 
+pub mod benchmark;
 pub mod interface;
 pub use interface::{
     FeaMesh, FsiBodyState, FsiMesh1D, FsiMesh2D, FsiMeshForce, FsiMeshState, Interface,

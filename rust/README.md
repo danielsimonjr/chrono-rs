@@ -10127,6 +10127,13 @@ stores the loads that it applies; the port reports the applied loads. The node d
 are documented as unit vectors, but the C++ averages the segment vectors and triangle normals as they are; the port
 returns unit vectors.
 
+`fsi::benchmark` is ChFsiBenchmarkTest and ChFsiBenchmarkFixture: `Benchmark::simulate` takes a batch of steps of a
+`BenchmarkTest` and adds up the timers of the coupling, the fluid and the multibody system, `report` gives the counters in
+ms, and `benchmark({ executeStep, skipSteps })` of both Wasm couplings does the same with the clock of `setClock`. The
+repetitions and statistics of the Google benchmark library stay with the caller. ChFsiBenchmarkTest::ResetTimers adds the
+step timer of the coupling once, before the batch, so the compiled Step_Total holds the previous coupling step and the
+multibody steps; the port sums the step timer of the coupling, and `compiled_quirks` gives the compiled sum.
+
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then
 MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`, `implicit: { absTol, maxIter, beta,
