@@ -333,20 +333,16 @@ fn a_run_reaches_the_values_of_the_file_of_cpp() {
         let cpp = read(case(&format!("system-{name}")));
         let (a, b) = (own.internal.unwrap(), cpp.internal.unwrap());
         let (ha, hb) = (a.history.unwrap(), b.history.unwrap());
-        // A gap of the port: a step keeps no multipliers of a revolute joint, where C++ has the weight of the wheel.
-        // This fails when the joint reports them, and the general comparison below then takes its place.
-        let gap = name == "springs";
-        if gap {
+        // The revolute joint of the scene "springs" carries the weight of the wheel.
+        if name == "springs" {
             assert_eq!(hb.multipliers, [0., 9.8, 0., 0., 0.]);
-            assert_eq!(ha.multipliers, [0.; 5]);
         }
-        let multipliers = (!gap).then(|| far(&ha.multipliers, &hb.multipliers));
         // Measured: 1.5e-14, 2.0e-13, 3.1e-12 and 5.3e-12.
         for (what, error, tolerance) in [
             ("x", far(&own.x, &cpp.x), 1.5e-13),
             ("v", far(&own.v, &cpp.v), 2e-12),
             ("a", far(&a.acceleration, &b.acceleration), 3e-11),
-            ("L", multipliers.unwrap_or(0.), 5e-11),
+            ("L", far(&ha.multipliers, &hb.multipliers), 5e-11),
         ] {
             assert!(error <= tolerance, "{name} {what} {error:e}");
         }

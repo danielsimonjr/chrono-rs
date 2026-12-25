@@ -4276,7 +4276,7 @@ Bodies, springs, torsion links, body loads, elastic bushings, markers, forces, a
 revolute, universal, fixed and prismatic joints are supported. Other content is refused by name:
 drives and other joints, shafts, hydraulics, wheels, SCM terrain, external dynamics, feeders, custom
 loads, plastic bushings, allowed sleeping and compiled quirks. After a step the port keeps the multipliers
-of rods, `ChLinkLockLock` and `ChLinkLockSpherical` only, so the file has zeros for the other joints; no
+of rods, `ChLinkLockLock`, `ChLinkLockSpherical` and `ChLinkLockRevolute` only, so the file has zeros for the other joints; no
 step reads them. In JavaScript a system has at most 8192 bodies and links and a text at most 16 MiB.
 
 ### Sparse solves, vehicle drivers and broadcasts
