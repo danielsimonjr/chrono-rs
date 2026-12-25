@@ -7351,9 +7351,17 @@ its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and
 The surface itself builds its proxies as C++ does: `addAllSegments` takes the beam elements of a mesh (a cable, an
 ANCF 3243 or 3333 beam, an Euler beam) and gives each segment the end nodes that no earlier segment owns;
 `constructFromTrimesh` adds the faces of a triangle mesh with the node and edge ownership and the wing node of each
-shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
+shared edge; `addFacesFromBoundary` finds the skin of a finite element mesh; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
 `disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
 matches these against the compiled surfaces.
+
+`addFacesFromBoundary` takes the elements by type and node index: tetrahedra and hexahedra, of a mesh or of a field
+model, give the faces that no other element shares, the ANCF 3423, 3443 and 3833, Reissner and BST shells give the
+triangles of one side (`ccw` selects it), and Euler beams, ANCF beams and cables give capsules around the box of
+their section. `sphereSwept` is the radius of the triangles and, when positive, of the Euler beams; ANCF beams and
+cables keep the radius of their section, as in C++. One call takes at most 100000 elements. The replay
+`fea_boundary_faces` finds the 395 faces of eight compiled surfaces equal, natively and in Wasm; the largest call uses
+76 MiB there.
 
 `surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
 is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay

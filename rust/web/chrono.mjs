@@ -19382,6 +19382,34 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
             writeVectors(wasm, wasm.mesh_values, triplets.flatMap(f => (check(f?.length === 3), f.map(index))));
             check(wasm.fea_contact_add_faces(true, radius));
         },
+        // ChContactSurfaceMesh::AddFacesFromBoundary of { type, nodes } elements. type: "tetrahedron" (corner nodes),
+        // "hexahedron", "shell3423", "shell3443", "shell3833", "reissner", "bst" (main triangle), "euler", "ancf3243",
+        // "ancf3333", "cable", "fieldTetrahedron" or "fieldHexahedron". An ANCF beam has nodes A and B and thickness
+        // [y, z] in m. An Euler beam or cable may have the outline [ymin, ymax, zmin, zmax] of its draw shape in m, with
+        // circular: true for a ChBeamSectionEulerEasyCircular; without an outline the capsule takes defaultMargin.
+        addFacesFromBoundary(elements, { sphereSwept = 0, ccw = true, includeCableElements = true,
+            includeBeamElements = true, defaultMargin = 0.01 } = {}) {
+            check(Array.isArray(elements) && elements.length <= 100000 && [sphereSwept, defaultMargin].every(Number.isFinite));
+            const types = { tetrahedron: 4, hexahedron: 8, shell3423: 4, shell3443: 4, shell3833: 8, reissner: 4, bst: 3,
+                euler: 2, ancf3243: 2, ancf3333: 2, cable: 2, fieldTetrahedron: 4, fieldHexahedron: 8 };
+            const names = Object.keys(types);
+            const values = [];
+            for (const { type, nodes, thickness, outline, circular = false } of elements) {
+                const t = names.indexOf(type);
+                check(t >= 0 && nodes?.length === types[type]);
+                values.push(t, ...Array.from(nodes, index));
+                if (type === "euler" || type === "cable") {
+                    check(outline === undefined ? !circular : outline?.length === 4 && Array.from(outline).every(Number.isFinite));
+                    values.push(outline === undefined ? 0 : bit(circular) ? 2 : 1, ...(outline ?? [0, 0, 0, 0]));
+                } else if (type.startsWith("ancf")) {
+                    check(thickness?.length === 2 && Array.from(thickness).every(Number.isFinite));
+                    values.push(...thickness);
+                }
+            }
+            const flags = [ccw, includeCableElements, includeBeamElements].map(bit);
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.fea_contact_add_boundary(sphereSwept, ...flags, defaultMargin));
+        },
         outputSimpleMesh() {
             const d = result(wasm.fea_contact_surface_query(2, 0));
             const [nv, nt] = d;
