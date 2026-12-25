@@ -30,22 +30,22 @@ const NAMES: [&str; 7] = [
 /// solver: compiled runs with 4096 and with 20000 sweeps differ over the run by errors of the same size (1.1e-4 m, 1.5e-2 m/s and
 /// 2.9e-2 rad/s for the Cherokee, 2.2e-6 m, 2.1e-3 m/s and 9.6e-2 rad/s for the ARTcar).
 ///
-/// The CityBus is open and has no test: it departs by 3.9e-5 m, 6.6e-2 m/s and 1.4e-1 rad/s, above its bounds here, where
-/// the compiled runs differ by 1.2e-6 m, 4.9e-4 m/s and 1.0e-3 rad/s. The port gives a hub brake that slides a row with
-/// equal bounds, ChLinkLockBrake only a torque (ChLinkLockBrake.cpp:59); without that row the CityBus stays within the
-/// bounds, but the converged braking window of the HMMWV in wheeled_sync.rs then leaves its own.
+/// The CityBus is open and has no test: it needs more sweeps than `System::set_bb_contact_settings` accepts. Its errors in
+/// the units of the rows below are 1.2e-4 1.2e-4 1.1e-1 2.4e-1 1.2e-1 2.8e-7 after 4096 sweeps, the limit, above its
+/// bounds here. A build with a higher limit gives 5.4e-8 4.7e-7 5.4e-5 1.1e-4 8.1e-5 3.3e-10 after 16384 sweeps, within
+/// them, and 6.8e-10 3.2e-10 4.8e-8 7.1e-8 8.9e-8 3.3e-13 after 40000.
 const BOUNDS: [Errors; 7] = [
     // Sedan: 4.3e-13 1.6e-12 2.4e-11 1.8e-10 5.2e-11 3.1e-14
     [2e-12, 7e-12, 1e-10, 8e-10, 2e-10, 2e-13],
     // BMW_E90: 7.3e-8 4.7e-7 4.8e-4 6.3e-3 7.2e-5 8.3e-8
     [3e-7, 2e-6, 2e-3, 3e-2, 3e-4, 4e-7],
-    // ARTcar: 2.2e-7 5.3e-6 2.4e-4 1.1e-2 4.1e-4 1.4e-7
-    [9e-7, 2e-5, 1e-3, 5e-2, 2e-3, 6e-7],
-    // G500, without a powertrain: 1.5e-8 4.1e-8 1.1e-5 6.2e-5 2.5e-6 0
-    [6e-8, 2e-7, 5e-5, 3e-4, 1e-5, 0.0],
+    // ARTcar: 3.2e-8 6.9e-7 2.5e-5 1.1e-3 1.1e-4 4.1e-7
+    [1e-7, 3e-6, 1e-4, 5e-3, 5e-4, 6e-7],
+    // G500, without a powertrain: 7.4e-10 2.2e-9 2.2e-6 1.2e-5 4.5e-7 0
+    [3e-9, 9e-9, 9e-6, 5e-5, 2e-6, 0.0],
     // Gator: 2.3e-12 1.5e-11 1.3e-9 1.6e-8 4.6e-10 4.3e-13
     [1e-11, 6e-11, 2e-9, 2e-8, 2e-9, 2e-12],
-    // CityBus: 2.3e-7 1.6e-7 4.1e-4 8.8e-4 3.1e-4 7.3e-9
+    // CityBus, open
     [9e-7, 7e-7, 2e-3, 4e-3, 1e-3, 3e-8],
     // Cherokee: 7.0e-5 1.8e-4 4.2e-2 6.8e-2 2.9e-2 9.5e-5
     [3e-4, 7e-4, 2e-1, 3e-1, 1e-1, 4e-4],
@@ -538,4 +538,20 @@ replays! {
     g500_follows_the_compiled_wrapper 3
     gator_follows_the_compiled_wrapper 4
     cherokee_follows_the_compiled_wrapper 6
+}
+
+/// The front and rear tire classes that the wrappers create (`BMW_E90.cpp:142` and `:160`, `Gator.cpp:133` and `:149`,
+/// `G500.cpp`): another rear class for the BMW E90 and the Gator only.
+#[test]
+fn rear_tires_are_those_of_the_compiled_wrappers() {
+    for (front, rear) in [
+        ("BMW_E90_TMeasyTireFront", "BMW_E90_TMeasyTireRear"),
+        ("BMW_E90_TMsimpleTireFront", "BMW_E90_TMsimpleTireRear"),
+        ("Gator_RigidTire_Front", "Gator_RigidTire_Rear"),
+        ("Gator_TMeasyTire_Front", "Gator_TMeasyTire_Rear"),
+        ("G500_TMeasyTireFront", "G500_TMeasyTireFront"),
+        ("Sedan_TMeasyTire", "Sedan_TMeasyTire"),
+    ] {
+        assert_eq!(rear_tire(front), rear);
+    }
 }
