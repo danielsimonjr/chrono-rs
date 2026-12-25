@@ -79,6 +79,7 @@ pub struct VisualModel {
     materials: Vec<Material>,
     shapes: Vec<Shape>,
     instances: Vec<Instance>,
+    fea_shapes: Vec<crate::render::fea::Settings>,
     vertices: usize,
     faces: usize,
 }
@@ -173,6 +174,64 @@ impl VisualModel {
         self.add_instance_on(mesh, None, frame, wireframe)
     }
 
+    /// ChVisualModel::EnableWireframe(bool): the wireframe flag of every instance.
+    pub fn set_wireframe_all(&mut self, wireframe: bool) {
+        for item in &mut self.instances {
+            item.wireframe = wireframe;
+        }
+    }
+
+    /// ChVisualModel::Clear: removes every instance and every FEA shape. The meshes and
+    /// materials stay, as the ChVisualShape objects outlive the model that held them, so
+    /// their IDs remain valid for new instances.
+    pub fn clear(&mut self) {
+        self.instances.clear();
+        self.fea_shapes.clear();
+    }
+
+    /// ChVisualModel::Erase: removes the instances of `mesh` and returns how many. The
+    /// documentation says the shape is erased from the model, so every instance goes; with
+    /// `compiled_quirks` only the first, as ChVisualModel.cpp:45-50 erases the first match.
+    pub fn erase(&mut self, mesh: usize, compiled_quirks: bool) -> usize {
+        let before = self.instances.len();
+        if compiled_quirks {
+            if let Some(at) = self.instances.iter().position(|i| i.mesh == mesh) {
+                self.instances.remove(at);
+            }
+        } else {
+            self.instances.retain(|i| i.mesh != mesh);
+        }
+        before - self.instances.len()
+    }
+
+    /// ChVisualModel::AddShapeFEA: the settings of a ChVisualShapeFEA, drawn from the FEA
+    /// mesh by [crate::render::fea]. None, with the model unchanged, at [Self::MAX_ITEMS]
+    /// shapes or for a range or shrink factor that is not finite.
+    pub fn add_fea_shape(&mut self, settings: crate::render::fea::Settings) -> Option<usize> {
+        let id = self.fea_shapes.len();
+        let finite = settings.range.iter().all(|v| v.is_finite())
+            && settings.shrink.is_none_or(f64::is_finite);
+        (finite && id < Self::MAX_ITEMS).then(|| self.fea_shapes.push(settings))?;
+        Some(id)
+    }
+
+    /// ChVisualModel::GetNumShapes: the instances, and two shapes for each FEA shape, since
+    /// AddShapeFEA also adds the surface mesh and the glyphs that it draws. Those two have no
+    /// entry in [Snapshot::instances]: [crate::render::fea] draws them from the settings.
+    pub fn num_shapes(&self) -> usize {
+        self.instances.len() + 2 * self.fea_shapes.len()
+    }
+
+    /// ChVisualModel::GetShapesFEA; its length is GetNumShapesFEA.
+    pub fn fea_shapes(&self) -> &[crate::render::fea::Settings] {
+        &self.fea_shapes
+    }
+
+    /// ChVisualModel::GetShapeFEA, None outside the shapes.
+    pub fn fea_shape(&self, id: usize) -> Option<&crate::render::fea::Settings> {
+        self.fea_shapes.get(id)
+    }
+
     /// Compose each instance with the model's absolute frame. Transform the
     /// cached shape AABBs, so this takes time proportional to instance count.
     pub fn snapshot(&self, parent: Frame) -> Option<Snapshot> {
@@ -220,6 +279,7 @@ pub use blender::{
 };
 
 mod mutable;
+pub mod point_point;
 pub mod shape;
 pub use mutable::MeshBuffers;
 

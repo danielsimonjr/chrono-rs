@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapeLine	28	rust/src/line_spline.rs DisplayLine	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
+class ChApi ChVisualShapeLine	28	rust/src/assets/shape.rs LineShape	createAssetShapes line.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The ChVisualShapeLine data: line geometry, render points, thickness and bounding box against the compiled class. The Irrlicht snapshot is rust/src/line_spline.rs DisplayLine (rust/tests/irrlicht_line.rs (not named)).
 ChVisualShapeLine()	30	rust/src/assets/shape.rs LineShape::default	createAssetShapes line.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — 200 points, thickness 10, empty box. C++ holds a zero-length ChLineSegment; the port holds no curve.
 ChVisualShapeLine(line)	31	rust/src/line_spline.rs Line::irrlicht_line	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
 ~ChVisualShapeLine()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.

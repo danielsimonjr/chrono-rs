@@ -1,7 +1,10 @@
 //! ChConstants and the helpers of ChUtils.h for JavaScript.
 use super::geometry::{DATA, INPUT};
 use crate::math::{
-    utils::{clamp, point_line_distance, signum, to_lower, to_upper, wrap_angle, CONSTANTS},
+    utils::{
+        clamp, closest_lines_points, point_line_distance, signum, to_lower, to_upper, wrap_angle,
+        CONSTANTS,
+    },
     Vec3,
 };
 
@@ -54,6 +57,38 @@ pub extern "C" fn math_change_case(upper: bool) -> u32 {
         *bytes = out.into_bytes();
         n
     })
+}
+
+/// ClosestLinesPoints of ChUtilsGeometry.h for the 12 coordinates of p1, p2, p3 and p4: writes
+/// 1, pa, pb, ua and ub and returns 9, or writes 0 and returns 1 where the C++ returns false.
+#[no_mangle]
+pub extern "C" fn math_closest_lines_points(
+    x1: f64,
+    y1: f64,
+    z1: f64,
+    x2: f64,
+    y2: f64,
+    z2: f64,
+    x3: f64,
+    y3: f64,
+    z3: f64,
+    x4: f64,
+    y4: f64,
+    z4: f64,
+) -> usize {
+    let found = closest_lines_points(
+        Vec3::new(x1, y1, z1),
+        Vec3::new(x2, y2, z2),
+        Vec3::new(x3, y3, z3),
+        Vec3::new(x4, y4, z4),
+    );
+    let values = match found {
+        Some((a, b, ua, ub)) => vec![1., a.x, a.y, a.z, b.x, b.y, b.z, ua, ub],
+        None => vec![0.],
+    };
+    let n = values.len();
+    DATA.with(|data| data.replace(values));
+    n
 }
 
 /// PointLineDistance of ChUtilsGeometry.h: writes distance, u and

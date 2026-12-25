@@ -2,6 +2,7 @@
 # Usage: bash exchange-text.sh BUILD OUT
 # Text written by the real C++ classes, one file per case, for exact comparison:
 #   writer-csv.txt          ChWriterCSV with default, 17-digit, fixed and scientific streams
+#   writer-csv-delimiter.txt   ChWriterCSV::SetDelimiter in the middle of a row, and GetDelimiter
 #   mesh.inc, smooth.inc    utils::WriteMeshPovray without and with normals
 #   path.inc                utils::WriteCurvePovray
 #   checkpoint-nsc.txt, checkpoint-smc.txt   utils::WriteBodyShapesCheckpoint
@@ -100,6 +101,15 @@ int main(int argc, char** argv) {
         csv << 12345. << 0.0 << std::endl;
         csv.WriteToFile(dir + "/writer-csv.txt", "a,b,c");
     }
+    {
+        ChWriterCSV csv(",");
+        csv << 1 << 2.5;
+        csv.SetDelimiter(" ; ");
+        csv << 3 << csv.GetDelimiter() << std::endl;
+        csv.SetDelimiter("|");
+        csv << 4 << "x" << std::endl;
+        csv.WriteToFile(dir + "/writer-csv-delimiter.txt", "h");
+    }
     const ChQuaterniond rot(0.5, 0.5, 0.5, 0.5);
     {
         auto mesh = MakeMesh();
@@ -138,6 +148,6 @@ CPP
 "$compiler" -std=c++17 -g0 -O0 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"
-for f in writer-csv.txt mesh.inc smooth.inc path.inc checkpoint-nsc.txt checkpoint-smc.txt checkpoint-nsc-reread.txt; do
+for f in writer-csv.txt writer-csv-delimiter.txt mesh.inc smooth.inc path.inc checkpoint-nsc.txt checkpoint-smc.txt checkpoint-nsc-reread.txt; do
     sed -i 's/\r$//' "$out/$f"
 done

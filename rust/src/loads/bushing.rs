@@ -3,7 +3,7 @@
 use super::{relative, Bushing, Matrix6, Response};
 use crate::{
     math::{Frame, Vec3},
-    physics::Body,
+    physics::{Body, System},
 };
 
 /// `ChLoadCustomMultiple::ComputeJacobian` of a bushing ([Bushing::jacobians]): the generalized force `Q` (per body, the
@@ -114,6 +114,15 @@ impl Bushing {
             }
         }
         true
+    }
+
+    /// `ChLoadBodyBody::GetAbsoluteFrameA` and `GetAbsoluteFrameB`: the attachment frames of A and B in world axes at
+    /// the current body states (m and quaternion). None for an invalid mount.
+    pub fn absolute_frames(&self, bodies: &[Body]) -> Option<[Frame; 2]> {
+        if !self.valid(bodies) {
+            return None;
+        }
+        super::relative::absolute_frames(self, bodies)
     }
 
     /// Evaluate the local wrench acting on B in its attachment frame. The
@@ -316,6 +325,60 @@ impl Bushing {
         bodies[self.b].apply_force_at(force, b.position);
         bodies[self.b].apply_torque(torque);
         Some(plastic)
+    }
+}
+
+/// The setters of a registered bushing (a ChLoadBodyBody of [System::add_bushing]).
+impl System {
+    /// `ChLoadBodyBody::SetApplicationFrameA` and `SetApplicationFrameB`: the attachment frames of bushing `id` in the
+    /// axes of bodies A and B (m and quaternion). None, with the bushing unchanged, for an unknown index or a frame
+    /// with a non-finite value or a zero quaternion.
+    pub fn set_bushing_application_frames(
+        &mut self,
+        id: usize,
+        local_a: Frame,
+        local_b: Frame,
+    ) -> Option<()> {
+        let mut mount = self.bushings.get(id)?.clone();
+        if !valid_frame(local_a) || !valid_frame(local_b) {
+            return None;
+        }
+        mount.local_a = local_a;
+        mount.local_b = local_b;
+        if !mount.valid(self.bodies()) {
+            return None;
+        }
+        self.bushings[id] = mount;
+        Some(())
+    }
+
+    /// The law of bushing `id`: `SetStiffness`, `SetDamping`, `SetRotationalStiffness` and `SetRotationalDamping` (the
+    /// diagonals), `SetStiffnessMatrix` and `SetDampingMatrix`, `NeutralDisplacement`, `SetNeutralForce` and
+    /// `SetNeutralTorque` (`preload`) and `SetYield`. The plastic history stays, as in C++. None, with the bushing
+    /// unchanged, for an unknown index, a law that [Bushing::valid] refuses, or no yield limit on a bushing that
+    /// has yielded.
+    pub fn set_bushing_law(
+        &mut self,
+        id: usize,
+        stiffness: Matrix6,
+        damping: Matrix6,
+        neutral: Frame,
+        preload: [f64; 6],
+        yield_force: Option<Vec3>,
+    ) -> Option<()> {
+        let mount = Bushing {
+            stiffness,
+            damping,
+            neutral,
+            preload,
+            yield_force,
+            ..self.bushings.get(id)?.clone()
+        };
+        if !mount.valid(self.bodies()) {
+            return None;
+        }
+        self.bushings[id] = mount;
+        Some(())
     }
 }
 

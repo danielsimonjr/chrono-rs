@@ -31,9 +31,25 @@ for (const [x, y, u, v, s, ...expected] of await rows("./core-planar.csv")) {
 }
 for (const [n, ...row] of await rows("./planar-hull.csv")) {
     const input = Array.from({length:n}, (_,i) => row.slice(2*i, 2*i+2));
-    const { perimeter, area, points } = plane.jarvis(input);
+    const { perimeter, area, points } = plane.jarvis(input, { compiledQuirks: true });
     compare([perimeter,area,points.length,...points.flat()], row.slice(2*n));
 }
+// The compiled hulls of both methods on repeated and collinear points.
+for (const [method, n, ...row] of await rows("./planar-hull-methods.csv")) {
+    const input = Array.from({length:n}, (_,i) => row.slice(2*i, 2*i+2));
+    const { perimeter, area, points } = method === 0 ? plane.jarvis(input, { compiledQuirks: true }) : plane.graham(input, { compiledQuirks: true });
+    compare([perimeter,area,points.length,...points.flat()], row.slice(2*n));
+}
+// The documented wrapping: every boundary point, in order.
+assert.deepEqual(plane.jarvis([[0,0],[1,0],[2,0],[2,2],[0,2],[1,2],[1,1],[0,0]]),
+    { perimeter: 8, area: 4, points: [[0,0],[1,0],[2,0],[2,2],[1,2],[0,2],[0,0]] });
+assert.throws(() => plane.jarvis([[0,0]], { compiledQuirks: 1 }), RangeError);
+// The documented Graham scan: the vertices without repeated points and edge points.
+assert.deepEqual(plane.graham([[0,0],[0,0],[1,0],[1,1],[0,1],[1,1],[.5,0]]),
+    { perimeter: 4, area: 1, points: [[0,0],[1,0],[1,1],[0,1],[0,0]] });
+assert.deepEqual(plane.graham([[1,0],[3,0],[0,0],[2,0]]), { perimeter: 6, area: 0, points: [[0,0],[3,0],[0,0]] });
+assert.throws(() => plane.graham([]), RangeError);
+assert.throws(() => plane.graham([[0, 0]], { compiledQuirks: 1 }), RangeError);
 assert.throws(() => plane.jarvis([]), RangeError);
 assert.throws(() => plane.jarvis([[NaN,0]]), RangeError);
 assert.throws(() => plane.divide([1,1],[1,0]), RangeError);

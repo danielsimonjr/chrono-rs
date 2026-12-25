@@ -38,5 +38,5 @@ LoadVector(std::vector<double>& vector)	84	rust/src/chrono_checkpoint.rs Compone
 LoadChVector3(ChVector3d& vector)	85	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
 LoadChQuaternion(ChQuaterniond& quat)	86	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Finite numbers only.
 CheckIfOpen()	88	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Empty or truncated text is rejected.
-WriteBlock(const ChCheckpointWriter& block)	91	missing — no internal-state blocks	missing	missing — no internal-state blocks
-ParseBlock(const std::string& line)	94	missing — no internal-state blocks	missing	missing — no internal-state blocks
+WriteBlock(const ChCheckpointWriter& block)	91	rust/src/chrono_io/checkpoint_block.rs CheckpointWriter::to_text	createCheckpointWriter w.toText	rust/tests/io_checkpoint_block.rs + rust/tests/io_checkpoint_block.mjs — Equal byte for byte to the C++ line, without the line break.
+ParseBlock(const std::string& line)	94	rust/src/chrono_io/checkpoint_block.rs CheckpointReader::parse	createCheckpointReader	rust/tests/io_checkpoint_block.rs + rust/tests/io_checkpoint_block.mjs — Subnormal numbers read back by default; compiled_quirks refuses them as std::stod does (ChCheckpointASCII.cpp:219).

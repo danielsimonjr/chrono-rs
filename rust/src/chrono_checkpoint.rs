@@ -6,6 +6,7 @@
 //! matching components in the same order as the C++ assembly.
 
 use crate::{
+    chrono_io::checkpoint_block::{CheckpointReader, CheckpointWriter},
     math::{Quat, Vec3},
     physics::Body,
 };
@@ -202,9 +203,10 @@ impl ComponentCheckpoint {
         for _ in 0..ns {
             shafts.push(fields::<2>(lines.next()?)?);
         }
-        if !lines.next()?.split_ascii_whitespace().eq(["1", "0"])
-            || lines.any(|line| !line.trim().is_empty())
-        {
+        // The joint block, read with no joints: ReadIndexedBlocks of zero objects.
+        let mut joints = CheckpointReader::parse(lines.next()?, false).ok()?;
+        joints.read_indexed_blocks(0, |_, _| Ok(())).ok()?;
+        if joints.check_at_end().is_err() || lines.any(|line| !line.trim().is_empty()) {
             return None;
         }
         Some(Self {
@@ -237,7 +239,11 @@ impl ComponentCheckpoint {
             writeln!(text, "{position:e} {speed:e} ").ok()?;
         }
         // ChCheckpoint::Save always calls SaveJoints, even with no joints.
-        text.push_str("1 0\n");
+        // WriteIndexedBlocks of zero joints.
+        let mut joints = CheckpointWriter::default();
+        joints.write_indexed_blocks(0, |_, _| Some(()))?;
+        text.push_str(&joints.to_text());
+        text.push('\n');
         Some(text)
     }
 }

@@ -33,7 +33,7 @@ fn chase_camera_matches_chrono() {
     );
     let target = Vec3::new(0.2, 0., 0.5);
     let start = Chase::new(Frame::IDENTITY, target, driver, [6., 1.5], Vec3::Z);
-    let mut camera = start.unwrap();
+    let mut camera = start.clone().unwrap();
     let (mut count, mut largest) = (0, 0f64);
     for r in rows().iter().filter(|r| r[0] == 0.) {
         camera.body = frame(&r[3..]);
@@ -56,6 +56,37 @@ fn chase_camera_matches_chrono() {
     // The body left the view of the tracking camera.
     assert_eq!(camera.mode(), Mode::Chase);
     assert!(Chase::new(Frame::IDENTITY, target, driver, [f64::NAN, 1.], Vec3::Z).is_none());
+    // SetMultLimits: with the upper limit 1.015 the zoom factor grows by 1.01 twice and then
+    // stops, so five steps end where two steps of the default limits end.
+    let mut limited = start.clone().unwrap();
+    let mut free = start.clone().unwrap();
+    assert_eq!(limited.limits, [0.5, 10.]);
+    limited.limits = [0.5, 1.015];
+    for _ in 0..5 {
+        limited.zoom(1);
+    }
+    for _ in 0..2 {
+        free.zoom(1);
+    }
+    let mut third = free.clone();
+    third.zoom(1);
+    for camera in [&mut limited, &mut free, &mut third] {
+        for _ in 0..400 {
+            camera.update(0.02);
+        }
+    }
+    assert_eq!(limited.position(), free.position());
+    assert!((third.position() - free.position()).norm() > 1e-3);
+    // Reaching the lower limit switches to the inside view: 1 / 1.01^2 is below 0.985.
+    let (mut low, mut once) = (start.clone().unwrap(), start.unwrap());
+    low.limits = [0.985, 10.];
+    low.zoom(-1);
+    assert_eq!(low.mode(), Mode::Chase);
+    low.zoom(-1);
+    assert_eq!(low.mode(), Mode::Inside);
+    once.zoom(-1);
+    once.zoom(-1);
+    assert_eq!(once.mode(), Mode::Chase);
     assert!(Chase::new(Frame::IDENTITY, target, driver, [1., 1.], 2. * Vec3::Z).is_none());
 }
 
@@ -381,6 +412,20 @@ fn symbols_show_a_system() {
     assert!(symbols.update(&mut scene, &options, &bodies, &[link], &[contact; 2]));
     // World, body, COM, two link frames, COM symbol, link load and two contacts.
     assert_eq!(view(&scene), 9);
+    // RenderCOGFrames: the COM frame is the third kind and shows through its body.
+    assert!(matches!(
+        symbols::FrameKind::ALL[2],
+        symbols::FrameKind::Com
+    ));
+    assert!(symbols::FrameKind::Com.overlay());
+    // With only those frames shown, one symbol stands at the center of mass of the free body.
+    let mut only = Options::default();
+    only.frames[symbols::FrameKind::Com as usize] = 0.4;
+    assert!(symbols.update(&mut scene, &only, &bodies, &[link], &[contact; 2]));
+    let camera = View::new(Camera::default(), [64, 64], Sun::default());
+    let instances = scene.pack(&camera).unwrap().instances;
+    assert_eq!(instances.len(), 16);
+    assert!(instances.contains(&1.1));
 
     let normal = turned.rotation.rotate(Vec3::X);
     let vector = |mode: ContactDraw| mode.vector(&contact, 2.);

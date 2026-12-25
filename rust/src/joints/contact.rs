@@ -391,6 +391,20 @@ pub(super) fn append(
     Ok(friction)
 }
 
+// ChFeeder::IntLoadConstraint_Ct: the feeders of `hit` write the Ct terms of its three sliding rows.
+pub(super) fn feed(
+    hit: &Hit,
+    swapped: bool,
+    feeders: &[crate::physics::Feeder],
+    coupled: bool,
+    rows: &mut [Constraint],
+) {
+    if !feeders.is_empty() {
+        let axes = axes(hit.contact.normal, coupled);
+        crate::physics::feed(feeders, hit, swapped, axes, rows);
+    }
+}
+
 // Transform both solved impulses back to world coordinates using the pose
 // that defined the rows, including on fixed supports.
 pub(super) fn accumulate(
@@ -691,6 +705,8 @@ mod tests {
                     hits: &[hit()],
                     loads: &mut loads,
                     reactions: &mut [ContactLoad::default()],
+                    feeders: &[],
+                    feeder_swaps: &[],
                     local_spins: &[],
                 }),
                 &previous,
@@ -770,6 +786,8 @@ mod tests {
                 hits: &hits,
                 loads: &mut loads,
                 reactions: &mut [ContactLoad::default(); 2],
+                feeders: &[],
+                feeder_swaps: &[],
                 local_spins: &[],
             }),
             &previous,
@@ -846,6 +864,8 @@ mod tests {
                 hits: &hits,
                 loads: &mut loads,
                 reactions: &mut vec![ContactLoad::default(); hits.len()],
+                feeders: &[],
+                feeder_swaps: &[],
                 local_spins: &[],
             }),
             &previous,
@@ -912,6 +932,8 @@ mod tests {
                 hits: &[hit()],
                 loads: &mut loads,
                 reactions: &mut [ContactLoad::default()],
+                feeders: &[],
+                feeder_swaps: &[],
                 local_spins: &[],
             }),
             &previous,
@@ -953,6 +975,8 @@ mod tests {
                     hits: &[hit()],
                     loads: &mut loads,
                     reactions: &mut [ContactLoad::default()],
+                    feeders: &[],
+                    feeder_swaps: &[],
                     local_spins: &[],
                 }),
                 &previous,
