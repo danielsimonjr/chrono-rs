@@ -455,6 +455,19 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
             continue;
         }
+        if (name === "robot-shapes") {
+            // Robot and case, body and layer; a shape row then has its kind, 14 numbers and the mesh file (empty for other shapes); layer 3 holds the part name.
+            const [robot, body, layer, ...rest] = fields;
+            if (layer === "3") {
+                assert.ok(/^[a-z0-9-]+$/.test(robot) && /^\d+$/.test(body) && rest.length === 1 && /^[A-Za-z_ ]+$/.test(rest[0]), "Invalid robot part row");
+                continue;
+            }
+            const numbers = layer === "2" ? rest : rest.slice(1, -1);
+            assert.ok(/^[a-z0-9-]+$/.test(robot) && /^\d+$/.test(body) && /^[012]$/.test(layer) &&
+                numbers.length === (layer === "2" ? 3 : 14) && numbers.every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (layer === "2" || (/^[a-z]+$/.test(rest[0]) && /^[A-Za-z0-9_./-]*$/.test(rest.at(-1)))), "Invalid robot shape row");
+            continue;
+        }
         if (name === "sensor-image-ops") {
             // Images with values that are not finite.
             assert.ok(fields.every(x => x.trim() && (/^-?(nan|inf)$/.test(x) || Number.isFinite(Number(x)))), "Invalid image row");
@@ -1421,6 +1434,7 @@ for (const path of [
     "src/chrono_models/robot/copters/Copter.h",
     "src/chrono_models/robot/copters/Little_Hexy.h",
     "src/chrono_models/robot/robosimian/RoboSimian.h",
+    "src/chrono_models/robot/robosimian/RoboSimianURDF.h",
     "src/chrono_parsers/ChParserOpenSim.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
@@ -2204,7 +2218,6 @@ const unauditedHeaders = new Set([
     "src/chrono/multicore_math/utility.h",
     "src/chrono_fsi/sph/visualization/ChSphVisualizationVSG.h",
     "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
-    "src/chrono_models/robot/robosimian/RoboSimianURDF.h",
     "src/chrono_models/vehicle/ChVehicleModelDefs.h",
     "src/chrono_ros/tests_dev/ChROSTestUtils.h",
     "src/chrono_synchrono/SynChronoManager.h",

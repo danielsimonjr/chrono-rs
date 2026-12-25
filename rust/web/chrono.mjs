@@ -17372,6 +17372,18 @@ function scmDomainData(domains) {
     return values;
 }
 
+// Reference frame, bulldozing, active domains and compiled quirks of a grid, after its bodies.
+function scmSettingsData(wasm, options) {
+    const values = [];
+    if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
+    if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
+    if (options.activeDomains !== undefined) values.push(...scmDomainData(options.activeDomains));
+    // Reproduce SCMTerrain.cpp where it contradicts the contact law (see scm::Grid).
+    check(options.compiledQuirks === undefined || typeof options.compiledQuirks === "boolean");
+    if (options.compiledQuirks) values.push(-4);
+    return values;
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
@@ -17417,12 +17429,7 @@ function setScm(wasm, id, options) {
         }
         appendTriangles(values, vertices, triangles);
     }
-    if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
-    if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
-    if (options.activeDomains !== undefined) values.push(...scmDomainData(options.activeDomains));
-    // Reproduce SCMTerrain.cpp where it contradicts the contact law (see scm::Grid).
-    check(options.compiledQuirks === undefined || typeof options.compiledQuirks === "boolean");
-    if (options.compiledQuirks) values.push(-4);
+    values.push(...scmSettingsData(wasm, options));
     // Heights are relative to local origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {
@@ -27804,16 +27811,245 @@ export async function createIndustrialArm(source, {
     };
 }
 
+// AssemblyAnalysis::ExitFlag of setPoseTCP, by the code of the Wasm export.
+const ROBOT_ASSEMBLY = [undefined, "notConverged", "success", "absTolResidual", "absTolUpdate"];
+
+// IndustrialRobot on a rigid-body system: IndustrialRobot6dof (kind "sixAxis", lengths H, L1, L2, L3) or IndustrialRobotSCARA
+// (kind "scara", lengths H, L1, L2, D, L3), with ChLinkMotorRotationAngle and ChLinkMotorLinearPosition motors that follow
+// their setpoints. With `markers` the robot is IndustrialRobot6dofCAD or IndustrialRobotSCARA_CAD on the imported `bodies`:
+// each marker is { name, position, rotation } in world axes, and bodyNames and id are the arguments of the C++ constructor.
+// A body is { name, mass, inertia, position, rotation, fixed }. Units are m, kg, s and rad. Without lengths and markers the
+// robot is the empty one of the C++ default constructors, whose getters return null.
+export async function createIndustrialRobot(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { kind = "sixAxis", lengths, base = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, gravity = [0, -9.81, 0], bodies = [],
+        markers, id = 0, bodyNames, compiledQuirks = false, ...unknown } = options;
+    const cad = markers !== undefined, scara = kind === "scara", empty = !cad && lengths === undefined;
+    const name = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+    check(!Object.keys(unknown).length && (scara || kind === "sixAxis") && Array.isArray(bodies) && typeof compiledQuirks === "boolean" &&
+        Number.isInteger(id) && id >= 0 && id <= 0xffffffff);
+    check(cad ? Array.isArray(markers) && lengths === undefined && (bodyNames === undefined || (Array.isArray(bodyNames) && bodyNames.every(name)))
+        : (empty || lengths?.length === (scara ? 5 : 4)) && bodyNames === undefined && !(empty && bodies.length));
+    const start = packArmPose(base);
+    const wasm = await instantiate(source);
+    check(wasm.industrial_rig_begin(...vector(gravity)));
+    const addBody = ({ name: label, mass, inertia = [1, 1, 1], position = [0, 0, 0], rotation = [1, 0, 0, 0], fixed = false, ...extra }) => {
+        check(!Object.keys(extra).length && name(label) && typeof fixed === "boolean");
+        writeVectors(wasm, wasm.mesh_values, [mass], vector(inertia), packArmPose({ position, rotation }));
+        writeText(wasm, label);
+        const index = wasm.industrial_rig_add_body(fixed);
+        check(index >= 0);
+        return index;
+    };
+    bodies.forEach(addBody);
+    if (cad) {
+        for (const { name: label, ...frame } of markers) {
+            check(name(label));
+            writeVectors(wasm, wasm.mesh_values, packArmPose(frame));
+            writeText(wasm, label);
+            check(wasm.industrial_rig_marker());
+        }
+        writeText(wasm, (bodyNames ?? (scara ? ["base", "biceps", "forearm", "screw", "end_effector"]
+            : ["base", "shoulder", "biceps", "elbow", "forearm", "wrist", "end_effector"])).join("\0"));
+    }
+    if (empty) {
+        check(wasm.industrial_rig_empty(scara));
+    } else {
+        writeVectors(wasm, wasm.mesh_values, cad ? [] : Array.from(lengths), start);
+        check(wasm.industrial_rig_new(scara, cad, id));
+    }
+    check(wasm.industrial_rig_quirks(compiledQuirks));
+    const parts = () => JSON.parse(readText(wasm, wasm.industrial_rig_text()));
+    const { bodyRoles, markerRoles, motorRoles } = parts();
+    const count = parts().motors.length;
+    const index = value => {
+        check(Number.isInteger(value) && value >= 0 && value <= 0xffffffff);
+        return value;
+    };
+    const color = value => {
+        const [r, g, b] = vector(value);
+        return [r, g, b];
+    };
+    const role = (roles, value) => {
+        check(roles.includes(value));
+        return roles.indexOf(value);
+    };
+    const state = () => {
+        const row = Array.from(geometryResult(wasm, wasm.industrial_rig_state()));
+        const group = k => row.slice(2 + k * count, 2 + (k + 1) * count);
+        const poses = 2 + 8 * count;
+        return {
+            time: row[0], mass: row[1], position: group(0), velocity: group(1), acceleration: group(2), force: group(3),
+            encoder: group(4), wrapped: group(5), setpoints: group(6), setpointRates: group(7), tool: empty ? null : armPose(row, poses),
+            baseFrame: armPose(row, poses + 7), markers: empty ? [] : markerRoles.map((_, i) => armPose(row, poses + 14 + 7 * i)),
+        };
+    };
+    return {
+        // Architecture tables: roles of the bodies, markers and motors in the order of GetBodies, GetMarkers and GetMotors.
+        bodyRoles, markerRoles, motorRoles,
+        // GetBodies as indices of systemBodies(), with the CAD ground of a six-axis robot first.
+        bodies: () => parts().bodies,
+        // Index of a body by role: GetShoulder, GetBiceps, GetElbow, GetForearm, GetWrist, GetScrew.
+        body: value => parts().roleBodies[role(bodyRoles, value)],
+        getBase: () => parts().base,
+        getEndEffector: () => parts().endEffector,
+        // GetGround of a CAD robot, else null.
+        getGround: () => parts().ground,
+        bodyName: i => {
+            const { names } = parts();
+            check(index(i) < names.length);
+            return names[i];
+        },
+        // Mass, pose and velocities of every body of the system, in world axes.
+        systemBodies() {
+            if (!parts().names.length) return [];
+            const row = Array.from(geometryResult(wasm, wasm.industrial_rig_bodies()));
+            return Array.from({ length: row.length / 15 }, (_, i) => ({ mass: row[15 * i], ...armPose(row, 15 * i + 1),
+                velocity: row.slice(15 * i + 8, 15 * i + 11), angularVelocity: row.slice(15 * i + 11, 15 * i + 14), fixed: row[15 * i + 14] === 1 }));
+        },
+        // GetMarkers: name, body index and world frame.
+        markers() {
+            const frames = state().markers;
+            return parts().markers.map((m, i) => ({ ...m, ...frames[i] }));
+        },
+        // World frame of a marker by role, as GetMarkerBaseShoulder returns the marker.
+        marker: value => state().markers[role(markerRoles, value)] ?? null,
+        getMarkerTCP: () => state().tool,
+        // GetMotors: outer and inner body and whether the motor travels.
+        motors: () => parts().motors,
+        // Place of a motor by role in the arrays of state(), as GetMotorBaseShoulder and GetLinkBaseBiceps return the motor.
+        motor: value => role(motorRoles, value),
+        // GetMotionFunctions: value and rate of each ChFunctionSetpoint.
+        motionFunctions() {
+            const { setpoints, setpointRates } = state();
+            return setpoints.map((value, i) => ({ value, rate: setpointRates[i] }));
+        },
+        getLengths: () => parts().lengths,
+        getMass: () => state().mass,
+        // GetMotorsPos: rad counted over turns, or in [-pi, pi] when wrapped, and m.
+        getMotorsPos(wrapAngles = false) {
+            check(typeof wrapAngles === "boolean");
+            const now = state();
+            return wrapAngles ? now.wrapped : now.position;
+        },
+        // Time, positions, velocities, accelerations, forces (N m, N), encoder and frames.
+        state,
+        addBody,
+        setMassProperties(i, mass, inertia) {
+            check(Number.isFinite(mass) && wasm.industrial_rig_mass(index(i), mass, ...vector(inertia)));
+        },
+        setGravity(value) {
+            check(wasm.industrial_rig_gravity(...vector(value)));
+        },
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.industrial_rig_quirks(on));
+        },
+        setMotorsDisabled(disable) {
+            check(typeof disable === "boolean" && wasm.industrial_rig_disable(disable));
+        },
+        getMotorsDisabled: () => parts().disabled,
+        // SetSetpoints: one value for each motor, or one number for all, at the time t in s.
+        setSetpoints(values, t) {
+            check(Number.isFinite(t));
+            if (typeof values === "number") {
+                check(Number.isFinite(values) && wasm.industrial_rig_all_setpoints(values, t));
+                return;
+            }
+            check(values?.length === count && count > 0);
+            writeVectors(wasm, wasm.mesh_values, Array.from(values));
+            check(wasm.industrial_rig_setpoints(t));
+        },
+        // SetPoseTCP: returns "notConverged", "success", "absTolResidual" or "absTolUpdate".
+        setPoseTCP(target, maxIterations = 10) {
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
+            const flag = ROBOT_ASSEMBLY[wasm.industrial_rig_pose_tcp(...packArmPose(target), maxIterations)];
+            check(flag);
+            return flag;
+        },
+        setBaseFrame(frame) {
+            check(wasm.industrial_rig_base_frame(...packArmPose(frame)));
+        },
+        attachBody(i, robotBody, frame) {
+            check(wasm.industrial_rig_attach(index(i), index(robotBody), ...packArmPose(frame)));
+        },
+        detachBody(i, setFixed = false) {
+            check(typeof setFixed === "boolean" && wasm.industrial_rig_detach(index(i), setFixed));
+        },
+        isBodyAttached: () => parts().attached,
+        updateEncoder() {
+            check(wasm.industrial_rig_encoder());
+        },
+        getEncoderReading: () => state().encoder,
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0 && wasm.industrial_rig_step(dt));
+        },
+        // Lines and volumes of the arms. A CAD robot has its meshes, so both do nothing there.
+        add1dShapes(value = [0, 0, 0]) {
+            check(wasm.industrial_rig_add_shapes(false, 0, ...color(value)) === 1);
+        },
+        add3dShapes(radius, value = [0.2, 0.2, 0.2]) {
+            check(Number.isFinite(radius) && wasm.industrial_rig_add_shapes(true, radius, ...color(value)) === 1);
+        },
+        setColor(value) {
+            check(wasm.industrial_rig_color(...color(value)));
+        },
+        clearShapes() {
+            check(wasm.industrial_rig_clear_shapes());
+        },
+        visualShapes: () => JSON.parse(readText(wasm, wasm.industrial_rig_shapes())),
+    };
+}
+
+// The two flags of an IndustrialKinematics object. setVerbose is SetVerbose; compiled quirks keep the joint count
+// (and the SCARA tool reference) in setupCoords, and give the inverse kinematics as compiled.
+function kinematicsFlags(apply) {
+    let verbose = false, compiled = false;
+    return {
+        setVerbose(on) {
+            check(typeof on === "boolean" && apply(on, compiled));
+            verbose = on;
+        },
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && apply(verbose, on));
+            compiled = on;
+        },
+    };
+}
+
 // SCARA frames are absolute shoulder, elbow, wrist, screw and tool poses.
 // Joint values are [angle1, angle2, angle3, travel], angles in radians.
-export async function createScara(source, { frames, lengths }) {
-    check(Array.isArray(frames) && frames.length === 5 && lengths?.length === 5);
-    const poses = Array.from(frames, packArmPose);
-    const dimensions = Array.from(lengths);
+// Without frames and lengths the robot is IndustrialKinematicsSCARA(): no joints until setupCoords and setupGeomData.
+export async function createScara(source, { frames, lengths } = {}) {
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, ...poses, dimensions);
-    check(wasm.scara_new());
+    if (frames === undefined && lengths === undefined) {
+        wasm.scara_default();
+    } else {
+        check(Array.isArray(frames) && frames.length === 5 && lengths?.length === 5);
+        writeVectors(wasm, wasm.mesh_values, ...Array.from(frames, packArmPose), Array.from(lengths));
+        check(wasm.scara_new());
+    }
     return {
+        ...kinematicsFlags((verbose, compiled) => wasm.scara_flags(verbose, compiled)),
+        // { joints, verbose, rightElbow, lengths: [H, L1, L2, D, L3] }.
+        state() {
+            const row = Array.from(geometryResult(wasm, wasm.scara_state()));
+            return { joints: row[0], verbose: row[1] === 1, rightElbow: row[2] === 1, lengths: row.slice(3) };
+        },
+        setupCoords(coords) {
+            check(Array.isArray(coords) && coords.length === 5);
+            writeVectors(wasm, wasm.mesh_values, ...Array.from(coords, packArmPose));
+            check(wasm.scara_coords());
+        },
+        setupGeomData(dimensions, rightElbow = true) {
+            check(dimensions?.length === 5 && typeof rightElbow === "boolean");
+            writeVectors(wasm, wasm.mesh_values, Array.from(dimensions));
+            check(wasm.scara_geometry(rightElbow));
+        },
+        // GetIK with the elbow of setupGeomData.
+        inverseSelected(target) {
+            writeVectors(wasm, wasm.mesh_values, packArmPose(target));
+            return Array.from(geometryResult(wasm, wasm.scara_inverse_selected()));
+        },
         forward(joints) {
             check(joints?.length === 4);
             const q = Array.from(joints);
@@ -27821,7 +28057,7 @@ export async function createScara(source, { frames, lengths }) {
             const pose = Array.from(geometryResult(wasm, wasm.scara_forward(...q)));
             return armPose(pose);
         },
-        // Chrono clamps unreachable wrist radii and uses rotation magnitude.
+        // Chrono clamps unreachable wrist radii. With compiled quirks the tool turn loses its sign.
         inverse(target, rightElbow = true) {
             check(typeof rightElbow === "boolean");
             writeVectors(wasm, wasm.mesh_values, packArmPose(target));
@@ -27833,21 +28069,25 @@ export async function createScara(source, { frames, lengths }) {
 // Six revolute joints and tool, in absolute zero-angle poses. The two
 // shoulder/elbow corrections and all motor angles are expressed in radians.
 // Omit [H, L1, L2, L3] to measure lengths from the initial frames.
+// Without options the arm is IndustrialKinematics6dofSpherical(): no joints until setupCoords and setupGeomData.
 export async function createSphericalArm(source, options) {
-    check(Object.prototype.toString.call(options) === "[object Object]");
-    const { frames, verticalAngles, lengths, ...unknown } = options;
-    check(!Object.keys(unknown).length && Array.isArray(frames) && frames.length === 7);
+    check(options === undefined || Object.prototype.toString.call(options) === "[object Object]");
+    const { frames, verticalAngles, lengths, ...unknown } = options ?? {};
+    check(!Object.keys(unknown).length && (options === undefined || (Array.isArray(frames) && frames.length === 7)));
     function numbers(values, size) {
         check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === size);
         return Array.from(values);
     }
-    const poses = Array.from(frames, packArmPose);
-    const angles = numbers(verticalAngles, 2);
-    const dimensions = lengths === undefined ? [] : numbers(lengths, 4);
     const wasm = await instantiate(source);
     check(typeof wasm.spherical_arm_new === "function");
-    writeVectors(wasm, wasm.mesh_values, ...poses, angles, dimensions);
-    check(wasm.spherical_arm_new());
+    if (options === undefined) {
+        wasm.spherical_arm_default();
+    } else {
+        const angles = numbers(verticalAngles, 2);
+        const dimensions = lengths === undefined ? [] : numbers(lengths, 4);
+        writeVectors(wasm, wasm.mesh_values, ...Array.from(frames, packArmPose), angles, dimensions);
+        check(wasm.spherical_arm_new());
+    }
     function output(count, expected) {
         check(count === expected);
         return Array.from(geometryResult(wasm, count));
@@ -27866,7 +28106,25 @@ export async function createSphericalArm(source, options) {
         relativeFrames: () => initial(1),
         lengths: () => output(wasm.spherical_arm_lengths(), 4),
         link,
-        forward: joints => link(joints, 6),
+        ...kinematicsFlags((verbose, compiled) => wasm.spherical_arm_flags(verbose, compiled)),
+        // { joints, verbose, verticalAngles, lengths: [H, L1, L2, L3] }.
+        state() {
+            const row = output(wasm.spherical_arm_state(), 8);
+            return { joints: row[0], verbose: row[1] === 1, verticalAngles: row.slice(2, 4), lengths: row.slice(4) };
+        },
+        setupCoords(coords) {
+            check(Array.isArray(coords) && coords.length === 7);
+            writeVectors(wasm, wasm.mesh_values, ...Array.from(coords, packArmPose));
+            check(wasm.spherical_arm_coords());
+        },
+        setupGeomData(angles, dimensions) {
+            const values = [...numbers(angles, 2), ...numbers(dimensions, 4)];
+            check(values.every(Number.isFinite) && wasm.spherical_arm_geometry(...values));
+        },
+        forward(joints) {
+            writeVectors(wasm, wasm.mesh_values, numbers(joints, 6));
+            return armPose(output(wasm.spherical_arm_forward(), 7));
+        },
         // Assumes IndustrialRobot6dof wrist axes. Chrono clamps unreachable
         // targets and sets angle 6 to zero at wrist lock. Verify with forward().
         inverse(target) {
@@ -27914,15 +28172,45 @@ export async function createScaraModel(source, options) {
 
 // Absolute home frames from base through tool. Joint angles are radians
 // around each parent frame's local Z axis.
+// Without frames the arm is IndustrialKinematicsNdofNumerical(): no joints until setupCoords.
 export async function createNumericalArm(source, frames) {
-    check(Array.isArray(frames) && frames.length >= 2 && frames.length <= 65);
-    const dof = frames.length - 1;
-    const home = Array.from(frames, packArmPose);
+    const pack = coords => {
+        check(Array.isArray(coords) && coords.length >= 2 && coords.length <= 65);
+        writeVectors(wasm, wasm.mesh_values, ...Array.from(coords, packArmPose));
+    };
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, ...home);
-    check(wasm.numerical_arm_setup());
+    if (frames === undefined) {
+        wasm.numerical_arm_default();
+    } else {
+        pack(frames);
+        check(wasm.numerical_arm_setup());
+    }
+    let dof = wasm.numerical_arm_state();
     return {
-        dof,
+        get dof() {
+            return dof;
+        },
+        ...kinematicsFlags((verbose, compiled) => wasm.numerical_arm_flags(verbose, compiled)),
+        get verbose() {
+            return wasm.numerical_arm_state() >= 128;
+        },
+        setupCoords(coords) {
+            pack(coords);
+            check(wasm.numerical_arm_coords());
+            dof = wasm.numerical_arm_state() % 128;
+        },
+        // GetIK: the solution, or the seed when no stage converges, with the warnings that a verbose C++ object
+        // prints: "revertToSeed", "fallback" or "substepsFailed".
+        inverseOrSeed(target, initial, { tolerance = 1e-6, maxIterations = 10, substeps = 0 } = {}) {
+            check(initial?.length === dof && Number.isFinite(tolerance) && tolerance > 0);
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && Number.isInteger(substeps)
+                && substeps >= 0 && maxIterations * (substeps + 1) <= 10000);
+            writeVectors(wasm, wasm.mesh_values, packArmPose(target), initial);
+            const row = Array.from(geometryResult(wasm, wasm.numerical_arm_solve(tolerance, maxIterations, substeps)));
+            const end = 2 + row[1];
+            return { converged: row[0] === 1, joints: row.slice(end),
+                warnings: row.slice(2, end).map(i => ["revertToSeed", "fallback", "substepsFailed"][i]) };
+        },
         forward(q, link = dof) {
             check(q?.length === dof && Number.isInteger(link) && link >= 0 && link <= dof);
             writeVectors(wasm, wasm.mesh_values, q);
@@ -27941,6 +28229,21 @@ export async function createNumericalArm(source, frames) {
     };
 }
 
+// Friction and restitution of a contact material { friction, restitution } of a robot.
+function robotMaterial({ friction, restitution = 0 } = {}, standard) {
+    friction ??= standard;
+    check(Number.isFinite(friction) && Number.isFinite(restitution));
+    return [friction, restitution];
+}
+
+// Contacts of a robot grouped by body pair: { first, second, count, distance } with the smallest signed distance.
+function robotContacts(wasm, count) {
+    check(count >= 0);
+    const row = count ? geometryResult(wasm, count) : [];
+    return Array.from({ length: row.length / 4 }, (_, i) => ({ first: row[4 * i], second: row[4 * i + 1],
+        count: row[4 * i + 2], distance: row[4 * i + 3] }));
+}
+
 // Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
 // Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy. The motors are
 // ChLinkMotorRotationSpeed joints that hold the integrated angle. With compiledQuirks the drag never acts, as compiled.
@@ -27954,13 +28257,15 @@ export async function createCopter(source, options = {}) {
     if (model === "littleHexy") {
         check(wasm.copter_init(0, x, y, z, gravity));
     } else {
-        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true } = model;
+        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true, chassisMesh = "", propellerMesh = "" } = model;
+        check([chassisMesh, propellerMesh].every(name => typeof name === "string" && name.length <= 1024 && !name.includes("\0")));
         check(propeller && Array.isArray(positions) && positions.length > 0 && positions.length <= 64 &&
             Array.isArray(clockwise) && clockwise.length === positions.length && typeof zUp === "boolean" &&
             clockwise.every(c => typeof c === "boolean"));
         const { mass, inertia, diameter, thrustCoeff, powerCoeff, maxRpm } = propeller;
         const values = [chassisMass, ...vector(chassisInertia), mass, ...vector(inertia), diameter, thrustCoeff, powerCoeff,
             maxRpm, Number(zUp), ...positions.flatMap((p, i) => [...vector(p), Number(clockwise[i])])];
+        writeText(wasm, `${chassisMesh}\0${propellerMesh}`);
         writeVectors(wasm, wasm.mesh_values, values);
         check(wasm.copter_init(1, x, y, z, gravity));
     }
@@ -27970,6 +28275,8 @@ export async function createCopter(source, options = {}) {
         check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
     }
     check(wasm.copter_compiled_quirks(Number(compiledQuirks)));
+    const text = what => JSON.parse(readText(wasm, wasm.copter_text(what)));
+    const contact = material => robotMaterial(material, 0.6);
     const control = (values, absolute) => {
         check(Array.isArray(values));
         writeVectors(wasm, wasm.mesh_values, values);
@@ -27999,6 +28306,46 @@ export async function createCopter(source, options = {}) {
             const at = k => Array.from(r.slice(k * n, (k + 1) * n));
             return { fractions: at(0), thrusts: at(1), torques: at(2), altitude: r[3 * n], temperature: r[3 * n + 1],
                 pressure: r[3 * n + 2], density: r[3 * n + 3], drag: r[3 * n + 4] };
+        },
+        // The values of the getters: drag coefficient and surface, and the ground and initial air data.
+        parameters() {
+            const r = geometryResult(wasm, wasm.copter_parameters());
+            return { linearDragCoeff: r[0], linearDragSurface: r[1], groundAirPressure: r[2], groundAirDensity: r[3],
+                initAltitude: r[4], groundTemperature: r[5] };
+        },
+        // SetGroundAirDensity stores the density in kg/m^3; the C++ ignores its argument.
+        setGroundAirDensity(density) {
+            check(wasm.copter_ground_density(density));
+        },
+        // RotateCopter: a rigid turn about the chassis by a 3x3 matrix of rows. With compiledQuirks the poses are those of the C++.
+        rotateCopter(matrix) {
+            check(Array.isArray(matrix) && matrix.length === 3);
+            writeVectors(wasm, wasm.mesh_values, matrix.flatMap(row => vector(row)));
+            check(wasm.copter_rotate());
+        },
+        // Mesh files relative to the data directory, empty without a mesh.
+        meshFilenames() {
+            const [chassisMeshFilename, propellerMeshFilename] = text(2);
+            return { chassisMeshFilename, propellerMeshFilename };
+        },
+        // AddVisualizationAssets: the meshes at the frames { position, rotation } in the body frames.
+        addVisualizationAssets({ chassisFrame = {}, propellerFrame = {} } = {}) {
+            const frame = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }) => {
+                check(Array.isArray(rotation) && rotation.length === 4 && rotation.every(Number.isFinite));
+                return [...vector(position), ...rotation];
+            };
+            writeVectors(wasm, wasm.mesh_values, [...frame(chassisFrame), ...frame(propellerFrame)]);
+            check(wasm.copter_add_visual());
+        },
+        visualShapes: () => text(0),
+        // AddCollisionShapes of Little_Hexy. Contacts act on the box; the cylinder around the propellers is reported only.
+        addCollisionShapes(material) {
+            check(wasm.copter_add_collision(...contact(material)));
+        },
+        collisionShapes: () => text(1),
+        // A fixed floor of 20 m x 20 m with its top at `height` along the vertical axis.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.copter_floor(height, ...contact(material)));
         },
         controlIncremental: values => control(values, false),
         controlAbsolute: values => control(values, true),
@@ -28063,13 +28410,26 @@ export async function createRobotActuation(source, options) {
         setDrivingMode(on) {
             check(typeof on === "boolean" && wasm.robot_actuation_driven(on));
         },
+        // SetVerbose: message() then gives the line that the C++ prints for the last update, null without a phase change.
+        setVerbose(on) {
+            check(typeof on === "boolean" && wasm.robot_actuation_verbose(on));
+        },
+        message() {
+            const size = wasm.robot_actuation_message();
+            return size ? readText(wasm, size) : null;
+        },
     };
 }
 
-const ROBOSIMIAN_LINKS = ["lock", null, "speedMotor", "angleMotor"];
+const ROBOSIMIAN_LINKS = ["lock", "revolute", "speedMotor", "angleMotor"];
 const ROBOSIMIAN_LIMBS = ["FR", "RR", "RL", "FL"];
 const ROBOSIMIAN_COMPOSITE = ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution", "cohesion",
     "dampingf", "compliance", "complianceT", "complianceRoll", "complianceSpin"];
+const ROBOSIMIAN_VISUALS = ["none", "primitives", "mesh", "collision"];
+// CollisionFamily of the parts; the four limbs in ROBOSIMIAN_LIMBS order.
+export const ROBOSIMIAN_FAMILIES = Object.freeze({ FR: 1, RR: 2, RL: 3, FL: 4, chassis: 5, sled: 6, directDriveWheel: 7 });
+// CollisionFlags of enableCollision, combined with |. At first the sled and the wheels collide.
+export const ROBOSIMIAN_COLLISION = Object.freeze({ none: 0, chassis: 1, sled: 2, limbs: 4, wheels: 8, all: 0xffff });
 
 // RoboSimian: chassis, optional sled and four limbs of ten bodies each, the welds and the
 // joint motors, and the driver part of DoStepDynamics over ChRobotActuation tables.
@@ -28174,6 +28534,118 @@ export async function createRoboSimian(source, options = {}) {
             if (method === "smc") Object.assign(m, { youngModulus: r[2], poissonRatio: r[3], kn: r[4], gn: r[5], kt: r[6], gt: r[7] });
             return m;
         },
+        // GetName and SetName of a part by its body index. The bodies keep their names.
+        partName(index) {
+            check(Number.isInteger(index) && index >= 0);
+            return readText(wasm, wasm.robosimian_text(2, index));
+        },
+        setPartName(index, name) {
+            check(Number.isInteger(index) && index >= 0);
+            writeText(wasm, name);
+            check(wasm.robosimian_set_text(0, index));
+        },
+        // SetVisualizationType "none", "primitives", "mesh" or "collision" (the default) of the "chassis", the "sled", the
+        // "limbs", the "wheels", one limb by its name or one part by its body index.
+        setVisualization(target, type) {
+            const kind = ROBOSIMIAN_VISUALS.indexOf(type), group = ["chassis", "sled", "limbs", "wheels"].indexOf(target);
+            check(kind >= 0);
+            if (group >= 0) check(wasm.robosimian_visualization(group, 0, kind));
+            else if (typeof target === "string") check(wasm.robosimian_visualization(4, limb(target), kind));
+            else check(Number.isInteger(target) && target >= 0 && wasm.robosimian_visualization(5, target, kind));
+        },
+        // { body, kind, position, rotation, color, ... } in the reference frame of the body, with "lengths" of a box, "radius" and
+        // "height" of a cylinder and "file" of a mesh or hull relative to the data directory.
+        visualShapes: () => JSON.parse(readText(wasm, wasm.robosimian_text(0, 0))),
+        collisionShapes: () => JSON.parse(readText(wasm, wasm.robosimian_text(1, 0))),
+        // { body, family, mask, enabled } of every part with a collision shape.
+        collisionFilters() {
+            return table(wasm.robosimian_filters(), 4).map(r => ({ body: r[0], family: r[1], mask: r[2], enabled: r[3] === 1 }));
+        },
+        // EnableCollision with the flags of ROBOSIMIAN_COLLISION.
+        enableCollision(flags) {
+            check(Number.isInteger(flags) && flags >= 0 && flags <= 0xffff && wasm.robosimian_enable_collision(flags));
+        },
+        // The links of one limb without its wheel, and its wheel.
+        setCollideLinks(name, on) {
+            check(typeof on === "boolean" && wasm.robosimian_collide(limb(name), false, on));
+        },
+        setCollideWheel(name, on) {
+            check(typeof on === "boolean" && wasm.robosimian_collide(limb(name), true, on));
+        },
+        // Text of robot/robosimian/obj/robosim_sled_coll.obj. The sled makes no contact without it. Call it before addFloor.
+        setSledMesh(mesh) {
+            writeText(wasm, mesh);
+            check(wasm.robosimian_set_text(1, 0));
+        },
+        // Contacts of a ChSystemSMC in place of the ChSystemNSC ones. Call it before addFloor.
+        useSmoothContacts() {
+            check(wasm.robosimian_smooth());
+        },
+        // One fixed floor of 20 m x 20 m with its top at the world height `height`, the last body of the system.
+        // With non-smooth contacts the sled and the wheels keep the friction of setFrictionCoefficients.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.robosimian_floor(height, ...robotMaterial(material, Math.fround(0.8))));
+        },
+        contacts: () => robotContacts(wasm, wasm.robosimian_contacts()),
+        // ReportContacts: the two body names of each contact point in penetration, "other" for the floor.
+        reportContacts() {
+            const size = wasm.robosimian_text(5, 0);
+            return size ? readText(wasm, size).trimEnd().split("\n").map(line => line.split("\t")) : [];
+        },
+        // Iterations of the solver with non-smooth contacts, 1 to 4096.
+        setSolverIterations(iterations) {
+            check(Number.isInteger(iterations) && iterations > 0 && iterations <= 4096 && wasm.robosimian_iterations(iterations));
+        },
+        // RS_WheelDD: a wheel on a revolute joint of the chassis, at a position in m and roll-pitch-yaw in rad in the chassis
+        // frame. At most two, before addFloor.
+        addDirectDriveWheel(name, { position = [0, 0, 0], rpy = [0, 0, 0] } = {}) {
+            check(position.length === 3 && rpy.length === 3);
+            const pose = [...vector(position), ...vector(rpy)];
+            writeText(wasm, name);
+            check(wasm.robosimian_direct_wheel(...pose));
+        },
+        // Angular velocity of the chassis in rad/s in its reference axes.
+        setChassisAngularVelocity(velocity) {
+            check(velocity?.length === 3 && wasm.robosimian_chassis_spin(...vector(velocity)));
+        },
+        // Per limb in FR, RR, RL, FL order: its first body, the wheel body (GetWheelBody), the wheel position (GetWheelPos), the
+        // angular velocity of the wheel in its own axes (GetWheelAngVelocity), the contact force on the wheel in N and the
+        // torques of the eight motors in N m in the last step (GetMotorTorques).
+        limbs() {
+            return table(wasm.robosimian_limbs(), 19).map((r, i) => ({ name: ROBOSIMIAN_LIMBS[i], firstBody: r[0], wheelBody: r[1],
+                wheelPosition: r.slice(2, 5), wheelAngularVelocity: r.slice(5, 8), wheelContactForce: r.slice(8, 11),
+                motorTorques: r.slice(11, 19) }));
+        },
+        // Activate(time, vals) of one limb.
+        activateLimb(name, time, values) {
+            const index = limb(name);
+            check(Number.isFinite(time) && values?.length === 8 && Array.from(values).every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, Array.from(values));
+            check(wasm.robosimian_activate_limb(index, time));
+        },
+        // RS_DriverCallback and the phase change of the last step: position and time of the last start of the cycle phase,
+        // then GetDistance in m, GetDuration in s and GetAvgSpeed in m/s, null at the start itself.
+        progress() {
+            const r = geometryResult(wasm, wasm.robosimian_progress());
+            return { change: r[0] < 0 ? null : { from: ROBOT_PHASES[r[0]], to: ROBOT_PHASES[r[1]] }, startX: r[2], startTime: r[3],
+                distance: r[4], duration: r[5], averageSpeed: Number.isNaN(r[6]) ? null : r[6] };
+        },
+        // SetOutputDirectory, the four files of Initialize, and the line that Output adds to each.
+        setOutputDirectory(directory, root = "results") {
+            check(typeof directory === "string" && typeof root === "string" && !directory.includes("\0") && !root.includes("\0"));
+            writeText(wasm, `${directory}\0${root}`);
+            check(wasm.robosimian_set_text(2, 0));
+        },
+        outputPaths: () => ROBOSIMIAN_LIMBS.map((_, i) => readText(wasm, wasm.robosimian_text(3, i))),
+        output: () => ROBOSIMIAN_LIMBS.map((_, i) => readText(wasm, wasm.robosimian_text(4, i))),
+        // The locomotion modes "Walk", "Scull", "Inchworm" and "Drive" with the files of robot/robosimian/actuation that setDriver
+        // takes; null for a table that the mode does not have.
+        locomotionModes() {
+            return [0, 1, 2, 3].map(i => {
+                const [name, start, cycle, stop] = readText(wasm, wasm.robosimian_text(6, i)).split("\t");
+                return { name, start: start || null, cycle, stop: stop || null };
+            });
+        },
         // DoStepDynamics: driver update, motor functions and one step of `step` s of the robot system.
         step(step) {
             check(Number.isFinite(step) && step > 0 && wasm.robosimian_step(step));
@@ -28215,8 +28687,139 @@ export async function createRoboSimian(source, options = {}) {
     };
 }
 
+// RoboSimianURDF: the RoboSimian that ChParserURDF builds from robot/robosimian/rs.urdf, with a fixed root, the smooth contacts
+// of ChSystemSMC and speed motors on the wheels. `files` holds the texts `urdf` and `motorNames` (actuation/motor_names.txt), the
+// bytes `sled` (stl/robosim_sled_coll.stl) and the actuation tables `start`, `cycle` and `stop` of locomotionModes. The compiled
+// class ignores the initial pose and gives the motors a false rate after loadCheckpoint; `compiledQuirks` repeats both.
+// `locomotionMode` and `outputDirectory` name the file of checkpointPath.
+export async function createRoboSimianUrdf(source, files, options = {}) {
+    const record = v => Object.prototype.toString.call(v) === "[object Object]";
+    check(record(files) && record(options));
+    const { urdf, sled, motorNames, start, cycle, stop, ...extra } = files;
+    const { position = [0, 0, 1.5], rotation = [1, 0, 0, 0], poseDuration = 1, holdDuration = 0.5, compiledQuirks = false,
+        locomotionMode = "Drive", outputDirectory = ".", ...unknown } = options;
+    const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
+    check(!Object.keys(extra).length && !Object.keys(unknown).length && text(urdf) && text(motorNames) && text(cycle) &&
+        (start === undefined || text(start)) && (stop === undefined || text(stop)) && sled instanceof Uint8Array &&
+        typeof compiledQuirks === "boolean" && position?.length === 3 && rotation?.length === 4 &&
+        Number.isFinite(poseDuration) && Number.isFinite(holdDuration));
+    const p = vector(position), q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await instantiate(source);
+    const encode = t => new TextEncoder().encode(t);
+    const parts = [encode(urdf), sled, encode(motorNames), encode([start ?? "", cycle, stop ?? ""].join("\0"))];
+    const input = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+    parts.reduce((at, b) => (input.set(b, at), at + b.length), 0);
+    writeBytes(wasm, input);
+    check(wasm.robosimian_urdf_init(parts[0].length, parts[1].length, parts[2].length, ...p, ...q, compiledQuirks));
+    check(wasm.robosimian_urdf_durations(poseDuration, holdDuration));
+    writeText(wasm, outputDirectory);
+    check(wasm.robosimian_urdf_output(["Walk", "Scull", "Inchworm", "Drive"].indexOf(locomotionMode)));
+    const table = (what, width) => {
+        const data = geometryResult(wasm, wasm.robosimian_urdf_rows(what));
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    return {
+        // Name in the URDF file, mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz) at construction,
+        // and the flags now.
+        // Body 0 is the root, body 1 the torso, bodies 2 to 41 the limbs FR, RR, RL and FL, body 42 the sled.
+        parts() {
+            const flags = table(6, 2);
+            return table(0, 17).map((r, i) => ({ name: readText(wasm, wasm.robosimian_urdf_text(0, i)), mass: r[0], position: r.slice(1, 4),
+                rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17), fixed: flags[i][0] === 1, collides: flags[i][1] === 1 }));
+        },
+        // World frame of each link at construction; Z is the joint axis.
+        links() {
+            return table(1, 10).map(r => ({ kind: ROBOSIMIAN_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6),
+                rotation: r.slice(6, 10) }));
+        },
+        // GetWheelRadius, GetWheelGeometry and the vertices of GetSledGeometry.
+        geometry() {
+            const r = Array.from(geometryResult(wasm, wasm.robosimian_urdf_geometry())), end = 2 + 11 * r[1];
+            const wheel = Array.from({ length: r[1] }, (_, i) => {
+                const s = r.slice(2 + 11 * i, 13 + 11 * i), pose = { position: s.slice(4, 7), rotation: s.slice(7, 11) };
+                if (s[0] === 0) return { kind: "box", lengths: s.slice(1, 4), ...pose };
+                return s[0] === 1 ? { kind: "sphere", radius: s[1], ...pose } : { kind: "cylinder", radius: s[1], height: s[2], ...pose };
+            });
+            return { wheelRadius: r[0], wheel, sled: Array.from({ length: (r.length - end) / 3 }, (_, i) => r.slice(end + 3 * i, end + 3 * i + 3)) };
+        },
+        // UpdateActuation: the driver tables at `time` in s go to the motors. Call it before each step.
+        updateActuation(time) {
+            check(Number.isFinite(time));
+            const r = geometryResult(wasm, wasm.robosimian_urdf_update(time));
+            return { phase: ROBOT_PHASES[r[0]], change: r[1] < 0 ? null : { from: ROBOT_PHASES[r[1]], to: ROBOT_PHASES[r[2]] } };
+        },
+        // SetVerbose: message() then gives the line that the driver prints for a change of the phase, null without one.
+        setVerbose(on) {
+            check(typeof on === "boolean" && wasm.robosimian_urdf_verbose(on));
+        },
+        message() {
+            const size = wasm.robosimian_urdf_text(2, 0);
+            return size ? readText(wasm, size) : null;
+        },
+        setLocomotionPhase(name) {
+            check(ROBOT_PHASES.includes(name) && wasm.robosimian_urdf_phase(ROBOT_PHASES.indexOf(name)));
+        },
+        // Motor 0..7 (joint1..joint8) of limb "FR", "RR", "RL" or "FL"; the motor function takes the negated value.
+        activate(limb, motor, time, value) {
+            check(ROBOSIMIAN_LIMBS.includes(limb) && Number.isInteger(motor) && motor >= 0 && Number.isFinite(time) &&
+                Number.isFinite(value) && wasm.robosimian_urdf_activate(ROBOSIMIAN_LIMBS.indexOf(limb), motor, time, value));
+        },
+        // Value, rate and second derivative of the 32 motor functions.
+        motors: () => table(4, 3),
+        // Angles in rad and rates in rad/s of the 32 motors.
+        motorAngles() {
+            const r = table(3, 32);
+            return { angles: r[0], omegas: r[1] };
+        },
+        step(step) {
+            check(Number.isFinite(step) && step > 0 && wasm.robosimian_urdf_step(step));
+        },
+        // Fixes or releases the root, to which the torso is welded.
+        fixTorso(on) {
+            check(typeof on === "boolean" && wasm.robosimian_urdf_fix(on));
+        },
+        // One fixed floor of 20 m x 20 m with its top at the world height `height`.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.robosimian_urdf_floor(height, ...robotMaterial(material, Math.fround(0.8))));
+        },
+        // Steps of `step` s with a fixed root until the time exceeds the pose duration: the text of the checkpoint file and
+        // wheel_bottom, the height of wheel FR less its radius.
+        simulateToStartPose(step) {
+            check(Number.isFinite(step) && step > 0);
+            const size = wasm.robosimian_urdf_start_pose(step);
+            check(size > 0);
+            return { checkpoint: readText(wasm, size), wheelBottom: geometryResult(wasm, 1)[0] };
+        },
+        // The file of the C++ checkpoint. The caller reads and writes it.
+        checkpointPath: () => readText(wasm, wasm.robosimian_urdf_text(1, 0)),
+        // A ChCheckpointASCII file of the type SYSTEM, of this port or of the C++. The root must be fixed and no floor added.
+        checkpoint: () => readText(wasm, wasm.robosimian_urdf_checkpoint()),
+        loadCheckpoint(checkpoint) {
+            writeText(wasm, checkpoint);
+            check(wasm.robosimian_urdf_load());
+        },
+        // Time and, per body, reference position and rotation, center of mass, its velocity and angular velocity.
+        state() {
+            const r = Array.from(geometryResult(wasm, wasm.robosimian_urdf_rows(2)));
+            check((r.length - 1) % 16 === 0);
+            return { time: r[0], bodies: Array.from({ length: (r.length - 1) / 16 }, (_, i) => {
+                const b = r.slice(1 + 16 * i, 17 + 16 * i);
+                return { position: b.slice(0, 3), rotation: b.slice(3, 7), com: b.slice(7, 10), velocity: b.slice(10, 13),
+                    angularVelocity: b.slice(13, 16) };
+            }) };
+        },
+        // GetWheelPos, the center of mass of each wheel, and the contact force in N, in FR, RR, RL, FL order.
+        wheels: () => table(5, 6).map((r, i) => ({ name: ROBOSIMIAN_LIMBS[i], position: r.slice(0, 3), contactForce: r.slice(3, 6) })),
+    };
+}
+
 const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
 const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
+// turtlebot::CollisionFamily.
+export const TURTLEBOT_FAMILIES = Object.freeze({ CHASSIS: 1, ACTIVE_WHEEL: 2, PASSIVE_WHEEL: 3, ROD: 4, BOTTOM_PLATE: 5,
+    MIDDLE_PLATE: 6, TOP_PLATE: 7 });
 
 // TurtleBot: 26 bodies with mass properties from the eight OBJ meshes, 40 links and
 // two wheel speed motors. Meshes are the OBJ texts of data/robot/turtlebot.
@@ -28262,6 +28865,27 @@ export async function createTurtlebot(source, meshes, options = {}) {
         setSolverSweeps(sweeps) {
             check(Number.isInteger(sweeps) && sweeps > 0 && sweeps <= 0xffffffff && wasm.turtlebot_sweeps(sweeps));
         },
+        // AddVisualizationAssets and AddCollisionShapes of the parts: { body, kind: "mesh", file, sweepRadius, position,
+        // rotation, color } with the file relative to the data directory.
+        visualShapes: () => JSON.parse(readText(wasm, wasm.turtlebot_text(0))),
+        collisionShapes: () => JSON.parse(readText(wasm, wasm.turtlebot_text(1))),
+        // { family, mask, enabled } of every part; the families are those of TURTLEBOT_FAMILIES.
+        collisionFilters() {
+            return table(wasm.turtlebot_filters(), 3).map(r => ({ family: r[0], mask: r[1], enabled: r[2] === 1 }));
+        },
+        // EnableCollision of a part by its index, enabled at first.
+        enableCollision(part, on) {
+            check(Number.isInteger(part) && part >= 0 && typeof on === "boolean" && wasm.turtlebot_enable_collision(part, on));
+        },
+        // Translate moves one part by a world shift in m and leaves the others.
+        translate(part, shift) {
+            check(Number.isInteger(part) && part >= 0 && wasm.turtlebot_translate(part, ...vector(shift)));
+        },
+        // A fixed floor of 20 m x 20 m with its top at the world height `height`. It becomes body 26.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.turtlebot_floor(height, ...robotMaterial(material, Math.fround(0.4))));
+        },
+        contacts: () => robotContacts(wasm, wasm.turtlebot_contacts()),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const r = geometryResult(wasm, wasm.turtlebot_step(dt));
@@ -28282,6 +28906,7 @@ const CURIOSITY_MESHES = ["rockerLeft", "rockerRight", "bogieLeft", "bogieRight"
 const VIPER_MESHES = ["chassis", "wheel", "upperLeft", "upperRight", "lowerLeft", "lowerRight", "uprightLeft", "uprightRight"];
 const ROVER_LINKS = ["revolute", "universal", "speedMotor", "angleMotor", "spring"];
 const ROVER_DRIVES = ["direct", "speed", "dcMotor"];
+const ROVER_WHEELS = ["real", "simple", "cylinder"];
 
 // Curiosity and Viper rovers: parts, links and the driver Update of the C++ classes.
 // `drive` is "direct", "speed" (with `ramp` in s and `speed` in rad/s) or "dcMotor".
@@ -28310,6 +28935,19 @@ async function createRover(source, kind, names, meshes, options) {
     const wheel = id => {
         check(Number.isInteger(id) && id >= 0 && id < wheels);
         return id;
+    };
+    const part = index => {
+        check(Number.isInteger(index) && index >= 0 && index < (kind === "viper" ? 17 : 18));
+        return index;
+    };
+    const turn = (what, index, on) => check(typeof on === "boolean" && wasm.rover_switch(what, index, on));
+    const text = (what, index, value) => {
+        const bytes = new TextEncoder().encode(value);
+        check(bytes.length <= 4 * 2 ** 20);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+        check(wasm.rover_set_text(what, index));
     };
     return {
         // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
@@ -28400,6 +29038,104 @@ async function createRover(source, kind, names, meshes, options) {
             check(r.length === 2);
             return { angle: r[0], rate: r[1] };
         },
+        // Mass of the rover and of one wheel in kg.
+        roverMass: () => wasm.rover_mass(false),
+        wheelMass: () => wasm.rover_mass(true),
+        // Steering angles left front, right front, left back and right back.
+        setSteeringAngles(angles) {
+            check(angles?.length === 4 && angles.every(Number.isFinite) && wasm.rover_steering_angles(...angles));
+        },
+        // Drive speeds, steering angles and lift angles of the four wheels of a Viper with the "direct" drive.
+        setDirectControl({ driveSpeeds, steerAngles, liftAngles }) {
+            const values = [driveSpeeds, steerAngles, liftAngles];
+            check(kind === "viper" && values.every(v => v?.length === 4 && v.every(Number.isFinite)));
+            writeVectors(wasm, wasm.mesh_values, values.flat());
+            check(wasm.viper_direct_control());
+        },
+        // Parts by their index in parts(): name, visualization and collision, as GetName, SetName, SetVisualize and
+        // EnableCollision. Only the wheels collide at first; another part collides once it has a mesh.
+        partName: index => readText(wasm, wasm.rover_text(2, part(index))),
+        setPartName(index, name) {
+            check(typeof name === "string");
+            text(0, part(index), name);
+        },
+        setVisualize: (index, on) => turn(0, part(index), on),
+        enableCollision: (index, on) => turn(1, part(index), on),
+        setChassisVisualization: on => turn(2, 0, on),
+        setWheelVisualization: on => turn(3, 0, on),
+        setSuspensionVisualization: on => turn(4, 0, on),
+        // Collision mesh (OBJ text) of one part or of all wheels. The wheels of a Curiosity collide after this call.
+        setPartMesh(index, mesh) {
+            check(typeof mesh === "string" && mesh.length > 0);
+            text(1, part(index), mesh);
+        },
+        setWheelMesh(mesh) {
+            check(typeof mesh === "string" && mesh.length > 0);
+            text(2, 0, mesh);
+        },
+        // Wheel type "real", "simple" or "cylinder": the mesh files that the shapes name.
+        setWheelType(type) {
+            check(ROVER_WHEELS.includes(type) && wasm.rover_wheel_type(ROVER_WHEELS.indexOf(type)));
+        },
+        // { body, kind, file, sweepRadius, position, rotation, color } with the file relative to the data directory.
+        visualShapes: () => JSON.parse(readText(wasm, wasm.rover_text(0, 0))),
+        collisionShapes: () => JSON.parse(readText(wasm, wasm.rover_text(1, 0))),
+        setWheelContactMaterial(material) {
+            check(wasm.rover_wheel_material(...robotMaterial(material, Math.fround(0.4))));
+        },
+        // Contacts of a ChSystemSMC in place of the ChSystemNSC ones.
+        useSmoothContacts() {
+            check(wasm.rover_smooth());
+        },
+        // SetChassisFixed of a Viper, FixChassis of a Curiosity.
+        fixChassis: on => turn(5, 0, on),
+        // Locks the rocker and bogie joints of a Curiosity at their current angles.
+        fixSuspension: on => turn(6, 0, on),
+        // A fixed floor of 20 m x 20 m with its top at the world height `height`, the last body of the system.
+        addFloor({ height, ...material }) {
+            check(Number.isFinite(height) && wasm.rover_floor(height, ...robotMaterial(material, Math.fround(0.4))));
+        },
+        // The wheels on a Soil Contact Model grid (SCMTerrain), with the options of the scm of a system except the bodies.
+        // The active domains name the wheels by their part index. `rays` is "bullet" or "reference", the double
+        // precision rays of EnableRaycastGpuReference. At most 2^17 nodes. The shapes have no envelope, as after useSmoothContacts().
+        setSoil({ rays = "bullet", ...options }) {
+            const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, soilMap, heights } = options;
+            const known = ["origin", "columns", "rows", "spacing", "soil", "soilMap", "heights", "referenceFrame", "bulldozing", "activeDomains", "compiledQuirks"];
+            check(Object.keys(options).every(key => known.includes(key)) && ["bullet", "reference"].includes(rays));
+            check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= 2 ** 17 && Number.isFinite(spacing));
+            check(heights === undefined || ((Array.isArray(heights) || ArrayBuffer.isView(heights)) && heights.length === columns * rows));
+            writeVectors(wasm, wasm.mesh_values, [...vector(origin), spacing, ...soilProperties(soil)], scmSettingsData(wasm, options),
+                soilMap === undefined ? [] : scmSoilMapData(soilMap), heights ?? []);
+            check(wasm.rover_soil(columns, rows, heights !== undefined, rays === "reference"));
+        },
+        // Counts of the last step on the soil, null without one.
+        soil() {
+            const n = wasm.rover_soil_stats();
+            if (n === 0) return null;
+            const [rayCasts, hits, patches, active, erosionNodes] = geometryResult(wasm, n);
+            return { rayCasts, hits, patches, active, erosionNodes };
+        },
+        // GetContactForceBody: force in N and torque in N m about the center of mass of one part, null without a soil.
+        soilLoad(index) {
+            const n = wasm.rover_soil_load(part(index));
+            if (n === 0) return null;
+            const r = Array.from(geometryResult(wasm, n));
+            return { force: r.slice(0, 3), torque: r.slice(3) };
+        },
+        soilNode(column, row) {
+            check([column, row].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 18));
+            const [level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear] = geometryResult(wasm, wasm.rover_soil_node(column, row));
+            return { level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear };
+        },
+        contacts: () => robotContacts(wasm, wasm.rover_contacts()),
+        // Iterations of the solver with non-smooth contacts, 1 to 4096.
+        setSolverIterations(iterations) {
+            check(Number.isInteger(iterations) && iterations > 0 && iterations <= 4096 && wasm.rover_iterations(iterations));
+        },
+        // Force in N at a world point and torque in N m on one part for the next step.
+        applyLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] }) {
+            check(wasm.rover_load(part(index), ...vector(force), ...vector(point), ...vector(torque)));
+        },
     };
 }
 
@@ -28411,36 +29147,72 @@ export async function createViper(source, meshes, options = {}) {
     return createRover(source, "viper", VIPER_MESHES, meshes, options);
 }
 
+// The times of TrajectoryInterpolator. As in the C++, the two setters change the getters only: the motion changes
+// with the next setup, which takes the times as options.
+function trajectoryTimes(wasm, kind) {
+    const times = () => Array.from(geometryResult(wasm, wasm[`${kind}_trajectory_times`]()));
+    return {
+        get duration() {
+            return times()[0];
+        },
+        get durations() {
+            const row = times();
+            return row.slice(2, 2 + row[1]);
+        },
+        get cumulative() {
+            const row = times();
+            return row.slice(2 + row[1]);
+        },
+        setTotalMotionTime(total) {
+            check(Number.isFinite(total) && wasm[`${kind}_trajectory_total`](total));
+        },
+        setDurations(values) {
+            check(values?.length > 0);
+            writeVectors(wasm, wasm.mesh_values, Array.from(values));
+            check(wasm[`${kind}_trajectory_durations`]());
+        },
+    };
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
-export async function createJointTrajectory(source, options) {
+// Without options but compiledQuirks it is TrajectoryInterpolatorJointSpace(): no joints until setup.
+export async function createJointTrajectory(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { duration, waypoints, law = "linear", durations, ...unknown } = options;
-    const code = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(law);
-    check(!Object.keys(unknown).length && code >= 0 && Number.isFinite(duration) && duration > 0 &&
-        Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 65536);
-    const count = waypoints.length;
-    const width = waypoints[0]?.length;
-    check(Number.isInteger(width) && width > 0 && width <= 4096 && count * width <= 1000000);
-    const manual = durations !== undefined;
-    const data = new Float64Array(count * width + (manual ? count - 1 : 0));
-    function put(values, length, offset) {
-        check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === length);
-        for (let i = 0; i < length; i++) check(Number.isFinite(values[i]));
-        data.set(values, offset);
-    }
-    for (let i = 0; i < count; i++) put(waypoints[i], width, i * width);
-    if (manual) put(durations, count - 1, count * width);
+    const { compiledQuirks = false, ...motion } = options;
+    check(typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, data);
-    const times = geometryResult(wasm, wasm.joint_trajectory_create(duration, count, width, code));
+    wasm.joint_trajectory_default(compiledQuirks);
+    let width = 0;
+    function setup({ duration, waypoints, law = "linear", durations, ...unknown }) {
+        const code = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(law);
+        check(!Object.keys(unknown).length && code >= 0 && Number.isFinite(duration) && duration > 0 &&
+            Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 65536);
+        const count = waypoints.length;
+        const joints = waypoints[0]?.length;
+        check(Number.isInteger(joints) && joints > 0 && joints <= 4096 && count * joints <= 400000);
+        const manual = durations !== undefined;
+        const data = new Float64Array(count * joints + (manual ? count - 1 : 0));
+        function put(values, length, offset) {
+            check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === length);
+            for (let i = 0; i < length; i++) check(Number.isFinite(values[i]));
+            data.set(values, offset);
+        }
+        for (let i = 0; i < count; i++) put(waypoints[i], joints, i * joints);
+        if (manual) put(durations, count - 1, count * joints);
+        writeVectors(wasm, wasm.mesh_values, data);
+        check(wasm.joint_trajectory_create(duration, count, joints, code));
+        width = joints;
+    }
+    if (Object.keys(motion).length) setup(motion);
     function state(time) {
-        check(Number.isFinite(time));
+        check(Number.isFinite(time) && width > 0);
         return geometryResult(wasm, wasm.joint_trajectory_sample(time));
     }
-    return {
-        durations: Array.from(times.subarray(0, count - 1)),
-        cumulative: Array.from(times.subarray(count - 1)),
+    // Object.assign keeps the getters of the times.
+    return Object.assign(trajectoryTimes(wasm, "joint"), {
+        // Setup: replaces the motion. With compiledQuirks it appends the new legs to the old motion, as compiled.
+        setup,
         evaluate(time) {
             const values = state(time);
             return Array.from({ length: width }, (_, i) => values[4 * i]);
@@ -28449,20 +29221,77 @@ export async function createJointTrajectory(source, options) {
             const values = state(time);
             return Array.from({ length: width }, (_, i) => Array.from(values.subarray(4 * i, 4 * i + 4)));
         },
-    };
+    });
 }
 
-// TrajectoryInterpolatorOperationSpace uses one law for both channels.
+// TrajectoryInterpolatorOperationSpace. The law and piecewise options are those of the rotation; positionLaw and
+// positionPiecewise default to them. With compiledQuirks the position takes those of the rotation, as compiled.
 // The path restarts at its first pose at and beyond the sequence end.
+// Without options it is TrajectoryInterpolatorOperationSpace(): no waypoints until setup.
 export async function createPoseTrajectory(source, options) {
-    check(Object.prototype.toString.call(options) === "[object Object]");
+    check(options === undefined || Object.prototype.toString.call(options) === "[object Object]");
+    const wasm = await instantiate(source);
+    wasm.pose_trajectory_default();
+    if (options !== undefined) setupPoseTrajectory(wasm, options);
+    const coordinate = u => check(Number.isFinite(u));
+    // Object.assign keeps the getters of the times.
+    return Object.assign(trajectoryTimes(wasm, "pose"), {
+        // Setup: replaces the waypoints, the times and the functions.
+        setup(next) {
+            check(Object.prototype.toString.call(next) === "[object Object]");
+            setupPoseTrajectory(wasm, next);
+        },
+        // GetPositions and GetRotations.
+        positions: () => poseWaypoints(wasm).map(row => row.slice(0, 3)),
+        rotations: () => poseWaypoints(wasm).map(row => row.slice(3)),
+        // GetPositionFunction and GetRotationFunction at the path coordinate u from 0 to 1: parameter(time) and
+        // rotationParameter(time).
+        positionAt(u) {
+            coordinate(u);
+            return Array.from(geometryResult(wasm, wasm.pose_trajectory_geometry(u))).slice(0, 3);
+        },
+        rotationAt(u) {
+            coordinate(u);
+            return Array.from(geometryResult(wasm, wasm.pose_trajectory_geometry(u))).slice(3);
+        },
+        // GetPositionSpaceFunction and GetRotationSpaceFunction.
+        parameter: time => poseParameter(wasm, time, false),
+        rotationParameter: time => poseParameter(wasm, time, true),
+        evaluate(time) {
+            check(Number.isFinite(time));
+            const pose = geometryResult(wasm, wasm.pose_trajectory_evaluate(time));
+            return { position: Array.from(pose.subarray(0, 3)), rotation: Array.from(pose.subarray(3)) };
+        },
+    });
+}
+
+function poseParameter(wasm, time, rotation) {
+    check(Number.isFinite(time));
+    const u = wasm.pose_trajectory_parameter(time, rotation);
+    check(Number.isFinite(u));
+    return u;
+}
+
+function poseWaypoints(wasm) {
+    const count = wasm.pose_trajectory_waypoints();
+    const data = count ? Array.from(geometryResult(wasm, count)) : [];
+    return Array.from({ length: count / 7 }, (_, i) => data.slice(7 * i, 7 * i + 7));
+}
+
+function setupPoseTrajectory(wasm, options) {
     const { waypoints, duration, durations, position = "line", rotation = "bspline1",
-        law = "linear", piecewise = false, ...rest } = options;
-    check(!Object.keys(rest).length && Number.isFinite(duration) && duration > 0);
+        law = "linear", piecewise = false, positionLaw = law, positionPiecewise = piecewise, compiledQuirks = false,
+        ...rest } = options;
+    check(typeof compiledQuirks === "boolean" && !Object.keys(rest).length && Number.isFinite(duration) && duration > 0);
     const p = ["line", "bspline2", "bezier"].indexOf(position);
     const r = ["bspline1", "bspline2", "squad"].indexOf(rotation);
-    const profile = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(law);
-    check(p >= 0 && r >= 0 && profile >= 0 && typeof piecewise === "boolean");
+    const profile = (name, legs) => {
+        const index = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(name);
+        check(index >= 0 && typeof legs === "boolean");
+        return index + (legs ? 4 : 0);
+    };
+    const laws = profile(positionLaw, positionPiecewise) + 8 * profile(law, piecewise);
+    check(p >= 0 && r >= 0);
     check(Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 100_000);
     const n = waypoints.length;
     const poses = new Float64Array(7 * n);
@@ -28476,25 +29305,9 @@ export async function createPoseTrajectory(source, options) {
         poses.set(q, 7 * i + 3);
     }
     check(durations === undefined || durations?.length === n - 1);
-    const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, poses, durations ?? []);
-    const times = geometryResult(wasm, wasm.pose_trajectory_new(n, duration, p, r, profile + (piecewise ? 4 : 0)));
-    return {
-        duration,
-        durations: Array.from(times.subarray(0, n - 1)),
-        cumulative: Array.from(times.subarray(n - 1)),
-        parameter(time) {
-            check(Number.isFinite(time));
-            const u = wasm.pose_trajectory_parameter(time);
-            check(Number.isFinite(u));
-            return u;
-        },
-        evaluate(time) {
-            check(Number.isFinite(time));
-            const pose = geometryResult(wasm, wasm.pose_trajectory_evaluate(time));
-            return { position: Array.from(pose.subarray(0, 3)), rotation: Array.from(pose.subarray(3)) };
-        },
-    };
+    wasm.pose_trajectory_quirks(compiledQuirks);
+    check(wasm.pose_trajectory_new(n, duration, p, r, laws));
 }
 
 // The instance is private and its buffer is allocated just once. Views remain
