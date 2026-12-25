@@ -519,6 +519,7 @@ mod function_analysis;
 mod function_law;
 mod function_operator;
 mod gauss_rule;
+mod generators;
 mod geometry;
 mod glyphs;
 mod granular_terrain;

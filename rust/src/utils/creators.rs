@@ -97,7 +97,7 @@ impl Default for CreatedBody {
     }
 }
 
-fn diagonal(d: Vec3) -> Tensor {
+pub(super) fn diagonal(d: Vec3) -> Tensor {
     Tensor::from_matrix([[d.x, 0., 0.], [0., d.y, 0.], [0., 0., d.z]]).unwrap_or_default()
 }
 

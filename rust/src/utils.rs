@@ -6,5 +6,6 @@
 pub mod body_geometry;
 mod body_shapes;
 pub mod creators;
+pub mod generators;
 
 pub use body_shapes::{BodyShapes, VisualGeometry, VisualShape};

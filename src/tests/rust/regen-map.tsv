@@ -1063,6 +1063,7 @@ universal-swing.csv	universal-swing		cpp.csv
 utils-body-geometry.csv	utils-body-shapes		utils-body-geometry.csv
 utils-body-shapes.obj	utils-body-shapes		utils-body-shapes.obj
 utils-creators.csv	utils-body-shapes		utils-creators.csv
+utils-generators.csv	utils-generators		utils-generators.csv
 utils-poisson.csv	utils-poisson		utils-poisson.csv
 utils-samplers.csv	utils-samplers		utils-samplers.csv
 utils-validation.csv	utils-validation		utils-validation.csv

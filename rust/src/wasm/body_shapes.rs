@@ -410,7 +410,7 @@ fn write_visuals(out: &mut Vec<f64>, visuals: &[VisualShape]) {
     }
 }
 
-fn write_body(out: &mut Vec<f64>, body: &CreatedBody) {
+pub(super) fn write_body(out: &mut Vec<f64>, body: &CreatedBody) {
     write_text(out, &body.name);
     write_vec3(out, body.frame.position);
     write_quat(out, body.frame.rotation);

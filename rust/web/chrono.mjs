@@ -666,6 +666,124 @@ export async function createRandomEngine(source, seed = 1) {
     return engine;
 }
 
+// utils::ChGenerator in this Wasm instance: bodies of a mixture at the points of a sampler. system: { add } puts them into
+// the rigid system of the instance.
+function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQuirks = false, cohesionStep, sampler } = {}, system) {
+    const code = contactMethodCode(contactMethod);
+    check(int32(startTag) && typeof compiledQuirks === "boolean" && (cohesionStep === undefined || cohesionStep > 0));
+    check(typeof wasm.generator_new === "function");
+    const g = wasm.generator_new(code, compiledQuirks);
+    check(g >= 0);
+    wasm.generator_set_start_tag(g, startTag);
+    if (cohesionStep !== undefined) check(wasm.generator_set_cohesion_step(g, cohesionStep));
+    const callbacks = [];
+    let choose = null;
+    const totals = () => geometryResult(wasm, wasm.generator_totals(g));
+    const callback = f => (check(f === null || typeof f === "function"), f);
+    function body(index) {
+        check(Number.isInteger(index) && index >= 0);
+        const reader = bodyReader(geometryResult(wasm, wasm.generator_body(g, index)));
+        const [ingredient, type, tag, density] = reader.list(4);
+        const size = reader.list(3), velocity = reader.list(3), id = reader.number();
+        const material = contactMaterialObject(CONTACT_MATERIAL_FIELDS[contactMethod], reader.list(reader.number()));
+        return { ingredient, type: MIXTURE_TYPES[type], tag, density, size, velocity, id: id < 0 ? null : id, material,
+            ...reader.body() };
+    }
+    function create(n, velocity) {
+        check(n >= 0);
+        const points = sampledPoints(wasm, n), flags = points.map(() => true);
+        if (choose) choose(points, flags);
+        check(flags.length === points.length && flags.every(f => typeof f === "boolean"));
+        writeVectors(wasm, wasm.mesh_values, flags.map(Number));
+        const made = wasm.generator_create(g, ...velocity, system !== undefined);
+        check(made >= 0);
+        system?.add(made);
+        const end = totals()[0], bodies = Array.from({ length: made }, (_, i) => body(end - made + i));
+        for (const b of bodies) callbacks[b.ingredient]?.(b);
+        return bodies;
+    }
+    function createIn(volume, center = [0, 0, 0], velocity = [0, 0, 0]) {
+        const [kind, ...size] = samplingVolume(volume), v = vector(velocity);
+        return create(wasm.generator_points(g, kind, ...vector(center), ...size), v);
+    }
+    const cylinder = axis => ({ center, radius, halfHeight, velocity }) =>
+        createIn({ cylinder: radius, halfHeight, axis }, center, velocity);
+    const generator = {
+        // The random engine of the instance, which every distribution and a Poisson disk sampler draw from.
+        engine: randomEngine(wasm),
+        // The sampler of the createObjects functions, with the options of createSampler; returns that object.
+        setSampler: options => pointSampler(wasm, options),
+        // type: "sphere" (size x is the radius), "ellipsoid" (semi-axes), "box" (half lengths), "cylinder" (x radius, y
+        // height), "cone" (x radius, z height) or "capsule" (x radius, z length of the cylinder), along the Z axis.
+        addMixtureIngredient(type, ratio) {
+            const kind = MIXTURE_TYPES.indexOf(type);
+            check(kind >= 0 && Number.isFinite(ratio));
+            const index = wasm.generator_add_ingredient(g, kind, ratio);
+            check(index >= 0);
+            callbacks[index] = null;
+            const set = (item, values) => {
+                writeVectors(wasm, wasm.mesh_values, values);
+                check(wasm.generator_ingredient_set(g, index, item));
+            };
+            const distribution = item => ({ mean, stddev, min, max }) => set(item, [mean, stddev, min, max]);
+            return {
+                // The fields of defaultContactMaterial; those left out keep the C++ defaults.
+                setDefaultMaterial(material = {}) {
+                    const names = CONTACT_MATERIAL_FIELDS[contactMethod];
+                    check(isArchiveRecord(material) && Object.keys(material).every(k => names.includes(k)));
+                    const defaults = geometryResult(wasm, wasm.contact_material_default(code));
+                    set(1, names.map((k, i) => material[k] ?? defaults[i]));
+                },
+                setDefaultDensity(density) { set(2, [density]); },
+                setDefaultSize(size) { set(3, vector(size)); },
+                // Truncated normal distributions, all { mean, stddev, min, max }.
+                setDistributionFriction: distribution(4),
+                setDistributionCohesion: distribution(5),
+                setDistributionYoung: distribution(6),
+                setDistributionPoisson: distribution(7),
+                setDistributionRestitution: distribution(8),
+                setDistributionDensity: distribution(9),
+                // min and max: [x, y, z].
+                setDistributionSize({ mean, stddev, min, max }) { set(10, [mean, stddev, ...vector(min), ...vector(max)]); },
+                // Called with each new body of the ingredient after the call has made all of them; null removes it.
+                registerAddBodyCallback(f) { callbacks[index] = callback(f); }
+            };
+        },
+        setStartTag(tag) { check(int32(tag) && wasm.generator_set_start_tag(g, tag)); },
+        // f(points, flags): set flags[i] = false to leave point i without a body; null removes it.
+        registerCreateObjectsCallback(f) { choose = callback(f); },
+        // The createObjects functions return the new bodies. A call that throws makes none.
+        createObjectsBox: ({ center, halfDimensions, velocity }) => createIn({ box: halfDimensions }, center, velocity),
+        // Without a sampler: a grid with the spacings distances: [x, y, z].
+        createObjectsBoxGrid({ distances, center = [0, 0, 0], halfDimensions, velocity = [0, 0, 0] }) {
+            const args = [...vector(distances), ...vector(center), ...vector(halfDimensions)], v = vector(velocity);
+            return create(wasm.generator_grid_points(g, ...args), v);
+        },
+        createObjectsCylinderX: cylinder("x"),
+        createObjectsCylinderY: cylinder("y"),
+        createObjectsCylinderZ: cylinder("z"),
+        createObjectsSphere: ({ center, radius, velocity }) => createIn({ sphere: radius }, center, velocity),
+        // { ingredient, type, tag, density, size, velocity, id, material } and the fields of a body of
+        // createBodyShapes; id is the body in the rigid system, or null.
+        body,
+        numBodies: () => totals()[0],
+        getTotalNumBodies: () => totals()[1],
+        getTotalMass: () => totals()[2],
+        getTotalVolume: () => totals()[3],
+        // The text of the file: type, position, size, density and mass of each body.
+        writeObjectInfo: () => totals()[0] === 0 ? "" : matrixText(wasm, geometryCount(wasm.generator_object_info(g))),
+        memoryBytes: () => wasm.memory.buffer.byteLength
+    };
+    if (sampler !== undefined) generator.setSampler(sampler);
+    return generator;
+}
+const MIXTURE_TYPES = ["sphere", "ellipsoid", "box", "cylinder", "cone", "capsule"];
+const geometryCount = n => (check(n > 0), n);
+
+export async function createGenerator(source, options) {
+    return mixtureGenerator(await instantiate(source), options);
+}
+
 // utils::ChPDLayerSamplerBox: Poisson disk points in horizontal layers, paddingFactor * diameter apart, from the bottom of
 // the box to below its top.
 export async function samplePoissonLayers(source, { center = [0, 0, 0], halfDimensions, diameter, paddingFactor = 1.02, single = false }) {
@@ -2161,6 +2279,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(size === 23);
             counts.bodies++;
             return chassisHandles(Array.from(geometryResult(wasm, size)));
+        },
+        // utils::ChGenerator with the bodies in this system; the options and the object of createGenerator. The system must
+        // have the contact method, and it holds no ellipsoids and cones. cohesionStep (s): the step of the system, needed for
+        // an NSC cohesion.
+        createGenerator(options) {
+            return mixtureGenerator(wasm, options, { add(n) { counts.bodies += n; } });
         },
         // Align the rear chassis front connector with the parent's rear connector.
         addRearChassis(parent, rearJSON, connectorJSON) {

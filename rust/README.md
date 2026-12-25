@@ -4263,6 +4263,40 @@ const points = sampler.sample({ center: [0, 0, 1], volume: { cylinder: 0.5, half
 sampler.setSeparation(0.2);
 ```
 
+### Bodies of a mixture
+
+`utils::generators` ports ChGenerator and ChMixtureIngredient. A `Generator`
+holds ingredients (sphere, ellipsoid, box, cylinder, cone or capsule) with a
+share, and with constant properties or truncated normal distributions of the
+size, the density and the contact material. Its `create_objects_*` functions
+put one body at each point of a sampler in a box, a sphere or a cylinder. The
+draws come from the caller's `RandomEngine` in the order of the C++ class, so
+the 1781 bodies of the reference agree within 3.3e-16 (in Wasm 1.8e-7 for the
+material coefficients, which C++ draws in `float`). For SMC the separation
+rises to the diameter of the largest body, so that no two overlap at the start.
+
+Each call takes a `System` or none; `Generator::bodies` always has the full
+records with shapes and mass properties. A `System` holds no ellipsoids and
+cones, and needs `set_cohesion_step` for an NSC cohesion, which it stores as an
+impulse. A refused call changes nothing. One Wasm instance holds at most 2¹⁴
+generated bodies (83 MiB with all of them in the system).
+
+By default a grid keeps a separate spacing on each axis, and
+`total_num_bodies` counts bodies. The compiled class takes the X spacing on all
+axes and also counts the points that the callback refused;
+`set_compiled_quirks` (`compiledQuirks`) selects that.
+
+```js
+const system = await createSystem(source, [0, 0, -9.81]);
+system.setNsc();
+const generator = system.createGenerator({ sampler: { sampler: "poisson", separation: 0.25, seed: 7 } });
+const ball = generator.addMixtureIngredient("sphere", 0.7);
+ball.setDistributionSize({ mean: 0.1, stddev: 0.02, min: [0.05, 0.05, 0.05], max: [0.12, 0.12, 0.12] });
+ball.setDefaultDensity(2500);
+generator.addMixtureIngredient("box", 0.3).setDefaultSize([0.08, 0.06, 0.05]);
+const bodies = generator.createObjectsBox({ center: [0, 0, 1], halfDimensions: [1, 1, 0.5] });
+```
+
 ### Validating results against reference data
 
 `utils_validation` ports utils::ChValidation. `Data::parse` reads a data

@@ -211,6 +211,14 @@ impl Sampler {
         ok
     }
 
+    /// Raise each spacing below `least` to it.
+    pub(crate) fn raise_spacing(&mut self, least: f64) {
+        self.spacing = self.spacing.max(Vec3::new(least, least, least));
+        if self.kind != SamplingType::RegularGrid || !self.compiled_quirks {
+            self.separation = self.spacing.x;
+        }
+    }
+
     /// `SampleBox`, `SampleSphere` and `SampleCylinderX`, `Y` and `Z`: the
     /// points in `volume` around `center`. Only the Poisson disk sampler
     /// draws from `engine`. None, with the engine unchanged, for invalid
