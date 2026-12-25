@@ -75,6 +75,12 @@ impl ContactHooks {
     pub(super) fn composites(&self) -> &[Composite] {
         &self.composites
     }
+
+    /// Take the callback and the stiffness flag of `old`, which ChSystem::Clear keeps.
+    pub(super) fn keep_settings(&mut self, old: Self) {
+        self.callback = old.callback;
+        self.stiff = old.stiff;
+    }
 }
 
 /// The `ChContactMaterialNSC` of a body: its coefficients, and those of the system where it has none.
