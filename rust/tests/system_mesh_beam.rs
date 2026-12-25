@@ -12,8 +12,8 @@
 use chrono_rs::{
     beam::{
         ancf::CableSection,
-        euler::{EulerBeam, MemberSection, Section, Shape},
-        Section as Placement,
+        euler::{EulerBeam, GenericSection, MemberSection, Motion, Section, Shape},
+        Section as Placement, SectionMass,
     },
     fea::step::{AncfCable, Element, Mesh},
     math::{Frame, Quat, Vec3},
@@ -219,4 +219,60 @@ fn a_rejected_node_state_leaves_the_node_unchanged() {
     };
     let section = MemberSection::Homogeneous(section, Placement::default());
     assert!(EulerBeam::new([bad, bad], Vec3::Y, section).is_err());
+}
+
+/// A beam whose mass lies beside its axis has an inertial stiffness that depends on the accelerations of its nodes. In a
+/// mesh of a system it moves as in the step of `Motion`, which euler_beam.rs holds against the compiled element.
+#[test]
+fn the_accelerations_of_the_nodes_enter_the_tangent_of_a_beam() {
+    let section = GenericSection {
+        ea: 18000.,
+        gj: 1.2,
+        eiy: 1.35,
+        eiz: 2.5,
+        placement: Placement::default(),
+        mass: SectionMass {
+            mass_per_length: 1.125,
+            polar_inertia_per_length: 0.00025,
+            mass_center: [0.05, -0.04],
+            ..SectionMass::default()
+        },
+        alpha: 0.5,
+        beta: 0.004,
+    };
+    let (gravity, up) = (Vec3::new(0., 0., -50.), Vec3::Y);
+    let mut motion = Motion::new_generic(Vec3::ZERO, Vec3::X, up, 1, section, &[0]).unwrap();
+    let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    // The step of ChTimestepperEulerImplicitLinearized, without the documented term dt R v0.
+    mesh.set_compiled_quirks(true);
+    let frames = [0, 1].map(|i| {
+        let n = motion.nodes()[i];
+        let (p, q) = (n.position, n.rotation);
+        let place = ([p.x, p.y, p.z], [q.w, q.x, q.y, q.z]);
+        mesh.add_rotation_node(place.0, place.1, [0.; 3], [0.; 3], i == 0)
+            .unwrap();
+        Frame::new(p, q)
+    });
+    let beam = EulerBeam::new(frames, up, MemberSection::Generic(section)).unwrap();
+    mesh.add_element(&[0, 1], Element::Euler(Box::new(beam)))
+        .unwrap();
+    let mut world = System::new(gravity);
+    let mesh = world.add_mesh(mesh).unwrap();
+    let mut largest = 0f64;
+    for _ in 0..50 {
+        motion.step(DT, gravity, &[]).unwrap();
+        world.step(DT).unwrap();
+        let n = motion.nodes()[1];
+        let (x, v) = world.mesh(mesh).unwrap().node(1).unwrap();
+        for (a, b) in [
+            (&x[..3], n.position),
+            (&v[..3], n.velocity),
+            (&v[3..], n.spin),
+        ] {
+            largest = largest.max((vec3(a) - b).norm());
+        }
+    }
+    println!("offset mass: {largest:e}");
+    assert!(motion.nodes()[1].spin.norm() > 1.);
+    assert!(largest < 1e-10, "{largest:e}");
 }

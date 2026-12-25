@@ -4,12 +4,13 @@ use chrono_rs::{
     fea::step::Mesh,
     geometry::Contact,
     joints::Joint,
+    loads::Modulation,
     math::Vec3,
     multicore_contact::contacts::AddContactCallback,
     physics::{
         contact_material::{ContactMaterial, ContactMaterialNsc, ContactMethod},
         Body, Composite, EndOfStepCallback, Error, ExternalOde, Force, Hit, Item, LinearOde,
-        Marker, NewItem, System, MAX_BATCH, MAX_COLLISION_CALLBACKS,
+        Marker, MotionType, NewItem, System, MAX_BATCH, MAX_COLLISION_CALLBACKS,
     },
     shaft::Shaft,
     timestepper::{ExplicitMethod, ExplicitStepper},
@@ -515,4 +516,59 @@ fn an_exchanged_item_leaves_the_system_out_of_date() {
     w.add(NewItem::Shaft(Shaft::default())).unwrap();
     w.add(mesh()).unwrap();
     assert!(!w.is_updated());
+}
+
+/// `update` evaluates the laws of the markers and forces at the new time, and a refused one leaves the time.
+#[test]
+fn an_update_moves_the_markers_and_forces() {
+    let mut w = System::new(Vec3::ZERO);
+    w.add_body(ball(1., "a"));
+    let ramp = Modulation::Ramp {
+        intercept: 0.5,
+        slope: 2.,
+    };
+    let mut marker = Marker::new();
+    marker.set_motion_type(MotionType::Functions);
+    assert!(marker.set_motion_law(0, ramp));
+    let marker = w.add_marker(0, marker).unwrap();
+    let mut force = Force::new();
+    assert!(force.set_law(3, ramp));
+    let force = w.add_force(0, force).unwrap();
+    assert!(w.update(1.5));
+    assert_eq!(w.time(), 1.5);
+    let place = w.marker(marker).unwrap().abs_frame().frame.position;
+    assert_eq!(place, Vec3::new(3.5, 0., 1.));
+    assert_eq!(w.force(force).unwrap().state().total_abs, Vec3::X * 3.5);
+}
+
+/// `remove` takes out an item of every kind of link.
+#[test]
+fn a_torsion_link_leaves_the_links() {
+    let mut w = System::new(Vec3::ZERO);
+    w.add_body(ball(0., "a"));
+    w.add_body(ball(3., "b"));
+    w.add_torsion(0, 1, Vec3::Z, 1., 0., 0.).unwrap();
+    assert!(w.contains(Item::Torsion(0)) && w.remove(Item::Torsion(0)));
+    assert!(w.links().is_empty() && !w.remove(Item::Torsion(0)));
+}
+
+/// `clear` empties the lists and keeps the callbacks, as ChSystem::Clear empties the assembly alone.
+#[test]
+fn a_cleared_system_keeps_its_callbacks() {
+    let mut w = System::new(Vec3::ZERO);
+    w.add_body(ball(0., "a"));
+    let count = Arc::new(AtomicUsize::new(0));
+    let (ends, contacts) = (count.clone(), count.clone());
+    w.set_end_of_step_callback(Some(Arc::new(move |_: &mut System| {
+        ends.fetch_add(1, Ordering::Relaxed);
+    })));
+    w.register_custom_collision_callback(Arc::new(move |_: &System| {
+        contacts.fetch_add(100, Ordering::Relaxed);
+        Vec::new()
+    }))
+    .unwrap();
+    w.clear();
+    w.add_body(ball(0., "b"));
+    w.step(DT).unwrap();
+    assert_eq!(count.load(Ordering::Relaxed), 101);
 }

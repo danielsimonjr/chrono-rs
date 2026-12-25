@@ -204,6 +204,22 @@ fn refused_blocks_leave_the_mesh_unchanged() {
     assert_eq!(reader.position(), 0);
 }
 
+/// A block that fails after the first shell gives that shell its earlier values back.
+#[test]
+fn a_refused_block_restores_the_elements_before_it() {
+    let mut mesh = restarted(&records());
+    let before = saved(&mesh);
+    let mut values = before.clone();
+    // The first enhanced strain of the shell, then a number after the last block.
+    values[STRAIN.start] += 1.;
+    values.push(0.);
+    assert!(load(&mut mesh, &values).is_err());
+    assert_eq!(saved(&mesh), before);
+    values.pop();
+    load(&mut mesh, &values).unwrap();
+    assert_ne!(saved(&mesh), before);
+}
+
 /// The bricks: the nine enhanced parameters of ChElementHexaANCF_3813, and the plastic state of ChElementHexaANCF_3813_9.
 #[test]
 fn bricks_keep_their_blocks() {

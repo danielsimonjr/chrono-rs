@@ -3,7 +3,9 @@
 //! Tolerance, declared before the comparison: 1e-10 relative to the largest value of the record.
 use chrono_rs::ancf_core::{ContactMaterial, ContactSettings};
 use chrono_rs::fea::contact::mesh_surface::MeshFace;
-use chrono_rs::fea::step::Mesh;
+use chrono_rs::fea::step::{CorotHexa, Element, Mesh};
+use chrono_rs::hexa;
+use chrono_rs::math::Vec3;
 use chrono_rs::physics::Smc;
 
 #[path = "common/csv.rs"]
@@ -295,4 +297,60 @@ fn cleared_nodes_take_their_contact_boxes_along() {
     mesh.set_gravity([0., 0., -10.]).unwrap();
     mesh.step_chrono_implicit(1e-3).unwrap();
     assert!((mesh.node(node).unwrap().1[2] + 1e-2).abs() < 1e-15);
+}
+
+/// The nodes of the compiled mesh have no mass of their own and start without rotation. A turned node with mass and products
+/// of inertia against the formulas of `ChVariablesBodyOwnMass`: `c m w`, `c J w` and the sum of the products of inertia.
+#[test]
+fn a_node_with_mass_follows_its_formulas() {
+    let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    let q = [0.8, 0., 0.6, 0.];
+    let node = mesh.add_rotation_node([1., 2., 3.], q, [0.; 3], [0.; 3], false);
+    let inertia = [[2., 0.5, 0.25], [0.5, 3., -0.125], [0.25, -0.125, 4.]];
+    mesh.set_node_mass(node.unwrap(), 1.5, inertia).unwrap();
+    let w = [1., -2., 3., 0.5, 1., -1.];
+    let expected = [3., -6., 9., 2.5, 6.75, -8.];
+    assert_eq!(mesh.mass_product(&w, 2.).unwrap(), expected);
+    let (diagonal, error) = mesh.lumped_mass(2.).unwrap();
+    assert_eq!(diagonal, [3., 3., 3., 4., 6., 8.]);
+    assert_eq!(error, 0.625);
+    // The increment of a rotation is in the axes of the node: a turn of 0.1 about its z axis.
+    let (x, _) = mesh.state();
+    let d = [0.1, 0., 0., 0., 0., 0.1];
+    let moved = mesh.increment_state(&x, &d).unwrap();
+    for (got, expected) in mesh.state_increment(&moved, &x).unwrap().iter().zip(d) {
+        assert!((got - expected).abs() < 1e-15, "{got} {expected}");
+    }
+}
+
+/// `ChMeshSurface::AddFacesFromNodeSet` misses the face of a hexahedron that holds its last node; the documented surface
+/// has it. A second node cloud has its own nodes.
+#[test]
+fn surfaces_of_a_brick_follow_the_compiled_mesh_on_request() {
+    let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let points = [0., 1.].map(|z| corners.map(|[x, y]| Vec3::new(x, y, z)));
+    let points = points.concat();
+    let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    for p in &points {
+        mesh.add_node(&[p.x, p.y, p.z], &[0.; 3], false).unwrap();
+    }
+    let material = hexa::Material::new(1e6, 0.3, 1000.).unwrap();
+    let brick = hexa::Element::new(hexa::Kind::Hexa8, &points, material, None).unwrap();
+    let nodes: Vec<usize> = (0..8).collect();
+    let brick = Element::Hexa(Box::new(CorotHexa::new(brick)));
+    mesh.add_element(&nodes, brick).unwrap();
+    let count = |mesh: &mut Mesh| {
+        let id = mesh.add_mesh_surface(&[], Some(&nodes)).unwrap();
+        mesh.mesh_surface(id).unwrap().len()
+    };
+    assert_eq!(count(&mut mesh), 6);
+    mesh.set_compiled_quirks(true);
+    assert_eq!(count(&mut mesh), 3);
+    mesh.set_contact(settings()).unwrap();
+    for (nodes, radius) in [(&[0, 1][..], 0.005), (&[5, 6, 7], 0.25)] {
+        let material = ContactMaterial::default();
+        let id = mesh.add_node_cloud(nodes, radius, material).unwrap();
+        let cloud = mesh.contact_surface(id).unwrap();
+        assert_eq!((cloud.0, cloud.1), (nodes, radius));
+    }
 }

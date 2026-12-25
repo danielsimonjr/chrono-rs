@@ -176,4 +176,10 @@ fn damaged_records_are_refused() {
     );
     refused(1, r#""m_normals":[]"#, r#""m_normals":[1]"#);
     refused(1, "TRIANGLEMESH_CONNECTED", "SPHERE");
+    // At time 0 the reference frame has the centripetal acceleration of the turning body.
+    refused(
+        0,
+        r#""x":0.05154794045462265"#,
+        r#""x":0.05154894045462265"#,
+    );
 }

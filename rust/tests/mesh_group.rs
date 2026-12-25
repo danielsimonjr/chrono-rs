@@ -6,6 +6,10 @@ use chrono_rs::{
     physics::{Body, MeshContactMode, MeshStepError, Nsc, System},
     surface::TriangleMesh,
 };
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 const H: f64 = 1. / 2048.;
 const Z: Vec3 = Vec3::Z;
@@ -198,4 +202,20 @@ fn impulse_on_one_pair_must_respect_an_initially_stationary_pairs_travel_limit()
     assert_eq!(retried.impulses.len(), 1);
     assert_eq!(retried.impulses[0].bodies, [0, 1]);
     assert!((retried.impulses[0].impulse.z - 16.).abs() < 1e-9);
+}
+
+/// The substeps of a group are trials of the system: the callback of the end of a step runs in none of them and stays for
+/// the next step.
+#[test]
+fn a_group_step_keeps_the_end_of_step_callback() {
+    let mut w = scene(0, [0, 1, 2]);
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    w.set_end_of_step_callback(Some(Arc::new(move |_: &mut System| {
+        calls.fetch_add(1, Ordering::Relaxed);
+    })));
+    w.step_mesh_group(1. / 64., H, 512).unwrap();
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+    w.step(H).unwrap();
+    assert_eq!(count.load(Ordering::Relaxed), 1);
 }
