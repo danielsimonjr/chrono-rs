@@ -21423,33 +21423,98 @@ export async function createFieldFrameLink(source) {
     };
 }
 
-// ChVisualModelMesh::Update of ChDrawer.h on a ChFEModelDeformation: the triangle mesh of the tetrahedra and
-// hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals). build({ nodes, elements,
-// extractPosition, shrink, scalar, vector }) takes nodes as { reference, pos, vel } ([x, y, z] in m and m/s, at most
-// 4,000), elements as arrays of 4 or 8 node indices (at most 2,000), and returns { vertices, triangles, normals,
-// normalIndices, scalars, vectors } with the elements in input order, or throws.
+// ChVisualModelMesh and ChVisualModelGlyphs of ChDrawer.h on a field model: build gives the triangle mesh of the
+// tetrahedra and hexahedra (ChDrawerTetrahedron_4, ChDrawerHexahedron_8, AutoComputeNormals), glyphs the points of
+// the nodes and material points. Both take
+//   model: "deformation" (default), "thermal", "thermoDeformation" with expansion (1/K) and rest (K), or "generic", a
+//     temperature and a displacement field with pointStates, per element and point {temperature, pos};
+//   nodes: at most 4,000 {reference, pos, vel, temperature} (m, m/s, K); elements: at most 2,000 arrays of 4 or 8 node
+//     indices; order: the quadrature order of the hexahedra of the first three models, 0 for the default;
+//   extractPosition: ExtractPos as position extractor; color: [r, g, b]; colormap: a name of colormapTypes or null;
+//   properties: at most 8 {extract, of, min, max}: extract is a name of fieldExtractors, of null or a name of
+//     fieldWrappers, which turns a vector or tensor into a scalar. A colormap shows the last property.
+// compiledQuirks repeats the compiled class: glyphs of a wrapper of node data alone are missing, those of a wrapper of
+// point data are also at the nodes, a scalar at the points stays 0 without a wrapper, a tensor takes the colors of the
+// last vector, and a vector at the points of a mesh stays 0.
+// build also takes shrink (0 for none) and the shorthands scalar and vector for the length of ExtractPos and for
+// ExtractPosDt as first properties; it returns {vertices, triangles, normals, normalIndices, colors, values, scalars,
+// vectors}, the elements in input order, values with one array per property and scalars and vectors those of the
+// shorthands or null. glyphs returns {mode, points, colors, values, names}: mode "POINT", "VECTOR" or "TENSOR" of the
+// last property, the nodes before the points of the elements, a tensor as {eigenvalues, rotation: [w, x, y, z]} (null
+// where there is none), names the properties of the ChGlyphs as "color", "V" or an index into properties. Both throw
+// for a rejected input and glyphs above 32,768 glyphs.
+export const fieldExtractors = Object.freeze(["pos", "posDt", "posDt2", "temperature", "electricPotential", "pointPos",
+    "pointPosDt", "pointPosDt2", "pointTemperature", "pointElectricPotential", "heatFlux", "deformationGradientF",
+    "rightCauchyGreenC", "leftCauchyGreenB", "greenLagrangeStrain", "eulerAlmansiStrain", "stress2ndPiolaKirchhoff",
+    "stressCauchy"]);
+export const fieldWrappers = Object.freeze(["x", "y", "z", "length", "vonMises", "principal1", "principal2", "principal3",
+    "i1", "i2", "i3"]);
+
 export async function createFieldDrawer(source) {
     const wasm = await instantiate(source);
     const vec = v => (check(v?.length === 3 && v.every(Number.isFinite), "vector"), v);
-    const triples = (d, k, n) => Array.from({ length: n }, (_, i) => Array.from(d.slice(k + 3 * i, k + 3 * i + 3)));
+    const models = { thermal: 1, deformation: 2, thermoDeformation: 3, generic: 4 };
+    const run = (glyphs, { model = "deformation", nodes, elements, pointStates = [], order = 0, expansion = 0, rest = 0,
+        extractPosition = false, shrink = 0, colormap = null, color = [1, 1, 1], properties = [], compiledQuirks = false }) => {
+        check(model in models && typeof compiledQuirks === "boolean", "model");
+        check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
+        check(Array.isArray(pointStates) && pointStates.length <= 2000 && Array.isArray(properties) && properties.length <= 8, "properties");
+        const map = colormap === null ? -1 : colormapTypes.indexOf(colormap);
+        check(colormap === null || map >= 0, "colormap");
+        const values = [nodes.length];
+        for (const n of nodes) {
+            const reference = vec(n?.reference);
+            values.push(...reference, ...vec(n.pos ?? reference), ...vec(n.vel ?? [0, 0, 0]), n.temperature ?? 0);
+        }
+        values.push(elements.length);
+        for (const e of elements) {
+            check(e?.length === 4 || e?.length === 8, "element");
+            values.push(e.length, ...e);
+        }
+        values.push(order, expansion, rest);
+        for (const points of pointStates) {
+            check(Array.isArray(points) && points.length <= 8, "pointStates");
+            for (const p of points) values.push(p?.temperature, ...vec(p?.pos));
+        }
+        values.push(extractPosition ? 1 : 0, shrink, map, ...vec(color), properties.length);
+        for (const { extract, of = null, min = 0, max = 1 } of properties) {
+            const code = fieldExtractors.indexOf(extract), wrapper = of === null ? 0 : fieldWrappers.indexOf(of) + 1;
+            check(code >= 0 && (of === null || wrapper > 0), "property");
+            values.push(code, wrapper, min, max);
+        }
+        check(values.every(Number.isFinite), "not finite");
+        writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+        const d = geometryResult(wasm, wasm.field_drawer_query(models[model], glyphs, compiledQuirks));
+        let k = 0;
+        const take = n => Array.from(d.subarray(k, (k += n)));
+        const triples = n => Array.from({ length: n }, () => take(3));
+        // The colors and one array per property.
+        const paint = n => ({ colors: triples(n), values: properties.map(() => {
+            const width = take(1)[0];
+            if (width === 1) return take(n);
+            if (width === 3) return triples(n);
+            return Array.from({ length: n }, () => {
+                const eigenvalues = take(3), rotation = take(4);
+                return rotation.some(x => x !== 0) ? { eigenvalues, rotation } : null;
+            });
+        }) });
+        return { take, triples, paint };
+    };
     return {
-        build({ nodes, elements, extractPosition = false, shrink = 0, scalar = false, vector = false }) {
-            check(Array.isArray(nodes) && nodes.length <= 4000 && Array.isArray(elements) && elements.length <= 2000, "mesh");
-            const values = [nodes.length, ...nodes.flatMap(n => [...vec(n?.reference), ...vec(n?.pos), ...vec(n?.vel)]),
-                elements.length, ...elements.flatMap(e => (check(e?.length === 4 || e?.length === 8, "element"), [e.length, ...e])),
-                extractPosition ? 1 : 0, shrink, scalar ? 1 : 0, vector ? 1 : 0];
-            check(values.every(Number.isFinite), "not finite");
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_drawer_query());
-            const [nv, nt, nn] = d;
-            let k = 3;
-            const triangles = triples(d, k, nt); k += 3 * nt;
-            const normalIndices = triples(d, k, nt); k += 3 * nt;
-            const vertices = triples(d, k, nv); k += 3 * nv;
-            const normals = triples(d, k, nn); k += 3 * nn;
-            const scalars = scalar ? Array.from(d.slice(k, k + nv)) : null; if (scalar) k += nv;
-            const vectors = vector ? triples(d, k, nv) : null;
-            return { vertices, triangles, normals, normalIndices, scalars, vectors };
+        build({ scalar = false, vector = false, properties = [], ...rest }) {
+            const first = [...(scalar ? [{ extract: "pos", of: "length" }] : []), ...(vector ? [{ extract: "posDt" }] : [])];
+            const { take, triples, paint } = run(false, { ...rest, properties: [...first, ...properties] });
+            const [nv, nt, nn] = take(3);
+            const triangles = triples(nt), normalIndices = triples(nt), vertices = triples(nv), normals = triples(nn);
+            const { colors, values } = paint(nv);
+            const scalars = scalar ? values.shift() : null, vectors = vector ? values.shift() : null;
+            return { vertices, triangles, normals, normalIndices, colors, values, scalars, vectors };
+        },
+        glyphs(options) {
+            const { take, triples, paint } = run(true, options);
+            const [mode, n, count] = take(3);
+            const names = take(count).map(i => (i === -1 ? "color" : i === -2 ? "V" : i));
+            return { mode: ["POINT", "VECTOR", "COORDSYS", "TENSOR"][mode], names, points: triples(n), ...paint(n) };
         },
     };
 }

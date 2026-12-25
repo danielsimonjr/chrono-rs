@@ -9105,12 +9105,42 @@ ChDrawerHexahedron_8 (`buffer_sizes`, `update_buffers`), `auto_compute_normals`
 is ChDrawer::AutoComputeNormals, `DrawerDispatcher` is
 ChElementDrawerDispatcher and `MeshModel::update` gives the vertices (the
 reference positions, or those of a position extractor), the shrinking,
-the index triples, the normals and the properties per vertex of node data.
-The colormap colors and the extrapolation of material-point properties
-are not ported, nor ChVisualModelGlyphs. The class takes the elements in
+the index triples, the normals, the properties per vertex and the colors.
+A property of the material points, as VonMises of the stress, is
+extrapolated to the nodes with the quadrature weights and shape functions.
+`set_colormap` takes a uniform color or a colormap over the min and max of
+the last property. The class takes the elements in
 the order of an unordered map; the port takes them in id order. In
 JavaScript, `build` of `createFieldDrawer`. The [field-drawer](PARITY.md)
 replay matches 28 rows within 1e-14.
+
+### Glyphs of the field models
+
+`field::glyph_model::GlyphModel` is ChVisualModelGlyphs of ChDrawer.h:
+points for scalars, arrows for vectors and principal axes for tensors, at
+the nodes and at the material points of a field model. `add_property`
+takes any scalar, vector or tensor extractor, `add_position_extractor` the
+current positions, and `update` gives the positions, the colors and the
+values of all properties. `GlyphData::glyphs` turns them into the batch of
+`glyphs::Glyphs`. One update has at most 32,768 glyphs and 8 properties.
+In JavaScript, `glyphs` of `createFieldDrawer`.
+
+The default follows the documentation where the compiled class does not;
+`compiled_quirks` repeats the class:
+
+- A wrapper such as `Length()` of node data draws no glyph, and one of
+  material-point data draws the nodes too (ChVisualDataExtractor.h:149,
+  :269).
+- A scalar at the material points without a wrapper stays 0
+  (ChDrawer.h:543).
+- A tensor property takes the colors of the last vector property, or the
+  uniform color, not its own (ChDrawer.h:378).
+- A vector of the material points stays 0 on the vertices of
+  `MeshModel` (ChDrawer.h:859).
+
+The [field-glyphs](PARITY.md) replay matches 87 rows of both classes within
+3e-14 of the largest entry of a row, and the colors to one unit of single
+precision.
 
 ### Arrays of the volume builder
 

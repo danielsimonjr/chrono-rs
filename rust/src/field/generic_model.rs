@@ -894,6 +894,16 @@ impl<L: ElementLaw> FieldModel for GenericModel<L> {
         true
     }
 
+    fn node_reference(&self, node: usize) -> Option<Vec3> {
+        self.positions.get(node).copied()
+    }
+
+    fn point_states_at(&self, id: usize, point: usize) -> &[FieldData] {
+        self.data_per_element(id)
+            .and_then(|d| d.matpoints_data.get(point))
+            .map_or(&[], Vec::as_slice)
+    }
+
     fn model_nodes(&self) -> usize {
         self.positions.len()
     }

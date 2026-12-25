@@ -492,6 +492,7 @@ field-properties.csv	field-properties		cpp.csv
 field-extractors.csv	field-extractors		cpp.csv
 field-visual.csv	field-visual		cpp.csv
 field-drawer.csv	field-drawer		cpp.csv
+field-glyphs.csv	field-glyphs		cpp.csv
 field-scalar-link.csv	field-scalar-link		cpp.csv
 field-generic-model.csv	field-generic-model		cpp.csv
 field-frame-link.csv	field-frame-link		cpp.csv

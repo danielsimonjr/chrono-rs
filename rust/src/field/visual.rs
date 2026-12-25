@@ -96,6 +96,9 @@ pub enum VectorComponent {
 }
 
 impl VectorComponent {
+    /// Every component, in the order of the enum of the class.
+    pub const ALL: [Self; 4] = [Self::X, Self::Y, Self::Z, Self::Length];
+
     /// The component of a vector.
     pub fn apply(self, v: Vec3) -> f64 {
         match self {
@@ -195,8 +198,19 @@ fn quaternion(data: &FieldData) -> Option<VisualValue> {
     Some(VisualValue::Quaternion(Quat::new(e0, e1, e2, e3)))
 }
 
-/// Where an extractor looks: the data of a node, or the tensors of a
-/// material point of a deformation or thermo-deformation model.
+/// get_data_per_matpoint_aux: the auxiliary data that a model computes at a
+/// material point. ChFieldDataAuxiliaryDeformation holds the tensors,
+/// ChFieldDataAuxiliaryThermal the heat flux and
+/// ChFieldDataAuxiliaryThermoDeformation both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AuxiliaryData {
+    pub tensors: Option<PointTensors>,
+    /// The heat flux q in W/m².
+    pub heat_flux: Option<Vec3>,
+}
+
+/// Where an extractor looks: the data of a node, or the data of a material
+/// point.
 #[derive(Clone, Copy, Debug)]
 pub enum VisualSource<'a> {
     /// The data of a node.
@@ -210,6 +224,8 @@ pub enum VisualSource<'a> {
     /// its own branch and the walk goes on to the siblings
     /// (ChFieldData.h:80), so with `compiled_quirks` the last datum counts.
     States(&'a [FieldData]),
+    /// The auxiliary data of a material point.
+    Auxiliary(&'a AuxiliaryData),
 }
 
 /// ChVisualDataExtractor: a node or material-point extractor, or one of
@@ -224,6 +240,13 @@ pub enum VisualExtractor {
     /// A material-point tensor (ChVisualDataExtractorMatrix33 at
     /// DataAtMaterialpoint).
     Point(PointTensor),
+    /// ChVisualDataExtractorScalar or ChVisualDataExtractorVector of the
+    /// data type of a quantity at DataAtMaterialpoint: the quantity of the
+    /// states that a material keeps at its points.
+    PointState(NodeQuantity),
+    /// ExtractHeatFlux of ChFEModelThermal and ChFEModelThermoDeformation:
+    /// the heat flux q at a material point, in W/m².
+    HeatFlux,
     /// ChVisualDataExtractorQuaternion at the given location for data that
     /// hold a quaternion: the four states of a `ChFieldDataGeneric<4>` as
     /// (e0, e1, e2, e3). The framework has no ready-to-use extractor of
@@ -240,8 +263,15 @@ impl VisualExtractor {
     pub fn is_vector(&self) -> bool {
         matches!(
             self,
-            Self::Node(NodeQuantity::Pos | NodeQuantity::PosDt | NodeQuantity::PosDt2)
+            Self::HeatFlux
+                | Self::Node(NodeQuantity::Pos | NodeQuantity::PosDt | NodeQuantity::PosDt2)
+                | Self::PointState(NodeQuantity::Pos | NodeQuantity::PosDt | NodeQuantity::PosDt2)
         )
+    }
+
+    /// Whether the extractor gives scalars.
+    pub fn is_scalar(&self) -> bool {
+        !(self.is_vector() || self.is_tensor() || self.is_quaternion())
     }
 
     /// Whether the extractor gives quaternions.
@@ -330,7 +360,7 @@ impl VisualExtractor {
     pub fn location(&self) -> DataLocation {
         match self {
             Self::Node(_) => DataLocation::Node,
-            Self::Point(_) => DataLocation::MaterialPoint,
+            Self::Point(_) | Self::PointState(_) | Self::HeatFlux => DataLocation::MaterialPoint,
             Self::Quaternion(location) => *location,
             Self::VectorToScalar(inner, _) | Self::TensorToScalar(inner, _) => inner.location(),
         }
@@ -359,8 +389,8 @@ impl VisualExtractor {
     /// and the walk of [VisualSource::States].
     pub fn extract(&self, source: VisualSource, compiled_quirks: bool) -> Option<VisualValue> {
         match (self, source) {
-            (Self::Node(q), VisualSource::Node(data)) => q.extract(data),
-            (Self::Node(q), VisualSource::States(all)) => {
+            (Self::Node(q) | Self::PointState(q), VisualSource::Node(data)) => q.extract(data),
+            (Self::Node(q) | Self::PointState(q), VisualSource::States(all)) => {
                 in_walk(all, compiled_quirks, |d| q.extract(d))
             }
             (Self::Quaternion(_), VisualSource::Node(data)) => quaternion(data),
@@ -370,6 +400,10 @@ impl VisualExtractor {
             (Self::Point(t), VisualSource::Point(tensors, thermo)) => t
                 .extract(tensors, thermo, compiled_quirks)
                 .map(VisualValue::Tensor),
+            (Self::Point(t), VisualSource::Auxiliary(d)) => t
+                .extract(d.tensors.as_ref()?, d.heat_flux.is_some(), compiled_quirks)
+                .map(VisualValue::Tensor),
+            (Self::HeatFlux, VisualSource::Auxiliary(d)) => d.heat_flux.map(VisualValue::Vector),
             (Self::VectorToScalar(inner, c), _) => match inner.extract(source, compiled_quirks)? {
                 VisualValue::Vector(v) => Some(VisualValue::Scalar(c.apply(v))),
                 _ => None,

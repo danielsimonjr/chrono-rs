@@ -109,7 +109,7 @@ fn mesh_matches_the_class() {
             mesh.add_vector_property(VisualExtractor::Node(NodeQuantity::PosDt), 0., 1., "speed")
                 .unwrap();
         }
-        let d = mesh.update(&m).unwrap();
+        let d = mesh.update(&m, false).unwrap();
         let sizes = [
             d.mesh.vertices.len(),
             d.mesh.vertex_indices.len(),
@@ -165,7 +165,7 @@ fn drawers_and_dispatcher_follow_the_class() {
         .register(ElementDrawer::Tetrahedron4);
     mesh.element_dispatcher()
         .register(ElementDrawer::Tetrahedron4);
-    let d = mesh.update(&m).unwrap();
+    let d = mesh.update(&m, false).unwrap();
     assert_eq!((d.mesh.vertices.len(), d.mesh.normals.len()), (4, 4));
     let mut sizes = (1, 2, 3);
     for (_, e, _) in m.elements() {

@@ -21,6 +21,7 @@ use super::model::{
     MAX_ELEMENTS, MAX_FACTOR_ENTRIES, MAX_NODES,
 };
 use super::node_field::{free_offsets, FieldData, FieldKind};
+use super::visual::AuxiliaryData;
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
@@ -861,6 +862,22 @@ impl FieldModel for ThermalModel {
             _ => false,
         }
     }
+    fn node_reference(&self, node: usize) -> Option<Vec3> {
+        self.reference.get(node).copied()
+    }
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        let e = self.elements.get(id).filter(|e| !e.removed)?;
+        Some(e.order.unwrap_or(e.shape.default_order()))
+    }
+    /// ChFieldDataAuxiliaryThermal.
+    fn auxiliary_data(&self, id: usize) -> Result<Vec<AuxiliaryData>, Error> {
+        let all = self.heat_flux_points(id).transpose()?.unwrap_or_default();
+        let one = |q| AuxiliaryData {
+            tensors: None,
+            heat_flux: Some(q),
+        };
+        Ok(all.into_iter().map(one).collect())
+    }
     fn model_nodes(&self) -> usize {
         self.reference.len()
     }
@@ -898,6 +915,20 @@ impl FieldModel for ThermoDeformationModel {
             return false;
         }
         self.heat.remove_element(id) && self.mechanics.remove_element(id)
+    }
+    fn node_reference(&self, node: usize) -> Option<Vec3> {
+        self.heat.node_reference(node)
+    }
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        self.heat.quadrature_order(id)
+    }
+    /// ChFieldDataAuxiliaryThermoDeformation.
+    fn auxiliary_data(&self, id: usize) -> Result<Vec<AuxiliaryData>, Error> {
+        let mut all = self.mechanics.auxiliary_data(id)?;
+        for (d, q) in all.iter_mut().zip(self.heat.auxiliary_data(id)?) {
+            d.heat_flux = q.heat_flux;
+        }
+        Ok(all)
     }
     fn model_nodes(&self) -> usize {
         self.heat.model_nodes()
