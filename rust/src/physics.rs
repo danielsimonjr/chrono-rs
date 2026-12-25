@@ -1207,6 +1207,7 @@ pub struct System {
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
     smc_force: Option<PhysicalSmcLaw>,
+    collision_engine: collision_system::Engine,
 }
 
 impl Default for System {
@@ -1287,6 +1288,7 @@ impl System {
             nsc: Some(Nsc::default()),
             smc: None,
             smc_force: None,
+            collision_engine: collision_system::Engine::default(),
         }
     }
 
@@ -3146,6 +3148,7 @@ pub use update_flags::UpdateFlags;
 mod solve;
 mod state;
 pub use state::RigidState;
+mod collision_system;
 
 #[cfg(test)]
 mod tests {
