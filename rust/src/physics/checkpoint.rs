@@ -263,6 +263,19 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             }
             Some(())
         }
+        Response::AirCoil {
+            rate,
+            pressure,
+            radius,
+            height,
+            exponent,
+        } => {
+            w.u8(7)?;
+            for &x in [rate, pressure, radius, height, exponent] {
+                w.f64(x)?;
+            }
+            Some(())
+        }
     }
 }
 
@@ -347,6 +360,13 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
                 expansion: r.f64()?,
             })
         }
+        7 => Some(Response::AirCoil {
+            rate: r.f64()?,
+            pressure: r.f64()?,
+            radius: r.f64()?,
+            height: r.f64()?,
+            exponent: r.f64()?,
+        }),
         _ => None,
     }
 }
@@ -3946,6 +3966,41 @@ mod tests {
     }
 
     #[test]
+    fn air_springs_roundtrip_and_a_closed_column_fails_the_step() {
+        let mut system = System::from_checkpoint(&legacy_springs(1., 0.).finish()).unwrap();
+        let mut law = ForceLaw {
+            rest_length: 1.,
+            spring: Response::AirCoil {
+                rate: 100.,
+                pressure: 1000.,
+                radius: 0.1,
+                height: 0.25,
+                exponent: 1.3,
+            },
+            damper: Response::Linear(2.),
+            stops: None,
+            preload: 5.,
+            stop_curves: None,
+        };
+        let length = (system.bodies[1].position + Vec3::X - system.bodies[0].position).norm();
+        law.rest_length = length + 0.1;
+        let id = system.add_tsda(0, 1, Vec3::ZERO, Vec3::X, law).unwrap();
+        let bytes = system.checkpoint().unwrap();
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        assert_eq!(copy.springs[id].law, system.springs[id].law);
+        assert!(copy.spring_state(id).unwrap().force > 0.);
+        copy.step(0.001).unwrap();
+        // 0.25 m below the rest length the column of gas is closed.
+        copy.springs[id].law.as_mut().unwrap().rest_length = length + 0.3;
+        copy.springs[id].geometry.rest_length = length + 0.3;
+        let before = copy.checkpoint().unwrap();
+        assert!(copy.step(0.001).is_err());
+        assert_eq!(copy.checkpoint().unwrap(), before);
+        assert_eq!(copy.spring_state(id), None);
+    }
+
+    #[test]
     fn rejects_invalid_damper_laws_in_checked_records() {
         let record = |spring: Response, damper: Response, stops: bool| {
             let mut w = legacy_springs(0., 0.);
@@ -3985,6 +4040,17 @@ mod tests {
             record(zero.clone(), damper_map(), true),
             record(zero.clone(), duplicate, false),
             record(zero.clone(), descending, false),
+            record(
+                Response::AirCoil {
+                    rate: 1.,
+                    pressure: 1.,
+                    radius: 1.,
+                    height: 0.,
+                    exponent: 1.,
+                },
+                zero.clone(),
+                false,
+            ),
             record(
                 zero,
                 Response::Degressive {
