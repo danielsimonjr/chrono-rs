@@ -81,6 +81,17 @@ impl<C> fmt::Debug for AddContactCallback<C> {
     }
 }
 
+/// A contact container for `ChSystem::SetContactContainer` with the callback
+/// registered in it. The contacts themselves are kept by the system, as the
+/// C++ containers keep them in its data manager.
+#[derive(Clone, Debug)]
+pub enum ContactContainer {
+    /// `ChContactContainerMulticoreNSC`.
+    Nsc(Option<AddContactCallback<CompositeNsc>>),
+    /// `ChContactContainerMulticoreSMC`.
+    Smc(Option<AddContactCallback<CompositeSmc>>),
+}
+
 /// A contact for the next step that the collision system does not find
 /// (`AddContact` from `OnCustomCollision`).
 #[derive(Clone, Copy, Debug, PartialEq)]

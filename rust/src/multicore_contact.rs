@@ -18,6 +18,7 @@ pub mod shafts;
 pub mod smc;
 pub mod solver;
 pub mod spheres;
+pub mod step_timers;
 pub mod system;
 pub mod timers;
 

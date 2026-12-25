@@ -540,6 +540,7 @@ mod motion_profile;
 mod multicore_contact;
 mod multicore_hooks;
 mod multicore_math;
+mod multicore_run;
 mod multicore_system;
 mod multicore_tools;
 mod net;

@@ -34821,6 +34821,18 @@ const MULTICORE_SETTINGS = ["tolerance", "tolSpeed", "toleranceObjective", "upda
     "contactForceModel", "adhesionForceModel", "tangentialDisplacementMode", "useMaterialProperties", "characteristicVelocity",
     "minSlipVelocity", "minRollVelocity", "minSpinVelocity", "cacheStepLength", "precondition", "usePowerIteration",
     "maxPowerIteration", "powerIterationTolerance", "skipResidual"];
+// LoggingLevel of ChMulticoreDefines.h with its C++ values.
+export const MULTICORE_LOGGING_LEVELS = Object.freeze({ none: 0, info: 1, trace: 2, warning: 3, error: 4 });
+const MULTICORE_CLOCK = () => BigInt(Math.trunc(performance.now() * 1e6));
+// `now` with a check of each reading.
+function nanoseconds(now) {
+    check(typeof now === "function");
+    return () => {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    };
+}
 // SolverType of ChMulticoreDefines.h by the codes of the multicore exports:
 // the solvers, then the values that name no solver class (a system refuses
 // them).
@@ -34855,7 +34867,7 @@ function setMulticoreGrid(wasm, smooth, { binSize, gridDensity, activeBox }) {
     check(wasm.multicore_system_set_active_box(smooth));
 }
 
-// What both multicore systems share beyond their step. `before` runs the
+// What both multicore systems share. `step` runs a step, `before` runs the
 // callback of setAddContactCallback on the contacts of the next step;
 // `methods` go into the returned object.
 function multicoreHooks(wasm, smooth) {
@@ -34865,7 +34877,7 @@ function multicoreHooks(wasm, smooth) {
         check(n >= 0);
         return n ? Array.from(geometryResult(wasm, n)) : [];
     };
-    let callback;
+    let callback, clock;
     const before = () => {
         if (!callback) return;
         const width = 15 + composite.length;
@@ -35015,14 +35027,80 @@ function multicoreHooks(wasm, smooth) {
             check(Number.isInteger(index) && index >= 0);
             return index;
         }, () => wasm.multicore_system_add_body_load(smooth), body, options),
-        // SetNumThreads of the collision system: empty in C++, and every run
-        // here uses one thread. ReportProximities reports no pair.
-        setNumThreads(threads) {
-            check(Number.isInteger(threads) && threads > 0 && threads <= 0xffffffff && wasm.multicore_system_set_num_threads(smooth, threads));
+        // SetContactContainer with {contactMethod: "NSC" or "SMC", callback}:
+        // the callback replaces that of setAddContactCallback. False, with
+        // nothing changed, for the container of the other contact method.
+        setContactContainer({ contactMethod, callback: onAddContact }) {
+            check(contactMethod === "NSC" || contactMethod === "SMC");
+            if ((contactMethod === "SMC") !== smooth) return false;
+            methods.setAddContactCallback(onAddContact);
+            return true;
         },
+        // The clock of the next steps, a function that gives nanoseconds as
+        // a BigInt (default performance.now); null stops the timing. The
+        // clock must not use this system: such a call throws.
+        setClock(now = MULTICORE_CLOCK) {
+            clock = now === null ? undefined : nanoseconds(now);
+        },
+        // The times of the last step, s, zero without a clock: GetTimerStep
+        // and its siblings, the stabilization and GetTimerProcessContact.
+        timers() {
+            const v = list(wasm.multicore_system_timers(smooth));
+            return Object.fromEntries(["step", "advance", "lsSolve", "lsSetup", "jacobian", "collision", "collisionBroad",
+                "collisionNarrow", "setup", "update", "stabilization", "processContact"].map((name, i) => [name, v[i]]));
+        },
+        // GetRuns of a timer of the last step by its C++ name, 0 for an
+        // unknown one.
+        timerRuns(name) {
+            check(typeof name === "string");
+            writeText(wasm, name);
+            const n = wasm.multicore_system_timer_runs(smooth);
+            check(n >= 0);
+            return n;
+        },
+        // The text of PrintStepStats.
+        stepStats: () => matrixText(wasm, wasm.multicore_system_step_stats(smooth)),
+        // SetNumThreads: the collision count is ignored, an Eigen count of 0
+        // or less takes the Chrono count. Every step here uses one thread.
+        setNumThreads(chrono, collision = 0, eigen = 0) {
+            const counts = [chrono, collision, eigen];
+            check(counts.every(n => Number.isInteger(n) && Math.abs(n) <= 0x7fffffff));
+            check(wasm.multicore_system_set_num_threads(smooth, ...counts));
+        },
+        // EnableThreadTuning, then RecomputeThreads after every step of a
+        // clock, or by hand for a step of `seconds`.
+        enableThreadTuning(min, max) {
+            check([min, max].every(n => Number.isInteger(n) && n > 0 && n <= 0x7fffffff));
+            check(wasm.multicore_system_enable_thread_tuning(smooth, min, max));
+        },
+        recomputeThreads: seconds => check(typeof seconds === "number" && wasm.multicore_system_recompute_threads(smooth, seconds)),
+        // {chrono, collision, eigen, team, current, tuning}: the counts of
+        // GetNumThreads*, that of the next parallel loop
+        // (omp_get_max_threads), current_threads and [min, max] or null.
+        threads() {
+            const [chrono, collision, eigen, team, current, min, max] = list(wasm.multicore_system_threads(smooth));
+            return { chrono, collision, eigen, team, current, tuning: min ? [min, max] : null };
+        },
+        // ReportProximities reports no pair.
         proximities: () => list(wasm.multicore_system_proximities(smooth)),
     };
-    return { before, methods };
+    // The record of a step of dt or, without `advance`, of SolveSystem, by
+    // `run` or with the clock of setClock.
+    const step = (run, dt, advance = true) => {
+        before();
+        if (!clock) return geometryResult(wasm, run(dt));
+        check(wasm.multicore_system_begin_timed(smooth, dt, advance));
+        try {
+            let n = 0;
+            while (n === 0) n = wasm.multicore_system_resume_timed(clock());
+            return geometryResult(wasm, n);
+        } finally {
+            // Nothing after the end; after an error of the clock the system
+            // is as before the step.
+            wasm.multicore_system_cancel_timed();
+        }
+    };
+    return { step, before, methods };
 }
 
 // The matrix helpers of ChConstraintUtils.h on a sparse matrix of `rows` x
@@ -35061,14 +35139,9 @@ export async function createConstraintMatrix(source, rows, cols) {
 // ChTimerMulticore: timers by name that count their runs. `now` gives the
 // clock in nanoseconds (BigInt). start and stop throw for an unknown name,
 // which reads as zero; report is the text of PrintReport.
-export async function createMulticoreTimers(source, { now = () => BigInt(Math.trunc(performance.now() * 1e6)) } = {}) {
-    check(typeof now === "function");
+export async function createMulticoreTimers(source, { now = MULTICORE_CLOCK } = {}) {
+    const clock = nanoseconds(now);
     const wasm = await instantiate(source);
-    const clock = () => {
-        const ns = now();
-        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
-        return ns;
-    };
     const named = (name, call) => {
         check(typeof name === "string");
         writeText(wasm, name);
@@ -35321,8 +35394,7 @@ export async function createMulticoreSystem(source, {
         // velocity column.
         solveSystem(dt) {
             check(Number.isFinite(dt) && dt > 0);
-            hooks.before();
-            const [contacts, iterations, residual, ...velocities] = geometryResult(wasm, wasm.multicore_nsc_solve_system(dt));
+            const [contacts, iterations, residual, ...velocities] = hooks.step(wasm.multicore_nsc_solve_system, dt, false);
             return { contacts, iterations, residual, velocities };
         },
         // AssembleSystem: the constraint rows of a step of dt, solved by
@@ -35435,8 +35507,7 @@ export async function createMulticoreSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
-            hooks.before();
-            const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
+            const out = hooks.step(wasm.multicore_nsc_step, dt);
             check(out.length === 4 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
                 const k = 4 + 13 * i;
@@ -35555,8 +35626,7 @@ export async function createMulticoreSmcSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
-            hooks.before();
-            const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));
+            const out = hooks.step(wasm.multicore_smc_system_step, dt);
             check(out.length === 5 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
                 const k = 5 + 13 * i;

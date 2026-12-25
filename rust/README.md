@@ -3257,7 +3257,8 @@ before its first file (ChDataManager.cpp:85), so a system built with
 `compiled_quirks` refuses the call and the default writes the friction
 vector that the comment asks for. `timers::TimerSet` holds the
 named timers of `ChTimerMulticore` with a clock that the caller supplies
-(`createMulticoreTimers`); the steps themselves read no clock.
+(`createMulticoreTimers`); the timers of a step are under
+[Clock and threads of a multicore step](#clock-and-threads-of-a-multicore-step).
 
 `force_network` of both systems selects the contacts that
 `ChMulticoreVisualizationVSG` draws: those past a force threshold and inside
@@ -3312,6 +3313,33 @@ recomputes its Jacobians at the new poses, so the generator reads the rows
 the step solved from D^T. A system takes at most 4096 shafts, 4096 items and
 4096 motors; one step of all three at the limit uses less than 96 MiB of
 Wasm memory.
+
+### Clock and threads of a multicore step
+
+`control_mut().set_clock` gives `SystemNsc` and `SystemSmc` a clock in
+nanoseconds. Each step then times the phases of the C++ step
+(`multicore_contact::step_timers`): `timer_step`, `timer_update`,
+`timer_collision` with its broad and narrow part, `timer_advance`,
+`timer_ls_setup`, `timer_jacobian`, `timer_ls_solve`, the stabilization and
+`timer_process_contact`. `step_stats` is the text of `PrintStepStats`.
+Without a clock the phases count their runs and the times are zero. A
+refused step keeps the times of the last one.
+
+Wasm imports nothing, so it cannot read a clock itself: `setClock` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` makes `step` stop at
+each reading and go on with the time that JavaScript brings
+(`timed_step`, `TimedStep::resume`). A clock that throws or uses the system
+ends the step, with the system as before it.
+
+`set_num_threads`, `enable_thread_tuning` and `recompute_threads` keep and
+tune the counts as the C++ does, although every step runs on one thread.
+`set_contact_container` replaces the callback for new contacts and refuses
+the container of the other contact method. C++ ignores such a container
+too, but its callback has by then replaced the old one, because every
+container registers it in the data manager of the system
+(ChContactContainerMulticore.h:44). The
+[C++ comparison](tests/multicore_run.rs) also runs
+[in Wasm](tests/multicore_run.mjs).
 
 ### Multicore items that apply loads
 

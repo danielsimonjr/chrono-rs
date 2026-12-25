@@ -686,6 +686,8 @@ multicore-smc-step.csv	multicore-smc-step		multicore-smc-step.csv
 multicore-bilateral.csv	multicore-bilateral		multicore-bilateral.csv
 multicore-shafts.csv	multicore-shafts		multicore-shafts.csv
 multicore-items.csv	multicore-items		multicore-items.csv
+multicore-run.csv	multicore-run		multicore-run.csv
+multicore-run.txt	multicore-run		multicore-run.txt
 multicore-contacts.csv	multicore-contacts		multicore-contacts.csv
 multicore-settings.csv	multicore-settings		multicore-settings.csv
 multicore-fluid.csv	multicore-fluid		multicore-fluid.csv

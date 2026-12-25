@@ -13,6 +13,7 @@ use crate::multicore_contact::loads::ShaftLoad;
 use crate::multicore_contact::settings::{MeasuresContainer, Settings};
 use crate::multicore_contact::shafts::{MAX_CURVE_POINTS, MAX_SHAFTS};
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
+use crate::multicore_contact::system::{StepReport, SystemNsc};
 use crate::multicore_contact::Mode;
 use crate::physics::contact_material::{CombineLaw, CompositeNsc, CompositeSmc, CompositionLaws};
 use crate::shaft::{converter::Converter, engine::Engine};
@@ -51,6 +52,7 @@ macro_rules! on_system {
         }
     };
 }
+pub(super) use on_system;
 
 fn mode(m: Mode) -> f64 {
     match m {
@@ -232,6 +234,17 @@ pub extern "C" fn multicore_smc_system_contact_map() -> i32 {
     .unwrap_or(-1)
 }
 
+// The record of multicore_nsc_solve_system.
+pub(super) fn solve_record(sys: &SystemNsc, report: &StepReport) -> Vec<f64> {
+    let mut out = vec![
+        report.contacts as f64,
+        report.iterations as f64,
+        report.residual,
+    ];
+    out.extend(sys.velocities());
+    out
+}
+
 /// `SolveSystem` of the NSC system
 /// ([`crate::multicore_contact::system::SystemNsc::solve_system`]): DATA
 /// receives the contact count, iterations and residual, then the velocity of
@@ -241,10 +254,8 @@ pub extern "C" fn multicore_nsc_solve_system(dt: f64) -> i32 {
     SYSTEM
         .with_borrow_mut(|slot| {
             let sys = slot.as_mut()?;
-            let r = sys.solve_system(dt)?;
-            let mut out = vec![r.contacts as f64, r.iterations as f64, r.residual];
-            out.extend(sys.velocities());
-            Some(put(out))
+            let report = sys.solve_system(dt)?;
+            Some(put(solve_record(sys, &report)))
         })
         .unwrap_or(-1)
 }
@@ -643,17 +654,6 @@ pub extern "C" fn multicore_system_add_body_load(smooth: bool) -> i32 {
         sys.add_body_load(load)
     })
     .map_or(-1, |i| i as i32)
-}
-
-/// `SetNumThreads` of the collision system, empty in C++ and here. False
-/// without a system.
-#[no_mangle]
-pub extern "C" fn multicore_system_set_num_threads(smooth: bool, threads: usize) -> bool {
-    on_system!(smooth, sys => {
-        sys.collision_mut().set_num_threads(threads);
-        Some(())
-    })
-    .is_some()
 }
 
 /// `ReportProximities` of the collision system, which reports none: DATA

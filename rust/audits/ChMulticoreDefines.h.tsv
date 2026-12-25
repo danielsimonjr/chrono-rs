@@ -33,9 +33,9 @@ SHAFT_SHAFT_SHAFT	75	rust/src/multicore_contact/shafts.rs ShaftLink::planetary_o
 SHAFT_BODY	76	rust/src/multicore_contact/shafts.rs ShaftLink::body_rotation	createMulticoreSystem, createMulticoreSmcSystem shaftLinks	rust/tests/multicore_shafts.rs + rust/tests/multicore_shafts.mjs — every kind of row in 200 compiled steps.
 SHAFT_SHAFT_BODY	77	rust/src/multicore_contact/shafts.rs ShaftLink::gearbox	createMulticoreSystem, createMulticoreSmcSystem shaftLinks	rust/tests/multicore_shafts.rs + rust/tests/multicore_shafts.mjs — every kind of row in 200 compiled steps.
 UNKNOWN	78	rust/src/multicore_contact/shafts.rs ShaftLink::body_translation, ShaftLink::typed	createMulticoreSystem, createMulticoreSmcSystem addShaftLink bodyTranslation	rust/tests/multicore_items.rs + rust/tests/multicore_items.mjs — the row of ChShaftBodyTranslation, which GetBilateralType does not know: injected, or dropped with compiled_quirks as compiled. The test reads body_translation.
-enum class LoggingLevel	82	missing — no logging levels	missing — no logging levels	missing — no logging levels
-LOG_NONE	83	missing — no logging levels	missing — no logging levels	missing — no logging levels
-LOG_INFO	84	missing — no logging levels	missing — no logging levels	missing — no logging levels
-LOG_TRACE	85	missing — no logging levels	missing — no logging levels	missing — no logging levels
-LOG_WARNING	86	missing — no logging levels	missing — no logging levels	missing — no logging levels
-LOG_ERROR	87	missing — no logging levels	missing — no logging levels	missing — no logging levels
+enum class LoggingLevel	82	rust/src/multicore_contact/settings.rs LoggingLevel	MULTICORE_LOGGING_LEVELS	rust/tests/multicore_run.rs logging_level_has_the_compiled_values + rust/tests/multicore_run.mjs
+LOG_NONE	83	rust/src/multicore_contact/settings.rs LoggingLevel::None	MULTICORE_LOGGING_LEVELS.none	rust/tests/multicore_run.rs LoggingLevel::None + rust/tests/multicore_run.mjs
+LOG_INFO	84	rust/src/multicore_contact/settings.rs LoggingLevel::Info	MULTICORE_LOGGING_LEVELS.info	rust/tests/multicore_run.rs LoggingLevel::Info + rust/tests/multicore_run.mjs
+LOG_TRACE	85	rust/src/multicore_contact/settings.rs LoggingLevel::Trace	MULTICORE_LOGGING_LEVELS.trace	rust/tests/multicore_run.rs LoggingLevel::Trace + rust/tests/multicore_run.mjs
+LOG_WARNING	86	rust/src/multicore_contact/settings.rs LoggingLevel::Warning	MULTICORE_LOGGING_LEVELS.warning	rust/tests/multicore_run.rs LoggingLevel::Warning + rust/tests/multicore_run.mjs
+LOG_ERROR	87	rust/src/multicore_contact/settings.rs LoggingLevel::Error	MULTICORE_LOGGING_LEVELS.error	rust/tests/multicore_run.rs LoggingLevel::Error + rust/tests/multicore_run.mjs

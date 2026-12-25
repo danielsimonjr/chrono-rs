@@ -3155,7 +3155,7 @@ pub use implicit::{ImplicitStepper, MAX_STEP_SOLVES};
 mod matrices;
 pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;
-mod settings;
+pub(crate) mod settings;
 mod update_flags;
 pub use update_flags::UpdateFlags;
 mod solve;

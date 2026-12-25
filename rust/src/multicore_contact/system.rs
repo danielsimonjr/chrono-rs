@@ -22,7 +22,7 @@
 use super::constraints::{
     BilateralRow, Body as RowBody, NodeInput, RigidRigid, ShaftColumns, MAX_BODIES,
 };
-use super::contacts::{AddContactCallback, AddedContact, ContactHooks};
+use super::contacts::{AddContactCallback, AddedContact, ContactContainer, ContactHooks};
 use super::force_network::{network, ContactLoad, ForceNetwork, NetworkBodies, NetworkOptions};
 use super::links::{link_rows, LinkLock, MAX_LINKS};
 use super::loads::{BodyLoads, ShaftLoad};
@@ -31,6 +31,7 @@ use super::settings::{CollisionMeasures, MeasuresContainer, Settings, SolverSett
 use super::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
 use super::smc;
 use super::solver::{Outcome, RhsUpdate, SolverMemory};
+use super::step_timers::{self as phase, run_now, Phases, RunControl, TimedStep};
 use super::{Contact, Mode};
 use crate::collision::system::{
     BodyState, CollisionOutcome, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
@@ -349,6 +350,8 @@ pub struct SystemNsc {
     shafts: ShaftSet,
     // The body loads of a ChLoadContainer.
     loads: BodyLoads,
+    // system_timer, its clock and the thread counts.
+    control: RunControl,
 }
 
 impl Default for SystemNsc {
@@ -393,6 +396,7 @@ impl SystemNsc {
             particles: None,
             shafts: ShaftSet::default(),
             loads: BodyLoads::default(),
+            control: RunControl::new(false),
         }
     }
 
@@ -451,6 +455,21 @@ impl SystemNsc {
         callback: Option<AddContactCallback<CompositeNsc>>,
     ) {
         self.hooks.callback = callback;
+    }
+
+    /// `SetContactContainer`: the callback of `container` replaces that of
+    /// the present one. False, with nothing changed, for the container of a
+    /// smooth-contact system, which C++ ignores without a message. The
+    /// callback of an ignored container still replaces the old one in C++,
+    /// as every container registers it in the data manager of the system
+    /// (ChContactContainerMulticore.h:44). Contacts added for the next step
+    /// belong to the system and stay.
+    pub fn set_contact_container(&mut self, container: ContactContainer) -> bool {
+        let ContactContainer::Nsc(callback) = container else {
+            return false;
+        };
+        self.hooks.callback = callback;
+        true
     }
 
     /// `GetAddContactCallback`.
@@ -1064,10 +1083,16 @@ impl SystemNsc {
 
     // Setup, Update, the collision passes, ReportContacts and the matrices
     // of RunTimeStep, with the solver settings `solver`.
-    fn prepare(&self, dt: f64, solver: &SolverSettings) -> Option<Prepared> {
+    async fn prepare(
+        &self,
+        dt: f64,
+        solver: &SolverSettings,
+        phases: &mut Phases,
+    ) -> Option<Prepared> {
         if !(dt.is_finite() && dt > 0.) {
             return None;
         }
+        phases.start(phase::UPDATE).await?;
         // UpdateRigidBodies, Update3DOFBodies and ProcessParticles; the
         // particle velocities follow the sorted order (PostProcess).
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
@@ -1087,10 +1112,17 @@ impl SystemNsc {
             None => None,
         };
 
+        // UpdateLinks and UpdateOtherPhysics.
+        let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, solver, dt)?;
+        let shaft_rows = self
+            .shafts
+            .rows(self.compiled_quirks, |b| self.bodies[b].rotation);
+        phases.stop(phase::UPDATE).await?;
+
         // Collision and ReportContacts.
-        let mut outcome = self
-            .collision
-            .run_bounded(&states, neighbors.as_ref().map(|n| (n.min, n.max)))?;
+        phases.start(phase::COLLISION).await?;
+        let bounds = neighbors.as_ref().map(|n| (n.min, n.max));
+        let mut outcome = collide(&self.collision, &states, bounds, phases).await?;
         let measures =
             self.measures
                 .collision
@@ -1107,10 +1139,15 @@ impl SystemNsc {
             return None;
         }
         let materials: Vec<Contact> = composites.iter().map(nsc_contact).collect();
+        phases.stop(phase::COLLISION).await?;
 
         // The rows of RunTimeStep.
+        phases.start(phase::ADVANCE).await?;
+        phases.start(phase::SETUP).await?;
         let row_bodies = row_bodies(&self.bodies, &outcome.active);
-        let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, solver, dt)?;
+        let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
+        phases.stop(phase::SETUP).await?;
+        phases.start(phase::MATRICES).await?;
         // The first density row in the block and the densities of a fluid.
         let mut density_offset = 0;
         let mut density = Vec::new();
@@ -1143,10 +1180,6 @@ impl SystemNsc {
             }
             _ => None,
         };
-        let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
-        let shaft_rows = self
-            .shafts
-            .rows(self.compiled_quirks, |b| self.bodies[b].rotation);
         let columns = ShaftColumns {
             inverse_inertia: &inverse_inertia,
             motors: self.shafts.motors().len(),
@@ -1171,6 +1204,7 @@ impl SystemNsc {
             shape_position,
             ..
         } = outcome;
+        phases.stop(phase::MATRICES).await?;
         Some(Prepared {
             v,
             shape_position,
@@ -1191,7 +1225,44 @@ impl SystemNsc {
     /// (invalid step, refused settings, too many contacts, a non-finite
     /// result) the system is left unchanged and `None` is returned.
     pub fn step(&mut self, dt: f64) -> Option<StepReport> {
-        self.run(dt, true)
+        let phases = self.control.phases();
+        run_now(self.run(dt, true, phases))
+    }
+
+    /// [`Self::step`] with a clock that the caller reads: see
+    /// [`TimedStep`].
+    pub fn timed_step(self, dt: f64) -> TimedStep<Self, StepReport> {
+        self.timed(dt, true)
+    }
+
+    fn timed(mut self, dt: f64, advance_states: bool) -> TimedStep<Self, StepReport> {
+        TimedStep::new(|time| async move {
+            let phases = self.control.manual_phases(&time);
+            let report = self.run(dt, advance_states, phases).await;
+            (self, report)
+        })
+    }
+
+    /// The timers, the clock and the thread counts of the system.
+    pub fn control(&self) -> &RunControl {
+        &self.control
+    }
+
+    /// [`Self::control`] for changes.
+    pub fn control_mut(&mut self) -> &mut RunControl {
+        &mut self.control
+    }
+
+    /// `SetNumThreads` with the counts of [`RunControl::num_threads`].
+    pub fn set_num_threads(&mut self, chrono: i32, collision: i32, eigen: i32) {
+        self.control.set_num_threads(chrono, collision, eigen);
+        self.collision
+            .set_num_threads(chrono.max(1).unsigned_abs() as usize);
+    }
+
+    /// The text of `PrintStepStats`: one line per timer of the last step.
+    pub fn step_stats(&self) -> String {
+        self.control.report()
     }
 
     /// `SolveSystem`: the step without its end. The contacts, rows,
@@ -1200,7 +1271,13 @@ impl SystemNsc {
     /// states and the time stay (a fluid keeps the density impulses of
     /// `PostSolve`). Refused, with the system unchanged, as a step.
     pub fn solve_system(&mut self, dt: f64) -> Option<StepReport> {
-        self.run(dt, false)
+        let phases = self.control.phases();
+        run_now(self.run(dt, false, phases))
+    }
+
+    /// [`Self::solve_system`] as [`Self::timed_step`].
+    pub fn timed_solve_system(self, dt: f64) -> TimedStep<Self, StepReport> {
+        self.timed(dt, false)
     }
 
     /// `AssembleSystem`: the contacts, link and shaft rows of a step of
@@ -1224,7 +1301,7 @@ impl SystemNsc {
         };
         let Prepared {
             v, mut hf, rows, ..
-        } = self.prepare(dt, &solver)?;
+        } = run_now(self.prepare(dt, &solver, &mut self.control.phases()))?;
         for (row, col, m) in self.mass_matrix() {
             hf[row] += m * v[col];
         }
@@ -1255,7 +1332,13 @@ impl SystemNsc {
     }
 
     // One step; `advance` false leaves the states as SolveSystem does.
-    fn run(&mut self, dt: f64, advance_states: bool) -> Option<StepReport> {
+    async fn run(
+        &mut self,
+        dt: f64,
+        advance_states: bool,
+        mut phases: Phases,
+    ) -> Option<StepReport> {
+        phases.start(phase::STEP).await?;
         let mut solver = self.solver;
         // Setup: the tolerance at impulse level.
         solver.tol_speed = dt * solver.tolerance;
@@ -1274,7 +1357,8 @@ impl SystemNsc {
             density_offset,
             density,
             measures: collision_measures,
-        } = self.prepare(dt, &solver)?;
+        } = self.prepare(dt, &solver, &mut phases).await?;
+        phases.start(phase::SOLVE).await?;
         let m_invk = rows.free_velocity(&v, &hf)?;
         let problem = rows.problem();
         let n = problem.size();
@@ -1293,6 +1377,7 @@ impl SystemNsc {
         let mut iterations = 0;
         let mut last_rhs = Vec::new();
         let mut fluid = None;
+        phases.start(phase::STAB).await?;
         let velocity = if n > 0 {
             let r_full = rows.rhs(&m_invk)?;
             // PerformStabilization: MINRES on the bilateral rows alone.
@@ -1302,6 +1387,7 @@ impl SystemNsc {
             if out.performed > 0 {
                 measures.solver.add(&out, SolverType::MinRes);
             }
+            phases.stop(phase::STAB).await?;
             let stages = [
                 (Mode::Normal, solver.max_iteration_normal),
                 (Mode::Sliding, solver.max_iteration_sliding),
@@ -1351,13 +1437,17 @@ impl SystemNsc {
             }
             rows.velocity(&m_invk, &gamma)?
         } else {
+            phases.stop(phase::STAB).await?;
             m_invk
         };
+        phases.stop(phase::SOLVE).await?;
+        phases.stop(phase::ADVANCE).await?;
 
         let start_row = u32::try_from(problem.unilaterals() + problem.bilaterals()).ok()?;
         let rows_bodies = rows.body_columns();
         if advance_states {
             // AdvanceDynamics, then UpdatePosition of the particles.
+            phases.start(phase::UPDATE).await?;
             let bodies = advance(&self.bodies, &active, &velocity, dt)?;
             let first = rows.body_columns();
             let from = problem.unilaterals() + links;
@@ -1375,10 +1465,15 @@ impl SystemNsc {
                 }
                 fluid = Some(p);
             }
+            phases.stop(phase::UPDATE).await?;
+            phases.stop(phase::STEP).await?;
             self.bodies = bodies;
             self.shafts = shafts;
             self.time += dt;
+        } else {
+            phases.stop(phase::STEP).await?;
         }
+        self.control.finish(phases, advance_states);
         if fluid.is_some() {
             self.particles = fluid;
         }
@@ -1662,6 +1757,8 @@ pub struct SystemSmc {
     shafts: ShaftSet,
     // The body loads of a ChLoadContainer.
     loads: BodyLoads,
+    // system_timer, its clock and the thread counts.
+    control: RunControl,
     // `settings.step_size`: the step of the last step.
     step_size: f64,
 }
@@ -1707,6 +1804,7 @@ impl SystemSmc {
             poses: Vec::new(),
             shafts: ShaftSet::default(),
             loads: BodyLoads::default(),
+            control: RunControl::new(true),
             step_size: Settings::default().step_size,
         }
     }
@@ -1778,6 +1876,21 @@ impl SystemSmc {
         callback: Option<AddContactCallback<CompositeSmc>>,
     ) {
         self.hooks.callback = callback;
+    }
+
+    /// `SetContactContainer`: the callback of `container` replaces that of
+    /// the present one. False, with nothing changed, for the container of a
+    /// non-smooth system, which C++ ignores without a message. The
+    /// callback of an ignored container still replaces the old one in C++,
+    /// as every container registers it in the data manager of the system
+    /// (ChContactContainerMulticore.h:44). Contacts added for the next step
+    /// belong to the system and stay.
+    pub fn set_contact_container(&mut self, container: ContactContainer) -> bool {
+        let ContactContainer::Smc(callback) = container else {
+            return false;
+        };
+        self.hooks.callback = callback;
+        true
     }
 
     /// `GetAddContactCallback`.
@@ -2206,6 +2319,49 @@ impl SystemSmc {
     /// kernel refuses, a non-finite result) the system is left unchanged
     /// and `None` is returned.
     pub fn step(&mut self, dt: f64) -> Option<SmcReport> {
+        let phases = self.control.phases();
+        run_now(self.run(dt, phases))
+    }
+
+    /// [`Self::step`] with a clock that the caller reads: see
+    /// [`TimedStep`].
+    pub fn timed_step(mut self, dt: f64) -> TimedStep<Self, SmcReport> {
+        TimedStep::new(|time| async move {
+            let phases = self.control.manual_phases(&time);
+            let report = self.run(dt, phases).await;
+            (self, report)
+        })
+    }
+
+    /// The timers, the clock and the thread counts of the system.
+    pub fn control(&self) -> &RunControl {
+        &self.control
+    }
+
+    /// [`Self::control`] for changes.
+    pub fn control_mut(&mut self) -> &mut RunControl {
+        &mut self.control
+    }
+
+    /// `SetNumThreads` with the counts of [`RunControl::num_threads`].
+    pub fn set_num_threads(&mut self, chrono: i32, collision: i32, eigen: i32) {
+        self.control.set_num_threads(chrono, collision, eigen);
+        self.collision
+            .set_num_threads(chrono.max(1).unsigned_abs() as usize);
+    }
+
+    /// The text of `PrintStepStats`: the numbers of bodies, contacts and
+    /// bilateral rows and the times of the last step.
+    pub fn step_stats(&self) -> String {
+        self.control.smooth_report([
+            self.bodies.len(),
+            self.contacts.len(),
+            self.bilateral_impulses.len(),
+        ])
+    }
+
+    async fn run(&mut self, dt: f64, mut phases: Phases) -> Option<SmcReport> {
+        phases.start(phase::STEP).await?;
         if !(dt.is_finite() && dt > 0.) {
             return None;
         }
@@ -2227,13 +2383,27 @@ impl SystemSmc {
             smc::new_history(nb)?
         };
 
-        // UpdateRigidBodies, UpdateShafts, collision and ReportContacts.
+        // UpdateRigidBodies, UpdateLinks, UpdateOtherPhysics, UpdateShafts,
+        // collision and ReportContacts.
+        phases.start(phase::UPDATE).await?;
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
         if !self.compiled_quirks {
             self.loads.apply(&self.bodies, self.time, dt, &mut hf)?;
         }
         self.shafts.load(self.time, dt, &mut v, &mut hf)?;
-        let mut outcome = collision.run(&states)?;
+        let bilaterals = step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )?;
+        let shaft_rows = self
+            .shafts
+            .rows(self.compiled_quirks, |b| self.bodies[b].rotation);
+        phases.stop(phase::UPDATE).await?;
+        phases.start(phase::COLLISION).await?;
+        let mut outcome = collide(&collision, &states, None, &mut phases).await?;
         let mut measures = MeasuresContainer {
             collision: self
                 .measures
@@ -2253,6 +2423,8 @@ impl SystemSmc {
             return None;
         }
         let materials: Vec<smc::Material> = composites.iter().map(smc_contact).collect();
+        phases.stop(phase::COLLISION).await?;
+        phases.start(phase::ADVANCE).await?;
 
         // RunTimeStep: ProcessContacts and host_AddContactForces.
         let mut forces = vec![0.; 6 * nb];
@@ -2265,6 +2437,7 @@ impl SystemSmc {
         let mut overflows = 0;
         let mut contact_map = vec![None; nb];
         if !outcome.contacts.is_empty() {
+            phases.start(phase::PROCESS_CONTACT).await?;
             let bodies: Vec<smc::Body> = self
                 .bodies
                 .iter()
@@ -2308,6 +2481,7 @@ impl SystemSmc {
                 }
                 forces[6 * b..6 * b + 6].copy_from_slice(&[f.x, f.y, f.z, t.x, t.y, t.z]);
             }
+            phases.stop(phase::PROCESS_CONTACT).await?;
         } else if multistep {
             // No contact persists through a step without contacts.
             history.iter_mut().for_each(|h| h.neighbor = [-1, -1, -1]);
@@ -2316,22 +2490,20 @@ impl SystemSmc {
         // ComputeInvMassMatrix: M_invk = v + M^-1 hf; with bilateral rows
         // PerformStabilization from R_full = -b - D^T M_invk and
         // ComputeImpulses v = M_invk + M^-1 D γ.
-        let bilaterals = step_rows(
-            &self.links,
-            &self.bilaterals,
-            &self.bodies,
-            &self.solver,
-            dt,
-        )?;
+        let constrained = !(bilaterals.is_empty() && shaft_rows.is_empty());
+        if constrained {
+            phases.start(phase::SETUP).await?;
+        }
         let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
-        let shaft_rows = self
-            .shafts
-            .rows(self.compiled_quirks, |b| self.bodies[b].rotation);
         let columns = ShaftColumns {
             inverse_inertia: &inverse_inertia,
             motors: self.shafts.motors().len(),
             rows: &shaft_rows,
         };
+        if constrained {
+            phases.stop(phase::SETUP).await?;
+            phases.start(phase::MATRICES).await?;
+        }
         let rows = RigidRigid::with_columns(
             self.solver.solver_mode,
             &[],
@@ -2345,6 +2517,9 @@ impl SystemSmc {
             self.solver.contact_recovery_speed,
             self.solver.use_full_inertia_tensor,
         )?;
+        if constrained {
+            phases.stop(phase::MATRICES).await?;
+        }
         let m_invk = rows.free_velocity(&v, &hf)?;
         let mut gamma = vec![0.; rows.problem().size()];
         let mut iterations = 0;
@@ -2354,6 +2529,7 @@ impl SystemSmc {
             let mut solver = self.solver;
             solver.tol_speed = dt * solver.tolerance;
             measures.solver = measures.solver.restarted();
+            phases.start(phase::STAB).await?;
             let r_full = rows.rhs(&m_invk)?;
             let limit = solver.max_iteration_bilateral as usize;
             let out = rows
@@ -2363,13 +2539,16 @@ impl SystemSmc {
             if out.performed > 0 {
                 measures.solver.add(&out, SolverType::MinRes);
             }
+            phases.stop(phase::STAB).await?;
             rows.velocity(&m_invk, &gamma)?
         };
+        phases.stop(phase::ADVANCE).await?;
         if !forces.iter().all(|x| x.is_finite()) {
             return None;
         }
 
         // AdvanceDynamics.
+        phases.start(phase::UPDATE).await?;
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
         let first = rows.body_columns();
         let shafts = self.shafts.advance(
@@ -2378,6 +2557,9 @@ impl SystemSmc {
             dt,
             self.compiled_quirks,
         )?;
+        phases.stop(phase::UPDATE).await?;
+        phases.stop(phase::STEP).await?;
+        self.control.finish(phases, true);
         self.bodies = bodies;
         self.shafts = shafts;
         self.collision = collision;
@@ -2416,6 +2598,22 @@ fn add_link(links: &mut Vec<LinkLock>, link: LinkLock, bodies: usize) -> Option<
         links.push(link);
         links.len() - 1
     })
+}
+
+// The two parts of the collision run with their timers.
+async fn collide(
+    collision: &CollisionSystem,
+    states: &[BodyState],
+    particles: Option<(Vec3, Vec3)>,
+    phases: &mut Phases,
+) -> Option<CollisionOutcome> {
+    phases.start(phase::BROAD).await?;
+    let stage = collision.run_broadphase(states, particles)?;
+    phases.stop(phase::BROAD).await?;
+    phases.start(phase::NARROW).await?;
+    let out = collision.run_narrowphase(states, stage)?;
+    phases.stop(phase::NARROW).await?;
+    Some(out)
 }
 
 // UpdateLinks: the rows of the links from the poses at the start of the
