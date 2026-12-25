@@ -147,6 +147,20 @@ fn values(group: usize, text: &str) -> Vec<f64> {
             }
             v
         }
+        10 => {
+            let description = TrackAssemblyDescription::from_json(text).unwrap();
+            let layers = description.web.unwrap();
+            // The steel of the class is the default steel, so the compiled reader, which loses the
+            // steel of a file, gives the same belt.
+            assert_eq!(layers, layers.compiled());
+            let mut numbers = layers.to_numbers();
+            for v in &mut numbers[24..] {
+                *v = f64::from(*v as f32);
+            }
+            // The belt of the class has the triangles of its shells for contact.
+            numbers.push(1.);
+            numbers
+        }
         _ => panic!("unknown group {group}"),
     }
 }
@@ -169,18 +183,29 @@ fn tracked() -> Vec<&'static str> {
 fn tracked_models_match_cpp() {
     let text = include_str!("models-tracked.csv");
     let names = tracked();
-    assert_eq!(text.lines().count(), names.len());
+    let layers = text.lines().filter(|l| l.split(',').nth(1) == Some("10"));
+    assert_eq!(text.lines().count(), names.len() + layers.count());
     let mut worst = 0_f64;
     let mut count = 0;
-    let mut groups = [0; 10];
-    for (n, line) in text.lines().enumerate() {
+    let mut next = 0;
+    let mut groups = [0; 11];
+    for line in text.lines() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
-        assert_eq!(row[0] as usize, n);
+        let n = row[0] as usize;
         let group = row[1] as usize;
+        // The layers follow the row of their assembly.
+        next += usize::from(group != 10);
+        assert_eq!(n + 1, next);
         groups[group] += 1;
         let name = names[n];
         let actual = values(group, &vehicle_models::json(name).unwrap());
-        let expected = &row[2..];
+        let mut expected = &row[2..];
+        // The numbers of an ANCF web end the list of the reader, after its derived geometry.
+        if group == 0 && name == "M113_TrackShoeBandANCF" {
+            let (shoe, web) = expected.split_at(expected.len() - 4);
+            assert_eq!(actual[actual.len() - 5..], [web, &[0.]].concat());
+            expected = shoe;
+        }
         // A band shoe reader adds its derived geometry after the class numbers.
         if group == 0 && actual[0] == 2. {
             assert!(actual.len() > expected.len(), "{name}");

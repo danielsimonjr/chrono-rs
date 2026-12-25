@@ -1256,3 +1256,144 @@ marder	Marder_Vehicle	Track Assemblies[0]|Offset	n	1.3600000000000001
 marder	Marder_Vehicle	Track Assemblies[1]|Input File	s	Marder_TrackAssemblySinglePinRight
 marder	Marder_Vehicle	Track Assemblies[1]|Offset	n	-1.3600000000000001
 marder	Marder_Vehicle	Driveline|Input File	s	Marder_SimpleDriveline
+m113	M113_TrackShoeBandANCF	Name	s	M113_TrackShoeBandANCF
+m113	M113_TrackShoeBandANCF	Type	s	TrackShoe
+m113	M113_TrackShoeBandANCF	Template	s	TrackShoeBandANCF
+m113	M113_TrackShoeBandANCF	Belt Width	n	0.3175
+m113	M113_TrackShoeBandANCF	Shoe Height	n	0.059999999999999998
+m113	M113_TrackShoeBandANCF	Tread|Mass	n	1.8
+m113	M113_TrackShoeBandANCF	Tread|Inertia	v	0.014999999999999999,0.001,0.016
+m113	M113_TrackShoeBandANCF	Tread|Length	n	0.075296000000000016
+m113	M113_TrackShoeBandANCF	Tread|Thickness	n	0.016327999999999999
+m113	M113_TrackShoeBandANCF	Tread|Tooth Tip Length	n	0.013104000000000001
+m113	M113_TrackShoeBandANCF	Tread|Tooth Base Length	n	0.055016000000000002
+m113	M113_TrackShoeBandANCF	Tread|Tooth Width	n	0.050799999999999998
+m113	M113_TrackShoeBandANCF	Tread|Tooth Height	n	0.040039999999999999
+m113	M113_TrackShoeBandANCF	Tread|Tooth Arc Radius	n	0.056160000000000002
+m113	M113_TrackShoeBandANCF	Web|Number Elements Length	n	3
+m113	M113_TrackShoeBandANCF	Web|Number Elements Width	n	4
+m113	M113_TrackShoeBandANCF	Web|Steel Layer Thickness	n	0.0012700000000000001
+m113	M113_TrackShoeBandANCF	Web|Mass	n	2
+m113	M113_TrackShoeBandANCF	Web|Inertia	v	0.01,0.01,0.01
+m113	M113_TrackShoeBandANCF	Web|Length	n	0.034840000000000003
+m113	M113_TrackShoeBandANCF	Web|Thickness	n	0.019552
+m113	M113_TrackShoeBandANCF	Guide Pin|Dimensions	v	0.052900000000000003,0.0114,0.074999999999999997
+m113	M113_TrackShoeBandANCF	Guide Pin|Offset	n	0
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Pad Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Body Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Guide Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Properties|Young Modulus	n	1000000000
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandANCF	Contact Materials|Tooth Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackAssemblyBandANCFLeft	Name	s	M113_TrackAssemblyBandANCFLeft
+m113	M113_TrackAssemblyBandANCFLeft	Type	s	TrackAssembly
+m113	M113_TrackAssemblyBandANCFLeft	Template	s	TrackAssemblyBandANCF
+m113	M113_TrackAssemblyBandANCFLeft	Sprocket|Input File	s	M113_SprocketBandLeft
+m113	M113_TrackAssemblyBandANCFLeft	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyBandANCFLeft	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyBandANCFLeft	Idler|Input File	s	M113_Idler_Left
+m113	M113_TrackAssemblyBandANCFLeft	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[0]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[0]|Location	v	-0.65500000000000003,0,-0.215
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[1]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[1]|Location	v	-1.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[2]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[2]|Location	v	-1.9890000000000001,0,-0.215
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[3]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[3]|Location	v	-2.6560000000000001,0,-0.215
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[4]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyBandANCFLeft	Suspension Subsystems[4]|Location	v	-3.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyBandANCFLeft	Track Shoes|Input File	s	M113_TrackShoeBandANCF
+m113	M113_TrackAssemblyBandANCFLeft	Track Shoes|Number Shoes	n	105
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Steel|Density	n	7900
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Steel|E	v	210000000000,210000000000,210000000000
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Steel|nu	v	0.29999999999999999,0.29999999999999999,0.29999999999999999
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Steel|G	v	80769230769.230774,80769230769.230774,80769230769.230774
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Rubber|Density	n	1100
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Rubber|E	v	10000000,10000000,10000000
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Rubber|nu	v	0.29999999999999999,0.29999999999999999,0.29999999999999999
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Rubber|G	v	3355704.6979865772,3355704.6979865772,3355704.6979865772
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Ply Angles	v	0,0,0
+m113	M113_TrackAssemblyBandANCFLeft	Layer Materials|Structural Damping Coefficient	n	0.14999999999999999
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Coefficient of Restitution	n	0.10000000149011612
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackAssemblyBandANCFLeft	Mesh Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackAssemblyBandANCFRight	Name	s	M113_TrackAssemblyBandANCFRight
+m113	M113_TrackAssemblyBandANCFRight	Type	s	TrackAssembly
+m113	M113_TrackAssemblyBandANCFRight	Template	s	TrackAssemblyBandANCF
+m113	M113_TrackAssemblyBandANCFRight	Sprocket|Input File	s	M113_SprocketBandRight
+m113	M113_TrackAssemblyBandANCFRight	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyBandANCFRight	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyBandANCFRight	Idler|Input File	s	M113_Idler_Right
+m113	M113_TrackAssemblyBandANCFRight	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[0]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[0]|Location	v	-0.73999999999999999,0,-0.215
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[1]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[1]|Location	v	-1.407,0,-0.215
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[2]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[2]|Location	v	-2.0739999999999998,0,-0.215
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[3]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[3]|Location	v	-2.7400000000000002,0,-0.215
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[4]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyBandANCFRight	Suspension Subsystems[4]|Location	v	-3.407,0,-0.215
+m113	M113_TrackAssemblyBandANCFRight	Track Shoes|Input File	s	M113_TrackShoeBandANCF
+m113	M113_TrackAssemblyBandANCFRight	Track Shoes|Number Shoes	n	106
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Steel|Density	n	7900
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Steel|E	v	210000000000,210000000000,210000000000
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Steel|nu	v	0.29999999999999999,0.29999999999999999,0.29999999999999999
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Steel|G	v	80769230769.230774,80769230769.230774,80769230769.230774
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Rubber|Density	n	1100
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Rubber|E	v	10000000,10000000,10000000
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Rubber|nu	v	0.29999999999999999,0.29999999999999999,0.29999999999999999
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Rubber|G	v	3355704.6979865772,3355704.6979865772,3355704.6979865772
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Ply Angles	v	0,0,0
+m113	M113_TrackAssemblyBandANCFRight	Layer Materials|Structural Damping Coefficient	n	0.14999999999999999
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficient of Restitution	n	0.10000000149011612
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackAssemblyBandANCFRight	Mesh Contact Material|Coefficients|Tangential Damping	n	20

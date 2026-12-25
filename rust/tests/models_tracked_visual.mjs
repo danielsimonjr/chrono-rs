@@ -13,7 +13,8 @@ const RADIUS_TOLERANCE = 1e-15;
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const vehicles = ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M113_Vehicle_BandBushing", "Marder_Vehicle"];
+const vehicles = ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M113_Vehicle_BandBushing", "Marder_Vehicle",
+    "M113_Vehicle_BandANCF"];
 const types = ["none", "primitives", "mesh"];
 const codes = { mesh: 0, meshFile: 0, gearMesh: 0, cylinder: 1, box: 2, outline: 3, sphere: 4 };
 
@@ -21,7 +22,9 @@ function input(name, key) {
     return JSON.parse(models.json(name))[key];
 }
 function part(vehicle, side, kind) {
-    const assembly = JSON.parse(models.json(input(vehicle, "Track Assemblies")[side]["Input File"]));
+    const track = vehicle === "M113_Vehicle_BandANCF" ? `M113_TrackAssemblyBandANCF${side ? "Right" : "Left"}` :
+        input(vehicle, "Track Assemblies")[side]["Input File"];
+    const assembly = JSON.parse(models.json(track));
     switch (kind) {
         case 1: return assembly.Sprocket["Input File"];
         case 3: return input(assembly.Idler["Input File"], "Idler Wheel Input File");
@@ -77,7 +80,7 @@ for (let i = 0; i < lines.length;) {
         checked++;
     }
 }
-assert.deepEqual([checked, meshes, gearMeshes], [92, 24, 4]);
+assert.deepEqual([checked, meshes, gearMeshes], [124, 32, 4]);
 
 // The side of each wheel follows its assembly; shoes have a central pin; the arm bushing of M113_Suspension.
 for (const vehicle of vehicles)
@@ -85,9 +88,12 @@ for (const vehicle of vehicles)
         for (const kind of vehicle.startsWith("Marder") ? [3, 5, 6] : [3, 5])
             assert.equal(models.trackedPart(part(vehicle, side, kind)).side, side ? "RIGHT" : "LEFT");
 for (const shoe of ["M113_TrackShoeSinglePin", "M113_TrackShoeDoublePin", "M113_TrackShoeDoublePinTwoConnectors",
-    "M113_TrackShoeBandBushing", "Marder_TrackShoeSinglePin"])
+    "M113_TrackShoeBandBushing", "M113_TrackShoeBandANCF", "Marder_TrackShoeSinglePin"])
     assert.equal(models.trackedPart(shoe).guidePin, "CENTRAL_PIN");
-assert.equal(models.trackedPart("M113_TrackShoeBandBushing").treadMeshName, "M113_Tread");
+for (const shoe of ["M113_TrackShoeBandBushing", "M113_TrackShoeBandANCF"])
+    assert.equal(models.trackedPart(shoe).treadMeshName, "M113_Tread");
+// An ANCF web is no body: only the tread has shapes.
+assert.equal(models.trackedPartVisuals("M113_TrackShoeBandANCF", "primitives").length, 1);
 assert.deepEqual(models.trackedPart("M113_Suspension_Right").armBushing, [35e6, 100, 300, 100]);
 const none = models.trackedPart("Marder_Suspension_Left");
 assert.deepEqual(none, { side: null, mesh: null, guidePin: null, treadMeshName: null, armBushing: null });

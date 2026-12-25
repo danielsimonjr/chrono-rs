@@ -5,9 +5,9 @@
 # vehicles) and writes into OUT:
 #  - tracked.tsv: their parameters, as the JSON keys of the templates SprocketSinglePin, SprocketDoublePin,
 #    SprocketBand, TranslationalIdler, DoubleTrackWheel, TranslationalDamperSuspension, TrackShoeSinglePin,
-#    TrackShoeDoublePin, TrackShoeBandBushing, TrackBrakeSimple, TrackBrakeShafts, SimpleTrackDriveline,
-#    TrackDrivelineBDS, RigidChassis, TrackAssemblySinglePin, TrackAssemblyDoublePin, TrackAssemblyBandBushing and
-#    TrackedVehicle (see models-doc.h for the columns). An "Input File" names the description of a part by its
+#    TrackShoeDoublePin, TrackShoeBandBushing, TrackShoeBandANCF, TrackBrakeSimple, TrackBrakeShafts, SimpleTrackDriveline,
+#    TrackDrivelineBDS, RigidChassis, TrackAssemblySinglePin, TrackAssemblyDoublePin, TrackAssemblyBandBushing,
+#    TrackAssemblyBandANCF and TrackedVehicle (see models-doc.h for the columns). An "Input File" names the description of a part by its
 #    class name. Force laws that the classes write as functors are sampled and written as the linear coefficients
 #    of the template; a functor that is not linear stops the generator. This is
 #    rust/src/vehicle_models/tracked.tsv.
@@ -26,7 +26,10 @@
 #      group 8 chassis: mass, COM xyz, inertia about the COM (3x3 by rows), driver position xyz and rotation wxyz;
 #      group 9 vehicle: the left and right track offsets along Y read after Initialize, the chassis mass, then per
 #        side the shoe count, the sprocket gear position xyz and the idler wheel position xyz after Initialize at
-#        the origin.
+#        the origin;
+#      group 10 layers of the ANCF assembly described last: density, E, nu and G (xyz each) of the rubber and of the
+#        steel, the three fibre angles, the structural damping, the contact material of the web (friction,
+#        restitution, normal stiffness, normal damping, as floats) and the contact surface (0 nodes, 1 triangles).
 #  - shoes.csv: the shoe bodies of M113_Vehicle_SinglePin after Initialize at the origin: side (0 left, 1 right),
 #    shoe index, position xyz [m] and rotation e0..e3.
 #  - bodies.csv: every body of the four vehicles (M113_Vehicle_SinglePin, _DoublePin, _BandBushing, Marder_Vehicle,
@@ -74,9 +77,11 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/tracked_vehicle/sprocket/SprocketDoublePin.h"
 #include "chrono_vehicle/tracked_vehicle/sprocket/SprocketSinglePin.h"
 #include "chrono_vehicle/tracked_vehicle/suspension/TranslationalDamperSuspension.h"
+#include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyBandANCF.h"
 #include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyBandBushing.h"
 #include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyDoublePin.h"
 #include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblySinglePin.h"
+#include "chrono_vehicle/tracked_vehicle/track_shoe/TrackShoeBandANCF.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/TrackShoeBandBushing.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/TrackShoeDoublePin.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/TrackShoeSinglePin.h"
@@ -88,6 +93,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/m113/M113_Vehicle.h"
 #include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblyDoublePin.h"
 #include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblySinglePin.h"
+#include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblyBandANCF.h"
 #include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblyBandBushing.h"
 #include "chrono_models/vehicle/marder/Marder_TrackAssemblySinglePin.h"
 #include "chrono_models/vehicle/m113/driveline/M113_DrivelineBDS.h"
@@ -392,25 +398,35 @@ static Values shoe_values(ChTrackShoe& t) {
         put3(v, s->GetConnectorInertia());
         put_mat(v, s->m_shoe_sprk_minfo);
         shapes(v, s->m_geometry, s->GetGroundContactGeometry());
-    } else if (auto s = dynamic_cast<ChTrackShoeBandBushing*>(&t)) {
-        // The parameters of BandShoe::to_numbers, up to the guide pin point.
+    } else if (auto s = dynamic_cast<ChTrackShoeBand*>(&t)) {
+        // The parameters of BandShoe::to_numbers, up to the guide pin point. An ANCF web has no segments and no bushing.
+        auto rigid = dynamic_cast<ChTrackShoeBandBushing*>(&t);
         v.insert(v.end(), {2.0, s->GetBeltWidth(), s->GetHeight(), s->GetTreadMass()});
         put3(v, s->GetTreadInertia());
         v.insert(v.end(), {s->GetTreadLength(), s->GetTreadThickness(), s->GetToothTipLength(), s->GetToothBaseLength(),
-                           s->GetToothWidth(), s->GetToothHeight(), s->GetToothArcRadius(), double(s->GetNumWebSegments()),
+                           s->GetToothWidth(), s->GetToothHeight(), s->GetToothArcRadius(), rigid ? double(rigid->GetNumWebSegments()) : 0.0,
                            s->GetWebMass()});
         put3(v, s->GetWebInertia());
         v.insert(v.end(), {s->GetWebLength(), s->GetWebThickness()});
         put3(v, s->GetGuideBoxDimensions());
         v.push_back(s->GetGuideBoxOffsetX());
-        const auto b = s->GetBushingData();
-        v.insert(v.end(), {b->K_lin, b->D_lin, b->K_rot, b->D_rot, b->K_lin_dof, b->D_lin_dof, b->K_rot_dof, b->D_rot_dof});
+        if (rigid) {
+            const auto b = rigid->GetBushingData();
+            v.insert(v.end(), {b->K_lin, b->D_lin, b->K_rot, b->D_rot, b->K_lin_dof, b->D_lin_dof, b->K_rot_dof, b->D_rot_dof});
+        } else {
+            v.insert(v.end(), 8, 0.0);
+        }
         put_mat(v, s->m_pad_matinfo);
         put_mat(v, s->m_body_matinfo);
         put_mat(v, s->m_guide_matinfo);
         put_mat(v, s->m_tooth_matinfo);
         v.push_back(s->GetPitch());
         put3(v, s->GetLateralContactPoint());
+        // Element type, elements along and across the web, thickness of the steel layer.
+        if (auto a = dynamic_cast<ChTrackShoeBandANCF*>(&t))
+            v.insert(v.end(), {a->GetElementType() == ChTrackShoeBandANCF::ElementType::ANCF_4 ? 0.0 : 1.0,
+                               double(a->GetNumElementsLength()), double(a->GetNumElementsWidth()),
+                               a->GetSteelLayerThickness()});
     }
     return v;
 }
@@ -446,8 +462,10 @@ static Doc shoe_doc(const std::string& vehicle, const std::string& name, ChTrack
         d.v3("Connector|Inertia", s->GetConnectorInertia());
         material(d, "Contact|Connector Material", s->m_shoe_sprk_minfo);
         shapes_doc(d, s->m_geometry, s->GetGroundContactGeometry());
-    } else if (auto s = dynamic_cast<ChTrackShoeBandBushing*>(&t)) {
-        modeldoc::header(d, vehicle, name, "TrackShoe", "TrackShoeBandBushing");
+    } else if (auto s = dynamic_cast<ChTrackShoeBand*>(&t)) {
+        auto rigid = dynamic_cast<ChTrackShoeBandBushing*>(&t);
+        auto ancf = dynamic_cast<ChTrackShoeBandANCF*>(&t);
+        modeldoc::header(d, vehicle, name, "TrackShoe", rigid ? "TrackShoeBandBushing" : "TrackShoeBandANCF");
         d.n("Belt Width", s->GetBeltWidth());
         d.n("Shoe Height", s->GetHeight());
         d.n("Tread|Mass", s->GetTreadMass());
@@ -459,14 +477,21 @@ static Doc shoe_doc(const std::string& vehicle, const std::string& name, ChTrack
         d.n("Tread|Tooth Width", s->GetToothWidth());
         d.n("Tread|Tooth Height", s->GetToothHeight());
         d.n("Tread|Tooth Arc Radius", s->GetToothArcRadius());
-        d.n("Web|Number Segments", s->GetNumWebSegments());
+        if (rigid) {
+            d.n("Web|Number Segments", rigid->GetNumWebSegments());
+        } else {
+            d.n("Web|Number Elements Length", ancf->GetNumElementsLength());
+            d.n("Web|Number Elements Width", ancf->GetNumElementsWidth());
+            d.n("Web|Steel Layer Thickness", ancf->GetSteelLayerThickness());
+        }
         d.n("Web|Mass", s->GetWebMass());
         d.v3("Web|Inertia", s->GetWebInertia());
         d.n("Web|Length", s->GetWebLength());
         d.n("Web|Thickness", s->GetWebThickness());
         d.v3("Guide Pin|Dimensions", s->GetGuideBoxDimensions());
         d.n("Guide Pin|Offset", s->GetGuideBoxOffsetX());
-        bushing(d, "Bushing Data", *s->GetBushingData());
+        if (rigid)
+            bushing(d, "Bushing Data", *rigid->GetBushingData());
         material(d, "Contact Materials|Pad Material", s->m_pad_matinfo);
         material(d, "Contact Materials|Body Material", s->m_body_matinfo);
         material(d, "Contact Materials|Guide Material", s->m_guide_matinfo);
@@ -552,9 +577,30 @@ static Doc chassis_doc(const std::string& vehicle, const std::string& name, ChCh
 }
 
 // ---- track assemblies
+static ChContactMaterialData web_material(ChTrackAssemblyBandANCF& a) {
+    a.CreateContactMaterial(ChContactMethod::SMC);
+    return smc_data(a.m_contact_material);
+}
+
+static Values layer_values(ChTrackAssemblyBandANCF& a) {
+    Values v{a.m_rubber_rho};
+    put3(v, a.m_rubber_E);
+    put3(v, a.m_rubber_nu);
+    put3(v, a.m_rubber_G);
+    v.push_back(a.m_steel_rho);
+    put3(v, a.m_steel_E);
+    put3(v, a.m_steel_nu);
+    put3(v, a.m_steel_G);
+    const auto m = web_material(a);
+    v.insert(v.end(), {a.m_angle_1, a.m_angle_2, a.m_angle_3, a.m_alpha, m.mu, m.cr, m.kn, m.gn,
+                       a.m_contact_type == ChTrackAssemblyBandANCF::ContactSurfaceType::TRIANGLE_MESH ? 1.0 : 0.0});
+    return v;
+}
+
 static Values assembly_values(ChTrackAssembly& a) {
     Values v;
-    double kind = dynamic_cast<ChTrackAssemblySinglePin*>(&a) ? 0 : dynamic_cast<ChTrackAssemblyDoublePin*>(&a) ? 1 : 2;
+    double kind = dynamic_cast<ChTrackAssemblySinglePin*>(&a) ? 0 : dynamic_cast<ChTrackAssemblyDoublePin*>(&a) ? 1 :
+                  dynamic_cast<ChTrackAssemblyBandANCF*>(&a) ? 3 : 2;
     v.insert(v.end(), {kind, double(a.GetNumTrackShoes()), double(a.GetTrackSuspensions().size()), double(a.GetNumRollers())});
     put3(v, a.GetSprocketLocation());
     put3(v, a.GetIdlerLocation());
@@ -596,7 +642,8 @@ static Doc assembly_doc(const std::string& vehicle, const std::string& name, ChT
     Doc d;
     const bool single = dynamic_cast<ChTrackAssemblySinglePin*>(&a), dbl = dynamic_cast<ChTrackAssemblyDoublePin*>(&a);
     modeldoc::header(d, vehicle, name, "TrackAssembly",
-                     single ? "TrackAssemblySinglePin" : dbl ? "TrackAssemblyDoublePin" : "TrackAssemblyBandBushing");
+                     single ? "TrackAssemblySinglePin" : dbl ? "TrackAssemblyDoublePin" :
+                     dynamic_cast<ChTrackAssemblyBandANCF*>(&a) ? "TrackAssemblyBandANCF" : "TrackAssemblyBandBushing");
     d.s("Sprocket|Input File", p.sprocket);
     d.v3("Sprocket|Location", a.GetSprocketLocation());
     d.s("Brake|Input File", p.brake);
@@ -626,6 +673,19 @@ static Doc assembly_doc(const std::string& vehicle, const std::string& name, ChT
         }
         if (auto b = s->GetBushingData())
             bushing(d, "Track Shoes|Bushing Data", *b);
+    }
+    if (auto s = dynamic_cast<ChTrackAssemblyBandANCF*>(&a)) {
+        auto layer = [&](const std::string& p, double rho, const ChVector3d& E, const ChVector3d& nu, const ChVector3d& G) {
+            d.n(p + "|Density", rho);
+            d.v3(p + "|E", E);
+            d.v3(p + "|nu", nu);
+            d.v3(p + "|G", G);
+        };
+        layer("Layer Materials|Steel", s->m_steel_rho, s->m_steel_E, s->m_steel_nu, s->m_steel_G);
+        layer("Layer Materials|Rubber", s->m_rubber_rho, s->m_rubber_E, s->m_rubber_nu, s->m_rubber_G);
+        d.v3("Layer Materials|Ply Angles", ChVector3d(s->m_angle_1, s->m_angle_2, s->m_angle_3));
+        d.n("Layer Materials|Structural Damping Coefficient", s->m_alpha);
+        material(d, "Mesh Contact Material", web_material(*s));
     }
     return d;
 }
@@ -737,6 +797,8 @@ static void shoe(const std::string& v, const std::string& n, ChTrackShoe& t) {
         j = new TrackShoeSinglePin(file);
     else if (dynamic_cast<ChTrackShoeDoublePin*>(&t))
         j = new TrackShoeDoublePin(file);
+    else if (dynamic_cast<ChTrackShoeBandANCF*>(&t))
+        j = new TrackShoeBandANCF(file);
     else
         j = new TrackShoeBandBushing(file);
     record(0, d, shoe_values(t), shoe_values(*j));
@@ -816,9 +878,17 @@ static std::string assembly(const std::string& v, const std::string& n, ChTrackA
         j = new TrackAssemblySinglePin(file);
     else if (dynamic_cast<ChTrackAssemblyDoublePin*>(&a))
         j = new TrackAssemblyDoublePin(file);
+    else if (dynamic_cast<ChTrackAssemblyBandANCF*>(&a))
+        j = new TrackAssemblyBandANCF(file);
     else
         j = new TrackAssemblyBandBushing(file);
     record(2, d, assembly_values(a), assembly_values(*j));
+    if (auto b = dynamic_cast<ChTrackAssemblyBandANCF*>(&a)) {
+        csv << row - 1 << ",10";
+        for (double x : layer_values(*b))
+            csv << ',' << x;
+        csv << '\n';
+    }
     return n;
 }
 
@@ -977,6 +1047,15 @@ int main(int, char** argv) {
         brake("marder", "Marder_BrakeSimple", b);
         Marder_Vehicle m(false, TrackShoeType::SINGLE_PIN, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, ChContactMethod::NSC);
         describe_vehicle("marder", "Marder_Vehicle", m, "Marder", "Marder_TrackAssemblySinglePin", "Marder_TrackShoeSinglePin");
+    }
+    // The assemblies of M113_Vehicle_BandANCF with the default shells of its constructor. Group 10 has the
+    // layers of the class. The C++ reader loses the steel of a file (TrackAssemblyBandANCF.cpp:214), which does not show
+    // here: M113 uses the default steel.
+    for (int side = 0; side < 2; side++) {
+        auto& a = *new M113_TrackAssemblyBandANCF(VehicleSide(side), BrakeType::SIMPLE, ChTrackShoeBandANCF::ElementType::ANCF_4,
+                                                  false, 3, 4, false);
+        assembly("m113", std::string("M113_TrackAssemblyBandANCF") + (side ? "Right" : "Left"), a, side, "M113",
+                 "M113_TrackShoeBandANCF");
     }
     if (!table || !csv || !trip || !shoes || !bodies)
         throw std::runtime_error("failed to write the outputs");

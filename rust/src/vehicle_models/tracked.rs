@@ -186,12 +186,18 @@ pub fn part_visuals(class: &str, vis: VisualizationType) -> Option<Vec<Vec<Model
             primitives(TrackSprocket::from_json(&json)?.visual_shapes(), ""),
             Vec::new(),
         ),
-        "TrackShoeBandBushing" => {
+        "TrackShoeBandBushing" | "TrackShoeBandANCF" => {
             let shoe = BandShoe::from_json(&json)?;
             let web = primitives(shoe.web_visual_shapes(), "");
+            // The mesh of an ANCF web belongs to the track assembly (AncfBelt::visual_shapes).
+            let webs = if shoe.ancf().is_some() {
+                0
+            } else {
+                shoe.web_segments()
+            };
             (
                 primitives(shoe.visual_shapes()?, tread_mesh_name(class)?),
-                vec![web; shoe.web_segments()],
+                vec![web; webs],
             )
         }
         _ => return None,

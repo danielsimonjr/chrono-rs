@@ -45,3 +45,6 @@ marder	Marder_SupportRollerLeft	Vehicle Side	s	LEFT
 marder	Marder_SupportRollerRight	Visualization|Mesh	s	Marder/SupportRoller_R.obj
 marder	Marder_SupportRollerRight	Vehicle Side	s	RIGHT
 marder	Marder_TrackShoeSinglePin	Guide Pin Type	s	CENTRAL_PIN
+m113	M113_TrackShoeBandANCF	Guide Pin Type	s	CENTRAL_PIN
+m113	M113_TrackShoeBandANCF	Visualization|Mesh	s	M113/meshes/TrackShoeBand.obj
+m113	M113_TrackShoeBandANCF	Tread Visualization Mesh Name	s	M113_Tread

@@ -40,7 +40,7 @@ function catalog(json) {
 
 const origin = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
 let worst = 0, count = 0;
-const groups = new Array(10).fill(0);
+const groups = new Array(11).fill(0);
 // Compare actual[i] with the CSV value at column index[i] of the group numbers.
 function compare(name, expected, actual, index = actual.map((_, i) => i)) {
     actual.forEach((a, i) => {
@@ -54,15 +54,25 @@ function compare(name, expected, actual, index = actual.map((_, i) => i)) {
 }
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
 
-for (const [n, row] of rows.entries()) {
-    assert.equal(row[0], n);
+let next = 0;
+for (const row of rows) {
+    const n = row[0];
+    // The layers of an ANCF belt follow the row of their assembly.
+    if (row[1] !== 10) next++;
+    assert.equal(n + 1, next);
     const group = row[1], e = row.slice(2), name = names[n], json = models.json(name);
     groups[group]++;
     if (group === 0) {
-        const band = JSON.parse(json).Template === "TrackShoeBandBushing";
+        const template = JSON.parse(json).Template, band = template.startsWith("TrackShoeBand");
         const numbers = band ? [2, ...world.trackBandShoe(json).numbers] : world.trackShoe(json).numbers;
         if (!band) assert.equal(numbers.length, e.length, name);
-        compare(name, e, numbers.slice(0, e.length));
+        const ancf = template === "TrackShoeBandANCF";
+        if (ancf) {
+            const { nodes, elements, steelThickness } = world.trackBandShoe(json).ancf;
+            assert.deepEqual([nodes === 8 ? 1 : 0, ...elements, steelThickness], e.slice(-4));
+        }
+        const shoe = ancf ? e.slice(0, -4) : e;
+        compare(name, shoe, numbers.slice(0, shoe.length));
     } else if (group === 1) {
         const numbers = world.trackSprocket(json).numbers;
         assert.equal(numbers.length, e.length, name);
@@ -120,8 +130,15 @@ for (const [n, row] of rows.entries()) {
         const side = s => [s.shoes, ...s.sprocket, ...s.idlerWheel];
         compare(name, e, [...v.offsets, v.chassisMass, ...side(v.left), ...side(v.right)]);
         assert.equal(e.length, 17);
+    } else if (group === 10) {
+        const { rubber, steel, layers, damping, contactMaterial: m, contact } =
+            world.trackAncfBelt(json, catalog(json), { contact: "triangles" });
+        const flat = l => [l.density, ...l.young, ...l.poisson, ...l.shear];
+        compare(name, e, [...flat(rubber), ...flat(steel), ...layers.map(l => l.angle * Math.PI / 180), damping,
+            m.friction, m.restitution, m.kn, m.gn, contact.faces.length > 0 ? 1 : 0]);
     }
 }
+assert.equal(next, names.length);
 assert.ok(groups.every(g => g > 0), groups.join(","));
 console.log(`tracked models: ${rows.length} descriptions, ${count} values, largest relative error ${worst.toExponential(2)}`);
 
