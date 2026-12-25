@@ -573,3 +573,24 @@ fn bounds_the_stored_output4_entries() {
         format!("OUTPUT4 file v.op4 has more than {MAX_OP4_ENTRIES} nonzero entries, above the limit of this port")
     );
 }
+
+/// A rotational entry of KGG is roundoff when it is within 1e-12 of the largest entry (ChFfrfNastranLoader.cpp:320):
+/// 1e-13 of it is dropped and the model is the base model, 1e-9 of it is refused with the compiled message.
+#[test]
+fn drops_only_roundoff_on_rotational_components() {
+    let expected: std::collections::BTreeMap<&str, &str> = include_str!("fea-ffrf-nastran.txt")
+        .lines()
+        .map(|l| l.split_once('\t').unwrap())
+        .collect();
+    let (k, m) = (scatter(&nodes(false)), scatter(&nodes(true)));
+    let scale = k.iter().flatten().fold(0_f64, |s, v| s.max(v.abs()));
+    let (bdf, f06) = (deck("", GRID12), table(None));
+    let base = load(bdf.as_bytes(), &op4(&k, &m, OPTIONS), f06.as_bytes()).unwrap();
+    let with = |fraction: f64| {
+        let mut edited = k.clone();
+        edited[FIRST_ROW[1] + 3][FIRST_ROW[1] + 3] = fraction * scale;
+        load(bdf.as_bytes(), &op4(&edited, &m, OPTIONS), f06.as_bytes())
+    };
+    assert_eq!(with(1e-13).unwrap(), base);
+    assert_eq!(with(1e-9).unwrap_err(), expected["op4_rotational"]);
+}
