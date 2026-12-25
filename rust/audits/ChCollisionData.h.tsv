@@ -22,10 +22,10 @@ pos_rigid	78	rust/src/collision/system.rs BodyState::position	collisionSystem	ru
 rot_rigid	79	rust/src/collision/system.rs BodyState::rotation	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body rotations.
 active_rigid	80	rust/src/collision/system.rs CollisionOutcome::active	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Flags after the active box.
 collide_rigid	81	rust/src/collision/system.rs BodyState::collide	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Collision flags.
-pos_3dof	84	missing	missing	missing — No 3-DOF particles in the collision system.
+pos_3dof	84	rust/src/multicore_contact/particles.rs ParticleContainer::positions	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs
 class ChApi ChCollisionData	89	rust/src/collision/system.rs CollisionSystem	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Owned by the system.
 collision_envelope	150	rust/src/collision/system.rs CollisionSystem::set_envelope	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 0.01 to 0.05 m.
-p_kernel_radius	153	missing	missing	missing — No 3-DOF particles in the collision system.
+p_kernel_radius	153	rust/src/multicore_contact/particles.rs ParticleSettings.kernel_radius	createMulticoreSystem particles kernelRadius	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs
 aabb_min	159	rust/src/collision/system.rs CollisionOutcome::aabb_min	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every shape, compared after the origin offset.
 aabb_max	160	rust/src/collision/system.rs CollisionOutcome::aabb_max	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every shape.
 pair_shapeIDs	162	rust/src/collision/broadphase.rs GridOutcome::pairs	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Every pair in order.
@@ -36,8 +36,8 @@ cptb_rigid_rigid	168	rust/src/collision/system.rs RigidContact::point_b	collisio
 dpth_rigid_rigid	169	rust/src/collision/system.rs RigidContact::depth	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Bit for bit.
 erad_rigid_rigid	170	rust/src/collision/system.rs RigidContact::effective_radius	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — PRIMS radii and the MPR default.
 bids_rigid_rigid	171	rust/src/collision/system.rs RigidContact::bodies	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body pairs.
-norm_rigid_particle	174	missing	missing	missing — No rigid-particle narrowphase.
-neighbor_3dof_3dof	181	missing	missing	missing — No particle-particle narrowphase.
+norm_rigid_particle	174	rust/src/collision/system.rs ParticleContact.normal	createMulticoreSystem particles	rust/tests/rigid_particle.rs + rust/tests/multicore_particles.mjs — The impulses of the particle rows follow the normals.
+neighbor_3dof_3dof	181	rust/src/multicore_contact/particles.rs particle_neighbors	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — ParticleNeighbors.lists; the impulses of the particle rows follow the neighbours.
 bins_per_axis	189	rust/src/collision/broadphase.rs GridOutcome::bins_per_axis	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.
 bin_size	190	rust/src/collision/broadphase.rs GridOutcome::bin_size	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.
 min_bounding_point	192	rust/src/collision/broadphase.rs GridOutcome::origin	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Exact.

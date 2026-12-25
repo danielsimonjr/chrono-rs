@@ -5,13 +5,18 @@
 use super::geometry::DATA;
 use super::multicore_system::{code, nsc_material, put, smc_material, KINDS, SMC, SYSTEM};
 use crate::collision::system::RigidContact;
+use crate::loads::Modulation;
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraint_utils::{compute_jacobian_rolling, ConstraintMatrix};
 use crate::multicore_contact::contacts::{AddContactCallback, AddedContact};
+use crate::multicore_contact::loads::ShaftLoad;
 use crate::multicore_contact::settings::{MeasuresContainer, Settings};
+use crate::multicore_contact::shafts::{MAX_CURVE_POINTS, MAX_SHAFTS};
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
+use crate::multicore_contact::system::{StepReport, SystemNsc};
 use crate::multicore_contact::Mode;
 use crate::physics::contact_material::{CombineLaw, CompositeNsc, CompositeSmc, CompositionLaws};
+use crate::shaft::{converter::Converter, engine::Engine};
 use std::cell::RefCell;
 
 /// Values of one contact of [`multicore_system_candidates`] before its
@@ -47,6 +52,7 @@ macro_rules! on_system {
         }
     };
 }
+pub(super) use on_system;
 
 fn mode(m: Mode) -> f64 {
     match m {
@@ -228,6 +234,17 @@ pub extern "C" fn multicore_smc_system_contact_map() -> i32 {
     .unwrap_or(-1)
 }
 
+// The record of multicore_nsc_solve_system.
+pub(super) fn solve_record(sys: &SystemNsc, report: &StepReport) -> Vec<f64> {
+    let mut out = vec![
+        report.contacts as f64,
+        report.iterations as f64,
+        report.residual,
+    ];
+    out.extend(sys.velocities());
+    out
+}
+
 /// `SolveSystem` of the NSC system
 /// ([`crate::multicore_contact::system::SystemNsc::solve_system`]): DATA
 /// receives the contact count, iterations and residual, then the velocity of
@@ -237,10 +254,8 @@ pub extern "C" fn multicore_nsc_solve_system(dt: f64) -> i32 {
     SYSTEM
         .with_borrow_mut(|slot| {
             let sys = slot.as_mut()?;
-            let r = sys.solve_system(dt)?;
-            let mut out = vec![r.contacts as f64, r.iterations as f64, r.residual];
-            out.extend(sys.velocities());
-            Some(put(out))
+            let report = sys.solve_system(dt)?;
+            Some(put(solve_record(sys, &report)))
         })
         .unwrap_or(-1)
 }
@@ -556,15 +571,89 @@ pub extern "C" fn multicore_system_set_active_box(smooth: bool) -> bool {
     .is_some()
 }
 
-/// `SetNumThreads` of the collision system, empty in C++ and here. False
-/// without a system.
-#[no_mangle]
-pub extern "C" fn multicore_system_set_num_threads(smooth: bool, threads: usize) -> bool {
-    on_system!(smooth, sys => {
-        sys.collision_mut().set_num_threads(threads);
-        Some(())
+// The points (x, y) of one curve.
+type Curve = Vec<[f64; 2]>;
+
+// A shaft load from DATA by `kind` (see multicore_system_add_shaft_load).
+fn shaft_load_record(kind: u32, first: usize, second: usize) -> Option<ShaftLoad> {
+    let shaft = |v: f64| code(v, MAX_SHAFTS);
+    if first > MAX_CURVE_POINTS || second > MAX_CURVE_POINTS {
+        return None;
+    }
+    // The curves after `head` values.
+    let curves = |d: &[f64], head: usize| -> Option<(Curve, Curve)> {
+        if d.len() != head + 2 * (first + second) {
+            return None;
+        }
+        let mut all: Curve = d[head..].as_chunks::<2>().0.to_vec();
+        let rest = all.split_off(first);
+        Some((all, rest))
+    };
+    DATA.with_borrow(|d| match (kind, &d[..]) {
+        (0, &[a, b, law, p0, p1, p2, p3]) => Some(ShaftLoad::Torque {
+            shafts: [shaft(a)?, shaft(b)?],
+            torque: Modulation::unpack(law, [p0, p1, p2, p3])?,
+        }),
+        (1, &[a, b, stiffness, damping]) => Some(ShaftLoad::Spring {
+            shafts: [shaft(a)?, shaft(b)?],
+            stiffness,
+            damping,
+        }),
+        (2, &[a, b, throttle, ..]) => {
+            let (torque, losses) = curves(d, 3)?;
+            Some(ShaftLoad::Engine(Engine {
+                shafts: [shaft(a)?, shaft(b)?],
+                torque,
+                losses,
+                throttle,
+            }))
+        }
+        (3, &[a, b, c, ..]) => {
+            let (capacity, torque_ratio) = curves(d, 3)?;
+            Some(ShaftLoad::Converter(Converter {
+                shafts: [shaft(a)?, shaft(b)?, shaft(c)?],
+                capacity,
+                torque_ratio,
+            }))
+        }
+        _ => None,
     })
-    .is_some()
+}
+
+/// `Add` of an item that applies torques to shafts
+/// (`SystemNsc::add_shaft_load`) of `kind`, DATA holding: 0
+/// `ChShaftsMotorLoad` (shafts a, b, a modulation kind and its 4 values); 1
+/// `ChShaftsTorsionSpring` (shafts a, b, stiffness, damping); 2
+/// `ChShaftsThermalEngine` (shafts a, b, throttle, `first` points of the
+/// torque curve, `second` points of a loss curve); 3
+/// `ChShaftsTorqueConverter` (shafts a, b, c, `first` points of the capacity
+/// factor, `second` points of the torque ratio), two values per point.
+/// Returns the item index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_system_add_shaft_load(
+    smooth: bool,
+    kind: u32,
+    first: usize,
+    second: usize,
+) -> i32 {
+    on_system!(smooth, sys => sys.add_shaft_load(shaft_load_record(kind, first, second)?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// `Add` of a load to the `ChLoadContainer` of the system
+/// (`SystemNsc::add_body_load`) from the record of `load_add` in
+/// `load_buffer`. Returns its index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_system_add_body_load(smooth: bool) -> i32 {
+    on_system!(smooth, sys => {
+        let (mut load, compiled_quirks) = super::loads::buffered_load()?;
+        if compiled_quirks {
+            // ChLoadBodyBodyTorque keeps the rotation of the loaded body.
+            load.compiled_frame = Some(sys.bodies().get(load.body)?.rotation());
+        }
+        sys.add_body_load(load)
+    })
+    .map_or(-1, |i| i as i32)
 }
 
 /// `ReportProximities` of the collision system, which reports none: DATA

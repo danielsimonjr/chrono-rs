@@ -104,6 +104,10 @@ fn invalid_updates_and_overflow_preserve_the_full_history() {
     assert!(scalar.reset(3.));
     assert!(scalar.set(2., 3.5));
     assert_eq!(scalar.sample(0.), Some([2., 4., 8.]));
+    // ChFunctionSetpoint::Update(x) is empty: another argument changes nothing.
+    let before = scalar;
+    assert_eq!(scalar.sample(7.), Some([2., 4., 8.]));
+    assert_eq!(scalar, before);
 
     let mut position = PositionSetpoint::default();
     assert!(position.set_mode(SetpointMode::SecondOrderHold));

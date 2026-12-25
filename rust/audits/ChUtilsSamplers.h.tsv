@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
-rengine()	54	rust/src/sampling.rs SplitMix64	missing	rust/src/sampling.rs unit tests — Local seeded generator instead of a global std engine; sequences differ from C++.
-sampleTruncatedDist(std::normal_distribution<T>& distribution, T minVal, T maxVal)	65	missing — no truncated normal helper in sampling.rs	missing	missing — No reference.
-struct Types	82	missing — not needed: C++ typedefs	missing	missing — not needed: Vec<Vec3> is used directly.
-typedef Types<double>::PointVector PointVectorD	88	rust/src/sampling.rs grid	missing	rust/src/sampling.rs unit tests — Vec<Vec3> of f64.
-typedef Types<float>::PointVector PointVectorF	89	missing — not needed: single precision variant	missing	missing — not needed: f64 only.
-enum class SamplingType	95	missing — selection is a function choice (grid, poisson, hcp)	createSph.seed({pattern})	rust/tests/fluid_options.mjs — Pattern string grid, hcp or poisson.
+rengine()	54	rust/src/sampling/poisson.rs RandomEngine	createRandomEngine engine.state	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Engine value after every call equal to C++; the caller owns the engine where C++ has one global object.
+sampleTruncatedDist(std::normal_distribution<T>& distribution, T minVal, T maxVal)	65	rust/src/sampling/poisson.rs NormalDistribution::sample_truncated	createRandomEngine engine.sampleTruncated	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — 160 values of double and float equal to C++.
+struct Types	82	rust/src/sampling/poisson.rs PointVector	samplePoints	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — PointVector is the list of points; the active list of the sampler is a Vec in the same order.
+typedef Types<double>::PointVector PointVectorD	88	rust/src/sampling/poisson.rs PointVector	samplePoints	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Points of the double samplers.
+typedef Types<float>::PointVector PointVectorF	89	rust/src/sampling/poisson.rs Sampler::in_single_precision	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Points of the float samplers, widened exactly.
+enum class SamplingType	95	rust/src/sampling/poisson.rs SamplingType	createSampler sampler.samplingType	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — The three kinds.
 REGULAR_GRID	96	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 11 grid cases equal to C++.
-POISSON_DISK	97	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Separation and containment checked; no C++ table.
+POISSON_DISK	97	rust/src/sampling/poisson.rs SamplingType::PoissonDisk	samplePoints({sampler: "poisson"})	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Points equal to C++.
 HCP_PACK	98	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 7 HCP cases equal to C++.
 class ChSampler	103	rust/src/sampling.rs Volume	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Free functions take the center and Volume.
 virtual ~ChSampler()	110	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
@@ -15,32 +15,32 @@ SampleSphere(const ChVector3<T>& center, T radius)	121	rust/src/sampling.rs Volu
 SampleCylinderX(const ChVector3<T>& center, T radius, T halfHeight)	129	rust/src/sampling.rs Volume::Cylinder Axis::X	samplePoints({volume: {cylinder, axis: "x"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Grid and HCP.
 SampleCylinderY(const ChVector3<T>& center, T radius, T halfHeight)	137	rust/src/sampling.rs Volume::Cylinder Axis::Y	samplePoints({volume: {cylinder, axis: "y"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Boundary points on the radius.
 SampleCylinderZ(const ChVector3<T>& center, T radius, T halfHeight)	145	rust/src/sampling.rs Volume::Cylinder Axis::Z	samplePoints({volume: {cylinder, axis: "z"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Cylinders and a disk.
-GetSeparation()	153	missing — spacing is an argument	missing	missing — No sampler object.
-SetSeparation(T separation)	156	missing — spacing is an argument	missing	missing — No sampler object.
-enum VolumeType	159	rust/src/sampling.rs Volume	missing	rust/src/sampling.rs unit tests — Box, sphere and cylinder on three axes.
-ChSampler(T separation)	161	missing — no sampler object	missing	missing — Free functions.
+GetSeparation()	153	rust/src/sampling/poisson.rs Sampler::separation	createSampler sampler.getSeparation	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Before and after a change, three samplers.
+SetSeparation(T separation)	156	rust/src/sampling/poisson.rs Sampler::set_separation	createSampler sampler.setSeparation	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Points after the change against C++.
+enum VolumeType	159	rust/src/sampling.rs Volume	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Volume: box, sphere and three cylinders for all samplers.
+ChSampler(T separation)	161	rust/src/sampling/poisson.rs Sampler::poisson_disk	createSampler	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Sampler::poisson_disk, Sampler::grid and Sampler::hcp replayed.
 Sample(VolumeType t)	165	rust/src/sampling.rs grid	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — One function per method.
-accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Volume::contains	samplePoints	rust/tests/utils_samplers.rs (not named) + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
-SetFuzz()	197	rust/src/sampling.rs Volume::contains	missing	rust/src/sampling.rs unit tests — Same rule, 1e-6 times min(half x, 1), by inspection; no C++ table.
-class ChPDGrid	202	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — Internal background grid uses a hash map.
-ChPDGrid()	206	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-GetDimX()	208	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-GetDimY()	209	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-GetDimZ()	210	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-Resize(int dimX, int dimY, int dimZ)	212	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-SetCellPoint(int i, int j, int k, const Point& p)	219	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-GetCellPoint(int i, int j, int k)	225	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-IsCellEmpty(int i, int j, int k)	227	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-operator()(int i, int j, int k)	234	missing — not needed: internal grid	missing	missing — not needed: internal storage.
-constexpr T Pi	247	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — std::f64::consts::TAU.
-class ChPDSampler	257	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Bridson sampling; random streams do not match the C++ engine.
-ChPDSampler(T separation, int pointsPerIteration = m_ppi_default)	264	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Fixed 30 attempts; points per iteration not configurable.
-SetRandomEngineSeed(unsigned int seed)	272	rust/src/sampling.rs poisson	createSph.seed({seed})	rust/src/sampling.rs unit tests — Seed argument; repeatability checked. C++ seeds a global engine with 0 in the constructor.
-enum Direction2D	275	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — Thin axis chosen in the order z, y, x as in C++.
-ChPDLayerSamplerBox(ChVector3<T> center,	458	missing — layered Poisson box fill not ported	missing	missing — No reference.
+accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Domain::contains	samplePoints	rust/tests/utils_samplers.rs (not named) + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
+SetFuzz()	197	rust/src/sampling.rs Domain::fuzz	createSampler sampler.sample	rust/tests/utils_poisson.rs (not named) + rust/tests/utils_poisson.mjs — The fuzz of each call, by the points of every volume, in double and float.
+class ChPDGrid	202	rust/src/sampling/poisson.rs PdGrid	createPoissonGrid grid.cellPoint	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — PdGrid: cells and dimensions against C++.
+ChPDGrid()	206	rust/src/sampling/poisson.rs PdGrid	createPoissonGrid	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — PdGrid::default is empty.
+GetDimX()	208	rust/src/sampling/poisson.rs PdGrid::dim_x	createPoissonGrid grid.dimensions	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Against C++.
+GetDimY()	209	rust/src/sampling/poisson.rs PdGrid::dim_y	createPoissonGrid grid.dimensions	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Against C++.
+GetDimZ()	210	rust/src/sampling/poisson.rs PdGrid::dim_z	createPoissonGrid grid.dimensions	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Against C++.
+Resize(int dimX, int dimY, int dimZ)	212	rust/src/sampling/poisson.rs PdGrid::resize	createPoissonGrid grid.resize	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Empties the cells; compiled_quirks keeps the list as in C++.
+SetCellPoint(int i, int j, int k, const Point& p)	219	rust/src/sampling/poisson.rs PdGrid::set_cell_point	createPoissonGrid grid.setCellPoint	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Refused outside the grid.
+GetCellPoint(int i, int j, int k)	225	rust/src/sampling/poisson.rs PdGrid::cell_point	createPoissonGrid grid.cellPoint	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Against C++.
+IsCellEmpty(int i, int j, int k)	227	rust/src/sampling/poisson.rs PdGrid::is_cell_empty	createPoissonGrid grid.isCellEmpty	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Inside and outside the grid against C++.
+operator()(int i, int j, int k)	234	rust/src/sampling/poisson.rs PdGrid::cell_point	createPoissonGrid grid.cellPoint	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — The point and the empty flag in one value.
+constexpr T Pi	247	rust/src/sampling/poisson.rs Sampler::sample	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — The angles of the neighbours, by the points.
+class ChPDSampler	257	rust/src/sampling/poisson.rs Sampler::poisson_disk	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — 32 Poisson calls equal to C++ in order.
+ChPDSampler(T separation, int pointsPerIteration = m_ppi_default)	264	rust/src/sampling/poisson.rs Sampler::poisson_disk	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — 30 and 5 attempts.
+SetRandomEngineSeed(unsigned int seed)	272	rust/src/sampling/poisson.rs RandomEngine	createRandomEngine engine.seed	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Five seeds, and 0 of the constructor.
+enum Direction2D	275	rust/src/sampling/poisson.rs Sampler::sample	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Planes across X, Y and Z against C++.
+ChPDLayerSamplerBox(ChVector3<T> center,	458	rust/src/sampling/poisson.rs poisson_layers	samplePoissonLayers	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — 273 points in double and float.
 class ChGridSampler	491	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Spacing adjusted to reach both faces.
 ChGridSampler(T separation)	496	rust/src/sampling.rs grid	samplePoints({separation: s})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Scalar spacing expands to three components.
 ChGridSampler(const ChVector3<T>& separation)	497	rust/src/sampling.rs grid	samplePoints({separation: [sx, sy, sz]})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Uneven spacing case.
-SetSeparation(T separation) override	500	missing — spacing is an argument	missing	missing — No sampler object.
+SetSeparation(T separation) override	500	rust/src/sampling/poisson.rs Sampler::set_separation	createSampler sampler.setSeparation	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Sampler::separation follows; compiled_quirks keeps the first value as in C++.
 class ChHCPSampler	541	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Lattice offsets dy/3 and dx/2.
 ChHCPSampler(T separation)	546	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp", separation})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Spacing argument.

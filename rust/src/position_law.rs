@@ -3,7 +3,7 @@
 
 use crate::{
     functions::Sample,
-    line_path::LinePath,
+    line_path::{LinePath, Piece},
     line_spline::{Line, LineBSpline},
     math::Vec3,
     nurbs::Nurbs,
@@ -142,6 +142,13 @@ impl TangentLine for Nurbs {
 impl TangentLine for LinePath {
     fn tangent(&self, t: f64) -> Option<Vec3> {
         LinePath::tangent(self, t)
+    }
+}
+
+impl TangentLine for Piece {
+    /// ChLineSegment and ChLineArc have the difference of ChLine::GetTangent.
+    fn tangent(&self, t: f64) -> Option<Vec3> {
+        self.finite_tangent(t)
     }
 }
 

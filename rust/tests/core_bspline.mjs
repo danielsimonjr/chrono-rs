@@ -57,6 +57,17 @@ for (const [id, curve] of curves.entries()) {
     }
 }
 
+// GetBasisTool: the weights of the basis on the control ordinates are the reference value.
+for (const [id, curve] of curves.entries()) {
+    const basis = await curve.basisTool();
+    for (let i = 2; i < 18; ++i) {
+        const row = rows[id * 21 + i];
+        const { first, rows: weights } = basis.evaluate(row[1], 1);
+        for (const order of [0, 1])
+            close(weights[order].reduce((sum, w, k) => sum + w * curve.controlPoints[first + k], 0), row[order + 2]);
+    }
+}
+
 const linear = curves[0], jump = curves[6];
 assert.deepEqual([...linear.knots], [0, 0, 0.25, 0.5, 0.75, 1, 1]);
 linear.controlPoints.fill(0);

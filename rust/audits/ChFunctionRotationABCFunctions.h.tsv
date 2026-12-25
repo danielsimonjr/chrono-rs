@@ -5,13 +5,13 @@ ChFunctionRotationABCFunctions(const ChFunctionRotationABCFunctions& other)	35	m
 ~ChFunctionRotationABCFunctions()	36	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 Clone()	39	missing — n/a: copy of a value type; Clone of RotationAngles (rust/src/rotation_law.rs).	missing — n/a: copy of a value type; Clone of RotationAngles (rust/src/rotation_law.rs).	missing — n/a: copy of a value type; Clone of RotationAngles (rust/src/rotation_law.rs).
 SetFunctionAngleA(std::shared_ptr<ChFunction> angle_function)	43	rust/src/rotation_law.rs RotationAngles::new	createRotationAngles options.a	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — First angle in radians.
-GetFunctionAngleA()	46	missing	missing	missing — not needed: the caller keeps the angle closure.
+GetFunctionAngleA()	46	rust/src/chrono_archive/functions/law.rs RotationLaw::function_angle_a	loadFunctionArchive law.functionAngleA	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The archived sine, ramp and polynomial.
 SetFunctionAngleB(std::shared_ptr<ChFunction> angle_function)	50	rust/src/rotation_law.rs RotationAngles::new	createRotationAngles options.b	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Second angle in radians.
-GetFunctionAngleB()	53	missing	missing	missing — not needed: the caller keeps the angle closure.
+GetFunctionAngleB()	53	rust/src/chrono_archive/functions/law.rs RotationLaw::function_angle_b	loadFunctionArchive law.functionAngleB	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The archived sine, ramp and polynomial.
 SetFunctionAngleC(std::shared_ptr<ChFunction> angle_function)	57	rust/src/rotation_law.rs RotationAngles::new	createRotationAngles options.c	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Third angle in radians.
-GetFunctionAngleC()	60	missing	missing	missing — not needed: the caller keeps the angle closure.
+GetFunctionAngleC()	60	rust/src/chrono_archive/functions/law.rs RotationLaw::function_angle_c	loadFunctionArchive law.functionAngleC	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The archived sine, ramp and polynomial.
 SetRotationRepresentation(const RotRepresentation rot_rep)	64	rust/src/rotation.rs AngleSequence	createRotationAngles options.sequence	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — ZXZ, ZXY, ZYX and XYZ. The enum admits no other value, where C++ throws.
-GetRotationRepresentation()	67	missing	missing	missing — The sequence is private and has no getter.
+GetRotationRepresentation()	67	rust/src/chrono_archive/functions/law.rs RotationLaw::rotation_representation	loadFunctionArchive law.rotationRepresentation	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — CARDAN_ANGLES_ZYX.
 GetQuat(double s)	70	rust/src/rotation_law.rs RotationAngles::orientation	createRotationAngles.orientation	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — QuatFromAngleSet of the three angles.
-ArchiveOut(ChArchiveOut& archive_out)	73	missing	missing	missing — No archive of angle-set rotations.
-ArchiveIn(ChArchiveIn& archive_in)	76	missing	missing	missing — No archive of angle-set rotations.
+ArchiveOut(ChArchiveOut& archive_out)	73	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::write_json, FunctionLaw::write_binary	loadFunctionArchive law.json	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The text and the stream of the compiled class, byte for byte.
+ArchiveIn(ChArchiveIn& archive_in)	76	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::read_json, FunctionLaw::read_binary	loadFunctionArchive	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The compiled text and stream, sampled as the compiled object.

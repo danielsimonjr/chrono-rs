@@ -60,6 +60,31 @@ pub struct ConvexBody {
     pub rotation: Quat,
 }
 
+impl Default for ConvexBody {
+    /// `ConvexBase()` and `ConvexShapeCustom()`: type 0, a sphere, of radius
+    /// zero at the origin. No routine takes it before it has a radius.
+    fn default() -> Self {
+        Self {
+            shape: ConvexShape::Sphere { radius: 0. },
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        }
+    }
+}
+
+impl ConvexShape {
+    /// `ConvexShapeTetrahedron(indices, nodes)`: the four nodes that
+    /// `TetIndex()` selects from `TetNodes()` (global, m). None for an index
+    /// out of range or a node that is not finite.
+    pub fn tetrahedron(indices: [usize; 4], nodes: &[Vec3]) -> Option<Self> {
+        let mut v = [Vec3::ZERO; 4];
+        for (v, i) in v.iter_mut().zip(indices) {
+            *v = *nodes.get(i).filter(|p| p.is_finite())?;
+        }
+        Some(Self::Tetrahedron(v))
+    }
+}
+
 /// One contact in the order PRIMS writes it. The normal points from the
 /// first shape to the second, except for a box and a triangle, where it
 /// points from the triangle to the box; a negative depth is a penetration.
@@ -212,48 +237,118 @@ pub(super) fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     n / length(n)
 }
 
-// Ericson's closest point on a triangle. True if the point is on an edge or
-// a vertex, false if it is inside the face.
-fn snap_to_triangle(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> (bool, Vec3) {
+/// Projection of a point on a triangle, `snap_to_triangle_bary`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TriangleSnap {
+    /// True on an edge or a vertex, false inside the face.
+    pub on_edge: bool,
+    /// Closest point of the triangle (m).
+    pub point: Vec3,
+    /// Weights of the vertices A, B and C: `point = x A + y B + z C`.
+    pub barycentric: Vec3,
+}
+
+// Ericson's closest point on a triangle (snap_to_triangle and
+// snap_to_triangle_bary, which differ in the weights only).
+fn snap(a: Vec3, b: Vec3, c: Vec3, p: Vec3, quirks: bool) -> TriangleSnap {
+    let edge = |point, x, y, z| TriangleSnap {
+        on_edge: true,
+        point,
+        barycentric: Vec3::new(x, y, z),
+    };
     let ab = b - a;
     let ac = c - a;
     let ap = p - a;
     let d1 = ab.dot(ap);
     let d2 = ac.dot(ap);
     if d1 <= 0. && d2 <= 0. {
-        return (true, a);
+        return edge(a, 1., 0., 0.);
     }
     let bp = p - b;
     let d3 = ab.dot(bp);
     let d4 = ac.dot(bp);
     if d3 >= 0. && d4 <= d3 {
-        return (true, b);
+        return edge(b, 0., 1., 0.);
     }
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0. && d1 >= 0. && d3 <= 0. {
         let v = d1 / (d1 - d3);
-        return (true, a + v * ab);
+        return edge(a + v * ab, 1. - v, v, 0.);
     }
     let cp = p - c;
     let d5 = ab.dot(cp);
     let d6 = ac.dot(cp);
     if d6 >= 0. && d5 <= d6 {
-        return (true, c);
+        return edge(c, 0., 0., 1.);
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0. && d2 >= 0. && d6 <= 0. {
         let w = d2 / (d2 - d6);
-        return (true, a + w * ac);
+        return edge(a + w * ac, 1. - w, 0., w);
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0. && (d4 - d3) >= 0. && (d5 - d6) >= 0. {
         let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return (true, b + w * (c - b));
+        return edge(b + w * (c - b), 0., 1. - w, w);
     }
     let denom = 1. / (va + vb + vc);
     let v = vb * denom;
     let w = vc * denom;
-    (false, a + v * ab + w * ac)
+    TriangleSnap {
+        on_edge: false,
+        point: a + v * ab + w * ac,
+        barycentric: if quirks {
+            Vec3::new(v, w, 1. - v - w)
+        } else {
+            Vec3::new(1. - v - w, v, w)
+        },
+    }
+}
+
+fn snap_to_triangle(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> (bool, Vec3) {
+    let s = snap(a, b, c, p, false);
+    (s.on_edge, s.point)
+}
+
+/// `snap_to_triangle_bary`: the point of a triangle closest to `p`, with its
+/// barycentric coordinates in the order of the vertices. Inside the face C++
+/// returns `(v, w, u)` with `p = u A + v B + w C`
+/// (ChCollisionUtilsMPR.cpp:172), against its own comment and its edge and
+/// vertex branches; `compiled_quirks` gives that order. None when an input
+/// or the result is not finite.
+pub fn snap_to_triangle_bary(
+    triangle: [Vec3; 3],
+    p: Vec3,
+    compiled_quirks: bool,
+) -> Option<TriangleSnap> {
+    let [a, b, c] = triangle;
+    if !(p.is_finite() && triangle.iter().all(|x| x.is_finite())) {
+        return None;
+    }
+    let s = snap(a, b, c, p, compiled_quirks);
+    (s.point.is_finite() && s.barycentric.is_finite()).then_some(s)
+}
+
+/// `FindTriIndex`: the face of a tetrahedron closest to `p` and the
+/// barycentric coordinates of the closest point on it. Face k leaves out the
+/// k-th node and keeps the others in order; the first of equal distances
+/// wins. The coordinates follow [`snap_to_triangle_bary`], as does None.
+pub fn find_tri_index(p: Vec3, nodes: [Vec3; 4], compiled_quirks: bool) -> Option<(usize, Vec3)> {
+    let [i, j, k, l] = nodes;
+    let mut best = f64::MAX;
+    let mut found = None;
+    for (face, t) in [[j, k, l], [i, k, l], [i, j, l], [i, j, k]]
+        .into_iter()
+        .enumerate()
+    {
+        let s = snap_to_triangle_bary(t, p, compiled_quirks)?;
+        let d = p - s.point;
+        if d.dot(d) < best {
+            best = d.dot(d);
+            found = Some((face, s.barycentric));
+        }
+    }
+    found
 }
 
 pub(super) fn point_in_triangle(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> bool {
@@ -319,6 +414,24 @@ fn box_farthest_corner(h: Vec3, dir: Vec3) -> Vec3 {
     )
 }
 
+/// `box_closest_corner`: the corner of a box of half-dimensions `h` that is
+/// farthest along `dir`, in the box frame. A zero component takes the
+/// negative side.
+pub fn box_closest_corner(h: Vec3, dir: Vec3) -> Vec3 {
+    box_farthest_corner(h, -dir)
+}
+
+/// `get_face_normal`: the outward normal of the box face that holds
+/// `on_face`, for the feature code 1 (X face), 2 (Y) or 4 (Z). A zero
+/// coordinate counts as the negative side. None for another code, on which
+/// C++ asserts.
+pub fn get_face_normal(on_face: Vec3, code: u32) -> Option<Vec3> {
+    let axis = [1, 2, 4].iter().position(|&c| c == code)?;
+    let mut normal = Vec3::ZERO;
+    normal[axis] = if on_face[axis] > 0. { 1. } else { -1. };
+    Some(normal)
+}
+
 fn snap_to_box_face(h: Vec3, on_box: Vec3, code: u32, p: Vec3) -> Vec3 {
     let side = (code >> 1) as usize;
     let mut r = p;
@@ -377,15 +490,13 @@ fn point_vs_face(
     if p[inext].abs() > h[inext] || p[iprev].abs() > h[iprev] {
         return None;
     }
-    let sign = if on_face[i] > 0. { 1. } else { -1. };
-    let dist = sign * p[i] - h[i];
+    let normal = get_face_normal(on_face, code)?;
+    let dist = normal[i] * p[i] - h[i];
     if dist > separation {
         return None;
     }
     let mut result = p;
-    result[i] = sign * h[i];
-    let mut normal = Vec3::ZERO;
-    normal[i] = sign;
+    result[i] = normal[i] * h[i];
     Some((result, normal, dist))
 }
 
@@ -1299,52 +1410,54 @@ fn primitive(shape: &ConvexShape) -> ConvexShape {
 }
 
 pub(super) fn valid(body: &ConvexBody) -> bool {
+    body.position.is_finite() && unit(body.rotation) && valid_shape(&body.shape)
+}
+
+pub(super) fn valid_shape(shape: &ConvexShape) -> bool {
     let pos = |x: f64| x.is_finite() && x > 0.;
     let non_neg = |x: f64| x.is_finite() && x >= 0.;
     // A zero half-dimension gives box edges of zero length (NaN in box_box).
     let half = |h: Vec3| pos(h.x) && pos(h.y) && pos(h.z);
-    body.position.is_finite()
-        && unit(body.rotation)
-        && match body.shape {
-            ConvexShape::Sphere { radius } => pos(radius),
-            ConvexShape::Ellipsoid { semi_axes: h } => pos(h.x) && pos(h.y) && pos(h.z),
-            ConvexShape::Cone {
-                radius,
-                half_height,
-            } => pos(radius) && pos(half_height),
-            ConvexShape::ConvexHull(ref p) => {
-                !p.is_empty() && p.len() <= MAX_HULL_POINTS && p.iter().all(|x| x.is_finite())
-            }
-            ConvexShape::Tetrahedron(ref v) => v.iter().all(|x| x.is_finite()),
-            ConvexShape::Capsule {
-                radius,
-                half_length,
-            }
-            | ConvexShape::Cylinder {
-                radius,
-                half_length,
-            } => pos(radius) && non_neg(half_length),
-            ConvexShape::RoundedCylinder {
-                radius,
-                half_length,
-                sweep,
-            } => {
-                pos(sweep)
-                    && pos(radius)
-                    && non_neg(half_length)
-                    && radius >= sweep
-                    && half_length >= sweep
-            }
-            ConvexShape::Box { half: h } => half(h),
-            ConvexShape::RoundedBox { half: h, sweep } => {
-                pos(sweep) && half(h) && h.x >= sweep && h.y >= sweep && h.z >= sweep
-            }
-            ConvexShape::Triangle(ref v) => {
-                let n = (v[1] - v[0]).cross(v[2] - v[0]);
-                v.iter().all(|p| p.is_finite()) && n.dot(n) > 0. && n.dot(n).is_finite()
-            }
-            ConvexShape::Other => true,
+    match *shape {
+        ConvexShape::Sphere { radius } => pos(radius),
+        ConvexShape::Ellipsoid { semi_axes: h } => pos(h.x) && pos(h.y) && pos(h.z),
+        ConvexShape::Cone {
+            radius,
+            half_height,
+        } => pos(radius) && pos(half_height),
+        ConvexShape::ConvexHull(ref p) => {
+            !p.is_empty() && p.len() <= MAX_HULL_POINTS && p.iter().all(|x| x.is_finite())
         }
+        ConvexShape::Tetrahedron(ref v) => v.iter().all(|x| x.is_finite()),
+        ConvexShape::Capsule {
+            radius,
+            half_length,
+        }
+        | ConvexShape::Cylinder {
+            radius,
+            half_length,
+        } => pos(radius) && non_neg(half_length),
+        ConvexShape::RoundedCylinder {
+            radius,
+            half_length,
+            sweep,
+        } => {
+            pos(sweep)
+                && pos(radius)
+                && non_neg(half_length)
+                && radius >= sweep
+                && half_length >= sweep
+        }
+        ConvexShape::Box { half: h } => half(h),
+        ConvexShape::RoundedBox { half: h, sweep } => {
+            pos(sweep) && half(h) && h.x >= sweep && h.y >= sweep && h.z >= sweep
+        }
+        ConvexShape::Triangle(ref v) => {
+            let n = (v[1] - v[0]).cross(v[2] - v[0]);
+            v.iter().all(|p| p.is_finite()) && n.dot(n) > 0. && n.dot(n).is_finite()
+        }
+        ConvexShape::Other => true,
+    }
 }
 
 /// `ChNarrowphase::PRIMSCollision` for two posed shapes. Returns None for

@@ -7,7 +7,16 @@ use crate::{
 };
 use std::{cell::RefCell, collections::BTreeMap};
 
+mod class_table;
+mod law;
+mod law_archive;
 mod library;
+pub use class_table::{function_class, Family, FunctionClass, FUNCTION_CLASSES};
+pub use law::{
+    FunctionLaw, PositionLaw, RotationLaw, ScalarLaw, SegmentLine, SharedLaw, MAX_LAW_DEPTH,
+    MAX_SAMPLES, MAX_SAMPLE_WORK, MAX_TABLE_WORK, MAX_WORK,
+};
+pub use law_archive::{FunctionArchiveOptions, MAX_TABLE_VALUES};
 pub use library::FunctionLibrary;
 
 // References can extend a path beyond the JSON parser's own depth limit.

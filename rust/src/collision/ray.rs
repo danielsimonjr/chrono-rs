@@ -33,6 +33,14 @@ pub struct RayHit {
     pub fraction: f64,
 }
 
+/// The counters of a `ChRayTest`, which run on over its rays: grid bins
+/// visited (`num_bin_tests`) and shapes tested in them (`num_shape_tests`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RayCounts {
+    pub bins: u64,
+    pub shapes: u64,
+}
+
 fn length2(v: Vec3) -> f64 {
     v.dot(v)
 }
@@ -366,7 +374,26 @@ pub fn ray_hit(
     end: Vec3,
     compiled_quirks: bool,
 ) -> Option<RayHit> {
+    let mut counts = RayCounts::default();
+    ray_hit_counted(system, state, start, end, compiled_quirks, &mut counts)
+}
+
+/// [`ray_hit`] that adds the work of the ray to `counts` (`GetNumBinTests`,
+/// `GetNumShapeTests`), for a miss as well. The documented traversal can
+/// visit more bins than the compiled one, which stops at the first bin with
+/// a hit. None, uncounted, for the outcome of a system with other shapes.
+pub fn ray_hit_counted(
+    system: &CollisionSystem,
+    state: &CollisionOutcome,
+    start: Vec3,
+    end: Vec3,
+    compiled_quirks: bool,
+    counts: &mut RayCounts,
+) -> Option<RayHit> {
     let grid = state.grid.as_ref()?;
+    if state.shape_position.len() != system.shapes().len() {
+        return None;
+    }
     if grid.entries.is_empty() || !(start.is_finite() && end.is_finite()) || start == end {
         return None;
     }
@@ -419,7 +446,9 @@ pub fn ray_hit(
     for _ in 0..bins.iter().sum::<i64>() {
         let index = hash_index(bin, grid.bins_per_axis);
         let mut last = None;
+        counts.bins += 1;
         for &(_, shape) in range(index) {
+            counts.shapes += 1;
             last = Some(shape);
             if tester.check_shape(shape, start, end, &mut normal, &mut d2) {
                 best = Some((shape, normal));

@@ -1,26 +1,26 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionSystem	41	rust/src/physics.rs System	createSystem	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Rigid collision is integrated with the dynamics system.
-enum class Type	44	missing	missing	missing — No standalone collision engine interface.
-BULLET	45	missing	missing	missing — No standalone collision engine interface.
-MULTICORE	46	missing	missing	missing — No standalone collision engine interface.
+enum class Type	44	rust/src/collision/query.rs CollisionSystemType	createCollisionSystem type	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — type_and_proximities_match_cpp
+BULLET	45	rust/src/collision/query.rs CollisionSystemType::Bullet	createCollisionSystemArchive	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — archives_match_cpp; the detection of physics::System.
+MULTICORE	46	rust/src/collision/query.rs CollisionSystemType::Multicore	createCollisionSystem type	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — type_and_proximities_match_cpp
 ~ChCollisionSystem()	49	rust/src/physics.rs System	createSystem	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Lifetime follows the owning world.
-GetType()	52	missing	missing	missing — No standalone collision engine interface.
-IsInitialized()	55	missing — No separate collision object	missing — No separate collision object	missing — physics::System has no uninitialized state to report.
+GetType()	52	rust/src/collision/query.rs CollisionSystem::system_type	createCollisionSystem type	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — type_and_proximities_match_cpp
+IsInitialized()	55	missing — n/a: solver hook done by rust/src/physics.rs System::add_body; there is no state before Initialize	missing — n/a: solver hook done by rust/src/physics.rs System::add_body; there is no state before Initialize	missing — n/a: solver hook done by rust/src/physics.rs System::add_body; there is no state before Initialize
 Initialize()	59	missing — n/a: solver hook done by rust/src/physics.rs System::add_body	missing — n/a: solver hook done by rust/src/physics.rs System::add_body	missing — n/a: solver hook done by rust/src/physics.rs System::add_body
 BindAll()	64	missing — n/a: solver hook done by rust/src/physics.rs System::add_body	missing — n/a: solver hook done by rust/src/physics.rs System::add_body	missing — n/a: solver hook done by rust/src/physics.rs System::add_body
 BindItem(item)	69	rust/src/physics.rs System::add_body	addBody	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Body geometry only, with no separate binding handle.
-UnbindItem(item)	72	missing	missing	missing — No standalone collision engine interface.
-Clear()	75	missing	missing	missing — No standalone collision engine interface.
+UnbindItem(item)	72	rust/src/collision/query.rs CollisionSystem::remove + rust/src/physics/remove.rs System::remove_body	createCollisionSystem remove + createSystem removeBody	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — removal_equals_a_system_without_the_body; rust/tests/core_remove.rs replays C++ for the Bullet side.
+Clear()	75	rust/src/collision/query.rs CollisionSystem::clear + rust/src/physics/remove.rs System::remove_all_bodies	createCollisionSystem clear	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — model_edits_match_cpp
 Add(model)	78	rust/src/physics.rs System::add_body	addBody	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Single rigid shape supplied during body construction.
-Remove(model)	81	missing	missing	missing — No standalone collision engine interface.
+Remove(model)	81	rust/src/collision/query.rs CollisionSystem::remove + rust/src/physics/remove.rs System::remove_body	createCollisionSystem remove + createSystem removeBody	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — removal_equals_a_system_without_the_body
 PreProcess()	84	missing — n/a: solver hook done by rust/src/physics.rs System::step	missing — n/a: solver hook done by rust/src/physics.rs System::step	missing — n/a: solver hook done by rust/src/physics.rs System::step
 Run()	88	rust/src/physics.rs System::step	step	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs (not named) — Refresh contacts as part of stepping. No standalone detection pass here.
 PostProcess()	91	missing — n/a: solver hook done by rust/src/physics.rs System::step	missing — n/a: solver hook done by rust/src/physics.rs System::step	missing — n/a: solver hook done by rust/src/physics.rs System::step
 GetBoundingBox()	94	rust/src/physics/collision_bounds.rs System::collision_bounds	collisionBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Fresh bounds only. Retained proxy expansion is excluded.
-GetTimerCollisionBroad()	97	missing	missing	missing — No equivalent collision engine query or hook.
-GetTimerCollisionNarrow()	100	missing	missing	missing — No equivalent collision engine query or hook.
-ResetTimers()	103	missing	missing	missing — No equivalent collision engine query or hook.
-SetNumThreads(nthreads)	107	missing	missing	missing — No equivalent collision engine query or hook.
+GetTimerCollisionBroad()	97	rust/src/collision/query.rs CollisionTimers.broad	createCollisionSystem timers	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — timers_cover_the_two_stages
+GetTimerCollisionNarrow()	100	rust/src/collision/query.rs CollisionTimers.narrow	createCollisionSystem timers	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — timers_cover_the_two_stages
+ResetTimers()	103	rust/src/collision/query.rs CollisionTimers::reset	createCollisionSystem resetTimers	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — timers_cover_the_two_stages
+SetNumThreads(nthreads)	107	rust/src/collision/system.rs CollisionSystem::set_num_threads	createMulticoreSystem setNumThreads	rust/tests/multicore_callbacks.rs + rust/tests/multicore_callbacks.mjs — threads_and_proximities_change_nothing
 ReportContacts(container)	114	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Last completed step, read-only.
 ReportProximities(container)	121	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Explicit reporting tree sampled at current poses.
 class ChApi BroadphaseCallback	125	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
@@ -51,8 +51,8 @@ VIS_None	197	rust/src/physics/collision_draw.rs System::visualize	visualize	rust
 VIS_Shapes	198	rust/src/physics/collision_draw.rs VIS_SHAPES	collisionLines	rust/tests/primitive_debug.rs + rust/tests/primitive_debug.mjs — Sphere, box, capsule and cylinder outlines. Triangle meshes use the paired mesh_manifolds tests.
 VIS_Aabb	199	rust/src/physics/collision_draw.rs VIS_AABB	collisionLines	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — 12 edges per scalar AABB with contact breaking threshold.
 VIS_Contacts	200	rust/src/physics/collision_draw.rs VIS_CONTACTS	collisionLines	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — Reported witnesses. No separated internal Bullet points.
-VIS_MAX_MODES	201	missing	missing	missing — Visual models and contact exports are separate from the debug drawing callback.
+VIS_MAX_MODES	201	rust/src/collision/query.rs VIS_MAX_MODES	createCollisionSystem visualize	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — debug_lines_match_cpp: 5, one past the last single flag.
 Visualize(flags)	208	rust/src/physics/collision_draw.rs System::visualize	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Registered modes accumulate as in ChCollisionSystemBullet.
-ArchiveOut(archive_out)	211	missing	missing	missing — Native checkpoints omit C++ collision system records.
-ArchiveIn(archive_in)	214	missing	missing	missing — Native checkpoints omit C++ collision system records.
-SetSystem(sys)	217	missing — No separate collision object	missing — No separate collision object	missing — physics::System owns its collision state.
+ArchiveOut(archive_out)	211	rust/src/collision/query.rs CollisionSystemType::to_archive	createCollisionSystemArchive write	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — archives_match_cpp
+ArchiveIn(archive_in)	214	rust/src/collision/query.rs CollisionSystemType::from_archive	createCollisionSystemArchive parse	rust/tests/collision_queries.rs + rust/tests/collision_queries.mjs — archives_match_cpp
+SetSystem(sys)	217	missing — n/a: solver hook done by rust/src/physics.rs System, which owns its collision state	missing — n/a: solver hook done by rust/src/physics.rs System, which owns its collision state	missing — n/a: solver hook done by rust/src/physics.rs System, which owns its collision state
