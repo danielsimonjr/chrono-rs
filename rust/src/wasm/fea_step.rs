@@ -25,6 +25,7 @@ use crate::{
         Section as Placement,
     },
     beam_ancf, beam_ancf_3243, beam_ancf_3333,
+    chrono_io::checkpoint_block::{CheckpointEntry, CheckpointReader, CheckpointWriter},
     fea::contact::mesh_surface::MeshFace,
     fea::step::{AncfCable, AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
     math::{Frame, Quat, Vec3},
@@ -1024,10 +1025,11 @@ pub extern "C" fn fea_step_residual() -> usize {
 }
 
 /// Write a vector of the state functions of `ChMesh` and return its length, 0 for a refusal. `kind`: 0 the numbers of
-/// position and velocity coordinates, nodes, elements, contact surfaces, force calls and matrix calls; 1 the positions
-/// and then the velocities; 2 the accelerations; 3 the applied forces times `c`; 4 `c M w` for the input `w`; 5 `c` times
+/// position and velocity coordinates, nodes, elements, contact surfaces, force calls, matrix calls and whether a
+/// checkpoint can hold the state; 1 the positions and then the velocities; 2 the accelerations; 3 the applied forces times `c`; 4 `c M w` for the input `w`; 5 `c` times
 /// the lumped mass, then the lumping error; 6 the mass, its center and its inertia; 7 the positions of the input moved
-/// by the increment behind them; 8 the increment to the first positions of the input from the second ones.
+/// by the increment behind them; 8 the increment to the first positions of the input from the second ones; 9 the entries of
+/// the block of the internal state (`SaveInternalState`).
 #[no_mangle]
 pub extern "C" fn fea_step_vector(kind: u32, c: f64) -> usize {
     let input = input();
@@ -1053,6 +1055,7 @@ pub extern "C" fn fea_step_vector(kind: u32, c: f64) -> usize {
                     surfaces,
                     forces,
                     matrices,
+                    usize::from(mesh.supports_checkpoint()),
                 ]
                 .map(|n| n as f64)
                 .to_vec()
@@ -1087,13 +1090,28 @@ pub extern "C" fn fea_step_vector(kind: u32, c: f64) -> usize {
                 let (to, x) = split(nx, 2 * nx)?;
                 mesh.state_increment(to, x)?
             }
+            9 => {
+                let mut writer = CheckpointWriter::default();
+                let saved = mesh.save_internal_state(&mut writer);
+                saved.ok_or(Error::NumericalFailure)?;
+                let number = |e: &CheckpointEntry| match e {
+                    CheckpointEntry::Number(v) => Ok(*v),
+                    CheckpointEntry::Bytes(_) => Err(Error::NumericalFailure),
+                };
+                writer
+                    .entries()
+                    .iter()
+                    .map(number)
+                    .collect::<Result<_, _>>()?
+            }
             _ => return Err(Error::InvalidInput),
         }))
     })
     .unwrap_or(0)
 }
 
-/// Set the positions and velocities of all free nodes from the input (`kind` 0), or their accelerations (1).
+/// Set the positions and velocities of all free nodes from the input (`kind` 0), their accelerations (1), or the internal
+/// state of the mesh from the entries of its block (2, `LoadInternalState`).
 #[no_mangle]
 pub extern "C" fn fea_step_scatter(kind: u32) -> bool {
     let values = input();
@@ -1106,6 +1124,12 @@ pub extern "C" fn fea_step_scatter(kind: u32) -> bool {
             mesh.set_state(&values[..nx], &values[nx..])
         }
         1 => mesh.set_accelerations(&values),
+        2 => {
+            let entries = values.iter().map(|&v| CheckpointEntry::Number(v)).collect();
+            let mut reader = CheckpointReader::new(entries);
+            mesh.load_internal_state(&mut reader)
+                .map_err(|_| Error::InvalidInput)
+        }
         _ => Err(Error::InvalidInput),
     })
     .is_ok()

@@ -684,6 +684,20 @@ impl Hexa3813 {
 }
 
 impl Element for Hexa3813 {
+    /// `m_stock_alpha_EAS`: rows, columns and the nine enhanced parameters.
+    fn internal_state(&self) -> Vec<f64> {
+        [&[9., 1.], &self.alpha[..]].concat()
+    }
+
+    fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        match block.split_first_chunk() {
+            Some((&[9., 1.], alpha)) => {
+                self.set_eas_parameters(alpha.try_into().map_err(|_| Error::InvalidInput)?)
+            }
+            _ => Err(Error::InvalidInput),
+        }
+    }
+
     fn surface_element(&self, ids: &[usize]) -> SurfaceElement {
         ids.first_chunk()
             .map_or(SurfaceElement::Other, |n| SurfaceElement::Hexahedron(*n))

@@ -25,6 +25,7 @@ use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
 mod accumulators;
+mod checkpoint;
 mod contact;
 mod joined;
 mod state;
@@ -320,6 +321,20 @@ pub trait Element {
     /// [`Mesh::new_mixed`]).
     fn slot_dofs(&self, _slot: usize) -> usize {
         self.node_dofs()
+    }
+    /// The numbers of the checkpoint block of the element (`ChElementBase::SaveInternalState`): the state that the
+    /// coordinates of its nodes do not give. Empty by default.
+    fn internal_state(&self) -> Vec<f64> {
+        Vec::new()
+    }
+    /// Load a block of [`Element::internal_state`] (`ChElementBase::LoadInternalState`). A refusal leaves the element as it
+    /// was; the default refuses every block with numbers.
+    fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        if block.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput)
+        }
     }
     /// The faces that a `ChMeshSurface` finds on the element with the nodes `ids`; none by default.
     fn surface_element(&self, _ids: &[usize]) -> SurfaceElement {

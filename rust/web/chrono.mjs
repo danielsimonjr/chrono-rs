@@ -3505,7 +3505,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const methods = mixedMeshMethods(wasm);
             return Object.fromEntries(["node", "setNodeState", "nodeAcceleration", "setLoad", "reaction", "residual", "contacts",
                 "contactForce", "bodyLoadOutput", "setCompiledQuirks", "counts", "resetCallCounts", "state", "setState", "accelerations",
-                "setAccelerations", "incrementState", "stateIncrement", "addAccumulators", "addAccumulator", "emptyAccumulators",
+                "setAccelerations", "supportsCheckpoint", "internalState", "loadInternalState", "incrementState", "stateIncrement", "addAccumulators", "addAccumulator", "emptyAccumulators",
                 "accumulate", "addMeshSurface", "meshSurface",
                 "meshSurfaceCount", "meshSurfaces", "clearMeshSurfaces", "contactSurface", "contactSurfaces", "appliedForces", "massProduct", "lumpedMass",
                 "massProperties"].map(name => [name, (...values) => {
@@ -20175,6 +20175,15 @@ function mixedMeshMethods(wasm) {
         meshSurface(surface) {
             const d = Array.from(read(wasm.fea_step_surface(0, surface)));
             check(d.length > 0);
+        // SupportsCheckpoint, and the entries of the block of SaveInternalState: with state() and accelerations() they restart
+        // a mesh with the same nodes and elements. loadInternalState comes after setState and setAccelerations; it refuses the
+        // block of another mesh and then changes nothing.
+        supportsCheckpoint: () => read(wasm.fea_step_vector(0, 0))[7] === 1,
+        internalState: () => read(wasm.fea_step_vector(9, 0)),
+        loadInternalState(entries) {
+            write(Array.from(entries));
+            check(wasm.fea_step_scatter(2));
+        },
             return Array.from({ length: (d.length - 1) / 3 }, (_, k) => {
                 const [kind, element, face] = d.slice(1 + 3 * k);
                 return kind === 2 ? { kind: "shell", element } : { kind: FEA_MESH_FACE_KINDS[kind], element, face };

@@ -403,6 +403,7 @@ fea-mesh-contact-free.csv	fea-mesh-contact	--free	fea-mesh-contact-free.csv
 fea-mesh-contact.csv	fea-mesh-contact		fea-mesh-contact.csv
 fea-mixed-face.csv	fea-mixed-face		fea-mixed-face.csv
 fea-mixed-gradient.csv	fea-mixed-gradient		fea-mixed-gradient.csv
+fea-mixed-checkpoint.csv	fea-mixed-step	--checkpoint	fea-mixed-checkpoint.csv
 fea-mixed-loads.csv	fea-mixed-loads		fea-mixed-loads.csv
 fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
 fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv

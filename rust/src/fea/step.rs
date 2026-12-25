@@ -376,6 +376,21 @@ pub(crate) fn pressure_load(
 }
 
 impl ancf_core::Element for Element {
+    fn internal_state(&self) -> Vec<f64> {
+        match self {
+            Self::ShellAncf(e) => MeshElement::internal_state(&**e),
+            _ => Vec::new(),
+        }
+    }
+
+    fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        match self {
+            Self::ShellAncf(e) => MeshElement::load_internal_state(&mut **e, block),
+            _ if block.is_empty() => Ok(()),
+            _ => Err(Error::InvalidInput),
+        }
+    }
+
     fn node_count(&self) -> usize {
         match self {
             Self::Tetra(_) | Self::Reissner(_) => 4,

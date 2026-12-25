@@ -607,6 +607,14 @@ impl Hexa3813x9 {
 }
 
 impl Element for Hexa3813x9 {
+    fn internal_state(&self) -> Vec<f64> {
+        self.checkpoint()
+    }
+
+    fn load_internal_state(&mut self, block: &[f64]) -> Result<(), Error> {
+        self.restore(block)
+    }
+
     fn node_count(&self) -> usize {
         9
     }

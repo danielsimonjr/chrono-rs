@@ -8511,6 +8511,12 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   of `counts()`. The table `fea-mixed-state` agrees to 5.5e-11 of the largest value of a record. The compiled mesh
   counts no mass for elements without ComputeNodalMass and keeps the lumping error of the last element only; both are
   behind `set_compiled_quirks`. `clear_elements` and `clear_nodes` (`clearElements`, `clearNodes`) empty a mesh.
+- `save_internal_state` and `load_internal_state` (`internalState`, `loadInternalState`) are `ChMesh::SaveInternalState` and
+  `LoadInternalState`: the entries of the compiled `ChCheckpointWriter`, with the rates of the rotation nodes and the enhanced
+  strain of the ANCF 3423 shell. Together with `state` and `accelerations` they restart a mesh with the same nodes and
+  elements. A block that does not fit is refused with the mesh unchanged. The table `fea-mixed-checkpoint` holds a block, a
+  restart and ten steps after it: 6.9e-10 of the enhanced strain, which is the largest relative error, and 3.6e-11 on the
+  positions and velocities of the steps. A checkpoint of a whole `System` still refuses a mesh.
 - `add_accumulators` (`addAccumulators`) gives each node a slot that sums forces and torques (`accumulate`) until
   `empty_accumulators` (`emptyAccumulators`). `add_mesh_surface` (`addMeshSurface`) stores a ChMeshSurface of given
   faces or of a node set; `mesh_surface` and `contact_surface` (`meshSurface`, `contactSurface`) read them back.
