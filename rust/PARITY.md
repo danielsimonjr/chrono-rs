@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 2436 | 4494 | 24179 | 90.8% |
-| Rust items | 2095 | 4499 | 24515 | 92.1% |
-| JavaScript items | 2295 | 4528 | 24286 | 91.4% |
-| Tests | 2310 | 4526 | 24273 | 91.3% |
+| Entries | 2460 | 4494 | 24155 | 90.8% |
+| Rust items | 2119 | 4499 | 24491 | 92.0% |
+| JavaScript items | 2319 | 4528 | 24262 | 91.3% |
+| Tests | 2334 | 4526 | 24249 | 91.2% |
 
 The audits of 1532 headers have 31109 entries.
 <!-- audits:end -->
