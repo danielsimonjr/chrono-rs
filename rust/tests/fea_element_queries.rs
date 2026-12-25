@@ -255,12 +255,13 @@ fn quadratic_tetrahedron() {
             young: 2.1e7,
             poisson: 0.3,
             density: 1234.,
-            rayleigh_alpha: 0.,
-            rayleigh_beta: 0.,
+            rayleigh_alpha: 0.5,
+            rayleigh_beta: 0.25,
         };
         let element = tetra10::Corotational::new(x, material, true).unwrap();
         let m = element.material();
         assert_eq!([m.young, m.poisson, m.density], row[30..33]);
+        assert_eq!([m.rayleigh_alpha, m.rayleigh_beta], [0.5, 0.25]);
         let exact = tetra10::Corotational::new(x, material, false).unwrap();
         for k in 0..4 {
             let want = &row[33 + 180 * k..213 + 180 * k];

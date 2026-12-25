@@ -418,9 +418,11 @@ fn the_section_force_of_a_bent_cable_does_the_work_of_its_ends() {
     let q0 = [v(0., 0.), v(1., 0.), v(2., 0.), v(1., 0.)];
     let section = CableSection {
         young: 1e8,
+        rayleigh_damping: 0.07,
         ..CableSection::with_diameter(0.2)
     };
     let e = CableElement::new(&section, q0).unwrap();
+    assert_eq!(*e.section(), section);
     let q = [v(0., 0.), v(1.04, -0.1), v(2.06, 0.03), v(1.03, 0.12)];
     let ends = e.internal_forces(q, [Vec3::ZERO; 4]).unwrap();
     let measures = |q: [Vec3; 4], x: f64| {
