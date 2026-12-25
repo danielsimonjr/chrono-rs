@@ -20,8 +20,8 @@ SetSeparation(T separation)	156	rust/src/sampling/poisson.rs Sampler::set_separa
 enum VolumeType	159	rust/src/sampling.rs Volume	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Volume: box, sphere and three cylinders for all samplers.
 ChSampler(T separation)	161	rust/src/sampling/poisson.rs Sampler::poisson_disk	createSampler	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Sampler::poisson_disk, Sampler::grid and Sampler::hcp replayed.
 Sample(VolumeType t)	165	rust/src/sampling.rs grid	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — One function per method.
-accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Volume::contains	samplePoints	rust/tests/utils_samplers.rs (not named) + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
-SetFuzz()	197	rust/src/sampling/poisson.rs Sampler::sample	createSampler sampler.sample	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — The fuzz of each call, by the points of every volume, in double and float.
+accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Domain::contains	samplePoints	rust/tests/utils_samplers.rs (not named) + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
+SetFuzz()	197	rust/src/sampling.rs Domain::fuzz	createSampler sampler.sample	rust/tests/utils_poisson.rs (not named) + rust/tests/utils_poisson.mjs — The fuzz of each call, by the points of every volume, in double and float.
 class ChPDGrid	202	rust/src/sampling/poisson.rs PdGrid	createPoissonGrid grid.cellPoint	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — PdGrid: cells and dimensions against C++.
 ChPDGrid()	206	rust/src/sampling/poisson.rs PdGrid	createPoissonGrid	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — PdGrid::default is empty.
 GetDimX()	208	rust/src/sampling/poisson.rs PdGrid::dim_x	createPoissonGrid grid.dimensions	rust/tests/utils_poisson.rs + rust/tests/utils_poisson.mjs — Against C++.

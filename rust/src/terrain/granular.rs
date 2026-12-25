@@ -342,10 +342,10 @@ impl GranularTerrain {
 
     /// Initialize: layers of Poisson disk points, at least `layers` of them and
     /// until there are [Self::set_min_particles] particles. `center` is the
-    /// centre of the bottom, `density` in kg/m³. The points are
-    /// those of ChPDSampler with the random engine of libstdc++. Refused, with the system unchanged, for lengths that
-    /// leave no room for a particle, more than [MAX_GRANULAR_PARTICLES]
-    /// particles, and a second call.
+    /// centre of the bottom, `density` in kg/m³. The points are those of
+    /// ChPDSampler with the random engine of libstdc++. Refused, with the
+    /// system unchanged, for lengths that leave no room for a particle, more
+    /// than [MAX_GRANULAR_PARTICLES] particles, and a second call.
     #[allow(clippy::too_many_arguments)]
     pub fn initialize(
         &mut self,
