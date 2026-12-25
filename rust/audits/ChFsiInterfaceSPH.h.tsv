@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChFsiInterfaceSPH	38	missing — the device copies are not needed; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
-ChFsiInterfaceSPH()	41	missing — the device copies are not needed; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+ChFsiInterfaceSPH	38	rust/src/fsi/interface.rs InterfaceKind::Sph	createFsiSpringCoupling().fsiInterface.setKind	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: ExchangeSolidStates and ExchangeSolidForces cut out of ChFsiInterfaceSPH.cpp over host arrays
+ChFsiInterfaceSPH()	41	rust/src/fsi/interface.rs InterfaceKind::Sph	createFsiSpringCoupling().fsiInterface.setKind	rust/tests/fsi_interface.rs + rust/tests/fsi_interface.mjs — fsi-interface.csv: the default of FsiSystem::new
 ExchangeSolidStates()	46	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — a marker on a fixed wall: the coupled step pushes the particle back and leaves a negative x load on the wall.
 ExchangeSolidForces()	51	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — a marker on a fixed wall: the coupled step pushes the particle back and leaves a negative x load on the wall.

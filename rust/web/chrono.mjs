@@ -7078,10 +7078,140 @@ function couplingClock(wasm, prefix, plain) {
     };
 }
 
+// The solids of the coupling of createFsiSpringCoupling (fsi::Interface: ChFsiInterface with ChFsiInterfaceGeneric and
+// ChFsiInterfaceSPH). A solid state holds bodies { pos, rot, linVel, angVel, linAcc, angAcc } (FsiBodyState, absolute axes)
+// and meshes1D, meshes2D { pos, vel, acc, dir, hasNodeDirections } (FsiMeshState); solid forces hold bodies
+// { force, torque } (FsiBodyForce) and meshes1D, meshes2D with a force per node (FsiMeshForce). SI units.
+function fsiInterface(wasm) {
+    const DIRECTIONS = ["none", "average", "exact"], KINDS = ["sph", "generic"];
+    const nodeRow = n => {
+        check(n && typeof n === "object");
+        return [...vector(n.pos), ...vector(n.vel ?? [0, 0, 0]), ...vector(n.acc ?? [0, 0, 0])];
+    };
+    const list = x => { check(Array.isArray(x)); return x; };
+    const element = (e, sizes) => { check(Array.isArray(e) && sizes.includes(e.length) && e.every(i => Number.isInteger(i) && i >= 0)); return e; };
+    // GetSegmentsXYZ and GetTrianglesXYZ index `nodes`, the node table of all meshes of the coupling.
+    const addMesh = (dim, { nodes, surfaces = [], beams = [], boundary = [] }) => {
+        const flat = list(surfaces).flatMap(s => {
+            const n = s && s.triangles ? 3 : 2, e = list(s && (s.triangles ?? s.segments));
+            return [n, e.length, ...e.flatMap(x => element(x, [n]))];
+        });
+        writeVectors(wasm, wasm.mesh_values, [list(nodes).length, surfaces.length, list(beams).length, list(boundary).length],
+            nodes.flatMap(nodeRow), flat, beams.flatMap(b => [element(b, [2, 3]).length, ...b, 0].slice(0, 4)),
+            boundary.flatMap(t => element(t, [3])));
+        const id = wasm.fsi_interface_mesh(dim);
+        check(id >= 0);
+        return id === 0 ? null : id - 1;
+    };
+    const loads = nodes => { const n = wasm.fsi_interface_loads(nodes); return n === 0 ? new Float64Array(0) : geometryResult(wasm, n); };
+    // The entry counts that the module compares, then with `values` the forces.
+    const forceInput = ({ bodies, meshes1D, meshes2D }, values) => {
+        const meshes = [...list(meshes1D), ...list(meshes2D)];
+        writeVectors(wasm, wasm.mesh_values, [list(bodies).length, meshes1D.length, meshes2D.length], meshes.map(m => list(m).length),
+            values ? bodies.flatMap(b => [...vector(b.force), ...vector(b.torque)]) : [],
+            values ? meshes.flatMap(m => m.flatMap(vector)) : []);
+    };
+    return {
+        // The constructor flag use_generic_interface of ChFsiSystemSPH: "sph" (default) or "generic".
+        setKind(kind) {
+            check(wasm.fsi_interface_kind(KINDS.indexOf(kind)) === 1);
+        },
+        // UseNodeDirections: "none" (default), "average" or "exact".
+        useNodeDirections(mode) {
+            check(wasm.fsi_interface_directions(DIRECTIONS.indexOf(mode)) === 1);
+        },
+        // ChFsiSystem::AddFeaMesh1D and AddFeaMesh2D of an FEA mesh { nodes: [{ pos, vel, acc }], surfaces, beams, boundary }:
+        // the first surface { segments } (or { triangles }) with elements, or else the segments of the beam elements
+        // `beams` ([a, b], or [a, b, middle] for ChElementBeamANCF_3333) or the boundary faces `boundary`. All meshes of a
+        // coupling share one node table, whose states the first one sets. Returns the mesh index, or null without elements. At
+        // most 20000 nodes and 40000 elements in all meshes.
+        addFeaMesh1D: mesh => addMesh(1, mesh),
+        addFeaMesh2D: mesh => addMesh(2, mesh),
+        // The states [{ pos, vel, acc }] of the node table for the next exchange: the caller advances the nodes under
+        // nodeForces() before a concurrent step or after a sequential one. With `initialize` the fluid takes them now
+        // (ChFsiSystem::Initialize).
+        setNodes(nodes, { initialize = false } = {}) {
+            check(typeof initialize === "boolean");
+            writeVectors(wasm, wasm.mesh_values, list(nodes).flatMap(nodeRow));
+            check(wasm.fsi_interface_nodes(initialize) === 1);
+        },
+        // GetNumBodies, GetNumMeshes1D, GetNumElements1D, GetNumNodes1D and the 2-D counts, GetBodies ({ body, accumulator }),
+        // and GetMeshes1D, GetMeshes2D ({ nodes: indices into the node table, elements: indices into nodes }).
+        solids() {
+            const d = geometryResult(wasm, wasm.fsi_interface_solids());
+            const [numBodies, numMeshes1D, numElements1D, numNodes1D, numMeshes2D, numElements2D, numNodes2D] = d;
+            let at = 7;
+            const take = n => Array.from(d.subarray(at, at += n));
+            const bodies = Array.from({ length: numBodies }, () => { const [body, accumulator] = take(2); return { body, accumulator }; });
+            const meshes = (count, n) => Array.from({ length: count }, () => {
+                const [nodes, elements] = take(2);
+                return { nodes: take(nodes), elements: Array.from({ length: elements }, () => take(n)) };
+            });
+            return { numBodies, numMeshes1D, numElements1D, numNodes1D, numMeshes2D, numElements2D, numNodes2D, bodies,
+                meshes1D: meshes(numMeshes1D, 2), meshes2D: meshes(numMeshes2D, 3) };
+        },
+        // AllocateStateVectors and StoreSolidStates.
+        storeSolidStates() {
+            const d = geometryResult(wasm, wasm.fsi_interface_states());
+            let at = 3;
+            const take = n => Array.from(d.subarray(at, at += n));
+            const vectors = n => Array.from({ length: n }, () => take(3));
+            const bodies = Array.from({ length: d[0] }, () => ({ pos: take(3), rot: take(4), linVel: take(3), angVel: take(3),
+                linAcc: take(3), angAcc: take(3) }));
+            const meshes = count => Array.from({ length: count }, () => {
+                const [n, dirs, has] = take(3);
+                return { pos: vectors(n), vel: vectors(n), acc: vectors(n), dir: vectors(dirs), hasNodeDirections: has === 1 };
+            });
+            return { bodies, meshes1D: meshes(d[1]), meshes2D: meshes(d[2]) };
+        },
+        // AllocateForceVectors: zero forces of the right sizes.
+        allocateForceVectors() {
+            const s = this.solids(), zero = m => m.nodes.map(() => [0, 0, 0]);
+            return { bodies: s.bodies.map(() => ({ force: [0, 0, 0], torque: [0, 0, 0] })), meshes1D: s.meshes1D.map(zero), meshes2D: s.meshes2D.map(zero) };
+        },
+        // CheckStateVectors and CheckForceVectors: whether there is one entry per body, mesh and node.
+        checkStateVectors({ bodies, meshes1D, meshes2D }) {
+            const sizes = m => [m.pos, m.vel, m.acc].map(x => list(x).length);
+            writeVectors(wasm, wasm.mesh_values, [list(bodies).length, list(meshes1D).length, list(meshes2D).length],
+                [...meshes1D, ...meshes2D].flatMap(sizes));
+            const ok = wasm.fsi_interface_check_states();
+            check(ok >= 0);
+            return ok === 1;
+        },
+        checkForceVectors(forces) {
+            forceInput(forces, false);
+            const ok = wasm.fsi_interface_check_forces();
+            check(ok >= 0);
+            return ok === 1;
+        },
+        // LoadSolidForces: put forces in the accumulators of the solids; throws, unchanged, for other sizes.
+        loadSolidForces(forces) {
+            check(this.checkForceVectors(forces));
+            forceInput(forces, true);
+            check(wasm.fsi_interface_load_forces() === 1);
+        },
+        // GetFsiBodyForce and GetFsiBodyTorque (absolute axes) of each FSI body.
+        bodyForces() {
+            const d = loads(false);
+            return Array.from({ length: d.length / 6 }, (_, i) => ({ force: Array.from(d.subarray(6 * i, 6 * i + 3)),
+                torque: Array.from(d.subarray(6 * i + 3, 6 * i + 6)) }));
+        },
+        // The fluid force on each node of the node table (the sum of its accumulators).
+        nodeForces: () => triplets(loads(true)),
+        // What ChFsiInterface::Initialize prints, or null after setVerbose(false).
+        summary() {
+            const n = wasm.fsi_interface_summary();
+            check(n >= 0);
+            return n === 0 ? null : readText(wasm, n);
+        },
+    };
+}
+
 // The coupling of ChFsiSystem::DoStepDynamics (fsi::FsiSystem) with the stub fluid of src/tests/rust/fsi-coupling.sh
 // (fsi::SpringFluid: from the last body states, the force -(k r + c v + ma a)(1 + t) and the torque -(kr w + mr alpha) +
 // t r x axis, r = position - anchor, absolute axes) and free bodies { mass, inertia, pos, rot, velocity, angularVelocity
-// (absolute axes), anchor } under gravity. scheme "concurrent" or "sequential"; at most 64 bodies. state() gives the
+// (absolute axes), acceleration, angularAcceleration (absolute axes), anchor } under gravity. scheme "concurrent" or
+// "sequential"; at most 64 bodies. state() gives the
 // coupling time, the fluid clock and step count, and per body its pose, velocities, accelerations and the force
 // (absolute axes) and torque (body axes) of its FSI force accumulator.
 export async function createFsiSpringCoupling(source, { scheme = "concurrent", stepCfd, stepMbd = stepCfd,
@@ -7092,8 +7222,8 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
     check(s >= 0);
     const bodyRow = b => {
         check(b && typeof b === "object" && Array.isArray(b.rot) && b.rot.length === 4);
-        return [b.mass, ...vector(b.inertia), ...vector(b.pos), ...b.rot, ...vector(b.velocity ?? [0, 0, 0]),
-            ...vector(b.angularVelocity ?? [0, 0, 0])];
+        return [b.mass, ...vector(b.inertia), ...vector(b.pos), ...b.rot,
+            ...["velocity", "angularVelocity", "acceleration", "angularAcceleration"].flatMap(k => vector(b[k] ?? [0, 0, 0]))];
     };
     const rows = bodies.map(b => [...bodyRow(b), ...vector(b.anchor)]);
     writeVectors(wasm, wasm.mesh_values, [s, stepCfd, stepMbd, ...vector(gravity), k, c, ma, kr, mr, ...vector(axis),
@@ -7170,6 +7300,8 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
             check(Number.isFinite(h) && h > 0 && wasm.fsi_spring_step_sizes(h, sizes[1]) === 1);
             sizes = [h, sizes[1]];
         },
+        // ChFsiSystem::GetFsiInterface.
+        fsiInterface: fsiInterface(wasm),
         setGravity(g) {
             check(wasm.fsi_spring_gravity(...vector(g)) === 1);
         },

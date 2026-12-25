@@ -10100,9 +10100,20 @@ with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each pa
 DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
 `calcRho_kernel`, which writes the density only for a zero counter, so the compiled re-initialisation changes nothing
 unless `density_reinit_steps` is zero; the documented re-initialisation is the default and `compiled_quirks` gives the
-compiled one. With the generic interface (`ChFsiSystemSPH(..., use_generic_interface = true)`) `GetFsiBodyForce` and
-`GetFsiBodyTorque` stay zero, because only ChFsiInterfaceSPH stores the loads that it applies; `FsiSystem::body_load`
-reports them, as ChFsiInterfaceSPH does.
+compiled one.
+
+`fsi::Interface` is `ChFsiInterface`: the bodies and the FEA meshes of a coupling. `FsiSystem::add_fea_mesh_1d` and
+`add_fea_mesh_2d` couple the segments or triangles with xyz nodes of a `ContactSurface`, `FeaMesh` picks that surface of
+a mesh as `ChFsiSystem::AddFeaMesh1D(mesh)` does, and `store_solid_states`, `load_solid_forces` and the checks of the
+vector sizes are those of the C++ (`createFsiSpringCoupling(...).fsiInterface` in JavaScript). The FEA nodes advance
+outside the coupling: the caller gives their states to `set_nodes` and takes the fluid forces of `node_forces`, before
+the step with the CONCURRENT scheme and after it with SEQUENTIAL. The explicit SPH step does not take FEA meshes; it
+refuses them. `fsi-interface` replays ten coupled steps of two bodies and nine nodes to 3.8e-13, natively and in Wasm.
+Two results differ from the compiled code unless `compiled_quirks` is set. With the generic interface
+(`InterfaceKind::Generic`) `GetFsiBodyForce` and `GetFsiBodyTorque` of the C++ stay zero, because only ChFsiInterfaceSPH
+stores the loads that it applies; the port reports the applied loads. The node directions of `NodeDirectionsMode::AVERAGE`
+are documented as unit vectors, but the C++ averages the segment vectors and triangle normals as they are; the port
+returns unit vectors.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then

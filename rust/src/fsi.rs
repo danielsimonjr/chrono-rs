@@ -1,9 +1,11 @@
 //! Two-way coupling of a rigid multibody system and SPH.
 //!
 //! [FsiSystem] is `ChFsiSystemSPH` (`src/chrono_fsi/ChFsiSystem.cpp`,
-//! `src/chrono_fsi/sph/ChFsiSystemSPH.cpp`) with the rigid-body part of `ChFsiInterface`: the
-//! explicit SPH step of [crate::sph::run] and the bodies of a [physics::System] advance in
-//! turn and exchange body states and fluid loads once per coupling step.
+//! `src/chrono_fsi/sph/ChFsiSystemSPH.cpp`): the explicit SPH step of [crate::sph::run] and the
+//! bodies of a [physics::System] advance in turn and exchange solid states and fluid loads once per
+//! coupling step through an [Interface] (`ChFsiInterface`). The nodes of the FEA meshes advance
+//! outside: the caller hands their states to [FsiSystem::set_nodes] and takes the fluid forces of
+//! [FsiSystem::node_forces].
 //!
 //! [Coupling] is the older explicit coupling of the equal-mass particles of [Fluid]: its
 //! boundary markers are attached in body-local coordinates and their reaction forces act at the
@@ -15,8 +17,17 @@ use crate::{
     physics::{self, Body, System},
     sph::run::{self, BodyState},
 };
-use crate::{functions::ScalarFunction, timer::Timer};
+use crate::{
+    fea::contact::surface::ContactSurface, functions::ScalarFunction,
+    mbs_yaml::fsi::NodeDirections, timer::Timer,
+};
 use std::{collections::BTreeMap, rc::Rc};
+
+pub mod interface;
+pub use interface::{
+    FeaMesh, FsiBodyState, FsiMesh1D, FsiMesh2D, FsiMeshForce, FsiMeshState, Interface,
+    InterfaceKind, NodeState, SolidForces, SolidStates,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -61,6 +72,24 @@ pub trait FluidPhase: Clone {
     fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)>;
     /// `SetGravitationalAcceleration` (m/s²); false, unchanged, for a refused vector.
     fn set_gravity(&mut self, gravity: Vec3) -> bool;
+    /// `OnAddFeaMesh1D`: an FEA mesh of segments joins the solids. False, unchanged, if the fluid
+    /// takes no such mesh.
+    fn on_add_fea_mesh_1d(&mut self, _mesh: &FsiMesh1D) -> bool {
+        false
+    }
+    /// `OnAddFeaMesh2D`, as [Self::on_add_fea_mesh_1d] for a mesh of triangles.
+    fn on_add_fea_mesh_2d(&mut self, _mesh: &FsiMesh2D) -> bool {
+        false
+    }
+    /// `LoadSolidStates` for the nodes of all 1-D and 2-D meshes; false, unchanged, for rejected
+    /// states.
+    fn load_mesh_states(&mut self, meshes_1d: &[FsiMeshState], meshes_2d: &[FsiMeshState]) -> bool {
+        meshes_1d.is_empty() && meshes_2d.is_empty()
+    }
+    /// `StoreSolidForces` for the nodes of all 1-D and 2-D meshes.
+    fn mesh_forces(&self) -> (Vec<FsiMeshForce>, Vec<FsiMeshForce>) {
+        (Vec::new(), Vec::new())
+    }
     /// `GetCurrentStepSize`: the step size (s) that the fluid asks for, None for the fixed step
     /// of the coupling (`GetStepSize`).
     fn current_step_size(&self) -> Option<f64> {
@@ -99,7 +128,9 @@ impl FluidPhase for run::System {
 /// received and with the fluid clock `t` at the end of the step, the force
 /// `-(k r + c v + m_a a)(1 + t)` (N) and the torque `-(k_r w + m_r alpha) + t r x axis` (N m) of
 /// each body, `r = position - anchor`, all in absolute axes. It checks which body state each
-/// fluid step sees and which load each multibody step applies, independently of SPH.
+/// fluid step sees and which load each multibody step applies, independently of SPH. Node `j` of
+/// mesh `m` (`src/tests/rust/fsi-interface.sh`) gets the force `-(4 pos + 0.3 v + 0.01 a)(1 + t) +
+/// 0.5 (m + 1) dir + (0, 0, 0.1 j)` (N).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpringFluid {
     states: Vec<BodyState>,
@@ -111,6 +142,9 @@ pub struct SpringFluid {
     time: f64,
     frames: usize,
     gravity: Vec3,
+    /// The states and forces of the 1-D and of the 2-D meshes.
+    meshes: [Vec<FsiMeshState>; 2],
+    mesh_forces: [Vec<FsiMeshForce>; 2],
 }
 
 impl SpringFluid {
@@ -131,7 +165,17 @@ impl SpringFluid {
             time: 0.,
             frames: 0,
             gravity: Vec3::ZERO,
+            meshes: Default::default(),
+            mesh_forces: Default::default(),
         })
+    }
+
+    fn add_mesh(&mut self, list: usize, nodes: usize) -> bool {
+        self.meshes[list].push(FsiMeshState::default());
+        self.mesh_forces[list].push(FsiMeshForce {
+            force: vec![Vec3::ZERO; nodes],
+        });
+        true
     }
 
     /// The fluid clock (s) and the number of fluid steps.
@@ -174,6 +218,16 @@ impl FluidPhase for SpringFluid {
                 -(w * kr + alpha * mr) + r.cross(self.axis) * t,
             );
         }
+        for (states, forces) in self.meshes.iter().zip(&mut self.mesh_forces) {
+            for (m, (s, f)) in states.iter().zip(forces).enumerate() {
+                for (j, f) in f.force.iter_mut().enumerate() {
+                    let dir = s.dir.get(j).copied().unwrap_or_default();
+                    *f = -(s.pos[j] * 4. + s.vel[j] * 0.3 + s.acc[j] * 0.01) * (1. + t)
+                        + dir * (0.5 * (m as f64 + 1.))
+                        + Vec3::new(0., 0., 0.1 * j as f64);
+                }
+            }
+        }
         self.time += h;
         self.frames += 1;
         Ok(())
@@ -181,6 +235,34 @@ impl FluidPhase for SpringFluid {
 
     fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
         self.loads.get(i).copied()
+    }
+
+    fn on_add_fea_mesh_1d(&mut self, mesh: &FsiMesh1D) -> bool {
+        self.add_mesh(0, mesh.nodes().len())
+    }
+
+    fn on_add_fea_mesh_2d(&mut self, mesh: &FsiMesh2D) -> bool {
+        self.add_mesh(1, mesh.nodes().len())
+    }
+
+    fn load_mesh_states(&mut self, meshes_1d: &[FsiMeshState], meshes_2d: &[FsiMeshState]) -> bool {
+        let new = [meshes_1d, meshes_2d];
+        let ok = new.iter().zip(&self.mesh_forces).all(|(states, forces)| {
+            states.len() == forces.len()
+                && states.iter().zip(forces).all(|(s, f)| {
+                    let n = f.force.len();
+                    s.pos.len() == n && s.vel.len() == n && s.acc.len() == n
+                })
+        });
+        if ok {
+            self.meshes = new.map(<[_]>::to_vec);
+        }
+        ok
+    }
+
+    fn mesh_forces(&self) -> (Vec<FsiMeshForce>, Vec<FsiMeshForce>) {
+        let [one, two] = &self.mesh_forces;
+        (one.clone(), two.clone())
     }
 
     fn set_gravity(&mut self, gravity: Vec3) -> bool {
@@ -280,21 +362,21 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     /// The gravity of the last multibody sub-step (m/s²): the force that `ChBody::UpdateForces`
     /// caches at the `ChSystem::Update` that ends each step; None before the first step.
     cached_gravity: Option<Vec3>,
-    /// Index of each FSI body in the multibody system and of its force accumulator
-    /// (`fsi_accumulator`).
-    bodies: Vec<(usize, usize)>,
+    /// `m_fsi_interface`: the FSI bodies and meshes.
+    interface: Interface,
+    /// The node table of the FEA meshes.
+    nodes: Vec<NodeState>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
     time: f64,
-    loads: Vec<(Vec3, Vec3)>,
 }
 
 impl<F: FluidPhase + std::fmt::Debug> std::fmt::Debug for FsiSystem<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FsiSystem")
             .field("fluid", &self.fluid)
-            .field("bodies", &self.bodies)
+            .field("interface", &self.interface)
             .field("scheme", &self.scheme)
             .field("step_cfd", &self.step_cfd)
             .field("step_mbd", &self.step_mbd)
@@ -313,12 +395,12 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             _ => false,
         };
         self.fluid == o.fluid
-            && self.bodies == o.bodies
+            && self.interface == o.interface
+            && self.nodes == o.nodes
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
             && self.time == o.time
-            && self.loads == o.loads
             && self.verbose == o.verbose
             && self.gravity == o.gravity
             && self.frame == o.frame
@@ -330,21 +412,6 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.phase_rtf == o.phase_rtf
             && self.compiled_quirks == o.compiled_quirks
             && self.cached_gravity == o.cached_gravity
-    }
-}
-
-/// `ChFsiInterface::StoreSolidStates` and `ChFsiFluidSystemSPH::LoadSolidStates`: the center of
-/// mass, its velocity and acceleration, the orientation, and the angular velocity and
-/// acceleration turned from absolute into body axes (`RotateBack`).
-fn solid_state(b: &Body) -> BodyState {
-    let back = b.orientation.conjugate();
-    BodyState {
-        position: b.position,
-        orientation: b.orientation,
-        velocity: b.velocity,
-        acceleration: b.acceleration,
-        angular_velocity: back.rotate(b.angular_velocity),
-        angular_acceleration: back.rotate(b.angular_acceleration),
     }
 }
 
@@ -373,16 +440,14 @@ impl<F: FluidPhase> FsiSystem<F> {
         }
         for (i, &id) in bodies.iter().enumerate() {
             let b = system.body(id).ok_or(Error::InvalidInput)?;
-            if !fluid.load_solid_state(i, solid_state(b)) {
+            if !fluid.load_solid_state(i, (&FsiBodyState::from(b)).into()) {
                 return Err(Error::InvalidInput);
             }
         }
         let mut work = system.clone();
-        let mut list = Vec::with_capacity(bodies.len());
+        let mut interface = Interface::new(InterfaceKind::Sph);
         for &id in bodies {
-            let body = work.body_mut(id).ok_or(Error::InvalidInput)?;
-            let slot = body.add_accumulator().ok_or(Error::InvalidInput)?;
-            list.push((id, slot));
+            interface.add_rigid_body(&mut work, id, None)?;
         }
         *system = work;
         Ok(Self {
@@ -398,8 +463,8 @@ impl<F: FluidPhase> FsiSystem<F> {
             phase_rtf: (0., 0.),
             compiled_quirks: false,
             cached_gravity: None,
-            loads: vec![(Vec3::ZERO, Vec3::ZERO); list.len()],
-            bodies: list,
+            interface,
+            nodes: Vec::new(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
@@ -451,16 +516,16 @@ impl<F: FluidPhase> FsiSystem<F> {
     }
 
     /// `AttachFluidSystem`: replace the fluid phase, which must hold the same number of FSI
-    /// bodies; it takes the current body states. False, unchanged, otherwise.
+    /// bodies and no FEA mesh; it takes the FEA meshes and the current solid states. False, unchanged,
+    /// otherwise.
     pub fn attach_fluid_system(&mut self, mut fluid: F, system: &System) -> bool {
-        if fluid.num_bodies() != self.bodies.len() {
+        let i = &self.interface;
+        if fluid.num_bodies() != i.num_bodies()
+            || !i.meshes_1d().iter().all(|m| fluid.on_add_fea_mesh_1d(m))
+            || !i.meshes_2d().iter().all(|m| fluid.on_add_fea_mesh_2d(m))
+            || load_states(i, &self.nodes, &mut fluid, system).is_err()
+        {
             return false;
-        }
-        for (i, &(id, _)) in self.bodies.iter().enumerate() {
-            match system.body(id) {
-                Some(b) if fluid.load_solid_state(i, solid_state(b)) => {}
-                _ => return false,
-            }
         }
         self.fluid = fluid;
         true
@@ -483,8 +548,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             return false;
         };
         self.fluid = new.fluid;
-        self.bodies = new.bodies;
-        self.loads = new.loads;
+        self.interface.take_bodies(new.interface);
         self.cached_gravity = None;
         true
     }
@@ -497,17 +561,21 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// (ChBody.cpp:550), and `ChSystem::SetGravitationalAcceleration` does not refresh it. With
     /// the quirk the built-in sub-steps reproduce that delay; an [MbdAdvance] callback steps the
     /// system itself and is not affected.
+    /// The option also keeps the defects of the [interface].
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
+        self.interface.set_compiled_quirks(on);
     }
 
     pub fn compiled_quirks(&self) -> bool {
         self.compiled_quirks
     }
 
-    /// `SetVerbose` (default true). The port prints nothing; the flag is kept for the caller.
+    /// `SetVerbose` of the system, its fluid and its interface (default true). The port prints
+    /// nothing: [Interface::summary] gives the text of the C++.
     pub fn set_verbose(&mut self, verbose: bool) {
         self.verbose = verbose;
+        self.interface.set_verbose(verbose);
     }
 
     pub fn verbose(&self) -> bool {
@@ -609,7 +677,7 @@ impl<F: FluidPhase> FsiSystem<F> {
 
     /// The multibody index of each FSI body.
     pub fn bodies(&self) -> impl Iterator<Item = usize> + '_ {
-        self.bodies.iter().map(|&(id, _)| id)
+        self.interface.bodies().iter().map(|b| b.body)
     }
 
     pub fn time(&self) -> f64 {
@@ -619,7 +687,126 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// `GetFsiBodyForce` and `GetFsiBodyTorque`: the force (N) and the torque about the center
     /// of mass (N m, absolute axes) of FSI body `i` at the last exchange, zero before it.
     pub fn body_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
-        self.loads.get(i).copied()
+        self.interface.body_load(i).map(|l| (l.force, l.torque))
+    }
+
+    /// `GetFsiInterface`.
+    pub fn interface(&self) -> &Interface {
+        &self.interface
+    }
+
+    /// `ChFsiInterface::LoadSolidForces` between coupling steps: [Interface::load_solid_forces].
+    pub fn load_solid_forces(
+        &mut self,
+        system: &mut System,
+        forces: &SolidForces,
+    ) -> Result<(), Error> {
+        self.interface.load_solid_forces(system, forces)
+    }
+
+    /// The choice of `use_generic_interface` in the constructor of `ChFsiSystemSPH`
+    /// (default [InterfaceKind::Sph]).
+    pub fn set_interface_kind(&mut self, kind: InterfaceKind) {
+        self.interface.set_kind(kind);
+    }
+
+    /// `AddFeaMesh1D`: couple the segments with xyz nodes of `surface`, whose node table is the one of
+    /// all meshes of this coupling. The first mesh sets the node states from the table (position and
+    /// velocity; [Self::set_nodes] gives the accelerations). Returns the index of the mesh, None
+    /// without such a segment. Fails, unchanged, for a table of another length or a mesh or state
+    /// that the fluid refuses.
+    pub fn add_fea_mesh_1d(
+        &mut self,
+        system: &System,
+        surface: &ContactSurface,
+    ) -> Result<Option<usize>, Error> {
+        self.add_mesh(system, surface, |fluid, i| {
+            let id = i.add_fea_mesh_1d(surface)?;
+            Some((id, fluid.on_add_fea_mesh_1d(&i.meshes_1d()[id])))
+        })
+    }
+
+    /// `AddFeaMesh2D`: as [Self::add_fea_mesh_1d] for the triangles with xyz nodes.
+    pub fn add_fea_mesh_2d(
+        &mut self,
+        system: &System,
+        surface: &ContactSurface,
+    ) -> Result<Option<usize>, Error> {
+        self.add_mesh(system, surface, |fluid, i| {
+            let id = i.add_fea_mesh_2d(surface)?;
+            Some((id, fluid.on_add_fea_mesh_2d(&i.meshes_2d()[id])))
+        })
+    }
+
+    fn add_mesh(
+        &mut self,
+        system: &System,
+        surface: &ContactSurface,
+        add: impl FnOnce(&mut F, &mut Interface) -> Option<(usize, bool)>,
+    ) -> Result<Option<usize>, Error> {
+        let (mut fluid, mut interface) = (self.fluid.clone(), self.interface.clone());
+        let Some((id, taken)) = add(&mut fluid, &mut interface) else {
+            return Ok(None);
+        };
+        let nodes = if self.nodes.is_empty() {
+            surface.nodes().iter().map(NodeState::from).collect()
+        } else {
+            self.nodes.clone()
+        };
+        if !taken || nodes.len() != surface.nodes().len() {
+            return Err(Error::InvalidInput);
+        }
+        load_states(&interface, &nodes, &mut fluid, system)?;
+        (self.fluid, self.interface, self.nodes) = (fluid, interface, nodes);
+        Ok(Some(id))
+    }
+
+    /// `UseNodeDirections` (default [NodeDirections::None]); the fluid takes the solid states with
+    /// the new directions. Fails, unchanged, for a mesh whose element directions cancel at a node.
+    pub fn use_node_directions(
+        &mut self,
+        system: &System,
+        mode: NodeDirections,
+    ) -> Result<(), Error> {
+        let (mut fluid, mut interface) = (self.fluid.clone(), self.interface.clone());
+        interface.use_node_directions(mode);
+        load_states(&interface, &self.nodes, &mut fluid, system)?;
+        (self.fluid, self.interface) = (fluid, interface);
+        Ok(())
+    }
+
+    /// The end of `ChFsiSystem::Initialize`: the fluid takes the current solid states, for example
+    /// after [Self::set_nodes] before the first step. Fails, unchanged, for rejected states.
+    pub fn initialize(&mut self, system: &System) -> Result<(), Error> {
+        let mut fluid = self.fluid.clone();
+        load_states(&self.interface, &self.nodes, &mut fluid, system)?;
+        self.fluid = fluid;
+        Ok(())
+    }
+
+    /// The states of the node table of the FEA meshes.
+    pub fn nodes(&self) -> &[NodeState] {
+        &self.nodes
+    }
+
+    /// Set the states of the node table for the next exchange. The multibody phase of the C++ also
+    /// advances the FEA nodes; here the caller does it under [Self::node_forces]: before
+    /// [Self::step] with [CouplingScheme::Concurrent], after it with [CouplingScheme::Sequential].
+    /// False, unchanged, for another number of nodes or a state that is not finite.
+    pub fn set_nodes(&mut self, nodes: &[NodeState]) -> bool {
+        let ok = nodes.len() == self.nodes.len() && nodes.iter().all(NodeState::is_finite);
+        if ok {
+            self.nodes.copy_from_slice(nodes);
+        }
+        ok
+    }
+
+    /// The fluid force (N) on each node of the table at the last exchange.
+    pub fn node_forces(&self) -> Vec<Vec3> {
+        let none = || vec![Vec3::ZERO; self.nodes.len()];
+        self.interface
+            .node_forces(self.nodes.len())
+            .unwrap_or_else(none)
     }
 
     /// `ChFsiSystem::DoStepDynamics`: advance both phases by `step` (s) with the coupling scheme.
@@ -675,33 +862,49 @@ impl<F: FluidPhase> FsiSystem<F> {
         })
     }
 
-    // OnExchangeSolidForces and ChFsiInterface::LoadSolidForces: the accumulator of each body
-    // holds the fluid force at the center of mass and the torque, both given in absolute axes.
+    // OnExchangeSolidForces and ChFsiInterface::ExchangeSolidForces.
     fn exchange_forces(&mut self, system: &mut System) -> Result<(), Error> {
-        for (i, &(id, slot)) in self.bodies.iter().enumerate() {
-            let (f, t) = self.fluid.solid_load(i).ok_or(Error::InvalidInput)?;
-            let b = system.body_mut(id).ok_or(Error::InvalidInput)?;
-            let at = b.position;
-            if !(b.empty_accumulator(slot)
-                && b.accumulate_force(slot, f, at, false)
-                && b.accumulate_torque(slot, t, false))
-            {
-                return Err(Error::Rigid(physics::Error::InvalidBody));
-            }
-            self.loads[i] = (f, t);
-        }
-        Ok(())
+        let bodies = (0..self.interface.num_bodies())
+            .map(|i| {
+                let (force, torque) = self.fluid.solid_load(i)?;
+                Some(Load { force, torque })
+            })
+            .collect::<Option<_>>()
+            .ok_or(Error::InvalidInput)?;
+        let (meshes_1d, meshes_2d) = self.fluid.mesh_forces();
+        let forces = SolidForces {
+            bodies,
+            meshes_1d,
+            meshes_2d,
+        };
+        self.interface.load_solid_forces(system, &forces)
     }
 
     // ExchangeSolidStates and OnExchangeSolidStates.
     fn exchange_states(&mut self, system: &System) -> Result<(), Error> {
-        for (i, &(id, _)) in self.bodies.iter().enumerate() {
-            let b = system.body(id).ok_or(Error::InvalidInput)?;
-            if !self.fluid.load_solid_state(i, solid_state(b)) {
-                return Err(Error::InvalidInput);
-            }
-        }
+        load_states(&self.interface, &self.nodes, &mut self.fluid, system)
+    }
+}
+
+// ChFsiInterface::StoreSolidStates and ChFsiFluidSystem::LoadSolidStates. On error `fluid` may hold
+// part of the states.
+fn load_states<F: FluidPhase>(
+    interface: &Interface,
+    nodes: &[NodeState],
+    fluid: &mut F,
+    system: &System,
+) -> Result<(), Error> {
+    let mut states = interface.allocate_state_vectors();
+    interface.store_solid_states(system, nodes, &mut states)?;
+    let bodies = states.bodies.iter().enumerate();
+    if bodies
+        .into_iter()
+        .all(|(i, s)| fluid.load_solid_state(i, s.into()))
+        && fluid.load_mesh_states(&states.meshes_1d, &states.meshes_2d)
+    {
         Ok(())
+    } else {
+        Err(Error::InvalidInput)
     }
 }
 
@@ -854,8 +1057,10 @@ impl<F: FluidPhase> StagedStep<F> {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+/// `FsiBodyForce`: a fluid load on a body in absolute axes.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Load {
+    /// Force (N) and torque (N m).
     pub force: Vec3,
     pub torque: Vec3,
 }

@@ -492,6 +492,7 @@ field-links.csv	field-links		cpp.csv
 field-materials.csv	field-materials		cpp.csv
 field-thermoelastic.csv	field-thermoelastic		field-thermoelastic.csv
 fsi-coupling.csv	fsi-coupling		fsi-coupling.csv
+fsi-interface.csv	fsi-interface		fsi-interface.csv
 fluid-piston.csv	fluid-piston		fluid-piston.csv
 fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv
 fmi-drive.csv	fmi-drive	?	-

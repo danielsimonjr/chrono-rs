@@ -627,12 +627,19 @@ pub extern "C" fn sph_fsi_state() -> i32 {
 
 /// Values before the body rows of [fsi_spring_create], values per body row, most bodies.
 const SPRING_HEAD: usize = 15;
-const SPRING_BODY: usize = 20;
+const SPRING_BODY: usize = 26;
+const SPRING_STATE: usize = 23;
 const SPRING_BODIES: usize = 64;
 
+/// The coupling of [fsi_spring_create] and its multibody system.
+pub(super) type Spring = (FsiSystem<crate::fsi::SpringFluid>, physics::System);
+
 thread_local! {
-    static SPRING: RefCell<Option<(FsiSystem<crate::fsi::SpringFluid>, physics::System)>> =
-        const { RefCell::new(None) };
+    static SPRING: RefCell<Option<Spring>> = const { RefCell::new(None) };
+}
+
+pub(super) fn spring<R>(f: impl FnOnce(&Spring) -> R) -> Option<R> {
+    SPRING.with_borrow(|slot| slot.as_ref().map(f))
 }
 
 thread_local! {
@@ -641,25 +648,25 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-fn spring_mut<R>(
-    f: impl FnOnce(&mut Option<(FsiSystem<crate::fsi::SpringFluid>, physics::System)>) -> R,
-) -> R {
+pub(super) fn spring_mut<R>(f: impl FnOnce(&mut Option<Spring>) -> R) -> R {
     SPRING_STEP.with_borrow_mut(|p| *p = None);
     SPRING.with_borrow_mut(f)
 }
 
-// Mass, inertia (3), position (3), quaternion (4), velocity (3) and angular velocity (3, absolute
-// axes) of a free body.
+// Mass, inertia (3), position (3), quaternion (4), velocity (3), angular velocity (3), acceleration
+// (3) and angular acceleration (3) of a free body, the vectors in absolute axes.
 fn spring_body(r: &[f64]) -> Option<physics::Body> {
     let mut b = physics::Body::new(r[0], v3(&r[4..7])).ok()?;
     b.inertia = v3(&r[1..4]);
     b.orientation = Quat::new(r[7], r[8], r[9], r[10]);
     b.velocity = v3(&r[11..14]);
     b.angular_velocity = v3(&r[14..17]);
+    b.acceleration = v3(&r[17..20]);
+    b.angular_acceleration = v3(&r[20..23]);
     Some(b)
 }
 
-fn spring_create(v: &[f64]) -> Option<(FsiSystem<crate::fsi::SpringFluid>, physics::System)> {
+fn spring_create(v: &[f64]) -> Option<Spring> {
     use crate::fsi::SpringFluid;
     let head = v.get(..SPRING_HEAD)?;
     let n = index(head[14])?;
@@ -678,7 +685,7 @@ fn spring_create(v: &[f64]) -> Option<(FsiSystem<crate::fsi::SpringFluid>, physi
     let mut anchors = Vec::with_capacity(n);
     for r in v[SPRING_HEAD..].as_chunks::<SPRING_BODY>().0 {
         system.add_body(spring_body(r)?);
-        anchors.push(v3(&r[17..20]));
+        anchors.push(v3(&r[SPRING_STATE..]));
     }
     let fluid = SpringFluid::new(
         anchors,
@@ -699,7 +706,7 @@ fn spring_create(v: &[f64]) -> Option<(FsiSystem<crate::fsi::SpringFluid>, physi
 /// scheme (0 CONCURRENT, 1 SEQUENTIAL), the fluid and multibody steps (s), the gravity (3), the
 /// gains k, c, m_a, k_r, m_r, the torque axis (3) and the body count (at most 64), then per body
 /// the mass (kg), inertia (3, kg m^2), position (3), quaternion (4), velocity (3), angular
-/// velocity (3, absolute axes) and anchor (3). Returns the body count, or -1 (previous system
+/// velocity (3), acceleration (3), angular acceleration (3; all in absolute axes) and anchor (3). Returns the body count, or -1 (previous system
 /// kept) for rejected input.
 #[no_mangle]
 pub extern "C" fn fsi_spring_create() -> i32 {
@@ -818,14 +825,14 @@ pub extern "C" fn fsi_spring_setting(what: u32, value: f64) -> i32 {
 }
 
 /// `AttachMultibodySystem` for the system of [fsi_spring_create]: replace its multibody system.
-/// `mesh_values` holds the gravity (3) and per body the first 17 values of the body rows of
+/// `mesh_values` holds the gravity (3) and per body the first 23 values of the body rows of
 /// [fsi_spring_create]. Returns the body count, or -1 (system unchanged) without a system, for
 /// another body count or for a rejected body.
 #[no_mangle]
 pub extern "C" fn fsi_spring_attach_bodies() -> i32 {
     let v = DATA.with_borrow_mut(std::mem::take);
     let read = || {
-        let (rows, rest) = v.get(3..)?.as_chunks::<17>();
+        let (rows, rest) = v.get(3..)?.as_chunks::<SPRING_STATE>();
         if !rest.is_empty() || !v.iter().all(|x| x.is_finite()) {
             return None;
         }

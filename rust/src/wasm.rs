@@ -507,6 +507,7 @@ mod fmi2;
 mod fmi_external;
 mod fmi_output;
 mod fmi_units;
+mod fsi_interface;
 mod function_analysis;
 mod function_law;
 mod function_operator;
