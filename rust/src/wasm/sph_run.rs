@@ -1339,10 +1339,12 @@ pub extern "C" fn sph_run_terrain_query(x: f64, y: f64, z: f64) -> i32 {
 /// without a system or after the first step (unchanged).
 #[no_mangle]
 pub extern "C" fn sph_run_consistent(gradient: bool, laplacian: bool) -> i32 {
-    RUN.with_borrow_mut(|slot| match slot.as_mut() {
-        Some((s, _, _)) if s.set_consistent_discretization(gradient, laplacian) => 1,
-        _ => -1,
-    })
+    let set = RUN.with_borrow_mut(|slot| {
+        let (s, ..) = slot.as_mut()?;
+        s.set_consistent_discretization(gradient, laplacian)
+            .then_some(1)
+    });
+    set.unwrap_or(-1)
 }
 
 /// `ChFsiFluidSystemSPH::SetBoundaryType` of the system: 0 Adami, 1 Holmes. Returns 1, or -1 without
