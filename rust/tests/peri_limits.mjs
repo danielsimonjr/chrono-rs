@@ -119,5 +119,171 @@ more.writeUInt32LE(11, parts);
 more.writeUInt32LE(crc32(more.subarray(0, -4)), more.length - 4);
 unchanged(small.load(more));
 
+// The file of a system of one brittle law without contact: header, nodes, horizon and gravity, law, no leaks, bonds.
+const HEAD = 12, NODE = 57, BOND = 18;
+const bondCount = file => HEAD + 4 + file.readUInt32LE(HEAD) * NODE + 8 + 24 + 33 + 4;
+const signed = file => {
+    file.writeUInt32LE(crc32(file.subarray(0, -4)), file.length - 4);
+    return file;
+};
+// Nodes on a line at the positions `at`, bonded within 1.5 m.
+const line = (x, at) => {
+    const data = new Float64Array(8 * at.length);
+    at.forEach((p, i) => data.set([p, 0, 0, 0, 0, 0, 1, 0], 8 * i));
+    x.write(data);
+    return x.peri_new(1, 1, 1.5, 0, 1e30, 0, 0, 0);
+};
+// `cluster` nodes that all bond with one another, then a chain of `chain` nodes 1 m apart, then `free` lone nodes.
+const layout = (cluster, chain, free = 0) => [...Array.from({ length: cluster }, (_, i) => i / 1000),
+    ...Array.from({ length: chain }, (_, i) => 100 + i), ...Array.from({ length: free }, (_, i) => 2e5 + 2 * i)];
+
+// 1,000,000 bonds, as constructed and as loaded, and not one more.
+const dense = await instance("1,000,000 bonds");
+assert.equal(line(dense, layout(1414, 1010)), 1e6);
+dense.measure();
+const million = dense.save();
+assert.equal(line(dense, layout(1414, 1011)), -1);
+assert.ok(dense.save().equals(million));
+const reloaded = await instance("1,000,000 bonds loaded");
+assert.equal(reloaded.load(million), 1e6);
+{
+    // The bond between the nodes at both ends of the last two bonds, in its place in the order.
+    const at = bondCount(million) + 4 + BOND * (1e6 - 1);
+    const extra = Buffer.from(million.subarray(at - BOND, at));
+    extra.writeUInt32LE(2423, 4);
+    const above = Buffer.concat([million.subarray(0, at), extra, million.subarray(at)]);
+    above.writeUInt32LE(1e6 + 1, bondCount(million));
+    assert.equal(reloaded.load(signed(above)), -1);
+    assert.ok(reloaded.save().equals(million));
+    // The same bond in a file below the limit is valid.
+    const tiny = await instance("small");
+    assert.equal(line(tiny, layout(0, 4)), 3);
+    const file = tiny.save(), end = bondCount(file) + 4 + 2 * BOND;
+    const bond = Buffer.from(file.subarray(end - BOND, end));
+    bond.writeUInt32LE(3, 4);
+    const four = Buffer.concat([file.subarray(0, end), bond, file.subarray(end)]);
+    four.writeUInt32LE(4, bondCount(file));
+    assert.equal(tiny.load(signed(four)), 4);
+}
+
+// 100,000 nodes, as constructed and as loaded, and not one more.
+const wide = await instance("100,000 nodes");
+assert.equal(line(wide, layout(0, 0, 1e5)), 0);
+const lone = wide.save();
+assert.equal(line(wide, layout(0, 0, 1e5 + 1)), -1);
+{
+    const n = 1e5 + 1;
+    const columns = { horizons: 1, radii: 2 };
+    for (const [name, count] of Object.entries(columns)) {
+        const data = new Float64Array((9 + count) * n);
+        for (let i = 0; i < n; ++i) data.set([2 * i, 0, 0, 0, 0, 0, 1, 0], 8 * i);
+        data.fill(1, 8 * n);
+        wide.write(data);
+        assert.equal(wide[`peri_new_composite_${name}`](n, 0, 0, 0, 0), -1);
+    }
+    assert.ok(wide.save().equals(lone));
+    // One more value at the end of each array per node: the nodes, volume sizes, accelerations, forces and flags.
+    const more = file => {
+        const count = file.readUInt32LE(HEAD), nodes = HEAD + 4 + count * NODE;
+        const sizes = bondCount(file) + 4 + 1 + 1 + 1 + 1 + 1 + 4 + 1 + 1 + 8 + 1 + 1;
+        const pieces = [file.subarray(0, nodes), file.subarray(nodes - NODE, nodes)];
+        let from = nodes, to = sizes;
+        for (const width of [8, 24, 24, 1]) {
+            to += width * count;
+            pieces.push(file.subarray(from, to), file.subarray(to - width, to));
+            from = to;
+        }
+        const result = Buffer.concat([...pieces, file.subarray(from)]);
+        result.writeUInt32LE(count + 1, HEAD);
+        return signed(result);
+    };
+    assert.equal(wide.load(more(lone)), -1);
+    assert.ok(wide.save().equals(lone));
+    // The same change of a small file is valid.
+    const tiny = await instance("small");
+    assert.equal(line(tiny, layout(0, 0, 4)), 0);
+    assert.equal(tiny.load(more(tiny.save())), 0);
+    assert.equal(tiny.peri_info(), 7);
+    assert.equal(new Float64Array(tiny.memory.buffer, tiny.output_buffer() >>> 0, 1)[0], 5);
+}
+
+// 100,000 implicit bonds, each a row of the solver, as loaded, and not one more.
+for (const [rows, result] of [[1e5, 1e5], [1e5 + 1, -1]]) {
+    const x = await instance("implicit rows loaded");
+    assert.equal(line(x, layout(440, rows - 440 * 439 / 2 + 1)), rows);
+    const file = x.save(), at = bondCount(file) + 4 + BOND * rows;
+    assert.equal(file[at], 0);
+    const settings = Buffer.alloc(1 + 1 + 8 + 8 + 4);
+    settings.writeUInt8(1, 0);
+    settings.writeUInt8(1, 1);
+    settings.writeDoubleLE(1e30, 2);
+    settings.writeDoubleLE(1e-9, 10);
+    settings.writeUInt32LE(1000, 18);
+    assert.equal(x.load(signed(Buffer.concat([file.subarray(0, at), settings, file.subarray(at + 1)]))), result);
+    x.mesh_values(0);
+    assert.equal(x.peri_step(1e-6), 0);
+    x.measure();
+}
+
+// A file next to the network that it replaces: 40,000,000 bytes together, and not one bond more.
+{
+    // The room of a network: 40,000 bytes, 146 per node and 18 per bond; a file: 122, 114 and 18.
+    const held = [99998, 7e5];
+    const left = 40e6 - 40000 - 146 * held[0] - BOND * held[1] - 122;
+    let nodes = 1e5;
+    while ((left - 114 * nodes) % BOND !== 0) --nodes;
+    const bonds = (left - 114 * nodes) / BOND;
+    // Bonds from a cluster and a chain within these nodes.
+    const network = (count, total) => {
+        let cluster = Math.floor((1 + Math.sqrt(1 + 8 * total)) / 2);
+        while (cluster * (cluster - 1) / 2 > total) --cluster;
+        const chain = total - cluster * (cluster - 1) / 2 + 1;
+        return layout(cluster, chain, count - cluster - chain);
+    };
+    for (const [extra, result] of [[0, bonds], [1, -1]]) {
+        const file = await instance("small");
+        assert.equal(line(file, network(nodes, bonds)), bonds);
+        const incoming = file.save();
+        assert.equal(incoming.length, 122 + 114 * nodes + BOND * bonds);
+        const x = await instance("replaced");
+        assert.equal(line(x, network(held[0], held[1] + extra)), held[1] + extra);
+        x.measure();
+        assert.equal(x.load(incoming), result);
+        x.mesh_values(0);
+        assert.equal(x.peri_step(1e-6), 0);
+        x.measure();
+    }
+}
+
+// The largest network of each law, built twice in one instance, stepped and restarted.
+{
+    const grid = new Float64Array(8e5);
+    for (let i = 0; i < 1e5; ++i) {
+        grid.set([i % 100, Math.floor(i / 100) % 100, Math.floor(i / 1e4), 0, 0, 0, 1, 0], 8 * i);
+    }
+    const laws = {
+        linear: x => x.peri_new_linear(1, 1, 1.5, 0.25, 0, 0, 0),
+        springs: x => x.peri_new_springs(1, 1.5, 1, 1, -1, 0, 0, 0, 0),
+        liquid: x => x.peri_new_liquid(1, 1.5, 0.01, 1, 0, 0, 0, 0),
+    };
+    for (const [name, build] of Object.entries(laws)) {
+        const x = await instance(name);
+        for (let k = 0; k < 2; ++k) {
+            x.write(grid);
+            assert.equal(build(x), name === "liquid" ? 0 : 840420);
+            x.measure();
+        }
+        x.mesh_values(0);
+        assert.equal(x.peri_step(1e-6), 0);
+        const file = x.save();
+        const y = await instance(name);
+        assert.equal(y.load(file), name === "liquid" ? 0 : 840420);
+        y.mesh_values(0);
+        assert.equal(y.peri_step(1e-6), 0);
+        assert.equal(x.peri_step(1e-6), 0);
+        assert.ok(y.save().equals(x.save()));
+    }
+}
+
 console.log(`peridynamics limits: ${bytes.length} bytes, MiB`, peak);
 assert.ok(Object.values(peak).every(x => x < 96));
