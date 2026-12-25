@@ -987,7 +987,16 @@ function rigidStateApi(wasm, counts) {
 }
 
 export async function createSystem(source, gravity = [0, 0, 0]) {
-    return rigidApi(await instantiate(source), gravity, { standalone: true });
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    return rigidApi(await instantiate(module), gravity, { standalone: true, module });
+}
+
+// ChSystem::Create: an empty system without gravity whose contacts are "nsc" or "smc" with the default settings.
+export async function createSystemOf(source, contactMethod) {
+    check(contactMethod === "nsc" || contactMethod === "smc");
+    const system = await createSystem(source);
+    if (contactMethod === "smc") system.setSmc();
+    return system;
 }
 
 function saveCheckpoint(wasm, kind) {
@@ -1514,7 +1523,7 @@ function loadParams(kind, p) {
 
 const removedBodies = (wasm, count) => new Set(
     Array.from({ length: wasm.body_present ? count : 0 }, (_, i) => i).filter(i => !wasm.body_present(i)));
-function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
+function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies, module, callbacks } = {}) {
     const counts = coupled ?? { bodies: 0 };
     counts.removed ??= new Set();
     const id = (i) => {
@@ -1959,6 +1968,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         counts.removed = new Set();
         counts.scanGeneration = {};
     };
+    // The custom collision callbacks of a copy of a system.
+    if (callbacks) [collisionCallbacks, nextCallback] = callbacks;
     if (importedBodies === undefined) reset(gravity);
     else counts.bodies = importedBodies;
     const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
@@ -1994,6 +2005,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return nextCallback++;
             },
             unregisterCustomCollisionCallback(handle) { check(collisionCallbacks.delete(handle)); },
+            // ChSystem::Clone: a new system, in an instance of its own, without items and with the settings of this one: gravity,
+            // time, sleeping, threads, recovery speed, contact law and custom collision callbacks. "_copy" follows a name that
+            // is not empty; the solver and the timestepper keep their types with the default settings. Only for createSystem.
+            async copy() {
+                check(module !== undefined);
+                const twin = await instantiate(module);
+                const missing = wasm.memory.buffer.byteLength - twin.memory.buffer.byteLength;
+                if (missing > 0) twin.memory.grow(missing / 65536);
+                new Uint8Array(twin.memory.buffer).set(new Uint8Array(wasm.memory.buffer));
+                check(twin.system_keep_copy());
+                return rigidApi(twin, gravity, { standalone, module, importedBodies: 0,
+                    callbacks: [new Map(collisionCallbacks), nextCallback] });
+            },
             // ChSystem::ComputeCollisions: detect the contacts at the current poses and return their number, with those of
             // the custom collision callbacks.
             computeCollisions() {
@@ -20151,6 +20175,15 @@ function mixedMeshMethods(wasm) {
             write(Array.from(a));
             check(wasm.fea_step_scatter(1));
         },
+        // SupportsCheckpoint, and the entries of the block of SaveInternalState: with state() and accelerations() they restart
+        // a mesh with the same nodes and elements. loadInternalState comes after setState and setAccelerations; it refuses the
+        // block of another mesh and then changes nothing.
+        supportsCheckpoint: () => read(wasm.fea_step_vector(0, 0))[7] === 1,
+        internalState: () => read(wasm.fea_step_vector(9, 0)),
+        loadInternalState(entries) {
+            write(Array.from(entries));
+            check(wasm.fea_step_scatter(2));
+        },
         // IntStateIncrement and IntStateGetIncrement: the positions x moved by d, and the increment from x to `to`.
         incrementState(x, d) {
             check(x?.length === this.counts().positions);
@@ -20175,15 +20208,6 @@ function mixedMeshMethods(wasm) {
         meshSurface(surface) {
             const d = Array.from(read(wasm.fea_step_surface(0, surface)));
             check(d.length > 0);
-        // SupportsCheckpoint, and the entries of the block of SaveInternalState: with state() and accelerations() they restart
-        // a mesh with the same nodes and elements. loadInternalState comes after setState and setAccelerations; it refuses the
-        // block of another mesh and then changes nothing.
-        supportsCheckpoint: () => read(wasm.fea_step_vector(0, 0))[7] === 1,
-        internalState: () => read(wasm.fea_step_vector(9, 0)),
-        loadInternalState(entries) {
-            write(Array.from(entries));
-            check(wasm.fea_step_scatter(2));
-        },
             return Array.from({ length: (d.length - 1) / 3 }, (_, k) => {
                 const [kind, element, face] = d.slice(1 + 3 * k);
                 return kind === 2 ? { kind: "shell", element } : { kind: FEA_MESH_FACE_KINDS[kind], element, face };

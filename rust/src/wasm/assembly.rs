@@ -102,6 +102,16 @@ pub extern "C" fn system_set_name() -> bool {
     input_name(|name| WORLD.with_borrow_mut(|world| world.set_name(name).then_some(()))).is_some()
 }
 
+/// Replace the system by its copy without items (`ChSystem::Clone`), for an instance that holds a copy of the memory of
+/// another one. False, with the system kept, if the name of the copy is too long.
+#[no_mangle]
+pub extern "C" fn system_keep_copy() -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let copy = world.empty_copy();
+        copy.map(|copy| *world = copy).is_some()
+    })
+}
+
 /// `ChSystem::GetName`: the name goes to the text buffer and the call returns its length in bytes.
 #[no_mangle]
 pub extern "C" fn system_name() -> i32 {

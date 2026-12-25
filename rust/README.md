@@ -12774,6 +12774,16 @@ The [replay](tests/system_items.rs) edits one system 16 times and compares each 
 The loads, feeders and shaft links, which a `ChSystem` keeps among its other physics items, have their own lists. A checkpoint
 stores neither the batch, the callbacks nor the names of links and external items.
 
+### Copies of a system
+
+`System::empty_copy` (`await world.copy()`, for a system of `createSystem`) is `ChSystem::Clone`: a new system without items that
+has the gravity, time, sleeping, thread counts, recovery speed, contact law and custom collision callbacks of the original. The
+compiled copy constructor works in the same way: `_copy` follows a name that is not empty, and the solver and the timestepper
+have the type of the original with their default settings. The minimum bounce speed is again the documented 0.15 m/s; the
+compiled container of a new system leaves it without a value (`ChContactContainerNSC.cpp:23`). The Rust `Clone` of a `System`
+gives a full copy with all items. `System::create(ContactMethod)` (`createSystemOf(source, "nsc" | "smc")`) is `ChSystem::Create`.
+The [replay](tests/system_copy.rs) compares 24 settings of ten systems exactly, and eight steps of a body in a copy to 2.0e-15.
+
 ### Constraint rows of all joints
 
 `world.loadConstraintJacobians()` (`System::load_constraint_jacobians`) returns the scalar constraints that a step solves for

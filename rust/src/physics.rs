@@ -13,6 +13,7 @@ pub use collision_draw::{
 mod collision_bounds;
 mod contact;
 mod contact_work;
+mod copy;
 mod external_dynamics;
 pub use external_dynamics::{
     DaeModel, External, ExternalDae, ExternalOde, LinearOde, OdeModel, PendulumDae, RotorDae,

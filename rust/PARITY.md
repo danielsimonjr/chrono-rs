@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4641 | 4206 | 22018 | 82.6% |
-| Rust items | 3736 | 4211 | 22918 | 86.0% |
-| JavaScript items | 4152 | 4237 | 22476 | 84.4% |
-| Tests | 4314 | 4253 | 22298 | 83.8% |
+| Entries | 4628 | 4206 | 22031 | 82.6% |
+| Rust items | 3733 | 4211 | 22921 | 86.0% |
+| JavaScript items | 4144 | 4237 | 22484 | 84.4% |
+| Tests | 4301 | 4253 | 22311 | 83.8% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -161,6 +161,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [system-mesh-beam](tests/system-mesh-beam.csv) | 63 × 96/100 | A ChMesh and a ChBody in one ChSystemSMC, 20 steps each: three ChElementCableANCF held to a moving body by ChLinkNodeFrame and ChLinkNodeSlopeFrame, three ChElementBeamEuler held by ChLinkMateFix, and a body hanging on a cable; positions, velocities and accelerations of every node | [Generator](../src/tests/rust/system-mesh-beam.sh) · [Rust](tests/system_mesh_beam.rs) · [Wasm](tests/system_mesh.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
 | [system-constraint-rows](tests/system-constraint-rows.csv) | 72 × 53/74/95/116/137/158/179/305 | The constraint rows of a ChSystem for each link type and for four links together, at three poses: counts, C, Ct, Cq, clamped and scaled loads, scattered and gathered multipliers, descriptor right-hand sides and fetched reactions | [Generator](../src/tests/rust/system-constraint-rows.sh) · [Rust](tests/system_constraint_rows.rs) · [Wasm](tests/system_constraint_rows.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
 | [system-items](tests/system-items.csv) | 17 × 46 | The item lists of a ChSystem after each of 16 edits: counts, searches by name, order of the links, lines of ShowHierarchy, IsUpdated, ComputeCollisions, calls of CustomEndOfStep, batch items that a step adds, a custom collision callback, and the state of an external item and a body | [Generator](../src/tests/rust/system-items.sh) · [Rust](tests/system_items.rs) · [Wasm](tests/system_items.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
+| [system-copy](tests/system-copy.csv) | 26 × 17/27 | ChSystem::Create and Clone of an NSC and an SMC system: the settings of a new system, of one with items, of its copy and of the copy of the copy, and eight steps of a body in the copy | [Generator](../src/tests/rust/system-copy.sh) · [Rust](tests/system_copy.rs) · [Wasm](tests/system_copy.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
 | [fea-ancf-shell-material](tests/fea-ancf-shell-material.csv) | 4 × 48 | ChMaterialShellANCF matrix of elastic coefficients for isotropic and orthotropic materials | [Generator](../src/tests/rust/fea-ancf-shell.sh) · [Rust](tests/fea_ancf_shell.rs) · [Wasm](tests/fea_ancf_shell.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-shells) |
 | [fea-ancf-shell-element](tests/fea-ancf-shell-element.csv) | 162 × 16/19/29/31/65/85/1818 | ChElementShellANCF_3423: layer set-up, mass, internal forces with EAS, ANS and damping, K, R and M in six states of three layered elements, sections, gravity, shape data and loads | [Generator](../src/tests/rust/fea-ancf-shell.sh) · [Rust](tests/fea_ancf_shell.rs) · [Wasm](tests/fea_ancf_shell.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-shells) |
 | [fea-ancf-shell-mesh](tests/fea-ancf-shell-mesh.csv) | 24 × 6/8/12/75 | Static linear step and ten linearized implicit Euler steps of a two-shell plate under gravity | [Generator](../src/tests/rust/fea-ancf-shell.sh) · [Rust](tests/fea_ancf_shell.rs) · [Wasm](tests/fea_ancf_shell.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-shells) |

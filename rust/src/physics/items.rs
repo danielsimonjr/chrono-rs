@@ -92,6 +92,11 @@ impl Registry {
         self.collision = old.collision;
         self.next_callback = old.next_callback;
     }
+
+    /// Remove the callback of the end of a step.
+    pub(super) fn forget_end_of_step(&mut self) {
+        self.end_of_step = None;
+    }
 }
 
 impl System {
