@@ -422,5 +422,21 @@ const elastic = s => e => {
     await assert.rejects(buildCableSegment(module, { elements: 3, a: A, b: B,
         connect: { first: 4, nodes: [], nodeNeighbours: [[0], [0]] } }), RangeError);
     await assert.rejects(buildCableSegment(module, { elements: 3, a: A, b: [NaN, 0, 0] }), RangeError);
+    // At most 2^18 lists each: the largest connectivity call stays far below
+    // 96 MiB, also when repeated.
+    const lists = c => [c, ...Array(c).fill(0)];
+    const raw = (await WebAssembly.instantiate(module)).exports;
+    const cable = (n, first) => {
+        const v = [0, 0, 0, 1, 1, 1, ...lists(n), ...lists(n)];
+        const offset = raw.mesh_values(v.length) >>> 0;
+        new Float64Array(raw.memory.buffer, offset, v.length).set(v);
+        return raw.fea_builder_cable(4096, 1, first);
+    };
+    for (let k = 0; k < 3; ++k) assert.ok(cable(2 ** 18, 2 ** 18) > 0);
+    assert.equal(cable(2 ** 18 + 1, 0), 0);
+    assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
+    const many = Array.from({ length: 2 ** 18 + 1 }, () => []);
+    await assert.rejects(buildCableSegment(module, { elements: 1, a: A, b: B,
+        connect: { first: 0, nodes: [], nodeNeighbours: many } }), RangeError);
 }
 console.log("fea_sections: shapes, Cosserat, tapered sections, rotation series, Gauss points, corotation, element interfaces, getters and builders ok");

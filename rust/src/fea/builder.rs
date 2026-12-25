@@ -16,6 +16,10 @@ use crate::{
 
 /// The most elements of one built segment.
 pub const MAX_ELEMENTS: usize = 4096;
+/// The most `nodes` or `node_nbrs` lists that the WebAssembly and
+/// JavaScript forms of [`CableSegment::connect`] take, so that one call
+/// stays far below 96 MiB.
+pub const MAX_LISTS: usize = 1 << 18;
 
 /// An end of a segment.
 #[derive(Clone, Copy, Debug, PartialEq)]

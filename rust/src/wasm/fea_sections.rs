@@ -2,7 +2,7 @@
 //! Beam section bases of `src/chrono/fea`: drawing profiles, and the
 //! straight-segment beam builders.
 use super::geometry::DATA;
-use crate::fea::builder::{cable_segment, frame_segment, End};
+use crate::fea::builder::{cable_segment, frame_segment, End, MAX_LISTS};
 use crate::fea::sections::{BeamSection, SectionShape};
 use crate::math::{Quat, Vec3};
 
@@ -148,12 +148,12 @@ pub extern "C" fn fea_builder_frame(n: usize, start: u32, finish: u32) -> usize 
     })
 }
 
-// Lists as [count, then per list its length and entries], at most 2^20 lists.
+// Lists as [count, then per list its length and entries], at most MAX_LISTS.
 fn read_lists(data: &mut &[f64]) -> Option<Vec<Vec<usize>>> {
     let index =
         |x: f64| (x >= 0. && x.fract() == 0. && x < (1u64 << 32) as f64).then_some(x as usize);
     let (&count, rest) = data.split_first()?;
-    let count = index(count).filter(|&c| c <= 1 << 20)?;
+    let count = index(count).filter(|&c| c <= MAX_LISTS)?;
     *data = rest;
     let mut out = Vec::with_capacity(count.min(data.len()));
     for _ in 0..count {
