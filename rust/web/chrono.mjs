@@ -15162,7 +15162,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
         // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
         // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the
-        // chassis moves and the driveline shafts start at rest) set the start. Options createPowertrain and
+        // chassis moves; the shafts of a 2WD driveline start at rest, those of a 4WD one at the speeds of the compiled
+        // ChShaftsDriveline4WD) set the start. Options createPowertrain and
         // createTires (create_powertrain, create_tires) build the powertrain of the manifest's Powertrain object and the
         // TMeasy tires of its axle Tire Input File keys from parts, in place of engine and transmission and of
         // fitTMeasy; without them the keys are ignored. checkpoint() saves the drive mode, the

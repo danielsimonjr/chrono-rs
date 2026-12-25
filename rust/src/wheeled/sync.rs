@@ -264,10 +264,12 @@ impl WheeledVehicle {
     /// powertrain shafts take the speeds that the axle shafts impose. With
     /// `true` it starts in the state of the C++ Initialize: only the chassis
     /// moves at `speed`, the other bodies start at rest apart from the
-    /// spindle spin, and every shaft but the axle shafts starts at rest, so
-    /// the first step takes up the axle speeds in the driveline (a rear
-    /// wheel set to 8 rad/s on the Sedan at rest turns at 1.1 rad/s after
-    /// it).
+    /// spindle spin, the powertrain and brake shafts start at rest and the
+    /// driveline shafts at the speeds of [ShaftDriveline::compiled_quirks]:
+    /// those of two or more driven axles follow the axle shafts, those of one
+    /// driven axle start at rest, so that the first step takes up the axle
+    /// speeds in the driveline (a rear wheel set to 8 rad/s on the Sedan at
+    /// rest turns at 1.1 rad/s after it).
     /// Invalid input, such as a value that is not finite, leaves the three
     /// systems unchanged.
     pub fn install_spinning(
@@ -322,7 +324,7 @@ impl WheeledVehicle {
     /// start at the IDs `first`.
     pub(super) fn start_as_compiled(
         &self,
-        (world, train, _): (&mut System, &mut Train, &Couplings),
+        (world, train, couplings): (&mut System, &mut Train, &Couplings),
         first: (usize, usize),
     ) -> Option<()> {
         let chassis: Vec<usize> = std::iter::once(&self.car.chassis)
@@ -332,7 +334,15 @@ impl WheeledVehicle {
         for id in (first.0..world.bodies().len()).filter(|id| !chassis.contains(id)) {
             world.body_mut(id)?.velocity = Vec3::ZERO;
         }
-        let spinning: Vec<usize> = self.axles().flat_map(Axle::shafts).collect();
+        let mut spinning: Vec<usize> = self.axles().flat_map(Axle::shafts).collect();
+        if self.fitted.line.is_none() {
+            let line = &self.car.line;
+            line.compiled_quirks(train, couplings)?;
+            spinning.push(line.drive);
+            for shafts in [&line.branches, &line.carriers, &line.groups] {
+                spinning.extend(shafts);
+            }
+        }
         for id in (first.1..train.shafts.len()).filter(|id| !spinning.contains(id)) {
             train.shafts[id].speed = 0.;
         }
