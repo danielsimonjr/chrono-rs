@@ -291,6 +291,65 @@ pub enum HeatLoad {
 }
 
 impl HeatLoad {
+    /// ChLoaderHeatFlux as constructed: no flux.
+    pub const DEFAULT_FLUX: Self = Self::Flux(0.);
+    /// ChLoaderHeatConvection as constructed: h = 1 W/(m² K), fluid at 0 K.
+    pub const DEFAULT_CONVECTION: Self = Self::Convection {
+        coefficient: 1.,
+        fluid: 0.,
+    };
+    /// ChLoaderHeatRadiation as constructed: ε = 1, environment at 0 K.
+    pub const DEFAULT_RADIATION: Self = Self::Radiation {
+        emissivity: 1.,
+        environment: 0.,
+    };
+
+    /// The load when its values are valid (finite, h ≥ 0, 0 ≤ ε ≤ 1 and an
+    /// absolute environment temperature), as the face loads accept it.
+    pub fn checked(self) -> Result<Self, Error> {
+        self.validate().map(|_| self)
+    }
+
+    /// GetSurfaceHeatFlux of ChLoaderHeatFlux, in W/m².
+    pub fn surface_heat_flux(self) -> Option<f64> {
+        match self {
+            Self::Flux(q) => Some(q),
+            _ => None,
+        }
+    }
+
+    /// GetSurfaceConvectionCoeff of ChLoaderHeatConvection, in W/(m² K).
+    pub fn surface_convection_coeff(self) -> Option<f64> {
+        match self {
+            Self::Convection { coefficient, .. } => Some(coefficient),
+            _ => None,
+        }
+    }
+
+    /// GetFluidTemperature of ChLoaderHeatConvection, in K.
+    pub fn fluid_temperature(self) -> Option<f64> {
+        match self {
+            Self::Convection { fluid, .. } => Some(fluid),
+            _ => None,
+        }
+    }
+
+    /// GetSurfaceEmissivity of ChLoaderHeatRadiation.
+    pub fn surface_emissivity(self) -> Option<f64> {
+        match self {
+            Self::Radiation { emissivity, .. } => Some(emissivity),
+            _ => None,
+        }
+    }
+
+    /// GetEnvironmentTemperature of ChLoaderHeatRadiation, in K.
+    pub fn environment_temperature(self) -> Option<f64> {
+        match self {
+            Self::Radiation { environment, .. } => Some(environment),
+            _ => None,
+        }
+    }
+
     fn validate(self) -> Result<(), Error> {
         let ok = match self {
             Self::Flux(q) => q.is_finite(),
@@ -365,20 +424,30 @@ pub fn tetra_face_nodes(face: usize) -> Option<[usize; 3]> {
 /// face 3 uses the edges of face 2 (`compiled_quirks`); the default uses the
 /// edges of face 3 itself.
 pub fn tetra_face_jacobian(nodes: &[Vec3; 4], face: usize, compiled_quirks: bool) -> Option<f64> {
+    let (a, b) = tetra_face_axes(nodes, face, compiled_quirks)?;
+    Some(a.cross(b).norm())
+}
+
+// The two columns of ChFieldTetrahedron4Face::ComputeJ: the tangents of
+// the face parameterization, the compiled face 3 taking those of face 2.
+pub(super) fn tetra_face_axes(
+    nodes: &[Vec3; 4],
+    face: usize,
+    compiled_quirks: bool,
+) -> Option<(Vec3, Vec3)> {
     let x = [
         nodes[0] - nodes[3],
         nodes[1] - nodes[3],
         nodes[2] - nodes[3],
     ];
-    let (a, b) = match face {
+    Some(match face {
         0 => (x[1], x[2]),
         1 => (x[0], x[2]),
         2 => (x[0], x[1]),
         3 if compiled_quirks => (x[0], x[1]),
         3 => (x[0] - x[2], x[1] - x[2]),
         _ => return None,
-    };
-    Some(a.cross(b).norm())
+    })
 }
 
 /// ChFieldTetrahedron4Face::ComputeNormal: the unit normal of the face,
@@ -506,7 +575,12 @@ pub fn hexa_face_shape(face: usize, u: f64, v: f64) -> Option<[f64; 4]> {
 }
 
 // The two tangent columns of the volume Jacobian on a face.
-fn hexa_face_axes(nodes: &[Vec3; 8], face: usize, u: f64, v: f64) -> Option<(Vec3, Vec3)> {
+pub(super) fn hexa_face_axes(
+    nodes: &[Vec3; 8],
+    face: usize,
+    u: f64,
+    v: f64,
+) -> Option<(Vec3, Vec3)> {
     let (eta, [a, b]) = hexa_face_coords(face, u, v)?;
     let (j, _) = FieldElement::Hexahedron8(*nodes).jacobian(eta);
     let column = |c: usize| Vec3::new(j[0][c], j[1][c], j[2][c]);

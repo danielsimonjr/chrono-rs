@@ -472,6 +472,15 @@ field-plasticity.csv	field-plasticity		field-plasticity.csv
 field-thermal.csv	field-thermal		field-thermal.csv
 field-deformation.csv	field-deformation		cpp.csv
 field-heat.csv	field-heat		cpp.csv
+field-properties.csv	field-properties		cpp.csv
+field-extractors.csv	field-extractors		cpp.csv
+field-visual.csv	field-visual		cpp.csv
+field-drawer.csv	field-drawer		cpp.csv
+field-frame-link.csv	field-frame-link		cpp.csv
+field-arrays.csv	field-arrays		cpp.csv
+field-elements.csv	field-elements		cpp.csv
+field-models.csv	field-models		cpp.csv
+field-nodes.csv	field-nodes		cpp.csv
 field-model.csv	field-model		cpp.csv
 field-newton.csv	field-newton		cpp.csv
 field-thermo-model.csv	field-thermo-model		cpp.csv

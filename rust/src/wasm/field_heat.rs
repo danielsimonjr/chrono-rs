@@ -148,6 +148,117 @@ fn heat_load(kind: f64, a: f64, b: f64) -> Option<HeatLoad> {
     })
 }
 
+/// The getters of the thermal classes after their setters.
+///
+/// Kind 1, ChMaterial3DThermalLinear or ChMaterial3DThermalNonlinear: the
+/// input as for [field_thermal_evaluate]; output GetThermalConductivity
+/// and GetSpecificHeatCapacity at the temperature `a` (K), then the
+/// density.
+///
+/// Kind 2, a heat loader made with SetSurfaceHeatFlux (`b` = 1, flux `c`),
+/// SetSurfaceConvectionCoeff and SetFluidTemperature (`b` = 2, `c` and
+/// `d`), SetSurfaceEmissivity and SetEnvironmentTemperature (`b` = 3, `c`
+/// and `d`) or SetVolumeHeatFlux (`b` = 4, `c`), and as constructed with
+/// `a` = 1, which ignores `c` and `d`. Output: GetSurfaceHeatFlux,
+/// GetSurfaceConvectionCoeff, GetFluidTemperature, GetSurfaceEmissivity,
+/// GetEnvironmentTemperature and GetVolumeHeatFlux, NaN for the getters of
+/// the other loaders.
+///
+/// Kind 3, ChMaterial3DThermalStress: input a stress material, then the
+/// thermal material as for kind 1; SetThermalExpansionCoefficient(`a`),
+/// SetRestTemperature(`b`) and SetDensity(`c`), NaN skipping a setter.
+/// Output: the expansion coefficient (1/K), the rest temperature (K), the
+/// densities of the material, its stress part and its thermal part, and
+/// IsSpatialVelocityGradientNeeded (0 or 1).
+///
+/// Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_heat_properties(kind: u32, a: f64, b: f64, c: f64, d: f64) -> usize {
+    let limit = super::field_stress::MAX_VALUES + 1 + 2 * (1 + 2 * MAX_CURVE_POINTS);
+    match kind {
+        1 => {
+            let Some(m) = values(limit).and_then(|v| {
+                let mut cursor = v.as_slice();
+                let m = thermal_material(&mut cursor)?;
+                cursor.is_empty().then_some(m)
+            }) else {
+                return 0;
+            };
+            if !a.is_finite() {
+                return 0;
+            }
+            publish([m.conductivity(a), m.specific_heat(a), m.density()])
+        }
+        2 => {
+            let defaults = a == 1.;
+            let load = match b {
+                4. => {
+                    let source = if defaults { 0. } else { c };
+                    if !source.is_finite() {
+                        return 0;
+                    }
+                    let load = ElementLoad::Volume {
+                        element: 0,
+                        source,
+                        order: 1,
+                        compiled_quirks: false,
+                    };
+                    return publish(
+                        [f64::NAN; 5]
+                            .into_iter()
+                            .chain([load.volume_heat_flux().unwrap_or(f64::NAN)]),
+                    );
+                }
+                1. if defaults => HeatLoad::DEFAULT_FLUX,
+                2. if defaults => HeatLoad::DEFAULT_CONVECTION,
+                3. if defaults => HeatLoad::DEFAULT_RADIATION,
+                _ => match heat_load(b, c, d).map(HeatLoad::checked) {
+                    Some(Ok(load)) => load,
+                    _ => return 0,
+                },
+            };
+            let get = |v: Option<f64>| v.unwrap_or(f64::NAN);
+            publish([
+                get(load.surface_heat_flux()),
+                get(load.surface_convection_coeff()),
+                get(load.fluid_temperature()),
+                get(load.surface_emissivity()),
+                get(load.environment_temperature()),
+                f64::NAN,
+            ])
+        }
+        3 => {
+            let Some(mut m) = values(limit).and_then(|v| {
+                let mut cursor = v.as_slice();
+                let stress = parse(&mut cursor, 0, false)?;
+                let thermal = thermal_material(&mut cursor)?;
+                cursor
+                    .is_empty()
+                    .then(|| ThermoelasticMaterial::new(stress, thermal))
+            }) else {
+                return 0;
+            };
+            let mut next = m.clone();
+            let ok = (a.is_nan() || next.set_expansion(a).is_ok())
+                && (b.is_nan() || next.set_rest_temperature(b).is_ok())
+                && (c.is_nan() || next.set_density(c).is_ok());
+            if !ok {
+                return 0;
+            }
+            m = next;
+            publish([
+                m.expansion(),
+                m.rest_temperature(),
+                m.density(),
+                m.stress.density(),
+                m.thermal.density(),
+                f64::from(u8::from(m.stress.needs_velocity_gradient())),
+            ])
+        }
+        _ => 0,
+    }
+}
+
 // A tetrahedron (12 values) or a hexahedron (24 values).
 fn element(nodes: &[f64]) -> Option<FieldElement> {
     let p = |i: usize| Vec3::new(nodes[3 * i], nodes[3 * i + 1], nodes[3 * i + 2]);

@@ -1,22 +1,22 @@
 name	line	rust	js	evidence
-class ChDrawer	44	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-~ChDrawer()	46	missing: automatic cleanup	missing	missing: no state
-IncrementBufferSizes(ChFieldElement& melement	54	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-UpdateBuffers(ChFieldElement& melement	70	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-AutoComputeNormals(	87	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-class ChDrawerTetrahedron_4	117	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-IncrementBufferSizes(ChFieldElement& melement	119	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-UpdateBuffers(ChFieldElement& melement	128	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-class ChDrawerHexahedron_8	161	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-IncrementBufferSizes(ChFieldElement& melement	163	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-UpdateBuffers( ChFieldElement& melement	172	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-class ChElementDrawerDispatcher	235	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-RegisterDrawer(std::unique_ptr<ChDrawer> calc)	241	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-IncrementBufferSizes(ChFieldElement& melement	250	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-UpdateBuffers(ChFieldElement& melement	270	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChDrawer	44	rust/src/field/drawer.rs ElementDrawer	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — The drawers as one enum; the mesh of both is replayed.
+~ChDrawer()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+IncrementBufferSizes(ChFieldElement& melement	54	rust/src/field/drawer.rs ElementDrawer::buffer_sizes	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — The counts of row 0 of each case.
+UpdateBuffers(ChFieldElement& melement	70	rust/src/field/drawer.rs ElementDrawer::update_buffers	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Index triples and normals of rows 2, 3 and 5; too small buffers refused.
+AutoComputeNormals(	87	rust/src/field/drawer.rs auto_compute_normals	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Rows 5; case 4 has triangles without area, which add the x axis.
+class ChDrawerTetrahedron_4	117	rust/src/field/drawer.rs ElementDrawer::Tetrahedron4	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Case 1.
+IncrementBufferSizes(ChFieldElement& melement	119	rust/src/field/drawer.rs ElementDrawer::buffer_sizes	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — 4, 4, 4.
+UpdateBuffers(ChFieldElement& melement	128	rust/src/field/drawer.rs ElementDrawer::update_buffers	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Four triangles, one normal per face.
+class ChDrawerHexahedron_8	161	rust/src/field/drawer.rs ElementDrawer::Hexahedron8	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Cases 2 and 4.
+IncrementBufferSizes(ChFieldElement& melement	163	rust/src/field/drawer.rs ElementDrawer::buffer_sizes	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — 8, 12, 24.
+UpdateBuffers( ChFieldElement& melement	172	rust/src/field/drawer.rs ElementDrawer::update_buffers	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Twelve triangles, four normals per face.
+class ChElementDrawerDispatcher	235	rust/src/field/drawer.rs DrawerDispatcher	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — An element type without a drawer adds nothing.
+RegisterDrawer(std::unique_ptr<ChDrawer> calc)	241	rust/src/field/drawer.rs DrawerDispatcher::register	createFieldDrawer build (not named)	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — A second register of a type replaces the first.
+IncrementBufferSizes(ChFieldElement& melement	250	rust/src/field/drawer.rs DrawerDispatcher::increment_buffer_sizes	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Sums over the elements with a drawer.
+UpdateBuffers(ChFieldElement& melement	270	rust/src/field/drawer.rs DrawerDispatcher::update_buffers	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Calls the drawer of the element type.
 class ChVisualModelGlyphs	293	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
 ChVisualModelGlyphs(std::shared_ptr<ChFEModel> amodel)	296	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-~ChVisualModelGlyphs()	311	missing: automatic cleanup	missing	missing: no state
+~ChVisualModelGlyphs()	311	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 AddPropertyExtractor(const ChVisualDataExtractorScalarBase& mextractor, double min = 0, double max = 1, std::string mname = "Scalar")	317	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
 AddPropertyExtractor(const ChVisualDataExtractorVectorBase& mextractor, double min = 0, double max = 1, std::string mname = "Vect")	338	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
 AddPropertyExtractor(const ChVisualDataExtractorMatrix33Base& mextractor, double min = 0, double max = 1, std::string mname = "Matr")	360	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
@@ -24,14 +24,14 @@ AddPositionExtractor(const ChVisualDataExtractorVectorBase& mextractor)	387	miss
 SetColormap(const ChColormap& mcmap)	393	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
 SetColormap(const ChColor& col)	400	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
 Update(ChObj* updater, const ChFrame<>& frame)	413	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-class ChVisualModelMesh	627	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-ChVisualModelMesh(std::shared_ptr<ChFEModel> amodel)	629	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-~ChVisualModelMesh()	644	missing: automatic cleanup	missing	missing: no state
-AddPropertyExtractor(const ChVisualDataExtractorScalarBase& mextractor, double min = 0, double max = 1, std::string mname = "Scalar")	651	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-AddPropertyExtractor(const ChVisualDataExtractorVectorBase& mextractor, double min = 0, double max = 1, std::string mname = "Vect")	668	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-AddPositionExtractor(const ChVisualDataExtractorVectorBase& mextractor)	684	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChVisualModelMesh	627	rust/src/field/drawer.rs MeshModel	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — The mesh of the four cases.
+ChVisualModelMesh(std::shared_ptr<ChFEModel> amodel)	629	rust/src/field/drawer.rs MeshModel::new	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Both drawers registered, shrink factor 0.8 off; the model is the argument of update.
+~ChVisualModelMesh()	644	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+AddPropertyExtractor(const ChVisualDataExtractorScalarBase& mextractor, double min = 0, double max = 1, std::string mname = "Scalar")	651	rust/src/field/drawer.rs MeshModel::add_scalar_property	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — ExtractPos().Length() per vertex in rows 6. Node data only: the extrapolation from material points is not ported.
+AddPropertyExtractor(const ChVisualDataExtractorVectorBase& mextractor, double min = 0, double max = 1, std::string mname = "Vect")	668	rust/src/field/drawer.rs MeshModel::add_vector_property	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — ExtractPosDt() per vertex in rows 7.
+AddPositionExtractor(const ChVisualDataExtractorVectorBase& mextractor)	684	rust/src/field/drawer.rs MeshModel::add_position_extractor	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Current positions in cases 3 and 4, reference positions without it.
 SetColormap(const ChColormap& mcmap)	690	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
 SetColormap(const ChColor& col)	697	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-SetShrinkElements(bool shrink, double factor)	703	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-GetElementDispatcher()	708	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
-Update(ChObj* updater, const ChFrame<>& frame)	717	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+SetShrinkElements(bool shrink, double factor)	703	rust/src/field/drawer.rs MeshModel::set_shrink_elements	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Factor 0.75 in cases 3 and 4.
+GetElementDispatcher()	708	rust/src/field/drawer.rs MeshModel::element_dispatcher	createFieldDrawer build (not named)	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — A dispatcher with only the tetrahedron drawer.
+Update(ChObj* updater, const ChFrame<>& frame)	717	rust/src/field/drawer.rs MeshModel::update	createFieldDrawer build	rust/tests/field_drawer.rs + rust/tests/field_drawer.mjs — Positions, shrinking, node properties and buffers; the colors and the extrapolation from material points are not ported.

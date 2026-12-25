@@ -3,9 +3,9 @@ class ChApi ChLoaderHeatConvection	34	rust/src/field/heat.rs HeatLoad	createFiel
 ChLoaderHeatConvection(std::shared_ptr<ChLoadableUV> mloadable	36	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The loadable surface is a tetrahedron face given by its nodes and temperatures.
 ComputeF(double U	39	rust/src/field/heat.rs HeatLoad::flux	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) + rust/tests/field_heat.mjs — Through the integrated nodal heat.
 SetSurfaceConvectionCoeff(double convection_coeff)	49	rust/src/field/heat.rs HeatLoad::Convection	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — h < 0 rejected.
-GetSurfaceConvectionCoeff()	52	rust/src/field/heat.rs HeatLoad::Convection	missing: given by the caller	rust/src/field/heat/tests.rs — Enum field.
+GetSurfaceConvectionCoeff()	52	rust/src/field/heat.rs HeatLoad::surface_convection_coeff	createFieldHeat loader	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 1 and 25 after the setter, read back from Rust.
 SetFluidTemperature(double T_env)	55	rust/src/field/heat.rs HeatLoad::Convection	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Above and below the surface temperature.
-GetFluidTemperature()	58	rust/src/field/heat.rs HeatLoad::Convection	missing: given by the caller	rust/src/field/heat/tests.rs — Enum field.
+GetFluidTemperature()	58	rust/src/field/heat.rs HeatLoad::fluid_temperature	createFieldHeat loader	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 0 and 300 K after the setter.
 SetIntegrationPoints(int val)	60	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Triangle orders 1, 2 and 3 replayed; 1–5 accepted.
 GetIntegrationPointsU()	61	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The order argument.
 GetIntegrationPointsV()	62	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Triangle rules use the U order only.
