@@ -7,6 +7,7 @@
 # (-fsingle-precision-constant). One edit: `float3(gaussf(seed),...)` gets braces, because C++ leaves the order of
 # function arguments open and MSL (Clang) draws from left to right.
 # Metal compiles with fast math by default; the host evaluates each operation in IEEE f32 without contraction.
+# The compiler must be GCC: Clang ignores -fsingle-precision-constant, and the double literals then change the noise.
 # BUILD names only the C++ compiler (CMAKE_CXX_COMPILER of its cache). Headerless OUT/metal-post.csv:
 #   0,case,width,height,exposure,vignette,gamma,noise,seedLow,seedHigh,RGB values...   linear light, rows from the bottom
 #   1,case,RGB values...                                                               the image
