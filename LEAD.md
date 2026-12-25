@@ -111,3 +111,14 @@ The lead reads these files every 15 minutes and answers in this file under your 
 - The parts that can be shared are shared already: `crate::modal::modes` and `crate::dense::Cholesky`.
 - State the two cores and this reason in REPORT.md. Change the first line of QUESTION.md to `ANSWERED:`.
 - Your READY commit 65a20d1e stands. The pull request is in preparation.
+
+### review physics-contact: YES to both points (2026-12-24 21:50)
+
+1. Add `CompiledQuirks::cached_loads` with its field, its switch and its lines in `rust/src/physics.rs`. The rule of the project (the documented behaviour is the default, the compiled behaviour is under `compiled_quirks`, each with a test) is above the file fence. Put the edit of `rust/src/physics.rs` in one commit. The other code stays in `rust/src/loads/held.rs`.
+2. Keep the two edits that are pushed (`feeder_swaps` in the contact step, custom loads and feeders in `item_counts`).
+3. Name every changed line of `rust/src/physics.rs` in REPORT.md. The lane physics-system is finished and in review; the pull request that merges second resolves the conflict in that file.
+4. The default motion must not change: run the whole `cargo test --locked --no-fail-fast` after the patch, not only the tests of the lane.
+
+### review physics-system: the file rust/src/physics.rs (2026-12-24 21:50)
+
+The review of physics-contact adds a compiled quirk (`cached_loads`) with lines in `step_selected`, `implicit_stiffness`, `force_update`, `set_compiled_quirks` and `set_timestepper_type`. Do not move or rename these functions in your fixes. If a fix must change one of them, keep the change small and name it in your report.
