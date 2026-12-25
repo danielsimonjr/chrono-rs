@@ -19968,6 +19968,48 @@ export async function createAncfShell(source) {
                     write(list(x, 24));
                     return read(wasm.ancf_shell_normal(u, v));
                 },
+                // The mass in kg that ComputeNodalMass adds to each node.
+                nodalMasses() {
+                    return read(wasm.ancf_shell_section_query(0, 0, 0, 0));
+                },
+                sectionPoint(x, u, v) {
+                    write(list(x, 24));
+                    return read(wasm.ancf_shell_section_query(1, u, v, 0));
+                },
+                // Position and orientation (w, x, y, z) of the section at (u, v).
+                sectionFrame(x, u, v) {
+                    write(list(x, 24));
+                    const d = read(wasm.ancf_shell_section_query(2, u, v, 0));
+                    return { point: d.slice(0, 3), rotation: d.slice(3, 7) };
+                },
+                // Displacement and rotation vector of the section from the reference coordinates, in global axes. The
+                // compiled method (compiledQuirks) returns the absolute position and no rotation.
+                sectionDisplacement(x, u, v, { compiledQuirks = false } = {}) {
+                    check(typeof compiledQuirks === "boolean");
+                    write(list(x, 24));
+                    const d = read(wasm.ancf_shell_section_query(3, u, v, +compiledQuirks));
+                    return { displacement: d.slice(0, 3), rotation: d.slice(3, 6) };
+                },
+                // Velocity of the point (u, v) for the rates of the coordinates. The compiled method (compiledQuirks) adds
+                // it to `incoming`.
+                sectionVelocityNorm(rates, u, v, { compiledQuirks = false, incoming = [0, 0, 0] } = {}) {
+                    check(typeof compiledQuirks === "boolean");
+                    write([...list(rates, 24), ...list(incoming, 3)]);
+                    return read(wasm.ancf_shell_section_query(4, u, v, +compiledQuirks));
+                },
+                // Length of the mean displacement of the four nodes from the reference coordinates.
+                deflection(x) {
+                    write(list(x, 24));
+                    return read(wasm.ancf_shell_section_query(5, 0, 0, 0))[0];
+                },
+                // The checkpoint block of the enhanced strain parameters of the layers, and its loader.
+                internalState() {
+                    return read(wasm.ancf_shell_section_query(6, 0, 0, 0));
+                },
+                loadInternalState(block) {
+                    write(block);
+                    check(wasm.ancf_shell_load_state());
+                },
                 // Strain and stress of a layer at a point of the last evaluated state.
                 section(layer, point) {
                     const d = read(wasm.ancf_shell_section(layer, ...list(point, 3)));
@@ -20060,8 +20102,8 @@ const ANCF_BEAM_3333 = {
     nodeDofs: 9,
     nodes: 3,
     layers: () => 0,
-    // thicknessY, thicknessZ, alpha (structural damping) and the material.
-    values: ({ thicknessY, thicknessZ, alpha = 0, material }) => [thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
+    // lengthX (only dimensions() returns it; 0 unset), thicknessY, thicknessZ, alpha (structural damping) and the material.
+    values: ({ lengthX = 0, thicknessY, thicknessZ, alpha = 0, material }) => [lengthX, thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
 };
 // The 11 values of a ChMaterialHexaANCF: kind, density, three moduli, three Poisson ratios and three shear moduli.
 const ancfHexaMaterialValues = m => {
@@ -20083,8 +20125,9 @@ const ANCF_SHELL_3833 = {
     nodeDofs: 9,
     nodes: 8,
     layers: spec => spec.layers.length,
-    // alpha (structural damping), offset (of the midsurface) and the layers, bottom to top.
-    values: ({ alpha = 0, offset = 0, layers }) => [alpha, offset, ...ancfLayerValues(layers)],
+    // lengthX and lengthY (only dimensions() returns them; 0 unset), alpha (structural damping), offset (of the
+    // midsurface) and the layers, bottom to top.
+    values: ({ lengthX = 0, lengthY = 0, alpha = 0, offset = 0, layers }) => [lengthX, lengthY, alpha, offset, ...ancfLayerValues(layers)],
 };
 const ANCF_SHELL_3443 = {
     id: 3443,
@@ -20165,6 +20208,39 @@ async function ancfSolidApi(source, kind) {
                     write(ancfList(x, n));
                     return read(wasm.ancf_solid_strain(...ancfList(point, 3)));
                 },
+                // The dimensions in m along x, y and z: lengths, then thicknesses.
+                dimensions() {
+                    return read(wasm.ancf_solid_section(0, 0, 0, 0, 0));
+                },
+                // The mass in kg that ComputeNodalMass adds to each node.
+                nodalMasses() {
+                    return read(wasm.ancf_solid_section(1, 0, 0, 0, 0));
+                },
+                // Position and orientation (w, x, y, z) of the section at a point: (xi, 0, 0) of a beam, (xi, eta, 0) of a shell.
+                sectionFrame(x, point) {
+                    write(ancfList(x, n));
+                    const d = read(wasm.ancf_solid_section(2, ...ancfList(point, 3), 0));
+                    return { point: d.slice(0, 3), rotation: d.slice(3, 7) };
+                },
+                // Displacement and rotation vector of the section from the reference coordinates, in global axes. The
+                // compiled methods are empty: with compiledQuirks the result is `incoming` (displacement, then rotation).
+                sectionDisplacement(x, point, { compiledQuirks = false, incoming = [0, 0, 0, 0, 0, 0] } = {}) {
+                    check(typeof compiledQuirks === "boolean");
+                    write([...ancfList(x, n), ...ancfList(incoming, 6)]);
+                    const d = read(wasm.ancf_solid_section(3, ...ancfList(point, 3), +compiledQuirks));
+                    return { displacement: d.slice(0, 3), rotation: d.slice(3, 6) };
+                },
+                // EvaluateSectionStrain and EvaluateSectionForceTorque of the beams are documented dummies: they return
+                // their arguments unchanged. Use strain and stress for the values of a point.
+                sectionStrain(strain) {
+                    write(ancfList(strain, 3));
+                    return read(wasm.ancf_solid_section(4, 0, 0, 0, 0));
+                },
+                sectionForceTorque(force, torque) {
+                    write([...ancfList(force, 3), ...ancfList(torque, 3)]);
+                    const d = read(wasm.ancf_solid_section(5, 0, 0, 0, 0));
+                    return { force: d.slice(0, 3), torque: d.slice(3, 6) };
+                },
                 // Second Piola-Kirchhoff stress tensor and von Mises stress of a section (layer) at layer coordinates.
                 stress(x, v, section, point) {
                     write([...ancfList(x, n), ...ancfList(v, n)]);
@@ -20236,7 +20312,7 @@ export async function createAncfShell3443(source) {
 // ANCF shell ChElementShellANCF_3833: eight nodes (four corners, then the mid-edge nodes of AB, BC, CD and DA) with
 // position, thickness gradient and thickness curvature (72 coordinates).
 // element(coordinates, { alpha, offset, method, layers }) and mesh(gravity). The shape functions do not depend on the
-// element lengths, so none are passed.
+// element lengths: lengthX and lengthY are optional.
 export async function createAncfShell3833(source) {
     return ancfSolidApi(source, ANCF_SHELL_3833);
 }
@@ -20276,7 +20352,23 @@ export async function createAncfHexa3813(source) {
             return {
                 properties() {
                     const d = read(wasm.ancf_hexa3813_properties());
-                    return { density: d[0], eas: d.slice(1, 10) };
+                    return {
+                        density: d[0], eas: d.slice(1, 10), number: d[10], lengths: d.slice(11, 14),
+                        initialPositions: Array.from({ length: 8 }, (_, i) => d.slice(14 + 3 * i, 17 + 3 * i)),
+                    };
+                },
+                // number: the element number. jacobianType: "analytical" iterates the enhanced parameters, "numerical"
+                // evaluates the forces once at the stored ones.
+                setOptions({ number = 0, jacobianType = "analytical" }) {
+                    const kind = ["analytical", "numerical"].indexOf(jacobianType);
+                    check(Number.isInteger(number) && number === (number | 0) && kind >= 0);
+                    check(wasm.ancf_hexa3813_options(number, kind));
+                },
+                // Internal forces of the coordinates x and the enhanced parameters after the call.
+                forces(x) {
+                    write(ancfList(x, 24));
+                    const d = read(wasm.ancf_hexa3813_forces());
+                    return { forces: d.slice(0, 24), eas: d.slice(24, 33) };
                 },
                 // Shape functions and their derivatives with respect to x, y and z (8 values each) at (u, v, w).
                 shape(point) {
@@ -20383,7 +20475,8 @@ export async function createAncfHexa3813x9(source) {
             check(wasm.ancf_hexa9_create() === 0);
             return {
                 properties() {
-                    return { density: read(wasm.ancf_hexa9_properties())[0] };
+                    const d = read(wasm.ancf_hexa9_properties());
+                    return { density: d[0], dimensions: d.slice(1, 4) };
                 },
                 // strain: "greenLagrange" or "hencky"; law (Hencky only): "elastic", "j2", "druckerPrager" or "cap";
                 // yieldStress and hardeningSlope in Pa, iterations (1 to 100000) and tolerance of the Drucker-Prager Newton loops,
@@ -37587,6 +37680,20 @@ export async function createCableElement(source) {
                     check(typeof volume === "boolean");
                     const d = own(5, vector(force), u, +volume);
                     return { forces: Array.from(d.slice(0, 12)), detJ: d[12] };
+                },
+                // The section of the element and its mass per metre in kg/m.
+                properties() {
+                    const [area, inertia, young, density, rayleighDamping, alpha, linearDensity] = own(8, []);
+                    return { section: { area, inertia, young, density, rayleighDamping, alpha }, linearDensity };
+                },
+                // Distance in m between the ends for the coordinates q.
+                currentLength: q => own(9, block(q))[0],
+                // Elastic force (N) and moment (N m) in the axes of the section at eta. The compiled method is empty: with
+                // compiledQuirks the result is `incoming`.
+                sectionForceTorque(eta, q, { compiledQuirks = false, incoming = [[0, 0, 0], [0, 0, 0]] } = {}) {
+                    check(typeof compiledQuirks === "boolean" && Array.isArray(incoming) && incoming.length === 2);
+                    const d = own(10, [...block(q), ...incoming.flatMap(vector)], eta, +compiledQuirks);
+                    return { force: Array.from(d.slice(0, 3)), torque: Array.from(d.slice(3, 6)) };
                 },
             };
         },

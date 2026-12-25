@@ -252,6 +252,64 @@ pub extern "C" fn ancf_shell_section(layer: usize, x: f64, y: f64, z: f64) -> us
     })
 }
 
+fn section_op(
+    e: &Element,
+    op: u32,
+    u: f64,
+    v: f64,
+    quirks: bool,
+    data: &[f64],
+) -> Option<Vec<f64>> {
+    let coordinates = || <&[f64; 24]>::try_from(data).ok();
+    let quirky = || e.clone().with_compiled_quirks(quirks);
+    match op {
+        0 => Some(e.nodal_masses().to_vec()),
+        1 => Some(e.section_point(coordinates()?, u, v).ok()?.to_vec()),
+        2 => {
+            let (p, q) = e.section_frame(coordinates()?, u, v).ok()?;
+            Some(p.into_iter().chain([q.w, q.x, q.y, q.z]).collect())
+        }
+        3 => {
+            let d = quirky().section_displacement(coordinates()?, u, v).ok()?;
+            Some(d.as_flattened().to_vec())
+        }
+        4 => {
+            let (rates, incoming) = data.split_first_chunk::<24>()?;
+            let incoming = incoming.try_into().ok()?;
+            let w = quirky().section_velocity_norm(rates, u, v, incoming).ok()?;
+            Some(w.to_vec())
+        }
+        5 => Some(vec![e.deflection(coordinates()?).ok()?]),
+        6 => Some(e.internal_state()),
+        _ => None,
+    }
+}
+
+/// Queries of the element at `(u, v)`. `op` 0: the mass of every node. 1: the position, 2: position and quaternion, 3:
+/// displacement and rotation vector of the section; input: the coordinates (24). 4: the velocity of the point; input: the
+/// rates (24) and the vector that `compiled_quirks` adds to. 5: the deflection; input: the coordinates. 6: the checkpoint
+/// block of the enhanced strain parameters.
+#[no_mangle]
+pub extern "C" fn ancf_shell_section_query(op: u32, u: f64, v: f64, compiled_quirks: u32) -> usize {
+    let values = input();
+    ELEMENT.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|_| compiled_quirks <= 1)
+            .and_then(|e| section_op(e, op, u, v, compiled_quirks == 1, &values))
+            .map_or(0, publish)
+    })
+}
+
+/// Input: a block of `ancf_shell_section_query` with `op` 6. Loads it into the element.
+#[no_mangle]
+pub extern "C" fn ancf_shell_load_state() -> bool {
+    let values = input();
+    ELEMENT.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|e| e.load_internal_state(&values).is_ok())
+    })
+}
+
 /// Output: density, thickness, `len_x`, `len_y` and the number of layers.
 #[no_mangle]
 pub extern "C" fn ancf_shell_properties() -> usize {

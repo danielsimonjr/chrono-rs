@@ -15,7 +15,7 @@ GetNodeA()	140	rust/src/ancf_core.rs Mesh::node	createAncfBeam3333.mesh	rust/tes
 GetNodeB()	143	rust/src/ancf_core.rs Mesh::node	createAncfBeam3333.mesh	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Node access by number.
 GetNodeC()	146	rust/src/ancf_core.rs Mesh::node	createAncfBeam3333.mesh	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Node access by number.
 SetAlphaDamp(	149	rust/src/beam_ancf_3333.rs new	createAncfBeam3333.element	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Argument of the constructor; case 3 of the fixture is below the threshold of Chrono.
-GetLengthX()	152	missing — the length enters only EvaluateSectionFrame, which is not ported.	missing — the length enters only EvaluateSectionFrame, which is not ported.	missing — the length enters only EvaluateSectionFrame, which is not ported.
+GetLengthX()	152	rust/src/ancf_core/solid/section.rs Solid::dimensions	createAncfBeam3333.element.dimensions	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Length of SetDimensions.
 GetThicknessY()	155	rust/src/beam_ancf_3333.rs new	createAncfBeam3333.element	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Argument of the constructor.
 GetThicknessZ()	158	rust/src/beam_ancf_3333.rs new	createAncfBeam3333.element	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Argument of the constructor.
 SetIntFrcCalcMethod(	163	rust/src/ancf_core/solid.rs Method	createAncfBeam3333.element	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Argument of the constructor; both methods are replayed.
@@ -26,14 +26,14 @@ GetVonMissesStress(	179	rust/src/ancf_core/solid.rs Solid::von_mises	createAncfB
 GetStateBlock(	188	rust/src/ancf_core/solid.rs Solid::internal_forces	createAncfBeam3333.element.state	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — The coordinates are passed as one array.
 Update()	191	rust/src/ancf_core/solid.rs Solid::internal_forces	createAncfBeam3333.element.state	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — The Rust element has no cached geometry besides the last state.
 ComputeMmatrixGlobal(	194	rust/src/ancf_core/solid.rs Solid::mass_matrix	createAncfBeam3333.element.krm	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Mass matrix of two cases.
-ComputeNodalMass()	197	missing — nodal masses are not used outside the Chrono system.	missing — nodal masses are not used outside the Chrono system.	missing — nodal masses are not used outside the Chrono system.
+ComputeNodalMass()	197	rust/src/ancf_core/solid/section.rs Solid::nodal_masses	createAncfBeam3333.element.nodalMasses	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Mass added to every node.
 ComputeInternalForces(	201	rust/src/ancf_core/solid.rs Solid::internal_forces	createAncfBeam3333.element.state	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Six states per method of four cases, with damping on and off.
 ComputeKRMmatricesGlobal(	206	rust/src/ancf_core/solid.rs Solid::krm	createAncfBeam3333.element.krm	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — K and R full matrices of one case and probe products of every state.
 ComputeGravityForces(	212	rust/src/ancf_core/solid.rs Solid::gravity_forces	createAncfBeam3333.element.gravity	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Four cases.
-EvaluateSectionStrain(	218	missing — empty in Chrono.	missing — empty in Chrono.	missing — empty in Chrono.
-EvaluateSectionForceTorque(	221	missing — empty in Chrono.	missing — empty in Chrono.	missing — empty in Chrono.
-EvaluateSectionDisplacement(	226	missing — empty in Chrono.	missing — empty in Chrono.	missing — empty in Chrono.
-EvaluateSectionFrame(	231	missing — the quaternion of the section frame is for visualisation.	missing — the quaternion of the section frame is for visualisation.	missing — the quaternion of the section frame is for visualisation.
+EvaluateSectionStrain(	218	rust/src/ancf_core/solid/section.rs Solid::section_strain	createAncfBeam3333.element.sectionStrain	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Documented dummy: the argument is unchanged.
+EvaluateSectionForceTorque(	221	rust/src/ancf_core/solid/section.rs Solid::section_force_torque	createAncfBeam3333.element.sectionForceTorque	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Documented dummy: the arguments are unchanged.
+EvaluateSectionDisplacement(	226	rust/src/ancf_core/solid/section.rs Solid::section_displacement	createAncfBeam3333.element.sectionDisplacement	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Documented displacement of a rigid motion; the empty compiled body under compiled_quirks.
+EvaluateSectionFrame(	231	rust/src/ancf_core/solid/section.rs Solid::section_frame	createAncfBeam3333.element.sectionFrame	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Position and quaternion at three points.
 EvaluateSectionPoint(	235	rust/src/ancf_core/solid.rs Solid::point	createAncfBeam3333.element.point	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — Four points per case.
 EvaluateSectionVel(	239	rust/src/ancf_core/solid.rs Solid::point	createAncfBeam3333.element.point	rust/tests/fea_ancf_beam.rs + rust/tests/fea_ancf_beam.mjs — The same map applied to the velocities.
 GetLoadableNumCoordsPosLevel()	245	rust/src/ancf_core/solid.rs Solid::size	createAncfBeam3333.element	rust/tests/fea_ancf_beam.rs (not named) + rust/tests/fea_ancf_beam.mjs — 27 coordinates.

@@ -110,6 +110,35 @@ fn query(
             out.push(det);
             Some(out)
         }
+        8 if data.is_empty() => {
+            let s = e.section();
+            Some(vec![
+                s.area,
+                s.inertia,
+                s.young,
+                s.density,
+                s.rayleigh_damping,
+                s.alpha,
+                e.linear_density(),
+            ])
+        }
+        9 if data.len() == 12 => {
+            let l = CableElement::current_length(block(data));
+            l.is_finite().then(|| vec![l])
+        }
+        10 if data.len() == 18 && (b == 0. || b == 1.) => {
+            let v = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+            let q = block(&data[..12]);
+            let incoming = [v(12), v(15)];
+            let [f, t] = if b == 1. {
+                e.clone()
+                    .with_compiled_quirks(true)
+                    .section_force_torque(a, q, incoming)?
+            } else {
+                e.section_force_torque(a, q, incoming)?
+            };
+            Some(vec![f.x, f.y, f.z, t.x, t.y, t.z])
+        }
         _ => None,
     }
 }
@@ -121,7 +150,11 @@ fn query(
 /// strains, displacement and rotation at eta = a; 5 the generalized load of the force in DATA at u = a,
 /// with b = 1 for the volume variant; 6 shape functions and their
 /// derivatives at xi = a for length b; 7 area and inertia of the circular
-/// section of diameter a. Returns the number of values written
+/// section of diameter a; 8 the section (area, inertia, modulus, density,
+/// Rayleigh damping, alpha) and the mass per metre; 9 the distance of the
+/// ends for the coordinates in DATA; 10 force and torque of the section at
+/// eta = a for the coordinates and the two vectors that the compiled body
+/// returns unchanged (b = 1) in DATA. Returns the number of values written
 /// to DATA, zero on failure.
 #[no_mangle]
 pub extern "C" fn ancf_cable_element_query(kind: u32, a: f64, b: f64, c: f64) -> usize {

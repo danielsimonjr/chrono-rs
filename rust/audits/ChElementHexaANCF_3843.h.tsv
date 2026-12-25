@@ -33,9 +33,9 @@ GetNodeF()	165	rust/src/ancf_core.rs Mesh::node	createAncfHexa3843.mesh	rust/tes
 GetNodeG()	168	rust/src/ancf_core.rs Mesh::node	createAncfHexa3843.mesh	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Node access by number.
 GetNodeH()	171	rust/src/ancf_core.rs Mesh::node	createAncfHexa3843.mesh	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Node access by number.
 SetAlphaDamp(	174	rust/src/hexa_ancf_3843.rs new	createAncfHexa3843.element	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Argument of the constructor; case 3 of the fixture is below the threshold of Chrono.
-GetLengthX()	177	missing — the lengths are an argument of the constructor and are not read back.	missing — the lengths are an argument of the constructor and are not read back.	missing — not read back.
-GetLengthY()	180	missing — the lengths are an argument of the constructor and are not read back.	missing — the lengths are an argument of the constructor and are not read back.	missing — not read back.
-GetLengthZ()	183	missing — the lengths are an argument of the constructor and are not read back.	missing — the lengths are an argument of the constructor and are not read back.	missing — not read back.
+GetLengthX()	177	rust/src/ancf_core/solid/section.rs Solid::dimensions	createAncfHexa3843.element.dimensions	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Lengths of SetDimensions.
+GetLengthY()	180	rust/src/ancf_core/solid/section.rs Solid::dimensions	createAncfHexa3843.element.dimensions	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Lengths of SetDimensions.
+GetLengthZ()	183	rust/src/ancf_core/solid/section.rs Solid::dimensions	createAncfHexa3843.element.dimensions	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Lengths of SetDimensions.
 SetIntFrcCalcMethod(	188	rust/src/ancf_core/solid.rs Method	createAncfHexa3843.element	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Method of the element; both methods are replayed.
 GetIntFrcCalcMethod()	192	rust/src/ancf_core/solid.rs Solid::method	createAncfHexa3843.element.properties	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Method of the element.
 GetGreenLagrangeStrain(	196	rust/src/ancf_core/solid.rs Solid::green_lagrange	createAncfHexa3843.element.strain	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Strain tensor at four points of each case.
@@ -44,12 +44,12 @@ GetVonMissesStress(	204	rust/src/ancf_core/solid.rs Solid::von_mises	createAncfH
 GetStateBlock(	213	rust/src/ancf_core/solid.rs Solid::internal_forces	createAncfHexa3843.element.state	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Coordinates and velocities are passed as arrays.
 Update()	216	rust/src/ancf_core/solid.rs Solid::internal_forces	createAncfHexa3843.element.state	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — The Rust element has no cached geometry besides the last state.
 ComputeMmatrixGlobal(	219	rust/src/ancf_core/solid.rs Solid::mass_matrix	createAncfHexa3843.element.krm	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Mass matrix of four cases.
-ComputeNodalMass()	222	missing — nodal masses are not used outside the Chrono system.	missing — nodal masses are not used outside the Chrono system.	missing — nodal masses are not used outside the Chrono system.
+ComputeNodalMass()	222	rust/src/ancf_core/solid/section.rs Solid::nodal_masses	createAncfHexa3843.element.nodalMasses	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Mass added to every node.
 ComputeInternalForces(	226	rust/src/ancf_core/solid.rs Solid::internal_forces	createAncfHexa3843.element.state	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Six states per method of four cases, with damping on and off.
 ComputeKRMmatricesGlobal(	231	rust/src/ancf_core/solid.rs Solid::krm	createAncfHexa3843.element.krm	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — K and R full matrices of two cases and probe products of every state.
 ComputeGravityForces(	237	rust/src/ancf_core/solid.rs Solid::gravity_forces	createAncfHexa3843.element.gravity	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Gravity force of four cases.
-EvaluateElementDisplacement(	243	missing — empty in Chrono.	missing — empty in Chrono.	missing — empty in Chrono.
-EvaluateElementFrame(	253	missing — the quaternion of the element frame is for visualisation.	missing — the quaternion of the element frame is for visualisation.	missing — the quaternion of the element frame is for visualisation.
+EvaluateElementDisplacement(	243	rust/src/ancf_core/solid/section.rs Solid::section_displacement	createAncfHexa3843.element.sectionDisplacement	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Documented displacement of a rigid motion; the empty compiled body under compiled_quirks.
+EvaluateElementFrame(	253	rust/src/ancf_core/solid/section.rs Solid::section_frame	createAncfHexa3843.element.sectionFrame	rust/tests/fea_ancf_queries.rs + rust/tests/fea_ancf_queries.mjs — Position and quaternion at three points.
 EvaluateElementPoint(	260	rust/src/ancf_core/solid.rs Solid::point	createAncfHexa3843.element.point	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — Position at five points of each case.
 EvaluateElementVel(	263	rust/src/ancf_core/solid.rs Solid::point	createAncfHexa3843.element.point	rust/tests/fea_ancf_3843.rs + rust/tests/fea_ancf_3843.mjs — The same map applied to the velocities.
 GetLoadableNumCoordsPosLevel()	269	rust/src/ancf_core/solid.rs Solid::size	createAncfHexa3843.element	rust/tests/fea_ancf_3843.rs (not named) + rust/tests/fea_ancf_3843.mjs — 96 coordinates.

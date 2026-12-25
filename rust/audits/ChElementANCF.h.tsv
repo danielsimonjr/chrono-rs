@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
-ChElementANCF	27	rust/src/ancf_core.rs, the shared ANCF kernels of the beam, shell and brick elements	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
-ChElementANCF()	29	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChElementANCF	27	rust/src/fea/elements/loadable.rs ElementNodes	createFeaNodes.element	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — The count of the free coordinates (m_element_dof) of every ANCF class with free and fixed nodes.
+ChElementANCF()	29	rust/src/fea/elements/loadable.rs ElementNodes	createFeaNodes.element	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — The count of the free coordinates (m_element_dof) of every ANCF class with free and fixed nodes.
 ~ChElementANCF()	30	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.

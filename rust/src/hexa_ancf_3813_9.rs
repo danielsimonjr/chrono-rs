@@ -291,6 +291,11 @@ impl Hexa3813x9 {
         })
     }
 
+    /// The element dimensions in m (`GetDimensions`).
+    pub fn dimensions(&self) -> [f64; 3] {
+        self.dimensions
+    }
+
     /// Density in kg/m^3.
     pub fn density(&self) -> f64 {
         self.material.density

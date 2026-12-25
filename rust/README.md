@@ -197,6 +197,21 @@ cable.loadableGetStateBlockPosLevel(0, Array(12).fill(0));  // position and slop
 - By default the results follow the headers; `{ compiledQuirks: true }` gives the compiled ones where they differ: `ChElementHexaANCF_3813::LoadableStateIncrement` writes every node over node 1 (ChElementHexaANCF_3813.cpp:1830), `ChElementTetraCorot_4_P` declares 12 loadable coordinates for its four field values (ChElementTetraCorot_4.h:306), and the active count of the ANCF elements includes fixed slopes, or is 0 for the bricks 3813 and 3813_9.
 - `fea-element-nodes.csv` replays 45 elements with free nodes, a fixed node and a fixed slope, natively and in Wasm: equal, except for the quaternions and the angular velocity of frame nodes (within 1.2e-16).
 
+### Section queries of the ANCF elements
+
+`ancf_core::solid::Solid` (beams 3243 and 3333, shells 3443 and 3833, brick 3843) and `shell_ancf::Element` (shell 3423) answer the queries that Chrono uses for plots and nodal output: `nodal_masses`, `section_frame`, `section_displacement` and the dimensions; the shell 3423 also `section_point`, `section_velocity_norm`, `deflection` and the checkpoint block of its enhanced strain parameters.
+
+```js
+const beam = (await createAncfBeam3333(source)).element(x0, { lengthX: 1, thicknessY: 0.1, thicknessZ: 0.2, material });
+beam.sectionFrame(x, [0.5, 0, 0]);         // { point, rotation }
+beam.sectionDisplacement(x, [0.5, 0, 0]);  // { displacement, rotation } from the reference, global axes
+```
+
+- The headers document `EvaluateSectionDisplacement` as the displacement and rotation of the section. The compiled bodies of the five compact elements are empty (for example ChElementBeamANCF_3243.h:223), and the shell 3423 returns the absolute position without a rotation (ChElementShellANCF_3423.cpp:1469). The default is the documented value; `compiled_quirks` returns the compiled one.
+- `EvaluateSectionVelNorm` of the shell 3423 adds to its output argument (ChElementShellANCF_3423.cpp:1564); by default the port returns the velocity.
+- `EvaluateSectionStrain` and `EvaluateSectionForceTorque` of the beams 3243 and 3333 are documented dummies and return their arguments.
+- `fea-ancf-queries.csv` replays 95 rows natively and in Wasm: frames within 2.2e-16, nodal masses within 7.3e-15, the checkpoint block within 1.1e-12 (relative above 1).
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.
@@ -8230,7 +8245,7 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 
 - `alpha` is `SetAlphaDamp`; damping is active when `|alpha| > 1e-10`, so a negative value gives negative damping, as compiled.
 - `rayleighDamping` is stored but, as in Chrono, never used by the element.
-- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
+- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros. `EvaluateSectionForceTorque` is empty in Chrono (ChElementCableANCF.cpp:712): `section_force_torque` gives the elastic traction `E A ε |r'|` and moment `E I κ / |r'|` of the strain energy in the section axes, measured from the reference, and the compiled result with `compiled_quirks`.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
 ### Gravity and pressure loaders on tetrahedra
