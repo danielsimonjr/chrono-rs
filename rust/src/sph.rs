@@ -17,11 +17,13 @@ pub mod dynamics;
 pub mod fea;
 pub mod grid;
 pub mod isph;
+pub mod output;
 pub mod problem;
 pub mod relocator;
 pub mod run;
 pub mod shifting;
 pub mod splashsurf;
+pub mod types;
 
 /// `INVPI` of SphGeneral.cuh: 1/pi cut at 14 digits. It differs from the exact
 /// value by 2.1e-15 in relative terms.

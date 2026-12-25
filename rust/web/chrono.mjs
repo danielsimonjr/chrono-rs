@@ -7315,6 +7315,24 @@ function sphRunHandle(wasm, markers) {
             const domain = { min: Array.from(d.subarray(5, 8)), max: Array.from(d.subarray(8, 11)) };
             return { time, markerMass, fluid, wall, bodies: nb, domain, loads: loads(d, 11, nb), markers: markerList(d, 11 + 6 * nb) };
         },
+        // SaveParticleData at an OutputLevel name ("STATE", "STATE_PRESSURE", "CFD_FULL", "CRM_FULL"): [{ name, text }] of
+        // output frame `frame`; the caller stores the files and counts the frames.
+        outputFiles(level = "STATE_PRESSURE", frame = 0) {
+            check(Number.isInteger(frame) && frame >= 0 && frame < 2 ** 32);
+            return namedFiles(readText(wasm, wasm.sph_run_output(pick(OUTPUT_LEVELS, level), frame)));
+        },
+        // WriteParticleFile: the text with position, velocity, speed, density and pressure of the fluid particles.
+        particleFile() {
+            return readText(wasm, wasm.sph_run_output(4, 0));
+        },
+        // GetParticleAccelerations (m/s^2, zero for boundary markers) and GetParticleForces (N, zero on the fixed walls) of
+        // a MarkerGroup ("FLUID", "SOLID", "ALL") in the last force evaluation; `first` is its first marker of state().
+        group(name = "ALL") {
+            const g = pick(MARKER_GROUPS, name);
+            const get = force => geometryResult(wasm, wasm.sph_run_group(g, force));
+            const a = get(false), f = get(true);
+            return { first: a[0], accelerations: triplets(a.subarray(1)), forces: triplets(f.subarray(1)) };
+        },
         record(part, stage = 0) {
             const p = pick(["boundary", "rates", "half", "loads", "solves"], part);
             check(Number.isInteger(stage) && stage >= 0);
@@ -7326,6 +7344,94 @@ function sphRunHandle(wasm, markers) {
                 derivVelRho: Array.from(d.subarray(13 * i, 13 * i + 4)), shift: Array.from(d.subarray(13 * i + 4, 13 * i + 7)),
                 tauDiagRate: Array.from(d.subarray(13 * i + 7, 13 * i + 10)), tauOffRate: Array.from(d.subarray(13 * i + 10, 13 * i + 13)) }));
         },
+    };
+}
+
+const OUTPUT_LEVELS = ["STATE", "STATE_PRESSURE", "CFD_FULL", "CRM_FULL"];
+const MARKER_GROUPS = ["FLUID", "SOLID", "ALL"];
+
+function namedFiles(text) {
+    const parts = text.split("\0");
+    return Array.from({ length: parts.length / 2 }, (_, i) => ({ name: parts[2 * i], text: parts[2 * i + 1] }));
+}
+
+const triplets = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(d.subarray(3 * i, 3 * i + 3)));
+
+// The definitions, text forms and output files of the SPH module (sph::types and sph::output). definitions holds the
+// enumerators of ChFsiDefinitionsSPH.h (Rheology, SolverType, PeriodicSide, OutputLevel, MarkerGroup, BCType), the size and
+// limit of Real and of uint. boundaryConditions(sides) gives the BCType names along x, y, z of PeriodicSide flags.
+// streamVector(v) is operator<< of Real2, Real3 and Real4, printStruct(v, { integer }) the line that printStruct writes.
+// markerFiles(markers, { problem, level, h, walls, bodies, meshes, frame, implicit, compiledQuirks }) gives the files
+// [{ name, text }] of SaveAllCFD or SaveAllCRM; the markers stand in the order fluid, walls, bodies, meshes, each
+// { position, velocity, acceleration, rhoPresMu, tauDiag, tauOff, pcEvSv, strain }. compiledQuirks keeps the empty CFD_FULL
+// files and the header of the CRM_FULL file of a fluid that names other columns. particleFile(markers) is
+// writeParticleFileCSV; accelerations and forces are the getters of a MarkerGroup from the marker derivatives; bodyRow,
+// nodeRow, bodyHeader and nodeHeader give the lines of the solid files. At most 2^15 markers.
+export async function createSphOutput(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_definitions === "function");
+    const definitions = JSON.parse(readText(wasm, wasm.sph_definitions()));
+    const numbers = (v, n) => { check(v?.length === n && Array.from(v).every(x => typeof x === "number")); return Array.from(v); };
+    const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
+    const count = x => { check(Number.isInteger(x) && x >= 0 && x <= 2 ** 15); return x; };
+    const list = markers => { check(Array.isArray(markers)); count(markers.length); return markers; };
+    const derivatives = force => (values, { group = "ALL", fluid, walls = 0, markerMass, implicit = false }) => {
+        check(typeof implicit === "boolean" && list(values).length > 0);
+        writeVectors(wasm, wasm.mesh_values, values.flatMap(v => numbers(v, 3)));
+        const n = wasm.sph_group_derivatives(force, pick(MARKER_GROUPS, group), count(fluid), count(walls), markerMass, implicit);
+        check(n >= 0);
+        return n === 0 ? [] : triplets(geometryResult(wasm, n));
+    };
+    return {
+        definitions,
+        boundaryConditions(sides) {
+            check(Number.isInteger(sides) && sides >= 0 && sides < 2 ** 32);
+            const code = wasm.sph_boundary_conditions(sides);
+            check(code >= 0);
+            const names = Object.keys(definitions.BCType);
+            return [0, 2, 4].map(shift => names[(code >> shift) & 3]);
+        },
+        streamVector(v) {
+            check(v?.length >= 2 && v.length <= 4);
+            writeVectors(wasm, wasm.mesh_values, numbers(v, v.length));
+            return readText(wasm, wasm.sph_field_text(0));
+        },
+        printStruct(v, { integer = false } = {}) {
+            check(v?.length >= 2 && v.length <= 4 && typeof integer === "boolean");
+            writeVectors(wasm, wasm.mesh_values, numbers(v, v.length));
+            return readText(wasm, wasm.sph_field_text(integer ? 2 : 1));
+        },
+        markerFiles(markers, { problem = "cfd", level = "STATE_PRESSURE", h, walls = 0, bodies = 0, meshes = 0, frame = 0,
+            implicit = false, compiledQuirks = false }) {
+            check(list(markers).length > 0 && typeof implicit === "boolean" && typeof compiledQuirks === "boolean");
+            check(Number.isInteger(frame) && frame >= 0 && frame < 2 ** 32 && typeof h === "number");
+            const fluid = count(markers.length - count(walls) - count(bodies) - count(meshes));
+            const zero = [0, 0, 0];
+            writeVectors(wasm, wasm.mesh_values, markers.flatMap(m => [...numbers(m.position, 3), ...numbers(m.velocity, 3),
+                ...numbers(m.acceleration ?? zero, 3), ...numbers(m.rhoPresMu, 4), ...numbers(m.tauDiag ?? zero, 3),
+                ...numbers(m.tauOff ?? zero, 3), ...numbers(m.pcEvSv ?? zero, 3), ...numbers(m.strain ?? [0, 0, 0, 0], 4)]));
+            return namedFiles(readText(wasm, wasm.sph_marker_files(pick(["cfd", "crm"], problem), pick(OUTPUT_LEVELS, level),
+                implicit, frame, fluid, walls, bodies, meshes, h, compiledQuirks)));
+        },
+        particleFile(markers) {
+            check(list(markers).length > 0);
+            writeVectors(wasm, wasm.mesh_values,
+                markers.flatMap(m => [...numbers(m.position, 3), ...numbers(m.velocity, 3), ...numbers(m.rhoPresMu, 4)]));
+            return readText(wasm, wasm.sph_particle_file());
+        },
+        accelerations: derivatives(false),
+        forces: derivatives(true),
+        bodyRow({ time, position, orientation, velocity, force, torque }) {
+            writeVectors(wasm, wasm.mesh_values, numbers([time], 1), numbers(position, 3), numbers(orientation, 4), numbers(velocity, 3),
+                numbers(force, 3), numbers(torque, 3));
+            return readText(wasm, wasm.sph_solid_row(0));
+        },
+        nodeRow({ time, position, velocity, force }) {
+            writeVectors(wasm, wasm.mesh_values, numbers([time], 1), numbers(position, 3), numbers(velocity, 3), numbers(force, 3));
+            return readText(wasm, wasm.sph_solid_row(1));
+        },
+        bodyHeader: () => readText(wasm, wasm.sph_solid_row(2)),
+        nodeHeader: () => readText(wasm, wasm.sph_solid_row(3)),
     };
 }
 

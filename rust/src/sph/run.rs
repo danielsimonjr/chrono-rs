@@ -52,7 +52,8 @@ use super::crm::{self, Rheology, Viscosity};
 use super::grid::{self, SearchParams};
 use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
 use super::shifting;
-use super::{cfd, dynamics, is_bce, Eos, Kernel};
+use super::types::{MarkerGroup, OutputLevel};
+use super::{cfd, dynamics, is_bce, output, Eos, Kernel};
 use crate::math::{Frame, Quat, Vec3};
 
 /// Most markers of one system. A wasm32 instance holds 2^15 of them, about 1 KiB each with
@@ -309,6 +310,9 @@ pub struct System {
     bodies: Vec<Body>,
     time: f64,
     loads: Vec<(Vec3, Vec3)>,
+    /// `derivVelRhoOriginalD` without the density rate: the acceleration (m/s²) of each marker in
+    /// the last force evaluation, or the force (N) of the implicit step.
+    derivatives: Vec<Vec3>,
     /// The neighbor-search grid of the initialization; a domain translation moves its origin.
     search: SearchParams,
     compiled_quirks: bool,
@@ -658,6 +662,7 @@ impl System {
         Some(Self {
             config,
             marker_mass: mass,
+            derivatives: vec![Vec3::ZERO; state.len()],
             num_fluid: particles.len(),
             num_wall: walls.len(),
             state,
@@ -799,6 +804,7 @@ impl System {
         let rpm = [c.rho0, c.base_pressure, c.mu0, 1.];
         for _ in local {
             self.state.push(Vec3::ZERO, Vec3::ZERO, rpm, tau);
+            self.derivatives.push(Vec3::ZERO);
         }
         let id = self.bodies.len();
         self.bodies.push(Body {
@@ -1045,6 +1051,69 @@ impl System {
     /// last step (`OnExchangeSolidForces`), zero before the first step.
     pub fn body_load(&self, id: usize) -> Option<(Vec3, Vec3)> {
         self.loads.get(id).copied()
+    }
+
+    /// The markers of each kind.
+    pub fn counts(&self) -> output::Counts {
+        output::Counts {
+            fluid: self.num_fluid,
+            walls: self.num_wall,
+            bodies: self.state.len() - self.num_fluid - self.num_wall,
+            meshes: 0,
+        }
+    }
+
+    /// `ChFsiFluidSystemSPH::GetParticleAccelerations`: the accelerations (m/s²) of the markers of
+    /// `group` in the last force evaluation, zero for boundary markers and before the first step.
+    pub fn accelerations(&self, group: MarkerGroup) -> Vec<Vec3> {
+        let implicit = matches!(self.config.integrator, Integrator::Implicit(_));
+        output::accelerations(
+            &self.derivatives,
+            group,
+            self.counts(),
+            self.marker_mass,
+            implicit,
+        )
+        .unwrap_or_default()
+    }
+
+    /// `ChFsiFluidSystemSPH::GetParticleForces`: the forces (N) on the markers of `group` in the last
+    /// force evaluation, zero on the fixed walls and before the first step.
+    pub fn forces(&self, group: MarkerGroup) -> Vec<Vec3> {
+        let implicit = matches!(self.config.integrator, Integrator::Implicit(_));
+        output::forces(
+            &self.derivatives,
+            group,
+            self.counts(),
+            self.marker_mass,
+            implicit,
+        )
+        .unwrap_or_default()
+    }
+
+    /// `ChFsiFluidSystemSPH::WriteParticleFile`: the text of [output::particle_file_csv] for the fluid
+    /// particles.
+    pub fn particle_file(&self) -> Option<String> {
+        output::particle_file_csv(&self.state, 0..self.num_fluid)
+    }
+
+    /// `ChFsiFluidSystemSPH::SaveParticleData`: the marker files of output frame
+    /// `frame` ([output::marker_files]), with the quirks of [System::set_compiled_quirks]. The
+    /// strain-rate columns of the implicit scheme are left out: the port does not store them.
+    pub fn output_files(&self, level: OutputLevel, frame: u32) -> Option<Vec<(String, String)>> {
+        output::marker_files(
+            self.config.problem,
+            level,
+            &output::Markers {
+                state: &self.state,
+                acceleration: &self.derivatives,
+                h: self.config.h,
+                strain: None,
+            },
+            self.counts(),
+            frame,
+            self.compiled_quirks,
+        )
     }
 
     /// Advance by `dt` (s). On error the system is unchanged.
@@ -1294,6 +1363,7 @@ impl System {
                 next.pc_ev_sv[k] = y.pc_ev_sv[s];
             }
         }
+        let order_listed = order[..listed].to_vec();
         self.state = next;
         self.density_counter = counter;
         self.frame += 1;
@@ -1310,6 +1380,13 @@ impl System {
         }
         if let Some(last) = record.loads.last() {
             self.loads.clone_from(last);
+        }
+        // CopySortedToOriginal writes the derivatives of the listed markers only.
+        if let Some(last) = record.rates.last() {
+            for &i in &order_listed {
+                let d = last.deriv_vel_rho[i as usize];
+                self.derivatives[i as usize] = Vec3::new(d[0], d[1], d[2]);
+            }
         }
         self.time += dt;
         Ok(record)

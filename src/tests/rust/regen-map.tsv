@@ -921,6 +921,7 @@ sph-fea-markers.csv	sph-fea-markers		sph-fea-markers.csv
 sph-problem.csv	sph-problem		sph-problem.csv
 crm-terrain.csv	sph-problem		crm-terrain.csv
 sph-run.csv	sph-run		sph-run.csv
+sph-output.csv	sph-output		sph-output.csv
 sph-splashsurf.csv	sph-splashsurf		sph-splashsurf.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv

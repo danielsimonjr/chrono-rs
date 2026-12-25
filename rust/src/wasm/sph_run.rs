@@ -23,6 +23,7 @@ use crate::{
             System,
         },
         shifting::Method,
+        types::{MarkerGroup, OutputLevel},
         Eos, Kernel,
     },
 };
@@ -1312,4 +1313,41 @@ pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
         Some(v) if !v.is_empty() => publish(v) as i32,
         _ => -1,
     }
+}
+
+/// `SaveParticleData` of the running system at `OutputLevel` `level` and output frame `frame`: name and
+/// text of each marker file in the byte buffer (`mesh_text`), NUL bytes between them; level 4 is
+/// `WriteParticleFile`, one text without a name. Returns the length, or -1 without a system or for another
+/// level.
+#[no_mangle]
+pub extern "C" fn sph_run_output(level: usize, frame: u32) -> i32 {
+    RUN.with_borrow(|slot| {
+        let s = &slot.as_ref()?.0;
+        if level == 4 {
+            return s.particle_file();
+        }
+        let level = *OutputLevel::ALL.get(level)?;
+        super::sph_output::files_text(s.output_files(level, frame)?)
+    })
+    .map_or(-1, super::mesh_io::text)
+}
+
+/// Publish the accelerations (m/s²), or with `force` the forces (N), of the markers of `MarkerGroup`
+/// `group` in the last force evaluation: the first marker of the group, then 3 values each. Returns the
+/// number of values, or -1 without a system or for an unknown group.
+#[no_mangle]
+pub extern "C" fn sph_run_group(group: usize, force: bool) -> i32 {
+    RUN.with_borrow(|slot| {
+        let s = &slot.as_ref()?.0;
+        let group = *MarkerGroup::ALL.get(group)?;
+        let v = if force {
+            s.forces(group)
+        } else {
+            s.accelerations(group)
+        };
+        let mut out = vec![s.counts().range(group)?.start as f64];
+        out.extend(v.iter().flat_map(|p| [p.x, p.y, p.z]));
+        Some(out)
+    })
+    .map_or(-1, |v| publish(v) as i32)
 }

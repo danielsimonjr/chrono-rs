@@ -10208,6 +10208,18 @@ the 6-digit stream format of the C++, and `command(settings, inFile, outFile)` t
 WriteReconstructedSurface, returned instead of run. `sph-splashsurf` compares both texts byte for byte. A file holds at
 least one and at most 2^16 particles; the C++ reads the position at index -1 when there is none.
 
+`createSphOutput(source)` writes the output files of the SPH module (`sph::output` and `sph::types` natively):
+`markerFiles(markers, options)` returns the files of SaveAllCFD or SaveAllCRM at each `OutputLevel`, `particleFile` the text of
+writeParticleFileCSV, `bodyRow` and `nodeRow` the lines of the solid files, `accelerations` and `forces` the getters of a
+`MarkerGroup`, `streamVector` and `printStruct` the text forms of Real2 to Real4, and `definitions` the enumerators of
+ChFsiDefinitionsSPH.h. A running system gives the same with `createSphRun(...).outputFiles(level, frame)`, `particleFile()`
+and `group(name)`. The caller stores the files and counts the frames, which the C++ counts in a static variable that all
+systems share. Upstream, a fluid file at `CFD_FULL` has no header and empty lines, a granular file at that level is empty,
+and the `CRM_FULL` file of a fluid has a header of 16 names over 12 values and a separator without a value
+(SphUtilsPrint.cu:47, :55 and :258). By default both full levels of a fluid write its full rows under a header that names
+them, and a granular file at `CFD_FULL` has the columns of `STATE_PRESSURE`; `compiledQuirks` keeps the compiled files. The
+files of a running implicit system leave the strain-rate columns out. A call takes at most 2^15 markers in Wasm.
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use

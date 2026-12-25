@@ -594,6 +594,7 @@ mod sph_crm;
 mod sph_dynamics;
 mod sph_fea;
 mod sph_gpu;
+mod sph_output;
 mod sph_problem;
 mod sph_run;
 mod sph_shifting;
