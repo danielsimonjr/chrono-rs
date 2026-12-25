@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
-class ChApi ChLinkBase : public ChPhysicsItem	23	rust/src/joints.rs Joint (enum of the link kinds)	missing	missing — No base-class behaviour of its own.
-ChLinkBase()	25	rust/src/chrono_archive/distance.rs DistanceArchive::capture (disabled false, valid true, broken false)	missing	rust/tests/distance_archive.rs — Capture of a bound link; the three flags of the snapshot are not asserted.
-ChLinkBase(const ChLinkBase& other)	26	rust/src/joints.rs Joint (Copy)	missing	missing — Value copy; no test.
-~ChLinkBase()	27	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+class ChApi ChLinkBase : public ChPhysicsItem	23	rust/src/joints/lock.rs LinkLock	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — The general link: ChLinkLock carries the flags and the residual of ChLinkBase.
+ChLinkBase()	25	rust/src/joints/lock.rs LinkLock::with_type	createLinkLock	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — A new link is enabled, valid and not broken.
+ChLinkBase(const ChLinkBase& other)	26	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.	missing — n/a: copy of a value type; Joint derives Copy.
+~ChLinkBase()	27	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 IsValid()	31	rust/src/chrono_archive/distance.rs DistanceArchive::valid	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Read and written back for archived ChLinkDistance records only.
 SetValid(bool mon)	34	rust/src/chrono_archive/distance.rs DistanceArchive::valid	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only; a live link has no validity state.
 IsDisabled()	37	rust/src/chrono_archive/distance.rs DistanceArchive::disabled	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only.
 SetDisabled(bool mdis)	40	rust/src/chrono_archive/distance.rs DistanceArchive::disabled	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only; live joints cannot be disabled.
 IsBroken()	43	rust/src/chrono_archive/distance.rs DistanceArchive::broken	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only.
 SetBroken(bool mon)	46	rust/src/chrono_archive/distance.rs DistanceArchive::broken	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only; no breaking.
-IsActive() const	51	rust/src/chrono_archive/distance.rs DistanceArchive::bind (refuses disabled, broken or invalid)	missing	rust/tests/distance_archive.rs — Records 3-5 (disabled, broken, invalid) do not bind and add no joint. SystemArchive::parse also refuses such motors.
+IsActive() const	51	rust/src/joints/lock.rs LinkLock::is_active	createLinkLock state disabled	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — Not disabled, not broken and with valid rows; case 19 disables a revolute.
 GetNumAffectedCoords()	54	missing	missing	missing — No count of affected coordinates.
-GetConstraintViolation() const	57	missing	missing	missing — No residual vector per link. System::prismatic_violation is the travel beyond a hard stop, not the residual C of the active rows (ChLinkLock.h:103).
+GetConstraintViolation() const	57	rust/src/joints/lock.rs LinkLock::constraint_violation	createLinkLock rows c	rust/tests/link_lock.rs + rust/tests/link_lock.mjs — C of every active row of the general lock joint.
 IsRequiringWaking()	62	rust/src/physics.rs System::set_sleeping_allowed	world.setSleepingAllowed	rust/tests/core_sleeping_joints.rs (not named) + rust/tests/core_sleeping_joints.mjs (not named) — True for every link, as the base class; joints, springs and torsion links wake the bodies they join.
 GetFrame1Abs() const	65	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — World frames of archived markers only.
 GetFrame2Abs() const	68	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — World frames of archived markers only.

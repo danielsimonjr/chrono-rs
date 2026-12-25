@@ -2,6 +2,8 @@
 # bash core-planar.sh BUILD OUT (shared Chrono_core)
 # Vector rows contain a, b, scalar and the ChVector2d operations below.
 # Hull rows contain n, input pairs, perimeter, area, hull size and output pairs.
+# Rows of planar-hull-methods.csv start with the method (0 JARVIS, 1 GRAHAM): one to four points,
+# points on one line and repeated points.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -24,7 +26,7 @@ void pair(std::ostream& stream, ChVector2d v) {
     stream << ',' << v.x() << ',' << v.y();
 }
 int main() {
-    std::ofstream vectors("core-planar.csv"), hulls("planar-hull.csv");
+    std::ofstream vectors("core-planar.csv"), hulls("planar-hull.csv"), methods("planar-hull-methods.csv");
     vectors << std::setprecision(17);
     hulls << std::setprecision(17);
     for (ChVector2d a : std::vector<ChVector2d>{{0,0},{1,0},{0,-1},{1,1},{-2,2},{3,-4},{1e-200,0},{-.25,6.5}}) {
@@ -65,6 +67,26 @@ int main() {
         for (auto p : hull.GetHull()) pair(hulls,p);
         hulls << '\n';
     };
+    methods << std::setprecision(17);
+    for (auto method : {utils::ChConvexHull2D::JARVIS, utils::ChConvexHull2D::GRAHAM}) {
+        for (std::vector<ChVector2d> points : std::vector<std::vector<ChVector2d>>{
+                 {{-1, 2}},
+                 {{3, 4}, {0, 0}},
+                 {{0, 1}, {1, 0}, {0, 0}},
+                 {{0, 0}, {1, 0}, {1, 1}, {0, 1}},
+                 {{0, 0}, {1, 0}, {2, 0}, {3, 0}},
+                 {{2, 2}, {0, 0}, {1, 1}, {0, 0}, {3, 3}},
+                 {{0, 0}, {0, 0}, {1, 0}, {1, 1}, {0, 1}, {1, 1}},
+                 {{0, 0}, {1, 0}, {2, 0}, {2, 2}, {0, 2}, {1, 2}, {1, 1}},
+                 {{4, 5}, {4, 5}, {4, 5}, {4, 5}}}) {
+            methods << method << ',' << points.size();
+            for (auto p : points) pair(methods, p);
+            utils::ChConvexHull2D hull(points, method);
+            methods << ',' << hull.GetPerimeter() << ',' << hull.GetArea() << ',' << hull.GetHull().size();
+            for (auto p : hull.GetHull()) pair(methods, p);
+            methods << '\n';
+        }
+    }
     check({{-1,2}});
     check({{3,4},{0,0}});
     check({{0,1},{1,0},{0,0}});

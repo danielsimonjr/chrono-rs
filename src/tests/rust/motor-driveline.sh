@@ -11,6 +11,10 @@
 # position of each inner shaft and of the outer shaft; their speeds in the same order; then the
 # reactions of the inner shafts as the C++ getters give them. Rotation motor: shaft 1, shaft 2.
 # Linear motor: linear shaft 1, linear shaft 2, rotational shaft 2.
+# Headerless motor-driveline-queries.csv: motor (0 rotation, 1 linear), hold (the index of
+# SpindleConstraint or GuideConstraint), GetNumCoordsPosLevel, GetNumConstraints,
+# GetNumConstraintsBilateral, then GetInnerShaft2RotDirection (zeros for the rotation motor), for a
+# motor initialized between two free bodies.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -124,8 +128,36 @@ static std::vector<Scene> scenes() {
 int main(int, char** argv) {
     std::ofstream rotation(std::string(argv[1]) + "/motor-rotation-driveline.csv");
     std::ofstream linear(std::string(argv[1]) + "/motor-linear-driveline.csv");
+    std::ofstream queries(std::string(argv[1]) + "/motor-driveline-queries.csv");
     rotation << std::setprecision(17);
     linear << std::setprecision(17);
+    queries << std::setprecision(17);
+    using Spindle = ChLinkMotorRotation::SpindleConstraint;
+    using Guide = ChLinkMotorLinear::GuideConstraint;
+    for (int hold = 0; hold < 4; hold++) {
+        World w(scenes()[1], queries);
+        auto motor = chrono_types::make_shared<ChLinkMotorRotationDriveline>();
+        motor->SetSpindleConstraint(
+            std::vector<Spindle>{Spindle::FREE, Spindle::REVOLUTE, Spindle::CYLINDRICAL, Spindle::OLDHAM}[hold]);
+        motor->Initialize(w.body[0], w.body[1], ChFramed(V(0.1, 0.2, 0.3)));
+        w.sys.AddLink(motor);
+        ChPhysicsItem& item = *motor;  // the overrides are private, the base functions public
+        queries << 0 << ',' << hold << ',' << item.GetNumCoordsPosLevel() << ',' << item.GetNumConstraints() << ','
+                << item.GetNumConstraintsBilateral() << ",0,0,0\n";
+    }
+    for (int hold = 0; hold < 3; hold++) {
+        World w(scenes()[1], queries);
+        auto motor = chrono_types::make_shared<ChLinkMotorLinearDriveline>();
+        motor->SetGuideConstraint(std::vector<Guide>{Guide::FREE, Guide::PRISMATIC, Guide::SPHERICAL}[hold]);
+        const V dirs[3] = {VECT_Z, V(0, 2, 0), V(0.3, -0.4, 1.2)};
+        if (hold) motor->SetInnerShaft2RotDirection(dirs[hold]);
+        motor->Initialize(w.body[0], w.body[1], ChFramed(V(0.1, 0.2, 0.3)));
+        w.sys.AddLink(motor);
+        auto d = motor->GetInnerShaft2RotDirection();
+        ChPhysicsItem& item = *motor;
+        queries << 1 << ',' << hold << ',' << item.GetNumCoordsPosLevel() << ',' << item.GetNumConstraints() << ','
+                << item.GetNumConstraintsBilateral() << ',' << d.x() << ',' << d.y() << ',' << d.z() << '\n';
+    }
     for (const auto& s : scenes()) {
         World w(s, rotation);
         auto motor = chrono_types::make_shared<ChLinkMotorRotationDriveline>();

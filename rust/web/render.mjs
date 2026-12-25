@@ -149,6 +149,8 @@ export async function createRenderScene(source) {
                 zoom: control(0), turn: control(1), raise: control(2), angle: control(4),
                 mode(name) { check(MODES.includes(name)); control(3)(MODES.indexOf(name)); },
                 gains([horizontal, vertical]) { control(5)(horizontal); control(6)(vertical); },
+                // ChChaseCamera::SetMultLimits: the range of the zoom factor, 0.5 to 10 by default.
+                setMultLimits(min, max) { check(Number.isFinite(min) && Number.isFinite(max)); control(7)(min); control(8)(max); },
                 fix(position, target) { write(vector(position), target ? vector(target) : []); check(wasm.camera_chase_fix()); },
                 update(body, step) { write(flat(body)); check(wasm.camera_chase_update(step)); return look(10); },
             };

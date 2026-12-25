@@ -15,6 +15,19 @@ pub struct TorsionState {
     pub loss_power: f64,
 }
 
+/// The settings of a ChShaftsTorsionSpringDamper ([Link::Torsion]) or ChShaftsTorsionSpring ([Link::TorsionLoad], rest 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TorsionSettings {
+    /// `GetShaft1` and `GetShaft2`: the indices of shafts A and B in the train.
+    pub shafts: [usize; 2],
+    /// `GetTorsionalStiffness`, in N·m/rad.
+    pub stiffness: f64,
+    /// `GetTorsionalDamping`, in N·m·s/rad.
+    pub damping: f64,
+    /// `GetRestPhase`, in rad.
+    pub rest: f64,
+}
+
 pub(super) fn valid(stiffness: f64, damping: f64, rest: f64) -> bool {
     stiffness.is_finite()
         && stiffness >= 0.
@@ -72,6 +85,43 @@ impl Link {
             return None;
         }
         Self::elastic_gear(a, b, gear, shafts)
+    }
+
+    /// The shafts and coefficients of a torsion link, the compiled spring damper included; None for another link.
+    pub fn torsion_settings(self) -> Option<TorsionSettings> {
+        let (shafts, stiffness, damping, rest) = match self {
+            Self::Torsion {
+                a,
+                b,
+                stiffness,
+                damping,
+                rest,
+            } => ([a, b], stiffness, damping, rest),
+            Self::TorsionLoad {
+                a,
+                b,
+                stiffness,
+                damping,
+            } => ([a, b], stiffness, damping, 0.),
+            // The compiled spring damper of [Link::torsion_damper_compiled]: an elastic gear of ratio 1 and radius 1 m.
+            Self::CompliantGear {
+                a,
+                b,
+                ratio,
+                stiffness,
+                damping,
+                phase_a,
+                phase_b,
+                compiled_quirks: true,
+            } if ratio == 1. && phase_b == 0. => ([a, b], stiffness, damping, phase_a),
+            _ => return None,
+        };
+        Some(TorsionSettings {
+            shafts,
+            stiffness,
+            damping,
+            rest,
+        })
     }
 
     /// Evaluate the instantaneous loads at the supplied shaft state.

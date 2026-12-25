@@ -59,6 +59,133 @@ pub struct Section {
     stiffness: Matrix,
     damping: Matrix,
     transform: Matrix,
+    law: Law,
+    axes: Axes,
+    damping_law: Damping,
+}
+
+/// The elastic inputs a [`Section`] was built from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Law {
+    /// `ChElasticityCosseratSimple` or `ChElasticityCosseratAdvanced`.
+    Simple(Simple),
+    /// `ChElasticityCosseratAdvancedGeneric` rigidities `[EA, KyGA, KzGA, GJ, EIy, EIz]`.
+    Rigidities([f64; 6]),
+    /// `ChElasticityCosseratGeneric` or `ChElasticityCosseratAdvancedGenericFPM`
+    /// material matrix before the transform.
+    Matrix(Box<Matrix>),
+    /// `ChElasticityCosseratMesh`: integrated over a triangulation.
+    Mesh,
+}
+
+/// `ChElasticityCosseratSimple`: uniform Young modulus `young` and shear
+/// modulus `shear` (Pa) over a section of `area` (m²), second moments `iyy`
+/// and `izz` (m⁴), torsion constant `j` (m⁴) and Timoshenko shear factors.
+/// As in C++, the shape setters fix the shear factors from the moduli at
+/// the time of the call; a later change of a modulus keeps them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Simple {
+    pub iyy: f64,
+    pub izz: f64,
+    pub j: f64,
+    pub shear: f64,
+    pub young: f64,
+    pub area: f64,
+    pub ks_y: f64,
+    pub ks_z: f64,
+}
+
+impl Default for Simple {
+    /// The C++ default: E = 0.01e9 Pa, G from a Poisson ratio of 0.3 and a
+    /// 1 cm square.
+    fn default() -> Self {
+        let mut law = Self::new(0., 0., 0., 0., 0.01e9, 0., 0., 0.);
+        law.shear = law.young / (2.0 * (1.0 + 0.3));
+        law.apply_shape(Shape::Rectangular {
+            width_y: 0.01,
+            width_z: 0.01,
+        });
+        law
+    }
+}
+
+impl Simple {
+    /// The C++ constructor with all eight values, in its argument order.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        iyy: f64,
+        izz: f64,
+        j: f64,
+        shear: f64,
+        young: f64,
+        area: f64,
+        ks_y: f64,
+        ks_z: f64,
+    ) -> Self {
+        Self {
+            iyy,
+            izz,
+            j,
+            shear,
+            young,
+            area,
+            ks_y,
+            ks_z,
+        }
+    }
+
+    fn apply_shape(&mut self, shape: Shape) -> Option<()> {
+        let (area, iyy, izz, j) = shape.moments()?;
+        let poisson = self.young / (2.0 * self.shear) - 1.0;
+        // Timoshenko-Gere factors of solid shapes.
+        let ks = match shape {
+            Shape::Circular { .. } => 6.0 * (1.0 + poisson) / (7.0 + 6.0 * poisson),
+            Shape::Rectangular { .. } => 10.0 * (1.0 + poisson) / (12.0 + 11.0 * poisson),
+        };
+        (self.area, self.iyy, self.izz, self.j, self.ks_y, self.ks_z) = (area, iyy, izz, j, ks, ks);
+        Some(())
+    }
+
+    /// `SetAsRectangularSection`: area, moments, Roark torsion constant and
+    /// shear factors of a solid rectangle. A non-positive width leaves the
+    /// law unchanged and returns `None`.
+    pub fn set_as_rectangular_section(&mut self, width_y: f64, width_z: f64) -> Option<()> {
+        self.apply_shape(Shape::Rectangular { width_y, width_z })
+    }
+
+    /// `SetAsCircularSection`: the same for a solid disk of `diameter`.
+    pub fn set_as_circular_section(&mut self, diameter: f64) -> Option<()> {
+        self.apply_shape(Shape::Circular { diameter })
+    }
+
+    /// `SetShearModulusFromPoisson`: G = E / (2 (1 + nu)). A ratio of -1 or
+    /// a non-finite result leaves the law unchanged and returns `None`.
+    pub fn set_shear_modulus_from_poisson(&mut self, poisson: f64) -> Option<()> {
+        let shear = self.young / (2.0 * (1.0 + poisson));
+        shear.is_finite().then(|| self.shear = shear)
+    }
+
+    /// Diagonal of the C++ `ComputeStiffnessMatrix`.
+    pub fn rigidities(&self) -> [f64; 6] {
+        [
+            self.young * self.area,
+            self.ks_y * self.shear * self.area,
+            self.ks_z * self.shear * self.area,
+            self.shear * self.j,
+            self.young * self.iyy,
+            self.young * self.izz,
+        ]
+    }
+}
+
+impl Default for Section {
+    /// The default of `ChElasticityCosseratGeneric`,
+    /// `ChElasticityCosseratAdvancedGeneric` and
+    /// `ChElasticityCosseratAdvancedGenericFPM`: unit diagonal, no offsets
+    /// or rotations, no damping.
+    fn default() -> Self {
+        Self::full(diagonal([1.; 6]), Axes::default(), Damping::default()).expect("finite identity")
+    }
 }
 
 impl Axes {
@@ -120,25 +247,17 @@ impl Section {
         axes: Axes,
         damping: Damping,
     ) -> Option<Self> {
-        let (area, iy, iz, j) = shape.moments()?;
-        let poisson = young / (2. * shear) - 1.;
-        let ks = match shape {
-            Shape::Circular { .. } => 6. * (1. + poisson) / (7. + 6. * poisson),
-            Shape::Rectangular { .. } => 10. * (1. + poisson) / (12. + 11. * poisson),
-        };
-        let transverse = ks * shear * area;
-        Self::principal(
-            [
-                young * area,
-                transverse,
-                transverse,
-                shear * j,
-                young * iy,
-                young * iz,
-            ],
-            axes,
-            damping,
-        )
+        let mut law = Simple::new(0., 0., 0., shear, young, 0., 0., 0.);
+        law.apply_shape(shape)?;
+        Self::simple(law, axes, damping)
+    }
+
+    /// `ChElasticityCosseratSimple`, or `ChElasticityCosseratAdvanced` with
+    /// non-default axes. All eight values must be finite and positive.
+    pub fn simple(law: Simple, axes: Axes, damping: Damping) -> Option<Self> {
+        let mut section = Self::principal(law.rigidities(), axes, damping)?;
+        section.law = Law::Simple(law);
+        Some(section)
     }
 
     /// `ChElasticityCosseratAdvancedGeneric` rigidities in matrix order
@@ -159,7 +278,10 @@ impl Section {
                     .sum()
             })
         });
-        Self::new(stiffness, transform, damping)
+        let mut section = Self::new(stiffness, transform, damping)?;
+        section.law = Law::Rigidities(rigidities);
+        section.axes = axes;
+        Some(section)
     }
 
     /// Fully populated law as after one `UpdateStiffnessMatrix` on
@@ -170,12 +292,15 @@ impl Section {
         let transform = axes.transform(true);
         let transpose = from_fn(|i| from_fn(|j| transform[j][i]));
         let stiffness = multiply(&multiply(&transpose, &matrix), &transform);
-        Self::new(stiffness, transform, damping)
+        let mut section = Self::new(stiffness, transform, damping)?;
+        section.law = Law::Matrix(Box::new(matrix));
+        section.axes = axes;
+        Some(section)
     }
 
-    fn new(stiffness: Matrix, transform: Matrix, damping: Damping) -> Option<Self> {
+    fn new(stiffness: Matrix, transform: Matrix, damping_law: Damping) -> Option<Self> {
         let valid = |x: f64| x >= 0. && x.is_finite();
-        let damping = match damping {
+        let damping = match damping_law {
             Damping::Linear(d) if d.into_iter().all(valid) => diagonal(d),
             Damping::Rayleigh(beta) if valid(beta) => stiffness.map(|row| row.map(|x| x * beta)),
             _ => return None,
@@ -192,7 +317,25 @@ impl Section {
             stiffness,
             damping,
             transform,
+            law: Law::Mesh,
+            axes: Axes::default(),
+            damping_law,
         })
+    }
+
+    /// The elastic inputs, as the getters of the C++ elasticity classes.
+    pub fn law(&self) -> &Law {
+        &self.law
+    }
+    /// `GetSectionRotation`, `GetCentroidY/Z`, `GetShearRotation` and
+    /// `GetShearCenterY/Z` of the advanced laws.
+    pub fn axes(&self) -> Axes {
+        self.axes
+    }
+    /// The damping input: `GetBeta` of `ChDampingCosseratRayleigh` or the
+    /// coefficients of `ChDampingCosseratLinear`.
+    pub fn damping_law(&self) -> Damping {
+        self.damping_law
     }
 
     pub fn stiffness(&self) -> &Matrix {

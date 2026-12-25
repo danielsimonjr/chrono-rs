@@ -337,6 +337,99 @@ pub extern "C" fn lock_gear_joint(
     })
 }
 
+/// The settings of a screw or of a lock joint with a law ([Joint::link_parameters]), kind first: 1 screw (thread,
+/// ratio), 2 linear actuator (law, offset), 3 trajectory (line ends, law, modulo), 4 point spline (line ends,
+/// tolerance), 5 pulley (radii, ratio, world shaft points and directions), 6 clearance (clearance), 7 gear (ratio,
+/// pressure angle, pitch angle, epicyclic, enforce phase, phase, world shaft points and directions, shaft frames in
+/// the body axes). A law is five values (kind and four parameters): 0 constant, 1 ramp, 2 sine, and 6 to 8 the states
+/// of a setpoint (value, rate and two times or values of its last call). 0 for another joint.
+#[no_mangle]
+pub extern "C" fn link_parameters(id: usize) -> usize {
+    use crate::joints::LinkParameters as P;
+    WORLD.with_borrow(|world| {
+        let Some(p) = world
+            .joints
+            .get(id)
+            .and_then(|j| j.link_parameters(world.bodies()))
+        else {
+            return 0;
+        };
+        let law = |f: MotorFunction| {
+            let (kind, values) = f.packed();
+            [f64::from(kind), values[0], values[1], values[2], values[3]]
+        };
+        let v3 = |v: Vec3| [v.x, v.y, v.z];
+        let line = |l: LineSegment| [l.a.x, l.a.y, l.a.z, l.b.x, l.b.y, l.b.z];
+        let mut out: Vec<f64> = Vec::new();
+        match p {
+            P::Screw {
+                thread,
+                transmission_ratio,
+            } => out.extend([1., thread, transmission_ratio]),
+            P::LinActuator { law: f, offset } => {
+                out.push(2.);
+                out.extend(law(f));
+                out.push(offset);
+            }
+            P::Trajectory {
+                line: l,
+                law: f,
+                modulo,
+            } => {
+                out.push(3.);
+                out.extend(line(l));
+                out.extend(law(f));
+                out.push(f64::from(u8::from(modulo)));
+            }
+            P::PointSpline { line: l, tolerance } => {
+                out.push(4.);
+                out.extend(line(l));
+                out.push(tolerance);
+            }
+            P::Pulley {
+                radii,
+                transmission_ratio,
+                positions,
+                directions,
+            } => {
+                out.extend([5., radii[0], radii[1], transmission_ratio]);
+                for v in [positions[0], directions[0], positions[1], directions[1]] {
+                    out.extend(v3(v));
+                }
+            }
+            P::Clearance { clearance } => out.extend([6., clearance]),
+            P::Gear {
+                spec,
+                frames,
+                positions,
+                directions,
+            } => {
+                out.extend([
+                    7.,
+                    spec.ratio,
+                    spec.pressure_angle,
+                    spec.helix_angle,
+                    f64::from(u8::from(spec.epicyclic)),
+                    f64::from(u8::from(spec.enforce_phase)),
+                    spec.phase,
+                ]);
+                for v in [positions[0], directions[0], positions[1], directions[1]] {
+                    out.extend(v3(v));
+                }
+                for f in frames {
+                    out.extend(v3(f.position));
+                    out.extend([f.rotation.w, f.rotation.x, f.rotation.y, f.rotation.z]);
+                }
+            }
+        }
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(out);
+            data.len()
+        })
+    })
+}
+
 /// The last update of a ChLinkLockGear: rotations a1, a2, radii r1, r2, world positions of markers 1 and 2, the world X
 /// axis of marker 2, shaft 1 in the axes of A and the phase (17 values), or 0 for another joint.
 #[no_mangle]
@@ -481,4 +574,17 @@ pub extern "C" fn motion_imposed_joint(
         world.joints.push(joint);
         true
     })
+}
+
+/// ChLinkMotorRotation::GetMotorNumTurns of the motor angle `angle` (rad), or NaN when undefined.
+#[no_mangle]
+pub extern "C" fn motor_angle_turns(angle: f64) -> f64 {
+    crate::joints::motor_num_turns(angle).map_or(f64::NAN, f64::from)
+}
+
+/// ChLinkMotorRotation::GetMotorAngleWrapped of the motor angle `angle` (rad): in [-pi, pi] as documented, or the compiled
+/// value with `compiled_quirks`. NaN for an angle that is not finite.
+#[no_mangle]
+pub extern "C" fn motor_angle_wrapped(angle: f64, compiled_quirks: bool) -> f64 {
+    crate::joints::motor_angle_wrapped(angle, compiled_quirks).unwrap_or(f64::NAN)
 }

@@ -20,6 +20,9 @@ pub use external_dynamics::{
     MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
 };
 mod conveyor;
+mod feeder;
+pub(crate) use feeder::feed;
+pub use feeder::{Feeder, MAX_FEEDERS};
 mod hydraulic_implicit;
 pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
 mod particle_cloud;
@@ -1134,6 +1137,15 @@ pub struct CompiledQuirks {
     /// PointSpeedLocalToParent (ChFrameMoving.h:330) adds `2 s R p` to the speed of the reference point `p`, until a
     /// step or a rate setter ends it. The default gives the speed of a rigid body.
     pub rotation_rate_along: bool,
+    /// Take the body loads, the bushings and the custom loads from the last ChSystem::Update, as the load container
+    /// stores them. The update runs as [Self::cached_weight] describes, except that a first contact of an NSC system
+    /// does not renew the loads of its own step here. Otherwise a setter of a load (`SetForce`, `SetTorque`,
+    /// `SetApplicationPoint`, `SetApplicationFrameA`, `SetStiffness`) acts one step late, and the
+    /// inertial stiffness of ChLoadBodyInertia reads the accelerations of the step before, as
+    /// ChTimestepperEulerImplicitLinearized updates the loads (ChTimestepperImplicit.cpp:593) before it scatters the
+    /// accelerations (:594). No setter documents the delay, so the default evaluates every load at the state at the
+    /// start of the step. Only the EULER_IMPLICIT_LINEARIZED step reads this switch.
+    pub cached_loads: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1178,6 +1190,7 @@ pub struct System {
     threads: [u32; 3],
     compiled_quirks: CompiledQuirks,
     weight_cache: WeightCache,
+    pub(crate) held_loads: Option<crate::loads::HeldLoads>,
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
@@ -1203,6 +1216,10 @@ pub struct System {
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
+    /// Custom loads of a ChLoadContainer (ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia) on body ids.
+    pub(crate) custom_loads: Vec<crate::loads::SystemLoad>,
+    /// ChFeeder items, which set the tangential speed of the NSC contacts of their bodies.
+    pub(crate) feeders: Vec<Feeder>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
     scm: Option<crate::scm::Grid>,
@@ -1271,6 +1288,7 @@ impl System {
             threads: [1; 3],
             compiled_quirks: Default::default(),
             weight_cache: Default::default(),
+            held_loads: None,
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
@@ -1296,6 +1314,8 @@ impl System {
             loads: Vec::new(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
+            custom_loads: Vec::new(),
+            feeders: Vec::new(),
             trial_plastic: Vec::new(),
             scm: None,
             wheels: Vec::new(),
@@ -2485,11 +2505,15 @@ impl System {
         dt: f64,
     ) -> Result<Option<crate::joints::implicit::Stiffness>, Error> {
         let mut stiffness = crate::joints::implicit::Stiffness::default();
-        for mount in &self.bushings {
-            let terms = mount.implicit_terms(bodies, dt).ok_or(Error::InvalidBody)?;
+        let held = self.current_held_loads();
+        let at = held.map_or(bodies, |h| h.bodies());
+        for mount in held.map_or(&self.bushings[..], |h| h.bushings()) {
+            let terms = mount.implicit_terms(at, dt).ok_or(Error::InvalidBody)?;
             let fixed = [bodies[mount.a].fixed, bodies[mount.b].fixed];
             stiffness.add([mount.a, mount.b], fixed, &terms);
         }
+        crate::loads::add_custom_load_terms(&self.custom_loads, at, bodies, dt, &mut stiffness)
+            .ok_or(Error::InvalidBody)?;
         Ok((!stiffness.is_empty()).then_some(stiffness))
     }
 
@@ -2525,6 +2549,7 @@ impl System {
             _ if kind == self.timestepper => {}
             _ => {
                 self.timestepper = kind;
+                self.held_loads = None;
                 self.implicit = ImplicitStepper::for_type(kind);
             }
         }
@@ -2542,6 +2567,7 @@ impl System {
                 marker.clear_along();
             }
         }
+        self.held_loads = None;
     }
 
     pub fn compiled_quirks(&self) -> CompiledQuirks {
@@ -2549,9 +2575,12 @@ impl System {
     }
 
     /// `ChSystem::ForceUpdate`: the next step updates the system at its start. Only
-    /// [CompiledQuirks::cached_weight] reads it.
+    /// [CompiledQuirks::cached_weight] and [CompiledQuirks::cached_loads] read it.
     pub fn force_update(&mut self) {
         self.weight_cache.items = None;
+        if let Some(held) = &mut self.held_loads {
+            held.items = None;
+        }
     }
 
     // The item counts that mark a system out of date when an item is added or removed (ChAssembly.cpp:138-230).
@@ -2561,7 +2590,7 @@ impl System {
             self.joints.len(),
             self.springs.len(),
             self.torsion.len(),
-            self.loads.len(),
+            self.loads.len() + self.custom_loads.len() + self.feeders.len(),
             self.link_loads.len(),
             self.bushings.len(),
             self.hydraulics.len(),
@@ -2597,6 +2626,14 @@ impl System {
             && cache.items == Some(self.item_counts())
             && !(self.nsc.is_some() && !self.contact_reports.is_empty());
         current.then(|| cache.forces.clone())
+    }
+
+    // The loads of the last update, when the step reads them (CompiledQuirks::cached_loads).
+    fn current_held_loads(&self) -> Option<&crate::loads::HeldLoads> {
+        let fresh = self.nsc.is_some() && !self.contact_reports.is_empty();
+        self.held_loads
+            .as_ref()
+            .filter(|h| !fresh && h.current(self.time, self.item_counts()))
     }
 
     /// `ChSystem::GetTimestepperType`. A new system uses EULER_IMPLICIT_LINEARIZED, as a ChSystem does.
@@ -2777,7 +2814,8 @@ impl System {
         apply(&mut self.next);
         force::apply_sums(&mut self.next, forces);
         let mut applied = applied::Applied::start(&self.next, self.gravity, self.nsc.is_none());
-        for load in &self.loads {
+        let cached = self.current_held_loads().is_some();
+        for load in self.loads.iter().filter(|_| !cached) {
             load.apply(&mut self.next, self.time)
                 .ok_or(Error::InvalidBody)?;
         }
@@ -2806,9 +2844,16 @@ impl System {
                 .ok_or(Error::InvalidHydraulic)?;
         }
         self.trial_plastic.clear();
-        for mount in &self.bushings {
-            let plastic = mount.apply(&mut self.next).ok_or(Error::InvalidBody)?;
-            self.trial_plastic.push(plastic);
+        if let Some(held) = self.held_loads.as_ref().filter(|_| cached) {
+            held.apply(&self.custom_loads, &mut self.next, &mut self.trial_plastic)
+                .ok_or(Error::InvalidBody)?;
+        } else {
+            for mount in &self.bushings {
+                let plastic = mount.apply(&mut self.next).ok_or(Error::InvalidBody)?;
+                self.trial_plastic.push(plastic);
+            }
+            crate::loads::apply_custom_loads(&self.custom_loads, &mut self.next)
+                .ok_or(Error::InvalidBody)?;
         }
         for spring in &self.springs {
             spring.apply(&mut self.next, &self.bodies);
@@ -2943,12 +2988,15 @@ impl System {
             let gravity = step_gravity.as_ref().map_or(self.gravity, |g| g[id]);
             body.advance(gravity, dt, spin)?;
         }
+        let feeder_swaps = self.feeder_swaps();
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
             loads: &mut self.trial_contact_loads,
             reactions: &mut self.trial_contact_reactions,
             local_spins: &local_spins,
+            feeders: &self.feeders,
+            feeder_swaps: &feeder_swaps,
         });
         let projection = if !self.joints.is_empty()
             || contacts.is_some()
@@ -3213,6 +3261,9 @@ impl System {
             self.weight_cache.weights = self.bodies.iter().map(|b| gravity * b.mass).collect();
             self.weight_cache.forces = self.force_sums();
             self.weight_cache.items = Some(self.item_counts());
+        }
+        if self.compiled_quirks.cached_loads {
+            self.held_loads = self.hold_loads(&self.next, self.item_counts());
         }
         Ok(())
     }

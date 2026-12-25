@@ -4,6 +4,7 @@
 //! 2 line, 3 path, 4 triangle mesh.
 use super::geometry::{DATA, INPUT};
 use crate::{
+    assets::point_point::{PointPointKind, PointPointShape, RotSpringShape},
     assets::shape::{
         Camera, LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties,
         TriangleMeshShape, MAX_MODIFIED_VERTICES,
@@ -11,7 +12,8 @@ use crate::{
     geometry::Aabb,
     line_bezier::LineBezier,
     line_path::Piece,
-    math::Vec3,
+    line_spline::Line,
+    math::{Frame, Quat, Vec3},
     rays::Material,
     surface::ConnectedAsset,
 };
@@ -29,6 +31,14 @@ struct Shapes {
 
 thread_local! {
     static SHAPES: RefCell<Shapes> = RefCell::new(Shapes::default());
+    static POINT_POINT: RefCell<PointPointState> = const { RefCell::new(PointPointState::None) };
+}
+
+/// The one ChVisualShapePointPoint or ChVisualShapeRotSpring of the module.
+enum PointPointState {
+    None,
+    Shape(PointPointShape),
+    Rot(RotSpringShape),
 }
 
 fn aabb(b: Aabb) -> [f64; 6] {
@@ -261,6 +271,158 @@ pub extern "C" fn asset_shape_line_segment(
             .set_line_geometry(ShapeLine::Other(Arc::new(Piece::Segment { start, end })))
     });
     1
+}
+
+/// ChVisualShapePath::SetPathGeometry of the pieces of `createLinePath` in the number buffer.
+/// Returns 1, or 0 with the shape unchanged for invalid pieces.
+#[no_mangle]
+pub extern "C" fn asset_shape_path_set(closed: bool) -> u32 {
+    let Some(path) = DATA.with_borrow(|data| super::line_path::decode(data, closed)) else {
+        return 0;
+    };
+    SHAPES.with_borrow_mut(|s| s.path.set_path_geometry(Arc::new(path)));
+    1
+}
+
+/// ChVisualShapePath::GetPathGeometry: [piece count, duration, length, closed flag] in the
+/// number buffer; returns 4, or 0 for the default shape without a path.
+#[no_mangle]
+pub extern "C" fn asset_shape_path_get() -> usize {
+    let values = SHAPES.with_borrow(|s| {
+        let p = s.path.path_geometry()?;
+        let closed = f64::from(u8::from(p.is_closed()));
+        Some(vec![
+            p.elements().len() as f64,
+            p.duration(),
+            p.length(),
+            closed,
+        ])
+    });
+    values.map_or(0, output)
+}
+
+/// Starts a point-point shape: kind 0 ChVisualShapeSegment, 1 ChVisualShapeSpring(radius,
+/// resolution, turns), 2 ChVisualShapeRotSpring(radius, resolution). Returns 1, or 0 with the
+/// shape unchanged for an unknown kind, a resolution that is not a whole number from 0 to
+/// [crate::assets::point_point::MAX_RESOLUTION] or a parameter that is not finite.
+#[no_mangle]
+pub extern "C" fn asset_point_point_new(
+    kind: u32,
+    radius: f64,
+    resolution: f64,
+    turns: f64,
+) -> u32 {
+    let whole = resolution >= 0. && resolution.fract() == 0. && resolution <= u32::MAX as f64;
+    let count = resolution as usize;
+    let state = match kind {
+        0 => Some(PointPointState::Shape(PointPointShape::segment())),
+        1 if whole => PointPointShape::spring(radius, count, turns).map(PointPointState::Shape),
+        2 if whole => RotSpringShape::new(radius, count).map(PointPointState::Rot),
+        _ => None,
+    };
+    let Some(state) = state else { return 0 };
+    POINT_POINT.with(|p| p.replace(state));
+    1
+}
+
+/// SetGeometryUpdatesDisabled of a spring. Returns 1, or 0 when the shape is not a spring.
+#[no_mangle]
+pub extern "C" fn asset_point_point_disable(disable: bool) -> u32 {
+    POINT_POINT.with_borrow_mut(|p| match p {
+        PointPointState::Shape(s) => s.set_geometry_updates_disabled(disable).is_some() as u32,
+        _ => 0,
+    })
+}
+
+/// Update of a segment or spring from the absolute end points and the frame of the model
+/// (position, then rotation w, x, y, z). Returns 1, or 0 with the shape unchanged.
+#[no_mangle]
+pub extern "C" fn asset_point_point_update(
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> u32 {
+    let frame = Frame::new(Vec3::new(fx, fy, fz), Quat::new(qw, qx, qy, qz));
+    let (a, b) = (Vec3::new(ax, ay, az), Vec3::new(bx, by, bz));
+    POINT_POINT.with_borrow_mut(|p| match p {
+        PointPointState::Shape(s) => s.update(a, b, frame).is_some() as u32,
+        _ => 0,
+    })
+}
+
+/// Update of a rotational spring from the RSDA angle in rad. Returns 1, or 0 with the shape
+/// unchanged.
+#[no_mangle]
+pub extern "C" fn asset_rot_spring_update(angle: f64) -> u32 {
+    POINT_POINT.with_borrow_mut(|p| match p {
+        PointPointState::Rot(s) => s.update(angle).is_some() as u32,
+        _ => 0,
+    })
+}
+
+/// Writes [point 1, point 2, radius, resolution, turns, updates disabled, mutable, segment
+/// count, the end points of each segment] and returns the number of values; a rotational
+/// spring writes zeros for the points, the turns and the flags. 0 without a shape.
+#[no_mangle]
+pub extern "C" fn asset_point_point_get() -> usize {
+    let values = POINT_POINT.with_borrow(|p| {
+        let (head, segments) = match p {
+            PointPointState::None => return Vec::new(),
+            PointPointState::Shape(s) => {
+                let (radius, resolution, turns, disabled) = match s.kind() {
+                    PointPointKind::Segment => (0., 0., 0., false),
+                    PointPointKind::Spring {
+                        radius,
+                        resolution,
+                        turns,
+                        updates_disabled,
+                    } => (radius, resolution as f64, turns, updates_disabled),
+                };
+                let (a, b) = (s.point1_abs(), s.point2_abs());
+                let mutable = s.line.properties.is_mutable();
+                let head = [a.x, a.y, a.z, b.x, b.y, b.z, radius, resolution, turns];
+                let head = [
+                    &head[..],
+                    &[f64::from(u8::from(disabled)), f64::from(u8::from(mutable))],
+                ]
+                .concat();
+                (head, s.segments())
+            }
+            PointPointState::Rot(s) => {
+                let head = vec![
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                    s.radius(),
+                    s.resolution() as f64,
+                    0.,
+                    0.,
+                    0.,
+                ];
+                (head, s.segments())
+            }
+        };
+        let mut values = head;
+        values.push(segments.len() as f64);
+        for [a, b] in segments {
+            values.extend([a.x, a.y, a.z, b.x, b.y, b.z]);
+        }
+        values
+    });
+    output(values)
 }
 
 /// Sets the mesh from the Wavefront text of the input buffer. Returns 1,
