@@ -96,6 +96,9 @@ const one = async part => {
     return sim.state().nodes[0].force[0];
 };
 near(await one({ bulk: 100 }), await one({ young: 150 }));
+// A part damps as ChMatterPeriBB does unless it says otherwise.
+near(await one({ young: 150 }), await one({ young: 150, damping: d.brittle.damping }));
+assert.notEqual(await one({ young: 150 }), await one({ young: 150, damping: 0 }));
 near(await one({ linearElastic: { bulk: 100, shear: 100 } }), await one({ linearElastic: { young: 225, poisson: 0.125 } }));
 near(await one({ linearElastic: { young: 225, shear: 100 } }), await one({ linearElastic: { young: 225, poisson: 0.125 } }));
 for (const part of [{ bulk: 1, young: 1 }, { bulk: -1 }, { implicit: { bulk: 1, young: 1 } },

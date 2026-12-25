@@ -8879,7 +8879,7 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
                 head = [4, e, c, fracture, breakStretch];
             } else {
                 const { bulk: k0, young: e = k0 === undefined ? k0 : periModuli(wasm, { bulk: k0 }).young,
-                    damping: c = 0, maxStretch: end = 1e30 } = part;
+                    damping: c = 0.001, maxStretch: end = 1e30 } = part;
                 check(k0 === undefined || part.young === undefined);
                 check([e, c, end].every(Number.isFinite) && e > 0 && c >= 0 && end >= 0);
                 head = [0, e, c, end, 0];
