@@ -19693,10 +19693,10 @@ export async function createUrdfParser(source, text, options = {}) {
             const found = wasm.urdf_parser_find(id, kind);
             return found < 0 ? null : found;
         };
-        const shapes = (name, stored, read) => {
+        const shapes = (name, kind, read) => {
             check(typeof name === "string" && name.length <= 1 << 23);
             writeBytes(wasm, encode(name));
-            const n = wasm.urdf_parser_shapes(id, stored);
+            const n = wasm.urdf_parser_shapes(id, kind);
             return n === 0 ? null : read(geometryResult(wasm, n));
         };
         const copy = joint => joint && structuredClone(joint);
@@ -19732,10 +19732,11 @@ export async function createUrdfParser(source, text, options = {}) {
             },
             // The collision shapes in place of the visual ones, without color.
             enableCollisionVisualization() { result(wasm.urdf_parser_set(id, 4, 0)); },
-            // PopulateSystem. Returns { bodies, joints, warnings }: for each body { name, id, visuals } with its index in
+            // PopulateSystem. Returns { bodies, joints, warnings, merged }: for each body { name, id, visuals } with its index in
             // the world, for each joint { name, bodies, position, rotation, actuation, constraints } with the indices of
             // the parent and child bodies, the world frame whose Z is the axis, null for a passive joint, and the first
-            // and one past the last index of its joints in the world.
+            // and one past the last index of its joints in the world. `merged` lists, like bodies, the shapes that a
+            // second robot with compiledQuirks adds to the bodies of the first one.
             populate({ gravity, contactMethod, ...unknown } = {}) {
                 check(Object.keys(unknown).length === 0);
                 check(world === null || (gravity === undefined && contactMethod === undefined));
@@ -19744,16 +19745,17 @@ export async function createUrdfParser(source, text, options = {}) {
                 counts.bodies = wasm.body_count();
                 world ??= rigidApi(wasm, g, { standalone: true, importedBodies: counts });
                 const box = v => ({ min: v.slice(0, 3), max: v.slice(3) });
+                const bodyList = list => list.map(([body, name, visuals]) => ({ name, id: body,
+                    visuals: visuals.map(([shape, color, texture]) =>
+                        ({ ...urdfFrame(shape[1]), ...urdfShape(shape), color, texture })) }));
                 made = {
-                    bodies: raw.bodies.map(([body, name, visuals]) => ({ name, id: body,
-                        visuals: visuals.map(([shape, color, texture]) =>
-                            ({ ...urdfFrame(shape[1]), ...urdfShape(shape), color, texture })) })),
+                    bodies: bodyList(raw.bodies), merged: bodyList(raw.merged),
                     joints: raw.joints.map(([name, bodies, frame, kind, constraints]) => ({ name, bodies, ...urdfFrame(frame),
                         actuation: URDF_ACTUATION_TYPES[kind] ?? null, constraints })),
                     warnings: raw.warnings, boxes: raw.boxes.map(box),
                 };
-                const { bodies, joints, warnings } = made;
-                return structuredClone({ bodies, joints, warnings });
+                const { bodies, joints, warnings, merged } = made;
+                return structuredClone({ bodies, joints, warnings, merged });
             },
             // GetChSystem: the world of populate, null before.
             get world() { return made && world; },
@@ -19764,9 +19766,13 @@ export async function createUrdfParser(source, text, options = {}) {
             link: name => copy(made?.joints[find(2, name)] ?? null),
             motor: name => copy(made?.joints[find(3, name)] ?? null),
             // GetCollisionGeometry of a body: { materials, boxes, cylinders, spheres, meshes } in its link frame.
-            collisionGeometry: name => shapes(name, true, urdfGeometry),
-            // The collision model of a body with its shapes in its link frame, null without one.
-            collisionShapes: name => shapes(name, false, urdfCollision),
+            collisionGeometry: name => shapes(name, 1, urdfGeometry),
+            // The collision model of a body with its shapes in its link frame, null without one. With merged: true the
+            // shapes that this robot has added to a body in `merged` of populate.
+            collisionShapes(name, { merged = false } = {}) {
+                check(typeof merged === "boolean");
+                return shapes(name, merged ? 2 : 0, urdfCollision);
+            },
             // GetVisualizationBoundingBox and GetCollisionBoundingBox in world axes at the time of populate.
             visualizationBoundingBox: () => copy(made?.boxes[0] ?? null),
             collisionBoundingBox: () => copy(made?.boxes[1] ?? null),
@@ -19793,9 +19799,7 @@ export async function createUrdfParser(source, text, options = {}) {
                     for (let i = 0; i < n; i++) {
                         const element = xmlElement(JSON.parse(result(wasm.urdf_parser_custom_element(id, i, false))));
                         process(element, world);
-                        const list = xmlElementList(element);
-                        check(list.length <= 2_000_000);
-                        const json = encode(JSON.stringify(list));
+                        const json = encode(JSON.stringify(xmlElementList(element)));
                         check(json.length <= 1 << 24);
                         writeBytes(wasm, json);
                         result(wasm.urdf_parser_custom_element(id, i, true));

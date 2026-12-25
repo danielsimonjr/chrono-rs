@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-ChParserURDF	49	rust/src/urdf.rs Robot::parse	parseUrdf	rust/tests/robot_dynamics.rs — Parse the URDF text into links and joints.
+ChParserURDF	49	rust/src/urdf/parser.rs Parser::new	createUrdfParser	rust/tests/parser_urdf.rs + rust/tests/parser_urdf.mjs read the fixture with Parser::new and createUrdfParser and compare the model tree with the compiled class.
 ActuationType	52	rust/src/urdf/parser.rs ActuationType	createUrdfParser URDF_ACTUATION_TYPES	rust/tests/parser_urdf.rs + rust/tests/parser_urdf.mjs set the three values of ActuationType (URDF_ACTUATION_TYPES) with set_joint_actuation_type and set_all_joints_actuation_type and compare the [A] marks with the compiled PrintModelJoints.
 MeshCollisionType	59	rust/src/urdf/parser.rs MeshCollisionType	createUrdfParser URDF_MESH_COLLISION_TYPES	rust/tests/parser_urdf_shapes.rs + rust/tests/parser_urdf_shapes.mjs replay the shapes that the compiled parser makes for the three values of MeshCollisionType (URDF_MESH_COLLISION_TYPES).
-ChParserURDF()	66	rust/src/urdf.rs Robot::parse	parseUrdf	rust/tests/robot_dynamics.rs — Parse the URDF text into links and joints.
+ChParserURDF()	66	rust/src/urdf/parser.rs Parser::new	createUrdfParser	rust/tests/parser_urdf.rs + rust/tests/parser_urdf.mjs read the fixture with Parser::new and createUrdfParser and compare the model tree with the compiled class.
 GetName()	69	rust/src/urdf/parser.rs Parser::name	createUrdfParser name	rust/tests/parser_urdf.rs + rust/tests/parser_urdf.mjs compare Parser::name (createUrdfParser name) with the names row of the compiled GetName for four models.
 GetFilename()	72	rust/src/urdf/parser.rs Parser::filename	createUrdfParser filename	rust/tests/parser_urdf.rs + rust/tests/parser_urdf.mjs check Parser::filename (createUrdfParser filename); the generator checks the compiled GetFilename.
 GetXMLstring()	75	rust/src/urdf/parser.rs Parser::xml_string	createUrdfParser xmlString	rust/tests/parser_urdf.rs + rust/tests/parser_urdf.mjs compare the length and the FNV-1a hash of xml_string (xmlString) with the compiled GetXMLstring, which ends with one more newline than the file.

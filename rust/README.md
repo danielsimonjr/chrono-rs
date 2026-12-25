@@ -2339,7 +2339,8 @@ const text = robot.customProcess("gazebo", (element, world) => console.log(eleme
 - Bodies do not collide until `world.setCollisionEnabled(body, true)`. In the contacts of the world a body has one shape, so only a sole sphere, box, cylinder or triangle mesh at the frame of its link takes part. `collisionShapes` lists every shape.
 - `customProcess` calls a function for each child element of the robot with a given name and returns the text with the changes.
 - The defaults follow the documentation of the class. `compiledQuirks: true` builds what the compiled class builds instead, such as mirrored limits of a revolute joint; `rust/src/urdf/populate.rs` lists the differences with their source lines.
-- One parser takes mesh files of 8 MiB, 100,000 mesh vertices and triangles and 20,000 shapes; the robots of one world share these limits. In Rust use `urdf::Parser::populate`.
+- One parser takes mesh files of 8 MiB, 100,000 mesh vertices and triangles and 20,000 shapes. The robots of one world share the last two limits, and the 8 MiB count the files of the robots that `populate` has not built yet. One world takes 16 robots with 8 MiB of URDF text. In Rust use `urdf::Parser::populate`.
+- `customProcess` takes documents with 220,000 items: attributes, texts, comments and the two ends of each element.
 
 #### Fixed-base dynamics
 

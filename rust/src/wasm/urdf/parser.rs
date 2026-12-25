@@ -13,8 +13,8 @@ use crate::{
     },
     surface::TriangleMesh,
     urdf::{
-        ActuationType, MeshCollisionType, Model, Parser, Population, Shape, XmlContent,
-        XmlDocument, XmlElement, MAX_MESH_BYTES,
+        ActuationType, MeshCollisionType, Model, Parser, PopulatedBody, Population, Shape,
+        XmlContent, XmlDocument, XmlElement, MAX_MESH_BYTES,
     },
     utils::body_geometry::BodyGeometry,
     wasm::{collision_model::write_model, collision_shape::write_state, WORLD},
@@ -30,8 +30,16 @@ struct Slot {
     parser: Parser,
     /// Number of the world that the parser has populated.
     world: u64,
-    /// The document of a custom processing that is under way and the elements to process.
-    document: Option<(XmlDocument, Vec<usize>)>,
+    custom: Option<Custom>,
+}
+
+/// A custom processing that is under way.
+struct Custom {
+    document: XmlDocument,
+    /// Places of the elements to process in the content of the root.
+    found: Vec<usize>,
+    /// What is left of `XmlDocument::room` for the next changes.
+    room: [usize; 2],
 }
 
 thread_local! {
@@ -248,7 +256,7 @@ pub extern "C" fn urdf_parser_new(name: usize) -> i32 {
             slots.push(Slot {
                 parser,
                 world: 0,
-                document: None,
+                custom: None,
             });
         });
         text
@@ -381,8 +389,11 @@ pub extern "C" fn urdf_parser_mesh(id: usize, name: usize) -> i32 {
         let (name, contents) = bytes.split_at_checked(name).ok_or("invalid file name")?;
         let name = std::str::from_utf8(name).map_err(|_| "invalid UTF-8")?;
         let held: usize = PARSERS.with_borrow(|slots| {
-            let others = slots.iter().enumerate().filter(|(i, _)| *i != id);
-            others.map(|(_, slot)| slot.parser.mesh_bytes()).sum()
+            let other = |(i, slot): (usize, &Slot)| {
+                let replaced = if i == id { name } else { "" };
+                slot.parser.mesh_bytes(replaced)
+            };
+            slots.iter().enumerate().map(other).sum()
         });
         if held + contents.len() > MAX_MESH_BYTES {
             return Err(format!("the mesh files exceed {MAX_MESH_BYTES} bytes"));
@@ -391,10 +402,9 @@ pub extern "C" fn urdf_parser_mesh(id: usize, name: usize) -> i32 {
     }))
 }
 
-/// What PopulateSystem has made, as JSON; `populate` of chrono.mjs names the fields.
-fn population(model: &Model, made: &Population) -> String {
-    let mut out = String::from("{\"bodies\":");
-    list(&mut out, &made.bodies, |out, b| {
+/// `[id, name, [visual shapes]]` for each body.
+fn populated(out: &mut String, model: &Model, bodies: &[PopulatedBody]) {
+    list(out, bodies, |out, b| {
         let _ = write!(out, "[{},", b.id);
         quote(out, &model.links[b.link].name);
         out.push(',');
@@ -415,6 +425,14 @@ fn population(model: &Model, made: &Population) -> String {
         });
         out.push(']');
     });
+}
+
+/// What PopulateSystem has made, as JSON; `populate` of chrono.mjs names the fields.
+fn population(model: &Model, made: &Population) -> String {
+    let mut out = String::from("{\"bodies\":");
+    populated(&mut out, model, &made.bodies);
+    out.push_str(",\"merged\":");
+    populated(&mut out, model, &made.merged);
     out.push_str(",\"joints\":");
     list(&mut out, &made.joints, |out, j| {
         out.push('[');
@@ -589,18 +607,28 @@ fn geometry(out: &mut Vec<f64>, g: &BodyGeometry) {
     }
 }
 
-/// The shapes of the body named in INPUT, as numbers in DATA: the collision model, or for `stored` GetCollisionGeometry.
-/// Returns the length, 0 for a body without them.
+/// The shapes of the body named in INPUT, as numbers in DATA. `kind`: 0 the collision model, 1 GetCollisionGeometry, 2
+/// the collision model of `Population::merged`. Returns the length, 0 for a body without them.
 #[no_mangle]
-pub extern "C" fn urdf_parser_shapes(id: usize, stored: bool) -> usize {
+pub extern "C" fn urdf_parser_shapes(id: usize, kind: i32) -> usize {
     let mut out = Vec::new();
     let _ = built(id, |p, _| {
         input(|name| {
-            if stored {
-                if let Some(g) = p.collision_geometry(name) {
-                    geometry(&mut out, g);
+            let link = p.model().link(name);
+            let body = match kind {
+                1 => {
+                    if let Some(g) = p.collision_geometry(name) {
+                        geometry(&mut out, g);
+                    }
+                    None
                 }
-            } else if let Some(model) = p.populated_body(name).and_then(|b| b.collision.as_ref()) {
+                2 => {
+                    let merged = p.population().map_or(&[][..], |made| &made.merged);
+                    merged.iter().find(|b| Some(b.link) == link)
+                }
+                _ => p.populated_body(name),
+            };
+            if let Some(model) = body.and_then(|b| b.collision.as_ref()) {
                 collision(&mut out, model);
             }
             Ok(())
@@ -628,7 +656,12 @@ pub extern "C" fn urdf_parser_custom_begin(id: usize) -> i32 {
                     .collect::<Vec<_>>())
             })?;
             let n = found.len();
-            slot.document = Some((document, found));
+            let room = document.room(&found);
+            slot.custom = Some(Custom {
+                document,
+                found,
+                room,
+            });
             Ok(n)
         })
     };
@@ -640,13 +673,13 @@ pub extern "C" fn urdf_parser_custom_begin(id: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn urdf_parser_custom_element(id: usize, i: usize, write: bool) -> i32 {
     text(slot(id, |slot| {
-        let (document, found) = slot.document.as_mut().ok_or("no custom processing")?;
-        let place = *found.get(i).ok_or("missing element")?;
-        let Some(XmlContent::Element(element)) = document.root.content.get_mut(place) else {
+        let custom = slot.custom.as_mut().ok_or("no custom processing")?;
+        let place = *custom.found.get(i).ok_or("missing element")?;
+        let Some(XmlContent::Element(element)) = custom.document.root.content.get_mut(place) else {
             return Err("missing element".into());
         };
         if write {
-            *element = input(XmlElement::from_json)?;
+            *element = input(|text| XmlElement::from_json(text, &mut custom.room))?;
             return Ok(String::new());
         }
         Ok(element.to_json())
@@ -657,7 +690,7 @@ pub extern "C" fn urdf_parser_custom_element(id: usize, i: usize, write: bool) -
 #[no_mangle]
 pub extern "C" fn urdf_parser_custom_end(id: usize, keep: bool) -> i32 {
     text(slot(id, |slot| {
-        let (document, _) = slot.document.take().ok_or("no custom processing")?;
+        let Custom { document, .. } = slot.custom.take().ok_or("no custom processing")?;
         if !keep {
             return Ok(String::new());
         }

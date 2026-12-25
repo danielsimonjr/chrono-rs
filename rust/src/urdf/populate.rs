@@ -17,8 +17,7 @@
 //! * :274 the bounding boxes are placed by the centre of mass although the shapes are placed by the link frame, and a
 //!   visual mesh counts without its scale;
 //! * :575 parent and child are found by name in the whole system, so a second robot with the same names is joined to
-//!   the bodies of the first, which also take the shapes of its links without inertia (:509). The first parser holds
-//!   those bodies, so the shapes are only in the geometry of the second;
+//!   the bodies of the first, which also take the shapes of its links without inertia (:509), see [Population::merged];
 //! * :629 a linear motor moves along the third axis of the joint frame, not along the joint axis;
 //! * :644 the limits of a revolute joint act on the turn of the parent in the child, with the wrong sign;
 //! * :658 a passive prismatic joint gets its limits on the locked rotation, so its travel is free;
@@ -119,6 +118,9 @@ pub struct PopulatedJoint {
 pub struct Population {
     pub bodies: Vec<PopulatedBody>,
     pub joints: Vec<PopulatedJoint>,
+    /// Shapes that the links without inertia have given to bodies which another parser has made, only with the compiled
+    /// quirks. They come after the shapes that these bodies had; the geometry is empty.
+    pub merged: Vec<PopulatedBody>,
     /// `GetVisualizationBoundingBox`, in world axes at the time of the call.
     pub visualization_box: Aabb,
     /// `GetCollisionBoundingBox`, likewise.
@@ -229,10 +231,7 @@ impl Parser {
         }) {
             return Err(format!("no mesh file named {filename} in the model"));
         }
-        let meshes = &self.settings.meshes;
-        let others = meshes.iter().filter(|(name, _)| *name != filename);
-        let held: usize = others.map(|(_, bytes)| bytes.len()).sum();
-        if contents.len() > MAX_MESH_BYTES - held {
+        if contents.len() > MAX_MESH_BYTES - self.mesh_bytes(filename) {
             return Err(format!("the mesh files exceed {MAX_MESH_BYTES} bytes"));
         }
         self.settings
@@ -241,10 +240,13 @@ impl Parser {
         Ok(())
     }
 
-    /// Bytes of the mesh files that wait for [Self::populate].
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn mesh_bytes(&self) -> usize {
-        self.settings.meshes.values().map(Vec::len).sum()
+    /// Bytes of the mesh files other than `filename` that wait for [Self::populate].
+    pub(crate) fn mesh_bytes(&self, filename: &str) -> usize {
+        let others = self.settings.meshes.iter();
+        others
+            .filter(|(name, _)| *name != filename)
+            .map(|(_, bytes)| bytes.len())
+            .sum()
     }
 
     /// `resolveFilename`: a relative name, or one after `file://`, follows the folder of the URDF file. A name with
@@ -380,10 +382,32 @@ impl<'a> Builder<'a> {
             }
         }
         let (owner, id) = (self.out.bodies[body].link, self.out.bodies[body].id);
-        let own = link == owner || self.find(owner, id) == id;
-        if own {
-            self.out.bodies[body].visuals.extend(visuals);
-        }
+        let target = if link == owner {
+            id
+        } else {
+            self.find(owner, id)
+        };
+        let merged = (target != id).then(|| {
+            let merged = &mut self.out.merged;
+            merged
+                .iter()
+                .position(|b| b.id == target)
+                .unwrap_or_else(|| {
+                    merged.push(PopulatedBody {
+                        id: target,
+                        link: owner,
+                        visuals: Vec::new(),
+                        collision: None,
+                        geometry: BodyGeometry::default(),
+                    });
+                    merged.len() - 1
+                })
+        });
+        let holder = match merged {
+            Some(i) => &mut self.out.merged[i],
+            None => &mut self.out.bodies[body],
+        };
+        holder.visuals.extend(visuals);
         let settings = &self.parser.settings;
         let data = settings.materials.get(&owner);
         let data = *data.unwrap_or(&settings.default_material);
@@ -394,7 +418,7 @@ impl<'a> Builder<'a> {
             };
         }
         for c in &l.collisions {
-            self.collide(body, frame * c.origin, &c.shape, data, own)?;
+            self.collide(body, frame * c.origin, &c.shape, data, merged)?;
         }
         Ok(())
     }
@@ -405,7 +429,7 @@ impl<'a> Builder<'a> {
         frame: Frame,
         shape: &'a Shape,
         data: ContactMaterialData,
-        own: bool,
+        merged: Option<usize>,
     ) -> Result<()> {
         let name = &self.model.links[self.out.bodies[body].link].name;
         let invalid = || format!("invalid collision shape of body {name}");
@@ -481,13 +505,12 @@ impl<'a> Builder<'a> {
             }
             Shape::Unsupported => return Ok(()),
         }
-        if !own {
-            return Ok(());
-        }
         let defaults = ModelDefaults::for_system(self.method);
-        let model = self.out.bodies[body]
-            .collision
-            .get_or_insert_with(|| defaults.model());
+        let holder = match merged {
+            Some(i) => &mut self.out.merged[i],
+            None => &mut self.out.bodies[body],
+        };
+        let model = holder.collision.get_or_insert_with(|| defaults.model());
         for (shape, frame) in made {
             if !model.add_shape(shape.ok_or_else(invalid)?, frame) {
                 return Err(invalid());

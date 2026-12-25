@@ -12,8 +12,8 @@ use chrono_rs::{
         Body, System,
     },
     urdf::{
-        ActuationType, CustomProcessor, MeshCollisionType, Parser, Shape, XmlContent, XmlElement,
-        MAX_MESH_BYTES, MAX_MESH_ELEMENTS, MAX_SHAPES,
+        ActuationType, CustomProcessor, MeshCollisionType, Parser, PopulatedBody, Population,
+        Shape, XmlContent, XmlElement, MAX_MESH_BYTES, MAX_MESH_ELEMENTS, MAX_SHAPES,
     },
 };
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ const MODEL: &str = include_str!("parser-urdf-shapes.urdf");
 const WEDGE: &str = include_str!("parser-urdf-shapes.obj");
 const CSV: &str = include_str!("parser-urdf-shapes.csv");
 
-/// Declared before the comparison: closed form with lengths below 3 m.
+/// Declared before the comparison: closed form with lengths below 3 m. Largest measured error 1.1e-15.
 const BOUND: f64 = 1e-14;
 
 const CORNERS: [[f32; 3]; 4] = [[0., 0., 0.], [0.1, 0., 0.], [0., 0.2, 0.], [0., 0., 0.3]];
@@ -132,6 +132,8 @@ struct Replay {
     rows: usize,
     worst: f64,
     lines: BTreeMap<usize, Vec<String>>,
+    /// The parser of the first robot in case 4.
+    first: Option<Parser>,
     ends: Vec<(String, [usize; 2])>,
 }
 
@@ -192,7 +194,7 @@ impl Replay {
             self.lines.insert(4, split(mark.0));
             self.lines.insert(5, split(document.print()));
         }
-        self.parser = p;
+        self.first = Some(std::mem::replace(&mut self.parser, p));
     }
 
     fn same(&mut self, actual: &[f64], expected: &[f64]) {
@@ -218,7 +220,19 @@ impl Replay {
         let f: Vec<&str> = line.split(',').collect();
         let from = |i: usize| -> Vec<f64> { f[i..].iter().map(|x| x.parse().unwrap()).collect() };
         let index = |i: usize| f[i].parse::<usize>().unwrap();
-        let body = self.parser.populated_body(f[2]);
+        // The bodies of the first robot, with what the second one has given them.
+        let link = f.get(2).and_then(|name| name.strip_prefix("first_"));
+        let body = match link {
+            Some(name) => {
+                let first = self.first.as_ref().unwrap();
+                Some(joined(first, self.parser.population().unwrap(), name))
+            }
+            None => self
+                .parser
+                .populated_body(f.get(2).copied().unwrap_or_default())
+                .cloned(),
+        };
+        let body = body.as_ref();
         let (actual, expected) = match f[0] {
             "case" => {
                 assert!(self.lines.values().all(Vec::is_empty));
@@ -380,6 +394,23 @@ impl Replay {
     }
 }
 
+/// The body `name` of the first robot after `second` was added.
+fn joined(first: &Parser, second: &Population, name: &str) -> PopulatedBody {
+    let mut body = first.populated_body(name).unwrap().clone();
+    let more = second.merged.iter().find(|b| b.id == body.id);
+    if let Some(more) = more {
+        assert_eq!(more.geometry.coll_spheres.len(), 0);
+        body.visuals.extend(more.visuals.iter().cloned());
+        if let Some(shapes) = &more.collision {
+            let model = body.collision.as_mut().unwrap();
+            for shape in (0..).map_while(|i| shapes.shape_instance(i)) {
+                assert!(model.add_shape(shape.shape.clone(), shape.frame));
+            }
+        }
+    }
+    body
+}
+
 fn frame(f: Frame, like: &[f64]) -> Vec<f64> {
     let q = f.rotation;
     let s = if q.w * like[0] + q.x * like[1] + q.y * like[2] + q.z * like[3] < 0. {
@@ -403,6 +434,7 @@ fn shapes_queries_and_prints_as_compiled() {
         rows: 0,
         worst: 0.,
         lines: BTreeMap::new(),
+        first: None,
         ends: Vec::new(),
     };
     for line in CSV.lines() {
@@ -414,6 +446,26 @@ fn shapes_queries_and_prints_as_compiled() {
         "{} rows, largest difference {:.1e}",
         replay.rows, replay.worst
     );
+    // The first robot has not changed; the shapes of its links without inertia came from the second one.
+    let merged = &replay.parser.population().unwrap().merged;
+    let names = merged
+        .iter()
+        .map(|b| replay.parser.model().links[b.link].name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["arm"]);
+    // The replay fails for a changed value.
+    let changed = std::panic::catch_unwind(|| {
+        let mut replay = Replay {
+            system: nsc(),
+            parser: parser(MODEL, true),
+            rows: 0,
+            worst: 0.,
+            lines: BTreeMap::new(),
+            first: None,
+            ends: Vec::new(),
+        };
+        replay.same(&[1.], &[1. + 1e-13]);
+    });
+    assert!(changed.is_err());
 }
 
 /// Two welded links: `base` with `first` and `child` with `second` as their collision elements.
@@ -435,8 +487,9 @@ fn populated(text: &str, quirks: bool) -> (Parser, System) {
     (parser, system)
 }
 
+/// Largest measured distance 8.5e-9: C++ keeps the size of a shape in single precision.
 fn near(a: Vec3, b: Vec3) -> bool {
-    (a - b).norm() < 1e-7
+    (a - b).norm() < 5e-8
 }
 
 #[test]
@@ -566,7 +619,8 @@ fn a_sole_centred_shape_reaches_the_contacts() {
         system.step(1e-3).unwrap();
         falling.step(1e-3).unwrap();
     }
-    assert!(system.bodies()[ball].velocity.norm() < 0.1);
+    // Measured 3.8e-6 m/s, against 0.49 m/s without the contact.
+    assert!(system.bodies()[ball].velocity.norm() < 2e-5);
     assert!(falling.bodies()[ball].velocity.z < -0.4);
 }
 

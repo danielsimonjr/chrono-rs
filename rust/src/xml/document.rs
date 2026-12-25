@@ -4,7 +4,7 @@ use crate::json::Value;
 
 use super::{read, xml_char, Result, MAX_BYTES, MAX_DEPTH, MAX_NODES};
 
-/// Number of items after which one more attribute is refused. An element has two items.
+/// Largest number of items of a document: attributes, texts, comments, the declaration and the two ends of every element.
 pub(super) const MAX_EVENTS: usize = 220_000;
 
 /// One item of the text, in order.
@@ -210,10 +210,17 @@ impl XmlElement {
         printer.out
     }
 
-    /// Whether the element can be written and read back. `left` counts the elements and `bytes` the text that the
-    /// document may still hold.
-    fn check(&self, depth: usize, left: &mut usize, bytes: &mut usize) -> Option<()> {
-        *left = left.checked_sub(1)?;
+    /// The number of items of the element without those of its child elements.
+    fn items(&self) -> usize {
+        let nested = |c: &&XmlContent| matches!(c, XmlContent::Element(_));
+        let children = self.content.iter().filter(nested).count();
+        2 + self.attributes.len() + self.content.len() - children
+    }
+
+    /// Whether the element can be written and read back. `left` counts the elements and the items and `bytes` the text
+    /// that the document may still hold.
+    fn check(&self, depth: usize, left: &mut [usize; 2], bytes: &mut usize) -> Option<()> {
+        *left = [left[0].checked_sub(1)?, left[1].checked_sub(self.items())?];
         let mut text = |t: &str| {
             *bytes = bytes.checked_sub(t.len())?;
             t.chars().all(xml_char).then_some(())
@@ -247,41 +254,63 @@ impl XmlElement {
     }
 }
 
+/// The number of values in a JSON text: one more than the commas outside of its strings.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_values(text: &str) -> usize {
+    let (mut count, mut quoted, mut escaped) = (1, false, false);
+    for c in text.bytes() {
+        match c {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = quoted,
+            b'"' => quoted = !quoted,
+            b',' if !quoted => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
 /// The exchange with JavaScript.
 #[cfg(any(test, target_arch = "wasm32"))]
 impl XmlElement {
     /// The element as one flat JSON array: `"o", name` opens an element, `"a", name, value` is an attribute, `"t", text`
     /// a text, `"c", text` a comment and `"x"` the end of the element.
     pub(crate) fn to_json(&self) -> String {
-        fn write(element: &XmlElement, out: &mut Vec<Value>) {
-            let mut put = |items: &[&str]| {
-                out.extend(items.iter().map(|&s| Value::Str(s.to_owned())));
-            };
-            put(&["o", &element.name]);
+        fn put(out: &mut String, items: &[&str]) {
+            for &item in items {
+                out.push(if out.is_empty() { '[' } else { ',' });
+                Value::Str(item.to_owned()).write(out);
+            }
+        }
+        fn write(element: &XmlElement, out: &mut String) {
+            put(out, &["o", &element.name]);
             for (name, value) in &element.attributes {
-                put(&["a", name, value]);
+                put(out, &["a", name, value]);
             }
             for item in &element.content {
                 match item {
                     XmlContent::Element(child) => write(child, out),
-                    XmlContent::Text(text) => {
-                        out.extend(["t", text].map(|s| Value::Str(s.to_owned())))
-                    }
-                    XmlContent::Comment(text) => {
-                        out.extend(["c", text].map(|s| Value::Str(s.to_owned())));
-                    }
+                    XmlContent::Text(text) => put(out, &["t", text]),
+                    XmlContent::Comment(text) => put(out, &["c", text]),
                 }
             }
-            out.push(Value::Str("x".to_owned()));
+            put(out, &["x"]);
         }
-        let mut out = Vec::new();
+        let mut out = String::new();
         write(self, &mut out);
-        Value::Array(out).to_text()
+        out.push(']');
+        out
     }
 
     /// The inverse of [Self::to_json]. The nesting is limited as in the reader; [XmlDocument::check] tests the rest.
-    pub(crate) fn from_json(text: &str) -> Result<Self> {
+    /// `room` is the rest of [XmlDocument::room]; a `text` with more is refused before it is read.
+    pub(crate) fn from_json(text: &str, room: &mut [usize; 2]) -> Result<Self> {
         let bad = || "invalid XML element".to_owned();
+        let rest = |i: usize, more: usize| {
+            let rest = room[i].checked_sub(more);
+            rest.ok_or("XML tree size limit exceeded")
+        };
+        *room = [rest(0, text.len())?, rest(1, json_values(text))?];
         let Some(Value::Array(items)) = Value::parse(text) else {
             return Err(bad());
         };
@@ -323,6 +352,36 @@ impl XmlElement {
 }
 
 impl XmlDocument {
+    /// The bytes and the values that the JSON of new elements at the places `found` of the root can have, when the
+    /// changed document keeps to its limits: an escape doubles a byte, and an item has at most three values with ten
+    /// bytes around them.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn room(&self, found: &[usize]) -> [usize; 2] {
+        fn add(element: &XmlElement, size: &mut [usize; 2]) {
+            size[0] += element.name.len();
+            size[1] += element.items();
+            for (name, value) in &element.attributes {
+                size[0] += name.len() + value.len();
+            }
+            for item in &element.content {
+                match item {
+                    XmlContent::Element(child) => add(child, size),
+                    XmlContent::Text(text) | XmlContent::Comment(text) => size[0] += text.len(),
+                }
+            }
+        }
+        let (mut all, mut changed) = ([0; 2], [0; 2]);
+        add(&self.root, &mut all);
+        for &i in found {
+            if let Some(XmlContent::Element(element)) = self.root.content.get(i) {
+                add(element, &mut changed);
+            }
+        }
+        let left = |i: usize, most: usize| most.saturating_sub(all[i] - changed[i]);
+        let [bytes, items] = [left(0, MAX_BYTES), left(1, MAX_EVENTS)];
+        [2 * bytes + 10 * items, 3 * items]
+    }
+
     /// The document as `Print` of an XMLPrinter gives it.
     pub fn print(&self) -> String {
         let mut printer = Printer::default();
@@ -343,7 +402,9 @@ impl XmlDocument {
 
     /// Refuse a tree that has changed to one that the reader does not take back.
     pub(crate) fn check(&self) -> Result<()> {
-        let (mut left, mut bytes) = (MAX_NODES, MAX_BYTES);
+        let around = self.before.len() + self.after.len() + usize::from(self.declaration.is_some());
+        let mut left = [MAX_NODES, MAX_EVENTS.saturating_sub(around)];
+        let mut bytes = MAX_BYTES;
         self.root
             .check(1, &mut left, &mut bytes)
             .ok_or_else(|| "invalid or oversized XML element".into())
@@ -378,9 +439,10 @@ mod tests {
 
     #[test]
     fn json_keeps_an_element() {
+        let read = |text: &str| XmlElement::from_json(text, &mut [usize::MAX; 2]);
         let text = "<a k='1' j='\"'>x<b/><!--c--><d><e l=''/>y</d></a>";
         let root = parse(text).unwrap().root;
-        assert_eq!(XmlElement::from_json(&root.to_json()), Ok(root));
+        assert_eq!(read(&root.to_json()), Ok(root));
         for bad in [
             "[]",
             "{}",
@@ -393,13 +455,70 @@ mod tests {
             r#"["o",1,"x"]"#,
             r#"["o","a","z","b","x"]"#,
         ] {
-            assert!(XmlElement::from_json(bad).is_err(), "{bad}");
+            assert!(read(bad).is_err(), "{bad}");
         }
         let deep = |n: usize| {
             let (open, close) = (vec![r#""o","a""#; n], vec![r#""x""#; n]);
-            XmlElement::from_json(&format!("[{},{}]", open.join(","), close.join(",")))
+            read(&format!("[{},{}]", open.join(","), close.join(",")))
         };
         assert!(deep(MAX_DEPTH).is_ok() && deep(MAX_DEPTH + 1).is_err());
+    }
+
+    #[test]
+    fn every_kind_of_item_counts() {
+        // The root and the element around the items take four.
+        let items = MAX_EVENTS - 4;
+        let elements = MAX_NODES - 2;
+        for (item, most) in [
+            ("<!---->", items),
+            ("x<!---->", items / 2),
+            ("<b/>", elements),
+        ] {
+            let text = |n: usize| format!("<r><a>{}</a></r>", item.repeat(n));
+            let document = parse(&text(most)).unwrap();
+            assert_eq!(document.check(), Ok(()));
+            assert!(parse(&text(most + 1)).is_err(), "{item}");
+        }
+        let attributes = |n: usize| (0..n).map(|i| format!(" a{i}=''")).collect::<String>();
+        let text = |n: usize| format!("<r><a{}/></r>", attributes(n));
+        let mut document = parse(&text(items)).unwrap();
+        assert!(parse(&text(items + 1)).is_err());
+        assert_eq!(document.check(), Ok(()));
+        // The same limits hold for a change.
+        document.root.set_attribute("one", "more");
+        assert!(document.check().is_err());
+    }
+
+    #[test]
+    fn a_change_has_the_room_that_the_document_leaves() {
+        // Eight items with six bytes around the two changed elements.
+        let document = parse("<r k='v'><b/><a>x</a><b>y</b><a j='z'/></r>").unwrap();
+        let [bytes, values] = document.room(&[1, 3]);
+        assert_eq!(values, 3 * (MAX_EVENTS - 8));
+        assert_eq!(bytes, 2 * (MAX_BYTES - 6) + 10 * (MAX_EVENTS - 8));
+        // Every element that keeps the document in its limits has this room: here only attributes.
+        let element = XmlElement {
+            name: "a".into(),
+            attributes: (0..MAX_EVENTS - 10)
+                .map(|i| (format!("a{i}"), "\"".into()))
+                .collect(),
+            content: vec![],
+        };
+        let (small, large) = ("[\"o\",\"a\",\"x\"]", element.to_json());
+        let mut room = [bytes, values];
+        XmlElement::from_json(small, &mut room).unwrap();
+        XmlElement::from_json(&large, &mut room).unwrap();
+        assert_eq!(room[1], 0);
+        let left = room;
+        assert!(XmlElement::from_json(small, &mut room).is_err());
+        assert_eq!(room, left);
+        // Commas and quotes inside of a string are no values.
+        assert_eq!(json_values(r#"["a,\",\\",1,[2,"3"]]"#), 4);
+        let error = |room: [usize; 2]| XmlElement::from_json(small, &mut room.clone()).err();
+        assert_eq!(error([small.len(), 3]), None);
+        for room in [[small.len() - 1, 3], [small.len(), 2]] {
+            assert_eq!(error(room).as_deref(), Some("XML tree size limit exceeded"));
+        }
     }
 
     #[test]

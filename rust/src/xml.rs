@@ -73,10 +73,14 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn record(&mut self, event: impl FnOnce() -> Event) {
+    fn record(&mut self, event: impl FnOnce() -> Event) -> Result<()> {
         if let Some(events) = &mut self.events {
+            if events.len() >= document::MAX_EVENTS {
+                return Err("XML tree size limit exceeded".into());
+            }
             events.push(event());
         }
+        Ok(())
     }
 
     fn take(&mut self, prefix: &str) -> bool {
@@ -103,7 +107,7 @@ impl<'a> Parser<'a> {
             .split_once("--")
             .ok_or("unterminated XML comment")?;
         self.rest = tail.strip_prefix('>').ok_or("invalid XML comment")?;
-        self.record(|| Event::Comment(comment.to_owned()));
+        self.record(|| Event::Comment(comment.to_owned()))?;
         Ok(true)
     }
 
@@ -167,7 +171,7 @@ impl<'a> Parser<'a> {
             let spaced = self.space();
             if self.take("?>") {
                 let value = &start[2..start.len() - self.rest.len() - 2];
-                self.record(|| Event::Declaration(value.to_owned()));
+                self.record(|| Event::Declaration(value.to_owned()))?;
                 return Ok(());
             }
             if !spaced {
@@ -196,11 +200,11 @@ impl<'a> Parser<'a> {
             children: Vec::new(),
             text: String::new(),
         };
-        self.record(|| Event::Open(node.name.clone()));
+        self.record(|| Event::Open(node.name.clone()))?;
         loop {
             let spaced = self.space();
             if self.take("/>") {
-                self.record(|| Event::Close);
+                self.record(|| Event::Close)?;
                 return Ok(node);
             }
             if self.take(">") {
@@ -210,15 +214,8 @@ impl<'a> Parser<'a> {
                 return Err("missing space before XML attribute".into());
             }
             let (key, value) = self.attribute()?;
-            if self
-                .events
-                .as_ref()
-                .is_some_and(|e| e.len() > document::MAX_EVENTS)
-            {
-                return Err("XML tree size limit exceeded".into());
-            }
             let decoded = decode(value)?;
-            self.record(|| Event::Attribute(key.to_owned(), decoded.clone()));
+            self.record(|| Event::Attribute(key.to_owned(), decoded.clone()))?;
             if node.attrs.insert(key.to_owned(), decoded).is_some() {
                 return Err(format!("duplicate XML attribute {key}"));
             }
@@ -238,7 +235,7 @@ impl<'a> Parser<'a> {
                         node.text.push_str(raw);
                     }
                     if !raw.trim_matches([' ', '\t', '\n', '\r']).is_empty() {
-                        self.record(|| Event::Text(node.text[from..].to_owned()));
+                        self.record(|| Event::Text(node.text[from..].to_owned()))?;
                     }
                     self.rest = tail;
                 }
@@ -256,7 +253,7 @@ impl<'a> Parser<'a> {
                 if !self.take(">") {
                     return Err("expected '>' after XML end tag".into());
                 }
-                self.record(|| Event::Close);
+                self.record(|| Event::Close)?;
                 return Ok(node);
             }
             node.children.push(self.element(depth + 1)?);

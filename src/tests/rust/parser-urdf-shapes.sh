@@ -6,6 +6,7 @@
 #   case,CASE,METHOD: 0 NSC, 1 SMC. Settings: 0 none; 1 default and arm material; 2 convex hulls and collision
 #     visualization; 3 a node cloud for base and slab, a hull for tip, hinge actuated; 4 a second robot in the system of 3.
 #   The visual, collision, point and bounds rows are those of the bodies that the parser of the case has added.
+#   Case 4 has them also for the bodies of the first robot, named first_NAME, after the second one is added.
 #   visual,CASE,BODY,INDEX,KIND,frame (7),dimensions or file and scale,color,texture: KIND 0 box, 1 cylinder, 2 sphere, 3 file.
 #   collision,CASE,BODY,INDEX,TYPE,frame (7),dimensions,material: TYPE of ChCollisionShape; the material as friction and
 #     restitution, in SMC also young, poisson, kn, gn, kt, gt.
@@ -78,52 +79,55 @@ void Points(int k, const std::string& body, int i, const std::vector<ChVector3d>
     int n = 0;
     for (const auto& p : points) csv << "point," << k << ',' << body << ',' << i << ',' << n++, Put(p), csv << '\n';
 }
+void Shapes(int k, const std::string& name, std::shared_ptr<ChBody> body) {
+    if (body && body->GetVisualModel()) {
+        int i = 0;
+        for (const auto& si : body->GetVisualModel()->GetShapeInstances()) {
+            csv << "visual," << k << ',' << name << ',' << i++;
+            auto Head = [&](int kind) { csv << ',' << kind; Put(si.frame); };
+            if (auto s = std::dynamic_pointer_cast<ChVisualShapeBox>(si.shape)) Head(0), Put(s->GetLengths());
+            if (auto s = std::dynamic_pointer_cast<ChVisualShapeCylinder>(si.shape)) Head(1), Put(s->GetRadius()), Put(s->GetHeight());
+            if (auto s = std::dynamic_pointer_cast<ChVisualShapeSphere>(si.shape)) Head(2), Put(s->GetRadius());
+            if (auto s = std::dynamic_pointer_cast<ChVisualShapeModelFile>(si.shape)) Head(3), csv << ',' << Name(s->GetFilename()), Put(s->GetScale());
+            if (si.shape->GetNumMaterials()) {
+                ChColor c = si.shape->GetColor();
+                Put(c.R), Put(c.G), Put(c.B);
+                csv << ',' << Name(si.shape->GetTexture());
+            }
+            csv << '\n';
+        }
+    }
+    if (body && body->GetCollisionModel()) {
+        int i = 0;
+        for (const auto& si : body->GetCollisionModel()->GetShapeInstances()) {
+            csv << "collision," << k << ',' << name << ',' << i << ',' << int(si.shape->GetType());
+            Put(si.frame);
+            std::vector<ChVector3d> points;
+            if (auto s = std::dynamic_pointer_cast<ChCollisionShapeBox>(si.shape)) Put(s->GetLengths());
+            if (auto s = std::dynamic_pointer_cast<ChCollisionShapeCylinder>(si.shape)) Put(s->GetRadius()), Put(s->GetHeight());
+            if (auto s = std::dynamic_pointer_cast<ChCollisionShapeSphere>(si.shape)) Put(s->GetRadius());
+            if (auto s = std::dynamic_pointer_cast<ChCollisionShapeTriangleMesh>(si.shape)) {
+                Put(s->GetRadius());
+                points = std::dynamic_pointer_cast<ChTriangleMeshConnected>(s->GetMesh())->GetCoordsVertices();
+            }
+            if (auto s = std::dynamic_pointer_cast<ChCollisionShapeConvexHull>(si.shape)) points = s->GetPoints();
+            auto m = si.shape->GetMaterial();
+            Put(m->GetStaticFriction()), Put(m->GetRestitution());
+            if (auto c = std::dynamic_pointer_cast<ChContactMaterialSMC>(m))
+                for (float x : {c->GetYoungModulus(), c->GetPoissonRatio(), c->GetKn(), c->GetGn(), c->GetKt(), c->GetGt()}) Put(x);
+            csv << '\n';
+            Points(k, name, i++, points);
+        }
+        csv << "bounds," << k << ',' << name, Put(body->GetCollisionModel()->GetBoundingBox(true)), csv << '\n';
+    }
+}
 void Write(int k, ChParserURDF& parser, ChSystem& sys) {
     const char* links[] = {"base", "arm", "slab", "bare", "tip", "none"};
     const size_t first = sys.GetBodies().size() - 4;
     for (int n = 0; n < 6; n++) {
         const char* name = links[n];
         auto body = n < 4 ? sys.GetBodies()[first + n] : parser.GetChBody(name);
-        if (body && body->GetVisualModel()) {
-            int i = 0;
-            for (const auto& si : body->GetVisualModel()->GetShapeInstances()) {
-                csv << "visual," << k << ',' << name << ',' << i++;
-                auto Head = [&](int kind) { csv << ',' << kind; Put(si.frame); };
-                if (auto s = std::dynamic_pointer_cast<ChVisualShapeBox>(si.shape)) Head(0), Put(s->GetLengths());
-                if (auto s = std::dynamic_pointer_cast<ChVisualShapeCylinder>(si.shape)) Head(1), Put(s->GetRadius()), Put(s->GetHeight());
-                if (auto s = std::dynamic_pointer_cast<ChVisualShapeSphere>(si.shape)) Head(2), Put(s->GetRadius());
-                if (auto s = std::dynamic_pointer_cast<ChVisualShapeModelFile>(si.shape)) Head(3), csv << ',' << Name(s->GetFilename()), Put(s->GetScale());
-                if (si.shape->GetNumMaterials()) {
-                    ChColor c = si.shape->GetColor();
-                    Put(c.R), Put(c.G), Put(c.B);
-                    csv << ',' << Name(si.shape->GetTexture());
-                }
-                csv << '\n';
-            }
-        }
-        if (body && body->GetCollisionModel()) {
-            int i = 0;
-            for (const auto& si : body->GetCollisionModel()->GetShapeInstances()) {
-                csv << "collision," << k << ',' << name << ',' << i << ',' << int(si.shape->GetType());
-                Put(si.frame);
-                std::vector<ChVector3d> points;
-                if (auto s = std::dynamic_pointer_cast<ChCollisionShapeBox>(si.shape)) Put(s->GetLengths());
-                if (auto s = std::dynamic_pointer_cast<ChCollisionShapeCylinder>(si.shape)) Put(s->GetRadius()), Put(s->GetHeight());
-                if (auto s = std::dynamic_pointer_cast<ChCollisionShapeSphere>(si.shape)) Put(s->GetRadius());
-                if (auto s = std::dynamic_pointer_cast<ChCollisionShapeTriangleMesh>(si.shape)) {
-                    Put(s->GetRadius());
-                    points = std::dynamic_pointer_cast<ChTriangleMeshConnected>(s->GetMesh())->GetCoordsVertices();
-                }
-                if (auto s = std::dynamic_pointer_cast<ChCollisionShapeConvexHull>(si.shape)) points = s->GetPoints();
-                auto m = si.shape->GetMaterial();
-                Put(m->GetStaticFriction()), Put(m->GetRestitution());
-                if (auto c = std::dynamic_pointer_cast<ChContactMaterialSMC>(m))
-                    for (float x : {c->GetYoungModulus(), c->GetPoissonRatio(), c->GetKn(), c->GetGn(), c->GetKt(), c->GetGt()}) Put(x);
-                csv << '\n';
-                Points(k, name, i++, points);
-            }
-            csv << "bounds," << k << ',' << name, Put(body->GetCollisionModel()->GetBoundingBox(true)), csv << '\n';
-        }
+        Shapes(k, name, body);
         auto g = parser.GetCollisionGeometry(name);
         if (g) {
             csv << "geometry," << k << ',' << name << ',' << g->coll_boxes.size() << ',' << g->coll_cylinders.size() << ','
@@ -141,6 +145,8 @@ void Write(int k, ChParserURDF& parser, ChSystem& sys) {
             }
         }
     }
+    if (k == 4)
+        for (int n = 0; n < 4; n++) Shapes(k, std::string("first_") + links[n], sys.GetBodies()[n]);
     csv << "aabb," << k, Put(parser.GetVisualizationBoundingBox()), Put(parser.GetCollisionBoundingBox()), csv << '\n';
     for (const char* name : {"base", "arm", "tip", "slab", "bare", "none", "hinge", "weld", "shelf", "rail_of_the_extra_long_bare_link"}) {
         auto body = parser.GetChBody(name);

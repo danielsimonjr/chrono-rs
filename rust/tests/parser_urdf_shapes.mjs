@@ -10,7 +10,7 @@ const module = await WebAssembly.compile(await readFile(
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
 const [text, wedge, csv] = await Promise.all(["urdf", "obj", "csv"].map(e => read(`parser-urdf-shapes.${e}`)));
 // The bound of parser_urdf_shapes.rs.
-const BOUND = 1e-14;
+const BOUND = 1e-14; // measured 8.9e-16
 
 function tetra() {
     const corners = [[0, 0, 0], [0.1, 0, 0], [0, 0.2, 0], [0, 0, 0.3]];
@@ -29,6 +29,7 @@ const pose = z => ({ position: [0.1, -0.2, z], rotation: multiply(about([1, 0, 0
 const RUBBER = { mu: 0.9, cr: 0.4, Y: 3e6, nu: 0.45, kn: 1e5, gn: 30, kt: 2e4, gt: 7 };
 const ICE = { mu: 0.05, cr: 0.1, Y: 9e9, nu: 0.33, kn: 3e5, gn: 11, kt: 4e4, gt: 13 };
 
+const results = new Map();
 let parser, made, lines, ends, robots = [], largest = 0, count = 0;
 function same(actual, expected, line) {
     assert.equal(actual.length, expected.length, line);
@@ -63,6 +64,7 @@ async function start(number, method) {
         parser.setJointActuationType("hinge", "speed");
     }
     made = parser.populate(number === 4 ? {} : { contactMethod: method === 1 ? "smc" : "nsc" });
+    results.set(parser, made);
     if (number < 4) ends = [];
     ends.push(...made.joints.map(j => [j.name, ...j.bodies]));
     robots.push(parser);
@@ -96,6 +98,20 @@ function print({ name, attributes, content }, indent = "") {
     return [`${indent}<${name}${head}>`, ...inner, `${indent}</${name}>`].join("\n");
 }
 
+// The body of a row: for first_NAME that of the first robot with what the second one has given it.
+function shapesOf(name) {
+    if (!name.startsWith("first_")) return [made.bodies.find(b => b.name === name)?.visuals, () => parser.collisionShapes(name)];
+    const first = robots.at(-2), link = name.slice(6), id = first.body(link);
+    const added = made.merged.find(b => b.id === id);
+    return [[...results.get(first).bodies.find(b => b.id === id).visuals, ...added?.visuals ?? []], () => {
+        const model = first.collisionShapes(link), more = added && parser.collisionShapes(link, { merged: true });
+        if (!more) return model;
+        const [a, b] = [model.localBoundingBox, more.localBoundingBox];
+        return { shapes: [...model.shapes, ...more.shapes], localBoundingBox: {
+            min: a.min.map((v, i) => Math.min(v, b.min[i])), max: a.max.map((v, i) => Math.max(v, b.max[i])) } };
+    }];
+}
+
 for (const line of split(csv)) {
     count++;
     const f = line.split(",");
@@ -105,7 +121,7 @@ for (const line of split(csv)) {
         assert.ok(!lines || lines.every(l => l.length === 0));
         await start(Number(f[1]), Number(f[2]));
     } else if (f[0] === "visual") {
-        const v = made.bodies.find(b => b.name === f[2]).visuals[f[3]];
+        const v = shapesOf(f[2])[0][f[3]];
         assert.equal(v.kind, ["box", "cylinder", "sphere", "mesh"][f[4]]);
         let rest = f.slice(12);
         const size = v.size ?? v.scale ?? (v.length === undefined ? [v.radius] : [v.radius, v.length]);
@@ -115,18 +131,18 @@ for (const line of split(csv)) {
         assert.equal(rest[3] ?? "", v.texture ?? "");
         assert.equal(rest.length, v.color ? 4 : 0);
     } else if (f[0] === "collision") {
-        const s = parser.collisionShapes(f[2]).shapes[f[3]];
+        const s = shapesOf(f[2])[1]().shapes[f[3]];
         const code = { sphere: 0, box: 2, cylinder: 4 }[s.type];
         if (code !== undefined) assert.equal(code, Number(f[4]));
         const size = s.type === "triangleMesh" ? [s.parameters[2]] : s.type === "convexHull" ? [] : s.parameters;
         const m = s.material;
         same([...frame(s, f.slice(8, 12)), ...size, ...Object.values(m)], f.slice(5), line);
     } else if (f[0] === "point") {
-        const { type, parameters } = parser.collisionShapes(f[2]).shapes[f[3]];
+        const { type, parameters } = shapesOf(f[2])[1]().shapes[f[3]];
         const at = (type === "triangleMesh" ? 5 : 0) + 3 * f[4];
         same(parameters.slice(at, at + 3), f.slice(5), line);
     } else if (f[0] === "bounds") {
-        same(corners(parser.collisionShapes(f[2]).localBoundingBox), f.slice(3), line);
+        same(corners(shapesOf(f[2])[1]().localBoundingBox), f.slice(3), line);
     } else if (f[0] === "geometry") {
         const g = parser.collisionGeometry(f[2]);
         same([g.boxes.length, g.cylinders.length, g.spheres.length, g.meshes.length, ...Object.values(g.materials[0])], f.slice(3), line);
@@ -151,6 +167,9 @@ for (const line of split(csv)) {
     } else assert.fail(line);
 }
 assert.ok(lines.every(l => l.length === 0));
+assert.deepEqual(made.merged.map(b => b.name), ["arm"]);
+// The replay fails for a changed value.
+assert.throws(() => same([1], [1 + 1e-13], "changed"));
 console.log(`${count} rows, largest difference ${largest}`);
 
 // The documented behavior: the wedge is scaled and placed once, and the second robot has its own bodies.
@@ -162,7 +181,7 @@ const obj = new Map([["wedge.obj", wedge]]);
 const one = await createUrdfParser(module, mesh, { meshes: obj });
 one.populate();
 const box = one.collisionShapes("a").localBoundingBox;
-for (const [i, v] of [-0.1, 0, 1, 0, 0.4, 1.15].entries()) assert.ok(Math.abs(corners(box)[i] - v) < 1e-7);
+for (const [i, v] of [-0.1, 0, 1, 0, 0.4, 1.15].entries()) assert.ok(Math.abs(corners(box)[i] - v) < 5e-8); // measured 6e-9
 const two = one.addRobot(mesh, { meshes: obj });
 assert.equal(two.world, null);
 two.populate();
@@ -177,7 +196,7 @@ ball.populate({ gravity: [0, 0, -9.81] });
 ball.world.addBody({ position: [0, 0, -1], box: [9, 9, 1], fixed: true });
 ball.world.setCollisionEnabled(0, true);
 for (let i = 0; i < 100; i++) ball.world.step(1e-3);
-assert.ok(Math.abs(ball.world.state(0).velocity[2]) < 0.1);
+assert.ok(Math.abs(ball.world.state(0).velocity[2]) < 2e-5); // measured 3.8e-6
 
 // Refused calls change nothing.
 const refused = await createUrdfParser(module, text, { filename: "shapes.urdf", meshes });
@@ -263,13 +282,76 @@ for (const [name, input, accepted] of [["shapes", full(sphere.repeat(19_999)), t
     console.log(`${name}: ${bytes / 2 ** 20} MiB`);
     assert.ok(bytes < LIMIT);
 }
-// Custom processing takes 220 000 items: attributes, texts, comments and the two ends of each element.
-const attributes = n => Array.from({ length: n }, (_, i) => `a${i}=""`).join(" ");
-for (const [n, accepted] of [[219_900, true], [220_010, false]]) {
-    const large = await createUrdfParser(module, `<robot name="r"><link name="a"/><gazebo ${attributes(n)}/></robot>`);
-    large.populate();
-    const run = () => large.customProcess("none", () => {});
-    if (accepted) run();
-    else throws(run);
+// Custom processing takes 220 000 items: attributes, texts, comments and the two ends of each element. Every kind of item
+// next to the largest meshes and the most shapes, read and written back.
+const attributes = n => Array.from({ length: n }, (_, i) => ` a${i}=""`).join("");
+const rest = sphere.repeat(19_999);
+// The robot and link have a name, the link holds the inertia of 13 items, the mesh of 7 and spheres of 7, then the gazebo
+// element.
+const taken = 3 + 3 + 13 + 7 + 19_999 * 7 + 2;
+const free = 220_000 - taken;
+const kinds = { attributes: [attributes, 1], comments: [n => `>${"<!---->".repeat(n)}`, 1],
+    texts: [n => `>${"x<!---->".repeat(n)}`, 2], elements: [n => `>${"<b/>".repeat(n)}`, 2] };
+for (const [name, [items, size]] of Object.entries(kinds)) {
+    for (const over of [0, 1]) {
+        const inside = items(Math.floor(free / size) + over);
+        const tail = `<gazebo${inside}${name === "attributes" ? "/>" : "</gazebo>"}`;
+        const large = await createUrdfParser(module, full(rest, tail), { meshes: files });
+        large.populate();
+        const run = () => large.customProcess("gazebo", () => {});
+        if (over) throws(run);
+        else {
+            const before = run();
+            throws(() => large.customProcess("gazebo", e => { e.attributes.more = "1"; e.attributes.again = "2"; }));
+            assert.equal(run(), before);
+        }
+        const bytes = instance.exports.memory.buffer.byteLength;
+        console.log(`${name}${over ? ", one more" : ""}: ${bytes / 2 ** 20} MiB`);
+        assert.ok(bytes < LIMIT);
+    }
 }
+// The largest change that is read, then one more: of the text, and of the items next to the most shapes. In the second
+// robot of a world the document has no shapes, and all its items can be changed.
+const quotes = n => e => { e.content = ['"'.repeat(n)]; };
+const many = n => e => { for (let i = 0; i < n; i++) e.attributes[`a${i}`] = ""; };
+const plain = '<robot name="s"><link name="b"/><gazebo/></robot>';
+for (const [name, input, change, most, fits] of [["text", full(rest, "<gazebo/>"), quotes, 8_388_000, false],
+    ["attributes", full(rest, "<gazebo/>"), many, free, true], ["second text", null, quotes, 8_388_000, true],
+    ["second attributes", null, many, 220_000 - 3 - 3 - 2, true]]) {
+    for (const over of [0, 1000]) {
+        const large = await createUrdfParser(module, input ?? full(rest).trimEnd(), { meshes: files });
+        large.populate();
+        const last = input ? large : large.addRobot(plain);
+        if (!input) last.populate();
+        const run = () => last.customProcess("gazebo", change(most + over));
+        if (over || !fits) throws(run);
+        else assert.ok(run().length > most);
+        const bytes = instance.exports.memory.buffer.byteLength;
+        console.log(`change of ${name}${over ? ", more" : ""}: ${bytes / 2 ** 20} MiB`);
+        assert.ok(bytes < LIMIT);
+    }
+}
+
+// The limits of the robots of one world: 16 parsers, 8 MiB of URDF text and 8 MiB of mesh files that wait for populate.
+const tiny = "<robot name='r'><link name='a'/></robot>";
+const crowd = await createUrdfParser(module, tiny);
+for (let i = 1; i < 16; i++) crowd.addRobot(tiny);
+throws(() => crowd.addRobot(tiny));
+const wide = await createUrdfParser(module, tiny.padEnd(1 << 22, "\n"));
+// The parser holds its text with one more line end.
+throws(() => wide.addRobot(tiny.padEnd(1 << 22, "\n")));
+wide.addRobot(tiny.padEnd((1 << 22) - 1, "\n"));
+throws(() => wide.addRobot(tiny));
+const files3 = (a, b) => new Map([["a.obj", wedge.padEnd(a, "\n")], ["b.obj", wedge.padEnd(b, "\n")]]);
+const shared = single('<mesh filename="a.obj"/>').replace("</collision>",
+    '</collision><visual><geometry><mesh filename="b.obj"/></geometry></visual>');
+const [half, quarter] = [1 << 22, 1 << 21];
+const waiting = await createUrdfParser(module, shared, { meshes: files3(quarter, quarter) });
+throws(() => waiting.addRobot(shared, { meshes: files3(quarter, quarter + 1) }));
+const next = waiting.addRobot(shared, { meshes: files3(quarter, quarter) });
+throws(() => waiting.addRobot(shared, { meshes: new Map([["a.obj", wedge]]) }));
+// The files of a robot are free after populate.
+waiting.populate();
+next.populate();
+waiting.addRobot(shared, { meshes: files3(half, half) }).populate();
 await assert.rejects(createUrdfParser(module, mesh, { meshes: new Map([["wedge.obj", " ".repeat((1 << 23) + 1)]]) }), RangeError);
