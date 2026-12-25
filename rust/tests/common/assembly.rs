@@ -39,7 +39,7 @@ pub fn joints(world: &System) -> Vec<Summary> {
                     Rotation::LockRevolute { marker_a, .. } => {
                         (0, Some(dir(marker_a.rotate(Vec3::Z))))
                     }
-                    Rotation::Universal { .. } => (2, None),
+                    Rotation::Universal { .. } | Rotation::UniversalMarkers { .. } => (2, None),
                     Rotation::Locked(_) | Rotation::LockFixed { .. } => (7, None),
                 };
                 (code, world_point(body, local_a), axis, None)

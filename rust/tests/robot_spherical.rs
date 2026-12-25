@@ -59,7 +59,10 @@ fn near(actual: &[f64], expected: &[f64], tolerance: f64) {
 
 #[test]
 fn industrial_kinematics_replay() {
-    let arms = models();
+    let right = models();
+    let mut arms = models();
+    arms.iter_mut()
+        .for_each(|arm| arm.set_compiled_quirks(true));
     let rows = include_str!("robot-spherical.csv").lines();
     assert_eq!(rows.clone().count(), 18);
     for (i, row) in rows.enumerate() {
@@ -86,6 +89,13 @@ fn industrial_kinematics_replay() {
                     .iter()
                     .zip(&v[60..64])
                     .any(|(a, b)| (a - b).abs() > 0.5));
+                // The default keeps it (IndustrialKinematics6dofSpherical.cpp:146).
+                let q = right[i / 9].inverse(target).unwrap();
+                assert_eq!(&q[4..], &[-FRAC_PI_2, 0.]);
+                let reached = fields(right[i / 9].forward(q).unwrap());
+                let turn = target.rotation.conjugate() * pose(&reached).rotation;
+                assert!(turn.vector().norm() < 1e-11);
+                near(&reached[..3], &v[57..60], 1e-11);
             }
             6 => assert_eq!(&inverse[4..], &[FRAC_PI_2, 0.]),
             8 => assert!((target.position - pose(&reconstructed).position).norm() > 2.),

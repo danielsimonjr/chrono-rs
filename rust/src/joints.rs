@@ -169,6 +169,12 @@ pub enum Rotation {
         axis_a: Vec3,
         axis_b: Vec3,
     },
+    /// ChLinkUniversal on a frame whose quaternion is not normalized: its orientation in each body's local axes, near
+    /// unit length. See [Joint::universal_compiled].
+    UniversalMarkers {
+        marker_a: Quat,
+        marker_b: Quat,
+    },
     /// Initial orientation of B relative to A. The point rows and the
     /// rotation-vector error are expressed in world axes. [Joint::weld]
     /// stored this before it took [Self::LockFixed]; checkpoints with
@@ -555,6 +561,10 @@ fn angular_rows(
         Rotation::Universal { axis_a, axis_b } => {
             universal::append([axis_a, axis_b], indices, orientations, dt, constraints)?;
         }
+        Rotation::UniversalMarkers { marker_a, marker_b } => {
+            let markers = [marker_a, marker_b];
+            universal_markers::append(markers, indices, orientations, dt, constraints)?;
+        }
         Rotation::Hinge { axis_a, axis_b } => {
             if !axis_a.is_finite()
                 || !axis_b.is_finite()
@@ -929,7 +939,10 @@ pub(crate) fn project_stiff(
                 });
             }
             Joint::Anchored { rotation, .. } => {
-                if matches!(rotation, Rotation::Universal { .. }) {
+                if matches!(
+                    rotation,
+                    Rotation::Universal { .. } | Rotation::UniversalMarkers { .. }
+                ) {
                     universals.push((index, constraints.len()));
                 }
                 anchored_rows(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
@@ -1588,6 +1601,7 @@ mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+mod universal_markers;
 mod violation;
 pub use bushing::{BushingType, LinkBushing};
 pub use gear::{GearReport, GearSpec, GearState};

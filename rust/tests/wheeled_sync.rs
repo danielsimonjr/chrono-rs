@@ -31,10 +31,10 @@
 //!   the transmission, the throttle of the last Synchronize and the steering
 //!   setpoint, [WheeledVehicle::restart_from]) over the next 20 steps, with
 //!   4096 Barzilai-Borwein sweeps on both sides (variant 2), against the next
-//!   row, every column within [CONVERGED]: 1e-9 m, 4e-5 rad/s at the wheels and
-//!   2e-7 rad/s at the motorshafts. The window across the steering step at
-//!   1.65 s has its own, wider bounds ([STEERING_STEP]): that difference is
-//!   open;
+//!   row, every column within [CONVERGED]: 1.4e-9 m, 2.7e-5 rad/s at the wheels and
+//!   1e-7 rad/s at the motorshafts. The window across the steering step at
+//!   1.65 s has its own, wider bounds ([STEERING_STEP]), the error of both
+//!   solvers in that step;
 //! - the same replay with the 150 sweeps of the ChVehicle default (variant 0),
 //!   a smoke test of the default solver settings: each bound of [RESTARTED] is
 //!   1.25 times the largest error measured, and the converged error of the
@@ -668,30 +668,30 @@ fn copy(s: &Scene) -> Scene {
 /// solver settings: for each column 1.25 times the largest error measured
 /// natively or in Wasm, beside it the largest error of the converged replay
 /// of the same column over every window ([CONVERGED], [STEERING_STEP]). The
-/// largest 150-sweep error of each column is 200 to 9000 times the largest
-/// converged error with the window of the steering step and 2e4 to 7e5 times
+/// largest 150-sweep error of each column is 20 to 21000 times the largest
+/// converged error with the window of the steering step and 1e4 to 3e5 times
 /// without it: the solver, not the port. None for the columns compared
 /// exactly.
 const RESTARTED: [Option<f64>; 19] = [
     None,
     None,
-    Some(5.2e-5),  // x (m); converged 5.8e-8
-    Some(8.6e-5),  // y; converged 3.1e-7
-    Some(1.65e-4), // z; converged 1.6e-7
-    Some(2.7e-6),  // e0; converged 2.8e-9
-    Some(6.9e-5),  // e1; converged 1.1e-7
-    Some(2.3e-5),  // e2; converged 8.2e-8
-    Some(1.02e-4), // e3; converged 7.2e-8
-    Some(0.042),   // speed (m/s); converged 1.1e-5
-    Some(1.6),     // omega FL (rad/s); converged 3.4e-4
-    Some(1.31),    // omega FR; converged 4.7e-4
-    Some(0.27),    // omega RL; converged 4.5e-5
-    Some(0.77),    // omega RR; converged 5.1e-5
+    Some(2.6e-5),   // x (m); converged 7.1e-8
+    Some(2.8e-5),   // y; converged 1e-6
+    Some(0.000103), // z; converged 7e-7
+    Some(2.3e-6),   // e0; converged 1.4e-8
+    Some(4.3e-5),   // e1; converged 2.8e-7
+    Some(2.8e-5),   // e2; converged 3.7e-7
+    Some(9.7e-5),   // e3; converged 5e-7
+    Some(0.012),    // speed (m/s); converged 2.6e-5
+    Some(1.45),     // omega FL (rad/s); converged 0.0004
+    Some(1.13),     // omega FR; converged 0.00045
+    Some(0.38),     // omega RL; converged 8.7e-5
+    Some(0.77),     // omega RR; converged 7.9e-5
     None,
-    Some(0.08),  // engine motorshaft (rad/s); converged 3.8e-5
-    Some(0.095), // transmission motorshaft; converged 4.4e-5
-    Some(0.58),  // driveshaft; converged 4.9e-5
-    Some(361.),  // output torque (N·m); converged 0.034
+    Some(0.033), // engine motorshaft (rad/s); converged 7e-5
+    Some(0.045), // transmission motorshaft; converged 7.3e-5
+    Some(1.22),  // driveshaft; converged 4.6e-5
+    Some(417.),  // output torque (N·m); converged 0.04
 ];
 
 #[test]
@@ -947,27 +947,27 @@ fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
 /// Bounds of the converged replay (4096 sweeps on both sides, variant 2 of
 /// wheeled-sync.csv and wheeled-sync-converged.csv) for every window but the
 /// steering step: 1.25 times the largest error measured, natively or in Wasm.
-/// The errors are those of a converged solver and rounding: 1e-9 m, 3e-5
-/// rad/s at the wheels, 1.3e-7 rad/s at the motorshafts.
+/// The errors are those of the stop at 4096 sweeps: with 16384 on both sides
+/// the row at step 2500 agrees to 9.3e-11 m in z instead of 1.4e-9 m.
 const CONVERGED: [Option<f64>; 19] = [
     None,
     None,
-    Some(1.2e-9),
-    Some(9.1e-10),
-    Some(1.22e-9),
+    Some(1.14e-9),
+    Some(9e-10),
+    Some(1.7e-9),
     Some(3.9e-11),
-    Some(7.5e-10),
-    Some(7.1e-10),
+    Some(1.23e-9),
+    Some(1.13e-9),
     Some(4.9e-10),
     Some(9.4e-7),
-    Some(1.54e-5),
-    Some(4.2e-5),
-    Some(1.24e-6),
-    Some(1.37e-6),
+    Some(1.22e-5),
+    Some(3.3e-5),
+    Some(9.1e-7),
+    Some(9.5e-7),
     None,
-    Some(1.19e-7),
-    Some(1.59e-7),
-    Some(2.82e-5),
+    Some(1.16e-7),
+    Some(1.18e-7),
+    Some(2.2e-5),
     Some(3.7e-3),
 ];
 
@@ -975,32 +975,31 @@ const CONVERGED: [Option<f64>; 19] = [
 const STEERING_WINDOW: usize = 82;
 
 /// Bounds of the converged replay over [STEERING_WINDOW], 1.25 times the
-/// error measured: 10 to 1000 times those of the other windows. This
-/// difference is open: one-step restarts from a compiled table with a row on
-/// every step agree to 4e-5 rad/s up to step 1651, the input step (steering
-/// from 0.6 to 0), and differ by 4e-3 rad/s at the front spindles and uprights
-/// on the step 1651 to 1652 and by 4e-2 rad/s on the next one, after which
-/// the errors fall back to the level of the steps before.
+/// error measured natively or in Wasm: up to 1000 times those of the other
+/// windows. This is the error of the solvers: the steering falls from 0.6 to
+/// 0 in one step, the arm turns at 300 rad/s and 4096 sweeps stop before the
+/// front uprights settle. With 16384 sweeps on both sides the window agrees
+/// to 4.6e-10 m, 6.5e-7 rad/s at the wheels and 6.5e-5 N·m.
 const STEERING_STEP: [Option<f64>; 19] = [
     None,
     None,
-    Some(7.3e-8),
-    Some(3.9e-7),
-    Some(2.1e-7),
-    Some(3.6e-9),
-    Some(1.44e-7),
-    Some(1.03e-7),
-    Some(9.1e-8),
-    Some(1.32e-5),
-    Some(4.2e-4),
-    Some(5.9e-4),
-    Some(5.6e-5),
-    Some(6.4e-5),
+    Some(8.9e-8),
+    Some(1.3e-6),
+    Some(8.8e-7),
+    Some(1.8e-8),
+    Some(3.5e-7),
+    Some(4.7e-7),
+    Some(6.3e-7),
+    Some(3.3e-5),
+    Some(0.0005),
+    Some(0.00057),
+    Some(0.00011),
+    Some(0.0001),
     None,
-    Some(4.8e-5),
-    Some(5.6e-5),
-    Some(6.2e-5),
-    Some(0.043),
+    Some(8.8e-5),
+    Some(9.2e-5),
+    Some(5.8e-5),
+    Some(0.05),
 ];
 
 /// The converged restarted replay over the windows `range` (indices of the

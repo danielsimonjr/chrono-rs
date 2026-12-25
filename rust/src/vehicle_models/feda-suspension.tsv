@@ -1,0 +1,108 @@
+feda	FEDA_DoubleWishboneFront	Name	s	FEDA_DoubleWishboneFront
+feda	FEDA_DoubleWishboneFront	Type	s	Suspension
+feda	FEDA_DoubleWishboneFront	Template	s	DoubleWishbone
+feda	FEDA_DoubleWishboneFront	Vehicle-Frame Inertia	b	false
+feda	FEDA_DoubleWishboneFront	Camber Angle (deg)	n	0
+feda	FEDA_DoubleWishboneFront	Toe Angle (deg)	n	0
+feda	FEDA_DoubleWishboneFront	Spindle|Mass	n	13.08
+feda	FEDA_DoubleWishboneFront	Spindle|COM	v	0,0.97663,0
+feda	FEDA_DoubleWishboneFront	Spindle|Inertia	v	0.00053200000000000003,0.00055199999999999997,0.00053200000000000003
+feda	FEDA_DoubleWishboneFront	Spindle|Radius	n	0.10000000000000001
+feda	FEDA_DoubleWishboneFront	Spindle|Width	n	0.059999999999999998
+feda	FEDA_DoubleWishboneFront	Upright|Mass	n	36.270000000000003
+feda	FEDA_DoubleWishboneFront	Upright|COM	v	0,0.87,0
+feda	FEDA_DoubleWishboneFront	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+feda	FEDA_DoubleWishboneFront	Upright|Products of Inertia	v	0,0,0
+feda	FEDA_DoubleWishboneFront	Upright|Radius	n	0.040000000000000001
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Mass	n	8.4499999999999993
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|COM	v	-0.097101800000000002,0.37978466700000002,0.333246667
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Products of Inertia	v	0,0,0
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Radius	n	0.02
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Location Chassis Front	v	0.047800000000000002,0.2324,0.34689999999999999
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Location Chassis Back	v	-0.32150000000000001,0.2324,0.34689999999999999
+feda	FEDA_DoubleWishboneFront	Upper Control Arm|Location Upright	v	-0.017590000000000001,0.6744,0.30589
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Mass	n	31.550000000000001
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|COM	v	-0.092163333,0.41839333299999998,-0.1128
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Products of Inertia	v	0,0,0
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Radius	n	0.029999999999999999
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Location Chassis Front	v	0.16780999999999999,0.22450000000000001,-0.080000000000000002
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Location Chassis Back	v	-0.45218999999999998,0.22245000000000001,-0.11899999999999999
+feda	FEDA_DoubleWishboneFront	Lower Control Arm|Location Upright	v	0.0078899999999999994,0.80718999999999996,-0.13904
+feda	FEDA_DoubleWishboneFront	Tierod|Mass	n	6
+feda	FEDA_DoubleWishboneFront	Tierod|Radius	n	0.02
+feda	FEDA_DoubleWishboneFront	Tierod|Inertia	v	0.050000000000000003,0.050000000000000003,0.5
+feda	FEDA_DoubleWishboneFront	Tierod|Location Chassis	v	-0.24077999999999999,0.37909500000000002,0.040000000000000001
+feda	FEDA_DoubleWishboneFront	Tierod|Location Upright	v	-0.20699999999999999,0.82618000000000003,0
+feda	FEDA_DoubleWishboneFront	Spring|Location Chassis	v	0.093969999999999998,0.493925,0.46209
+feda	FEDA_DoubleWishboneFront	Spring|Location Arm	v	0.093969999999999998,0.65153000000000005,-0.11899999999999999
+feda	FEDA_DoubleWishboneFront	Spring|Free Length	n	0.60207999999999995
+feda	FEDA_DoubleWishboneFront	Spring|Spring Coefficient	n	76000
+feda	FEDA_DoubleWishboneFront	Spring|Preload	n	9541.870984000001
+feda	FEDA_DoubleWishboneFront	Spring|Minimum Length	n	0.49207999999999996
+feda	FEDA_DoubleWishboneFront	Spring|Maximum Length	n	0.68207999999999991
+feda	FEDA_DoubleWishboneFront	Spring|Air Spring Pressure	n	758423.30225200008
+feda	FEDA_DoubleWishboneFront	Spring|Air Spring Piston Radius	n	0.10349999999999999
+feda	FEDA_DoubleWishboneFront	Spring|Air Spring Column Height	n	0.16
+feda	FEDA_DoubleWishboneFront	Spring|Air Spring Exponent	n	1.3
+feda	FEDA_DoubleWishboneFront	Shock|Location Chassis	v	0.093969999999999998,0.493925,0.46209
+feda	FEDA_DoubleWishboneFront	Shock|Location Arm	v	0.093969999999999998,0.65153000000000005,-0.11899999999999999
+feda	FEDA_DoubleWishboneFront	Shock|Damping Coefficient	n	38097.099999999999
+feda	FEDA_DoubleWishboneFront	Shock|Degressivity Compression	n	2.4578600000000002
+feda	FEDA_DoubleWishboneFront	Shock|Degressivity Expansion	n	2.8356599999999998
+feda	FEDA_DoubleWishboneFront	Axle|Inertia	n	0.40000000000000002
+feda	FEDA_DoubleWishboneRear	Name	s	FEDA_DoubleWishboneRear
+feda	FEDA_DoubleWishboneRear	Type	s	Suspension
+feda	FEDA_DoubleWishboneRear	Template	s	DoubleWishbone
+feda	FEDA_DoubleWishboneRear	Vehicle-Frame Inertia	b	false
+feda	FEDA_DoubleWishboneRear	Camber Angle (deg)	n	0
+feda	FEDA_DoubleWishboneRear	Toe Angle (deg)	n	0
+feda	FEDA_DoubleWishboneRear	Spindle|Mass	n	13.08
+feda	FEDA_DoubleWishboneRear	Spindle|COM	v	0,0.97663,0
+feda	FEDA_DoubleWishboneRear	Spindle|Inertia	v	0.00053200000000000003,0.00055199999999999997,0.00053200000000000003
+feda	FEDA_DoubleWishboneRear	Spindle|Radius	n	0.10000000000000001
+feda	FEDA_DoubleWishboneRear	Spindle|Width	n	0.059999999999999998
+feda	FEDA_DoubleWishboneRear	Upright|Mass	n	36.270000000000003
+feda	FEDA_DoubleWishboneRear	Upright|COM	v	0,0.87,0
+feda	FEDA_DoubleWishboneRear	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+feda	FEDA_DoubleWishboneRear	Upright|Products of Inertia	v	0,0,0
+feda	FEDA_DoubleWishboneRear	Upright|Radius	n	0.040000000000000001
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Mass	n	8.4499999999999993
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|COM	v	-0.097101800000000002,0.37978466700000002,0.333246667
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Products of Inertia	v	0,0,0
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Radius	n	0.02
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Location Chassis Front	v	0.047800000000000002,0.2324,0.34689999999999999
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Location Chassis Back	v	-0.32150000000000001,0.2324,0.34689999999999999
+feda	FEDA_DoubleWishboneRear	Upper Control Arm|Location Upright	v	-0.017590000000000001,0.6744,0.30589
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Mass	n	31.550000000000001
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|COM	v	-0.092163333,0.41839333299999998,-0.1128
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Products of Inertia	v	0,0,0
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Radius	n	0.029999999999999999
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Location Chassis Front	v	0.16780999999999999,0.22450000000000001,-0.080000000000000002
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Location Chassis Back	v	-0.45218999999999998,0.22245000000000001,-0.11899999999999999
+feda	FEDA_DoubleWishboneRear	Lower Control Arm|Location Upright	v	0.0078899999999999994,0.80718999999999996,-0.13904
+feda	FEDA_DoubleWishboneRear	Tierod|Mass	n	6
+feda	FEDA_DoubleWishboneRear	Tierod|Radius	n	0.02
+feda	FEDA_DoubleWishboneRear	Tierod|Inertia	v	0.050000000000000003,0.050000000000000003,0.5
+feda	FEDA_DoubleWishboneRear	Tierod|Location Chassis	v	0.24077999999999999,0.37909500000000002,0.040000000000000001
+feda	FEDA_DoubleWishboneRear	Tierod|Location Upright	v	0.20699999999999999,0.82618000000000003,0
+feda	FEDA_DoubleWishboneRear	Spring|Location Chassis	v	-0.093969999999999998,0.493925,0.46209
+feda	FEDA_DoubleWishboneRear	Spring|Location Arm	v	-0.093969999999999998,0.65153000000000005,-0.11899999999999999
+feda	FEDA_DoubleWishboneRear	Spring|Free Length	n	0.60207999999999995
+feda	FEDA_DoubleWishboneRear	Spring|Spring Coefficient	n	76000
+feda	FEDA_DoubleWishboneRear	Spring|Preload	n	9541.870984000001
+feda	FEDA_DoubleWishboneRear	Spring|Minimum Length	n	0.49207999999999996
+feda	FEDA_DoubleWishboneRear	Spring|Maximum Length	n	0.67208000000000001
+feda	FEDA_DoubleWishboneRear	Spring|Air Spring Pressure	n	1034213.59398
+feda	FEDA_DoubleWishboneRear	Spring|Air Spring Piston Radius	n	0.10349999999999999
+feda	FEDA_DoubleWishboneRear	Spring|Air Spring Column Height	n	0.16
+feda	FEDA_DoubleWishboneRear	Spring|Air Spring Exponent	n	1.3
+feda	FEDA_DoubleWishboneRear	Shock|Location Chassis	v	-0.093969999999999998,0.493925,0.46209
+feda	FEDA_DoubleWishboneRear	Shock|Location Arm	v	-0.093969999999999998,0.65153000000000005,-0.11899999999999999
+feda	FEDA_DoubleWishboneRear	Shock|Damping Coefficient	n	38097.099999999999
+feda	FEDA_DoubleWishboneRear	Shock|Degressivity Compression	n	2.4578600000000002
+feda	FEDA_DoubleWishboneRear	Shock|Degressivity Expansion	n	2.8356599999999998
+feda	FEDA_DoubleWishboneRear	Axle|Inertia	n	0.40000000000000002

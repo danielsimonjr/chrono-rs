@@ -25,13 +25,18 @@
 //! four-element array, so the back wheels `C_LB` and `C_RB` (4 and 5) write
 //! past its end. [`Curiosity::set_steering`] stores the back wheels in the
 //! slots that `Update` reads for the bogie motors (2 and 3). The wheels
-//! have no collision shape: terrain contact is not modeled.
+//! collide once they have a mesh, see [`RoverModel::set_wheel_mesh`]: their
+//! mass does not come from it.
 
-pub use super::rover_step::SHAFT_INERTIA;
 use super::{
     part::{self, PartState},
     rover::{DriveMode, Link, LinkKind, RoverCommand, RoverControl, CURIOSITY},
+    rover_parts::{Role, RoverParts},
     rover_step::{Angle, RoverSystem},
+};
+pub use super::{
+    rover_parts::{RoverModel, WheelType},
+    rover_step::SHAFT_INERTIA,
 };
 use crate::{
     joints::Solver,
@@ -251,13 +256,15 @@ pub struct Curiosity {
     control: RoverControl,
     compiled_quirks: bool,
     state: Box<RoverSystem>,
+    // Joint indices of the rocker and the bogie revolute joints, left then right.
+    suspension: Vec<usize>,
 }
 
 impl Curiosity {
     /// Builds the rover at the chassis reference pose with `mode` in the
     /// [`default_system`], as the constructor, `SetDriver` and `Initialize`
-    /// of `Curiosity` do. The wheel type selects only the wheel mesh of the
-    /// C++, which this port does not read: the wheel mass is analytic.
+    /// of `Curiosity` do. The wheel mass is analytic: the wheel type selects
+    /// only the mesh, which [`RoverModel::set_wheel_mesh`] takes.
     pub fn new(
         meshes: &Meshes<'_>,
         chassis: Chassis,
@@ -356,7 +363,32 @@ impl Curiosity {
         } else {
             LinkKind::Revolute
         };
-        let mut rs = RoverSystem::new(system, first, 18, speed);
+        let mut shapes = RoverParts::new("curiosity");
+        let body = match chassis {
+            Chassis::FullRover => "curiosity_chassis",
+            Chassis::Scarecrow => "scarecrow_chassis",
+        };
+        shapes.push("chassis", body, Role::Chassis, false);
+        let suspension = [
+            ["diff bar", "curiosity_balancer"],
+            ["rocker_L", "curiosity_F_L_arm"],
+            ["bogie_L", "curiosity_B_L_arm"],
+            ["diff link L", "curiosity_bar_L"],
+            ["upright_FL", "curiosity_steer"],
+            ["upright_RL", "curiosity_steer"],
+            ["rocker_R", "curiosity_F_R_arm"],
+            ["bogie_R", "curiosity_B_R_arm"],
+            ["diff link R", "curiosity_bar_R"],
+            ["upright_FR", "curiosity_steer"],
+            ["upright_RR", "curiosity_steer"],
+        ];
+        for [name, file] in suspension {
+            shapes.push(name, file, Role::Suspension, false);
+        }
+        for i in 0..6 {
+            shapes.push("wheel", "", Role::Wheel, i % 2 == 1);
+        }
+        let mut rs = RoverSystem::new(system, first, shapes, 18, speed);
         let failed = CuriosityError::Assembly;
         let mut links = Vec::with_capacity(19);
         let carrier = [front[0], front[1], bogie[0], bogie[1], back[0], back[1]];
@@ -374,7 +406,7 @@ impl Curiosity {
                     _ => None,
                 };
                 links.push(Link::at(kind, a, b, frame));
-                added.map(|_| ()).ok_or(failed.clone())
+                added.ok_or(failed.clone())
             };
         let flip = Quat::from_axis_angle(Vec3::X, PI);
         for i in 0..2 {
@@ -430,25 +462,26 @@ impl Curiosity {
                 None,
             )?;
         }
+        let mut suspension = Vec::with_capacity(4);
         for i in 0..2 {
-            add(
+            suspension.push(add(
                 &mut rs,
                 LinkKind::Revolute,
                 rocker[i],
                 0,
                 at(PIVOTS[i], z2y),
                 None,
-            )?;
+            )?);
         }
         for i in 0..2 {
-            add(
+            suspension.push(add(
                 &mut rs,
                 LinkKind::Revolute,
                 bogie[i],
                 rocker[i],
                 at(PIVOTS[i + 2], z2y),
                 None,
-            )?;
+            )?);
         }
         Ok(Curiosity {
             parts,
@@ -456,7 +489,16 @@ impl Curiosity {
             control,
             compiled_quirks: false,
             state: Box::new(rs),
+            suspension,
         })
+    }
+
+    /// `FixSuspension`: locks the rocker and bogie joints at their current angles,
+    /// or releases them.
+    pub fn fix_suspension(&mut self, fixed: bool) {
+        for &joint in &self.suspension {
+            self.state.lock(joint, fixed);
+        }
     }
 
     /// Speed driver of `CuriositySpeedDriver(ramp, speed)`.
@@ -635,5 +677,15 @@ impl Curiosity {
         self.state
             .angle_motor_state(k)
             .unwrap_or((f64::NAN, f64::NAN))
+    }
+}
+
+impl RoverModel for Curiosity {
+    fn state(&self) -> &RoverSystem {
+        &self.state
+    }
+
+    fn state_mut(&mut self) -> &mut RoverSystem {
+        &mut self.state
     }
 }

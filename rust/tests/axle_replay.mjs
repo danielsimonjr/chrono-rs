@@ -36,7 +36,9 @@ const families = {
     strut: ["generic/suspension/MacPhersonStrut.json", "variant:strut-tierod-body", "variant:strut-bushings"],
     // A null entry is a data file of the table that only the native replay checks (axle_replay.rs explains why).
     single: [null, "variant:arm-level", "variant:single-tierod-body", "variant:single-bushings"],
-    multilink: [null, null, "variant:univ-unit", "variant:multilink-tierod-body", "variant:multilink-bushings"],
+    // With the compiled universal joints, which keep the axes of the file. The last test installs the documented ones.
+    multilink: ["generic/suspension/MultiLink.json", "audi/json/audi_MultiLink.json", "variant:univ-unit", "variant:multilink-tierod-body", "variant:multilink-bushings"]
+        .map(file => `compiled:${file}`),
     three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json", "variant:three-bushings"],
     semi: ["generic/suspension/SemiTrailingArm.json", "variant:semi-bushing"],
     unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null, "variant:tierod-bushing"],
@@ -147,7 +149,8 @@ async function trailerStand(spec, read) {
 async function stand(spec, spin = [4, -6]) {
     const read = name => readFile(new URL("../../data/vehicle/" + name, import.meta.url), "utf8");
     if (spec.startsWith("trailer:")) return trailerStand(spec, read);
-    const [file, barFile] = spec.split("+");
+    const [name, barFile] = spec.split("+");
+    const compiled = name.startsWith("compiled:"), file = name.replace("compiled:", "");
     let json;
     if (file.startsWith("variant:")) {
         const [source, ...pairs] = variants[file.slice(8)];
@@ -164,7 +167,7 @@ async function stand(spec, spin = [4, -6]) {
     const chassis = world.addBody({ mass: 2000, position, fixed: true });
     world.setOrientation(chassis, orientation);
     // SAELeafspringAxle::Create stores "Leafspring Bushing Data" in the shackle bushings: the compiled quirks of addSuspension.
-    const axle = file.startsWith("variant:sae-")
+    const axle = compiled || file.startsWith("variant:sae-")
         ? system.addSuspension(chassis, json, [1.3, 0, 0.05], spin, undefined, { compiledQuirks: true })
         : system[methods[template]](chassis, json, [1.3, 0, 0.05], spin);
     if (barFile) {
