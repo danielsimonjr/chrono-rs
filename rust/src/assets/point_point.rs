@@ -6,11 +6,11 @@
 //! None and leaves the shape unchanged.
 use super::shape::{LineShape, ShapeLine};
 use crate::{
+    geometry::AnyGeometry,
     line_path::{LinePath, Piece},
     math::{Frame, Quat, Vec3},
     render::camera::rotational_spring,
 };
-use std::sync::Arc;
 
 /// Most segments of a spring or rotational spring line.
 pub const MAX_RESOLUTION: usize = 1 << 18;
@@ -56,8 +56,11 @@ fn line_of(segments: &[[Vec3; 2]]) -> Option<ShapeLine> {
         .collect();
     match pieces.as_slice() {
         [] => None,
-        [(piece, _)] => Some(ShapeLine::Other(Arc::new(*piece))),
-        _ => Some(ShapeLine::Other(Arc::new(LinePath::new(pieces, false)?))),
+        [(piece, _)] => Some(ShapeLine::from(*piece)),
+        _ => ShapeLine::new(AnyGeometry::Path(
+            Some(LinePath::new(pieces, false)?),
+            false,
+        )),
     }
 }
 

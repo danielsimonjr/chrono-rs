@@ -20,8 +20,8 @@ measure inventory status and cannot be converted to a completion percentage.
 | --- | ---: | ---: | ---: |
 | P0 | 6 | 0 | 1 |
 | P1 | 13 | 0 | 3 |
-| P2 | 14 | 0 | 2 |
-| All | 33 | 0 | 6 |
+| P2 | 13 | 0 | 3 |
+| All | 32 | 0 | 7 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4603 | 4245 | 22017 | 82.7% |
-| Rust items | 3727 | 4250 | 22888 | 86.0% |
-| JavaScript items | 4126 | 4274 | 22465 | 84.5% |
-| Tests | 4286 | 4292 | 22287 | 83.9% |
+| Entries | 4541 | 4245 | 22079 | 82.9% |
+| Rust items | 3667 | 4250 | 22948 | 86.2% |
+| JavaScript items | 4065 | 4274 | 22526 | 84.7% |
+| Tests | 4224 | 4292 | 22349 | 84.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -878,7 +878,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [multicore-cg-restart](tests/multicore-cg-restart.csv) | 5 × 10/787 | ChSolverMulticoreCG from zero for 100, 101, 150 and 400 iterations, past its restart at 100, on the Schur problem (SLIDING) of one compiled ChSystemMulticoreNSC step on a lattice of 100 touching spheres of alternating mass; the replays build the problem with a SystemNsc step of the same scene (CG through ChangeSolverType, compiled_quirks) and compare the impulses and the residual bit for bit | [Rust](tests/multicore_solvers.rs) · [Wasm](tests/multicore_solvers.mjs) | [Generator](../src/tests/rust/multicore-cg-restart.sh) |
 | [parser-cable-motion](tests/parser-cable-motion.csv) | 20 × 117 | Gravity, nodal force and release on both cables of the YAML demo | [Rust](tests/parser_cable_motion.rs) · [Wasm](tests/parser_cable_motion.mjs) | [Generator](../src/tests/rust/parser-cable.sh) |
 | [vsg-perspective](tests/vsg-perspective.csv) | 9 × 1029 | Perspective clipping, reversed depth and RGBA from a Vulkan render pass | [Rust](tests/vsg_perspective.rs) · [Wasm](tests/vsg_perspective.mjs) | [Generator](../src/tests/rust/vsg-offscreen.sh) |
-| [vsg-display](tests/vsg-display.csv) | 2289 × 3/4/5/7/9/11/13/14/15/16 | Vehicle and mouse cameras, point-to-point frames and finite element display meshes with colored values. The defaults of ChVisualSystem::Settings are in [assets-visual-settings.txt](tests/assets-visual-settings.txt): [native replay](tests/assets_visual_settings.rs) · [Wasm replay](tests/assets_visual_settings.mjs) · [generator](../src/tests/rust/assets-visual-settings.sh). The enumerations, the counters of three attached systems and the real-time factor of ChVisualSystem are in [assets-visual-system.txt](tests/assets-visual-system.txt): [native replay](tests/assets_visual_system.rs) · [Wasm replay](tests/assets_visual_system.mjs) · [generator](../src/tests/rust/assets-visual-system.sh) | [Rust](tests/vsg_display.rs) · [Wasm](tests/vsg_display.mjs) | [Generator](../src/tests/rust/vsg-display.sh) |
+| [vsg-display](tests/vsg-display.csv) | 2289 × 3/4/5/7/9/11/13/14/15/16 | Vehicle and mouse cameras, point-to-point frames and finite element display meshes with colored values. The defaults of ChVisualSystem::Settings are in [assets-visual-settings.txt](tests/assets-visual-settings.txt): [native replay](tests/assets_visual_settings.rs) · [Wasm replay](tests/assets_visual_settings.mjs) · [generator](../src/tests/rust/assets-visual-settings.sh). The enumerations, the counters of three attached systems and the real-time factor of ChVisualSystem are in [assets-visual-system.txt](tests/assets-visual-system.txt): [native replay](tests/assets_visual_system.rs) · [Wasm replay](tests/assets_visual_system.mjs) · [generator](../src/tests/rust/assets-visual-system.sh). The archives of the 21 serializable classes of chrono/assets and the symbols that ChVisualShapeFEA draws for each glyph type are the 57 texts of [assets-archive.txt](tests/assets-archive.txt), with the symbol inputs in [assets-archive-fea.csv](tests/assets-archive-fea.csv): [native replay](tests/assets_archive.rs) · [Wasm replay](tests/assets_archive.mjs) · [generator](../src/tests/rust/assets-archive.sh) | [Rust](tests/vsg_display.rs) · [Wasm](tests/vsg_display.mjs) | [Generator](../src/tests/rust/vsg-display.sh) |
 | [vsg-plugins](tests/vsg-plugins.csv) | 1043 × 3/4/6/7/8/15/20/25/27/77/154 | Force networks, vibration modes and reduced flexible bodies of the VSG plugins | [Rust](tests/vsg_plugins.rs) · [Wasm](tests/vsg_plugins.mjs) | [Generator](../src/tests/rust/vsg-plugins.sh) |
 | [vsg-shapes](tests/vsg-shapes.csv) | 6865 × 5/10 | Vertex and index buffers of ten VSG display shapes and four Irrlicht barrels | [Rust](tests/vsg_shapes.rs) · [Wasm](tests/render_scene.mjs) | [Generator](../src/tests/rust/vsg-shapes.sh) |
 | [profile-cursor](tests/profile-cursor.csv) | 14 × 10 | Independent profiler traversal, invalid selection, parent identity and elapsed time | [Rust](tests/profile.rs) · [Wasm](tests/profile.mjs) | [Generator](../src/tests/rust/profile.sh) |
@@ -1133,7 +1133,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `field::stress` and `field_materials.rs`, `field::heat` and `field_heat.rs`, `field::deformation` and `field_deformation.rs`, `field::model` and `field_model.rs`, `field_newton.rs`, `field::stress::plastic` and `field_point_data.rs`, `field::builder` and `field_builder.rs`, `TemperatureLink` and `field_links.rs`, `field::thermal_model` and `field_thermo_model.rs`, `field_faces.rs`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, `field_curved.rs`, `thermal_prescribed.rs`, `thermal_implicit.rs`, `thermal_element.rs`, [electrode comparison](#electrode-comparison) | Add ChLoaderPressure on field faces of the model and ChLinkFieldFrame; move `thermoelastic` and the tetrahedron path of `ThermalMesh` onto `field::thermal_model`; point data derived from ChFieldDataState as system coordinates. |
 | particlefactory | Complete P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs`, `particle::creator`, `particle::source` and `particle::processor` with `particle_factory.rs` | The audits of the nine headers have no open entry. Custom C++ subclasses have no counterpart except the creation callbacks, and the random creators are not wired into `Emitter`. Compare dense piles, persistent manifolds and recycling of mixed nonspherical families. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `vehicle_feedback.rs`, `core_planar.rs`, `filters`, `shock`, `control_filters.rs`, `control_steering.rs` for the XT, SR, Stanley and pure-pursuit controllers and the adaptive speed controller, `control_drivers.rs` for the ACC, closed-loop, AI and human drivers, `utils_validation.rs` for ChValidation, `math::utils` for ChConstants and the helpers of ChUtils.h, `torque_functors` for the rotational functors of ChForceFunctors | Check scheduling inside nested regions and parallel solver reductions. Port ChGenerator mixtures. Audit ChPathFollowerDriver.h and AIDriver.h. Export the throttle threshold of the ACC and closed-loop drivers to Wasm. |
-| assets | Partial P2 | Geometry | `assets::VisualModel`, `asset_instances.rs`, `color`, `image`, `camera`, `viewer.cjs` | Load texture image data and verify full animated material and light trees. The visual shapes still lack their archives. |
+| assets | Complete P2 | Geometry | `assets::VisualModel`, `assets::record::Asset`, `assets::glyph_shape`, `asset_instances.rs`, `assets_archive.rs`, `render::visual_system`, `color`, `image`, `camera`, `viewer.cjs` | The audits of the 27 headers have no open entry. Load texture image data and verify full animated material and light trees. |
 | gpu, multicore_math | Partial P2 | Solvers | [27 CPU operations](tests/multicore_matrix.rs), signed SVD and polar factors, [four rectangular products](tests/multicore_rectangular.rs) on CPU, [native GPUs](gpu/tests/matrix.rs) and browser WebGPU. | Check mixed decompositions against CUDA if its missing header is recovered. |
 
 ## Simulation modules and models

@@ -630,6 +630,7 @@ mod visual_shape;
 mod visual_system;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
+mod asset_archive;
 mod asset_shape;
 mod color;
 mod gps_utils;

@@ -17,5 +17,5 @@ GetHVratio	77	rust/src/assets/shape.rs Camera::hv_ratio	createAssetShapes camera
 SetOrthographic	81	rust/src/assets/shape.rs Camera::set_orthographic	createAssetShapes camera.setOrthographic	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read back with IsOrthographic.
 IsOrthographic	85	rust/src/assets/shape.rs Camera::is_orthographic	createAssetShapes camera.isOrthographic	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default false.
 Update	89	rust/src/assets/shape.rs Camera::update	createAssetShapes camera.update	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The base class does nothing, as in C++.
-ArchiveOut	92	missing	missing	missing — Visual asset serialization.
-ArchiveIn	95	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	92	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	95	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

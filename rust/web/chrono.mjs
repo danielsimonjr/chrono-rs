@@ -39214,19 +39214,240 @@ export async function createGlyphs(source) {
                 }
             }
             writeVectors(wasm, wasm.mesh_values, input);
-            const data = geometryResult(wasm, wasm.glyphs_irrlicht(kind, size, vectorScale, zbufferHide));
-            const n = data[0], wireframe = !!data[1];
-            return {
-                wireframe, lighting: !wireframe, backfaceCulling: !wireframe, zbufferHide: !!data[2],
-                bounds: { min: Array.from(data.slice(3,6)), max: Array.from(data.slice(6,9)) },
-                positions: Float32Array.from(data.subarray(9,9+3*n)),
-                normals: Float32Array.from(data.subarray(9+3*n,9+6*n)),
-                uv: Float32Array.from(data.subarray(9+6*n,9+8*n)),
-                argb: Uint32Array.from(data.subarray(9+8*n,9+9*n)),
-                indices: Uint32Array.from(data.subarray(9+9*n)),
-            };
+            return glyphBuffer(geometryResult(wasm, wasm.glyphs_irrlicht(kind, size, vectorScale, zbufferHide)));
         },
     };
+}
+
+function glyphBuffer(data) {
+    const n = data[0], wireframe = !!data[1];
+    return {
+        wireframe, lighting: !wireframe, backfaceCulling: !wireframe, zbufferHide: !!data[2],
+        bounds: { min: Array.from(data.slice(3,6)), max: Array.from(data.slice(6,9)) },
+        positions: Float32Array.from(data.subarray(9,9+3*n)),
+        normals: Float32Array.from(data.subarray(9+3*n,9+6*n)),
+        uv: Float32Array.from(data.subarray(9+6*n,9+8*n)),
+        argb: Uint32Array.from(data.subarray(9+8*n,9+9*n)),
+        indices: Uint32Array.from(data.subarray(9+9*n)),
+    };
+}
+
+// ChGlyphs::eCh_GlyphType and ChVisualShapeFEA::GlyphType.
+export const glyphDrawModes = Object.freeze(["GLYPH_POINT", "GLYPH_VECTOR", "GLYPH_COORDSYS", "GLYPH_TENSOR"]);
+export const feaGlyphTypes = Object.freeze(["NONE", "NODE_DOT_POS", "NODE_CSYS", "NODE_VECT_SPEED", "NODE_VECT_ACCEL",
+    "ELEM_TENS_STRAIN", "ELEM_TENS_STRESS", "ELEM_VECT_DP"]);
+const glyphPropertyKinds = ["scalar", "vector", "quaternion", "color"];
+
+// A ChGlyphs that is filled glyph by glyph. Points are in m; an ID above the last glyph adds zero glyphs before it.
+// A property is { name, kind, data, min, max } with kind scalar, vector, quaternion or color and flat data. A call
+// that throws leaves the shape unchanged. A shape holds at most 2^21 numbers and 32 properties.
+export async function createGlyphShape(source) {
+    const wasm = await instantiate(source);
+    const done = r => check(r === 1);
+    const index = id => (check(Number.isInteger(id) && id >= 0 && id < 0xffffffff), id);
+    const turn = q => {
+        check(q?.length === 4);
+        const values = Array.from(q);
+        check(values.every(Number.isFinite));
+        return values;
+    };
+    function set(kind, id, ...parts) {
+        index(id);
+        writeVectors(wasm, wasm.mesh_values, ...parts);
+        done(wasm.glyph_shape_set(kind, id));
+    }
+    const state = () => geometryResult(wasm, wasm.glyph_shape_points());
+    function getProperties() {
+        return Array.from({ length: state()[3] }, (_, i) => {
+            const [kind, min, max, size, ...data] = geometryResult(wasm, wasm.glyph_shape_property(i));
+            return { name: size > 0 ? readText(wasm, size) : "", kind: glyphPropertyKinds[kind], data, min, max };
+        });
+    }
+    const red = [1, 0, 0];
+    return {
+        setDrawMode(mode) {
+            check(glyphDrawModes.includes(mode));
+            done(wasm.glyph_shape_mode(glyphDrawModes.indexOf(mode)));
+        },
+        getDrawMode: () => glyphDrawModes[state()[0]],
+        reserve: count => done(wasm.glyph_shape_reserve(index(count))),
+        getNumberOfGlyphs: () => (state().length - 4) / 3,
+        getPoints: () => Array.from(state().subarray(4)),
+        setGlyphsSize: size => (check(Number.isFinite(size)), done(wasm.glyph_shape_set_size(size))),
+        getGlyphsSize: () => state()[1],
+        setZbufferHide: hide => (check(typeof hide === "boolean"), wasm.glyph_shape_zbuffer(hide)),
+        getZbufferHide: () => state()[2] === 1,
+        setGlyphPoint: (id, point, color = red) => set(0, id, vector(point), vector(color)),
+        setGlyphVector: (id, point, vec, color = red) => set(1, id, vector(point), vector(vec), vector(color)),
+        setGlyphVectorLocal: (id, point, vec, basis, color = red) =>
+            set(2, id, vector(point), vector(vec), vector(color), turn(basis)),
+        setGlyphCoordsys: (id, { position, rotation = [1, 0, 0, 0] }) => set(3, id, vector(position), turn(rotation)),
+        setGlyphTensor: (id, point, basis, eigenvalues) => set(4, id, vector(point), turn(basis), vector(eigenvalues)),
+        addProperty({ name, kind, data, min = 0, max = 1 }) {
+            check(typeof name === "string" && name.length <= 1024 && glyphPropertyKinds.includes(kind));
+            check((Array.isArray(data) || ArrayBuffer.isView(data)) && data.length <= 1 << 21);
+            check(Number.isFinite(min) && Number.isFinite(max));
+            writeBytes(wasm, new TextEncoder().encode(name));
+            writeVectors(wasm, wasm.mesh_values, data);
+            done(wasm.glyph_shape_add_property(glyphPropertyKinds.indexOf(kind), min, max));
+        },
+        getProperties,
+        // ChVisualShapeFEA::Update of the symbols. glyphType is SetFEMglyphType, color SetDefaultSymbolsColor, scale
+        // SetSymbolsScale and thickness SetSymbolsThickness, in m. sources has one record for each node or element, in the
+        // order of the mesh: { position, rotation } of a frame node, { position, vector } with the speed, acceleration or
+        // gradient, or { position, principal: [{ value, direction }] } with the three principal strains or stresses and their
+        // directions in the world frame. A principal value has the color of the map over range, or meshColor when data is
+        // "surface".
+        updateFea(sources, { glyphType = "NONE", scale = 1, thickness = .002, color = [0, .5, .5], data = "surface",
+            range = [0, 1], meshColor = [1, 1, 1], colormap = "Jet", zbufferHide = true } = {}) {
+            const glyph = feaGlyphTypes.indexOf(glyphType), type = feaDataTypes.indexOf(data);
+            const map = palettes.indexOf(colormap);
+            check(glyph >= 0 && type >= 0 && map >= 0 && typeof zbufferHide === "boolean" && range?.length === 2);
+            check(Array.isArray(sources) && sources.length <= Math.floor((1 << 21) / 27));
+            const rows = [scale, thickness, range[0], range[1], ...vector(meshColor), ...vector(color)];
+            for (const s of sources) {
+                rows.push(...vector(s?.position));
+                rows.push(...(s.rotation ? [1, ...turn(s.rotation)] : [0, 0, 0, 0, 0]));
+                rows.push(...(s.vector ? [1, ...vector(s.vector)] : [0, 0, 0, 0]));
+                check(!s.principal || s.principal.length === 3);
+                rows.push(s.principal ? 1 : 0);
+                for (let i = 0; i < 3; i++)
+                    rows.push(...(s.principal ? [s.principal[i].value, ...vector(s.principal[i].direction)] : [0, 0, 0, 0]));
+            }
+            writeVectors(wasm, wasm.mesh_values, rows);
+            done(wasm.glyph_shape_fea(glyph, type, map, zbufferHide));
+        },
+        // The buffers of createGlyphs().irrlicht. A frame or tensor that no call has set is left out.
+        irrlicht({ vectorScale = .1 } = {}) {
+            check(Number.isFinite(vectorScale));
+            return glyphBuffer(geometryResult(wasm, wasm.glyph_shape_irrlicht(vectorScale)));
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The classes of chrono/assets that readAssetArchive and writeAssetArchive know.
+export const assetClasses = Object.freeze(["ChVisualShapeBox", "ChVisualShapeSphere", "ChVisualShapeEllipsoid",
+    "ChVisualShapeCylinder", "ChVisualShapeCapsule", "ChVisualShapeCone", "ChVisualShapeRoundedBox",
+    "ChVisualShapeRoundedCylinder", "ChVisualShapeBarrel", "ChVisualShapeModelFile", "ChVisualShapeLine", "ChVisualShapePath",
+    "ChVisualShapeTriangleMesh", "ChVisualShapeSurface", "ChGlyphs", "ChVisualShapeFEA", "ChVisualMaterial", "ChTexture",
+    "ChCamera", "ChColormap", "ChVisualModel"]);
+
+// An archive as plain records: class versions and object IDs are left out, and a reference is the same JS object.
+function archiveToRecord(text) {
+    const objects = new Map();
+    const convert = node => {
+        if (Array.isArray(node)) return node.map(convert);
+        if (node === null || typeof node !== "object") return node;
+        if ("_reference_ID" in node) return node._reference_ID === 0 ? null : objects.get(node._reference_ID);
+        const record = {};
+        if ("_object_ID" in node) objects.set(node._object_ID, record);
+        for (const [key, value] of Object.entries(node)) {
+            if (key === "_type") record.type = value;
+            else if (key !== "_object_ID" && !key.startsWith("_version_")) record[key] = convert(value);
+        }
+        return record;
+    };
+    return convert(Object.values(JSON.parse(text))[0]);
+}
+
+function recordToArchive(asset) {
+    const ids = new Map();
+    const convert = node => {
+        if (typeof node === "number") {
+            check(Number.isFinite(node));
+            return Object.is(node, -0) ? "-0" : String(node);
+        }
+        if (typeof node === "string") {
+            check(!/[\uD800-\uDFFF]/u.test(node));
+            return JSON.stringify(node);
+        }
+        if (typeof node === "boolean") return String(node);
+        if (node === null) return '{"_reference_ID":0}';
+        check(typeof node === "object");
+        if (Array.isArray(node) || ArrayBuffer.isView(node)) return `[${Array.from(node, convert).join(",")}]`;
+        const fields = [];
+        if ("type" in node) {
+            check(typeof node.type === "string");
+            fields.push(`"_type":${convert(node.type)}`);
+            if (ids.has(node)) return `{${fields[0]},"_reference_ID":${ids.get(node)}}`;
+            ids.set(node, ids.size + 1);
+            fields.push(`"_object_ID":${ids.get(node)}`);
+        }
+        for (const [key, value] of Object.entries(node)) {
+            check(!key.startsWith("_"));
+            if (key !== "type") fields.push(`${convert(key)}:${convert(value)}`);
+        }
+        return `{${fields.join(",")}}`;
+    };
+    check(asset !== null && typeof asset === "object" && assetClasses.includes(asset.type));
+    return `{"asset":${convert(asset)}}`;
+}
+
+// The ChArchiveOutJSON text of one asset, as `archive << CHNVP(asset)` writes it, as a record { type, ... } with the member
+// names of C++: vectors are { x, y, z }, colors { R, G, B } and null pointers null. An object that two others share is one
+// JS object in both. At most 2 MiB. compiledQuirks gives a ChVisualShapeFEA the glyph type that C++ reads: the one with the
+// number of the data type.
+export async function readAssetArchive(source, text, { compiledQuirks = false } = {}) {
+    check(typeof text === "string" && text.length > 0 && text.length <= 2 << 20 && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    writeText(wasm, text);
+    return archiveToRecord(exchangeText(wasm, wasm.asset_archive_read(compiledQuirks)));
+}
+
+// The archive of such a record, with every member of its class. The default also writes what C++ loses: the class names of
+// the ChGlyphs properties, the glyph type and color map of a ChVisualShapeFEA and the map of a ChColormap (m_type).
+// compiledQuirks writes them as C++ does.
+export async function writeAssetArchive(source, asset, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const text = recordToArchive(asset);
+    check(text.length <= 2 << 20);
+    const wasm = await instantiate(source);
+    writeText(wasm, text);
+    return exchangeText(wasm, wasm.asset_archive_write(compiledQuirks));
+}
+
+// The record of the C++ default constructor of a class of assetClasses.
+export async function defaultAsset(source, type) {
+    check(assetClasses.includes(type));
+    const wasm = await instantiate(source);
+    return archiveToRecord(exchangeText(wasm, wasm.asset_archive_default(assetClasses.indexOf(type))));
+}
+
+// ChVisualShapeSurface. The geometry is the record { type: "ChSurfaceNurbs", ... } of readAssetArchive, or null, as after
+// the C++ default constructor. A call that throws leaves the shape unchanged.
+export async function createSurfaceShape(source, geometry = null) {
+    const wasm = await instantiate(source);
+    let shape = await defaultAsset(source, "ChVisualShapeSurface");
+    function change(fields) {
+        const next = structuredClone({ ...shape, ...fields });
+        writeText(wasm, recordToArchive(next));
+        check(wasm.surface_shape_load() === 1);
+        shape = next;
+    }
+    change({ gsurface: geometry });
+    return {
+        setSurfaceGeometry: surface => change({ gsurface: surface }),
+        getSurfaceGeometry: () => structuredClone(shape.gsurface),
+        setWireframe: wireframe => change({ wireframe }),
+        isWireframe: () => shape.wireframe,
+        setResolution: ([u, v]) => change({ resolution_U: u, resolution_V: v }),
+        getResolution: () => [shape.resolution_U, shape.resolution_V],
+        // The empty box of ChGeometry (min above max), as ChSurfaceNurbs has none of its own. Throws without a surface.
+        getBoundingBox() {
+            const b = Array.from(geometryResult(wasm, wasm.surface_shape_box()));
+            return { min: b.slice(0, 3), max: b.slice(3) };
+        },
+        // The record for writeAssetArchive.
+        toRecord: () => structuredClone(shape),
+    };
+}
+
+// ChVisualModelInstance: a model of createVisualModel that several objects can share. update(frame) gives the model in the
+// world frame { position, rotation } of its owner.
+export async function createVisualModelInstance(model) {
+    check(typeof model?.snapshot === "function");
+    return { getModel: () => model, update: frame => model.snapshot(frame) };
 }
 
 // Local ChVisualShapeTriangleMesh buffers. Fixed connectivity preserves the initial

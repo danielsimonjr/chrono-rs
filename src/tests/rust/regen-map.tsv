@@ -241,6 +241,8 @@ assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
 assets-visual-settings.txt	assets-visual-settings		cpp.txt
 assets-visual-model.txt	assets-visual-model		cpp.txt
 assets-visual-system.txt	assets-visual-system		cpp.txt
+assets-archive.txt	assets-archive		cases.txt
+assets-archive-fea.csv	assets-archive		fea.csv
 exchange-assets.json	exchange-assets		assets.json
 exchange-assets-all.txt	exchange-assets		assets-all.txt
 exchange-assets-selected.txt	exchange-assets		assets-selected.txt

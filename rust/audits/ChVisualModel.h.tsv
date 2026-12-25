@@ -3,8 +3,8 @@ struct ChApi ChVisualShapeInstance	36	rust/src/assets.rs Placement	createVisualM
 shape	37	rust/src/assets.rs Placement.mesh	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh ID in place of a shared pointer.
 frame	38	rust/src/assets.rs Placement.frame	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Composed with the parent frame passed to snapshot.
 wireframe	39	rust/src/assets.rs Placement.wireframe	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Flag per instance.
-ArchiveOut	41	missing	missing	missing — Visual asset serialization.
-ArchiveIn	42	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	41	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Shapes that instances share are written once. No FEA shapes, as in C++.
+ArchiveIn	42	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Shared shapes stay shared.
 class ChApi ChVisualModel	47	rust/src/assets.rs VisualModel	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Shared meshes and materials with instances.
 ChVisualModel()	49	rust/src/assets.rs VisualModel::default	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Empty model.
 ~ChVisualModel()	50	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
@@ -23,9 +23,9 @@ GetShapeFEA	92	rust/src/assets.rs VisualModel::fea_shape	createVisualModel m.get
 Clear	96	rust/src/assets.rs VisualModel::clear	createVisualModel m.clear	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — Instances and FEA shapes; meshes and materials stay valid.
 Erase	99	rust/src/assets.rs VisualModel::erase	createVisualModel m.erase	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The documentation erases the shape, so every instance goes; compiled_quirks removes only the first, as ChVisualModel.cpp:45-50 does.
 GetBoundingBox	102	rust/src/assets.rs Snapshot.bounds	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Model box in world coordinates, hidden shapes included. None for an empty model.
-ArchiveOut	105	missing	missing	missing — Visual asset serialization.
-ArchiveIn	108	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	105	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Shapes that instances share are written once. No FEA shapes, as in C++.
+ArchiveIn	108	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Shared shapes stay shared.
 class ChApi ChVisualModelInstance	126	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — The owner frame is passed to each snapshot.
 ~ChVisualModelInstance()	128	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-GetModel	131	missing	missing	missing — The caller holds the model.
+GetModel	131	rust/src/assets.rs ModelInstance::model	createVisualModelInstance.getModel	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Two instances share one model.
 Update	134	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Parent frame argument.
