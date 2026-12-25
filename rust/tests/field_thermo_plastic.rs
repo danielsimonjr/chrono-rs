@@ -185,6 +185,8 @@ fn thermo_strain_matrix_matches_compute_b() {
         let mut bad = f;
         bad[1][2] = f64::NAN;
         assert!(thermo_strain_matrix(dndx, &bad).is_none());
+        // Also without a node, where no output shows it.
+        assert!(thermo_strain_matrix(&[], &bad).is_none());
         assert!(thermo_strain_matrix(&[[f64::INFINITY, 0., 0.]], &f).is_none());
         assert!(thermo_strain_matrix(&[[f64::MAX, 1., 1.]], &[[9.; 3]; 3]).is_none());
     }

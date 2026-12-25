@@ -516,3 +516,41 @@ fn offsets_do_not_wrap() {
     assert_eq!(m.int_load_residual_f(4, &mut r, 1.), Err(Error::OutOfRange));
     assert_eq!(r, [1.; 6]);
 }
+
+// The largest models of the limits, and one element above each.
+#[test]
+fn element_limits_hold_at_their_last_value() {
+    // The elements of each order in turn; one more of the last is refused.
+    fn fill(fields: &[FieldKind], points: &[FieldKind], counts: &[(usize, usize)]) {
+        let law = Integrating(PointCoefficients(vec![[1., 0., 1.]; fields.len()]));
+        let mut m = GenericModel::new(fields, points, true, law).unwrap();
+        for k in 0..8 {
+            let (x, y, z) = ((k + 1) / 2 % 2, k / 2 % 2, k / 4);
+            m.add_node(Vec3::new(x as f64, y as f64, z as f64)).unwrap();
+        }
+        let mut add = |order| {
+            let id = m.add_element(&[0, 1, 2, 3, 4, 5, 6, 7])?;
+            if order == 2 {
+                return Ok(());
+            }
+            m.set_quadrature_order(id, Some(order))
+        };
+        for &(order, most) in counts {
+            for k in 0..most {
+                assert_eq!(add(order), Ok(()), "element {k} of {most}");
+            }
+        }
+        let (order, most) = counts[counts.len() - 1];
+        assert_eq!(add(order), Err(Error::InvalidInput), "above {most}");
+    }
+    let scalar = [FieldKind::Scalar];
+    // 2,000 elements.
+    fill(&scalar, &[], &[(2, 2000)]);
+    // 32 elements of 1,000 points and 96 of 8 make 32,768 points.
+    fill(&scalar, &[], &[(10, 32)]);
+    fill(&scalar, &[], &[(10, 32), (2, 96)]);
+    // Three states at each of 8 points make 32,760 of 32,768 in 1,365.
+    fill(&scalar, &[FieldKind::Scalar; 3], &[(2, 1365)]);
+    // 9,216 tangent values of each element in 1,048,576: 113.
+    fill(&[FieldKind::Displacement3D; 4], &[], &[(2, 113)]);
+}

@@ -473,3 +473,21 @@ fn rejections_leave_the_models_unchanged() {
     }
     assert_eq!(MAX_GLYPHS, 32768);
 }
+
+// 64 hexahedra of order 8 have 32,768 material points; one more is refused.
+#[test]
+fn glyph_limit_holds_at_its_last_value() {
+    let rows = rows();
+    let mut m = Models::new(&rows).thermal(8);
+    for _ in 1..64 {
+        let id = m.add_hexahedron(HEXA).unwrap();
+        m.set_quadrature_order(id, Some(8)).unwrap();
+    }
+    let mut g = GlyphModel::new();
+    g.add_property(VisualExtractor::HeatFlux, 0., 1., "q")
+        .unwrap();
+    // The tetrahedron of the model is the point above the limit.
+    assert_eq!(g.update(&m, false), None);
+    assert!(m.remove_element(0));
+    assert_eq!(g.update(&m, false).unwrap().points.len(), MAX_GLYPHS);
+}
