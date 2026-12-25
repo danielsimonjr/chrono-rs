@@ -141,7 +141,7 @@ pub struct FedaVehicle {
     pub fixed: bool,
     /// Keep the ride height of the constructor after [Self::set_ride_height]. `FEDA_Vehicle::SetRideHeight`
     /// (FEDA_Vehicle.h:79) stores a value that only the constructor reads (FEDA_Vehicle.cpp:73-76), so the compiled
-    /// setter has no effect.
+    /// setter has no effect. The vehicle also starts as the compiled `Initialize`: [CarSpec::install].
     pub compiled_quirks: bool,
     built: i32,
     ride_height: i32,
@@ -196,7 +196,7 @@ impl FedaVehicle {
             let text = suspension_json(axle, self.ride_height(), self.damper_mode)?;
             files.insert(axle.class().to_owned(), text);
         }
-        CarSpec::new(manifest, files, self.fixed)
+        CarSpec::new(manifest, files, self.fixed, self.compiled_quirks)
     }
 
     /// `LogHardpointLocations`: the left hardpoints in m of the front, then of the rear suspension by their

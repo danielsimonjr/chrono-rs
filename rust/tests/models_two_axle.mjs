@@ -41,7 +41,7 @@ function choice(variant) {
     if (o[0] === 0) return ["FEDA_Vehicle", { brake: BRAKES[o[1]], rideHeight: o[2], damperMode: o[3], compiledQuirks: true,
         ...(o[4] === -9 ? {} : { setRideHeight: o[4] }) }];
     return ["Generic_Vehicle", { front: SUSPENSIONS[o[1]], rear: SUSPENSIONS[o[2]], steering: { 0: "pitmanArm", 2: "rackPinion" }[o[3]],
-        drive: { 0: "fwd", 1: "rwd", 2: "awd", 5: "simple" }[o[4]], brake: BRAKES[o[5]], tierodBodies: o[6] === 1, antirollBar: o[7] === 1 }];
+        drive: { 0: "fwd", 1: "rwd", 2: "awd", 5: "simple" }[o[4]], brake: BRAKES[o[5]], tierodBodies: o[6] === 1, antirollBar: o[7] === 1, compiledQuirks: true }];
 }
 const start = { position, rotation, speed: SPEED };
 async function install(variant, more = {}) {
@@ -58,7 +58,7 @@ const massOf = (world, id) => {
     world.setVelocity(id, speed);
     return kg;
 };
-const counts = { B: 0, S: 0, F: 0, V: 0 };
+const counts = { B: 0, D: 0, S: 0, F: 0, V: 0 };
 for (let variant = 0; variant < 12; variant++) {
     const name = `variant ${variant}`;
     const { manifest, parts } = models.twoAxle(...choice(variant));
@@ -81,13 +81,22 @@ for (let variant = 0; variant < 12; variant++) {
         const s = world.state(id), { inertia: j } = world.inertiaTensors(id);
         const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(v => turned(s.orientation, v));
         const at = (r, c) => axes.reduce((sum, u, a) => sum + axes.reduce((t, w, b) => t + u[r] * j[a][b] * w[c], 0), 0);
-        return [massOf(world, id), ...s.position, at(0, 0), at(1, 1), at(2, 2), at(0, 1), at(0, 2), at(1, 2), ...s.angularVelocity];
+        return [massOf(world, id), ...s.position, at(0, 0), at(1, 1), at(2, 2), at(0, 1), at(0, 2), at(1, 2), ...s.angularVelocity, ...s.velocity];
     });
     for (const [i, row] of rows(variant, "B").map(r => r.map(Number)).entries()) {
         const distance = b => norm(b.slice(1, 4).map((x, k) => x - row[k + 1])) + Math.abs(b[0] - row[0]);
         const nearest = left.reduce((best, b, k) => (distance(b) < distance(left[best]) ? k : best), 0);
         check("bodies", `${name} body ${i}`, left.splice(nearest, 1)[0], row);
         counts.B++;
+    }
+    const shafts = Array.from({ length: rows(variant, "D").length }, (_, id) => system.train.shaftMotion(id));
+    assert.throws(() => system.train.shaftMotion(shafts.length), RangeError);
+    for (const [i, row] of rows(variant, "D").map(r => r.map(Number)).entries()) {
+        const distance = d => Math.abs(d.inertia - row[0]) + Math.abs(d.speed - row[1]);
+        const nearest = shafts.reduce((best, d, k) => (distance(d) < distance(shafts[best]) ? k : best), 0);
+        const [d] = shafts.splice(nearest, 1);
+        check("shafts", `${name} shaft ${i}`, [d.inertia, d.speed], row);
+        counts.D++;
     }
     for (const [axle, side, x, y, z, omega, torque] of rows(variant, "W").map(r => r.map(Number))) {
         const s = world.state(car.spindles[2 * axle + side]);
@@ -185,6 +194,15 @@ for (const [e, t, ...classes] of rows(12, "P")) {
     }
 }
 assert.equal(powered, 5);
+
+// Without the quirks every part starts with the velocity of the chassis.
+for (const variant of [0, 3]) {
+    const { world, car } = await install(variant, { compiledQuirks: false });
+    const velocity = world.state(car.chassis).velocity;
+    assert.ok(Math.abs(norm(velocity) - SPEED) < 1e-14);
+    for (let id = 0; id < rows(variant, "B").length; id++)
+        assert.ok(norm(world.state(id).velocity.map((x, k) => x - velocity[k])) < 1e-14);
+}
 
 const generic = choice(3)[1];
 const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);

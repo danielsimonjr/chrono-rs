@@ -15,7 +15,8 @@
 #    After Initialize at FRAME with the forward speed 3 m/s (and, for FEDA_Vehicle, SetInitWheelAngVel 5, 6, 7, 8 rad/s):
 #    C  velocity of the chassis body.
 #    B  each body in system order: mass, position, inertia tensor in world axes (xx, yy, zz, xy, xz, yz), angular
-#       velocity.
+#       velocity, velocity.
+#    D  each shaft in system order: inertia, speed.
 #    W  axle, side, spindle position, GetSpindleOmega, maximum torque of the brake.
 #    After a roll of the chassis body by 0.02 rad about the world X axis with 0.3 rad/s, and one update:
 #    S  axle, side, the spring length, deformation and force and the shock length, velocity and force of the getters of
@@ -198,8 +199,10 @@ static void installed_vehicle(ChWheeledVehicle& v) {
         xyz(b->GetPos());
         csv << ',' << J(0, 0) << ',' << J(1, 1) << ',' << J(2, 2) << ',' << J(0, 1) << ',' << J(0, 2) << ',' << J(1, 2);
         xyz(b->GetAngVelParent());
+        xyz(b->GetPosDt());
         csv << '\n';
     }
+    for (const auto& shaft : v.GetSystem()->GetShafts()) row("D") << ',' << shaft->GetInertia() << ',' << shaft->GetPosDt() << '\n';
     for (int a = 0; a < 2; a++)
         for (auto side : {LEFT, RIGHT}) {
             row("W") << ',' << a << ',' << side;

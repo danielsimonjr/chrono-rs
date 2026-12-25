@@ -13722,7 +13722,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // FEDA_Vehicle or Generic_Vehicle of vehicle_models::cars. `options` holds the constructor arguments of
         // twoAxle of createVehicleModels and the start: position, rotation, speed (m/s; 0 for a fixed
         // chassis) and spin (rad/s, front left to rear right; SetInitWheelAngVel). Returns the bodies and wheels, the
-        // limits of the class, and:
+        // limits of the class, and the methods below. Every part starts with the motion of the chassis; compiledQuirks
+        // gives the speed to the chassis body only, as the compiled Initialize does.
         // suspension(axle, side): the spring and shock getters (m, m/s, N; throws for an axle without them)
         // debugLog(): { forces, constraints }, the values that DebugLog prints: per suspension spring and shock its axle,
         //   side, name, length, velocity and force, and per joint its axle and side (null for the steering), name,
@@ -14210,14 +14211,15 @@ function twoAxleCodes(model, options) {
             flag(compiledQuirks), 0];
     }
     check(model === "Generic_Vehicle");
-    const { front, rear, steering, drive, brake, tierodBodies = false, antirollBar = false, fixed = false, ...rest } = options;
+    const { front, rear, steering, drive, brake, tierodBodies = false, antirollBar = false, fixed = false,
+        compiledQuirks = false, ...rest } = options;
     check(Object.keys(rest).length === 0);
     const suspensions = ["doubleWishbone", "doubleWishboneReduced", "solidAxle", "multiLink", "hendricksonPrimaxx",
         "macPhersonStrut", "rigidSuspension", "rigidPinned"];
     return [1, code(front, suspensions), code(rear, suspensions),
         code(steering, ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]),
         code(drive, ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]), code(brake, brakes), flag(tierodBodies),
-        flag(antirollBar), flag(fixed)];
+        flag(antirollBar), flag(fixed) + 2 * flag(compiledQuirks)];
 }
 
 function writeText(wasm, text) {

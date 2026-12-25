@@ -9,7 +9,7 @@ use crate::{
     driveline::ShaftDriveline,
     geometry::CollisionMesh,
     json::Value,
-    math::Frame,
+    math::{Frame, Vec3},
     physics::System,
     powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
@@ -30,6 +30,7 @@ pub struct CarSpec {
     files: BTreeMap<String, String>,
     definition: Definition,
     fixed: bool,
+    compiled_quirks: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +106,7 @@ impl CarSpec {
         manifest: String,
         files: BTreeMap<String, String>,
         fixed: bool,
+        compiled_quirks: bool,
     ) -> Option<Self> {
         let parts = files
             .iter()
@@ -119,6 +121,7 @@ impl CarSpec {
             files,
             definition,
             fixed,
+            compiled_quirks,
         };
         spec.suspension(0)?.steerable().then_some(spec)
     }
@@ -174,8 +177,11 @@ impl CarSpec {
 
     /// `Initialize`: the vehicle with its reference frame at `frame`, the forward speed `speed` (m/s) and the angular
     /// velocities `spin` (rad/s) of the wheels from front left to rear right (`SetInitWheelAngVel`). A fixed chassis
-    /// takes no speed. Every part starts with the motion of the chassis; the C++ gives the speed to the chassis body
-    /// only. None, with the three systems unchanged, for invalid values or parts that do not fit.
+    /// takes no speed. Every part starts with the motion of the chassis. The compiled `Initialize` gives the speed to the
+    /// chassis body only (ChChassis.cpp:160), so that the joints start with a jump in speed; `compiled_quirks` of the
+    /// vehicle gives that start, where the shafts of a driveline on one axle are also at rest and the driveshafts of one
+    /// on two axles turn against the sense that their gears impose (ChShaftsDriveline4WD.cpp:192-201). None, with the three
+    /// systems unchanged, for invalid values or parts that do not fit.
     pub fn install(
         &self,
         (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
@@ -185,6 +191,7 @@ impl CarSpec {
     ) -> Option<Car> {
         self.start_speeds(speed, spin)?;
         let angle = self.max_steering_angle()?;
+        let first = world.bodies().len();
         let car = match &self.definition {
             Definition::Shaft(d) => {
                 let car = d.install(world, train, couplings, frame, speed, spin)?;
@@ -198,13 +205,35 @@ impl CarSpec {
         if self.fixed {
             world.body_mut(car.chassis.body)?.fixed = true;
         }
+        if self.compiled_quirks {
+            for id in (first..world.bodies().len()).filter(|id| *id != car.chassis.body) {
+                world.body_mut(id)?.velocity = Vec3::ZERO;
+            }
+            if let CarLine::Shaft(line) = &car.line {
+                let one_axle = line.branches.len() == 1;
+                if one_axle {
+                    // ChShaftsDriveline2WD sets no speed.
+                    for &id in &line.carriers {
+                        train.shafts[id].speed = 0.;
+                    }
+                }
+                // ChShaftsDriveline4WD.cpp:192-201 divides by the gear ratios, but its gears (lines 119 and 155) have
+                // the negative ratios: the three driveshafts start against the sense that the gears impose.
+                let drive = (!one_axle).then_some(&line.drive);
+                for &id in line.branches.iter().chain(drive) {
+                    let shaft = &mut train.shafts[id];
+                    shaft.speed = if one_axle { 0. } else { -shaft.speed };
+                }
+            }
+        }
         Some(car)
     }
 
     /// `Initialize`, then `InitializePowertrain` with the engine and transmission descriptions: the vehicle that
     /// [WheeledVehicle] steps, started as [WheeledVehicle::install_spinning] starts it. It takes a shaft driveline with
     /// simple brakes, and the powertrains of [WheeledVehicle]: a shaft engine with a shaft transmission, or a simple
-    /// engine with a transmission on maps. None, with the three systems unchanged, for any other parts.
+    /// engine with a transmission on maps. With `compiled_quirks` the shafts of the driveline start at rest there, also those
+    /// of a driveline on two axles, unlike [Self::install]. None, with the three systems unchanged, for any other parts.
     pub fn install_powered(
         &self,
         [engine, transmission]: [&str; 2],
@@ -212,7 +241,6 @@ impl CarSpec {
         frame: Frame,
         speed: f64,
         spin: [f64; 4],
-        compiled_quirks: bool,
     ) -> Option<WheeledVehicle> {
         self.start_speeds(speed, spin)?;
         let parts = self
@@ -234,7 +262,7 @@ impl CarSpec {
             frame,
             speed,
             spin,
-            compiled_quirks,
+            self.compiled_quirks,
         )?;
         if let Some(power) = simple {
             car.initialize_simple_powertrain(power)?;
