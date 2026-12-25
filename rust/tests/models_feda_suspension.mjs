@@ -8,7 +8,9 @@ import { compare, dump, rowsOf, stand } from "./common/installed.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = name => readFile(new URL(name, import.meta.url), "utf8");
-const TOLERANCE = 1e-13, STRUT_TOLERANCE = 1e-12;
+const TOLERANCE = 1e-13;
+// From the compiled state of the sample before, and in a free run of 200 steps, which is a smoke test only.
+const STRUT_TOLERANCES = [5e-14, 1e-12];
 const MODES = [[2, 2], [0, 2], [1, 3], [-3, 3], [7, 2]];
 const models = await createVehicleModels(module);
 const text = await read("models-feda-suspension.csv");
@@ -27,11 +29,12 @@ for (const [a, axle] of ["front", "rear"].entries()) {
 assert.equal(count, text.trim().split("\n").length);
 
 const struts = (await read("models-feda-strut.csv")).trim().split("\n").map(l => l.split(",").map(Number));
-let largest = 0;
+const largest = [0, 0];
 const UNITS = [1, 1, 1e3, 1e3];
 const RUNS = [[0.5, 2500, -1.2], [0.7, 2500, -1.2], [0.66, 300, -8]];
-for (let i = 0; i < 30; i++) {
-    const variant = Math.floor(i / 3), run = i % 3, [length, kg, speed] = RUNS[run], [rideHeight, damperMode] = MODES[variant % 5];
+for (let i = 0; i < 60; i++) {
+    const free = i >= 30 ? 1 : 0;
+    const variant = Math.floor(i % 30 / 3), run = i % 3, [length, kg, speed] = RUNS[run], [rideHeight, damperMode] = MODES[variant % 5];
     const parts = JSON.parse(models.fedaSuspensionJson(variant < 5 ? "front" : "rear", { rideHeight, damperMode }));
     const world = await createSystem(module, [0, 0, -9.81]);
     const ground = world.addBody({ mass: 1, position: [0, 0, 0], fixed: true });
@@ -45,13 +48,16 @@ for (let i = 0; i < 30; i++) {
         const ours = [position[2], velocity[2], world.springState(spring).force, world.springState(shock).force];
         for (const [k, v] of ours.entries()) {
             const error = Math.abs(v - expected[k]) / Math.max(UNITS[k], Math.abs(expected[k]));
-            assert.ok(error <= STRUT_TOLERANCE, `variant ${variant} run ${run} step ${step} column ${k}: ${v} against ${expected[k]}`);
-            largest = Math.max(largest, error);
+            assert.ok(error <= STRUT_TOLERANCES[free], `variant ${variant} run ${run} step ${step} column ${k}: ${v} against ${expected[k]}`);
+            largest[free] = Math.max(largest[free], error);
         }
+        if (free) continue;
+        world.setPosition(mass, [0, 0, expected[0]]);
+        world.setVelocity(mass, [0, 0, expected[1]]);
     }
     assert.equal(step, 200);
 }
 for (const [axle, options] of [["middle", {}], ["front", { damperMode: 0 }], ["front", { damperMode: 1 }], ["rear", { damperMode: 4 }],
     ["front", { rideHeight: 0.5 }], ["front", { rideHeight: NaN }], ["rear", { damperMode: 2 ** 32 + 1 }]])
     assert.throws(() => models.fedaSuspensionJson(axle, options));
-console.log(`${count} rows, largest relative error ${worst.toExponential(1)}; strut ${largest.toExponential(1)}`);
+console.log(`${count} rows, largest relative error ${worst.toExponential(1)}; strut ${largest[0].toExponential(1)}, free run ${largest[1].toExponential(1)}`);

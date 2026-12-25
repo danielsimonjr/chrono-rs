@@ -25,8 +25,10 @@ const TOLERANCE: f64 = 1e-13;
 const RUNS: [[f64; 3]; 3] = [[0.5, 2500., -1.2], [0.7, 2500., -1.2], [0.66, 300., -8.]];
 /// The height [m], the speed [m/s] and the two forces [N] of the moving mass, whose forces pass through zero.
 const UNITS: [f64; 4] = [1., 1., 1e3, 1e3];
-/// Relative to max(unit, |value|) after up to 200 steps without a constraint.
-const STRUT_TOLERANCE: f64 = 1e-12;
+/// Relative to max(unit, |value|) after the ten steps between two samples, from the sample before.
+const STRUT_TOLERANCE: f64 = 5e-14;
+/// The same after up to 200 steps from the first state: the rounding of every step adds to that of the steps before.
+const FREE_RUN_TOLERANCE: f64 = 1e-12;
 
 fn variants() -> impl Iterator<Item = (usize, Axle, i32, i32)> {
     [Axle::Front, Axle::Rear]
@@ -85,7 +87,7 @@ fn every_number_counts() {
                 continue;
             };
             let installed = compare(&dump(&stand, &names), &expected, TOLERANCE).is_err();
-            let moving = || strut(variant, &changed).is_err();
+            let moving = || strut(variant, &changed, false).is_err();
             assert!(installed || moving(), "{axle:?} {ride} {mode}: {place}");
         }
     }
@@ -96,13 +98,14 @@ fn part(text: &str, name: &str) -> String {
     text[start..start + text[start..].find('}').unwrap() + 1].to_owned()
 }
 
-fn strut_system(text: &str, run: usize) -> System {
-    let [length, kg, speed] = RUNS[run];
+// The mass of `run` at a height and a speed.
+fn strut_system(text: &str, run: usize, [height, speed]: [f64; 2]) -> System {
+    let kg = RUNS[run][1];
     let mut world = System::new(Vec3::new(0., 0., -9.81));
     let mut ground = Body::new(1., Vec3::ZERO).unwrap();
     ground.fixed = true;
     let ground = world.add_body(ground);
-    let mut mass = Body::new(kg, Vec3::new(0., 0., length)).unwrap();
+    let mut mass = Body::new(kg, Vec3::new(0., 0., height)).unwrap();
     mass.velocity = Vec3::new(0., 0., speed);
     let mass = world.add_body(mass);
     for name in ["Spring", "Shock"] {
@@ -114,41 +117,52 @@ fn strut_system(text: &str, run: usize) -> System {
     world
 }
 
-/// The largest error over the samples of a variant, or the first one past the tolerance.
-fn strut(variant: usize, text: &str) -> Result<f64, String> {
-    let mut world = strut_system(text, 0);
-    let (mut worst, mut step, mut run) = (0_f64, 0, 0);
-    let samples = include_str!("models-feda-strut.csv").lines().map(|line| {
-        line.split(',')
-            .map(|v| v.parse().unwrap())
-            .collect::<Vec<f64>>()
-    });
-    for row in samples.filter(|r| r[0] == variant as f64) {
-        if row[1] as usize != run {
-            run = row[1] as usize;
-            (world, step) = (strut_system(text, run), 0);
-        }
-        while step < row[2] as usize {
-            world.step(1e-3).map_err(|e| format!("{e:?}"))?;
-            step += 1;
-        }
-        let body = world.body(1).unwrap();
-        let force = |id| world.spring_state(id).map(|s| s.force);
-        let ours = [
-            body.position.z,
-            body.velocity.z,
-            force(0).ok_or("no spring force")?,
-            force(1).ok_or("no shock force")?,
-        ];
-        for ((a, b), unit) in ours.iter().zip(&row[3..]).zip(UNITS) {
-            let error = (a - b).abs() / b.abs().max(unit);
-            if error > STRUT_TOLERANCE || error.is_nan() {
-                return Err(format!("run {run} step {step}: {ours:?} against {row:?}"));
+/// The largest error over the samples of a variant, or the first one past the tolerance. Each sample starts from the
+/// compiled state of the sample before, or in a free run from the state of the port.
+fn strut(variant: usize, text: &str, free: bool) -> Result<f64, String> {
+    let tolerance = if free {
+        FREE_RUN_TOLERANCE
+    } else {
+        STRUT_TOLERANCE
+    };
+    let samples: Vec<Vec<f64>> = include_str!("models-feda-strut.csv")
+        .lines()
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let (mut worst, mut count) = (0_f64, 0);
+    for (run, [length, _, speed]) in RUNS.into_iter().enumerate() {
+        let mut start = [length, speed];
+        let key = [variant as f64, run as f64];
+        for (sample, row) in samples.iter().filter(|r| r[..2] == key).enumerate() {
+            assert_eq!(row[2], 10. * (sample + 1) as f64);
+            let mut world = strut_system(text, run, start);
+            for _ in 0..10 {
+                world.step(1e-3).map_err(|e| format!("{e:?}"))?;
             }
-            worst = worst.max(error);
+            let body = world.body(1).unwrap();
+            let force = |id| world.spring_state(id).map(|s| s.force);
+            let ours = [
+                body.position.z,
+                body.velocity.z,
+                force(0).ok_or("no spring force")?,
+                force(1).ok_or("no shock force")?,
+            ];
+            for ((a, b), unit) in ours.iter().zip(&row[3..]).zip(UNITS) {
+                let error = (a - b).abs() / b.abs().max(unit);
+                if error > tolerance || error.is_nan() {
+                    return Err(format!("run {run}: {ours:?} against {row:?}"));
+                }
+                worst = worst.max(error);
+            }
+            start = if free {
+                [ours[0], ours[1]]
+            } else {
+                [row[3], row[4]]
+            };
+            count += 1;
         }
     }
-    assert_eq!((step, run), (200, 2));
+    assert_eq!(count, 60);
     Ok(worst)
 }
 
@@ -156,15 +170,27 @@ fn strut(variant: usize, text: &str) -> Result<f64, String> {
 fn air_spring_and_shocks_match_the_steps_of_cpp() {
     for (variant, axle, ride, mode) in variants() {
         let text = suspension_json(axle, ride, mode).unwrap();
-        let error = strut(variant, &text).unwrap_or_else(|e| panic!("{axle:?} {ride} {mode}: {e}"));
+        let error =
+            strut(variant, &text, false).unwrap_or_else(|e| panic!("{axle:?} {ride} {mode}: {e}"));
         eprintln!("strut {axle:?} {ride} {mode}: largest error {error:.1e}");
+    }
+}
+
+/// A smoke test of 200 steps from the first state only.
+#[test]
+fn a_free_run_of_the_strut_stays_near_cpp() {
+    for (variant, axle, ride, mode) in variants() {
+        let text = suspension_json(axle, ride, mode).unwrap();
+        let error =
+            strut(variant, &text, true).unwrap_or_else(|e| panic!("{axle:?} {ride} {mode}: {e}"));
+        eprintln!("free run {axle:?} {ride} {mode}: largest error {error:.1e}");
     }
 }
 
 /// 0.16 m below the free length the air spring is closed: the step fails and changes nothing.
 #[test]
 fn a_closed_air_spring_fails_the_step() {
-    let mut world = strut_system(&suspension_json(Axle::Front, 2, 2).unwrap(), 0);
+    let mut world = strut_system(&suspension_json(Axle::Front, 2, 2).unwrap(), 0, [0.5, -1.2]);
     world.body_mut(1).unwrap().position.z = 0.44;
     let before = world.checkpoint().unwrap();
     assert!(world.step(1e-3).is_err());
