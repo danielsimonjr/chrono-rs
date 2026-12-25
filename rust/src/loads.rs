@@ -125,4 +125,7 @@ mod node;
 pub use link::LinkLoad;
 pub use node::{node_force, node_pair_loads, NodeBushing, NodeSpring};
 mod relative;
+mod step;
 use relative::relative;
+pub(crate) use step::{add_custom_load_terms, apply_custom_loads};
+pub use step::{SystemLoad, MAX_SYSTEM_LOADS};

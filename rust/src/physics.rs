@@ -1176,6 +1176,8 @@ pub struct System {
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
+    /// Custom loads of a ChLoadContainer (ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia) on body ids.
+    pub(crate) custom_loads: Vec<crate::loads::SystemLoad>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
     scm: Option<crate::scm::Grid>,
@@ -1261,6 +1263,7 @@ impl System {
             loads: Vec::new(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
+            custom_loads: Vec::new(),
             trial_plastic: Vec::new(),
             scm: None,
             wheels: Vec::new(),
@@ -2451,6 +2454,8 @@ impl System {
             let fixed = [bodies[mount.a].fixed, bodies[mount.b].fixed];
             stiffness.add([mount.a, mount.b], fixed, &terms);
         }
+        crate::loads::add_custom_load_terms(&self.custom_loads, bodies, dt, &mut stiffness)
+            .ok_or(Error::InvalidBody)?;
         Ok((!stiffness.is_empty()).then_some(stiffness))
     }
 
@@ -2722,6 +2727,8 @@ impl System {
             let plastic = mount.apply(&mut self.next).ok_or(Error::InvalidBody)?;
             self.trial_plastic.push(plastic);
         }
+        crate::loads::apply_custom_loads(&self.custom_loads, &mut self.next)
+            .ok_or(Error::InvalidBody)?;
         for spring in &self.springs {
             spring.apply(&mut self.next, &self.bodies);
         }
