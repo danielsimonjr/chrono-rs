@@ -2228,6 +2228,20 @@ impl System {
         Ok(())
     }
 
+    /// Change the law of a rotational spring and keep its rest angle and turns: zero coefficients give no torque, as
+    /// `ChLinkBase::SetDisabled(true)`. False, with the system unchanged, for an unknown index or an invalid value.
+    pub(crate) fn set_torsion_law(
+        &mut self,
+        id: usize,
+        stiffness: f64,
+        damping: f64,
+        preload: f64,
+    ) -> bool {
+        self.torsion
+            .get_mut(id)
+            .is_some_and(|link| link.set_law(stiffness, damping, preload))
+    }
+
     /// Generic suspension springs use the Chrono RSDA angle convention
     /// even if the joint permits the two spring frames to tilt.
     pub(crate) fn add_suspension_rsda(
