@@ -52,7 +52,7 @@ function options(r, shape, first, patch = false) {
         viscosityMethod: crm ? "artificialBilateral" : "artificialUnilateral", artificialViscosity: crm ? 0.5 : 0.03,
         densityDelta: crm ? null : 0.1, epsMinDistance: 0.01, gravity: [0, 0, crm ? -9.81 : -9.8], freeSurfaceThreshold: 2.4,
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
-        granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
+        granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7, mccVLambda: 1.8 },
         integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
         // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
         // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.

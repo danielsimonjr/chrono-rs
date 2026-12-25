@@ -10215,7 +10215,11 @@ const { loads: [{ force, torque }] } = run.state();  // N, N m about the body po
 
 `viscosityMethod` is "laminar", or "artificialUnilateral" for a granular problem, by default. The settings that
 CheckSPHParameters refuses are errors: a granular problem with the laminar viscosity or the implicit scheme, a fluid with
-the bilateral viscosity, and Cam-Clay parameters without `mccLambda > mccKappa > 0`, `mccM > 0` and `mccVLambda > 0`.
+the bilateral viscosity, and Cam-Clay parameters without `mccLambda > mccKappa > 0`, `mccM > 0` and `mccVLambda > 0`. So is
+`mu2 < muS` for mu(I) (SetElasticSPH). The free-surface threshold (2.4), the shifting coefficients and the elastic and mu(I)
+parameters default to those of SPHParameters and ElasticMaterialProperties. Other defaults differ from SPHParameters: `h` is
+the spacing (there 1.2 times it), without shifting (XSPH), artificial viscosity (0.02) and delta-SPH (0.1), Tait equation of
+state (isothermal), and M = 1, kappa = 0.01 and lambda = 0.05 for Cam-Clay (zeros, which CheckSPHParameters refuses).
 
 `CrmTerrain::advance` (Advance: `FsiSystem::step` of the coupled system), `register_vehicle` (RegisterVehicle: an
 `fsi::MbdAdvance` closure that advances the vehicle), `set_active_domain` (SetActiveDomain with SetFreeFlowDuration on

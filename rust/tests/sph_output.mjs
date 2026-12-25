@@ -144,11 +144,18 @@ for (const integrator of ["rk2", "implicit"]) {
         all.slice(0, state.fluid).filter(i => at(i)[2] < low + 0.02));
     for (const size of [[-1, 1, 1], [1, NaN, 1], [1, 1]]) assert.throws(() => run.findParticlesInBox({ size }));
     assert.throws(() => run.findParticlesInBox({ size: [1, 1, 1] }, "WALLS"));
-    // GetFreeSurfaceFlags: the open top layer of the full tank; the implicit scheme does not compute the flags.
-    const flags = run.freeSurfaceFlags(), high = Math.max(...all.slice(0, state.fluid).map(i => at(i)[2]));
-    assert.equal(flags.length, state.markers.length);
+    // GetFreeSurfaceFlags: this tank has a lid, so no particle is near a free surface.
+    assert.deepEqual(run.freeSurfaceFlags(), all.map(() => false));
     assert.throws(() => run.freeSurfaceFlags("WALLS"));
-    if (integrator === "implicit") assert.ok(flags.every(f => !f));
-    else assert.deepEqual(flags, all.map(i => i < state.fluid && at(i)[2] > high - 0.02));
+}
+// The open tank: the top layer, also for the FLUID group alone; the implicit scheme does not compute the flags.
+for (const integrator of ["euler", "rk2", "implicit"]) {
+    const run = await createSphRun(source, { spacing: 0.05, h: 0.06, integrator, implicit: { maxIter: 20 }, box: { size: [0.2, 0.2, 0.2], sides: 47 } });
+    assert.ok(run.freeSurfaceFlags().every(f => !f));
+    run.step(1e-4);
+    const { markers, fluid } = run.state(), high = Math.max(...markers.slice(0, fluid).map(m => m.position[2]));
+    const top = markers.map((m, i) => integrator !== "implicit" && i < fluid && m.position[2] > high - 0.02);
+    assert.deepEqual(run.freeSurfaceFlags(), top);
+    assert.deepEqual(run.freeSurfaceFlags("FLUID"), top.slice(0, fluid));
 }
 console.log(`sph_output: ${checks} rows and ${files} files equal`);
