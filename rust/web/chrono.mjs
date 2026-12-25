@@ -34044,10 +34044,13 @@ export async function readFfrfComponent(source, { name = "component.json", text 
 // ChFfrfBody of ChFfrfBody.h with ChFfrfHistoryWriter: the floating-frame body of the reduced model held by a
 // component document (name, text as for readFfrfComponent) in a system with the given gravity. step(dt) advances it
 // with EULER_IMPLICIT_LINEARIZED, as DoStepDynamics does with a direct solver. Frames are { position, rotation: wxyz };
-// the state is { time, x, v, a, reactions } in the order of the C++ state vector. Throws with the C++ message.
-export async function createFfrfBody(source, { name = "component.json", text, gravity = [0, 0, 0] }) {
+// the state is { time, x, v, a, reactions } in the order of the C++ state vector. now() reads a monotonic clock in
+// nanoseconds (BigInt) for the timed evaluations. Throws with the C++ message.
+export async function createFfrfBody(source, { name = "component.json", text, gravity = [0, 0, 0],
+    now = () => BigInt(Math.trunc(performance.now() * 1e6)) }) {
     const bytes = [name, text].map(b => typeof b === "string" ? new TextEncoder().encode(b) : b);
-    check(bytes.every(b => b instanceof Uint8Array) && bytes[0].length <= 4096 && bytes[1].length <= 4 << 20 && gravity?.length === 3);
+    check(bytes.every(b => b instanceof Uint8Array) && bytes[0].length <= 4096 && bytes[1].length <= 4 << 20 && gravity?.length === 3 &&
+        typeof now === "function");
     const wasm = await instantiate(source);
     const fail = () => { throw new Error(readText(wasm, wasm.ffrf_reduction_error())); };
     const joined = new Uint8Array(bytes[0].length + bytes[1].length);
@@ -34055,8 +34058,8 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
     joined.set(bytes[1], bytes[0].length);
     writeBytes(wasm, joined);
     if (wasm.ffrf_component_read(bytes[0].length, bytes[1].length) === 0 || wasm.ffrf_body_create() === 0 || !wasm.ffrf_body_gravity(...gravity)) fail();
-    const field = (index, stiffness = false) => {
-        const count = wasm.ffrf_body_get(index, stiffness);
+    const field = index => {
+        const count = wasm.ffrf_body_get(index);
         if (count === 0 && wasm.ffrf_reduction_error() !== 0) fail();
         return count === 0 ? [] : Array.from(geometryResult(wasm, count));
     };
@@ -34066,6 +34069,13 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
         return [...position, ...rotation];
     };
     const action = kind => { if (!wasm.ffrf_body_action(kind)) fail(); };
+    const residual = (applied, c) => {
+        check(Number.isFinite(c));
+        const count = wasm.ffrf_body_residual(applied, c);
+        if (count === 0) fail();
+        return Array.from(geometryResult(wasm, count));
+    };
+    let timed = false;
     return {
         numCoordinatesModal, numCoordinates, numPositions, numVelocities,
         // Gravity of the system.
@@ -34112,17 +34122,42 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
             check(Number.isFinite(dt) && (recoverySpeed === null || (typeof recoverySpeed === "number" && !Number.isNaN(recoverySpeed))));
             if (!wasm.ffrf_body_step(dt, recoverySpeed ?? -1)) fail();
         },
+        // SetForce and SetTorque of boundary node index: force in absolute axes, torque (nodes with rotations) in node
+        // axes. The load acts until it is changed.
+        setBoundaryLoad(index, { force = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+            check(Number.isInteger(index) && index >= 0 && index < 170);
+            if (!wasm.ffrf_body_load(index, ...vector(force), ...vector(torque))) fail();
+        },
+        // IntLoadResidual_F times c: the generalized forces with the loads on the boundary nodes, in solver order.
+        loadResidualF(c = 1) { return residual(0, c); },
+        // IntLoadResidual_F_applied times c: the loads on the boundary nodes only.
+        loadResidualFApplied(c = 1) { return residual(1, c); },
         // Evaluate: the terms of ChFfrfBody::Evaluation at the state (matrices row-major).
         evaluate(withStiffness = false) {
+            let more = 1;
+            for (let start = true; more === 1; start = false) {
+                const ns = timed ? BigInt(now()) : 0n;
+                check(ns >= 0n && ns < 1n << 64n);
+                more = wasm.ffrf_body_evaluate(withStiffness, start, ns);
+            }
+            if (more === 0) fail();
             const names = ["q", "qd", "z", "conv", "force", "constraint", "constraintRate", "R", "B", "Mz", "mass", "jac", "stiffness"];
-            return Object.fromEntries(names.map((n, i) => [n, field(i, withStiffness)]));
+            return Object.fromEntries(names.map((n, i) => [n, field(i)]));
         },
         // GetLocalSpeed.
         localSpeed() { return field(13); },
-        // GetEvaluationStatistics: { requests, evaluations, tangents }.
-        evaluationStatistics() { const [requests, evaluations, tangents] = field(14); return { requests, evaluations, tangents }; },
-        // ResetEvaluationStatistics.
-        resetEvaluationStatistics() { action(0); },
+        // GetEvaluationStatistics: the counts, and the seconds of the parts of evaluate() while they are timed.
+        evaluationStatistics() {
+            const [requests, evaluations, tangents, lookup, mapping, invariants, projection, tangent] = field(14);
+            return { requests, evaluations, tangents, lookup, mapping, invariants, projection, tangent };
+        },
+        // ResetEvaluationStatistics; timeEvaluation times evaluate() with the clock now() until the next reset. The
+        // evaluations inside step() are counted and not timed.
+        resetEvaluationStatistics({ timeEvaluation = false } = {}) {
+            check(typeof timeEvaluation === "boolean");
+            action(timeEvaluation ? 6 : 0);
+            timed = timeEvaluation;
+        },
         // ForceToRest.
         forceToRest() { action(1); },
         // GetFrame.
