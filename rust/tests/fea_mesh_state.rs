@@ -272,3 +272,19 @@ fn surfaces_keep_their_faces_and_refuse_others() {
     mesh.clear_elements();
     assert!(mesh.mesh_surfaces().is_empty());
 }
+
+/// The contact boxes belong to nodes, so they go with the nodes; a mesh that is built again steps.
+#[test]
+fn cleared_nodes_take_their_contact_boxes_along() {
+    let mut mesh = mesh();
+    mesh.set_contact(settings()).unwrap();
+    let material = ContactMaterial::default();
+    mesh.add_contact_box(0, [0.1; 3], material).unwrap();
+    mesh.add_node_cloud(&[1, 2], 0.005, material).unwrap();
+    mesh.clear_nodes();
+    let node = mesh.add_node(&[0., 0., 1.], &[0.; 3], false).unwrap();
+    mesh.set_node_mass(node, 1., [[0.; 3]; 3]).unwrap();
+    mesh.set_gravity([0., 0., -10.]).unwrap();
+    mesh.step_chrono_implicit(1e-3).unwrap();
+    assert!((mesh.node(node).unwrap().1[2] + 1e-2).abs() < 1e-15);
+}

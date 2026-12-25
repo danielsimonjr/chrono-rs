@@ -347,3 +347,26 @@ fn a_contact_carries_the_weight_of_a_mesh() {
         assert!((force - weight).abs() < 1e-4 * weight, "{solver:?} {force}");
     }
 }
+
+/// A step refuses a link whose node was cleared, and leaves the system as it was; without its links an empty mesh steps.
+#[test]
+fn a_cleared_mesh_of_a_system_is_refused_or_steps() {
+    let rows = csv::rows(include_str!("fea-mixed-step.csv"));
+    let (mut world, mesh, _) = scene(&rows);
+    world.step(1e-3).unwrap();
+    world.mesh_mut(mesh).unwrap().clear_elements();
+    world.mesh_mut(mesh).unwrap().clear_nodes();
+    let before = (world.time(), world.bodies()[0].position);
+    assert!(world.step(1e-3).is_err());
+    assert_eq!(world.step_failure(), Some(StepFailure::Mesh(mesh)));
+    assert_eq!((world.time(), world.bodies()[0].position), before);
+
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    let (tetrahedron, _) = tetra(1.);
+    let mesh = world.add_mesh(tetrahedron).unwrap();
+    let body = Body::new(1., Vec3::ZERO).unwrap();
+    let body = world.add_body(body);
+    world.mesh_mut(mesh).unwrap().clear_nodes();
+    world.step(1e-3).unwrap();
+    assert!((world.bodies()[body].velocity.z + 1e-2).abs() < 1e-14);
+}

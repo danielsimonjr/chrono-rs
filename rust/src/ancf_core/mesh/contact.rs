@@ -117,6 +117,12 @@ impl Contacts {
         self.manifolds.clear();
         self.reports.clear();
     }
+
+    /// Remove the boxes too, whose nodes are gone.
+    pub(super) fn clear_shapes(&mut self) {
+        self.clear_clouds();
+        self.boxes.clear();
+    }
 }
 
 /// What one step adds: generalised forces by node (force, torque in the node frame), the next manifolds and reports.

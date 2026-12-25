@@ -68,10 +68,13 @@ impl<E: Element> Mesh<E> {
         self.clear_contact_surfaces();
     }
 
-    /// Remove the nodes with all that refers to them: elements, contact surfaces, links and body loads (`ClearNodes`).
+    /// Remove the nodes with all that refers to them: elements, contact surfaces and boxes, links and body loads (`ClearNodes`).
     /// Chrono keeps the links and loads of a removed node in the system.
     pub fn clear_nodes(&mut self) {
         self.clear_elements();
+        if let Some(c) = &mut self.contact {
+            c.clear_shapes();
+        }
         self.nodes.clear();
         self.links.clear();
         self.reactions.clear();
