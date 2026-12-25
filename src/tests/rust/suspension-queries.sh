@@ -215,6 +215,8 @@ static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
     hardpoints<ChMultiLink>(s, id, csv);
     hardpoints<ChSemiTrailingArm>(s, id, csv);
     hardpoints<ChSingleWishbone>(s, id, csv);
+    hardpoints<ChSolidThreeLinkAxle>(s, id, csv);
+    hardpoints<ChSolidBellcrankThreeLinkAxle>(s, id, csv);
     // ChThreeLinkIRS::LogHardpointLocations reads past the end of its nine names: print its fourteen points here.
     if (auto p = dynamic_cast<ChThreeLinkIRS*>(s)) {
         const char* names[] = {"SPINDLE", "TA_CM", "UL_CM", "LL_CM", "TA_C", "TA_S", "UL_C",

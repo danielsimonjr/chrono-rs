@@ -94,7 +94,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/m113/sprocket | 3 | 69 | 1 | 9 | 59 | 98.3% |
 | src/chrono_models/vehicle/m113/track_assembly | 4 | 17 | 5 | 0 | 12 | 70.6% |
 | src/chrono_models/vehicle/m113/track_shoe | 4 | 76 | 24 | 4 | 48 | 66.7% |
-| src/chrono_models/vehicle/man | 17 | 202 | 125 | 6 | 71 | 36.2% |
+| src/chrono_models/vehicle/man | 17 | 202 | 95 | 6 | 101 | 51.5% |
 | src/chrono_models/vehicle/man/powertrain | 8 | 28 | 0 | 0 | 28 | 100.0% |
 | src/chrono_models/vehicle/man/suspension | 5 | 119 | 0 | 5 | 114 | 100.0% |
 | src/chrono_models/vehicle/man/tire | 3 | 24 | 8 | 0 | 16 | 66.7% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 3086 | 4335 | 23444 | 88.4% |
+| **All folders** | 1528 | 30865 | 3056 | 4335 | 23474 | 88.5% |
 
 ## Entries by header
 
@@ -1025,7 +1025,7 @@ item or a test that never names the item.
 | [MAN_10t.h](MAN_10t.h.tsv) | 33 | 32 | 1 | 0 | 32 / 1 / 0 | 32 / 1 / 0 | 32 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [MAN_10t_Chassis.h](MAN_10t_Chassis.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [MAN_10t_RotaryArm2.h](MAN_10t_RotaryArm2.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
-| [MAN_10t_Vehicle.h](MAN_10t_Vehicle.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [MAN_10t_Vehicle.h](MAN_10t_Vehicle.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t.h](MAN_5t.h.tsv) | 32 | 31 | 1 | 0 | 31 / 1 / 0 | 31 / 1 / 0 | 31 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [MAN_5t_BrakeShafts.h](MAN_5t_BrakeShafts.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_BrakeSimple.h](MAN_5t_BrakeSimple.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1034,11 +1034,11 @@ item or a test that never names the item.
 | [MAN_5t_RotaryArm.h](MAN_5t_RotaryArm.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_SimpleDriveline.h](MAN_5t_SimpleDriveline.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_SimpleDrivelineXWD.h](MAN_5t_SimpleDrivelineXWD.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [MAN_5t_Vehicle.h](MAN_5t_Vehicle.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [MAN_5t_Vehicle.h](MAN_5t_Vehicle.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_Wheel.h](MAN_5t_Wheel.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [MAN_7t.h](MAN_7t.h.tsv) | 33 | 32 | 1 | 0 | 32 / 1 / 0 | 32 / 1 / 0 | 32 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [MAN_7t_Chassis.h](MAN_7t_Chassis.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
-| [MAN_7t_Vehicle.h](MAN_7t_Vehicle.h.tsv) | 11 | 10 | 1 | 0 | 10 / 1 / 0 | 10 / 1 / 0 | 10 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [MAN_7t_Vehicle.h](MAN_7t_Vehicle.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_AutomaticTransmissionSimple.h](MAN_5t_AutomaticTransmissionSimple.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_AutomaticTransmissionSimpleMap.h](MAN_5t_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [MAN_5t_EngineSimple.h](MAN_5t_EngineSimple.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 3086 | 4335 | 23444 | 2657 / 4340 / 23868 | 2904 / 4367 / 23594 | 2908 / 4367 / 23590 | 90.0% | 89.0% | 89.0% |
+| **All reviewed declarations** | 30865 | 3056 | 4335 | 23474 | 2627 / 4340 / 23898 | 2874 / 4367 / 23624 | 2878 / 4367 / 23620 | 90.1% | 89.2% | 89.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

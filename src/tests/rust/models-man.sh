@@ -50,6 +50,13 @@
 #    [N.m], the two steering links xyz [m] (zero for none), then for four axles
 #    (zero for none) the left and right spindle xyz [m] and the left and right
 #    axle shaft speed [rad/s] (54 columns).
+#  - man-hardpoints.csv: what LogHardpointLocations prints for variants 0, 2 and
+#    6 (simple brakes, 4WD): variant, axle, point, name, xyz [m].
+#  - man-debug-log.csv: what DebugLog prints of the springs and shocks of the same
+#    variants after every body is stopped, the chassis body moved by (0.01, 0.02,
+#    -0.06) m and given (0.1, 0.2, -0.4) m/s and (0.05, -0.1, 0.02) rad/s: variant, row, axle title, side, name,
+#    length [m], force [N]. DebugLog visits the first two axles only and titles
+#    the second one "Rear" (MAN_7t_Vehicle.cpp, MAN_10t_Vehicle.cpp).
 # The build needs Chrono_vehicle; the model sources are compiled here.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
@@ -285,7 +292,9 @@ cat > "$tmp/vehicles.cpp" <<'CPP'
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <typeinfo>
 #include "models-doc.h"
@@ -293,6 +302,7 @@ cat > "$tmp/vehicles.cpp" <<'CPP'
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeShafts.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeSimple.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/ChSolidBellcrankThreeLinkAxle.h"
 #include "chrono_models/vehicle/man/MAN_10t_Vehicle.h"
 #include "chrono_models/vehicle/man/MAN_5t_Vehicle.h"
 #include "chrono_models/vehicle/man/MAN_7t_Vehicle.h"
@@ -316,23 +326,59 @@ static std::string cls(const std::shared_ptr<P>& p) {
     return s.substr(s.rfind(':') + 1);
 }
 
-// Whether a link joins the steering link to a body of the named suspension:
-// the steering index of the axle, which ChAxle does not keep.
-static bool steered(ChSystem& sys, const ChSteering& steering, const std::string& suspension) {
-    const ChBody* link = steering.GetSteeringLink().get();
-    auto in = [&](ChBodyFrame* f) {
-        auto* b = dynamic_cast<ChBody*>(f);
-        return b && b != link && b->GetName().rfind(suspension + "_", 0) == 0;
-    };
-    for (const auto& l : sys.GetLinks()) {
-        auto* c = dynamic_cast<ChLink*>(l.get());
-        if (c && ((c->GetBody1() == link && in(c->GetBody2())) || (c->GetBody2() == link && in(c->GetBody1()))))
-            return true;
-    }
-    return false;
+// Whether the drag link of the suspension hangs on the steering link: the
+// steering index of the axle, which ChAxle does not keep.
+static bool steered(const ChSuspension& suspension, const ChSteering& steering) {
+    const auto* axle = dynamic_cast<const ChSolidBellcrankThreeLinkAxle*>(&suspension);
+    const auto* link = steering.GetSteeringLink().get();
+    return axle && (axle->m_sphericalDraglink->GetBody1() == link || axle->m_sphericalDraglink->GetBody2() == link);
 }
 
-static std::ofstream table, csv;
+// What a method writes to std::cout, with 17 digits.
+template <class F>
+static std::string printed(F&& call) {
+    std::stringstream text;
+    text << std::setprecision(17);
+    auto* old = std::cout.rdbuf(text.rdbuf());
+    const auto digits = std::cout.precision(17);
+    call();
+    std::cout.rdbuf(old);
+    std::cout.precision(digits);
+    return text.str();
+}
+
+// LogHardpointLocations: a title per axle, then "   NAME  x  y  z" per point.
+static void hardpoint_rows(std::ostream& out, int vehicle, const std::string& text) {
+    std::stringstream lines(text);
+    int axle = -1, point = 0;
+    for (std::string line; std::getline(lines, line);) {
+        std::stringstream in(line);
+        std::string name, x, y, z;
+        if (line.rfind("----", 0) == 0) {
+            axle++;
+            point = 0;
+        } else if (in >> name >> x >> y >> z) {
+            out << vehicle << ',' << axle << ',' << point++ << ',' << name << ',' << x << ',' << y << ',' << z << '\n';
+        }
+    }
+}
+
+// DebugLog: "Front Left  Spring     Length: 0.3 m, Force: 1000 N" per spring and shock.
+static void force_rows(std::ostream& out, int vehicle, const std::string& text) {
+    std::stringstream lines(text);
+    int row = 0;
+    for (std::string line; std::getline(lines, line);) {
+        if (line.find(" Length: ") == std::string::npos)
+            continue;
+        std::stringstream in(line);
+        std::string axle, side, name, word, length, force;
+        in >> axle >> side >> name >> word >> length >> word >> word >> force;
+        out << vehicle << ',' << row++ << ',' << axle << ',' << side << ',' << name << ',' << length << ',' << force
+            << '\n';
+    }
+}
+
+static std::ofstream table, csv, points, forces;
 static int variant = 0;
 
 static void push(const ChVector3d& x) {
@@ -358,7 +404,7 @@ static void record(const std::string& name, V& v) {
         d.s(k + "Suspension Input File", cls(a->m_suspension));
         d.v3(k + "Suspension Location", a->m_suspension->GetRelPosition());
         for (size_t s = 0; s < steerings.size(); s++)
-            if (steered(*v.GetSystem(), *steerings[s], a->m_suspension->GetName()))
+            if (steered(*a->m_suspension, *steerings[s]))
                 d.n(k + "Steering Index", (double)s);
         d.s(k + "Left Wheel Input File", cls(a->GetWheels().at(0)));
         d.s(k + "Right Wheel Input File", cls(a->GetWheels().at(1)));
@@ -398,7 +444,7 @@ static void record(const std::string& name, V& v) {
         mass += b->GetMass();
     if (v.GetNumberAxles() != axles.size())
         throw std::runtime_error("axle count");
-    csv << variant++ << ',' << v.GetNumberAxles() << ',' << v.GetMass() << ',' << mass;
+    csv << variant << ',' << v.GetNumberAxles() << ',' << v.GetMass() << ',' << mass;
     push(v.GetChassisBody()->GetFrameCOMToAbs().GetPos());
     csv << ',' << v.GetWheelbase() << ',' << v.GetMinTurningRadius() << ',' << v.GetMaxSteeringAngle();
     for (size_t i = 0; i < 4; i++)
@@ -414,12 +460,30 @@ static void record(const std::string& name, V& v) {
             csv << ',' << (has ? axles[i]->m_suspension->GetAxleSpeed(side) : 0.0);
     }
     csv << '\n';
+    // The logs do not depend on the brakes and the driveline. The springs are at
+    // rest after Initialize: drop and turn the chassis over its axles.
+    if (kind == 0 && name.find("WD") == std::string::npos) {
+        hardpoint_rows(points, variant, printed([&] { v.LogHardpointLocations(); }));
+        auto chassis = v.GetChassisBody();
+        for (const auto& b : v.GetSystem()->GetBodies()) {
+            b->SetPosDt(VNULL);
+            b->SetAngVelParent(VNULL);
+        }
+        chassis->SetPos(chassis->GetPos() + ChVector3d(0.01, 0.02, -0.06));
+        chassis->SetPosDt(ChVector3d(0.1, 0.2, -0.4));
+        chassis->SetAngVelParent(ChVector3d(0.05, -0.1, 0.02));
+        v.GetSystem()->Update();
+        force_rows(forces, variant, printed([&] { v.DebugLog(OUT_SPRINGS | OUT_SHOCKS); }));
+    }
+    variant++;
 }
 
 int main(int, char** argv) {
     const std::string dir = argv[1];
     table.open(dir + "/vehicles.tsv");
     csv.open(dir + "/man-vehicles.csv");
+    points.open(dir + "/man-hardpoints.csv");
+    forces.open(dir + "/man-debug-log.csv");
     csv << std::setprecision(17);
     const auto nsc = ChContactMethod::NSC;
     const auto none = CollisionType::NONE;
@@ -437,7 +501,7 @@ int main(int, char** argv) {
             man::MAN_10t_Vehicle v(false, brake, nsc, none, all);
             record(std::string("MAN_10t_Vehicle") + (all ? "_8WD" : "") + (brake == BrakeType::SHAFTS ? "_Shafts" : ""), v);
         }
-    if (!table || !csv)
+    if (!table || !csv || !points || !forces)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP

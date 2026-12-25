@@ -14279,6 +14279,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             vehicle.minTurningRadius = minTurningRadius;
             vehicle.maxSteeringAngle = Number.isNaN(maxSteeringAngle) ? null : maxSteeringAngle;
             vehicle.driven = data.slice(offset);
+            // The handles of the axles for suspensionQuery, suspensionViolations, suspensionHardpoints and the other
+            // suspension functions, null once a world holds more than 64 suspensions.
+            const first = wasm.suspension_kept();
+            vehicle.suspensions = first < 0 ? null : Array.from({ length: n }, (_, i) => first + i);
             return vehicle;
         }
         let line;

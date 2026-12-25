@@ -464,6 +464,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 values.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid validation state row");
             continue;
         }
+        if (name === "models-man-hardpoints" || name === "models-man-debug-log") {
+            // The printed names among the numbers: the point, or the axle title, side and spring-damper.
+            const [from, to] = name.endsWith("log") ? [2, 5] : [3, 4];
+            assert.ok(fields.every((x, i) => i >= from && i < to ? /^[A-Za-z_]+$/.test(x)
+                : x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;

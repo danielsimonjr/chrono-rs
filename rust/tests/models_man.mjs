@@ -7,6 +7,9 @@
 // masses of all bodies and mounts the springs and shocks between their hardpoints.
 // Forces: the Spring and Shock objects of the description are installed by addTsda between a fixed body and a
 // free body at the sampled length, moving apart at the sampled speed; springState gives the force.
+// Vehicles: MAN_5t_Vehicle, MAN_7t_Vehicle and MAN_10t_Vehicle with each brake type and driveline, installed by
+// addMultiAxleVehicle and addXwdVehicle, against models-man-vehicles.csv; LogHardpointLocations and DebugLog through
+// suspensionHardpoints, suspensionQuery and suspensionViolations of the installed axles.
 // Tolerance, declared before the comparison: 3e-15 relative to max(1, |value|), where the largest measured
 // difference is 3.1e-16; the description exact.
 import assert from "node:assert/strict";
@@ -93,4 +96,103 @@ const spring = JSON.parse(models.json(classes[0])).Spring;
 for (const change of [{ "Spring Coefficient": undefined }, { "Quadratic Spring Coefficient": -1 },
     { "Spring Coefficient": undefined, "Spring Curve Data": [[0, 0], [1, 1]] }])
     await assert.rejects(install({ ...spring, ...change }, 0.5, 0), RangeError);
+
+// The vehicle classes in the order of the generator, with their number of axles.
+const vehicles = [["MAN_5t_Vehicle", 2], ["MAN_5t_Vehicle_Shafts", 2], ["MAN_7t_Vehicle", 3],
+    ["MAN_7t_Vehicle_Shafts", 3], ["MAN_7t_Vehicle_6WD", 3], ["MAN_7t_Vehicle_6WD_Shafts", 3], ["MAN_10t_Vehicle", 4],
+    ["MAN_10t_Vehicle_Shafts", 4], ["MAN_10t_Vehicle_8WD", 4], ["MAN_10t_Vehicle_8WD_Shafts", 4]];
+const table = await read("models-man-vehicles.csv");
+assert.equal(table.length, vehicles.length);
+// Relative to max(1, |value|), as in models_man.rs.
+const bounds = { mass: 4e-15, position: 7e-15, speed: 1.5e-15, length: 3e-15, force: 7e-14 };
+const largest = { mass: 0, position: 0, speed: 0, length: 0, force: 0 };
+const near = (kind, actual, expected, label) => {
+    const error = Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
+    largest[kind] = Math.max(largest[kind], error);
+    assert.ok(error < bounds[kind], `${label}: ${actual} against ${expected}`);
+    count++;
+};
+const pose = { position: [1, 2, 0.5], rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)], speed: 3 };
+async function placed(name, axles) {
+    const text = models.json(name), parts = {};
+    for (const [, part] of text.matchAll(/Input File":"([^"]+)"/g)) parts[part] = models.json(part);
+    const spin = Array.from({ length: 2 * axles }, (_, i) => i + 1);
+    const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const add = /_[68]WD/.test(name) ? system.addXwdVehicle : system.addMultiAxleVehicle;
+    // A wrong number of wheel speeds changes nothing.
+    assert.throws(() => add(text, parts, { ...pose, spin: [...spin, 9, 10] }), name);
+    assert.throws(() => system.world.state(0), RangeError);
+    const car = add(text, parts, { ...pose, spin });
+    assert.equal(car.suspensions.length, axles);
+    return { system, world: system.world, car };
+}
+for (const [n, [name, axles]] of vehicles.entries()) {
+    const r = table[n], { system, world, car } = await placed(name, axles);
+    assert.deepEqual([r.length, r[0], r[1], car.axles.length], [54, n, axles, axles]);
+    const { mass } = world.massProperties();
+    for (const expected of [r[2], r[3]]) near("mass", mass / expected, 1, `${name} mass`);
+    assert.deepEqual([car.wheelbase, car.minTurningRadius], r.slice(7, 9));
+    assert.ok(Math.abs(car.maxSteeringAngle - r[9]) < 1e-15);
+    assert.deepEqual([...car.driven, -1, -1, -1].slice(0, 4), r.slice(10, 14));
+    assert.ok(car.brakes.every(b => (typeof b === "object") === (r[14] === 1)));
+    const at = (body, expected, label) =>
+        world.state(body).position.forEach((x, k) => near("position", x, expected[k], `${name} ${label} ${k}`));
+    at(car.chassis.body, r.slice(4, 7), "chassis");
+    assert.equal(car.steering.length, n < 6 ? 1 : 2);
+    car.steering.forEach((s, i) => at(s.link, r.slice(16 + 3 * i, 19 + 3 * i), "steering link"));
+    car.axles.forEach((axle, i) => {
+        const v = r.slice(22 + 8 * i, 30 + 8 * i);
+        axle.spindles.forEach((body, side) => at(body, v.slice(3 * side), "spindle"));
+        axle.shafts.forEach((id, side) =>
+            near("speed", system.train.state(id).speed, v[6 + side], `${name} axle ${i} side ${side}`));
+    });
+}
+const text = async name => (await readFile(new URL(name, import.meta.url), "utf8")).trim().split("\n").map(l => l.split(","));
+const points = await text("models-man-hardpoints.csv"), log = await text("models-man-debug-log.csv");
+let named = 0, logged = 0;
+for (const variant of [0, 2, 6]) {
+    const [name, axles] = vehicles[variant], { system, world, car } = await placed(name, axles);
+    const stop = id => {
+        try {
+            world.setVelocity(id, [0, 0, 0]);
+        } catch {
+            return false; // past the last body
+        }
+        world.setAngularVelocity(id, [0, 0, 0]);
+        return true;
+    };
+    let bodies = 0;
+    while (stop(bodies)) bodies++;
+    // The chassis, a link per steering, twelve bodies per steered axle and six per other axle.
+    const steered = car.steering.length;
+    assert.equal(bodies, 1 + 13 * steered + 6 * (axles - steered));
+    car.suspensions.forEach((handle, i) => {
+        const expected = points.filter(r => Number(r[0]) === variant && Number(r[1]) === i);
+        assert.deepEqual(Object.entries(system.suspensionHardpoints(handle)),
+            expected.map(r => [r[3], r.slice(4).map(Number)]), `${name} axle ${i}`);
+        named += expected.length;
+        for (const side of [0, 1]) {
+            const joints = system.suspensionViolations(handle, side);
+            assert.ok(joints.length > 0 && joints.every(j => j.position < 1e-14 && j.rotation < 1e-14), name);
+        }
+    });
+    const { body } = car.chassis, { position: p } = world.state(body);
+    world.setPosition(body, [p[0] + 0.01, p[1] + 0.02, p[2] - 0.06]);
+    world.setVelocity(body, [0.1, 0.2, -0.4]);
+    world.setAngularVelocity(body, [0.05, -0.1, 0.02]);
+    // DebugLog visits the axles 0 and 1 only and titles axle 1 "Rear"; the handles reach every axle.
+    for (const [, row, axle, side, element, length, force] of log.filter(r => Number(r[0]) === variant)) {
+        const i = Math.floor(row / 4), s = Math.floor(row / 2) % 2;
+        assert.deepEqual([axle, side], [["Front", "Rear"][i], ["Left", "Right"][s]]);
+        const entry = system.suspensionQuery(car.suspensions[i], s).tsdas[row % 2];
+        assert.equal(entry.name, element);
+        near("length", entry.length, Number(length), `${name} row ${row}`);
+        near("force", entry.force, Number(force), `${name} row ${row}`);
+        logged++;
+    }
+    for (const handle of car.suspensions.slice(2))
+        assert.ok(system.suspensionQuery(handle, 0).tsdas.every(t => Math.abs(t.force) > 1000));
+}
+assert.deepEqual([named, logged], [points.length, log.length]);
+console.log(Object.entries(largest).map(([k, v]) => `${k} ${v.toExponential(2)}`).join(", "));
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);

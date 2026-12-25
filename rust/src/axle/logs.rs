@@ -278,8 +278,9 @@ impl Axle {
 
 impl SuspensionSpec {
     /// LogHardpointLocations: the left hardpoints of the data file by their PointId names, `offset` (in the output
-    /// unit) plus the point, in metres or inches. None for a template without the method: the C++ has it on the leaf
-    /// spring axle, the multi-link, the semi-trailing arm, the single wishbone and the three-link suspension.
+    /// unit) plus the point, in metres or inches. None for the templates that are not read here: these are the leaf
+    /// spring axle, the two solid three-link axles, the multi-link, the semi-trailing arm, the single wishbone and the
+    /// three-link suspension.
     ///
     /// ChThreeLinkIRS::LogHardpointLocations prints the first nine points under the names of the semi-trailing arm
     /// and reads past the end of its name table for the other five; the names here are those of its PointId.
@@ -298,6 +299,29 @@ impl SuspensionSpec {
                 points.extend(leaf(["SHOCK_A", "SHOCK_C"], &s.shock));
                 points.extend(leaf(["SPRING_A", "SPRING_C"], &s.spring));
                 points.push(("SPINDLE", s.spindle.com));
+            }
+            Self::Truck(s) => {
+                points.extend(leaf(["SHOCK_A", "SHOCK_C"], &s.shock));
+                points.extend(leaf(["SPRING_A", "SPRING_C"], &s.spring));
+                points.extend([
+                    ("SPINDLE", s.spindle.com),
+                    ("TRIANGLE_A", s.triangle.axle),
+                    ("TRIANGLE_C", s.triangle.chassis),
+                    ("LINK_A", s.link.axle),
+                    ("LINK_C", s.link.chassis),
+                ]);
+                if let Some(t) = &s.steering {
+                    points.extend([
+                        ("BELLCRANK_A", t.bell_axle),
+                        ("BELLCRANK_D", t.draglink_bell),
+                        ("BELLCRANK_T", t.bell_tierod),
+                        ("DRAGLINK_S", t.draglink_steering),
+                        ("KNUCKLE_L", t.kingpin[0]),
+                        ("KNUCKLE_U", t.kingpin[1]),
+                        ("KNUCKLE_T", t.knuckle_tierod),
+                        ("KNUCKLE_CM", t.knuckle_com),
+                    ]);
+                }
             }
             Self::Multi(s) => {
                 points.extend([
