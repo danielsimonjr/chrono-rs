@@ -7,7 +7,7 @@ use chrono_rs::{
     robot::{
         contact::default_material,
         curiosity::{self, Chassis, Curiosity},
-        rover_parts::{RoverModel, WheelType, MAX_NAME},
+        rover_parts::{RoverModel, WheelType, MAX_NAME, MAX_TRIANGLES},
         viper::{self, Viper},
     },
     vehicle_cosim::{RoverKind, RoverNode, TerrainForce, WheeledMbs},
@@ -431,4 +431,51 @@ fn part_switches_and_rejections() {
     assert!(viper.set_wheel_contact_material(ice) && viper.set_wheel_mesh(VIPER_SIMPLE));
     assert_eq!(viper.system().bodies()[1].material, ice);
     assert_ne!(viper.system().bodies()[0].material, ice);
+}
+
+// A wavy surface of 2 * columns * rows triangles.
+fn surface(columns: usize, rows: usize) -> String {
+    let mut text = String::new();
+    for i in 0..=columns {
+        for j in 0..=rows {
+            let height = (i * i + j * j) % 7;
+            text += &format!("v {i} {j} {height}\n");
+        }
+    }
+    for i in 0..columns {
+        for j in 0..rows {
+            let a = i * (rows + 1) + j + 1;
+            let b = a + rows + 1;
+            text += &format!("f {a} {} {b}\nf {} {} {b}\n", a + 1, a + 1, b + 1);
+        }
+    }
+    text
+}
+
+#[test]
+fn the_largest_collision_meshes_and_one_triangle_more() {
+    let mut robot = Viper::new(
+        &VIPER,
+        Vec3::ZERO,
+        Quat::IDENTITY,
+        Viper::speed_driver(0., 1.),
+    )
+    .unwrap();
+    // Four wheels of 65536 triangles, the largest mesh, take the whole rover.
+    let largest = surface(256, 128);
+    assert_eq!(4 * 2 * 256 * 128, MAX_TRIANGLES);
+    assert!(!robot.set_wheel_mesh(&surface(257, 128)));
+    assert!(robot.set_part_mesh(0, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"));
+    assert!(!robot.set_wheel_mesh(&largest));
+    let mut robot = Viper::new(
+        &VIPER,
+        Vec3::ZERO,
+        Quat::IDENTITY,
+        Viper::speed_driver(0., 1.),
+    )
+    .unwrap();
+    assert!(robot.set_wheel_mesh(&largest));
+    assert!(!robot.set_part_mesh(0, VIPER.chassis) && !robot.enable_collision(0, true));
+    assert!(robot.set_wheel_mesh(VIPER.wheel) && robot.set_part_mesh(0, VIPER.chassis));
+    assert!(robot.enable_collision(0, true));
 }

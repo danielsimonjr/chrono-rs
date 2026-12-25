@@ -112,4 +112,37 @@ for (const rover of [0, 1]) {
     assert.deepEqual(c.steer, [0.1, -0.1, 0.2, -0.2]);
     assert.deepEqual(c.lift, [0.01, 0.02, 0.03, 0.04]);
 }
+// Collision meshes near the largest number of triangles, 2^18 over all parts, stay below 96 MiB over two steps, whose
+// overlapping parts have more contacts than a step takes; a mesh above it fails.
+{
+    const instance = await WebAssembly.instantiate(module, {}), wasm = instance.exports ?? instance;
+    const send = value => {
+        const bytes = new TextEncoder().encode(value), at = wasm.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    };
+    const surface = (columns, rows) => {
+        const lines = [];
+        for (let i = 0; i <= columns; i++) for (let j = 0; j <= rows; j++) lines.push(`v ${i} ${j} ${(i * i + j * j) % 7}`);
+        for (let i = 0; i < columns; i++) for (let j = 0; j < rows; j++) {
+            const a = i * (rows + 1) + j + 1, b = a + rows + 1;
+            lines.push(`f ${a} ${a + 1} ${b}`, `f ${a + 1} ${b + 1} ${b}`);
+        }
+        return lines.join("\n");
+    };
+    const files = ["chassis", "wheel", "upperLeft", "upperRight", "lowerLeft", "lowerRight", "uprightLeft", "uprightRight"];
+    send(files.map(key => viperMeshes[key]).join("\0"));
+    assert.ok(wasm.viper_init(0, 0, 0, 0, 0, 0.5, 1, 0, 0, 0));
+    send(viperMeshes.wheel);
+    const large = surface(128, 128);
+    for (let part = 0; part < 7; part++) {
+        send(large);
+        assert.ok(wasm.rover_set_text(1, part) && wasm.rover_switch(1, part, true));
+    }
+    send(surface(256, 128));
+    assert.ok(!wasm.rover_set_text(1, 7));
+    assert.ok(!wasm.rover_step(1e-3) && !wasm.rover_step(1e-3));
+    const size = wasm.memory.buffer.byteLength;
+    assert.ok(size < 96 * 2 ** 20, `${size} bytes`);
+    console.log(`robot-rover memory: ${(size / 2 ** 20).toFixed(1)} MiB`);
+}
 console.log("robot_rover.mjs: ok");

@@ -31,6 +31,9 @@ use std::f64::consts::PI;
 const SMOOTH_MARGIN: f64 = 0.01;
 /// Longest part name in bytes.
 pub const MAX_NAME: usize = 256;
+/// Largest number of triangles of the collision meshes of one rover, each wheel counted. The
+/// real meshes of a Curiosity have 90 thousand; a step takes about 70 bytes for each.
+pub const MAX_TRIANGLES: usize = 1 << 18;
 
 /// Young's modulus in Pa and Poisson's ratio of `DefaultContactMaterial` for
 /// smooth contacts, in single precision.
@@ -125,6 +128,16 @@ impl RoverParts {
             visualize: true,
             mesh: None,
         });
+    }
+
+    // Whether the parts `indices` can take `mesh` within [`MAX_TRIANGLES`].
+    fn takes(&self, indices: &[usize], mesh: &CollisionMesh) -> bool {
+        let others = self.items.iter().enumerate();
+        let kept: usize = others
+            .filter(|(index, _)| !indices.contains(index))
+            .filter_map(|(_, item)| Some(item.mesh.as_ref()?.faces().len()))
+            .sum();
+        kept + indices.len() * mesh.faces().len() <= MAX_TRIANGLES
     }
 
     fn item(&self, index: usize) -> Option<&Item> {
@@ -236,14 +249,18 @@ pub trait RoverModel {
     }
 
     /// Collision mesh of all wheels from the OBJ text of the wheel type. False,
-    /// with nothing changed, for text that is not a usable mesh.
+    /// with nothing changed, for text that is not a usable mesh or above [`MAX_TRIANGLES`].
     fn set_wheel_mesh(&mut self, text: &str) -> bool {
         let meshes = [part_mesh(text, false), part_mesh(text, true)];
         let [Some(straight), Some(turned)] = meshes else {
             return false;
         };
         let rover = self.state_mut();
-        for index in rover.wheels() {
+        let wheels = rover.wheels();
+        if !rover.shapes.takes(&wheels, &straight) {
+            return false;
+        }
+        for index in wheels {
             let item = &mut rover.shapes.items[index];
             item.mesh = Some(if item.turned { &turned } else { &straight }.clone());
             rover.collide(index, true);
@@ -253,7 +270,7 @@ pub trait RoverModel {
 
     /// Collision mesh of part `index` from its OBJ text, for
     /// [`Self::enable_collision`]. False, with nothing changed, for an index that
-    /// is not a part or text that is not a usable mesh.
+    /// is not a part, text that is not a usable mesh or a rover above [`MAX_TRIANGLES`].
     fn set_part_mesh(&mut self, index: usize, text: &str) -> bool {
         let rover = self.state_mut();
         let Some(turned) = rover.shapes.item(index).map(|item| item.turned) else {
@@ -262,6 +279,9 @@ pub trait RoverModel {
         let Some(mesh) = part_mesh(text, turned) else {
             return false;
         };
+        if !rover.shapes.takes(&[index], &mesh) {
+            return false;
+        }
         rover.shapes.items[index].mesh = Some(mesh);
         if rover.body(index).is_some_and(|body| body.mesh.is_some()) {
             rover.collide(index, true);
