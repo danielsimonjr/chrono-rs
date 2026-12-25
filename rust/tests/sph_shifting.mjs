@@ -41,9 +41,12 @@ for (const r of rows) {
     } else if (r[0] === 63) {
         c.density ??= sph.reinitializedDensities(c.parameters, c.markers, c);
         all([c.density[r[2]], c.markers[r[2]].density], r.slice(3, 5), what);
+    } else if (r[0] === 64) {
+        c.sums ??= sph.densitySums(c.parameters, c.markers, c);
+        all([c.sums[r[2]].density, c.sums[r[2]].volume], r.slice(3, 5), what);
     }
 }
-for (const tag of [60, 61, 62, 63]) assert.ok(seen.has(tag), `no rows with tag ${tag}`);
+for (const tag of [60, 61, 62, 63, 64]) assert.ok(seen.has(tag), `no rows with tag ${tag}`);
 // The documented diffusion_xsph adds the XSPH velocity to the compiled result.
 const c = cases[4];
 const documented = sph.shiftingVelocities({ ...c.parameters, compiledQuirks: false }, c.markers, c);
@@ -55,5 +58,6 @@ for (let i = 0; i < 48; i++) {
 // Rejections: an unknown method, a zero step and a short offset list.
 assert.throws(() => sph.shiftingVelocities({ ...c.parameters, method: "none" }, c.markers, c));
 assert.throws(() => sph.shiftingVelocities({ ...c.parameters, dt: 0 }, c.markers, c));
+assert.throws(() => sph.densitySums(c.parameters, c.markers, { start: c.start.slice(1), list: c.list }));
 assert.throws(() => sph.reinitializedDensities(c.parameters, c.markers, { start: c.start.slice(1), list: c.list }));
 console.log(`sph-shifting: ${rows.length} rows, largest error ${largest()}`);

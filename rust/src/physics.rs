@@ -24,9 +24,11 @@ mod feeder;
 pub(crate) use feeder::feed;
 pub use feeder::{Feeder, MAX_FEEDERS};
 mod hydraulic_implicit;
-pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
+pub use conveyor::{Conveyor, ConveyorRecord, CONVEYOR_PLATE_MASS};
 mod particle_cloud;
-pub use particle_cloud::{ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES};
+pub use particle_cloud::{
+    CloudRecord, ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES,
+};
 mod manifolds;
 pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
 pub use manifolds::ContactManifold;
@@ -203,6 +205,8 @@ pub struct Body {
     accumulators: Vec<BodyAccumulator>,
     force: Vec3,
     torque: Vec3,
+    /// The arbitrary data of ChContactable::SetUserData, see [Body::set_user_data].
+    user_data: Option<UserData>,
 }
 
 impl Body {
@@ -251,6 +255,7 @@ impl Body {
             accumulators,
             force,
             torque,
+            user_data,
         } = self;
         Self {
             mass: *mass,
@@ -294,6 +299,7 @@ impl Body {
             accumulators: accumulators.clone(),
             force: *force,
             torque: *torque,
+            user_data: user_data.clone(),
         }
     }
 }
@@ -333,6 +339,7 @@ impl Clone for Body {
     fn clone(&self) -> Self {
         Self {
             accumulators: Vec::new(),
+            user_data: None,
             info: self.info.duplicate(),
             ..self.snapshot()
         }
@@ -475,6 +482,7 @@ impl Body {
             accumulators: Vec::new(),
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
+            user_data: None,
         })
     }
 
@@ -1146,6 +1154,10 @@ pub struct CompiledQuirks {
     /// accelerations (:594). No setter documents the delay, so the default evaluates every load at the state at the
     /// start of the step. Only the EULER_IMPLICIT_LINEARIZED step reads this switch.
     pub cached_loads: bool,
+    /// Keep the flag of [System::set_contact_stiff] without an effect, as ChSystemSMC::SetContactStiff does: the code
+    /// of the contact Jacobians is in comments (ChContactSMC.cpp:313-388). ChSystemSMC.h documents a stiff contact, so
+    /// the default adds the Jacobians.
+    pub inert_contact_stiffness: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1214,6 +1226,7 @@ pub struct System {
     link_order: Vec<LinkMark>,
     pub(crate) removed_links: remove::Links,
     pub(crate) loads: Vec<BodyLoad>,
+    pub(crate) load_functions: crate::loads::LoadFunctions,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
     /// Custom loads of a ChLoadContainer (ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia) on body ids.
@@ -1259,6 +1272,8 @@ pub struct System {
     // With CompiledQuirks::marker_updates, the q̈ of each body after the last step of the default timestepper
     // (ChBody::IntStateScatterAcceleration); empty otherwise.
     step_qddot: Vec<Option<Quat>>,
+    // The callback, the materials and the stiffness of the contacts of the next steps.
+    contact_hooks: contact_hooks::ContactHooks,
     collision_engine: collision_system::Engine,
 }
 
@@ -1313,6 +1328,7 @@ impl System {
             link_order: Vec::new(),
             removed_links: remove::Links::default(),
             loads: Vec::new(),
+            load_functions: Default::default(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
             custom_loads: Vec::new(),
@@ -1347,6 +1363,7 @@ impl System {
             markers: Vec::new(),
             forces: Vec::new(),
             step_qddot: Vec::new(),
+            contact_hooks: Default::default(),
             collision_engine: collision_system::Engine::default(),
         }
     }
@@ -1756,13 +1773,7 @@ impl System {
         let positions: Vec<Vec3> = vertices.iter().map(|&v| b.point_to_world(v)).collect();
         let velocities = positions
             .iter()
-            .map(|&p| {
-                if b.fixed {
-                    Vec3::ZERO
-                } else {
-                    b.velocity + b.angular_velocity.cross(p - b.position)
-                }
-            })
+            .map(|&p| b.velocity + b.angular_velocity.cross(p - b.position))
             .collect();
         Some((positions, velocities))
     }
@@ -1932,7 +1943,7 @@ impl System {
     /// pending list unchanged, for an invalid contact or more than 16,384 contacts (a
     /// step takes about 1.6 KiB per contact).
     pub fn set_custom_contacts(&mut self, hits: &[Hit]) -> bool {
-        const MAX: usize = 16_384;
+        const MAX: usize = contact_hooks::MAX_CUSTOM_CONTACTS;
         let n = self.bodies.len();
         let valid = hits.len() <= MAX
             && hits.iter().all(|h| {
@@ -1948,6 +1959,7 @@ impl System {
                     && (c.normal.norm() - 1.).abs() <= 1e-9
             });
         if valid {
+            self.contact_hooks.materials.clear();
             self.custom_hits.clear();
             self.custom_hits.extend_from_slice(hits);
         }
@@ -2435,13 +2447,20 @@ impl System {
 
     fn apply_contacts(&mut self, dt: f64) -> Result<(), Error> {
         for (
-            &Hit {
-                a: i,
-                b: j,
-                contact: c,
-            },
-            reaction,
-        ) in self.hits.iter().zip(&mut self.trial_contact_reactions)
+            index,
+            (
+                &Hit {
+                    a: i,
+                    b: j,
+                    contact: c,
+                },
+                reaction,
+            ),
+        ) in self
+            .hits
+            .iter()
+            .zip(&mut self.trial_contact_reactions)
+            .enumerate()
         {
             let [a, b] = self
                 .next
@@ -2485,11 +2504,22 @@ impl System {
             let va = va + wa.cross(ra);
             let vb = vb + wb.cross(rb);
             let relative = vb - va;
-            let force = if let (Some(settings), Some(law)) = (self.smc, self.smc_force) {
-                smc::physical_force(law, settings, a, b, c, relative, dt)
-                    .map_err(|_| Error::InvalidBody)?
-            } else if let Some(settings) = self.smc {
-                smc::force(settings, a, b, c, relative, dt).ok_or(Error::InvalidBody)?
+            let force = if let Some(settings) = self.smc {
+                let composite = match self.contact_hooks.smc(index) {
+                    Some(composite) => *composite,
+                    None => smc::composite(&(&*a).into(), &(&*b).into()),
+                };
+                let masses = [a.mass(), b.mass()];
+                smc::law_force(
+                    settings,
+                    self.smc_force,
+                    masses,
+                    &composite,
+                    c,
+                    relative,
+                    dt,
+                )
+                .ok_or(Error::InvalidBody)?
             } else {
                 let speed = c.normal.dot(relative);
                 let magnitude = -stiffness * c.depth - damping * speed;
@@ -2533,6 +2563,8 @@ impl System {
             stiffness.add([mount.a, mount.b], fixed, &terms);
         }
         crate::loads::add_custom_load_terms(&self.custom_loads, at, bodies, dt, &mut stiffness)
+            .ok_or(Error::InvalidBody)?;
+        self.add_stiff_contacts(bodies, dt, &mut stiffness)
             .ok_or(Error::InvalidBody)?;
         Ok((!stiffness.is_empty()).then_some(stiffness))
     }
@@ -2835,9 +2867,14 @@ impl System {
         force::apply_sums(&mut self.next, forces);
         let mut applied = applied::Applied::start(&self.next, self.gravity, self.nsc.is_none());
         let cached = self.current_held_loads().is_some();
-        for load in self.loads.iter().filter(|_| !cached) {
-            load.apply(&mut self.next, self.time)
-                .ok_or(Error::InvalidBody)?;
+        if !cached {
+            crate::loads::apply_body_loads(
+                &self.loads,
+                &self.load_functions,
+                &mut self.next,
+                self.time,
+            )
+            .ok_or(Error::InvalidBody)?;
         }
         for load in &self.link_loads {
             load.apply(&self.joints, &mut self.next, self.time)
@@ -2958,6 +2995,7 @@ impl System {
                 }
             }
         }
+        self.compose_contacts()?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();
@@ -3026,6 +3064,7 @@ impl System {
             local_spins: &local_spins,
             feeders: &self.feeders,
             feeder_swaps: &feeder_swaps,
+            composites: self.contact_hooks.composites(),
         });
         let projection = if !self.joints.is_empty()
             || contacts.is_some()
@@ -3242,6 +3281,7 @@ impl System {
                     }),
             );
         self.store_contact_moments();
+        self.commit_contact_hooks();
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         for (index, joint) in self.joints.iter_mut().enumerate() {
             match joint {
@@ -3329,6 +3369,17 @@ pub use update_flags::UpdateFlags;
 mod solve;
 mod state;
 pub use state::RigidState;
+mod contactable;
+pub use contactable::{BodyContactable, UserData};
+mod contact_container;
+mod contact_hooks;
+mod contact_nsc;
+mod contact_smc;
+pub mod item_archive;
+pub use contact_container::{ContactContainer, ReportedContact, MAX_CONTAINER_CONTACTS};
+pub use contact_hooks::Composite;
+pub use contact_nsc::NscContact;
+pub use contact_smc::{SmcContact, SmcJacobian};
 mod collision_system;
 
 #[cfg(test)]

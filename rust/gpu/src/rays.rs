@@ -37,6 +37,7 @@ pub struct Tracer {
 }
 
 impl Tracer {
+    /// Loads the meshes of the scene, so make a new tracer after `Scene::deform`.
     pub fn new(gpu: &Gpu, scene: &Scene) -> Result<Self, Error> {
         let setup = Setup::new(scene)?;
         let upload = |words: &Words| -> Result<Buffer, Error> {

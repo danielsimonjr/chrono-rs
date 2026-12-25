@@ -4,7 +4,7 @@
 //! PPST_XSPH, DIFFUSION and DIFFUSION_XSPH (four kernels, a periodic x axis,
 //! limited and unlimited PPST shifts, a marker at rest, a divergence at the
 //! lower taper anchor), and calcRho_kernel with the argument density_reinit 0
-//! and 1. The scene has fluid, wall and solid markers, an isolated fluid marker,
+//! and 1, and ReCalcDensityD_F1 with the denominator that it drops. The scene has fluid, wall and solid markers, an isolated fluid marker,
 //! two coincident fluid markers, a ghost and a helper marker.
 //!
 //! Tolerance, declared before the comparison: |value - reference| is at most
@@ -106,7 +106,7 @@ fn cases(rows: &[Vec<f64>]) -> Vec<Case> {
 fn replays_every_reference_row() {
     let rows = replay::rows(include_str!("sph-shifting.csv"));
     let cases = cases(&rows);
-    let mut seen = [0usize; 64];
+    let mut seen = [0usize; 65];
     let (mut limited, mut unlimited) = (0, 0);
     for row in &rows {
         let tag = row[0] as usize;
@@ -140,6 +140,13 @@ fn replays_every_reference_row() {
                     None => close(c.rho_pres_mu[i][0], row[3], &what),
                 }
             }
+            64 => {
+                let p = c.params.as_ref().unwrap();
+                let sums = shifting::density_sums(p, &c.state(), &c.start, &c.list, i);
+                let (density, volume) = sums.unwrap();
+                close(density, row[3], &what);
+                close(volume, row[4], &what);
+            }
             _ => {}
         }
     }
@@ -148,7 +155,7 @@ fn replays_every_reference_row() {
         rows.len(),
         REPLAY.largest()
     );
-    for tag in [60, 61, 62, 63] {
+    for tag in [60, 61, 62, 63, 64] {
         assert!(seen[tag] > 0, "no rows with tag {tag}");
     }
     assert!(limited > 0, "no limited PPST shift");
@@ -264,6 +271,18 @@ fn taper_and_rejections() {
         assert!(params(&row).is_none(), "value {k} = {x}");
         row = rows.iter().find(|r| r[0] == 60.).unwrap().clone();
     }
+    let sums = |p: &Params, start: &[u32], i| shifting::density_sums(p, &s, start, &c.list, i);
+    assert_eq!(sums(&p, &c.start, n), Err(Error::InvalidInput));
+    assert_eq!(sums(&p, &c.start[1..], 0), Err(Error::InvalidInput));
+    assert_eq!(sums(&bad, &c.start, 0), Err(Error::InvalidInput));
+    let mut empty = s.rho_pres_mu.to_vec();
+    empty[0][0] = 0.;
+    let empty = State {
+        rho_pres_mu: &empty,
+        ..s
+    };
+    let refused = shifting::density_sums(&p, &empty, &c.start, &c.list, 0);
+    assert_eq!(refused, Err(Error::NotFinite));
     // Walls and solids are not SPH markers: the kernel leaves their density alone.
     assert_eq!(c.density(48).unwrap(), None);
     assert_eq!(c.density(120).unwrap(), None);

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/sensor-image-ops.sh BUILD OUT (shared Chrono_core)
 # The image conversions of ChFilterImageOps and the images that ChFilterVisualize shows. The filter classes are the ones
-# of the build without OptiX, compiled as they are; the CUDA kernels of image_ops.cu run on the host with f32 in place
-# of half floats; the conversion chain of ChFilterVisualize::Apply is cut out of the function, without its window.
+# of the build without OptiX, compiled as they are; the CUDA kernels of image_ops.cu run on the host with half floats
+# whose operators round to a half float, as the ones of cuda_fp16.h; the images hold values of half floats; the conversion chain of ChFilterVisualize::Apply is cut out of the function, without its window.
 # Headerless rows of OUT/cpp.csv:
 #   0,case,width,height,(r,g,b,d)...        an image of floats; its depth is d and its normal (r,g,b)
 #   1,case,width,height,(r,g,b,a)...        an image of bytes; its gray image is the first width * height bytes
@@ -11,7 +11,8 @@
 #       the range of all four channels as compiled, 0 the range of the depth alone), 4 DepthToRGBA8, 5 NormalToRGBA8;
 #       on image 1: 6 ImageResize to a by b, 7 the same on gray, 8 ImgAlias by a factor a, 9 the same on gray
 #   3,case,kind,output...                   the RGBA8 image that ChFilterVisualize uploads for a buffer kind of
-#       BufferKind::ALL: 0 the gray image, 3 image 0, 5 the bytes of image 1 as two unsigned shorts, 6 the depth, 8 the
+#       BufferKind::ALL: 0 the gray image, 1 image 1, 2 unsigned shorts of 256 times a byte of image 1 plus the byte at
+#       the same place from its end, 3 image 0, 5 the bytes of image 1 as two unsigned shorts, 6 the depth, 8 the
 #       normal, 9 (r,g) as range and intensity, 11 (r,b) as range and amplitude
 # NaN and infinities print as nan, inf and -inf.
 set -euo pipefail
@@ -22,6 +23,7 @@ setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=${CXX:-$(setting CMAKE_CXX_COMPILER)}
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+host=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/optix-host
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/sensor-image-ops.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 sensor=$root/src/chrono_sensor
@@ -47,13 +49,24 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <limits>
 #include <random>
 #include <vector>
+#include "vector_types.h"
+namespace fp16 {
+#include "cuda_fp16.h"
+}
 #include "chrono_sensor/filters/ChFilterImageOps.h"
 #include "chrono_sensor/sensors/ChSensorBuffer.h"
 using namespace chrono::sensor;
 namespace cuda {
 struct Index { int x; };
 Index blockDim{1}, blockIdx{0}, threadIdx{0};
-using __half = float;
+struct __half {
+    float value;
+    __half() = default;
+    __half(float v) : value(fp16::__half2float(fp16::__float2half(v))) {}
+    operator float() const { return value; }
+};
+__half operator-(const __half& a, const __half& b) { return a.value - b.value; }
+__half operator/(const __half& a, const __half& b) { return a.value / b.value; }
 float __half2float(__half v) { return v; }
 float clamp(float v, float low, float high) { return std::fmax(low, std::fmin(v, high)); }
 #define __global__ static
@@ -97,7 +110,11 @@ struct Show {
         int type = 0;
 #include "show.inc"
         std::printf("3,%d,%d", n, kind);
-        print((const uint8_t*)data, 4 * width * height);
+        std::vector<uint8_t> shown((const uint8_t*)data, (const uint8_t*)data + 4 * width * height);
+        // OpenGL converts the unsigned shorts of the upload to the 8 bits of the texture: c / 65535 to the nearest byte.
+        if (type == GL_UNSIGNED_SHORT)
+            for (size_t i = 0; i < shown.size(); i++) shown[i] = (uint8_t)std::lround(((const uint16_t*)data)[i] / 65535. * 255.);
+        print(shown.data(), shown.size());
     }
 };
 static void row(int n, int formulas, int op, int a = 0, int b = 0) { std::printf("2,%d,%d,%d,%d,%d", n, formulas, op, a, b); }
@@ -110,18 +127,22 @@ template <class Out, class Filter, class In> static std::shared_ptr<Out> apply(F
 int main() {
     std::minstd_rand engine(3);
     std::uniform_real_distribution<float> unit(-0.25f, 1.25f);
-    const int sizes[][2] = {{4, 4}, {6, 4}, {1, 1}, {5, 3}, {8, 6}, {4, 2}};
+    const int sizes[][2] = {{4, 4}, {6, 4}, {1, 1}, {5, 3}, {8, 6}, {4, 2}, {2, 2}, {3, 1}};
     const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
-    for (int n = 0; n < 6; n++) {
+    for (int n = 0; n < 8; n++) {
         const int w = sizes[n][0], h = sizes[n][1], N = w * h;
         std::vector<float> f(4 * N);
         for (int i = 0; i < N; i++) {
             for (int c = 0; c < 3; c++) f[4 * i + c] = unit(engine);
             f[4 * i + 3] = 2.f + 3.f * unit(engine);
         }
-        // Case 3 has one depth; case 5 has values that are not finite.
+        for (auto& v : f) v = cuda::__half(v);
+        // Case 3 has one depth; case 5 has values that are not finite; case 6 has one value in all channels; a third of
+        // the range of case 7 is not a half float.
         if (n == 3) for (int i = 0; i < N; i++) f[4 * i + 3] = 2.5f;
         if (n == 5) { f[0] = nan; f[5] = inf; f[10] = -inf; f[3] = inf; f[7] = nan; f[11] = -inf; }
+        if (n == 6) std::fill(f.begin(), f.end(), 2.5f);
+        if (n == 7) f = {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3};
         std::vector<uint8_t> bytes(4 * N);
         for (auto& v : bytes) v = (uint8_t)(engine() >> 7);
         std::printf("0,%d,%d,%d", n, w, h);
@@ -164,6 +185,10 @@ int main() {
         }
         // What the window shows.
         { Show s; s.m_bufferR8 = gray; s(n, 0); }
+        { Show s; s.m_bufferRGBA8 = color; s(n, 1); }
+        std::vector<uint16_t> wide(4 * N);
+        for (int i = 0; i < 4 * N; i++) wide[i] = (uint16_t)(256 * bytes[i] + bytes[4 * N - 1 - i]);
+        { Show s; s.m_bufferRGBA16 = buffer<SensorDeviceRGBA16Buffer, PixelRGBA16>(w, h, wide.data()); s(n, 2); }
         { Show s; s.m_bufferRGBDHalf4 = rgbd; s(n, 3); }
         { Show s; s.m_bufferSemantic = buffer<SensorDeviceSemanticBuffer, PixelSemantic>(w, h, bytes.data()); s(n, 5); }
         { Show s; s.m_bufferDepth = range; s(n, 6); }
@@ -174,21 +199,21 @@ int main() {
         if (n == 5) continue;
         std::vector<uint8_t> u(4 * N);
         std::vector<uint16_t> s(4 * N);
-        std::vector<float> g(4 * N);
-        cuda::launch(4 * N, [&] { cuda::image_half4_to_uchar4_kernel(f.data(), u.data(), 4 * N); });
+        std::vector<cuda::__half> half(f.begin(), f.end()), g(4 * N);
+        cuda::launch(4 * N, [&] { cuda::image_half4_to_uchar4_kernel(half.data(), u.data(), 4 * N); });
         row(n, 0, 0); print(u.data(), 4 * N);
-        cuda::launch(4 * N, [&] { cuda::cuda_image_half4_to_uint16_t4_kernel(f.data(), s.data(), 4 * N); });
+        cuda::launch(4 * N, [&] { cuda::cuda_image_half4_to_uint16_t4_kernel(half.data(), s.data(), 4 * N); });
         row(n, 0, 1); print(s.data(), 4 * N);
-        cuda::launch(N, [&] { cuda::RGBDhalf4_to_Half4_kernel(f.data(), g.data(), N); });
-        row(n, 0, 2); print(g.data(), 4 * N);
+        cuda::launch(N, [&] { cuda::RGBDhalf4_to_Half4_kernel(half.data(), g.data(), N); });
+        row(n, 0, 2); print((const float*)g.data(), 4 * N);
         cuda::launch(N, [&] { cuda::normal_to_uchar4_kernel(normal.data(), u.data(), N); });
         row(n, 0, 5); print(u.data(), 4 * N);
         auto all = std::minmax_element(f.begin(), f.end());
-        cuda::launch(N, [&] { cuda::RGBDhalf4_to_uchar_kernel(f.data(), u.data(), *all.first, *all.second, N); });
+        cuda::launch(N, [&] { cuda::RGBDhalf4_to_uchar_kernel(half.data(), u.data(), *all.first, *all.second, N); });
         row(n, 0, 3, 1); print(u.data(), N);
-        if (n != 3 && N > 1) {
+        if (n != 3 && n != 6 && N > 1) {
             auto d = std::minmax_element(depth.begin(), depth.end());
-            cuda::launch(N, [&] { cuda::RGBDhalf4_to_uchar_kernel(f.data(), u.data(), *d.first, *d.second, N); });
+            cuda::launch(N, [&] { cuda::RGBDhalf4_to_uchar_kernel(half.data(), u.data(), *d.first, *d.second, N); });
             row(n, 0, 3, 0); print(u.data(), N);
             cuda::launch(N, [&] { cuda::depth_to_uchar4_kernel(depth.data(), u.data(), *d.first, *d.second, N); });
             row(n, 0, 4); print(u.data(), 4 * N);
@@ -200,7 +225,7 @@ int main() {
     }
 }
 CPP
-"$compiler" -std=c++17 -O1 -w -ffp-contract=off -DChApiEXPORT= -DChApiIMPORT= -I"$tmp" -I"$root/src" -I"$build" -isystem "$eigen" \
+"$compiler" -std=c++17 -O1 -w -ffp-contract=off -DChApiEXPORT= -DChApiIMPORT= -I"$tmp" -I"$host" -I"$root/src" -I"$build" -isystem "$eigen" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" \
     "$tmp/main.cpp" "$sensor"/filters/{ChFilterImageOps,ChFilter}.cpp "$sensor"/sensors/ChSensor.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/main"

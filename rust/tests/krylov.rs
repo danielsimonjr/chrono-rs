@@ -331,3 +331,23 @@ fn an_absolute_tolerance_stops_the_solve_early() {
         }
     }
 }
+
+/// `Iterations=%d\t ||b-A*x||=%.4e\n` of SphLinearSolverBiCGStab.cpp:347, here with the values of printf.
+#[test]
+fn verbose_line_has_the_printf_format() {
+    let line = |iterations, residual| {
+        chrono_rs::linear::KrylovSolution {
+            x: Vec::new(),
+            iterations,
+            relative_residual: 0.,
+            residual,
+        }
+        .verbose_line()
+    };
+    assert_eq!(
+        line(12, 0.000123456),
+        "Iterations=12\t ||b-A*x||=1.2346e-04\n"
+    );
+    assert_eq!(line(0, 0.), "Iterations=0\t ||b-A*x||=0.0000e+00\n");
+    assert_eq!(line(7, 2.5e100), "Iterations=7\t ||b-A*x||=2.5000e+100\n");
+}

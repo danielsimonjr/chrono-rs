@@ -13,11 +13,8 @@
 //! neighbor, so the last fluid neighbor in the list alone sets the result. The
 //! port keeps that behavior.
 
-use super::{grid::periodic_distance, is_bce, is_fluid, length, Eos, Kernel};
+use super::{grid::periodic_distance, is_bce, is_fluid, length, Eos, Kernel, EPSILON};
 use crate::math::Vec3;
-
-/// `EPSILON` of SphGeneral.cuh: the smallest kernel sum that is trusted.
-pub(crate) const EPSILON: f64 = 1e-8;
 
 /// IsBceSolidMarker of SphMarkerType.cuh: a moving solid, as opposed to a wall.
 fn is_solid(code: f64) -> bool {
@@ -74,6 +71,16 @@ pub enum Problem {
     Cfd,
     /// Granular: extrapolate the stress.
     Crm,
+}
+
+impl Problem {
+    /// `ChFsiFluidSystemSPH::GetPhysicsProblemString`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cfd => "CFD",
+            Self::Crm => "CRM",
+        }
+    }
 }
 
 /// Parameters read by the boundary kernels.
@@ -217,12 +224,35 @@ pub fn kernel_support(
     Ok([all, same])
 }
 
+/// `modifyPressure`: the pressure (Pa) of marker B seen by marker A in a periodic box with the
+/// pressure drop `delta_pressure` along each axis. `separation` is the plain difference of the
+/// positions, A minus B: more than half a box length means that B acts through its image on the
+/// other side, where the pressure is lower (or higher) by the drop. The only call of the C++ is
+/// commented out (SphForceWCSPH.cu:1531) and no setter gives a drop, so the step does not use it.
+pub fn modify_pressure(
+    pressure: f64,
+    separation: Vec3,
+    box_dims: Vec3,
+    delta_pressure: Vec3,
+) -> f64 {
+    let axes = [
+        (separation.x, box_dims.x, delta_pressure.x),
+        (separation.y, box_dims.y, delta_pressure.y),
+        (separation.z, box_dims.z, delta_pressure.z),
+    ];
+    axes.iter().fold(pressure, |p, &(d, l, drop)| {
+        if d > 0.5 * l {
+            p - drop
+        } else if d < -0.5 * l {
+            p + drop
+        } else {
+            p
+        }
+    })
+}
+
 /// One boundary kernel for the marker `index`. Returns `None` for a fluid
 /// marker. `support` holds the result of [kernel_support] for every marker and
-/// is read by the Holmes method only. The result carries the new state: the
-/// fields that the upstream kernel does not write keep their input values.
-/// One boundary kernel for the marker \`index\`. Returns \`None\` for a fluid
-/// marker. \`support\` holds the result of [kernel_support] for every marker and
 /// is read by the Holmes method only. The result carries the new state: the
 /// fields that the upstream kernel does not write keep their input values.
 #[allow(clippy::too_many_arguments)]

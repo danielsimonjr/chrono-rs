@@ -315,6 +315,7 @@ impl Setup {
             Reflectance::Principled => (0, [0.; 7]),
             Reflectance::Diffuse => (1, [0.; 7]),
             Reflectance::Specular => (2, [0.; 7]),
+            Reflectance::VdbVol => (8, [0.; 7]),
             Reflectance::Hapke(h) => (
                 3,
                 [

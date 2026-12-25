@@ -149,6 +149,19 @@ pub enum Reflectance {
     #[default]
     Principled,
     Hapke(Hapke),
+    /// `BSDFType::VDBVOL`: a camera ray that meets this material ends without
+    /// light, fog, albedo and normal, with the range of the surface, because
+    /// the shader of volumes is empty in a build without NanoVDB. The other
+    /// sensors and the shadows see the surface as usual.
+    VdbVol,
+}
+
+/// `SchlickPhase`: the part of the light per steradian that a medium scatters
+/// from the direction of the light to a direction with this cosine. `k`
+/// between -1 and 1 gives backward to forward scattering, 0 the same part in
+/// every direction.
+pub fn schlick_phase(cosine: f64, k: f64) -> f64 {
+    (1. - k * k) / (4. * std::f64::consts::PI * (1. - k * cosine).powi(2))
 }
 
 /// Reflectance of a granular planetary surface (Hapke 2012).

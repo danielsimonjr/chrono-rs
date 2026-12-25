@@ -7,7 +7,9 @@ mod noise;
 mod tensor;
 pub use compare::{abs_diff_rgba8, compare_rgba8, invalid_compare_report, ImageCompare};
 pub use exposure::ExposureCorrect;
-pub use filter::{downsample_f32, downsample_rgba, gaussian_rgba};
+pub use filter::{
+    downsample_f32, downsample_rgba, downsample_u16, gaussian_rgba, gaussian_rgba_in_place,
+};
 pub use noise::CameraNoise;
 pub use tensor::{normalize, rgb_f32, rgba_tensor, tensor_rgba, Layout};
 

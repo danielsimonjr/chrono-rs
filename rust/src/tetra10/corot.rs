@@ -191,12 +191,45 @@ impl Corotational {
         })
     }
 
-    /// Volume of the corner tetrahedron in m³ (`GetVolume`).
     /// The ten reference node positions.
     pub fn reference(&self) -> &[Vec3; 10] {
         &self.reference
     }
 
+    /// `GetMaterial`.
+    pub fn material(&self) -> &Material {
+        &self.material
+    }
+
+    /// `GetMatrB(point)`: the strain matrix in 1/m of the reference shape at one of the four Gauss points of the
+    /// stiffness, rows xx, yy, zz, xy, yz, xz with the engineering shear. `None` for another point.
+    ///
+    /// The compiled class computes this matrix from the corner nodes and its own Jacobian; the two agree for straight
+    /// edges and differ for curved ones (see `compiled.rs`). An element with `compiled_quirks` returns the compiled one.
+    pub fn strain_matrix(&self, point: usize) -> Option<[[f64; 30]; 6]> {
+        let (low, high) = if self.compiled_quirks {
+            COMPILED_RULE
+        } else {
+            exact_rule()
+        };
+        let mut z = [low; 4];
+        *z.get_mut(point)? = high;
+        if self.compiled_quirks {
+            return Some(compiled::matrix_b(&self.reference, z).0);
+        }
+        let mut b = [[0.; 30]; 6];
+        let g = quadratic::evaluate(&self.reference, z).ok()?.gradient;
+        for (n, g) in g.iter().enumerate() {
+            let [x, y, z] = [3 * n, 3 * n + 1, 3 * n + 2];
+            (b[0][x], b[1][y], b[2][z]) = (g.x, g.y, g.z);
+            (b[3][x], b[3][y]) = (g.y, g.x);
+            (b[4][y], b[4][z]) = (g.z, g.y);
+            (b[5][x], b[5][z]) = (g.z, g.x);
+        }
+        Some(b)
+    }
+
+    /// Volume of the corner tetrahedron in m³ (`GetVolume`).
     pub fn volume(&self) -> f64 {
         self.volume
     }

@@ -3,7 +3,7 @@ use crate::{
     beam::{
         euler::{
             GenericSection, Hinge, HingeSpring, Load, Member, MemberOptions, MemberSection, Motion,
-            OffsetHinge, Section, Shape, Support,
+            OffsetHinge, Section, Shape, SimpleSection, Support,
         },
         Section as Placement, SectionMass,
     },
@@ -37,13 +37,78 @@ fn create(data: &[f64], offset: bool) -> Option<Motion> {
     );
     let (section, tail) = read_section(rest, offset)?;
     let fixed = clamps(n, tail)?;
-    match section {
-        MemberSection::Homogeneous(s, p) => Motion::with_placement(start, end, up, n, s, p, &fixed),
-        MemberSection::Generic(s) => Motion::new_generic(start, end, up, n, s, &fixed),
-    }
+    Motion::build(start, end, up, n, section, &fixed)
 }
 
-fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
+fn read_simple(
+    &[area, iyy, izz, j, ksy, ksz, young, shear, density, alpha, beta, artificial, rayleigh]: &[f64;
+         13],
+) -> Option<SimpleSection> {
+    let section = SimpleSection {
+        area,
+        iyy,
+        izz,
+        j,
+        ksy,
+        ksz,
+        young,
+        shear,
+        density,
+        alpha,
+        beta,
+        artificial_inertia: artificial,
+        rayleigh: rayleigh == 1.,
+    };
+    (section.is_valid() && (rayleigh == 0. || rayleigh == 1.)).then_some(section)
+}
+
+/// `ChBeamSectionEulerSimple` as 13 values in DATA: A, Iyy, Izz, J, Ksy, Ksz, E, G, density, damping alpha and beta,
+/// artificial inertia and 1 for the Rayleigh section, then the argument of `op`. 0 gives the C++ defaults (no input), 1
+/// checks the values, 2 sets a rectangle (widths Y and Z), 3 a circle (diameter), 4 the shear modulus from the Poisson
+/// ratio; each returns the 13 values. 5 and 6 give the defaults of `ChBeamSectionEulerAdvancedGeneric` and
+/// `ChBeamSectionRayleighAdvancedGeneric`: EA, GJ, E Iyy, E Izz, mass per length, polar moment, damping alpha and beta,
+/// artificial inertia and the transverse moments of the second. Zero for invalid input.
+#[no_mangle]
+pub extern "C" fn euler_section_op(op: u32) -> usize {
+    DATA.with_borrow_mut(|data| {
+        if (op == 5 || op == 6) && data.is_empty() {
+            let s = if op == 5 {
+                GenericSection::default()
+            } else {
+                GenericSection::rayleigh()
+            };
+            let m = s.mass;
+            data.extend([s.ea, s.gj, s.eiy, s.eiz, m.mass_per_length]);
+            data.extend([m.polar_inertia_per_length, s.alpha, s.beta]);
+            data.push(m.artificial_inertia);
+            data.extend(m.transverse_inertia_per_length.into_iter().flatten());
+            return data.len();
+        }
+        let next = || {
+            if op == 0 {
+                return data.is_empty().then(SimpleSection::default);
+            }
+            let (values, argument) = data.split_first_chunk::<13>()?;
+            let mut s = read_simple(values)?;
+            match (op, argument) {
+                (1, []) => {}
+                (2, &[width_y, width_z]) => s.set_shape(Shape::Rectangular { width_y, width_z })?,
+                (3, &[diameter]) => s.set_shape(Shape::Circular { diameter })?,
+                (4, &[poisson]) => s.set_shear_from_poisson(poisson)?,
+                _ => return None,
+            }
+            s.is_valid().then_some(s)
+        };
+        let Some(s) = next() else { return 0 };
+        data.clear();
+        data.extend([s.area, s.iyy, s.izz, s.j, s.ksy, s.ksz, s.young, s.shear]);
+        data.extend([s.density, s.alpha, s.beta, s.artificial_inertia]);
+        data.push(f64::from(u8::from(s.rayleigh)));
+        data.len()
+    })
+}
+
+pub(in crate::wasm) fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
     let (placement, rest) = if offset {
         let (&[rotation, cy, cz, sy, sz], tail) = rest.split_first_chunk::<5>()?;
         (
@@ -58,8 +123,8 @@ fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
         (Placement::default(), rest)
     };
     if offset && matches!(rest.first(), Some(2. | 3.)) {
-        let (&[kind, ea, gj, eiy, eiz, mu, polar, my, mz, alpha, beta], tail) =
-            rest.split_first_chunk::<11>()?;
+        let (&[kind, ea, gj, eiy, eiz, mu, polar, my, mz, alpha, beta, artificial], tail) =
+            rest.split_first_chunk::<12>()?;
         let (transverse_inertia_per_length, tail) = if kind == 3. {
             let (moments, rest) = tail.split_first_chunk::<3>()?;
             (Some(*moments), rest)
@@ -71,6 +136,8 @@ fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
             polar_inertia_per_length: polar,
             mass_center: [my, mz],
             transverse_inertia_per_length,
+            artificial_inertia: artificial,
+            quadratic_terms: true,
         };
         return Some((
             MemberSection::Generic(GenericSection {
@@ -85,6 +152,11 @@ fn read_section(rest: &[f64], offset: bool) -> Option<(MemberSection, &[f64])> {
             }),
             tail,
         ));
+    }
+    if offset && rest.first() == Some(&4.) {
+        let (values, tail) = rest[1..].split_first_chunk::<13>()?;
+        let section = MemberSection::Simple(read_simple(values)?, placement);
+        return Some((section, tail));
     }
     let (&[kind, width, height, density, young, shear, alpha, beta], tail) =
         rest.split_first_chunk::<8>()?;
@@ -390,7 +462,7 @@ pub extern "C" fn euler_hinge_ends(id: usize) -> usize {
 
 #[no_mangle]
 pub extern "C" fn euler_set_member_options(id: usize, flags: u32) -> bool {
-    if flags > 15 {
+    if flags > 127 {
         return false;
     }
     let options = MemberOptions {
@@ -398,6 +470,7 @@ pub extern "C" fn euler_set_member_options(id: usize, flags: u32) -> bool {
         geometric_stiffness: flags & 2 != 0,
         symmetric_stiffness: flags & 4 != 0,
         numerical_tangent: flags & 8 != 0,
+        inertia: super::inertia_options(flags >> 4),
     };
     BEAM.with_borrow_mut(|slot| {
         slot.as_mut()
@@ -415,6 +488,9 @@ pub extern "C" fn euler_member_options(id: usize) -> i32 {
             + 2 * i32::from(o.geometric_stiffness)
             + 4 * i32::from(o.symmetric_stiffness)
             + 8 * i32::from(o.numerical_tangent)
+            + 16 * i32::from(o.inertia.damping)
+            + 32 * i32::from(o.inertia.stiffness)
+            + 64 * i32::from(o.inertia.numerical)
     })
 }
 
@@ -447,6 +523,134 @@ pub extern "C" fn euler_member_frames(id: usize) -> usize {
             for q in [f.ends[0], f.ends[1], f.reference, f.current] {
                 data.extend([q.w, q.x, q.y, q.z]);
             }
+            data.len()
+        })
+    })
+}
+
+/// Section and settings of a member: EA, GJ, E Iyy, E Izz, rotation, centroid (Y, Z), shear center (Y, Z), mass per
+/// length, polar inertia per length, mass center (Y, Z), Rayleigh alpha and beta, rest length, then the imposed rotation
+/// (zeros without one), the artificial inertia, 1 with quadratic terms and the transverse inertias per length (absent for
+/// an Euler section). Returns the number of values, zero for an unknown member.
+#[no_mangle]
+pub extern "C" fn euler_member_properties(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(m) = slot.as_ref() else { return 0 };
+        let (Some(s), Some(length)) = (m.member_section(id), m.rest_length(id)) else {
+            return 0;
+        };
+        let (p, mass) = (s.placement, s.mass);
+        let q = m.imposed_rotation(id).unwrap_or(Quat::new(0., 0., 0., 0.));
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([s.ea, s.gj, s.eiy, s.eiz, p.rotation]);
+            data.extend(p.centroid.into_iter().chain(p.shear_center));
+            data.extend([mass.mass_per_length, mass.polar_inertia_per_length]);
+            data.extend(mass.mass_center);
+            data.extend([s.alpha, s.beta, length, q.w, q.x, q.y, q.z]);
+            data.push(mass.artificial_inertia);
+            data.push(f64::from(u8::from(mass.quadratic_terms)));
+            data.extend(mass.transverse_inertia_per_length.into_iter().flatten());
+            data.len()
+        })
+    })
+}
+
+/// `SetRestLength` of a member; `quirks` selects the compiled result.
+#[no_mangle]
+pub extern "C" fn euler_set_rest_length(id: usize, length: f64, quirks: u32) -> bool {
+    quirks <= 1
+        && BEAM.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|m| m.set_rest_length(id, length, quirks == 1))
+        })
+}
+
+/// `SetImposedRotation` with the quaternion (w, x, y, z), or `ClearImposedRotation` with four zeros.
+#[no_mangle]
+pub extern "C" fn euler_set_imposed_rotation(id: usize, w: f64, x: f64, y: f64, z: f64) -> bool {
+    let rotation = ([w, x, y, z] != [0.; 4]).then(|| Quat::new(w, x, y, z));
+    BEAM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|m| m.set_imposed_rotation(id, rotation))
+    })
+}
+
+/// Put every node at the position, quaternion, velocity and local angular velocity in DATA (13 values each).
+#[no_mangle]
+pub extern "C" fn euler_set_nodes() -> bool {
+    BEAM.with_borrow_mut(|slot| {
+        let Some(motion) = slot else { return false };
+        DATA.with_borrow(|data| {
+            let (rows, []) = data.as_chunks::<13>() else {
+                return false;
+            };
+            if rows.len() != motion.nodes().len() {
+                return false;
+            }
+            let nodes: Vec<_> = rows
+                .iter()
+                .map(|&[x, y, z, w, i, j, k, vx, vy, vz, wx, wy, wz]| {
+                    (
+                        Frame {
+                            position: Vec3::new(x, y, z),
+                            rotation: Quat::new(w, i, j, k),
+                        },
+                        Vec3::new(vx, vy, vz),
+                        Vec3::new(wx, wy, wz),
+                    )
+                })
+                .collect();
+            motion.set_nodes(&nodes)
+        })
+    })
+}
+
+/// `EvaluateSectionStrain` at `eta`: extension and curvatures about Y and Z. With `quirks` the vector in DATA, which the
+/// compiled body leaves unchanged.
+#[no_mangle]
+pub extern "C" fn euler_section_strain(id: usize, eta: f64, quirks: u32) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(motion) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            let &[x, y, z] = data.as_slice() else {
+                return 0;
+            };
+            let strain = match quirks {
+                0 => motion.section_strain(id, eta),
+                1 => motion.compiled_section_strain(id, eta, Vec3::new(x, y, z)),
+                _ => None,
+            };
+            let Some(v) = strain else { return 0 };
+            data.clear();
+            data.extend(xyz(v));
+            data.len()
+        })
+    })
+}
+
+/// `ComputeNF` of a volume at (u, v, w) for the wrench in DATA: the two nodal loads, then the Jacobian.
+#[no_mangle]
+pub extern "C" fn euler_volume_load(id: usize, u: f64, v: f64, w: f64) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(motion) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            let &[x, y, z, a, b, c] = data.as_slice() else {
+                return 0;
+            };
+            let load = Load {
+                force: Vec3::new(x, y, z),
+                torque: Vec3::new(a, b, c),
+            };
+            let Some((ends, jacobian)) = motion.volume_load(id, [u, v, w], load) else {
+                return 0;
+            };
+            data.clear();
+            for end in ends {
+                data.extend(xyz(end.force));
+                data.extend(xyz(end.torque));
+            }
+            data.push(jacobian);
             data.len()
         })
     })

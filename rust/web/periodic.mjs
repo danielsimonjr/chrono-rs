@@ -1,70 +1,32 @@
-// A weak compression pulse travels along a periodic line of SPH particles.
-// Compare viscosity acting on approaching pairs with an inviscid control.
+// SPH flow between two fixed walls, driven by a body force along the periodic axis X (start of a Poiseuille flow).
+// Prints one row per 10 steps for the native example `periodic`.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createFluid } from "./chrono.mjs";
+import { createSphRun } from "./chrono.mjs";
 
-const source = await WebAssembly.compile(await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url)));
-const count = 20, spacing = 0.06, length = count * spacing;
-const h = 0.05, mass = 0.25, restDensity = 1000, soundSpeed = 20;
-async function train(artificialViscosity) {
-    const fluid = await createFluid(source, {
-        h, mass, restDensity, soundSpeed, eos: "tait", artificialViscosity,
-        periodic: { min: [0, -0.5, -0.5], max: [length, 0.5, 0.5], axes: [true, false, false] },
-    });
-    // Add a right-going acoustic disturbance (Δρ/ρ₀ = Δv/c) just before
-    // the seam. All particles also share a 1 m/s drift.
-    for (let i = 0; i < count; ++i) {
-        const dv = i < count - 3 ? 0 : i === count - 2 ? 0.2 : 0.1;
-        fluid.addParticle([(i + 0.5) * spacing, 0, 0], [1 + dv, 0, 0], restDensity * (1 + dv / soundSpeed));
-    }
-    return fluid;
+const source = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
+const spacing = 0.04, half = 0.18, dt = 1e-3, force = 2;
+const Z_NEG = 1 << 5, Z_POS = 1 << 4;
+const run = await createSphRun(source, {
+    spacing, density: 1000, viscosity: 50, soundSpeed: 10, gravity: [0, 0, 0], bodyForce: [force, 0, 0], zeroHeight: 0,
+    box: { size: [0.32, 0.32, 0.2], sides: Z_NEG | Z_POS },
+    domain: { min: [-half, -half, -0.32], max: [half, half, 0.52], periodic: [true, true, false] },
+});
+console.log("time_s,mean_vx_m_s,center_vx_m_s,wall_vx_m_s,probe_x_m,max_density_change_kg_m3");
+let wrapped = false;
+for (let row = 0; row <= 20; ++row) {
+    const { time, fluid, markers } = run.state();
+    const particles = markers.slice(0, fluid);
+    assert.ok(particles.every(m => Math.abs(m.position[0]) <= half && Math.abs(m.position[1]) <= half));
+    const mean = list => list.reduce((sum, m) => sum + m.velocity[0], 0) / list.length;
+    const layer = z => particles.filter(m => Math.abs(m.position[2] - z) < spacing / 2);
+    const [average, center, wall] = [mean(particles), mean(layer(0.08)), mean(layer(0))];
+    // Friction at the walls keeps the flow below free acceleration, and the layer next to a wall below the center.
+    if (row > 0) assert.ok(0 < wall && wall < average && average < center && center <= force * time * (1 + 1e-9));
+    const probe = Math.min(...particles.map(m => m.position[0]));
+    wrapped ||= probe < -half + spacing / 4;
+    const change = Math.max(...particles.map(m => Math.abs(m.rho - 1000)));
+    console.log([time, average, center, wall, probe, change].map(v => v.toFixed(12)).join(","));
+    if (row < 20) for (let i = 0; i < 10; ++i) run.step(dt);
 }
-
-// Advance to a common output time, shortening the last substep to land on it.
-function advance(fluid, target) {
-    let dt = 0;
-    while (target - fluid.time > 1e-15) {
-        const remaining = target - fluid.time;
-        const { recommended } = fluid.timeStepLimits();
-        dt = fluid.stepAdaptive(remaining);
-        assert.equal(dt, Math.min(remaining, recommended));
-    }
-    return dt;
-}
-
-function densityRange(fluid) {
-    const particles = Array.from({ length: count }, (_, i) => fluid.particle(i));
-    assert.ok(particles.every(p => p.position[0] >= 0 && p.position[0] < length));
-    const momentum = particles.reduce((sum, p) => sum + mass * p.velocity[0], 0);
-    assert.ok(Math.abs(momentum - mass * (count + 0.4)) < 1e-10);
-    const densities = particles.map(p => p.density);
-    return Math.max(...densities) - Math.min(...densities);
-}
-
-const fluid = await train(0.1), control = await train(0);
-console.log("time_s,last_dt_s,courant_s,acceleration_s,recommended_s,probe_travel_m,probe_vx_m_s," +
-    "probe_density_kg_m3,neighbor_density_kg_m3,density_range_kg_m3,inviscid_range_kg_m3");
-for (let i = 0; i <= 40; ++i) {
-    const target = i * 0.002;
-    const dt = advance(fluid, target);
-    advance(control, target);
-    const { courant, acceleration, recommended } = fluid.timeStepLimits();
-    assert.equal(recommended, 0.3 * Math.min(courant, acceleration));
-    if (i === 0) {
-        // Only nearest neighbors lie within 2h. Their largest speed
-        // difference is 0.1 m/s, projected and regularized for the CFL test.
-        const radial = h * 0.1 * spacing / (spacing ** 2 + 0.01 * h ** 2);
-        assert.ok(Math.abs(courant - h / (soundSpeed + radial)) < 1e-12);
-    }
-    const probe = fluid.particle(count - 1), neighbor = fluid.particle(0);
-    // Travel stays below half a period. Use the nearest image across x = 0.
-    const dx = probe.position[0] - (count - 0.5) * spacing;
-    const travel = dx - length * Math.round(dx / length);
-    const spread = densityRange(fluid), inviscid = densityRange(control);
-    console.log([fluid.time, dt, courant, acceleration, recommended, travel, probe.velocity[0],
-        probe.density, neighbor.density, spread, inviscid].map(v => v.toFixed(12)).join(","));
-    // The pulse reaches the neighbor before the tagged particle wraps.
-    if (i === 5) assert.ok(neighbor.density > restDensity + 5 && probe.position[0] > length / 2);
-    if (i === 40) assert.ok(probe.position[0] < length / 2 && travel > 0 && spread < inviscid);
-}
+assert.ok(wrapped);

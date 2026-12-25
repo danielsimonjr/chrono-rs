@@ -120,18 +120,18 @@ pub extern "C" fn field_continuum(kind: u32, a: f64, b: f64, c: f64) -> usize {
             .ok()
             .map(Continuum::Thermal),
         3 => Continuum::electrostatics_relative(a).ok(),
+        4 => Continuum::electrostatics(a).ok(),
         _ => None,
     };
     let Some(continuum) = continuum else {
         return 0;
     };
-    publish(
-        continuum
-            .matrix()
-            .into_iter()
-            .flatten()
-            .chain([continuum.dt_multiplier(), continuum.density()]),
-    )
+    publish(continuum.matrix().into_iter().flatten().chain([
+        continuum.dt_multiplier(),
+        continuum.density(),
+        continuum.constant(),
+        continuum.specific_heat(),
+    ]))
 }
 
 fn heat_load(kind: f64, a: f64, b: f64) -> Option<HeatLoad> {

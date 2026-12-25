@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ShapeFunctionGroupFPM	47	rust/src/beam/timoshenko.rs Station	station(eta)	rust/tests/tapered_fpm.rs (not named) + rust/tests/tapered_fpm.mjs — Returns both shape matrices as fields.
 ChElementBeamTaperedTimoshenkoFPM()	49	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Requires positive length, end sections, and quadrature order (JS default 4).
-~ChElementBeamTaperedTimoshenkoFPM()	51	missing	missing	missing — No mutable builder or pointer ownership interface.
+~ChElementBeamTaperedTimoshenkoFPM()	51	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 SetTaperedSection(...)	58	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Two immutable sections.
 GetTaperedSection()	63	rust/src/beam/timoshenko.rs Element::sections	createTaperedTimoshenko().sectionA	rust/tests/tapered_fpm.rs + rust/tests/fea_sections.mjs — Rust returns both ends. JS exposes interpolated properties at the endpoints. createTaperedTimoshenko gives sectionA() and sectionB(), replayed in rust/tests/fea_sections.mjs.
 ShapeFunctionsTimoshenkoFPM(...)	69	rust/src/beam/timoshenko.rs Element::station	station(eta).shape and strainShape	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Solves 14-by-14 equilibrium and end constraints, including off-diagonal stiffness contributions.
@@ -13,8 +13,8 @@ ComputeConsistentMassMatrix()	108	rust/src/beam/timoshenko.rs Element::matrices	
 ComputeMassMatrix()	112	rust/src/beam/timoshenko/mass.rs Element::lumped_matrices	mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Consistent by default or Rayleigh lumped including half-length scaling.
 EvaluateSectionDisplacement(...)	118	rust/src/beam/timoshenko.rs Element::station	station(eta,local).displacement	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Translation and rotation in the corotated element frame. Input is the caller-supplied 12-entry state block.
 EvaluateSectionForceTorque(...)	125	rust/src/beam/timoshenko.rs Element::station	station(eta,local).wrench	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Elastic wrench transformed to element centerline. No additional imposed rotation.
-EvaluateSectionStrain(eta,vector)	129	missing	missing	missing — Original three-component overload is empty.
+EvaluateSectionStrain(eta,vector)	129	rust/src/beam/timoshenko.rs Station::axial_bending	createTaperedTimoshenko.sectionStrain	rust/tests/fea_beam_queries.rs + rust/tests/fea_beam_queries.mjs — axial_bending (axialBending) from the compiled overload with two vectors; the empty compiled body is compiled_axial_bending (compiledQuirks).
 EvaluateSectionStrain(eta,translation,rotation)	134	rust/src/beam/timoshenko.rs Element::station	station(eta,local).strain	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Six components in material axes including shear.
-ComputeNF(line)	140	missing	missing	missing — Upstream assigns 12 entries into a six-entry target slice and ignores U. No corresponding implementation.
-ComputeNF(volume)	152	missing	missing	missing — Delegates to the unsupported line load overload.
+ComputeNF(line)	140	rust/src/beam/timoshenko.rs Element::point_load	createTaperedTimoshenko.pointLoad	rust/tests/fea_beam_queries.rs + rust/tests/fea_beam_queries.mjs — Documented loads from the compiled shape functions; the compiled loads under compiled_quirks.
+ComputeNF(volume)	152	rust/src/beam/timoshenko.rs Element::point_load (PointLoad::volume_jacobian)	createTaperedTimoshenko.pointLoad	rust/tests/fea_beam_queries.rs + rust/tests/fea_beam_queries.mjs — volume_jacobian (volumeJacobian) with the same loads.
 SetupInitial(...)	165	rust/src/beam/timoshenko/corotation.rs Element::bind	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Reference chord length checked. Reference frames and matrices initialized for moving-frame recovery.
