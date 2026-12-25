@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash track-vehicle.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
-# Load four M113 TrackedVehicle files with the real file constructor and initialize each vehicle at one pose.
-# M113_Vehicle_BandANCF.json is left out: TrackedVehicle::Initialize ends in a segmentation fault inside
-# ChTrackAssemblyBandANCF::Assemble for it, with a ChSystemNSC and with a ChSystemSMC (which Assemble asserts), and the
-# Rust reader has no ANCF band assembly.
-# Headerless cpp.csv, one row per file in this order: SinglePin, DoublePin, DoublePin_BDS, BandBushing:
+# Load the five M113 TrackedVehicle files with the real file constructor and initialize each vehicle at one pose.
+# ChTrackAssemblyBandANCF::Assemble reads the collision system of the vehicle without a check, so the vehicles get one.
+# Headerless cpp.csv, one row per file in this order: SinglePin, DoublePin, DoublePin_BDS, BandBushing, BandANCF:
 #   file index, left and right offsets (read with -fno-access-control), chassis mass,
 #   chassis reference frame position xyz and rotation e0..e3 after Initialize,
 #   driveline kind (0 simple, 1 BDS) followed by the bias, or the driveshaft inertia, differential box inertia,
@@ -38,9 +36,10 @@ int main(int argc, char** argv) {
     std::ofstream csv(argv[1]);
     csv << std::setprecision(17);
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
-    const std::vector<std::string> files = {"SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing"};
+    const std::vector<std::string> files = {"SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing", "BandANCF"};
     for (size_t f = 0; f < files.size(); f++) {
         TrackedVehicle v(GetVehicleDataFile("M113/vehicle/M113_Vehicle_" + files[f] + ".json"));
+        v.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
         v.Initialize(ChCoordsys<>(ChVector3d(1.5, -0.7, 0.9), QuatFromAngleZ(0.4) * QuatFromAngleX(0.05)));
         const auto& ref = v.GetChassisBody()->GetFrameRefToAbs();
         csv << f << ',' << v.m_track_offset[0] << ',' << v.m_track_offset[1] << ',' << v.GetChassis()->GetBodyMass();

@@ -1,6 +1,6 @@
 //! The M113 TrackedVehicle files replayed from the real Chrono file constructor
 //! (src/tests/rust/track-vehicle.sh): single pin, double pin, double pin with the BDS
-//! driveline and band bushing. Each row holds the track offsets, the chassis mass, the
+//! driveline, band bushing and ANCF band. Each row holds the track offsets, the chassis mass, the
 //! chassis reference frame after Initialize, the driveline parameters and, per side, the
 //! shoe count and the world positions of the sprocket gear and the idler wheel.
 //!
@@ -10,7 +10,13 @@ use chrono_rs::driveline::track::{TrackDriveline, TrackedVehicleDescription};
 use chrono_rs::math::{Frame, Quat, Vec3};
 
 const TOLERANCE: f64 = 1e-12;
-const FILES: [&str; 4] = ["SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing"];
+const FILES: [&str; 5] = [
+    "SinglePin",
+    "DoublePin",
+    "DoublePin_BDS",
+    "BandBushing",
+    "BandANCF",
+];
 
 fn data(path: &str) -> Option<String> {
     std::fs::read_to_string(format!(
@@ -57,16 +63,13 @@ fn vehicles_match_the_real_file_constructor() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 4);
+    assert_eq!(rows, FILES.len());
     println!("track vehicle: {rows} files, largest relative error {worst:e}");
 }
 
 #[test]
 fn rejections() {
     let text = file("SinglePin");
-    // The ANCF band assembly is not ported.
-    let ancf = TrackedVehicleDescription::from_json(&file("BandANCF")).unwrap();
-    assert!(ancf.load(data).is_none());
     for bad in [
         text.replace("\"TrackedVehicle\"", "\"WheeledVehicle\""),
         text.replace("\"Vehicle\"", "\"Chassis\""),
