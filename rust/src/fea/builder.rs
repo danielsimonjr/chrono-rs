@@ -20,6 +20,8 @@ pub const MAX_ELEMENTS: usize = 4096;
 /// JavaScript forms of [`CableSegment::connect`] take, so that one call
 /// stays far below 96 MiB.
 pub const MAX_LISTS: usize = 1 << 18;
+/// The most entries over the `nodes` and `node_nbrs` lists of those forms.
+pub const MAX_LIST_ENTRIES: usize = 1 << 20;
 
 /// An end of a segment.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -65,6 +65,23 @@ assert.equal(base.drawShape(), before);
 assert.deepEqual(before.aabb, [-0.5, 0.5, -0.5, 0.5]);
 assert.throws(() => before.points(1), RangeError);
 await assert.rejects(createSectionShape(module, {radius: 0.1, resolution: 0}), RangeError);
+{
+    // The raw export counts the points of all lines before it reads them:
+    // 65536 in all are taken, one more and a 64 x 65535 payload are refused,
+    // and memory stays below 96 MiB.
+    const raw = (await WebAssembly.instantiate(module)).exports;
+    const shape = counts => {
+        const v = [counts.length];
+        for (const n of counts) { v.push(n); for (let i = 0; i < n; ++i) v.push(Math.cos(i), Math.sin(i) + i * 1e-3); }
+        const offset = raw.mesh_values(v.length) >>> 0;
+        new Float64Array(raw.memory.buffer, offset, v.length).set(v);
+        return raw.section_shape(2);
+    };
+    assert.ok(shape([32768, 32768]) > 0);
+    assert.equal(shape([32768, 32769]), 0);
+    assert.equal(shape(Array(64).fill(65535)), 0);
+    assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
+}
 assert.equal((await createSectionShape(module, {radius: 0.1, resolution: 4096})).numPoints(0), 4097);
 await assert.rejects(createSectionShape(module, {radius: 0.1, resolution: 4097}), RangeError);
 const long = Array.from({length: 65536}, (_, i) => [i, 0]);
@@ -437,10 +454,27 @@ const elastic = s => e => {
         return raw.fea_builder_cable(4096, 1, first);
     };
     for (let k = 0; k < 3; ++k) assert.ok(cable(2 ** 18, 2 ** 18) > 0);
+    // At most 2^20 entries over both lists, checked before they are read.
+    // The call itself may not grow the memory beyond its input.
+    const entries = n => {
+        const v = new Float64Array(9 + n);
+        v.set([0, 0, 0, 1, 1, 1, 1, n]);
+        const offset = raw.mesh_values(v.length) >>> 0;
+        new Float64Array(raw.memory.buffer, offset, v.length).set(v);
+        const before = raw.memory.buffer.byteLength;
+        const r = raw.fea_builder_cable(1, 1, 0);
+        assert.ok(raw.memory.buffer.byteLength - before < 32 * 2 ** 20);
+        return r;
+    };
+    assert.ok(entries(2 ** 20) > 0);
+    assert.equal(entries(2 ** 20 + 1), 0);
     assert.equal(cable(2 ** 18 + 1, 0), 0);
     assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
+    assert.equal(entries(8e6), 0);
     const many = Array.from({ length: 2 ** 18 + 1 }, () => []);
     await assert.rejects(buildCableSegment(module, { elements: 1, a: A, b: B,
         connect: { first: 0, nodes: [], nodeNeighbours: many } }), RangeError);
+    await assert.rejects(buildCableSegment(module, { elements: 1, a: A, b: B,
+        connect: { first: 0, nodes: [Array(2 ** 20).fill(0)], nodeNeighbours: [[0]] } }), RangeError);
 }
 console.log("fea_sections: shapes, Cosserat, tapered sections, rotation series, Gauss points, corotation, element interfaces, getters and builders ok");

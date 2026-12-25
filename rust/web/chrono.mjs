@@ -9366,15 +9366,17 @@ export async function buildBeamSegment(source, { elements, start, end, up = [0, 
 // positions, the common slope (B - A normalized), the element node pairs and
 // the rest length |(B - A) / elements|. With connect = {first, nodes,
 // nodeNeighbours} it is the connectivity overload: first is the mesh index
-// of node A, and copies of the two lists (at most 2^18 each) come back
-// extended as in C++.
+// of node A, and copies of the two lists (at most 2^18 lists each and 2^20
+// entries in all) come back extended as in C++.
 export async function buildCableSegment(source, { elements, a, b, connect = null }) {
     check(Number.isInteger(elements) && elements >= 1 && elements <= 4096);
     const triple = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), v);
+    let budget = 1 << 20;  // entries over both lists
     const lists = l => {
         check(Array.isArray(l) && l.length <= 1 << 18);
         const out = [l.length];
         for (const x of l) {
+            check(Array.isArray(x) && (budget -= x.length) >= 0);
             check(Array.isArray(x) && x.every(k => Number.isInteger(k) && k >= 0 && k < 2 ** 32));
             out.push(x.length, ...x);
         }

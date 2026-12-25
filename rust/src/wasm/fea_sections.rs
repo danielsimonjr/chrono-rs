@@ -2,7 +2,7 @@
 //! Beam section bases of `src/chrono/fea`: drawing profiles, and the
 //! straight-segment beam builders.
 use super::geometry::DATA;
-use crate::fea::builder::{cable_segment, frame_segment, End, MAX_LISTS};
+use crate::fea::builder::{cable_segment, frame_segment, End, MAX_LISTS, MAX_LIST_ENTRIES};
 use crate::fea::sections::{BeamSection, SectionShape};
 use crate::math::{Quat, Vec3};
 
@@ -18,8 +18,14 @@ fn read_shape(kind: u32, data: &[f64]) -> Option<SectionShape> {
         (2, [lines, rest @ ..]) => {
             let mut rest = rest;
             let mut out = Vec::new();
+            // The points of all lines, counted before any line is read.
+            let mut total = 0usize;
             for _ in 0..count(*lines)? {
                 let (&n, tail) = rest.split_first()?;
+                total = total.checked_add(count(n)?)?;
+                if total > SectionShape::MAX_POINTS {
+                    return None;
+                }
                 let (points, tail) = tail.split_at_checked(count(n)?.checked_mul(2)?)?;
                 out.push(
                     points
@@ -148,8 +154,10 @@ pub extern "C" fn fea_builder_frame(n: usize, start: u32, finish: u32) -> usize 
     })
 }
 
-// Lists as [count, then per list its length and entries], at most MAX_LISTS.
-fn read_lists(data: &mut &[f64]) -> Option<Vec<Vec<usize>>> {
+// Lists as [count, then per list its length and entries], at most MAX_LISTS
+// lists, and at most `budget` entries in all, taken from the budget before
+// a list is read.
+fn read_lists(data: &mut &[f64], budget: &mut usize) -> Option<Vec<Vec<usize>>> {
     let index =
         |x: f64| (x >= 0. && x.fract() == 0. && x < (1u64 << 32) as f64).then_some(x as usize);
     let (&count, rest) = data.split_first()?;
@@ -158,6 +166,7 @@ fn read_lists(data: &mut &[f64]) -> Option<Vec<Vec<usize>>> {
     let mut out = Vec::with_capacity(count.min(data.len()));
     for _ in 0..count {
         let (&len, rest) = data.split_first()?;
+        *budget = budget.checked_sub(index(len)?)?;
         let (entries, rest) = rest.split_at_checked(index(len)?)?;
         out.push(
             entries
@@ -196,7 +205,9 @@ pub extern "C" fn fea_builder_cable(n: usize, connect: u32, first: usize) -> usi
             let lists = match connect {
                 0 if rest.is_empty() => None,
                 1 => {
-                    let (mut nodes, mut nbrs) = (read_lists(&mut rest)?, read_lists(&mut rest)?);
+                    let mut budget = MAX_LIST_ENTRIES;
+                    let mut nodes = read_lists(&mut rest, &mut budget)?;
+                    let mut nbrs = read_lists(&mut rest, &mut budget)?;
                     if !rest.is_empty() {
                         return None;
                     }
