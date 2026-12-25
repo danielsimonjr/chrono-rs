@@ -27748,6 +27748,8 @@ export async function createVisualModel(source) {
             check(id >= 0);
             return id;
         },
+        // GetNumShapes: the instances and, for each FEA shape, its surface mesh and its glyphs.
+        getNumShapes() { return wasm.visual_num_shapes(); },
         getNumShapesFea() { return wasm.visual_fea_count(); },
         getShapeFea(id) {
             check(Number.isInteger(id) && id >= 0);

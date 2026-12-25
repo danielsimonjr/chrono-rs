@@ -9,8 +9,8 @@ class ChApi ChVisualModel	47	rust/src/assets.rs VisualModel	createVisualModel	ru
 ChVisualModel()	49	rust/src/assets.rs VisualModel::default	createVisualModel	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Empty model.
 ~ChVisualModel()	50	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 AddShape	53	rust/src/assets.rs VisualModel::add_instance	createVisualModel.addInstance	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh shapes only. Frame and wireframe flag per instance.
-AddShapeFEA	60	rust/src/assets.rs VisualModel::add_fea_shape	createVisualModel m.addShapeFea	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The settings of the ChVisualShapeFEA; the FEA mesh itself is drawn by render::fea.
-GetNumShapes	64	rust/src/assets.rs Snapshot.instances	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Length of the instance list.
+AddShapeFEA	60	rust/src/assets.rs VisualModel::add_fea_shape	createVisualModel m.addShapeFea	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The settings of the ChVisualShapeFEA; its surface mesh and glyphs count in num_shapes and are drawn by render::fea, not listed as instances.
+GetNumShapes	64	rust/src/assets.rs VisualModel::num_shapes	createVisualModel m.getNumShapes	rust/tests/assets_visual_model.rs + rust/tests/assets_visual_model.mjs — The instances and two shapes for each FEA shape.
 GetShapeInstances	67	rust/src/assets.rs VisualModel::snapshot	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Insertion order, hidden instances included.
 GetShape	70	rust/src/assets.rs VisualModel::mesh	createVisualModel.mesh	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh geometry by ID.
 GetShapeFrame	73	rust/src/assets.rs Placement.frame	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Composed with the parent frame passed to snapshot.

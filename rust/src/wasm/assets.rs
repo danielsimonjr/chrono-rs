@@ -128,6 +128,12 @@ pub extern "C" fn visual_fea_add() -> i32 {
         .map_or(-1, |id| id as i32)
 }
 
+/// GetNumShapes: the instances and two shapes for each FEA shape.
+#[no_mangle]
+pub extern "C" fn visual_num_shapes() -> usize {
+    MODEL.with_borrow(VisualModel::num_shapes)
+}
+
 /// GetNumShapesFEA.
 #[no_mangle]
 pub extern "C" fn visual_fea_count() -> usize {

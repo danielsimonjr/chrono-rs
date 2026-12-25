@@ -215,6 +215,13 @@ impl VisualModel {
         Some(id)
     }
 
+    /// ChVisualModel::GetNumShapes: the instances, and two shapes for each FEA shape, since
+    /// AddShapeFEA also adds the surface mesh and the glyphs that it draws. Those two have no
+    /// entry in [Snapshot::instances]: [crate::render::fea] draws them from the settings.
+    pub fn num_shapes(&self) -> usize {
+        self.instances.len() + 2 * self.fea_shapes.len()
+    }
+
     /// ChVisualModel::GetShapesFEA; its length is GetNumShapesFEA.
     pub fn fea_shapes(&self) -> &[crate::render::fea::Settings] {
         &self.fea_shapes

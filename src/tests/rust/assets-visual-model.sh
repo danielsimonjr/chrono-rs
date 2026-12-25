@@ -6,6 +6,7 @@
 #     wireframe flag, after erasing shape NAME from the model A(x=1) B(x=2) A(x=3) C(x=4, wire)
 #   wireframe VAL then the flag of each instance after EnableWireframe(VAL)
 #   fea COUNT then the data type of each FEA shape and whether GetShapesFEA holds the second
+#   shapes COUNT of GetNumShapes with four instances and the two FEA shapes
 #   clear SHAPES FEA after Clear
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -79,6 +80,7 @@ int main() {
         std::cout << ' ' << static_cast<int>(f->GetFEMdataType());
     }
     std::cout << ' ' << (m.model->GetShapesFEA()[1] == f1) << '\n';
+    std::cout << "shapes " << m.model->GetNumShapes() << '\n';
     m.model->Clear();
     std::cout << "clear " << m.model->GetNumShapes() << ' ' << m.model->GetNumShapesFEA() << '\n';
 }

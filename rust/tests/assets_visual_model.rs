@@ -106,6 +106,7 @@ fn wireframe_fea_and_clear_match_cpp() {
     let text = format!("{} {} {same}", m.fea_shapes().len(), types.join(" "));
     assert_eq!(text, line("fea "));
     assert_eq!(m.fea_shape(2), None);
+    assert_eq!(m.num_shapes().to_string(), line("shapes "));
     // Rejected settings leave the model unchanged.
     let bad = Settings {
         range: [0., f64::NAN],
@@ -125,8 +126,8 @@ fn wireframe_fea_and_clear_match_cpp() {
     assert_eq!(full.add_fea_shape(Settings::default()), None);
     assert_eq!(full.fea_shapes().len(), VisualModel::MAX_ITEMS);
     m.clear();
-    let snapshot = m.snapshot(Frame::IDENTITY).unwrap();
-    let text = format!("{} {}", snapshot.instances.len(), m.fea_shapes().len());
+    assert!(m.snapshot(Frame::IDENTITY).unwrap().instances.is_empty());
+    let text = format!("{} {}", m.num_shapes(), m.fea_shapes().len());
     assert_eq!(text, line("clear "));
     // The meshes outlive Clear: a new instance of mesh 0 is accepted.
     assert!(m.mesh(0).is_some());

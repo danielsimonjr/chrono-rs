@@ -61,6 +61,7 @@ assert.deepEqual(second, { data: "speed", smooth: true, shrink: 0.75, undeformed
     colormap: "Viridis", color: [1, 0.5, 0.25] });
 const text = [m.getNumShapesFea(), ...shapes.map(s => feaDataTypes.indexOf(s.data)), Number(JSON.stringify(shapes[1]) === JSON.stringify(second))].join(" ");
 assert.equal(text, line("fea "));
+assert.equal(String(m.getNumShapes()), line("shapes "));
 // Rejections leave the model unchanged.
 assert.throws(() => m.addShapeFea({ data: "speedNorm" }), RangeError);
 assert.throws(() => m.addShapeFea({ range: [0, NaN] }), RangeError);
@@ -86,6 +87,7 @@ assert.throws(() => m.erase(-1), RangeError);
 assert.throws(() => m.enableWireframe(1), RangeError);
 assert.equal(m.getNumShapesFea(), 2);
 m.clear();
-assert.equal(`${m.snapshot(identity).instances.length} ${m.getNumShapesFea()}`, line("clear "));
+assert.equal(m.snapshot(identity).instances.length, 0);
+assert.equal(`${m.getNumShapes()} ${m.getNumShapesFea()}`, line("clear "));
 assert.equal(m.addInstance(0, identity), 0);
 console.log("assets_visual_model: 4 erase cases, 2 wireframe cases, 2 FEA shapes, clear; exact");
