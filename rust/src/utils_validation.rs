@@ -22,22 +22,17 @@
 //!   `Process(const Data&)`), `CreateData` reads past a short column, and `ReadDataFile`
 //!   writes past its rows when the last line has no line break, or leaves values unset
 //!   for a short line.
-//! - The validation data path is not a global: use [`validation_data_file`] with the
-//!   prefix ([`DEFAULT_VALIDATION_DATA_PATH`] by default).
+//! - The validation data path is not a global: it is a prefix of
+//!   [`crate::data_path::DataPaths`].
+//! - `Process(const Data&)` leaves the headers of an earlier file in the simulation table
+//!   (`ChValidation.cpp` clears the reference headers only, below the comment that both
+//!   become empty). Tables from columns have empty headers here.
 
 /// Most columns of a data file read by [`Data::parse`].
 pub const MAX_COLUMNS: usize = 4096;
 
 /// Most values of one table (columns × rows), 16 MiB of numbers.
 pub const MAX_VALUES: usize = 1 << 21;
-
-/// The default of `utils::GetValidationDataPath`.
-pub const DEFAULT_VALIDATION_DATA_PATH: &str = "../data/";
-
-/// `utils::GetValidationDataFile`: the prefix followed by the file name.
-pub fn validation_data_file(prefix: &str, filename: &str) -> String {
-    format!("{prefix}{filename}")
-}
 
 /// Sum of the terms in the order of Eigen's vectorized reduction of a dynamic `double`
 /// vector with two-lane packets (`redux_impl`, linear vectorized traversal): two packet
@@ -90,6 +85,9 @@ pub enum NormType {
 }
 
 impl NormType {
+    /// The kinds in the order of the C++ enumerators.
+    pub const ALL: [Self; 3] = [Self::L2, Self::Rms, Self::Inf];
+
     /// `GetNormTypeAsString`: `L2`, `RMS` or `L-infinity`.
     pub fn name(self) -> &'static str {
         match self {
@@ -101,7 +99,7 @@ impl NormType {
 }
 
 /// A table of finite values stored by column, with one header per column.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
     headers: Vec<String>,
     columns: Vec<Vec<f64>>,
@@ -163,13 +161,13 @@ impl Data {
 
     /// Number of rows.
     pub fn rows(&self) -> usize {
-        self.columns[0].len()
+        self.columns.first().map_or(0, Vec::len)
     }
 }
 
 /// Norms of one table or of the difference of two (`ChValidation` after a successful
-/// `Process`).
-#[derive(Clone, Debug, PartialEq)]
+/// `Process`). `Validation::default()` is `ChValidation()`: no tables and no norms.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Validation {
     sim: Data,
     reference: Option<Data>,
@@ -304,10 +302,6 @@ mod tests {
         let products: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x * y).collect();
         assert_eq!(eigen_dot(&a, &b).to_bits(), eigen_sum(&products).to_bits());
         assert_eq!(NormType::Inf.name(), "L-infinity");
-        assert_eq!(
-            validation_data_file(DEFAULT_VALIDATION_DATA_PATH, "a.txt"),
-            "../data/a.txt"
-        );
     }
 
     #[test]

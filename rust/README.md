@@ -4221,6 +4221,10 @@ and leaves the history unchanged.
 - `createShockLogger(source, step)` collects seat accelerations.
   `se()` gives the equivalent static spine stress and `legacyAz()` the
   legacy vertical limit. `createSeatLogger` reports the ISO 2631-1 metrics.
+  With `{ plot: true }` it keeps up to 131072 samples, and
+  `generatePlotFile(testInfo)` returns the gnuplot script of the C++ class
+  as text (`SeatPlot` in Rust). A title with a quote or a line break is
+  rejected.
 
 In Rust, use the `filters`, `shock` and `vibration` modules. The C++
 classes divide 0 by 0 for the crest factor and severity when the start ramp
@@ -4251,6 +4255,14 @@ Eigen's SSE2 reduction order (`eigen_sum`), so the norms equal the C++ values
 bit for bit. Empty, ragged, non-finite or malformed tables are rejected. In
 JavaScript use `validateData(source, sim, reference)` with file text or
 column arrays.
+
+`createValidation(source)` keeps the tables of the last successful
+`process(sim, reference)`: `simHeaders`, `simData`, `referenceHeaders`,
+`referenceData`, `numRows`, `numColumns`, `norms(kind)`, `passes` and
+`normTypeName`. A rejected table returns `false` and keeps the earlier
+result. The reference data folder is the validation path of `DataPaths`
+(`setValidationDataPath` and `getValidationDataFile` of `createDataPaths`),
+`../data/` by default.
 
 ### Steering controllers, speed controller and drivers
 

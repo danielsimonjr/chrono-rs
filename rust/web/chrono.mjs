@@ -16784,9 +16784,12 @@ function demApi(wasm, gpu, data) {
     };
 }
 
-export async function createSeatLogger(source, dt = 0.001) {
+// With { plot: true } the logger keeps up to 131072 samples and generatePlotFile(testInfo)
+// returns the text of the gnuplot script that GeneratePlotFile writes.
+export async function createSeatLogger(source, dt = 0.001, { plot = false } = {}) {
+    check(typeof plot === "boolean");
     const wasm = await instantiate(source);
-    const reset = () => check(Number.isFinite(dt) && wasm.ride_init(dt));
+    const reset = () => check(Number.isFinite(dt) && (plot ? wasm.ride_plot_init(dt) : wasm.ride_init(dt)));
     reset();
     return {
         reset,
@@ -16798,6 +16801,13 @@ export async function createSeatLogger(source, dt = 0.001) {
             const d = Array.from(geometryResult(wasm, wasm.ride_metrics()));
             return { duration: d[0], meanSpeed: d[1], inputRms: d.slice(2, 5), weightedRms: d.slice(5, 8),
                 combinedRms: d[8], crestFactor: d[9], vdv: d[10], severity: d[11], absorbedPower: d[12] };
+        },
+        generatePlotFile(testInfo = "") {
+            check(plot && typeof testInfo === "string" && testInfo.length <= 4096 && !/[\uD800-\uDFFF]/u.test(testInfo));
+            writeBytes(wasm, new TextEncoder().encode(testInfo));
+            const n = wasm.ride_plot();
+            check(n > 0);
+            return matrixText(wasm, n);
         },
     };
 }
@@ -16873,30 +16883,71 @@ export async function weightVertical(source, data) {
 // with one norm per column after time. kind is "L2", "RMS" or "INF". Rejected tables, other
 // column counts and mismatched times throw a RangeError.
 export async function validateData(source, sim, reference = null) {
+    const validation = await createValidation(source);
+    check(validation.process(sim, reference));
+    return { l2: validation.norms("L2"), rms: validation.norms("RMS"), inf: validation.norms("INF"),
+        passes: validation.passes };
+}
+
+// utils::ChValidation as an object: process(sim, reference) takes the tables of validateData
+// and returns false, with the earlier result kept, for a table or a pair that is rejected.
+// Before the first success there are no columns, rows, headers and norms.
+export async function createValidation(source) {
     const wasm = await instantiate(source);
-    const columns = table => {
+    const read = table => {
         if (typeof table === "string") {
+            check(table.length > 0);
             writeText(wasm, table);
             const out = geometryResult(wasm, wasm.validation_parse());
             const [n, rows] = out;
-            return Array.from({ length: n }, (_, k) => out.subarray(2 + k * rows, 2 + (k + 1) * rows));
+            const columns = Array.from({ length: n }, (_, k) => out.slice(2 + k * rows, 2 + (k + 1) * rows));
+            return { columns, headers: matrixText(wasm, wasm.validation_headers()).split("\n") };
         }
         check(Array.isArray(table) && table.length >= 2 && table.every(c => c?.length === table[0].length));
-        return table;
+        return { columns: table.map(c => Float64Array.from(c)), headers: table.map(() => "") };
     };
-    const a = columns(sim);
-    const b = reference === null ? [] : columns(reference);
-    check(b.length === 0 || b.length === a.length);
-    writeVectors(wasm, wasm.mesh_values, ...a, ...b);
-    const out = geometryResult(wasm, wasm.validation_norms(a.length, a[0].length, b.length ? b[0].length : 0));
-    const m = a.length - 1;
-    const norms = { l2: Array.from(out.subarray(0, m)), rms: Array.from(out.subarray(m, 2 * m)),
-        inf: Array.from(out.subarray(2 * m, 3 * m)) };
-    return { ...norms, passes(kind, tolerance) {
-        const list = { L2: norms.l2, RMS: norms.rms, INF: norms.inf }[kind];
-        check(list && typeof tolerance === "number");
-        return list.every(n => n <= tolerance);
-    } };
+    const none = { columns: [], headers: [] };
+    let state = { sim: none, ref: none, L2: [], RMS: [], INF: [] };
+    const list = kind => {
+        check(["L2", "RMS", "INF"].includes(kind));
+        return state[kind];
+    };
+    return {
+        process(sim, reference = null) {
+            let next;
+            try {
+                const a = read(sim);
+                const b = reference === null ? none : read(reference);
+                check(b.columns.length === 0 || b.columns.length === a.columns.length);
+                writeVectors(wasm, wasm.mesh_values, ...a.columns, ...b.columns);
+                const out = geometryResult(wasm, wasm.validation_norms(a.columns.length, a.columns[0].length,
+                    b.columns[0]?.length ?? 0));
+                const m = a.columns.length - 1;
+                next = { sim: a, ref: b, L2: Array.from(out.subarray(0, m)), RMS: Array.from(out.subarray(m, 2 * m)),
+                    INF: Array.from(out.subarray(2 * m, 3 * m)) };
+            } catch (e) {
+                if (e instanceof RangeError) return false;
+                throw e;
+            }
+            state = next;
+            return true;
+        },
+        numColumns: () => state.sim.columns.length,
+        numRows: () => state.sim.columns[0]?.length ?? 0,
+        simHeaders: () => [...state.sim.headers],
+        simData: () => state.sim.columns.map(c => Array.from(c)),
+        referenceHeaders: () => [...state.ref.headers],
+        referenceData: () => state.ref.columns.map(c => Array.from(c)),
+        norms: kind => [...list(kind)],
+        passes(kind, tolerance) {
+            check(typeof tolerance === "number");
+            return list(kind).every(n => n <= tolerance);
+        },
+        // GetNormTypeAsString.
+        normTypeName(kind) {
+            return matrixText(wasm, wasm.validation_norm_name(["L2", "RMS", "INF"].indexOf(kind)) || check(false));
+        },
+    };
 }
 
 // ChMotionFilterSecondOrder (order 2) and ChMotionFilterThirdOrder (order 3).
@@ -34880,7 +34931,7 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         check(wasm.data_path_set(kind));
     }
     function get(kind, name) {
-        if (kind === 3 || kind === 4 || kind === 6) writeBytes(wasm, encode(name, 4096));
+        if ([3, 4, 6, 8].includes(kind)) writeBytes(wasm, encode(name, 4096));
         const n = wasm.data_path_get(kind);
         return n === 0 ? "" : pathString(wasm, n);
     }
@@ -34916,6 +34967,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         setVehicleDataPath(path) { set(3, path); },
         getVehicleDataPath() { return get(5); },
         getVehicleDataFile(name) { return get(6, name); },
+        // ChValidation: the prefix of the reference validation data, default "../data/".
+        setValidationDataPath(path) { set(4, path); },
+        getValidationDataPath() { return get(7); },
+        getValidationDataFile(name) { return get(8, name); },
         resource(name) { return get(4, name); },
         createOutputDirectory,
         readText: read,

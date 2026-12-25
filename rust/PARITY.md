@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4799 | 4191 | 21875 | 82.0% |
-| Rust items | 3881 | 4196 | 22788 | 85.4% |
-| JavaScript items | 4308 | 4220 | 22337 | 83.8% |
-| Tests | 4467 | 4238 | 22160 | 83.2% |
+| Entries | 4787 | 4191 | 21887 | 82.1% |
+| Rust items | 3879 | 4196 | 22790 | 85.5% |
+| JavaScript items | 4296 | 4220 | 22349 | 83.9% |
+| Tests | 4465 | 4238 | 22162 | 83.2% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -558,6 +558,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-planar](tests/core-planar.csv) | 72 × 42 | ChVector2d arithmetic, rotation, normalization, comparison and tie cases | [Rust](tests/core_planar.rs) · [Wasm](tests/core_planar.mjs) | [Generator](../src/tests/rust/core-planar.sh) |
 | [utils-samplers](tests/utils-samplers.csv) | 7719 × 3/6/13 | ChGridSampler and ChHCPSampler points in boxes, flat boxes, spheres, disks and cylinders along X, Y and Z, with uneven grid spacing and single-point volumes, compared exactly in sampler order | [Rust](tests/utils_samplers.rs) · [Wasm](tests/utils_samplers.mjs) | [Generator](../src/tests/rust/utils-samplers.sh) |
 | [utils-validation](tests/utils-validation.csv) | 404 × 3/5/6/7/8/9 | ChValidation norms of eleven table pairs and single tables (2 to 40 rows), Test at, below and above the largest norm, file input with comments, time and column mismatches | [Rust](tests/utils_validation.rs) · [Wasm](tests/utils_validation.mjs) | [Generator](../src/tests/rust/utils-validation.sh) |
+| [utils-validation-state](tests/utils-validation-state.csv) | 29 × 3/4/5/6/7/8 | ChValidation headers, data and sizes for a table pair, a single table and the empty state, norm names and the validation data path; `utils-seat-plot.txt` is the file of ChISO2631_Vibration_SeatCushionLogger::GeneratePlotFile after 60 samples | [Rust](tests/utils_validation_state.rs) · [Wasm](tests/utils_validation_state.mjs) | [Generator](../src/tests/rust/utils-validation-state.sh) |
 | [planar-hull](tests/planar-hull.csv) | 53 × 8/12/16/20/22/26/28/30/32/34/36/38/42/48/50/52/56/58/60/62/66/68/70/72/76/78/84/86/88/90/94/98/102/104/106/108/110/114/116/118/120/124/126 | Compiled Jarvis hull order, perimeter and area on small, collinear and irregular point sets | [Rust](tests/core_planar.rs) · [Wasm](tests/core_planar.mjs) | [Generator](../src/tests/rust/core-planar.sh) |
 | [planar-hull-methods](tests/planar-hull-methods.csv) | 18 × 9/13/15/17/19/23/25/31 | JARVIS and GRAHAM of ChConvexHull2D on one to seven points, points on one line and repeated points: the wrapping closes early there, and GRAHAM gives no hull above three points | [Rust](tests/core_planar.rs) · [Wasm](tests/core_planar.mjs) | [Generator](../src/tests/rust/core-planar.sh) |
 | [rotating-sweep](tests/rotating-sweep.csv) | 96 × 47 | First contact with both triangles rotating and translating, both orders | [Rust](tests/rotating_sweep.rs) · [Wasm](tests/rotating_sweep.mjs) | [Generator](../src/tests/rust/rotating-sweep.sh) |
