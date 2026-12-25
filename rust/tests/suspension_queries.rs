@@ -103,7 +103,16 @@ struct Stand {
 }
 
 fn stand(file: &str) -> Stand {
-    let spec = SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
+    stand_of(file, true)
+}
+
+fn stand_of(file: &str, compiled: bool) -> Stand {
+    let mut spec =
+        SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
+    // The lateral axes of the multi-link are rounded in the 7th digit, which the compiled universal joint keeps.
+    if compiled && matches!(spec, SuspensionSpec::Multi(_)) {
+        spec = spec.with_compiled_quirks();
+    }
     let (position, orientation) = pose();
     let mut world = System::new(Vec3::new(0., 0., -9.81));
     world.joint_solver = Solver::BarzilaiBorwein;
@@ -456,8 +465,12 @@ fn displace(world: &mut System) {
 fn constraint_violations_match_chrono() {
     let (mut largest, mut count) = ([0_f64; 2], 0);
     for (case, file) in FILES.iter().enumerate() {
+        let documented = stand_of(file, false);
+        let at_rest = documented
+            .axle
+            .constraint_violations(&documented.world, 0)
+            .unwrap();
         let mut stand = stand(file);
-        let at_rest = stand.axle.constraint_violations(&stand.world, 0).unwrap();
         assert!(at_rest
             .iter()
             .all(|v| v.violation.position < 1e-12 && v.violation.rotation < 1e-8));
@@ -510,16 +523,8 @@ fn constraint_violations_match_chrono() {
                     (v.position - position).abs(),
                     rotation.map_or(0., |r| (v.rotation - r).abs()),
                 ];
-                // The rotation row of the Lateral-Chassis universal joint of MultiLink.json differs by 2.7e-7 of 9.8e-3 (2.1e-5
-                // to 2.8e-5 relative on both sides). Its axes are unit and orthogonal to 4e-7, and the other universal joints
-                // agree to 1e-15: the source of the difference is not known.
-                let axes = if *file == "variant:univ-unit" {
-                    3e-7
-                } else {
-                    LOGS
-                };
                 assert!(
-                    errors[0] <= LOGS && errors[1] <= axes,
+                    errors[0] <= LOGS && errors[1] <= LOGS,
                     "{} side {side} {name}: {v:?} against {c:?}",
                     file
                 );

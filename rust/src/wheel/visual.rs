@@ -8,9 +8,11 @@
 
 use super::{FialaTire, Pac02Tire, Pac89Tire, Side, TMeasyModel, TMsimpleTire, WheelSpec};
 use crate::{
+    collision::{CollisionModel, CollisionShape},
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
     mbs_yaml::utils::VisualizationType,
+    physics::contact_material::ContactMaterial,
     vehicle_json::Object,
 };
 
@@ -118,6 +120,33 @@ impl WheelVisual {
             }
         }
         Some(visual)
+    }
+}
+
+impl WheelVisual {
+    /// `Generic_Wheel::Construct`: adds a collision cylinder with the radius and the width of the rim to the collision
+    /// `model` of the spindle, along the spindle Y axis at the wheel `offset` in metres, mirrored for a right wheel
+    /// (`ChWheel::Construct`). False, with nothing added, for an offset that is not finite.
+    ///
+    /// The wheel is offset along Y, but Generic_Wheel.cpp:47 (as HMMWV_Wheel.cpp and Cherokee_Wheel.cpp) puts the
+    /// offset on the Z axis: a wheel with an offset of 0.1 m gets a rim shape that is 0.1 m above or below its axis.
+    /// `compiled_quirks` gives that place.
+    pub fn add_rim_collision(
+        &self,
+        model: &mut CollisionModel,
+        material: Option<ContactMaterial>,
+        side: Side,
+        offset: f64,
+        compiled_quirks: bool,
+    ) -> bool {
+        if !offset.is_finite() {
+            return false;
+        }
+        let offset = if side == Side::Left { offset } else { -offset };
+        let center = if compiled_quirks { Vec3::Z } else { Vec3::Y } * offset;
+        let rotation = Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
+        CollisionShape::cylinder(material, self.radius, self.width)
+            .is_some_and(|shape| model.add_shape(shape, Frame::new(center, rotation)))
     }
 }
 

@@ -230,6 +230,7 @@ static void named(ChSuspension* s, int id, std::ostream& csv, const std::string&
 static size_t shapes(const std::shared_ptr<ChVisualModel>& m) { return m ? m->GetNumShapes() : 0; }
 
 static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
+    hardpoints<ChDoubleWishbone>(s, id, csv);
     hardpoints<ChLeafspringAxle>(s, id, csv);
     hardpoints<ChMultiLink>(s, id, csv);
     hardpoints<ChSemiTrailingArm>(s, id, csv);
@@ -248,7 +249,6 @@ static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
                                     "SHOCK_A SHOCK_C KNUCKLE_L KNUCKLE_U KNUCKLE_DRL SPRING_A SPRING_C TIEROD_K SPINDLE KNUCKLE_CM DRAGLINK_C "
                                     "PANHARD_A PANHARD_C ANTIROLL_A ANTIROLL_C");
     named<ChMacPhersonStrut>(s, id, csv, "SPINDLE UPRIGHT LCA_F LCA_B LCA_U LCA_CM SHOCK_C SHOCK_U SPRING_C SPRING_U TIEROD_C TIEROD_U");
-    hardpoints<ChDoubleWishbone>(s, id, csv);
     hardpoints<ChRigidPanhardAxle>(s, id, csv);
     for (int side = 0; side < 2; side++)
         if (auto body = s->GetAntirollBody(static_cast<VehicleSide>(side))) {

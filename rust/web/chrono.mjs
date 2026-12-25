@@ -14866,7 +14866,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
         // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
         // per world. subchassis: the left and right beams of addBalancer, for a GenericWheeledSuspension that names it.
-        // `compiledQuirks` installs the spec as the compiled C++ reader stores it (the SAE leaf spring bushing data).
+        // `compiledQuirks` installs the spec as the compiled C++ reads and installs it (the SAE leaf spring bushing data, the
+        // universal joints of a multi-link on the axes of the file as they are).
         addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis, compiledQuirks = false } = {}) {
             index(chassis, counts.bodies);
             const point = vector(location);
@@ -15020,7 +15021,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return names.map((name, i) => ({ name, joint: d[3 * i], position: d[3 * i + 1], rotation: d[3 * i + 2] }));
         },
         // LogHardpointLocations: { SPINDLE: [x, y, z], ... } of the left side in m or inches, added to the offset (in
-        // the output unit). Null for a template without the method.
+        // the output unit). Null for the templates other than the double and single wishbone, the leaf spring axle, the
+        // multi-link, the semi-trailing arm and the three-link suspension.
         suspensionHardpoints(handle, { offset = [0, 0, 0], inches = false } = {}) {
             check(typeof inches === "boolean");
             const size = wasm.suspension_hardpoints(index(handle, 64), ...vector(offset), inches);
@@ -15128,6 +15130,54 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                         springLength: d[0], springDeformation: d[1], springForce: d[2],
                         shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
                     };
+                },
+            };
+        },
+        // FEDA_Vehicle or Generic_Vehicle of vehicle_models::cars. `options` holds the constructor arguments of
+        // twoAxle of createVehicleModels and the start: position, rotation, speed (m/s; 0 for a fixed
+        // chassis) and spin (rad/s, front left to rear right; SetInitWheelAngVel). Returns the bodies and wheels, the
+        // limits of the class, and the methods below. Every part starts with the motion of the chassis; compiledQuirks
+        // gives the speed to the chassis body only, as the compiled Initialize does.
+        // suspension(axle, side): the spring and shock getters (m, m/s, N; throws for an axle without them)
+        // debugLog(): { forces, constraints }, the values that DebugLog prints: per suspension spring and shock its axle,
+        //   side, name, length, velocity and force, and per joint its axle and side (null for the steering), name,
+        //   joint, position (m) and rotation violation
+        // fitTires(type, { mesh }): CreateAndInitializeTires with a type of genericTire; "rigidMesh" takes the text of
+        //   data/vehicle/generic/tire/generic_tire_coarse.obj.
+        addTwoAxleModel(model, options = {}) {
+            check(typeof wasm.model_car_add === "function");
+            const { position, rotation, speed, spin, ...choices } = options;
+            const motion = Object.entries({ position, rotation, speed, spin }).filter(([, v]) => v !== undefined);
+            const size = wasm.model_car_add(...twoAxleCodes(model, choices), ...vehicleMotion(Object.fromEntries(motion)));
+            check(size >= 18);
+            const data = Array.from(geometryResult(wasm, size)), car = data[1];
+            counts.bodies = data[0];
+            refreshTrain();
+            return {
+                chassis: data[2], steeringLink: data[3], steering: data[4],
+                spindles: data.slice(5, 9), wheels: data.slice(9, 13),
+                axleCount: data[13], wheelbase: data[14], minTurningRadius: data[15], maxSteeringAngle: data[16],
+                driven: data.slice(17),
+                suspension(axle, side) {
+                    check([0, 1].includes(axle) && [0, 1].includes(side));
+                    const n = wasm.model_car_suspension(car, axle, side);
+                    check(n === 6);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return {
+                        springLength: d[0], springDeformation: d[1], springForce: d[2],
+                        shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+                debugLog() {
+                    const n = wasm.model_car_log(car);
+                    check(n > 0);
+                    return JSON.parse(pathString(wasm, n));
+                },
+                fitTires(type, { mesh } = {}) {
+                    const code = TIRE_TYPES.indexOf(type);
+                    check(code >= 0 && (mesh !== undefined) === (type === "rigidMesh"));
+                    if (mesh !== undefined) writeText(wasm, mesh);
+                    check(wasm.model_car_fit_tires(car, code));
                 },
             };
         },
@@ -15551,6 +15601,41 @@ const SUSPENSION_TEMPLATES = ["RigidSuspension", "RigidPinnedAxle", "LeafspringA
     "RigidPanhardAxle", "ToeBarRigidPanhardAxle", "SolidThreeLinkAxle", "SolidBellcrankThreeLinkAxle", "SolidAxle",
     "HendricksonPRIMAXX", "GenericWheeledSuspension", "DoubleWishbone", "DoubleWishboneReduced", "MacPhersonStrut",
     "MultiLink", "ThreeLinkIRS", "SemiTrailingArm", "SingleWishbone"];
+
+// The types of tires, engines and transmissions of the vehicle model wrappers.
+const TIRE_TYPES = ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"];
+const ENGINE_TYPES = ["shafts", "simpleMap", "simple"];
+const TRANSMISSION_TYPES = ["automaticShafts", "automaticSimpleMap", "automaticSimpleCvt", "manualShafts"];
+
+// The arguments of model_car_add before the pose: the model and eight codes of its constructor arguments.
+function twoAxleCodes(model, options) {
+    check(options && typeof options === "object");
+    const code = (value, list) => {
+        const i = list.indexOf(value);
+        check(i >= 0);
+        return i;
+    };
+    const flag = value => code(value, [false, true]);
+    const brakes = ["shafts", "simple"];
+    if (model === "FEDA_Vehicle") {
+        const { brake = "simple", rideHeight = 1, setRideHeight, damperMode = 2, fixed = false, compiledQuirks = false,
+            ...rest } = options;
+        const height = setRideHeight ?? 0;
+        check(Object.keys(rest).length === 0 && [rideHeight, height, damperMode].every(v => (v | 0) === v));
+        return [0, code(brake, brakes), rideHeight, setRideHeight === undefined ? 0 : 1, height, damperMode, flag(fixed),
+            flag(compiledQuirks), 0];
+    }
+    check(model === "Generic_Vehicle");
+    const { front, rear, steering, drive, brake, tierodBodies = false, antirollBar = false, fixed = false,
+        compiledQuirks = false, ...rest } = options;
+    check(Object.keys(rest).length === 0);
+    const suspensions = ["doubleWishbone", "doubleWishboneReduced", "solidAxle", "multiLink", "hendricksonPrimaxx",
+        "macPhersonStrut", "rigidSuspension", "rigidPinned"];
+    return [1, code(front, suspensions), code(rear, suspensions),
+        code(steering, ["pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"]),
+        code(drive, ["fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"]), code(brake, brakes), flag(tierodBodies),
+        flag(antirollBar), flag(fixed) + 2 * flag(compiledQuirks)];
+}
 
 function writeText(wasm, text) {
     check(typeof text === "string" && text.length > 0);
@@ -35159,6 +35244,20 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     };
 }
 
+// The collision cylinder that Generic_Wheel::Construct adds to the spindle for the rim of a Wheel JSON:
+// { radius, height, position, rotation } in spindle axes, with the axis Z of the cylinder along the spindle axis Y. The
+// cylinder is at the wheel offset (m, mirrored for the right side); compiledQuirks puts the offset on the Z axis, as the
+// compiled class does.
+export async function wheelRimCollision(source, wheelJSON, { side = "left", offset = 0, compiledQuirks = false } = {}) {
+    check(typeof wheelJSON === "string" && wheelJSON.length > 0 && (side === "left" || side === "right") &&
+        Number.isFinite(offset) && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, wheelJSON);
+    const size = wasm.wheel_rim_collision(side === "right" ? 1 : 0, offset, compiledQuirks);
+    check(size === 9);
+    const v = Array.from(geometryResult(wasm, size));
+    return { radius: v[0], height: v[1], position: v.slice(2, 5), rotation: v.slice(5) };
+}
+
 // The Gnuplot script of WritePlots for a FialaTire, TMeasyTire or TMsimpleTire JSON. ChTMeasyTire writes an empty
 // file and ChTMsimpleTire a script with an open quote; compiledQuirks returns those.
 export async function tirePlotScript(source, json, { title = "", name = "", compiledQuirks = false } = {}) {
@@ -39109,6 +39208,70 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
+        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes of the Generic vehicle and the
+        // FEDA, for a part named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
+        // gives the path without the separator and the unusable text that the compiled classes write.
+        tirePlots(name, { directory = ".", part = "", compiledQuirks = false } = {}) {
+            const fields = [name, directory, part];
+            check(fields.every(t => typeof t === "string" && t.length <= 1024 && !t.includes("\0")));
+            check(name.length > 0 && typeof compiledQuirks === "boolean");
+            writeText(wasm, fields.join("\0"));
+            const n = wasm.vehicle_model_tire_plots(compiledQuirks);
+            if (n < 0) throw new RangeError(`no characteristic plots of ${name}`);
+            const text = pathString(wasm, n), end = text.indexOf("\0");
+            return { path: text.slice(0, end), script: text.slice(end + 1) };
+        },
+        // FEDA_DoubleWishboneFront or FEDA_DoubleWishboneRear for the constructor arguments: rideHeight (clamped to 0 low,
+        // 1 on road, 2 obstacle crossing) sets the air spring, damperMode the passive shock: 2 low and 3 high damping. Mode
+        // 1, the default of the front class, is refused: its shock has internal states that no spring of a system has yet.
+        fedaSuspensionJson(axle, { rideHeight = 2, damperMode = 2 } = {}) {
+            check((axle === "front" || axle === "rear") && [rideHeight, damperMode].every(v => (v | 0) === v));
+            const n = wasm.vehicle_model_feda_suspension_json(axle === "rear", rideHeight, damperMode);
+            check(n > 0);
+            return pathString(wasm, n);
+        },
+        // FEDA_Vehicle or Generic_Vehicle with chosen parts: { manifest, parts } for addSyncedWheeledVehicle (simple
+        // brakes and a shaft driveline), addWheeledVehicle and addSimpleVehicle. FEDA_Vehicle takes the constructor
+        // arguments brake ("simple" or "shafts"), rideHeight (clamped to 0 to 2, default 1), damperMode (2 or 3, default 2)
+        // and fixed, and setRideHeight, a later SetRideHeight; with compiledQuirks that call has no effect, as in the
+        // compiled class. Generic_Vehicle takes front and rear ("doubleWishbone", "doubleWishboneReduced", "solidAxle",
+        // "multiLink", "hendricksonPrimaxx", "macPhersonStrut", and for the rear also "rigidSuspension" and "rigidPinned"),
+        // steering ("pitmanArm" or "rackPinion"), drive ("fwd", "rwd", "awd" or "simple"), brake, tierodBodies,
+        // antirollBar (for an independent front suspension) and fixed. fixed acts in addTwoAxleModel only.
+        twoAxle(model, options = {}) {
+            const n = wasm.model_car_files(...twoAxleCodes(model, options));
+            check(n > 0);
+            const [manifest, ...fields] = pathString(wasm, n).split("\0");
+            const parts = {};
+            for (let i = 0; i < fields.length; i += 2) parts[fields[i]] = fields[i + 1];
+            return { manifest, parts };
+        },
+        // Generic_Vehicle::CreateAndInitializeTires: the class and the description of a tire type ("rigid", "rigidMesh",
+        // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"; the last three take Pac02).
+        genericTire(type) {
+            const [name, json] = [0, 2].map(kind => {
+                const n = wasm.model_car_part(kind, TIRE_TYPES.indexOf(type), 0);
+                check(n > 0);
+                return pathString(wasm, n);
+            });
+            return { class: name, json };
+        },
+        // Generic_Vehicle::CreateAndInitializePowertrain: the classes and the descriptions of an engine type ("shafts",
+        // "simpleMap", "simple") and a transmission type ("automaticShafts", "automaticSimpleMap", "manualShafts";
+        // "automaticSimpleCvt" takes automaticShafts), the options engine and transmission of addSyncedWheeledVehicle.
+        genericPowertrain(engine, transmission) {
+            const n = wasm.model_car_part(1, ENGINE_TYPES.indexOf(engine), TRANSMISSION_TYPES.indexOf(transmission));
+            check(n > 0);
+            const classes = pathString(wasm, n).split("\0");
+            return { classes, engine: get(1, classes[0]), transmission: get(1, classes[1]) };
+        },
+        // FEDA_Vehicle::LogHardpointLocations: [front, rear], each [[name, x, y, z]] in m in the frame of the suspension.
+        fedaHardpoints({ damperMode = 2 } = {}) {
+            check((damperMode | 0) === damperMode);
+            const n = wasm.model_car_feda_hardpoints(damperMode);
+            check(n > 0);
+            return JSON.parse(pathString(wasm, n));
+        },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
         // pressure in Pa, and the description with that file.
         fedaPac02File(pressure) {
