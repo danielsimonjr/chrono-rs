@@ -377,6 +377,12 @@ fn bad_calls_leave_model_and_vectors_unchanged() {
     ] {
         assert!(GenericModel::new(fields, points, false, Integrating(none())).is_err());
     }
+    // The limits themselves are accepted: eight fields, 32 coordinates per
+    // node, eight states per point.
+    let eight = [FieldKind::Scalar; 8];
+    for (fields, points) in [(&eight[..], &eight[..]), (&kinds[..2], &kinds[..0])] {
+        assert!(GenericModel::new(fields, points, false, Integrating(none())).is_ok());
+    }
     // An element without mass has no lumped mass, and Md stays as it was.
     let mut m = GenericModel::new(&[FieldKind::Scalar], &[], true, Integrating(none())).unwrap();
     for p in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {

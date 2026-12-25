@@ -116,6 +116,15 @@ const filled = n => genericModel({ fields: ["scalar"], pointStates: ["displaceme
 const long = n => ({ x: Array(8 + 40 * n).fill(1), v: Array(8 + 40 * n).fill(1) });
 assert.equal(filled(1365).evaluate(long(1365)).numCoordsPosLevel, 54600);
 assert.throws(() => filled(1366).evaluate(long(1366)));
+// The most fields, point states and coordinates per node, and one above.
+const sized = (fields, pointStates, coordinates) => genericModel({ fields, pointStates, nodes: cube.map(position => ({ position })),
+    law: { coefficients: fields.map(() => [1, 1, 1]) }, elements: [[0, 1, 2, 3, 4, 5, 6, 7]], fieldOffsets: fields.map(() => [0, 0]),
+    offsets: [8, 8] }).evaluate({ x: Array(8 + coordinates).fill(1), v: Array(8 + coordinates).fill(1) });
+const scalars = n => Array(n).fill("scalar");
+assert.equal(sized(scalars(8), scalars(8), 64).elements.length, 1);
+for (const [f, p] of [[9, 1], [1, 9]]) assert.throws(() => sized(scalars(f), scalars(p), 8 * p));
+assert.equal(sized([["generic", 16], ["generic", 16]], [], 248).elements.length, 1);
+assert.throws(() => sized([["generic", 16], ["generic", 16], "scalar"], [], 248));
 // The most quadrature points: 32 hexahedra of order 10 hold 32,000 of 32,768.
 const fine = n => genericModel({ fields: ["scalar"], law: { coefficients: [[1, 1, 1]] }, nodes: cube.map(position => ({ position })),
     elements: Array(n).fill([0, 1, 2, 3, 4, 5, 6, 7]), orders: Array(n).fill(10), fieldOffsets: [[0, 0]] });
