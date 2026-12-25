@@ -162,16 +162,21 @@ fn with_knots(name: &str) -> Option<RotationLaw> {
 /// amplifies the rounding of a quaternion by 1e4 and 1e8. A function of functions is differenced with the step h = 4e-6 of
 /// ChFunction::GetDer, whose weights sum to 8 / (2 h) = 1e6: the last bit of a sine or
 /// power near 10 (2e-15), which depends on the math library, grows by 1e6 per derivative.
-/// The table comes from the GNU C library, with which the results are equal bit for bit;
-/// archive_functions.mjs bounds the results of the library in the WebAssembly module.
+/// The table comes from the GNU C library: another version or processor can differ from it
+/// as the library of the WebAssembly module does, for which archive_functions.mjs has the
+/// same bounds.
 fn bound(case: &Case, column: usize) -> f64 {
     let starts = |names: &[&str]| names.iter().any(|n| case.name.starts_with(n));
     if starts(&["rotation-abc", "rotation-bspline", "rotation-squad"]) && column >= 4 {
         return if column < 7 { 4e-11 } else { 2e-7 };
     }
     let library = case.text.contains("ChFunctionSine") || case.text.contains("\"POW\"");
-    if starts(&["repeat", "operator", "derivative"]) && library && !cfg!(target_env = "gnu") {
-        return [1e-12, 2e-9, 2e-3, 2e3][column];
+    if starts(&["repeat", "operator", "derivative"]) && library {
+        return if cfg!(target_env = "gnu") {
+            [1e-12, 4e-10, 7e-5, 30.][column]
+        } else {
+            [1e-12, 2e-9, 2e-3, 2e3][column]
+        };
     }
     1e-12
 }
