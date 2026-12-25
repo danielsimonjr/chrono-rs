@@ -4,9 +4,9 @@ sampleTruncatedDist(std::normal_distribution<T>& distribution, T minVal, T maxVa
 struct Types	82	missing — not needed: C++ typedefs	missing	missing — not needed: Vec<Vec3> is used directly.
 typedef Types<double>::PointVector PointVectorD	88	rust/src/sampling.rs grid	missing	rust/src/sampling.rs unit tests — Vec<Vec3> of f64.
 typedef Types<float>::PointVector PointVectorF	89	missing — not needed: single precision variant	missing	missing — not needed: f64 only.
-enum class SamplingType	95	missing — selection is a function choice (grid, poisson, hcp)	createSph.seed({pattern})	rust/tests/fluid_options.mjs — Pattern string grid, hcp or poisson.
+enum class SamplingType	95	missing — selection is a function choice (grid, poisson, hcp)	samplePoints({sampler})	rust/tests/utils_samplers.mjs — Sampler string grid, hcp or poisson.
 REGULAR_GRID	96	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 11 grid cases equal to C++.
-POISSON_DISK	97	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Separation and containment checked; no C++ table.
+POISSON_DISK	97	rust/src/sampling.rs poisson	samplePoints({sampler: "poisson"})	rust/src/sampling.rs unit tests — Separation and containment checked; no C++ table.
 HCP_PACK	98	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 7 HCP cases equal to C++.
 class ChSampler	103	rust/src/sampling.rs Volume	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Free functions take the center and Volume.
 virtual ~ChSampler()	110	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
@@ -33,9 +33,9 @@ GetCellPoint(int i, int j, int k)	225	missing — not needed: internal grid	miss
 IsCellEmpty(int i, int j, int k)	227	missing — not needed: internal grid	missing	missing — not needed: internal storage.
 operator()(int i, int j, int k)	234	missing — not needed: internal grid	missing	missing — not needed: internal storage.
 constexpr T Pi	247	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — std::f64::consts::TAU.
-class ChPDSampler	257	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Bridson sampling; random streams do not match the C++ engine.
-ChPDSampler(T separation, int pointsPerIteration = m_ppi_default)	264	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Fixed 30 attempts; points per iteration not configurable.
-SetRandomEngineSeed(unsigned int seed)	272	rust/src/sampling.rs poisson	createSph.seed({seed})	rust/src/sampling.rs unit tests — Seed argument; repeatability checked. C++ seeds a global engine with 0 in the constructor.
+class ChPDSampler	257	rust/src/sampling.rs poisson	samplePoints({sampler: "poisson"})	rust/src/sampling.rs unit tests — Bridson sampling; random streams do not match the C++ engine.
+ChPDSampler(T separation, int pointsPerIteration = m_ppi_default)	264	rust/src/sampling.rs poisson	samplePoints({sampler: "poisson"})	rust/src/sampling.rs unit tests — Fixed 30 attempts; points per iteration not configurable.
+SetRandomEngineSeed(unsigned int seed)	272	rust/src/sampling.rs poisson	samplePoints({seed})	rust/src/sampling.rs unit tests — Seed argument; repeatability checked. C++ seeds a global engine with 0 in the constructor.
 enum Direction2D	275	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — Thin axis chosen in the order z, y, x as in C++.
 ChPDLayerSamplerBox(ChVector3<T> center,	458	missing — layered Poisson box fill not ported	missing	missing — No reference.
 class ChGridSampler	491	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Spacing adjusted to reach both faces.

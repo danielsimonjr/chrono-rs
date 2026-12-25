@@ -6274,75 +6274,6 @@ function meshApi(wasm, gravity) {
     };
 }
 
-export async function createFluid(source, options) {
-    const wasm = await instantiate(source);
-    function piston(tank, dt, { moving, fixed = [], delay = 0.25, stroke = 0.2, frequency = 1, surface } = {}) {
-        check([dt, delay, stroke, frequency].every(Number.isFinite));
-        check(Array.isArray(moving) && moving.length > 0 && Array.isArray(fixed));
-        const points = new Float64Array(3 * (moving.length + fixed.length));
-        let offset = 0;
-        for (const group of [moving, fixed]) {
-            for (const point of group) {
-                points.set(vector(point), offset);
-                offset += 3;
-            }
-        }
-        writeVectors(wasm, wasm.mesh_values, points);
-        let params = [0, 0, 0, 0, 0];
-        if (tank && surface !== undefined) {
-            check(surface && typeof surface === "object" && !Array.isArray(surface));
-            const { xMin, width, bins, spacing, threshold = 2.4 } = surface;
-            check(Number.isInteger(bins) && bins > 0 && bins <= 65536);
-            params = [xMin, width, bins, spacing, threshold];
-            check(params.every(Number.isFinite));
-        }
-        const n = tank ? wasm.fluid_step_tank?.(dt, delay, stroke, frequency, moving.length, ...params)
-            : wasm.fluid_step_piston?.(dt, delay, stroke, frequency, moving.length);
-        check(n === (tank ? 15 + 2 * params[2] : 9));
-        const d = geometryResult(wasm, n);
-        const load = { displacement: d[0], velocity: d[1], acceleration: d[2],
-            force: Array.from(d.slice(3, 6)), impulse: Array.from(d.slice(6, 9)) };
-        if (!tank) return load;
-        const profile = [];
-        for (let k = 15; k < n; k += 2) {
-            profile.push({ count: d[k], height: d[k] ? d[k + 1] : null });
-        }
-        return { ...load, fixedForce: Array.from(d.slice(9, 12)),
-            fixedImpulse: Array.from(d.slice(12, 15)), surface: profile };
-    }
-    return {
-        get time() { return wasm.fluid_time(); },
-        ...fluidApi(wasm, options, "fluid"),
-        step(dt, method = "midpoint") {
-            check(Number.isFinite(dt) && ["midpoint", "euler", "symplectic"].includes(method));
-            check(method === "symplectic" ? wasm.fluid_step_symplectic?.(dt) : wasm.fluid_step(dt, method === "euler"));
-        },
-        // Align a step boundary with the delay to resolve the initial acceleration jump.
-        stepPiston: (dt, wave) => piston(false, dt, wave),
-        // Optional X strips measure the highest free-surface Z after stepping.
-        stepWaveTank: (dt, wave) => piston(true, dt, wave),
-        timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
-        stepAdaptive(maxDt, method = "midpoint") {
-            if (method === "symplectic") return adaptiveFluidStep(wasm.fluid_step_symplectic_adaptive, maxDt);
-            check(["midpoint", "euler"].includes(method));
-            return adaptiveFluidStep(wasm.fluid_step_adaptive, maxDt, method === "euler");
-        },
-    };
-}
-
-function fluidLimits(wasm, estimate) {
-    check(estimate?.() === 3);
-    const [courant, acceleration, recommended] = geometryResult(wasm, 3);
-    return { courant, acceleration, recommended };
-}
-
-function adaptiveFluidStep(advance, maxDt, ...args) {
-    check(Number.isFinite(maxDt) && maxDt > 0);
-    const used = advance?.(maxDt, ...args);
-    check(Number.isFinite(used) && used > 0 && used <= maxDt);
-    return used;
-}
-
 // Rows of the result block of a bce_* export: n markers of `width` values each.
 function bcePoints(wasm, n, width, map) {
     if (n === 0) return [];
@@ -7999,124 +7930,6 @@ export async function createCrmTerrain(source, { spacing, layers = 3, rho0 = 170
             });
             const markers = Array.from({ length: nb }, () => { const r = take(7); return { position: r.slice(0, 3), rhoPresMu: r.slice(3) }; });
             return { moved: moved === 1, rear, front, shift: shiftCells, rearBox, frontBox, frontGrid, domain, particles, markers };
-        },
-    };
-}
-
-function configureShifting(wasm, shifting) {
-    check(shifting && typeof shifting === "object" && !Array.isArray(shifting));
-    const { method, spacing, ...parameters } = shifting;
-    check(Number.isFinite(spacing) && spacing > 0);
-    const nonnegative = x => Number.isFinite(x) && x >= 0;
-    if (method === "ppst") {
-        check(Object.keys(parameters).every(k => k === "push" || k === "pull"));
-        const { push = 3, pull = 1 } = parameters;
-        check(nonnegative(push) && nonnegative(pull));
-        check(wasm.fluid_ppst?.(spacing, push, pull));
-    } else {
-        check(method === "diffusion" && Object.keys(parameters).every(k => ["coefficient", "lower", "upper"].includes(k)));
-        const { coefficient = 1, lower = 2, upper = 2.9 } = parameters;
-        check([coefficient, lower, upper].every(nonnegative) && upper > lower);
-        check(wasm.fluid_diffusion_shifting?.(spacing, coefficient, lower, upper));
-    }
-}
-
-function densityMethod(method = "shepard") {
-    const code = ["shepard", "summation"].indexOf(method);
-    check(code >= 0);
-    return code;
-}
-
-// All three systems share particle storage. Coupled queries also include
-// markers at the current rigid-body or shell pose.
-function fluidApi(wasm, {
-    h, mass, restDensity, soundSpeed, viscosity, artificialViscosity, periodic, gravity = [0, 0, 0],
-    kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0, shifting, densityReinit, consistency,
-}, family) {
-    if (artificialViscosity !== undefined) {
-        check(Number.isFinite(artificialViscosity) && artificialViscosity >= 0);
-        if (viscosity === undefined) viscosity = 0;
-    }
-    check([h, mass, restDensity, soundSpeed, viscosity, basePressure].every(Number.isFinite));
-    check([deltaSph, xsph].every(x => Number.isFinite(x) && x >= 0 && x <= 1));
-    check(wasm.fluid_init(h, mass, restDensity, soundSpeed, viscosity, ...vector(gravity),
-        ["cubic", "quadratic", "quintic", "wendland"].indexOf(kernel),
-        ["isothermal", "tait"].indexOf(eos), basePressure));
-    if (deltaSph || xsph) {
-        check(typeof wasm.fluid_stabilization === "function" && wasm.fluid_stabilization(deltaSph, xsph));
-    }
-    if (consistency !== undefined) {
-        check(consistency && typeof consistency === "object" && !Array.isArray(consistency));
-        const { spacing } = consistency;
-        check(Number.isFinite(spacing) && spacing > 0 && wasm.fluid_consistency?.(spacing));
-    }
-    if (shifting !== undefined) configureShifting(wasm, shifting);
-    if (artificialViscosity !== undefined) {
-        check(wasm.fluid_artificial_viscosity?.(artificialViscosity));
-    }
-    if (periodic !== undefined) {
-        check(periodic && typeof periodic === "object" && !Array.isArray(periodic));
-        const { min, max, axes = [true, true, true] } = periodic;
-        check(Array.isArray(axes) && axes.length === 3 && Array.from(axes).every(x => typeof x === "boolean"));
-        check(wasm.fluid_periodic_domain?.(...vector(min), ...vector(max), ...axes));
-    }
-    if (densityReinit !== undefined) {
-        check(densityReinit && typeof densityReinit === "object" && !Array.isArray(densityReinit));
-        const { method, interval } = densityReinit;
-        check(Number.isInteger(interval) && interval > 0 && interval <= 0xffffffff);
-        check(wasm.fluid_density_schedule?.(densityMethod(method), interval));
-    }
-    let count = 0;
-    return {
-        addParticle(position, velocity = [0, 0, 0], density = restDensity) {
-            check(Number.isFinite(density));
-            check(wasm.fluid_particle(...vector(position), ...vector(velocity), density) === count);
-            return count++;
-        },
-        seed({ shape, size, radius, height, spacing, center = [0, 0, 0], pattern = "grid",
-               seed = 0, velocity = [0, 0, 0], density = restDensity }) {
-            const dimensions = shape === "box" ? vector(size) : vector([radius, 0, shape === "sphere" ? 0 : height]);
-            check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
-            check(Number.isFinite(spacing) && spacing > 0 && Number.isFinite(density));
-            const added = wasm.seed_fluid(["box", "sphere", "cylinder"].indexOf(shape),
-                ["grid", "hcp", "poisson"].indexOf(pattern), ...vector(center), ...dimensions,
-                spacing, seed, ...vector(velocity), density);
-            check(added >= 0);
-            count += added;
-            return added;
-        },
-        particle(i) {
-            const data = sample(wasm.fluid_read, 8, index(i, count));
-            return { position: data.slice(0, 3), velocity: data.slice(3, 6), density: data[6], pressure: data[7] };
-        },
-        reinitializeDensity(method = "shepard") {
-            const applied = wasm[family + "_reinitialize_density"]?.(densityMethod(method));
-            check(applied >= 0 && applied <= count);
-            return applied;
-        },
-        fluidDiagnostics(options) {
-            check(options && typeof options === "object" && !Array.isArray(options));
-            const { spacing, threshold = 2.4 } = options;
-            check(Number.isFinite(spacing) && spacing > 0 && Number.isFinite(threshold) && threshold >= 0);
-            check(wasm[family + "_diagnostics"]?.(spacing, threshold) === count);
-            if (!count) return [];
-            const data = geometryResult(wasm, 13 * count);
-            return Array.from({ length: count }, (_, i) => {
-                const k = 13 * i;
-                return { acceleration: Array.from(data.subarray(k, k + 3)), force: Array.from(data.subarray(k + 3, k + 6)),
-                    densityRate: data[k + 6], positionDivergence: data[k + 7], freeSurface: data[k + 8] === 1,
-                    fluidNeighbors: data[k + 9], boundaryNeighbors: data[k + 10],
-                    summedDensity: data[k + 11], shepardDensity: data[k + 12] };
-            });
-        },
-        findParticlesInBox(options) {
-            check(options && typeof options === "object" && !Array.isArray(options));
-            const { center = [0, 0, 0], size, rotation = [1, 0, 0, 0] } = options;
-            const lengths = vector(size);
-            check(lengths.every(x => x > 0));
-            const n = wasm.fluid_find_particles_in_box?.(...vector(center), ...lengths, ...vehicleRotation(rotation));
-            check(n >= 0 && n <= count);
-            return n ? Array.from(geometryResult(wasm, n)) : [];
         },
     };
 }
@@ -10789,63 +10602,6 @@ function dynamicsApi(wasm, dofs, modes, loads, values = modes ? geometryResult(w
     };
 }
 
-// Coupled estimates include marker kinematics. Both two-stage methods
-// advance the fluid and its solid together using one clock.
-function coupledFluidApi(wasm, options, family) {
-    const stepName = method => {
-        check(method === "midpoint" || method === "symplectic");
-        return method === "symplectic" ? family + "_step_symplectic" : family + "_step";
-    };
-    return {
-        ...fluidApi(wasm, options, family),
-        fluidTimeStepLimits() { return fluidLimits(wasm, wasm[family + "_fluid_time_step_limits"]); },
-        step(dt, method = "midpoint") {
-            check(Number.isFinite(dt) && wasm[stepName(method)]?.(dt));
-        },
-        stepAdaptive(maxDt, method = "midpoint") {
-            return adaptiveFluidStep(wasm[stepName(method) + "_adaptive"], maxDt);
-        },
-    };
-}
-
-export async function createCoupledSystem(source, options) {
-    const wasm = await instantiate(source);
-    const rigid = rigidApi(wasm, options.gravity);
-    const fluid = coupledFluidApi(wasm, options, "coupled");
-    let bodies = 0;
-    const { reset, step, time, ...operations } = rigid;
-    return {
-        ...operations,
-        addBody(options) {
-            const id = rigid.addBody(options);
-            bodies++;
-            return id;
-        },
-        ...fluid,
-        get time() { return rigid.time; },
-        attachMarker(i, point) { check(wasm.attach_marker(index(i, bodies), ...vector(point))); },
-        // Shapes and dimensions as in createSph().bceShape.
-        attachShape(i, { shape, size, radius, height = 0, tipRadius = 0, innerRadius = 0, spacing, layers = 1,
-                         faces = [2, 2, -1], exterior = false, polar = true }) {
-            check(Number.isInteger(layers) && layers > 0 && layers <= 64);
-            check(typeof exterior === "boolean" && typeof polar === "boolean" && Number.isFinite(spacing));
-            const faceCodes = vector(faces);
-            check(faceCodes.every(f => Number.isInteger(f) && f >= -1 && f <= 2));
-            const dimensions = { sphere: [radius, 0, 0], plate: [size?.[0], size?.[1], 0], cylinder: [radius, height, 0],
-                cone: [radius, tipRadius, height], annulus: [innerRadius, radius, height] }[shape] ?? size;
-            const added = wasm.attach_shape(index(i, bodies),
-                ["plate", "container", "box", "sphere", "cylinder", "cone", "annulus"].indexOf(shape), ...vector(dimensions),
-                spacing, layers, exterior, polar, ...faceCodes);
-            check(added > 0);
-            return added;
-        },
-        fluidLoad(i) {
-            const data = sample(wasm.fluid_load, 6, index(i, bodies));
-            return { force: data.slice(0, 3), torque: data.slice(3) };
-        },
-    };
-}
-
 // The Kirchhoff shell materials of ChMaterialShellKirchhoff.h, the material of the BST shell. elasticity(kind,
 // values) is "isotropic" [E, nu], "orthotropic" [E_x, E_y, nu_xy, G_xy], "orthotropicIsotropic" [E, nu] or "generic"
 // [36 values, row major, the identity by default]. A layer is z_inf, z_sup (m) and angle (rad); strains and
@@ -11374,7 +11130,7 @@ export async function createShellPair(source, gravityA = [0, 0, 0], gravityB = [
     };
 }
 
-function shellApi(wasm, gravity, coupled = false) {
+function shellApi(wasm, gravity) {
     check(wasm.shell_init(...vector(gravity)));
     let nodes = 0, triangles = 0;
     const shell = {
@@ -11415,68 +11171,47 @@ function shellApi(wasm, gravity, coupled = false) {
         },
         step(dt) { check(Number.isFinite(dt) && wasm.shell_step(dt)); },
     };
-    // A coupled shell must advance through the fluid integrator.
-    if (!coupled) {
-        shell.setCollisionFilter = (family = 0, mask = 0xffff) => {
-            check(Number.isInteger(family) && family >= 0 && family < 16);
-            check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
-            check(wasm.shell_set_collision_filter?.(family, mask));
-        };
-        shell.collisionFilter = () => {
-            check(typeof wasm.shell_collision_filter === "function");
-            const bits = wasm.shell_collision_filter();
-            return { family: bits >>> 16, mask: bits & 0xffff };
-        };
-        shell.setBendingModel = model => {
-            check(model === "exact" || model === "chrono");
-            check(wasm.shell_set_bending_model?.(model === "chrono" ? 1 : 0));
-        };
-        shell.setScalarContacts = enabled => {
-            check(typeof enabled === "boolean" && typeof wasm.shell_set_scalar_contacts === "function");
-            wasm.shell_set_scalar_contacts(enabled);
-        };
-        shell.setVelocity = (i, v) => {
-            check(wasm.shell_set_velocity?.(index(i, nodes), ...vector(v)));
-        };
-        shell.stepWithSelfContact = (dt, options) => evaluateShellContacts(wasm.shell_step_with_self_contact, dt, options);
-        shell.selfContacts = (dt, options) => {
-            const count = evaluateShellContacts(wasm.shell_evaluate_self_contact?.bind(null, true), dt, options);
-            return shellContactRecords(wasm, count);
-        };
-        shell.stepWithContacts = (dt, contacts) => {
-            check(typeof wasm.shell_step_with_contacts === "function" && Number.isFinite(dt) && dt > 0);
-            check(Array.isArray(contacts) && contacts.length <= 65536);
-            const data = new Float64Array(contacts.length * 7);
-            for (let i = 0; i < contacts.length; i++) {
-                const contact = contacts[i];
-                check(contact && typeof contact === "object" && !Array.isArray(contact));
-                data[7 * i] = index(contact.face, triangles);
-                data.set(vector(contact.point), 7 * i + 1);
-                data.set(vector(contact.force), 7 * i + 4);
-            }
-            writeVectors(wasm, wasm.mesh_values, data);
-            check(wasm.shell_step_with_contacts(dt));
-        };
-    }
-    return shell;
-}
-
-export async function createFlexibleSystem(source, options) {
-    const wasm = await instantiate(source);
-    const shell = shellApi(wasm, options.gravity ?? [0, 0, 0], true);
-    const fluid = coupledFluidApi(wasm, options, "flex");
-    let markers = 0;
-    return {
-        ...shell,
-        get time() { return shell.time; },
-        ...fluid,
-        attachMarker(triangle, weights) {
-            check(wasm.flex_attach(index(triangle, 0x100000000), ...vector(weights)) === markers);
-            return markers++;
-        },
-        fluidLoad(node) { return sample(wasm.flex_load, 3, index(node, 0x100000000), 0); },
-        markerForce(i) { return sample(wasm.flex_load, 3, index(i, markers), 1); },
+    shell.setCollisionFilter = (family = 0, mask = 0xffff) => {
+        check(Number.isInteger(family) && family >= 0 && family < 16);
+        check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
+        check(wasm.shell_set_collision_filter?.(family, mask));
     };
+    shell.collisionFilter = () => {
+        check(typeof wasm.shell_collision_filter === "function");
+        const bits = wasm.shell_collision_filter();
+        return { family: bits >>> 16, mask: bits & 0xffff };
+    };
+    shell.setBendingModel = model => {
+        check(model === "exact" || model === "chrono");
+        check(wasm.shell_set_bending_model?.(model === "chrono" ? 1 : 0));
+    };
+    shell.setScalarContacts = enabled => {
+        check(typeof enabled === "boolean" && typeof wasm.shell_set_scalar_contacts === "function");
+        wasm.shell_set_scalar_contacts(enabled);
+    };
+    shell.setVelocity = (i, v) => {
+        check(wasm.shell_set_velocity?.(index(i, nodes), ...vector(v)));
+    };
+    shell.stepWithSelfContact = (dt, options) => evaluateShellContacts(wasm.shell_step_with_self_contact, dt, options);
+    shell.selfContacts = (dt, options) => {
+        const count = evaluateShellContacts(wasm.shell_evaluate_self_contact?.bind(null, true), dt, options);
+        return shellContactRecords(wasm, count);
+    };
+    shell.stepWithContacts = (dt, contacts) => {
+        check(typeof wasm.shell_step_with_contacts === "function" && Number.isFinite(dt) && dt > 0);
+        check(Array.isArray(contacts) && contacts.length <= 65536);
+        const data = new Float64Array(contacts.length * 7);
+        for (let i = 0; i < contacts.length; i++) {
+            const contact = contacts[i];
+            check(contact && typeof contact === "object" && !Array.isArray(contact));
+            data[7 * i] = index(contact.face, triangles);
+            data.set(vector(contact.point), 7 * i + 1);
+            data.set(vector(contact.force), 7 * i + 4);
+        }
+        writeVectors(wasm, wasm.mesh_values, data);
+        check(wasm.shell_step_with_contacts(dt));
+    };
+    return shell;
 }
 
 export const palettes = Object.freeze(["Black body", "Blue", "Brown", "Copper", "Fast", "Inferno",

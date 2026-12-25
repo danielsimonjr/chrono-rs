@@ -9809,182 +9809,25 @@ println!("{:?}", grains.state()?.wall_forces()[4]);
 
 The native crate has its own workspace. The main crate has no third-party packages.
 
-### Fluid particles
+### Periodic SPH flow
+
+`createSphRun` (`sph::run::System` in Rust) advances SPH fluid, alone or with bodies and FEA meshes. The example
+`periodic.mjs` drives a viscous fluid between two fixed walls with a body force along X, where the domain is periodic.
 
 ```js
-import { createFluid } from "./chrono.mjs";
+import { createSphRun } from "./chrono.mjs";
 const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
-const fluid = await createFluid(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
-    gravity: [0, 0, -9.81],
+const run = await createSphRun(source, {
+    spacing: 0.04, density: 1000, viscosity: 50, soundSpeed: 10, gravity: [0, 0, 0], bodyForce: [2, 0, 0], zeroHeight: 0,
+    box: { size: [0.32, 0.32, 0.2], sides: (1 << 5) | (1 << 4) },
+    domain: { min: [-0.18, -0.18, -0.32], max: [0.18, 0.18, 0.52], periodic: [true, true, false] },
 });
-fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
-fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
-fluid.step(0.0001);
-console.log(fluid.time, fluid.particle(0));
+run.step(1e-3);
+console.log(run.state().markers[0]);
 ```
 
-Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
-
-Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. The fluid model uses equal-mass particles and defaults to free space.
-
-#### Periodic flow and adaptive stepping
-
-Use a periodic axis for a repeating channel or a wave that leaves one side of a box and reappears on the other. In this example two particles approach one another across the X boundary.
-
-```js
-const stream = await createFluid(source, {
-    h: 0.125, mass: 2, restDensity: 1024, soundSpeed: 8,
-    artificialViscosity: 0.1,
-    periodic: { min: [0, -1, -1], max: [1, 1, 1], axes: [true, false, false] },
-});
-stream.addParticle([0.0625, 0, 0], [-1, 0, 0]);
-stream.addParticle([-0.0625, 0, 0], [1, 0, 0]);
-const wrappedX = stream.particle(1).position[0];
-const limits = stream.timeStepLimits();
-const used = stream.stepAdaptive(0.002, "euler");
-const after = stream.particle(0);
-```
-
-The second particle starts at X = 0.9375 m after wrapping. The particles are 0.125 m apart across the boundary. The recommended step is about 3.757 ms. The requested cap limits it to 2 ms and the first particle slows to 0.993949 m/s.
-
-- **Periodic domain.** Supply three finite, increasing pairs of bounds in metres. The optional `axes` array defaults to three true values. Each enabled axis must span at least three support radii, or 6h for the cubic spline and 9h for the quintic spline. Each particle wraps into `[min, max)` on insertion and at each integration stage. Other axes remain unbounded. A sparse 27-cell search uses the closest periodic image for pressure, viscosity, density, shifting and Adami wall extrapolation. The box introduces no pressure jump. Bodies and shells stay in world coordinates, including the moment arms used for reaction torques.
-- **Viscosity.** Supply `viscosity` for laminar flow, or `artificialViscosity` for Chrono’s unilateral artificial viscosity. The latter takes precedence when both are present. Its dimensionless coefficient must be finite and nonnegative. A value of 0.02 matches Chrono’s default coefficient. Zero disables viscous forces. The artificial term damps only approaching particles along the line joining their centers. Separating particles and purely transverse motion generate no artificial damping. The port retains the measured separation for momentum and the Courant estimate, including below 0.01h where Chrono substitutes an X offset.
-- **Time step.** `timeStepLimits()` estimates three durations in seconds at the current state without advancing it. The Courant limit is `h / (soundSpeed + u)`, where `u` is the largest `h |v · r| / (|r|² + 0.01 h²)` over fluid pairs using relative speed and separation vectors. The acceleration limit is `sqrt(h / maxAcceleration)` including gravity. It is infinite at zero acceleration. The recommended step is 0.3 times the smaller limit. These estimates use double precision. The CUDA acceleration calculation uses single-precision square roots.
-- **Advancing.** `stepAdaptive(maxDt)` uses the smaller of the recommendation and your positive cap. It returns the accepted duration. The default is midpoint RK2. Pass `"symplectic"` as the second argument to select the symplectic scheme. The standalone API also accepts `"euler"`. At least one particle is required. A rejected update preserves the state. Reduce the cap and retry if density becomes nonpositive. The estimate cannot guarantee stability. To sample at a target time, advance repeatedly with a cap no greater than the remaining time.
-- **Coupled systems.** Both `createCoupledSystem` and `createFlexibleSystem` accept the same periodic and viscosity settings. Call `fluidTimeStepLimits()` to include the current boundary markers in fluid acceleration. The Courant estimate uses fluid pairs only. `stepAdaptive(maxDt)` advances both systems with one shared duration and midpoint fluid integration by default. Set the cap to respect any structural stability limit.
-- **Native Rust.** Call `Fluid::set_periodic_domain(min, max, axes)` before adding particles. `set_artificial_viscosity(Some(alpha))` enables unilateral damping and `None` restores the original laminar viscosity. Use `time_step_limits()` and `step_adaptive(max_dt, midpoint)` for particles alone. With prescribed markers use `time_step_limits_with_markers(markers)` and `step_markers_adaptive(max_dt, markers)`. The latter returns the duration and midpoint reactions. Both coupling types offer `fluid_time_step_limits` and `step_adaptive`.
-
-Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package to follow a compression pulse around a 1.2 m periodic channel. At 80 ms the density range is 7.082 kg/m³ with coefficient 0.1 and 8.000 kg/m³ with zero viscosity. Both runs conserve momentum. From the source root run `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 41 samples.
-
-#### Consistent gradients and Laplacians
-
-For well sampled flows, Chrono can correct the pressure gradient, velocity divergence and viscous Laplacian locally. The option is off by default. This example samples the velocity field `[x, x², 0]` on a 3 × 3 × 3 lattice.
-
-```js
-const flow = await createFluid(source, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
-    consistency: { spacing: 1 },
-});
-for (const z of [-1, 0, 1]) {
-    for (const y of [-1, 0, 1]) {
-        for (const x of [-1, 0, 1]) {
-            flow.addParticle([x, y, z], [x, x * x, 0]);
-        }
-    }
-}
-const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
-```
-
-At the center, `centerRate.densityRate` is approximately −2 kg/m³/s and `centerRate.acceleration[1]` is approximately 1 m/s². The divergence is 1, the Y component has a Laplacian of 2 and the kinematic viscosity is 0.5 m²/s.
-
-- For standalone, rigidly coupled or shell-coupled fluid, pass `consistency: { spacing }` with the nominal initial particle spacing in metres. In Rust use `Fluid::set_consistency(Some(spacing))`, or `None` to restore the default. This enables both Chrono consistency flags together. The spacing passed to `fluidDiagnostics` controls only the reported position divergence and surface flag.
-- The force calculation uses the current neighborhood at each integration stage. Like `CfdCalcRHS_D`, it applies corrections only when the nominal kernel sum including self exceeds 0.9 and both correction matrix determinants are strictly between 0.9 and 1.1. It retains the original pair rates elsewhere, including singular Laplacian systems. The two correction matrices pass through single precision before the determinant tests and field operations.
-- Corrected particles use the dynamic viscosity divided by rest density. The corrected rates replace artificial viscosity and δ-SPH contributions locally. Boundary markers enter the local calculation through their Adami states. Reactions still use the original pair forces. Particle-specific corrections can break exact momentum balance, especially where corrected and uncorrected regions meet.
-
-Run `node consistency.mjs > consistency.csv` in the Wasm package and `cargo run --locked --example consistency -- path/to/consistency.csv` from the source root. The example measures the decay of a periodic shear wave. After 39.0625 ms the continuum solution retains 49.57% of its amplitude, the standard discretization retains 52.30% and the consistent discretization retains 52.73%. This six-layer grid resolves the wavelength coarsely. A correction that reproduces a local polynomial need not reduce the error for a sinusoidal wave.
-
-#### Density correction and particle diagnostics
-
-To inspect a particle before filtering, call `fluidDiagnostics` on the current state. This example selects particle 0, predicts its density from particle 1 and updates both particles without advancing time.
-
-```js
-const sampleFluid = await createFluid(source, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
-    densityReinit: { interval: 2 },
-});
-sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
-sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
-const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
-const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
-const updates = sampleFluid.reinitializeDensity();
-const refreshed = sampleFluid.particle(0).density;
-```
-
-Here `ids` is `[0]`, `updates` is 2 and `refreshed` equals `probeDensity.shepardDensity`, about 2.099997 kg/m³. The three fluid constructors accept these options, including systems coupled to rigid bodies or flexible shells.
-
-- **Scheduling** is off by default. Pass `densityReinit: { method: "shepard", interval: 5 }` to filter after every five successful steps. The interval is an integer from 1 through 4294967295. Each accepted step counts once, including adaptive and two-stage steps. Manual `reinitializeDensity(method)` restarts the interval and returns the number of updated particles. A failed correction leaves the state and schedule unchanged.
-- **Shepard filtering** is the default method. For each particle, it computes `sum(m W) / (1e-7 + sum(m W / rho))` over other fluid particles using their original densities. It skips particles with no positive neighbor weight. Chrono's `calcRho_kernel` would produce zero there. This port schedules by accepted steps because the CUDA caller counts force evaluations and can pass a positive counter to a kernel that writes only at zero.
-- **Direct summation** uses `"summation"` to compute `sum(m W)` including self and Adami markers, following `ReCalcDensityD_F1`. Each marker contributes one fluid particle mass. Scheduled corrections predict the final marker locations from the starting position, velocity and acceleration. Manual corrections use current locations. Summation can underestimate density near an open surface. Both methods use a minimum distance of 0.01h, respect periodic boundaries and update pressure from the selected equation of state immediately.
-- **Measurements** from `fluidDiagnostics({ spacing, threshold: 2.4 })` are in particle ID order. Each entry contains `acceleration` including gravity, `force` (mass times acceleration), `densityRate`, `fluidNeighbors` excluding self, `boundaryNeighbors`, `summedDensity` and `shepardDensity`. Use the nominal particle spacing in metres. The position divergence `positionDivergence` sums `-spacing³ r · grad W` over neighbors including walls. The flag `freeSurface` is true strictly below the threshold, which defaults to 2.4. Measurements leave time, density, the correction schedule and the last reaction loads unchanged.
-- **Box selection** with `findParticlesInBox({ center, size, rotation })` takes full positive dimensions in metres and a nonzero quaternion in `[w, x, y, z]` order. The defaults are the origin and identity rotation. It includes faces and returns IDs in insertion order, using stored positions with no periodic copies.
-- **Native Rust** exposes `Fluid::set_density_reinitialization(Some((DensityMethod::Shepard, 5)))`, `reinitialize_density`, `diagnostics` and `find_particles_in_box(frame, size)`. Use `None` to disable the schedule. For prescribed walls use `reinitialize_density_with_markers` and `diagnostics_with_markers`. Both coupling types provide `reinitialize_density` and `fluid_diagnostics` with their attached markers.
-
-Run `node density.mjs > density.csv` in the Wasm package and `cargo run --locked --example density -- path/to/density.csv` from the source root. The 216 particles travel through a periodic box with alternating layer densities of 995 and 1005 kg/m³. The unfiltered gap stays at 10 kg/m³. After eight corrections over 40 midpoint steps the Shepard gap is about 0.00000372 kg/m³. Direct summation removes the gap but gives 997.958 kg/m³ for this spacing and kernel.
-
-#### Particle shifting and symplectic stepping
-
-Two particles move together at 1 m/s along Y. Particle shifting increases the gap along X while their physical velocities stay parallel.
-
-```js
-const pair = await createFluid(source, {
-    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
-    shifting: { method: "ppst", spacing: 1 },
-});
-pair.addParticle([0, 0, 0], [0, 1, 0]);
-pair.addParticle([1, 0, 0], [0, 1, 0]);
-const stepSize = pair.stepAdaptive(0.01, "symplectic");
-const gap = pair.particle(1).position[0] - pair.particle(0).position[0];
-const velocityX = pair.particle(0).velocity[0];
-```
-
-The step lasts 0.01 s. The gap grows from 1 m to about 1.001 m, and the X velocity stays zero. The correction affects transport only. Changing positions can affect pressure and other forces on later evaluations.
-
-All three fluid factories accept an optional `shifting` object. Use a positive nominal particle `spacing` in metres, which can differ from the kernel smoothing length `h`. Choose one method and supply finite, nonnegative coefficients. Omitting the object keeps the previous behavior.
-
-- `{ method: "ppst", spacing, push: 3, pull: 1 }` uses Chrono's pairwise particle shifting technique. It treats fluid neighbors as spheres of diameter 1.241 times the spacing. It pushes overlapping neighbors apart and attracts separated neighbors within 1.25 diameters, subject to kernel support. The shift is limited to about 5% of the distance traveled at the current speed. The limiter uses the accepted full timestep during both evaluations. The values shown for `push` and `pull` are the defaults. Boundary markers are excluded.
-- `{ method: "diffusion", spacing, coefficient: 1, lower: 2, upper: 2.9 }` shifts down the concentration gradient. Both the gradient and the position divergence include Adami wall markers. The latter uses the cube of the nominal spacing as its volume. The correction is zero up to `lower`, ramps linearly to full strength at `upper` and stays there above it. The upper threshold must exceed the lower one. The values shown are the defaults. This free-surface taper can suppress shifting altogether in sparse clouds.
-- Both methods use the physical speed at the evaluation stage. They can run alongside density diffusion (`deltaSph`) and velocity smoothing (`xsph`). The Rust solver adds the fluid-only XSPH correction when requested. In this checkout the CUDA `DIFFUSION_XSPH` branch omits the XSPH sum in `ShiftingAccumulateNeighborContrib`, so that combined mode can give different positions. For separations below 0.01h, the shifting terms follow Chrono's positive-X distance substitution in both directions.
-- `step(dt, "symplectic")` and `stepAdaptive(maxDt, "symplectic")` select Chrono's two-stage symplectic fluid scheme for standalone, rigid and shell systems. After a half-step prediction it advances position by `dt * (initialVelocity + midpointShift) + 0.5 * dt² * midpointAcceleration`. Velocity and density use midpoint rates. Periodic coordinates wrap after both stages. The default remains midpoint RK2. Both schemes return midpoint reactions for coupled motion. Structural timestep limits still apply.
-- In Rust call `Fluid::set_shifting(Some(Shifting::Ppst { spacing, push, pull }))` or use `Shifting::Diffusion { spacing, coefficient, lower, upper }`. Pass `None` to switch redistribution off. Choose `fluid::Integrator::{Euler, Midpoint, Symplectic}` with `step_with(dt, method)`, `step_adaptive_with(cap, method)`, `step_markers_with(dt, markers, method)` or `step_markers_adaptive_with(cap, markers, method)`. The two coupling types provide `step_symplectic` and `step_symplectic_adaptive` with the same arguments as their default counterparts.
-
-Run `node shifting.mjs > shifting.csv` in the Wasm package and `cargo run --locked --example shifting -- path/to/shifting.csv` from the source root. A periodic 6 × 6 × 6 block drifts while falling under gravity. Alternating gaps start 15% above and below the nominal X spacing. After 62.5 ms the RMS spacing errors are 15% without shifting, 4.40% with PPST and 0.18% with diffusion. The example checks all 41 samples, momentum including gravity, and the height of a freely falling particle. The measured reduction depends on this particle distribution and parameter choice.
-
-#### Density diffusion and particle transport
-
-The fluid, rigid coupling and flexible coupling APIs accept two optional dimensionless coefficients from 0 to 1. Both default to zero. In native Rust, call `Fluid::set_stabilization(delta_sph, xsph)` before stepping.
-
-- `deltaSph` enables δ-SPH diffusion of density differences between neighbors. It also uses the interpolated density of Adami boundary markers.
-- `xsph` smooths the velocity used to advance particle positions. It averages only over other fluid particles. Pressure, viscosity and momentum use the physical velocities. At a midpoint stage, the new positions can change the subsequent forces.
-- Both terms use Chrono's minimum separation of 0.01 times the smoothing length. The existing force and continuity calculations retain the actual displacement. Reduce the step size if density changes become too large.
-
-Here two neighbors have a small initial density contrast and opposite transverse velocities. After one Euler step the contrast shrinks. The particles move less than 0.1 mm in Y while their transverse speeds remain 1 m/s.
-
-```js
-const liquid = await createFluid(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
-    deltaSph: 0.1, xsph: 0.5,
-});
-liquid.addParticle([0, 0, 0], [0, 1, 0], 1010);
-liquid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
-liquid.step(0.0001, "euler");
-const left = liquid.particle(0);
-const right = liquid.particle(1);
-```
-
-Run `node fluid.mjs chrono_rs.wasm > fluid.csv` in the Wasm package for a multi-step comparison with both terms enabled and disabled. In this 64-particle example, the final density range at 10 ms falls from 15.68 to 7.92 kg/m³ with stabilization. Both runs conserve total momentum. From the source root run `cargo run --locked --example fluid -- path/to/fluid.csv` to compare the same samples in Rust.
-
-### Prescribed wave piston
-
-In a standalone fluid use `Fluid::step_piston` or call the following
-method after adding particles. Supply the same rest coordinates on every
-step. A delayed cosine translates the moving markers along world +X.
-Align a step boundary with the delay. Marker acceleration uses the
-right-hand limit there and stays constant during the midpoint prediction.
-
-```js
-const { displacement, velocity, acceleration, force, impulse } =
-    fluid.stepPiston(1 / 4096, {
-        moving: [[0, 0, 0]], fixed: [[0.125, 0, 0]],
-        delay: 0.125, stroke: 0.001, frequency: 2,
-    });
-```
-
-The three scalars describe the start of this step in SI units. The vectors
-are the midpoint fluid force and the impulse over this step on the moving
-markers. Wall reactions are excluded. Use a stroke in metres and a positive
-frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
-and 1 Hz.
+Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package. From the source root run
+`cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 21 samples with the native step.
 
 ### SPH kernels, equations of state and grid helpers
 
@@ -10333,28 +10176,6 @@ outside a non-periodic axis, yet writes it into its list, so the last entry spil
 `{ compiledQuirks: true }` reproduces that in host order, the default lists every marker with all its neighbors. As in the C++ grid setup, a periodic
 axis with fewer than 3 cells and a cell shorter than the support radius are rejected; one search runs at most 2^28
 distance tests.
-
-### Fluid boundaries and rigid bodies
-
-Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
-
-```js
-import { createCoupledSystem } from "./chrono.mjs";
-const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
-const tank = await createCoupledSystem(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
-    gravity: [0, 0, -9.81],
-});
-const wall = tank.addBody({ fixed: true });
-tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 });
-tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
-tank.step(0.0001);
-console.log(tank.fluidLoad(wall));
-```
-
-- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. In Wasm one fluid holds at most 65,536 particles and one rigid or flexible coupling (or one wave tank) at most 65,536 boundary markers; a fluid or DEM step whose neighbor search exceeds 2,097,152 pairs fails and leaves the state unchanged. With every limit reached, one coupled step measured 67.6 MiB of Wasm memory ([fluid_limits.mjs](tests/fluid_limits.mjs)). Native builds keep the 4,194,304-marker limit and no particle or pair limit.
-- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, a "sphere" with radius, a Z-axis "cylinder" with radius and height, a "cone" with radius, `tipRadius` and height (base at z = 0) or an "annulus" with `innerRadius`, radius and height. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
-- Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
 
 ### Triangular shells
 
@@ -10925,10 +10746,6 @@ drums.world.setSmcMaterial(drum, options.coefficients);
 const rimHits = drums.cylinderContacts(0, dt, options);
 const drumCount = drums.step(dt, [options], [false]);
 ```
-
-### Flexible boundaries
-
-`await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
 
 ### FEA markers of the SPH step
 

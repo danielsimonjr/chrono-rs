@@ -46,8 +46,7 @@ pub use solids::{BodyMesh, FeaSurface, Prepared};
 pub use wavetank::{WaveTank, Wavemaker, WavemakerType};
 
 /// Largest number of grid points (SPH particles plus boundary markers, counted before
-/// duplicates merge) of one problem. A wasm32 instance holds 2^16 of them, so the fluid
-/// built from them stays within [crate::fluid::MAX_PARTICLES].
+/// duplicates merge) of one problem. A wasm32 instance holds 2^16 of them.
 pub const MAX_POINTS: usize = if cfg!(target_arch = "wasm32") {
     1 << 16
 } else {
