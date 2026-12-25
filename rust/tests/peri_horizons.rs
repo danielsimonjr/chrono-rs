@@ -3,7 +3,7 @@
 //! lower-address node and the per-axis broadphase boxes.
 use chrono_rs::{
     math::Vec3,
-    peridynamics::{Error, LinearElastic, Matter, Node, Part, System},
+    peridynamics::{Error, HorizonRule, LinearElastic, Matter, Node, Part, System},
 };
 
 /// Absolute tolerance of positions (m) and velocities (m/s).
@@ -82,6 +82,7 @@ fn system(small_first: bool, rank: &[usize]) -> System {
         vec![part],
         ranked_horizons,
         Vec3::new(0., -9.81, 0.),
+        HorizonRule::Compiled,
     )
     .unwrap()
 }
@@ -207,10 +208,17 @@ fn the_lower_index_decides_a_mixed_pair() {
             nodes: vec![0, 1],
             horizon: None,
         };
-        System::new_composite_with_horizons(nodes, vec![1.; 2], vec![part], horizons, Vec3::ZERO)
-            .unwrap()
-            .bonds()
-            .len()
+        System::new_composite_with_horizons(
+            nodes,
+            vec![1.; 2],
+            vec![part],
+            horizons,
+            Vec3::ZERO,
+            HorizonRule::Compiled,
+        )
+        .unwrap()
+        .bonds()
+        .len()
     };
     // 0.99 m along x exceeds the mean 0.9 on that axis: never bonded.
     assert_eq!((bonded(true), bonded(false)), (0, 0));
@@ -236,10 +244,17 @@ fn the_lower_index_decides_a_mixed_pair() {
             nodes: vec![0, 1],
             horizon: None,
         };
-        System::new_composite_with_horizons(nodes, vec![1.; 2], vec![part], horizons, Vec3::ZERO)
-            .unwrap()
-            .bonds()
-            .len()
+        System::new_composite_with_horizons(
+            nodes,
+            vec![1.; 2],
+            vec![part],
+            horizons,
+            Vec3::ZERO,
+            HorizonRule::Compiled,
+        )
+        .unwrap()
+        .bonds()
+        .len()
     };
     // 0.7 m on two axes (0.99 m apart) is within the large horizon and the
     // boxes: bonded only when the large-horizon node comes first.
@@ -265,7 +280,14 @@ fn invalid_horizons_are_rejected() {
         horizon,
     };
     let build = |parts: Vec<Part>, horizons: Vec<f64>| {
-        System::new_composite_with_horizons(nodes.clone(), vec![1.; 2], parts, horizons, Vec3::ZERO)
+        System::new_composite_with_horizons(
+            nodes.clone(),
+            vec![1.; 2],
+            parts,
+            horizons,
+            Vec3::ZERO,
+            HorizonRule::Compiled,
+        )
     };
     for horizons in [
         vec![0.6],
