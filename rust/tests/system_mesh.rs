@@ -420,3 +420,45 @@ fn stiff_contacts_act_beside_a_mesh() {
     assert_eq!(largest, 0.);
     assert!(error(run(false, false), alone) > 1e-6);
 }
+
+/// A system whose meshes were all removed steps as one that never had a mesh, bit for bit: with every timestepper, and
+/// with the accelerated descent on a contact.
+#[test]
+fn a_system_without_its_mesh_steps_as_before() {
+    let step = |mesh: bool, kind: Type, solver: Solver| {
+        let mut world = System::new(Vec3::new(0., 0., -10.));
+        assert!(world.set_nsc(Some(Nsc::default())));
+        world.joint_solver = solver;
+        let balls: &[(f64, bool)] = if solver == Solver::Apgd {
+            &[(-1., true), (-0.01, false)]
+        } else {
+            &[(0., false)]
+        };
+        for &(z, fixed) in balls {
+            let mut ball = Body::new(1., Vec3::new(0., 0., z)).unwrap();
+            (ball.radius, ball.fixed) = (0.5, fixed);
+            ball.velocity.x = 0.3;
+            world.add_body(ball);
+        }
+        if mesh {
+            let id = world.add_mesh(tetra(9.).0).unwrap();
+            assert!(world.remove_mesh(id));
+        }
+        world.set_timestepper_type(kind).unwrap();
+        for _ in 0..5 {
+            world.step(1e-3).unwrap();
+        }
+        let body = world.bodies().last().unwrap();
+        (body.position, body.velocity)
+    };
+    for (kind, solver) in [
+        (Type::EulerImplicitLinearized, Solver::Apgd),
+        (Type::EulerImplicitLinearized, Solver::Psor),
+        (Type::Hht, Solver::Psor),
+        (Type::Newmark, Solver::Psor),
+        (Type::RungeKutta, Solver::Psor),
+    ] {
+        let with = step(true, kind, solver);
+        assert_eq!(with, step(false, kind, solver), "{kind:?} {solver:?}");
+    }
+}

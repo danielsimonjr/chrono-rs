@@ -5,7 +5,7 @@
 //! A step of a system with meshes is one linear system, as in `ChTimestepperEulerImplicitLinearized` with
 //! `ChSolverSparseLU`: the velocities of the bodies, of the shafts and of the mesh nodes with the multipliers of all
 //! bilateral rows. Limits and contacts stay for the solver of the system. A removed mesh keeps its index, as a removed
-//! body does; an index never names another mesh. Units: m, kg, s, N.
+//! body does, until [System::remove_all_meshes] frees all indices. Units: m, kg, s, N.
 use super::{object::ObjectInfo, Body, Error, StepFailure, System};
 use crate::{
     ancf_core::{BodyPose, JoinedStep, Link, MAX_ELEMENTS, MAX_MATRIX_ENTRIES, MAX_UNKNOWNS},
@@ -295,10 +295,10 @@ impl System {
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
     /// out are marked fixed.
     pub(super) fn begin_mesh_step(&mut self, dt: f64) -> Result<Option<MeshStep>, Error> {
-        let Some(items) = &self.meshes else {
+        let held = |items: &&Box<MeshItems>| items.meshes.iter().any(Option::is_some);
+        let Some(mut items) = self.meshes.as_ref().filter(held).cloned() else {
             return Ok(None);
         };
-        let mut items = items.clone();
         let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
         let gravity = self.gravity;
         let mut block = Block::default();

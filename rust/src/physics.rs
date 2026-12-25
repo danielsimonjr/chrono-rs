@@ -2699,7 +2699,7 @@ impl System {
 
     fn step_items(&mut self, dt: f64) -> Result<(), Error> {
         use crate::timestepper::Type;
-        if self.meshes.is_some() && self.timestepper != Type::EulerImplicitLinearized {
+        if self.mesh_count() != 0 && self.timestepper != Type::EulerImplicitLinearized {
             self.step_failure = None;
             return Err(Error::InvalidEnvironment);
         }
