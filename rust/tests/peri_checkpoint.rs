@@ -234,7 +234,7 @@ fn a_restored_run_with_broken_bonds_continues_bit_for_bit() {
 /// Two blocks of one matter fall on a box and meet a moving ball.
 fn impact(matter: Matter, fragments: bool) -> System {
     let part = |first: usize| Part {
-        matter: matter.clone(),
+        matter,
         nodes: (first..first + 9).collect(),
         horizon: None,
     };
@@ -303,7 +303,7 @@ fn contact_obstacles_and_impacts_survive_a_restart_for_every_law() {
         Matter::Liquid(liquid(true)),
     ];
     for (k, fragments) in (0..14).map(|i| (i / 2, i % 2 == 1)) {
-        let mut model = impact(laws[k].clone(), fragments);
+        let mut model = impact(laws[k], fragments);
         if let Matter::Linear(_) = laws[k] {
             for part in 0..2 {
                 let limits = LinearLimits {
@@ -482,6 +482,61 @@ fn a_checkpoint_with_a_removed_member_is_rejected() {
         let bad = forged(&bytes, at + offset, &[value]);
         assert!(System::from_checkpoint(&bad).is_none(), "{offset} {value}");
     }
+}
+
+/// Without a bond to check, only the parts show that a removed node is a
+/// member.
+#[test]
+fn a_removed_node_without_bonds_cannot_be_a_member() {
+    let mut nodes = cloud(false, 0.);
+    nodes.truncate(4);
+    let part = Part {
+        matter: Matter::Springs(springs(None)),
+        nodes: vec![0, 1, 2, 3],
+        horizon: None,
+    };
+    let mut model = System::new_composite(nodes, vec![1.; 4], vec![part], 0.1, G).unwrap();
+    model.step(DT, &[]).unwrap();
+    model.remove_node(0, 2, true).unwrap();
+    let bytes = model.checkpoint().unwrap();
+    let mut leak = vec![1, 0, 0, 0, 0, 2, 0, 0, 0];
+    leak.extend([0; 24]);
+    let at = bytes.windows(leak.len()).position(|w| w == leak).unwrap();
+    assert!(System::from_checkpoint(&forged(&bytes, at + 5, &[2])).is_some());
+    assert!(System::from_checkpoint(&forged(&bytes, at + 5, &[3])).is_none());
+}
+
+/// Only the bond-based law of [System::set_normalization] has reference
+/// family volumes.
+#[test]
+fn reference_volumes_of_another_law_are_rejected() {
+    let plain = System::new(cloud(false, 0.1), brittle(0.004), 1.5, G).unwrap();
+    let mut normalized = plain.clone();
+    normalized
+        .set_normalization(Normalization::Reference)
+        .unwrap();
+    let (short, long) = (
+        plain.checkpoint().unwrap(),
+        normalized.checkpoint().unwrap(),
+    );
+    let volumes = 18 * 8;
+    assert_eq!(long.len(), short.len() + volumes);
+    // The flag of the volumes, counted from the end of the short file.
+    let at = short.iter().zip(&long).position(|(a, b)| a != b).unwrap();
+    assert_eq!((short[at], long[at]), (0, 1));
+    let section = &long[at..=at + volumes];
+    let extend = |bytes: &[u8]| {
+        let at = bytes.len() - (short.len() - at);
+        let mut out = bytes[..at].to_vec();
+        out.extend(section);
+        out.extend(&bytes[at + 1..]);
+        forged(&out, 0, &out[..1])
+    };
+    assert_eq!(extend(&short), long);
+    let springs = System::new_springs(cloud(false, 0.1), springs(None), 1.5, G).unwrap();
+    let bytes = springs.checkpoint().unwrap();
+    assert!(System::from_checkpoint(&bytes).is_some());
+    assert!(System::from_checkpoint(&extend(&bytes)).is_none());
 }
 
 #[test]

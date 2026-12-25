@@ -386,7 +386,54 @@ fn a_node_of_no_matter_never_collides() {
     let mut held = model.clone();
     model.remove_node(0, 1, true).unwrap();
     assert_eq!(hits(&mut model), [(0, 2)]);
+    assert!(!model.attributes()[1].is_colliding);
     assert_eq!(hits(&mut held), [(0, 2), (1, 2)]);
+}
+
+/// A shared node meets others with the surface of the first part that still
+/// holds it.
+#[test]
+fn a_removal_passes_the_surface_of_the_next_part_on() {
+    let node = |x: f64, speed: f64| Node {
+        position: Vec3::X * x,
+        velocity: Vec3::X * speed,
+        volume: 1.,
+        fixed: false,
+        boundary: true,
+    };
+    let part = |nodes: Vec<usize>| Part {
+        matter: Matter::Springs(Springs::default()),
+        nodes,
+        horizon: None,
+    };
+    let surface = |restitution: f32| {
+        let mut surface = ContactMaterialNsc::default();
+        surface.friction.restitution = restitution;
+        surface
+    };
+    let mut model = System::new_composite(
+        vec![node(0., 1.), node(0.19, -1.)],
+        vec![1.; 2],
+        vec![part(vec![0]), part(vec![0, 1])],
+        0.05,
+        Vec3::ZERO,
+    )
+    .unwrap();
+    let contact = Contact {
+        radius: 0.1,
+        material: Nsc::default(),
+    };
+    model.set_contact(contact, &[]).unwrap();
+    model
+        .set_surfaces(vec![surface(0.), surface(1.)], vec![0.1; 2])
+        .unwrap();
+    let mut removed = model.clone();
+    removed.remove_node(0, 0, false).unwrap();
+    model.step(DT, &[]).unwrap();
+    removed.step(DT, &[]).unwrap();
+    // Both surfaces of the elastic pair must return the speed of 2 m/s.
+    assert!(model.nodes()[1].velocity.x < 0.9);
+    assert!((removed.nodes()[1].velocity.x - 1.).abs() < 1e-9);
 }
 
 /// The compiled removal of a boundary node leaves its collision model, which
