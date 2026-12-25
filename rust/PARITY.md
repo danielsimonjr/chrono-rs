@@ -18,10 +18,10 @@ measure inventory status and cannot be converted to a completion percentage.
 <!-- inventory:start -->
 | Priority | Partial | Missing | Complete |
 | --- | ---: | ---: | ---: |
-| P0 | 6 | 0 | 1 |
+| P0 | 5 | 0 | 2 |
 | P1 | 12 | 0 | 4 |
 | P2 | 13 | 0 | 3 |
-| All | 31 | 0 | 8 |
+| All | 30 | 0 | 9 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4338 | 4251 | 22276 | 83.7% |
-| Rust items | 3517 | 4256 | 23092 | 86.8% |
-| JavaScript items | 3860 | 4280 | 22725 | 85.5% |
-| Tests | 4059 | 4298 | 22508 | 84.7% |
+| Entries | 4197 | 4265 | 22403 | 84.2% |
+| Rust items | 3421 | 4270 | 23174 | 87.1% |
+| JavaScript items | 3738 | 4294 | 22833 | 85.9% |
+| Tests | 3964 | 4297 | 22604 | 85.1% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -585,7 +585,14 @@ verify hardware GPU results or establish convergence across all systems.
 | [mesh-impact](tests/mesh-impact.csv) | 48 × 75 | Predicted contact times, poses and witness speeds on two moving mesh bodies | [Rust](tests/mesh_impact.rs) · [Wasm](tests/mesh_impact.mjs) | [Generator](../src/tests/rust/mesh-impact.sh) |
 | [solver-remap](tests/solver-remap.csv) | 22 × 97/148/199 | ADMM warm starts across moving and reordered contacts with a persistent joint | [Rust](tests/solver_remap.rs) · [Wasm](tests/solver_remap.mjs) | [Generator](../src/tests/rust/solver-remap.sh) |
 | [archive-math](tests/archive-math.csv) | 12 × 35 | Named planar and spatial vectors, raw coordinates, non-unit quaternions, frames and moving frames in Chrono JSON | [Rust](tests/archive_math.rs) · [Wasm](tests/archive_math.mjs) | [Generator](../src/tests/rust/archive-math.sh) |
+| [archive-heads](tests/archive-heads.csv) | 1473 × 3/5/6 | ChArchiveOutJSON text at full precision and with six digits and ChArchiveOutBinary streams of the class of archive-model under nine settings of ChArchive and ChArchiveOut, and of strings and numbers that JSON cannot hold, with whether the compiled readers take them back | [Rust](tests/archive_heads.rs) · [Wasm](tests/archive_heads.mjs) | [Generator](../src/tests/rust/archive-model.sh) |
+| [class-factory](tests/class-factory.csv) | 367 × 3/4/5/6/7/9/12 | Traits and versions of eight registered test classes, eight registration steps with two names of a type and two types of a name, the exception texts for unregistered classes and classes without a constructor, ChCastingMap conversions by name and by pointer type, 21 archives written through the factory in three formats with constructor parameters, and 22 reads | [Rust](tests/class_factory.rs) · [Wasm](tests/class_factory.mjs) | [Generator](../src/tests/rust/class-factory.sh) |
+| [archive-laws](tests/archive-laws.csv) | 979 × 3/4/5/6/8 | ChArchiveOutJSON text and ChArchiveOutBinary stream of 30 scalar ChFunction objects of 14 classes, by default and with parameters set, what the compiled archives read back, the samples of the written and the read objects, and refused changes of the text | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
+| [archive-graphs](tests/archive-graphs.csv) | 846 × 3/4/5/6/8 | The same for ChFunctionMirror, Repeat, Operator with its ten operations and shared operands, Derivative and Integral | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
+| [archive-position-laws](tests/archive-position-laws.csv) | 504 × 3/4/5/6/13 | The same for ChFunctionPositionXYZFunctions, PositionLine and PositionSetpoint, also with the class version that the compiled writer leaves out | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
+| [archive-rotation-laws](tests/archive-rotation-laws.csv) | 997 × 3/4/5/6/14 | The same for ChFunctionRotationABCFunctions, RotationAxis, RotationBSpline, RotationSQUAD and RotationSetpoint | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
 | [archive-in](tests/archive-in.csv) | 6352 × 2/3/4/5/7 | ChArchiveInJSON reads of 120 documents written by ChArchiveOutJSON and changed (std::map keys out of order and repeated, repeated keys of std::unordered_map and std::unordered_set, missing members with and without TryTolerateMissingTokens, values of other JSON types, object, reference and external IDs, polymorphic, unregistered and non-polymorphic `_type`, duplicate IDs, versions with and without clustering, external conflicts with and without rebinding) into a default-constructed class with every ChArchive value kind: the ChArchiveOutASCII text of the object read, the exception text, the reader state and the tolerance of ChArchiveInBinary | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
+| [archive-in-binary](tests/archive-in-binary.csv) | 1093 × 3/4/5/7 | ChArchiveInBinary reads of 21 streams written by ChArchiveOutBinary and changed (versions, external conflicts, reference IDs, class names, sizes, pointer tags, streams that end early) into the class of archive-in: the ChArchiveOutASCII text of the object read, the exception text, the reader state, and what the compiled reader does with seven damaged streams | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
 | [archive-in-xml](tests/archive-in-xml.csv) | 4486 × 2/3/4/5/6/7 | ChArchiveInXML reads of 552 documents written by ChArchiveOutXML and changed (every member missing with and without TryTolerateMissingTokens, the texts that std::stoi, std::stoul, std::stoull, std::from_chars and strncmp take or refuse, character references, comments, CDATA, items by name and out of order, object, reference and external IDs, class names, and the markup that rapidxml takes or refuses) into the class of archive-in: the ChArchiveOutASCII text of the object read, the exception text with the line of a parse error, and the reader state | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
 | [archive-model](tests/archive-model.csv) | 1106 × 3/4/5/6/10 | ChArchiveOutASCII text of a class with every ChArchive value kind (scalars, enums, containers, pairs, maps, shared, raw, null, tracked and shallow pointers, versions) under ten settings of ChArchive and ChArchiveOut, 20 ChObjectExplorer searches with wildcards and user names, ChArchivePointerMap and ChArchiveSetUniqueTags, and the defects of the compiled classes | [Rust](tests/archive_model.rs) · [Wasm](tests/archive_model.mjs) | [Generator](../src/tests/rust/archive-model.sh) |
 | [archive-xml](tests/archive-xml.csv) | 12 × 35 | The same twelve values in ChArchiveOutXML, read by name and rewritten for a second C++ read | [Rust](tests/archive_xml.rs) · [Wasm](tests/archive_xml.mjs) | [Generator](../src/tests/rust/archive-xml.sh) |
@@ -1134,7 +1141,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| core, functions | Partial P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs`, `core_vector3.rs`, `core_quaternion_ops.rs`, `core_frame.rs`, `core_moving.rs`, `core_coordsys.rs`, `core_rotation_rates.rs`, `core_quadrature_values.rs`, `core_values.rs`, `core_matrix33_raw.rs`, `core_cubic_live.rs`, `core_random_parameters.rs`, `core_bezier.rs`, `core_stream.rs`, `core_matrix.rs`, `core_sparse_archive.rs`, `core_sequence_live.rs`, `core_factory.rs`, `core_members.rs`, `core_timer.rs`, `core_calculus.rs`, `core_data_path.rs`, `core_sequence_splice.rs`, `core_mbd.rs`, `core_tensor_ops.rs`, `core_function.rs`, `core_matrix33.rs`, `sequence_xyz.rs` | Verify dynamic construction and identity across more archived classes. Archive the function classes that FunctionLibrary does not read or write (ChFunctionInterp, ChFunctionSineStep, ChFunctionConstJerk, the operators and the rotation laws), and give ChFunctionLambda a JavaScript form. |
+| core, functions | Complete P0 | Core | `math`, `kinematics`, `functions`, `composite`, [core math and sampling](#core-math-and-sampling) and `core_inertia.rs` (rotated components with an offset force), [motion functions](#motion-functions), [core numerics](#core-numerics), [moving frames](#composition-of-moving-frames) and [auxiliary frames](#auxiliary-body-reference-frames), `sequence_edit.rs`, `sequence_motion.rs`, `sequence_splice.rs`, `core_planar.rs`, `core_vector3.rs`, `core_quaternion_ops.rs`, `core_frame.rs`, `core_moving.rs`, `core_coordsys.rs`, `core_rotation_rates.rs`, `core_quadrature_values.rs`, `core_values.rs`, `core_matrix33_raw.rs`, `core_cubic_live.rs`, `core_random_parameters.rs`, `core_bezier.rs`, `core_stream.rs`, `core_matrix.rs`, `core_sparse_archive.rs`, `core_sequence_live.rs`, `core_factory.rs`, `core_members.rs`, `core_timer.rs`, `core_calculus.rs`, `core_data_path.rs`, `core_sequence_splice.rs`, `core_mbd.rs`, `core_tensor_ops.rs`, `core_function.rs`, `core_matrix33.rs`, `sequence_xyz.rs` | The audits of the 62 headers have no open entry. Read and write whole systems through the class factory (`class_factory.rs`) and the function archives (`archive_functions.rs`) in place of the typed readers of `chrono_archive`, and archive the knots of the rotation curves, which C++ leaves out. |
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, `core_contact_material.rs`, `core_mass_properties.rs`, `core_body_identity.rs`, `core_inactive_body.rs`, `core_sleeping_joints.rs`, `core_link_mask.rs`, `core_body_frame.rs`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_screw.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | the hooks of ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia and ChLoadContainer (`loads/custom.rs`) evaluate a load at a state, and `loads/step.rs` steps one with the bodies in the linearized implicit Euler step only (the other steppers and the mass matrix refuse a system with one); ChConveyor (`conveyor.rs`) supports a fixed truss only, as a free one needs the moving lock of ChLinkLockLock; ChParticleCloud (`particle_cloud.rs`) keeps its particles as bodies of the system and is compared with the default stepper only; the ChExternalDynamicsODE and DAE items (`external_dynamics.rs`) follow the bodies with EULER_IMPLICIT_LINEARIZED and the explicit types and wait for the nonlinear implicit types of the system. Port the node-to-body loads of ChLoadsNodeXYZ. Give ChForce a programmable API beside the archive evaluator in `chrono_archive/force.rs`. Compare the compliant teeth of ChLinkLockGear, then body variable loading. Visit the links of a sleeping world in the order they were added (the port visits joints, then springs, then torsion links), compare waking through torsion links and contacts with a table, and store the reaction of a joint left out of the solve. ChLoadHydrodynamics needs a coupled added-mass block, which the diagonal rigid solver does not carry. Setpoint drives load the residual of the last Update by default (`Drive::set_stale_residual`); a step with NSC contacts updates afresh, but the port does not yet count the contacts of the previous step (ncontacts_old). Move the ChLinkLockSpherical users of `Joint::spherical` (world-axis rows: suspensions, the first track shoe) to `Joint::lock_spherical` ([joint-weld-turning](tests/joint-weld-turning.csv)). The rigid world `physics::System` lacks a per-body collision switch (ChBody.h:72), markers and ChForce on bodies (ChBody.h:159-197), the inertia tensor and product getters (ChBody.h:223-226, 255), the collision system and material composition choices (ChSystem.h:106, 117), shafts and FEA meshes in the system (ChSystem.h:379, 386), removal (ChSystem.h:414-444), counters and timers (ChSystem.h:481-627), system matrices (ChSystem.h:665-679), and the system archive (ChSystem.h:689-692); the general ChLinkLock and ChLinkLockLock of `joints::LinkLock` ([link-lock](tests/link-lock.csv)) evaluate a joint at two body states with markers fixed on their bodies, but a `System` does not step one yet, and a marker with a motion of its own is not ported. A new `System` is a ChSystemNSC with ChSolverPSOR; connect the nonlinear implicit timesteppers (EULER_IMPLICIT, PROJECTED, TRAPEZOIDAL, NEWMARK, HHT) to it. `addRevolutePrismatic` has no test. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs`, `mesh_connected.rs`, `mesh_edit.rs`, `mesh_refine.rs`, [multicore PRIMS](tests/collision_prims.rs), [MPR](tests/collision_mpr.rs), [multicore system and rays](tests/collision_system.rs), [collision pair records](tests/collision_pair.rs), [collision info records](tests/collision_info.rs), [collision shapes](tests/collision_shapes.rs), [collision models](tests/collision_model.rs), [their archives](tests/collision_archive.rs), [convex decomposition](tests/convex_decomposition.rs), [HACDv2](tests/convex_decomposition_hacd.rs) | Port the remaining shapes of ChCollisionModelBullet to the bodies of `physics::System` (cone, barrel, rounded box and cylinder, ellipsoid, point, segment, 2D arc and segment, convex hull, compound, convex triangle mesh and GImpact mesh, with their pair routines); check debug contacts retained by the scalar detector outside the reporting threshold. Regenerate nsc-default with `CH_USE_BULLET_DOUBLE`: with zero margin the C++ misses sphere-floor contacts that overlap by 1.1 to 3.3 mm (slide step 13, drop step 27), and the single-precision normal and depth part the drop by 3.65e-7 and the stack at step 19 ([nsc-default-envelope](tests/nsc-default-envelope.csv) replays the same scenes with the suggested envelope and margin for 100 steps within 1.4e-14). |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs`, `solver_krylov.rs` | Port the ChSolverADMM constructor that takes a ChDirectSolverLS: the KKT matrix factored by DirectLs as a parameter of Admm. Replay the VI solvers (PSOR, PJacobi, APGD, BB, ADMM) on the redundant loop, stack and KRM descriptors of `solver_krylov.rs` at 1, 5, 50 and 500 iterations with warm start; broaden direct sparse solver coverage to rank and pattern changes. Match ChSolverAPGD on the Pitman arm of pitman-solvers.csv: Chrono stalls at its first iterate (0.5718 rad/s), Rust APGD reaches 0.9568 rad/s on joint rows of another scale and sign (the motor row is -2 times the Chrono row). |
@@ -2069,8 +2076,12 @@ All 31 implementation files in `src/chrono/functions` have at least
 one operation represented in the source map. The base rotation entry
 refers to its finite-difference rates used by several derived functions.
 The header-only lambda wrapper also has a direct comparison. This
-measures the reach of the tests. Archive support, object identity,
-sequence editing and exhaustive input coverage remain open.
+measures the reach of the tests.
+
+`FunctionLaw` archives 27 classes with shared operands. Not ported there:
+trajectories other than ChLineSegment, and ChFunctionSequence as an
+operand (`SequenceArchive` reads a sequence). An archive with another
+class version is refused, where the compiled readers ignore the number.
 
 - In the polynomial cancellation test, C++ reports zero for the third
   derivative of x³ + 10¹²x². The three samples of the second derivative
@@ -2139,6 +2150,39 @@ sequence editing and exhaustive input coverage remain open.
   `ChArchiveInXML::in(bool)` compares with `strncmp(value, "true", value_size)`,
   so an empty value and `t` read as true. `ChArchiveInBinary` reads an array
   size without a bound.
+- C++ defects of the generic heads (archive-heads and archive-in-binary):
+  `ChArchiveOutJSON` writes strings and names without escapes
+  (`ChArchiveJSON.cpp:117`; `a"b` gives a document that `ChArchiveInJSON` refuses) and
+  infinite numbers as `inf` (`ChArchiveJSON.cpp:77`). `ChArchiveOutBinary` cuts a
+  string at its first NUL (`ChArchiveBinary.cpp:107`). `ChArchiveInBinary` does not
+  look at the state of its stream, so a stream two bytes short is read without an
+  error; a string size is not checked (`ChArchiveBinary.cpp:311`), and after an
+  unknown pointer tag it goes on (`ChArchiveBinary.cpp:262`) and crashes. Rust writes
+  text that reads back and refuses the damaged streams.
+- C++ defects of the class factory (class-factory): `ClassUnregister` reads through a
+  null pointer for a name that is not registered (`ChClassFactory.h:305`), and after the
+  last class the freed factory is used again (`ChClassFactory.cpp:29`, both found by
+  AddressSanitizer). A name registered again for another type leaves the first type
+  registered for good (`ChClassFactory.h:300`), and unregistering one of two names of a
+  type takes the type from the other (`ChClassFactory.h:305`). `ChCastingMap::Convert`
+  returns the pointer unchanged and no error for a class that is no base
+  (`ChClassFactory.cpp:61`). Rust refuses the unknown name and the conversion, and a type
+  is registered exactly while a name is; `compiled_quirks` keeps the compiled types.
+- C++ defects of the function archives (archive-laws and its three companions):
+  `ChFunctionPositionLine::ArchiveOut` (`ChFunctionPositionLine.cpp:79`) and
+  `ChFunctionPositionXYZFunctions::ArchiveOut` (`ChFunctionPositionXYZFunctions.cpp:52`)
+  leave out the version of the class that `ArchiveIn` asks for, so neither reads its own
+  archive (`Cannot find '_version_ChFunctionPositionLine'`, `std::bad_alloc` for a
+  stream). `ChFunctionSineStep` and `ChFunctionBSpline` have no default constructor and
+  cannot be read. `ChFunctionRotationSQUAD()` throws for its own two rotations, so that
+  no archive of it can be read, and archives the member `p` that no constructor sets
+  (`ChFunctionRotationSQUAD.h:117`). `ChFunctionRotationBSpline` does not archive its
+  knots: the reader keeps the four of the default constructor and reads past their end.
+  `ChFunctionPositionSetpoint.cpp:112` and `ChFunctionRotationSetpoint.cpp:110` both
+  define a class `eChSetpointMode_mapper`, of which the linker keeps one, so that the
+  rotation mode OVERRIDE is written as `SOH`. `ChFunctionDerivative()` has a null
+  operand, which `GetVal` calls (signal 11). Rust writes archives that read back,
+  rebuilds uniform knots and refuses others; `compiled_quirks` writes the compiled bytes.
 - The `exchange-output` generator steps a system with a COM-offset body, a
   revolute joint, a distance constraint, a gear couple, a bushing, TSDA, RSDA,
   two motors and FEA nodes of four types, and prints the 17-digit state that

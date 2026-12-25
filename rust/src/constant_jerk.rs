@@ -149,6 +149,37 @@ impl ConstantJerk {
         .checked()
     }
 
+    /// The profile of the numbers that ChFunctionConstJerk stores: the travel sign (1 or
+    /// -1), [Self::boundary_conditions], [Self::limits], [Self::times] and
+    /// [Self::reached]. The numbers are finite, the times not negative and each jerk ramp
+    /// fits twice in its phase; None otherwise.
+    pub fn from_stored(
+        sign: i32,
+        boundary: [f64; 4],
+        limits: [f64; 3],
+        times: [f64; 6],
+        reached: [f64; 3],
+    ) -> Option<Self> {
+        matches!(sign, 1 | -1).then_some(())?;
+        Self {
+            sign: sign.into(),
+            boundary,
+            times,
+            limits,
+            reached,
+        }
+        .checked()
+    }
+
+    /// The travel sign: 1 for q1 > q0 and the default profile, else -1.
+    pub fn sign(&self) -> i32 {
+        if self.sign < 0. {
+            -1
+        } else {
+            1
+        }
+    }
+
     fn checked(self) -> Option<Self> {
         let [_, ta, _, td, j1, j2] = self.times;
         (self

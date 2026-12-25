@@ -34,6 +34,13 @@
 #   doc: case, byte offset and byte count of the base document replaced, and the new text
 #   result: only the lines that differ from the line with the same index of the case base
 #   lines: case and its count of lines
+#
+# Headerless archive-in-binary.csv: ChArchiveInBinary (ChArchiveBinary.h) reading the
+# stream of ChArchiveOutBinary, changed: IDs and pointer tags, streams that end early,
+# sizes of strings and containers. The rows doc (the stream in hexadecimal), set, state,
+# result and reject are those of archive-in.csv, and:
+#   damaged: case and what the compiled reader does with a stream that is not sound:
+#            "taken" (read without an error), the exception text or the signal
 # A document text writes a backslash as \\, a line feed as \n, a carriage return as \r
 # and a NUL as \0.
 set -euo pipefail
@@ -57,6 +64,8 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "chrono/serialization/ChArchiveASCII.h"
 #include "chrono/serialization/ChArchiveBinary.h"
 #include "chrono/serialization/ChArchiveJSON.h"
@@ -353,8 +362,10 @@ static void run(const Case& c,
         }
         if (base)
             std::printf("lines,%s,%zu\n", c.name.c_str(), k);
-        std::printf("state,%s,%d,%d,%d,%d,%s\n", c.name.c_str(), ar.CanTolerateMissingTokens(), tried,
-                    ar.GetTolerateMissingTokens(), ar.GetCounterExternalConflictRebind(), ar.versions(c.tolerate).c_str());
+        // No constructor of ChArchiveInBinary sets the tolerance flag (ChArchive.cpp:54): printed as 0.
+        const bool set = !std::is_same<Archive, ChArchiveInBinary>::value;
+        std::printf("state,%s,%d,%d,%d,%d,%s\n", c.name.c_str(), ar.CanTolerateMissingTokens(), set && tried,
+                    set && ar.GetTolerateMissingTokens(), ar.GetCounterExternalConflictRebind(), ar.versions(c.tolerate).c_str());
     } catch (const std::exception& e) {
         std::string what = e.what();
         for (auto& ch : what)
@@ -403,6 +414,98 @@ static Span element(const std::string& t, const std::string& path) {
         }
     }
     return found;
+}
+
+static std::string binary_document(bool versions, bool cluster) {
+    Root r = make();
+    std::stringstream ss;
+    ChArchiveOutBinary ar(ss);
+    ar.SetUseVersions(versions);
+    ar.SetClusterClassVersions(cluster);
+    ar.UnbindExternalPointer(ext_write, 55);
+    ar << CHNVP(r, "root");
+    return ss.str();
+}
+
+static int binary() {
+    const std::string base = binary_document(true, true);
+    auto hex = [](const std::string& bytes) {
+        std::string t;
+        char two[3];
+        for (unsigned char c : bytes) {
+            std::snprintf(two, sizeof two, "%02x", c);
+            t += two;
+        }
+        return t;
+    };
+    auto word = [](size_t v) { return std::string(reinterpret_cast<const char*>(&v), sizeof v); };
+    auto text = [&](const std::string& t) { return word(t.size()) + t; };
+    // Replace the first occurrence of `a` after `from`, which must exist.
+    auto swap = [](std::string t, const std::string& a, const std::string& b, size_t from = 0) {
+        size_t at = t.find(a, from);
+        if (at == std::string::npos)
+            throw std::runtime_error("no such bytes");
+        return t.replace(at, a.size(), b);
+    };
+    const size_t first = 1000000001;  // leafA
+    const std::string leaf_a = std::to_string(first);
+    auto show = [&](const std::string& name, const std::string& doc, int externals = 1, bool versions = true, bool cluster = true,
+                    bool rebind = true) {
+        Case c;
+        c.name = name;
+        c.versions = versions;
+        c.cluster = cluster;
+        c.rebind = rebind;
+        c.externals = externals;
+        run<ChArchiveInBinary>(c, doc, hex(doc), leaf_a);
+    };
+    show("base", base);
+    show("no-versions", binary_document(false, true), 1, false);
+    show("unclustered", binary_document(true, false), 1, true, false);
+    show("trailing", base + "tail");
+    show("conflict", base, 2);
+    show("conflict-no-rebind", base, 2, true, true, false);
+    show("no-external", base, 0);
+    show("reference-external", swap(base, text("rID") + word(first), text("rID") + word(55)));
+    show("reference-unknown", swap(base, text("rID") + word(first), text("rID") + word(99)));
+    show("reference-null", swap(base, text("rID") + word(first), text("rID") + word(0)));
+    show("object-again", swap(base, text("oID") + word(first + 1), text("oID") + word(first)));
+    show("no-class", swap(base, text("typ") + text("Leaf"), ""));
+    show("mode-other", swap(base, word(12345678901234567890ull) + std::string("\1\0\0\0", 4),
+                            word(12345678901234567890ull) + std::string("\5\0\0\0", 4)));
+    show("array-size", swap(base, word(3) + word(0x3FE0000000000000ull), word(2) + word(0x3FE0000000000000ull)));
+    // Damaged streams, each in a child process: the reader takes one, throws or crashes.
+    auto damaged = [&](const std::string& name, const std::string& doc) {
+        std::printf("doc,%s,%s\nset,%s,0,1,1,1,55=extR\n", name.c_str(), hex(doc).c_str(), name.c_str());
+        pid_t child = fork();
+        if (child == 0) {
+            std::string outcome = "taken";
+            try {
+                std::stringstream ss(doc);
+                In<ChArchiveInBinary> ar(ss);
+                ar.RebindExternalPointer(std::make_shared<Leaf>(8.5, 8, "extR"), 55);
+                Root r;
+                ar >> CHNVP(r, "root");
+            } catch (const std::exception& e) {
+                outcome = e.what();
+            }
+            std::printf("damaged,%s,%s\n", name.c_str(), outcome.c_str());
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        if (WIFSIGNALED(status))
+            std::printf("damaged,%s,signal %d\n", name.c_str(), WTERMSIG(status));
+    };
+    damaged("ends-in-number", base.substr(0, base.size() - 2));
+    damaged("ends-in-size", base.substr(0, base.find(text("hi there")) + 4));
+    damaged("tag-unknown", swap(base, text("rID") + word(0), text("xID") + word(0)));
+    damaged("bool-two", std::string(base).replace(4, 1, "\2"));
+    damaged("string-huge", swap(base, text("hi there"), word(size_t(1) << 63) + "hi there"));
+    // The class of another layout: the values after it are not those of the stream.
+    damaged("class-derived", swap(base, text("LeafB"), text("Leaf")));
+    damaged("class-unknown", swap(base, text("LeafB"), text("LeafC")));
+    return 0;
 }
 
 struct XmlCase : Case {
@@ -628,10 +731,10 @@ static int xml() {
     return 0;
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1)
-        return xml();
+        return argv[1][0] == 'x' ? xml() : binary();
     std::string base_text;
     {
         Root r = make();
@@ -813,3 +916,4 @@ CPP
     -Wl,-rpath,"$build/lib" -o "$tmp/probe"
 "$tmp/probe" > "$out/archive-in.csv"
 "$tmp/probe" xml > "$out/archive-in-xml.csv"
+"$tmp/probe" binary > "$out/archive-in-binary.csv"

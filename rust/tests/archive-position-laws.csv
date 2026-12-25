@@ -1,0 +1,504 @@
+json,position-xyz-default,0,{ 
+json,position-xyz-default,1,	"fun"	: 
+json,position-xyz-default,2,	{ 
+json,position-xyz-default,3,		"_type"	: "ChFunctionPositionXYZFunctions",
+json,position-xyz-default,4,		"_object_ID"	: 1000000001,
+json,position-xyz-default,5,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-xyz-default,6,		"px"	: 
+json,position-xyz-default,7,		{ 
+json,position-xyz-default,8,			"_type"	: "ChFunctionConst",
+json,position-xyz-default,9,			"_object_ID"	: 1000000002,
+json,position-xyz-default,10,			"_version_ChFunctionConst"	: 0,
+json,position-xyz-default,11,			"_version_N6chrono10ChFunctionE"	: 0,
+json,position-xyz-default,12,			"m_constant"	: 0
+json,position-xyz-default,13,		},
+json,position-xyz-default,14,		"py"	: 
+json,position-xyz-default,15,		{ 
+json,position-xyz-default,16,			"_type"	: "ChFunctionConst",
+json,position-xyz-default,17,			"_object_ID"	: 1000000003,
+json,position-xyz-default,18,			"m_constant"	: 0
+json,position-xyz-default,19,		},
+json,position-xyz-default,20,		"pz"	: 
+json,position-xyz-default,21,		{ 
+json,position-xyz-default,22,			"_type"	: "ChFunctionConst",
+json,position-xyz-default,23,			"_object_ID"	: 1000000004,
+json,position-xyz-default,24,			"m_constant"	: 0
+json,position-xyz-default,25,		}
+json,position-xyz-default,26,	}
+json,position-xyz-default,27,}
+binary,position-xyz-default,03000000000000007479701e00000000000000436846756e6374696f6e506f736974696f6e58595a46756e6374696f6e7303000000000000006f494401ca9a3b000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494402ca9a3b000000000000000000000000000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494403ca9a3b00000000000000000000000003000000000000007479700f00000000000000436846756e6374696f6e436f6e737403000000000000006f494404ca9a3b000000000000000000000000
+sample,position-xyz-default,0,0.125,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,0,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,0,0.75,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,0,1.5,0,0,0,0,0,0,0,0,0
+read,position-xyz-default,1,Cannot find '_version_ChFunctionPositionXYZFunctions'
+read,position-xyz-default,2,std::bad_alloc
+sample,position-xyz-default,3,0.125,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,3,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,3,0.75,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,3,1.5,0,0,0,0,0,0,0,0,0
+read,position-xyz-default,3,ok
+sample,position-xyz-default,4,0.125,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,4,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,4,0.75,0,0,0,0,0,0,0,0,0
+sample,position-xyz-default,4,1.5,0,0,0,0,0,0,0,0,0
+read,position-xyz-default,4,ok
+write,position-xyz-default,ok
+json,position-xyz,0,{ 
+json,position-xyz,1,	"fun"	: 
+json,position-xyz,2,	{ 
+json,position-xyz,3,		"_type"	: "ChFunctionPositionXYZFunctions",
+json,position-xyz,4,		"_object_ID"	: 1000000001,
+json,position-xyz,5,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-xyz,6,		"px"	: 
+json,position-xyz,7,		{ 
+json,position-xyz,8,			"_type"	: "ChFunctionRamp",
+json,position-xyz,9,			"_object_ID"	: 1000000002,
+json,position-xyz,10,			"_version_ChFunctionRamp"	: 0,
+json,position-xyz,11,			"_version_N6chrono10ChFunctionE"	: 0,
+json,position-xyz,12,			"m_y0"	: 0.25,
+json,position-xyz,13,			"m_ang_coeff"	: 1.5
+json,position-xyz,14,		},
+json,position-xyz,15,		"py"	: 
+json,position-xyz,16,		{ 
+json,position-xyz,17,			"_type"	: "ChFunctionSine",
+json,position-xyz,18,			"_object_ID"	: 1000000003,
+json,position-xyz,19,			"_version_ChFunctionSine"	: 0,
+json,position-xyz,20,			"m_ampl"	: 1.5,
+json,position-xyz,21,			"m_phase"	: -0.25,
+json,position-xyz,22,			"m_shift"	: 0.5,
+json,position-xyz,23,			"m_angular_rate"	: 4.71238898038469
+json,position-xyz,24,		},
+json,position-xyz,25,		"pz"	: 
+json,position-xyz,26,		{ 
+json,position-xyz,27,			"_type"	: "ChFunctionPoly",
+json,position-xyz,28,			"_object_ID"	: 1000000004,
+json,position-xyz,29,			"_version_ChFunctionPoly"	: 0,
+json,position-xyz,30,			"m_coeffs"	: 
+json,position-xyz,31,			[ 
+json,position-xyz,32,				0.5,
+json,position-xyz,33,				-1.25,
+json,position-xyz,34,				0.75,
+json,position-xyz,35,				0.125
+json,position-xyz,36,			]
+json,position-xyz,37,		}
+json,position-xyz,38,	}
+json,position-xyz,39,}
+binary,position-xyz,03000000000000007479701e00000000000000436846756e6374696f6e506f736974696f6e58595a46756e6374696f6e7303000000000000006f494401ca9a3b000000000000000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b000000000000000000000000000000000000d03f000000000000f83f03000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494403ca9a3b0000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124003000000000000007479700e00000000000000436846756e6374696f6e506f6c7903000000000000006f494404ca9a3b00000000000000000400000000000000000000000000e03f000000000000f4bf000000000000e83f000000000000c03f
+sample,position-xyz,0,0.125,0.4375,0.99888503873284562,0.355712890625,1.5,6.6661796937169049,-1.056640625,0,-11.07854544130949,1.59375
+sample,position-xyz,0,0.4375,0.90625,1.956694830602439,0.107147216796875,1.5,-1.6862200680963693,-0.52197265625,0,-32.348253850105387,1.828125
+sample,position-xyz,0,0.75,1.375,0.28667708452416402,0.037109375,1.5,-6.9967366317991502,0.0859375,0,4.73717876722543,2.0625
+sample,position-xyz,0,1.5,2.5,1.2652752897293045,0.734375,1.5,6.0794452084417596,1.84375,0,-16.994169827003876,2.625
+read,position-xyz,1,Cannot find '_version_ChFunctionPositionXYZFunctions'
+read,position-xyz,2,std::bad_alloc
+refused,position-xyz,"ChFunction,"ChFunctionNone,Cannot call CallConstructorDefault(). Class ChFunctionNonePositionXYZFunctions not registered, and is without default constructor.
+refused,position-xyz,"_object_ID","_object",Missing _object_ID for entry: 'fun'
+refused,position-xyz,"fun","function",Cannot find 'fun'
+refused,position-xyz,"m_,"n_,Cannot find '_version_ChFunctionPositionXYZFunctions'
+refused,position-xyz,"m_ampl"~: ,"m_ampl"~: "text", "rest"~: ,Cannot find '_version_ChFunctionPositionXYZFunctions'
+sample,position-xyz,3,0.125,0.4375,0.99888503873284562,0.355712890625,1.5,6.6661796937169049,-1.056640625,0,-11.07854544130949,1.59375
+sample,position-xyz,3,0.4375,0.90625,1.956694830602439,0.107147216796875,1.5,-1.6862200680963693,-0.52197265625,0,-32.348253850105387,1.828125
+sample,position-xyz,3,0.75,1.375,0.28667708452416402,0.037109375,1.5,-6.9967366317991502,0.0859375,0,4.73717876722543,2.0625
+sample,position-xyz,3,1.5,2.5,1.2652752897293045,0.734375,1.5,6.0794452084417596,1.84375,0,-16.994169827003876,2.625
+read,position-xyz,3,ok
+sample,position-xyz,4,0.125,0.4375,0.99888503873284562,0.355712890625,1.5,6.6661796937169049,-1.056640625,0,-11.07854544130949,1.59375
+sample,position-xyz,4,0.4375,0.90625,1.956694830602439,0.107147216796875,1.5,-1.6862200680963693,-0.52197265625,0,-32.348253850105387,1.828125
+sample,position-xyz,4,0.75,1.375,0.28667708452416402,0.037109375,1.5,-6.9967366317991502,0.0859375,0,4.73717876722543,2.0625
+sample,position-xyz,4,1.5,2.5,1.2652752897293045,0.734375,1.5,6.0794452084417596,1.84375,0,-16.994169827003876,2.625
+read,position-xyz,4,ok
+write,position-xyz,ok
+json,position-xyz-shared,0,{ 
+json,position-xyz-shared,1,	"fun"	: 
+json,position-xyz-shared,2,	{ 
+json,position-xyz-shared,3,		"_type"	: "ChFunctionPositionXYZFunctions",
+json,position-xyz-shared,4,		"_object_ID"	: 1000000001,
+json,position-xyz-shared,5,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-xyz-shared,6,		"px"	: 
+json,position-xyz-shared,7,		{ 
+json,position-xyz-shared,8,			"_type"	: "ChFunctionRamp",
+json,position-xyz-shared,9,			"_object_ID"	: 1000000002,
+json,position-xyz-shared,10,			"_version_ChFunctionRamp"	: 0,
+json,position-xyz-shared,11,			"_version_N6chrono10ChFunctionE"	: 0,
+json,position-xyz-shared,12,			"m_y0"	: 0.25,
+json,position-xyz-shared,13,			"m_ang_coeff"	: 1.5
+json,position-xyz-shared,14,		},
+json,position-xyz-shared,15,		"py"	: 
+json,position-xyz-shared,16,		{ 
+json,position-xyz-shared,17,			"_type"	: "ChFunctionSine",
+json,position-xyz-shared,18,			"_object_ID"	: 1000000003,
+json,position-xyz-shared,19,			"_version_ChFunctionSine"	: 0,
+json,position-xyz-shared,20,			"m_ampl"	: 1.5,
+json,position-xyz-shared,21,			"m_phase"	: -0.25,
+json,position-xyz-shared,22,			"m_shift"	: 0.5,
+json,position-xyz-shared,23,			"m_angular_rate"	: 4.71238898038469
+json,position-xyz-shared,24,		},
+json,position-xyz-shared,25,		"pz"	: 
+json,position-xyz-shared,26,		{ 
+json,position-xyz-shared,27,			"_type"	: "ChFunctionRamp",
+json,position-xyz-shared,28,			"_reference_ID"	: 1000000002
+json,position-xyz-shared,29,		}
+json,position-xyz-shared,30,	}
+json,position-xyz-shared,31,}
+binary,position-xyz-shared,03000000000000007479701e00000000000000436846756e6374696f6e506f736974696f6e58595a46756e6374696f6e7303000000000000006f494401ca9a3b000000000000000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494402ca9a3b000000000000000000000000000000000000d03f000000000000f83f03000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494403ca9a3b0000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd9124003000000000000007479700e00000000000000436846756e6374696f6e52616d70030000000000000072494402ca9a3b00000000
+sample,position-xyz-shared,0,0.125,0.4375,0.99888503873284562,0.4375,1.5,6.6661796937169049,1.5,0,-11.07854544130949,0
+sample,position-xyz-shared,0,0.4375,0.90625,1.956694830602439,0.90625,1.5,-1.6862200680963693,1.5,0,-32.348253850105387,0
+sample,position-xyz-shared,0,0.75,1.375,0.28667708452416402,1.375,1.5,-6.9967366317991502,1.5,0,4.73717876722543,0
+sample,position-xyz-shared,0,1.5,2.5,1.2652752897293045,2.5,1.5,6.0794452084417596,1.5,0,-16.994169827003876,0
+read,position-xyz-shared,1,Cannot find '_version_ChFunctionPositionXYZFunctions'
+read,position-xyz-shared,2,std::bad_alloc
+sample,position-xyz-shared,3,0.125,0.4375,0.99888503873284562,0.4375,1.5,6.6661796937169049,1.5,0,-11.07854544130949,0
+sample,position-xyz-shared,3,0.4375,0.90625,1.956694830602439,0.90625,1.5,-1.6862200680963693,1.5,0,-32.348253850105387,0
+sample,position-xyz-shared,3,0.75,1.375,0.28667708452416402,1.375,1.5,-6.9967366317991502,1.5,0,4.73717876722543,0
+sample,position-xyz-shared,3,1.5,2.5,1.2652752897293045,2.5,1.5,6.0794452084417596,1.5,0,-16.994169827003876,0
+read,position-xyz-shared,3,ok
+sample,position-xyz-shared,4,0.125,0.4375,0.99888503873284562,0.4375,1.5,6.6661796937169049,1.5,0,-11.07854544130949,0
+sample,position-xyz-shared,4,0.4375,0.90625,1.956694830602439,0.90625,1.5,-1.6862200680963693,1.5,0,-32.348253850105387,0
+sample,position-xyz-shared,4,0.75,1.375,0.28667708452416402,1.375,1.5,-6.9967366317991502,1.5,0,4.73717876722543,0
+sample,position-xyz-shared,4,1.5,2.5,1.2652752897293045,2.5,1.5,6.0794452084417596,1.5,0,-16.994169827003876,0
+read,position-xyz-shared,4,ok
+write,position-xyz-shared,ok
+json,position-line-default,0,{ 
+json,position-line-default,1,	"fun"	: 
+json,position-line-default,2,	{ 
+json,position-line-default,3,		"_type"	: "ChFunctionPositionLine",
+json,position-line-default,4,		"_object_ID"	: 1000000001,
+json,position-line-default,5,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-line-default,6,		"m_trajectory_line"	: 
+json,position-line-default,7,		{ 
+json,position-line-default,8,			"_type"	: "ChLineSegment",
+json,position-line-default,9,			"_object_ID"	: 1000000002,
+json,position-line-default,10,			"_version_ChLineSegment"	: 0,
+json,position-line-default,11,			"_version_N6chrono6ChLineE"	: 0,
+json,position-line-default,12,			"_version_N6chrono10ChGeometryE"	: 0,
+json,position-line-default,13,			"ChGeometry__Type"	: "LINE_SEGMENT",
+json,position-line-default,14,			"closed"	: false,
+json,position-line-default,15,			"complexityU"	: 2,
+json,position-line-default,16,			"pA"	: 
+json,position-line-default,17,			{
+json,position-line-default,18,				"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-line-default,19,				"x"	: 0,
+json,position-line-default,20,				"y"	: 0,
+json,position-line-default,21,				"z"	: 0
+json,position-line-default,22,			},
+json,position-line-default,23,			"pB"	: 
+json,position-line-default,24,			{
+json,position-line-default,25,				"x"	: 0,
+json,position-line-default,26,				"y"	: 0,
+json,position-line-default,27,				"z"	: 0
+json,position-line-default,28,			}
+json,position-line-default,29,		},
+json,position-line-default,30,		"m_space_fun"	: 
+json,position-line-default,31,		{ 
+json,position-line-default,32,			"_type"	: "ChFunctionRamp",
+json,position-line-default,33,			"_object_ID"	: 1000000003,
+json,position-line-default,34,			"_version_ChFunctionRamp"	: 0,
+json,position-line-default,35,			"_version_N6chrono10ChFunctionE"	: 0,
+json,position-line-default,36,			"m_y0"	: 0,
+json,position-line-default,37,			"m_ang_coeff"	: 1
+json,position-line-default,38,		}
+json,position-line-default,39,	}
+json,position-line-default,40,}
+binary,position-line-default,03000000000000007479701600000000000000436846756e6374696f6e506f736974696f6e4c696e6503000000000000006f494401ca9a3b000000000000000003000000000000007479700d0000000000000043684c696e655365676d656e7403000000000000006f494402ca9a3b000000000000000000000000000000000e00000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000007479700e00000000000000436846756e6374696f6e52616d7003000000000000006f494403ca9a3b0000000000000000000000000000000000000000000000000000f03f
+sample,position-line-default,0,0.125,0,0,0,0,0,0,0,0,0
+sample,position-line-default,0,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-line-default,0,0.75,0,0,0,0,0,0,0,0,0
+sample,position-line-default,0,1.5,0,0,0,0,0,0,0,0,0
+read,position-line-default,1,Cannot find '_version_ChFunctionPositionLine'
+read,position-line-default,2,std::bad_alloc
+sample,position-line-default,3,0.125,0,0,0,0,0,0,0,0,0
+sample,position-line-default,3,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-line-default,3,0.75,0,0,0,0,0,0,0,0,0
+sample,position-line-default,3,1.5,0,0,0,0,0,0,0,0,0
+read,position-line-default,3,ok
+sample,position-line-default,4,0.125,0,0,0,0,0,0,0,0,0
+sample,position-line-default,4,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-line-default,4,0.75,0,0,0,0,0,0,0,0,0
+sample,position-line-default,4,1.5,0,0,0,0,0,0,0,0,0
+read,position-line-default,4,ok
+write,position-line-default,ok
+json,position-line,0,{ 
+json,position-line,1,	"fun"	: 
+json,position-line,2,	{ 
+json,position-line,3,		"_type"	: "ChFunctionPositionLine",
+json,position-line,4,		"_object_ID"	: 1000000001,
+json,position-line,5,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-line,6,		"m_trajectory_line"	: 
+json,position-line,7,		{ 
+json,position-line,8,			"_type"	: "ChLineSegment",
+json,position-line,9,			"_object_ID"	: 1000000002,
+json,position-line,10,			"_version_ChLineSegment"	: 0,
+json,position-line,11,			"_version_N6chrono6ChLineE"	: 0,
+json,position-line,12,			"_version_N6chrono10ChGeometryE"	: 0,
+json,position-line,13,			"ChGeometry__Type"	: "LINE_SEGMENT",
+json,position-line,14,			"closed"	: false,
+json,position-line,15,			"complexityU"	: 2,
+json,position-line,16,			"pA"	: 
+json,position-line,17,			{
+json,position-line,18,				"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-line,19,				"x"	: 1,
+json,position-line,20,				"y"	: 2,
+json,position-line,21,				"z"	: 3
+json,position-line,22,			},
+json,position-line,23,			"pB"	: 
+json,position-line,24,			{
+json,position-line,25,				"x"	: -1,
+json,position-line,26,				"y"	: 0.5,
+json,position-line,27,				"z"	: 4
+json,position-line,28,			}
+json,position-line,29,		},
+json,position-line,30,		"m_space_fun"	: 
+json,position-line,31,		{ 
+json,position-line,32,			"_type"	: "ChFunctionSine",
+json,position-line,33,			"_object_ID"	: 1000000003,
+json,position-line,34,			"_version_ChFunctionSine"	: 0,
+json,position-line,35,			"_version_N6chrono10ChFunctionE"	: 0,
+json,position-line,36,			"m_ampl"	: 1.5,
+json,position-line,37,			"m_phase"	: -0.25,
+json,position-line,38,			"m_shift"	: 0.5,
+json,position-line,39,			"m_angular_rate"	: 4.71238898038469
+json,position-line,40,		}
+json,position-line,41,	}
+json,position-line,42,}
+binary,position-line,03000000000000007479701600000000000000436846756e6374696f6e506f736974696f6e4c696e6503000000000000006f494401ca9a3b000000000000000003000000000000007479700d0000000000000043684c696e655365676d656e7403000000000000006f494402ca9a3b000000000000000000000000000000000e000000000200000000000000000000000000f03f00000000000000400000000000000840000000000000f0bf000000000000e03f000000000000104003000000000000007479700e00000000000000436846756e6374696f6e53696e6503000000000000006f494403ca9a3b000000000000000000000000000000000000f83f000000000000d0bf000000000000e03fd221337f7cd91240
+sample,position-line,0,0.125,-0.99777007746569124,0.50167244190073157,3.9988850387328458,-13.332359454425706,-9.999269553814548,6.666179949241239,0,0,0
+sample,position-line,0,0.4375,-2.913389661204878,-0.93504224590365848,4.956694830602439,3.3724401156968313,2.5293300867726236,-1.6862200578484157,0,0,0
+sample,position-line,0,0.75,0.42664583095167202,1.5699843732137542,3.2866770845241637,13.993473295072445,10.495105039273792,-6.996736899994211,0,0,0
+sample,position-line,0,1.5,-1.530550579458609,0.10208706540604329,4.2652752897293045,-12.158890342988215,-9.1191677572411614,6.0794451714941076,0,0,0
+read,position-line,1,Cannot find '_version_ChFunctionPositionLine'
+read,position-line,2,std::bad_alloc
+sample,position-line,3,0.125,-0.99777007746569124,0.50167244190073157,3.9988850387328458,-13.332359454425706,-9.999269553814548,6.666179949241239,0,0,0
+sample,position-line,3,0.4375,-2.913389661204878,-0.93504224590365848,4.956694830602439,3.3724401156968313,2.5293300867726236,-1.6862200578484157,0,0,0
+sample,position-line,3,0.75,0.42664583095167202,1.5699843732137542,3.2866770845241637,13.993473295072445,10.495105039273792,-6.996736899994211,0,0,0
+sample,position-line,3,1.5,-1.530550579458609,0.10208706540604329,4.2652752897293045,-12.158890342988215,-9.1191677572411614,6.0794451714941076,0,0,0
+read,position-line,3,ok
+sample,position-line,4,0.125,-0.99777007746569124,0.50167244190073157,3.9988850387328458,-13.332359454425706,-9.999269553814548,6.666179949241239,0,0,0
+sample,position-line,4,0.4375,-2.913389661204878,-0.93504224590365848,4.956694830602439,3.3724401156968313,2.5293300867726236,-1.6862200578484157,0,0,0
+sample,position-line,4,0.75,0.42664583095167202,1.5699843732137542,3.2866770845241637,13.993473295072445,10.495105039273792,-6.996736899994211,0,0,0
+sample,position-line,4,1.5,-1.530550579458609,0.10208706540604329,4.2652752897293045,-12.158890342988215,-9.1191677572411614,6.0794451714941076,0,0,0
+read,position-line,4,ok
+write,position-line,ok
+json,position-setpoint-default,0,{ 
+json,position-setpoint-default,1,	"fun"	: 
+json,position-setpoint-default,2,	{ 
+json,position-setpoint-default,3,		"_type"	: "ChFunctionPositionSetpoint",
+json,position-setpoint-default,4,		"_object_ID"	: 1000000001,
+json,position-setpoint-default,5,		"_version_ChFunctionPositionSetpoint"	: 0,
+json,position-setpoint-default,6,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-setpoint-default,7,		"mode"	: "FIRST_ORDER_HOLD",
+json,position-setpoint-default,8,		"P"	: 
+json,position-setpoint-default,9,		{
+json,position-setpoint-default,10,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-setpoint-default,11,			"x"	: 0,
+json,position-setpoint-default,12,			"y"	: 0,
+json,position-setpoint-default,13,			"z"	: 0
+json,position-setpoint-default,14,		},
+json,position-setpoint-default,15,		"P_ds"	: 
+json,position-setpoint-default,16,		{
+json,position-setpoint-default,17,			"x"	: 0,
+json,position-setpoint-default,18,			"y"	: 0,
+json,position-setpoint-default,19,			"z"	: 0
+json,position-setpoint-default,20,		},
+json,position-setpoint-default,21,		"P_dsds"	: 
+json,position-setpoint-default,22,		{
+json,position-setpoint-default,23,			"x"	: 0,
+json,position-setpoint-default,24,			"y"	: 0,
+json,position-setpoint-default,25,			"z"	: 0
+json,position-setpoint-default,26,		}
+json,position-setpoint-default,27,	}
+json,position-setpoint-default,28,}
+binary,position-setpoint-default,03000000000000007479701a00000000000000436846756e6374696f6e506f736974696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+sample,position-setpoint-default,0,0.125,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,0,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,0,0.75,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,0,1.5,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,1,0.125,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,1,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,1,0.75,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,1,1.5,0,0,0,0,0,0,0,0,0
+read,position-setpoint-default,1,ok
+sample,position-setpoint-default,2,0.125,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,2,0.4375,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,2,0.75,0,0,0,0,0,0,0,0,0
+sample,position-setpoint-default,2,1.5,0,0,0,0,0,0,0,0,0
+read,position-setpoint-default,2,ok
+write,position-setpoint-default,ok
+json,position-setpoint-zoh,0,{ 
+json,position-setpoint-zoh,1,	"fun"	: 
+json,position-setpoint-zoh,2,	{ 
+json,position-setpoint-zoh,3,		"_type"	: "ChFunctionPositionSetpoint",
+json,position-setpoint-zoh,4,		"_object_ID"	: 1000000001,
+json,position-setpoint-zoh,5,		"_version_ChFunctionPositionSetpoint"	: 0,
+json,position-setpoint-zoh,6,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-setpoint-zoh,7,		"mode"	: "ZERO_ORDER_HOLD",
+json,position-setpoint-zoh,8,		"P"	: 
+json,position-setpoint-zoh,9,		{
+json,position-setpoint-zoh,10,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-setpoint-zoh,11,			"x"	: 1,
+json,position-setpoint-zoh,12,			"y"	: -2,
+json,position-setpoint-zoh,13,			"z"	: 0.5
+json,position-setpoint-zoh,14,		},
+json,position-setpoint-zoh,15,		"P_ds"	: 
+json,position-setpoint-zoh,16,		{
+json,position-setpoint-zoh,17,			"x"	: 0.25,
+json,position-setpoint-zoh,18,			"y"	: 0.5,
+json,position-setpoint-zoh,19,			"z"	: -1
+json,position-setpoint-zoh,20,		},
+json,position-setpoint-zoh,21,		"P_dsds"	: 
+json,position-setpoint-zoh,22,		{
+json,position-setpoint-zoh,23,			"x"	: 2,
+json,position-setpoint-zoh,24,			"y"	: 0,
+json,position-setpoint-zoh,25,			"z"	: 1
+json,position-setpoint-zoh,26,		}
+json,position-setpoint-zoh,27,	}
+json,position-setpoint-zoh,28,}
+binary,position-setpoint-zoh,03000000000000007479701a00000000000000436846756e6374696f6e506f736974696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000000000000000000000000000000f03f00000000000000c0000000000000e03f000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,position-setpoint-zoh,0,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-zoh,0,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-zoh,0,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-zoh,0,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+sample,position-setpoint-zoh,1,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-zoh,1,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-zoh,1,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-zoh,1,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+read,position-setpoint-zoh,1,ok
+sample,position-setpoint-zoh,2,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-zoh,2,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-zoh,2,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-zoh,2,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+read,position-setpoint-zoh,2,ok
+write,position-setpoint-zoh,ok
+json,position-setpoint-foh,0,{ 
+json,position-setpoint-foh,1,	"fun"	: 
+json,position-setpoint-foh,2,	{ 
+json,position-setpoint-foh,3,		"_type"	: "ChFunctionPositionSetpoint",
+json,position-setpoint-foh,4,		"_object_ID"	: 1000000001,
+json,position-setpoint-foh,5,		"_version_ChFunctionPositionSetpoint"	: 0,
+json,position-setpoint-foh,6,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-setpoint-foh,7,		"mode"	: "FIRST_ORDER_HOLD",
+json,position-setpoint-foh,8,		"P"	: 
+json,position-setpoint-foh,9,		{
+json,position-setpoint-foh,10,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-setpoint-foh,11,			"x"	: 1,
+json,position-setpoint-foh,12,			"y"	: -2,
+json,position-setpoint-foh,13,			"z"	: 0.5
+json,position-setpoint-foh,14,		},
+json,position-setpoint-foh,15,		"P_ds"	: 
+json,position-setpoint-foh,16,		{
+json,position-setpoint-foh,17,			"x"	: 0.25,
+json,position-setpoint-foh,18,			"y"	: 0.5,
+json,position-setpoint-foh,19,			"z"	: -1
+json,position-setpoint-foh,20,		},
+json,position-setpoint-foh,21,		"P_dsds"	: 
+json,position-setpoint-foh,22,		{
+json,position-setpoint-foh,23,			"x"	: 2,
+json,position-setpoint-foh,24,			"y"	: 0,
+json,position-setpoint-foh,25,			"z"	: 1
+json,position-setpoint-foh,26,		}
+json,position-setpoint-foh,27,	}
+json,position-setpoint-foh,28,}
+binary,position-setpoint-foh,03000000000000007479701a00000000000000436846756e6374696f6e506f736974696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000100000000000000000000000000f03f00000000000000c0000000000000e03f000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,position-setpoint-foh,0,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-foh,0,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-foh,0,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-foh,0,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+sample,position-setpoint-foh,1,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-foh,1,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-foh,1,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-foh,1,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+read,position-setpoint-foh,1,ok
+sample,position-setpoint-foh,2,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-foh,2,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-foh,2,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-foh,2,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+read,position-setpoint-foh,2,ok
+write,position-setpoint-foh,ok
+json,position-setpoint-soh,0,{ 
+json,position-setpoint-soh,1,	"fun"	: 
+json,position-setpoint-soh,2,	{ 
+json,position-setpoint-soh,3,		"_type"	: "ChFunctionPositionSetpoint",
+json,position-setpoint-soh,4,		"_object_ID"	: 1000000001,
+json,position-setpoint-soh,5,		"_version_ChFunctionPositionSetpoint"	: 0,
+json,position-setpoint-soh,6,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-setpoint-soh,7,		"mode"	: "SOH",
+json,position-setpoint-soh,8,		"P"	: 
+json,position-setpoint-soh,9,		{
+json,position-setpoint-soh,10,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-setpoint-soh,11,			"x"	: 1,
+json,position-setpoint-soh,12,			"y"	: -2,
+json,position-setpoint-soh,13,			"z"	: 0.5
+json,position-setpoint-soh,14,		},
+json,position-setpoint-soh,15,		"P_ds"	: 
+json,position-setpoint-soh,16,		{
+json,position-setpoint-soh,17,			"x"	: 0.25,
+json,position-setpoint-soh,18,			"y"	: 0.5,
+json,position-setpoint-soh,19,			"z"	: -1
+json,position-setpoint-soh,20,		},
+json,position-setpoint-soh,21,		"P_dsds"	: 
+json,position-setpoint-soh,22,		{
+json,position-setpoint-soh,23,			"x"	: 2,
+json,position-setpoint-soh,24,			"y"	: 0,
+json,position-setpoint-soh,25,			"z"	: 1
+json,position-setpoint-soh,26,		}
+json,position-setpoint-soh,27,	}
+json,position-setpoint-soh,28,}
+binary,position-setpoint-soh,03000000000000007479701a00000000000000436846756e6374696f6e506f736974696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000200000000000000000000000000f03f00000000000000c0000000000000e03f000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,position-setpoint-soh,0,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-soh,0,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-soh,0,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-soh,0,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+sample,position-setpoint-soh,1,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-soh,1,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-soh,1,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-soh,1,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+read,position-setpoint-soh,1,ok
+sample,position-setpoint-soh,2,0.125,1.0625,-1.9375,0.390625,0.5,0.5,-0.875,2,0,1
+sample,position-setpoint-soh,2,0.4375,1.4921875,-1.78125,0.25390625,1.125,0.5,-0.5625,2,0,1
+sample,position-setpoint-soh,2,0.75,2.3125,-1.625,0.3125,1.75,0.5,-0.25,2,0,1
+sample,position-setpoint-soh,2,1.5,5.875,-1.25,1.25,3.25,0.5,0.5,2,0,1
+read,position-setpoint-soh,2,ok
+write,position-setpoint-soh,ok
+json,position-setpoint-override,0,{ 
+json,position-setpoint-override,1,	"fun"	: 
+json,position-setpoint-override,2,	{ 
+json,position-setpoint-override,3,		"_type"	: "ChFunctionPositionSetpoint",
+json,position-setpoint-override,4,		"_object_ID"	: 1000000001,
+json,position-setpoint-override,5,		"_version_ChFunctionPositionSetpoint"	: 0,
+json,position-setpoint-override,6,		"_version_N6chrono18ChFunctionPositionE"	: 0,
+json,position-setpoint-override,7,		"mode"	: "OVERRIDE",
+json,position-setpoint-override,8,		"P"	: 
+json,position-setpoint-override,9,		{
+json,position-setpoint-override,10,			"_version_N6chrono9ChVector3IdEE"	: 0,
+json,position-setpoint-override,11,			"x"	: 1,
+json,position-setpoint-override,12,			"y"	: -2,
+json,position-setpoint-override,13,			"z"	: 0.5
+json,position-setpoint-override,14,		},
+json,position-setpoint-override,15,		"P_ds"	: 
+json,position-setpoint-override,16,		{
+json,position-setpoint-override,17,			"x"	: 0.25,
+json,position-setpoint-override,18,			"y"	: 0.5,
+json,position-setpoint-override,19,			"z"	: -1
+json,position-setpoint-override,20,		},
+json,position-setpoint-override,21,		"P_dsds"	: 
+json,position-setpoint-override,22,		{
+json,position-setpoint-override,23,			"x"	: 2,
+json,position-setpoint-override,24,			"y"	: 0,
+json,position-setpoint-override,25,			"z"	: 1
+json,position-setpoint-override,26,		}
+json,position-setpoint-override,27,	}
+json,position-setpoint-override,28,}
+binary,position-setpoint-override,03000000000000007479701a00000000000000436846756e6374696f6e506f736974696f6e536574706f696e7403000000000000006f494401ca9a3b0000000000000000000000000300000000000000000000000000f03f00000000000000c0000000000000e03f000000000000d03f000000000000e03f000000000000f0bf00000000000000400000000000000000000000000000f03f
+sample,position-setpoint-override,0,0.125,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,0,0.4375,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,0,0.75,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,0,1.5,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,1,0.125,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,1,0.4375,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,1,0.75,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,1,1.5,1,-2,0.5,0.25,0.5,-1,2,0,1
+read,position-setpoint-override,1,ok
+sample,position-setpoint-override,2,0.125,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,2,0.4375,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,2,0.75,1,-2,0.5,0.25,0.5,-1,2,0,1
+sample,position-setpoint-override,2,1.5,1,-2,0.5,0.25,0.5,-1,2,0,1
+read,position-setpoint-override,2,ok
+write,position-setpoint-override,ok

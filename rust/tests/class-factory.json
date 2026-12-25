@@ -1,0 +1,18 @@
+{
+ "objects": [
+  {"type": "N6chrono5ShapeE", "registered": "Shape", "members": [{"name": "version", "kind": "version", "class": "Shape", "version": 0}, {"name": "id", "kind": "int", "value": 1}]},
+  {"type": "N6chrono6SquareE", "registered": "Square", "version": 3, "members": [{"name": "version", "kind": "version", "class": "Square", "version": 3}, {"name": "version", "kind": "version", "class": "Shape", "version": 0}, {"name": "id", "kind": "int", "value": 1}, {"name": "side", "kind": "double", "value": 0.5}]},
+  {"type": "N6chrono4DiskE", "registered": "Disk", "constructorMembers": 1, "members": [{"name": "radius", "kind": "double", "value": 1.5}, {"name": "version", "kind": "version", "class": "Disk", "version": 0}, {"name": "version", "kind": "version", "class": "Shape", "version": 0}, {"name": "id", "kind": "int", "value": 1}, {"name": "scale", "kind": "double", "value": 0.25}]},
+  {"type": "N6chrono5FixedE", "registered": "Fixed", "members": [{"name": "k", "kind": "int", "value": 7}]},
+  {"type": "N6chrono5PlainE", "registered": "Plain", "members": []},
+  {"type": "N6chrono9WriteOnlyE", "registered": "WriteOnly", "tag": -1, "members": [{"name": "n", "kind": "int", "value": 4}]},
+  {"type": "N6chrono8ReadOnlyE", "registered": "ReadOnly", "members": [{"name": "n", "kind": "int", "value": 5}]},
+  {"type": "N6chrono4DiskE", "registered": "Disk", "constructorMembers": 1, "members": [{"name": "radius", "kind": "double", "value": 2.5}, {"name": "version", "kind": "version", "class": "Disk", "version": 0}, {"name": "version", "kind": "version", "class": "Shape", "version": 0}, {"name": "id", "kind": "int", "value": 1}, {"name": "scale", "kind": "double", "value": 0.25}]},
+  {"type": "N6chrono6HolderE", "registered": "Holder", "members": [{"name": "disk", "kind": "object", "value": 7}, {"name": "first", "kind": "shared", "type": "N6chrono5ShapeE", "target": null}, {"name": "again", "kind": "raw", "type": "N6chrono5ShapeE", "target": null}]},
+  {"type": "N6chrono6HolderE", "registered": "Holder", "members": [{"name": "disk", "kind": "object", "value": 7}, {"name": "first", "kind": "shared", "type": "N6chrono5ShapeE", "target": 2}, {"name": "again", "kind": "raw", "type": "N6chrono5ShapeE", "target": 2}]},
+  {"type": "N6chrono8ReadOnlyE", "registered": "ReadOnly", "members": []}
+ ],
+ "root": 0,
+ "classes": {"Shape": 0, "Square": 1, "Disk": 2, "Fixed": 3, "Plain": 4, "WriteOnly": 5, "ReadOnly": 6, "Holder": 8},
+ "written": {"Square": 1, "Disk": 2, "Fixed": 3, "Plain": 4, "WriteOnly": 5, "ReadOnly": 10, "Holder": 9}
+}
