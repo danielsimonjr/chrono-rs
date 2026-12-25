@@ -11160,7 +11160,7 @@ function shaftApi(wasm, coupled) {
         },
         // ChShaftsElasticGear::SetTransmissionRatioFromRadii: the ratio of addElasticGear for radii ra and rb.
         elasticGearRatio(ra, rb, internal = false) {
-            check(typeof internal === "boolean");
+            check([ra, rb].every(Number.isFinite) && typeof internal === "boolean");
             const ratio = wasm.shaft_elastic_gear_ratio(ra, rb, internal);
             check(Number.isFinite(ratio));
             return ratio;

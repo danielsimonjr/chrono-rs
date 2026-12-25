@@ -25,6 +25,10 @@ for (const r of rows) {
         if (r[2] === 0) assert.equal(r[4], -1);
         else close(train.elasticGearRatio(r[1], r[2], r[3] === 1), r[4]);
         assert.throws(() => train.elasticGearRatio(r[1], 0, r[3] === 1));
+        for (const bad of [true, "1", null, undefined]) {
+            assert.throws(() => train.elasticGearRatio(bad, 1), RangeError);
+            assert.throws(() => train.elasticGearRatio(1, bad), RangeError);
+        }
         continue;
     }
     const train = await createShaftSystem(module);
