@@ -23,8 +23,8 @@ pub(crate) fn thread_counts(chrono: i32, collision: i32, eigen: i32, raw: bool) 
 }
 
 impl System {
-    /// `ChSystem::GetName`: empty until set, as for a system made with the default name. A clone keeps the name,
-    /// where `ChSystem(const ChSystem&)` appends `_copy` to a name that is not empty (ChSystem.cpp:103-104).
+    /// `ChSystem::GetName`: empty until set, as for a system made with the default name. A clone keeps the name;
+    /// [Self::empty_copy] appends `_copy` to a name that is not empty, as `ChSystem(const ChSystem&)` (ChSystem.cpp:103-104).
     pub fn name(&self) -> &str {
         &self.name
     }

@@ -20,7 +20,7 @@ impl System {
     ///
     /// As in the copy constructor (ChSystem.cpp:102), `_copy` follows a name that is not empty, and the solver and the
     /// timestepper have the type of the original and their default settings. The contact container is new, with the default
-    /// minimum bounce speed, and so is the contact force algorithm of an SMC system. The gravity, the time, the sleeping, the
+    /// minimum bounce speed, and so are the contact force algorithm of an SMC system and the collision timers. The gravity, the time, the sleeping, the
     /// thread counts, the recovery speed, the contact settings, the compiled quirks and the custom collision callbacks stay.
     /// The callback at the end of a step and the visualization callback do not. None if the name of the copy is longer than
     /// [MAX_NAME] bytes.
@@ -45,6 +45,7 @@ impl System {
             nsc.bounce_threshold = Nsc::default().bounce_threshold;
         }
         copy.smc_force = None;
+        copy.reset_collision_timers();
         copy.callbacks = Default::default();
         copy.visualization = None;
         copy.items.forget_end_of_step();

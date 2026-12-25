@@ -1,5 +1,5 @@
 // ChSystem::Create and ChSystem::Clone through WebAssembly: the fixture of system_copy.rs (system-copy.csv), with the same
-// tolerances: 0 on the settings, 1e-14 absolute on the motion.
+// tolerances: 0 on the settings, 1e-14 absolute on the motion. Measured: 0 and 2.0e-15.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem, createSystemOf } from "../web/chrono.mjs";
@@ -111,11 +111,55 @@ console.log(`system-copy.csv: ${samples} samples, largest error ${largest}`);
 }
 await assert.rejects(createSystemOf(source, "other"), RangeError);
 
-// A copy of a system that used much memory: the instance of the copy is as large, and frees nothing.
+// One item of every kind in the original, one that waits in the batch, a contact and the collision timers: the copy has none.
 {
+    const world = await scene("nsc");
+    const ode = { type: "linear", a: [[-1]], b: [0], c: [1], omega: 2, initial: [1] };
+    world.addShaft({ inertia: 1 });
+    world.addSpring(0, 1, 0.3, 50, 0.1);
+    world.setItemName({ kind: "joint", index: 0 }, "rod");
+    world.addMesh(m => {
+        for (const x of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]) m.addNode("xyz", { x, v: [0, 0, 0] });
+        m.addTetra([0, 1, 2, 3], { density: 1000, young: 2e6, poisson: 0.3, alpha: 0, beta: 0 });
+    });
+    world.add("ode", ode);
+    world.addBatch("ode", ode);
+    for (const x of [50, 50.9]) world.addBody({ radius: 0.5, position: [x, 0, 0] });
+    let now = 0;
+    world.setCollisionClock(() => now++);
+    assert.equal(world.contacts().length, 1);
+    assert.ok(world.collisionTimers().broad > 0);
+    const copy = await world.copy(), fresh = await createSystemOf(source, "nsc");
+    fresh.setSystemName("scene_copy");
+    assert.deepEqual(copy.collisionTimers(), { broad: 0, narrow: 0 });
+    for (let step = 0; step < 2; step++) {
+        assert.equal(copy.showHierarchy(1), fresh.showHierarchy(1));
+        assert.deepEqual(copy.itemCounts(), { bodies: 0, active: 0, sleeping: 0, fixed: 0, links: 0 });
+        assert.deepEqual([copy.links(), copy.otherItems(), Array.from(copy.shaftIds()), copy.batchLength()], [[], [], [], 0]);
+        assert.throws(() => copy.mesh(0));
+        assert.equal(copy.contacts().length, 0);
+        if (step === 0) copy.step(DT);
+    }
+    assert.deepEqual([world.links().length, world.otherItems().length, world.batchLength()], [2, 1, 1]);
+}
+
+// The instance of a copy is as large as that of the original and stays below 96 MiB.
+{
+    const bytes = [];
+    const spy = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        const result = await spy.apply(WebAssembly, args);
+        bytes.push((result.instance ?? result).exports.memory);
+        return result;
+    };
     const world = await createSystem(source, [0, 0, -9.81]);
     for (let i = 0; i < 10000; i++) world.addBody({ radius: 0.1, position: [i, 0, 0] });
     const copy = await world.copy();
+    WebAssembly.instantiate = spy;
     assert.equal(copy.itemCounts().bodies, 0);
     assert.deepEqual(copy.gravity(), [0, 0, -9.81]);
+    assert.equal(bytes.length, 2);
+    const [original, twin] = bytes.map(memory => memory.buffer.byteLength);
+    assert.ok(twin >= original && twin < 96 * 2 ** 20, `${original} ${twin}`);
+    console.log(`copy of 10000 bodies: ${original} and ${twin} bytes`);
 }

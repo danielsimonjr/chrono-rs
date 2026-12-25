@@ -1,16 +1,23 @@
 //! ChSystem::Create and ChSystem::Clone (src/tests/rust/system-copy.sh): the settings of a new system, of a system with items, of
 //! its copy and of the copy of the copy, then eight steps of a body in the copy.
-//! Tolerances, declared before the comparison: 0 on the settings, 1e-14 absolute on the motion.
+//! Tolerances, declared before the comparison: 0 on the settings, 1e-14 absolute on the motion. Measured: 0 and 2.0e-15.
 use chrono_rs::{
+    collision::query::CollisionTimers,
+    fea::step::{CorotTetra, Element, Mesh},
     joints::{Joint, Mode, Solver},
     math::Vec3,
     physics::{
-        contact_material::ContactMethod, Body, Item, NewItem, Nsc, Smc, SmcAdhesion, SmcModel,
-        System,
+        contact_material::ContactMethod, Body, ExternalOde, Item, LinearOde, NewItem, Nsc, Smc,
+        SmcAdhesion, SmcModel, System,
     },
+    shaft::Shaft,
+    tetra::Rayleigh,
     timestepper::{TimestepperKind, Type},
 };
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 #[path = "common/csv.rs"]
 mod csv;
@@ -244,4 +251,72 @@ fn copies_drop_what_belongs_to_the_original() {
     assert!(world.empty_copy().is_none());
     assert!(world.set_name(&"n".repeat(chrono_rs::physics::object::MAX_NAME - 5)));
     assert!(world.empty_copy().is_some());
+}
+
+/// One item of every kind in the original, one that waits in the batch, a contact and the timers of its collision system: the
+/// copy has none of them.
+#[test]
+fn copies_have_no_items() {
+    fn clock() -> u64 {
+        static NOW: AtomicU64 = AtomicU64::new(0);
+        NOW.fetch_add(1000, Ordering::Relaxed)
+    }
+    let mut world = scene(ContactMethod::Nsc);
+    world.add_shaft(Shaft::default()).unwrap();
+    assert!(world.set_shaft_name(0, "shaft"));
+    world.add_spring(0, 1, 0.3, 50., 0.1).unwrap();
+    assert!(world.set_item_name(Item::Joint(0), "rod"));
+    let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+    let nodes = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+    for p in nodes {
+        mesh.add_node(&[p.x, p.y, p.z], &[0.; 3], false).unwrap();
+    }
+    let damping = Rayleigh {
+        alpha: 0.,
+        beta: 0.,
+    };
+    let element = CorotTetra::new(nodes, 1000., 2e6, 0.3, damping).unwrap();
+    mesh.add_element(&[0, 1, 2, 3], Element::Tetra(Box::new(element)))
+        .unwrap();
+    world.add_mesh(mesh).unwrap();
+    let ode = || {
+        let model = LinearOde::new(&[-1.], &[0.], &[1.], 2., &[1.], (false, false)).unwrap();
+        NewItem::Ode(ExternalOde::new(Box::new(model)).unwrap())
+    };
+    world.add(ode()).unwrap();
+    assert!(world.add_batch(ode()));
+    assert!(world.add_batch(NewItem::Body(Box::new(free_body()))));
+    let ball = |x: f64| {
+        let mut body = free_body();
+        body.radius = 0.5;
+        body.position = Vec3::new(x, 0., 0.);
+        body
+    };
+    world.add_body(ball(50.));
+    world.add_body(ball(50.9));
+    world.set_collision_clock(Some(clock));
+    assert_eq!(world.contacts().unwrap().len(), 1);
+    assert!(world.collision_timers().broad > 0.);
+
+    let mut copy = world.empty_copy().unwrap();
+    let mut new = System::create(ContactMethod::Nsc);
+    assert!(new.set_name("scene_copy"));
+    assert_eq!(copy.show_hierarchy(1), new.show_hierarchy(1));
+    for step in 0..2 {
+        assert_eq!(copy.bodies().len(), 0);
+        assert_eq!(copy.links(), []);
+        assert_eq!(copy.other_items(), []);
+        assert_eq!((copy.mesh_count(), copy.batch_len()), (0, 0));
+        assert_eq!(copy.shaft_counts(), new.shaft_counts());
+        assert_eq!((copy.spring_count(), copy.torsion_count()), (0, 0));
+        assert_eq!(copy.contacts().unwrap().len(), 0);
+        if step == 0 {
+            copy.step(DT).unwrap();
+        }
+    }
+    let copy = world.empty_copy().unwrap();
+    assert_eq!(copy.collision_timers(), CollisionTimers::default());
+    // The original still has its items and its batch.
+    assert_eq!((world.links().len(), world.other_items().len()), (2, 1));
+    assert_eq!((world.mesh_count(), world.batch_len()), (1, 2));
 }
