@@ -487,8 +487,7 @@ impl DeformationModel {
         if !self.compiled_quirks && !self.committed.is_empty() {
             self.record_residual()?;
         }
-        self.committed.clone_from(&self.trial);
-        Ok(())
+        Ok(self.material.end_step(&mut self.committed, &self.trial)?)
     }
 
     // Offsets of the free nodes in the system vector.

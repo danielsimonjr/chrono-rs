@@ -59,11 +59,20 @@ for (const c of [1, 2]) {
     const copy = [...frame(r.referenceAbsolute), ...r.fetchedReaction];
     compare("attachment", [...r.attachInBodyPosition, ...r.attachAbsolutePosition, ...frame(r.referenceInBody),
         ...frame(r.referenceAbsolute), ...copy, ...copy], row(3));
+    // GetConstrainedBodyFrame and Update; the compiled ArchiveOut writes no
+    // character, the archive here holds the attachment and the reaction.
+    const [sameBody, time, characters, ...reaction] = row(4), { clone } = links.evaluate({ ...settings(c), bodyIndex: 7, time });
+    assert.deepEqual([sameBody, characters, clone.bodyIndex, clone.time], [1, 0, 7, time]);
+    compare("reaction after ArchiveIn", clone.restored.reactionOnNode, reaction);
+    assert.deepEqual(clone.archive, copy);
+    assert.deepEqual([...frame(clone.restored.reference), ...clone.restored.reactionOnNode], copy);
 }
 
 // Rejections: a nonfinite pose or a missing vector.
 assert.throws(() => links.evaluate({ ...settings(1), at: [NaN, 0, 0] }));
 assert.throws(() => links.evaluate({ ...settings(1), multipliers: [1, 2] }));
+assert.throws(() => links.evaluate({ ...settings(1), time: NaN }));
+assert.throws(() => links.evaluate({ ...settings(1), bodyIndex: -1 }));
 assert.throws(() => links.evaluate({ ...settings(1), moved: { node: [0, 0, 0] } }));
 assert.equal(links.evaluate(settings(1)).violation.length, 3);
 assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);

@@ -3,10 +3,10 @@ class ChNodeFEAfieldXYZ	29	rust/src/field/deformation.rs FieldElement::nodes	cre
 class ChApi ChFieldElementHexahedron8	35	rust/src/field/deformation.rs FieldElement::Hexahedron8	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Enum variant.
 ChFieldElementHexahedron8()	37	rust/src/field/deformation.rs FieldElement::default_order	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Default quadrature order.
 ~ChFieldElementHexahedron8()	40	rust/src/field/deformation.rs drop	createFieldStressMaterial element	rust/src/field/deformation/tests.rs — Automatic cleanup.
-GetHexahedronNode(unsigned int n)	47	rust/src/field/deformation.rs FieldElement::nodes	missing: given by the caller	rust/src/field/deformation/tests.rs — Array index.
+GetHexahedronNode(unsigned int n)	47	rust/src/field/deformation.rs FieldElement::node	createNodeField element query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — GetHexahedronNode of the eight nodes.
 SetHexahedronNode(unsigned int n	50	rust/src/field/deformation.rs FieldElement::Hexahedron8	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Array literal.
 SetNodes(std::array<std::shared_ptr<ChNodeFEAfieldXYZ>, 8> mynodes)	53	rust/src/field/deformation.rs FieldElement::Hexahedron8	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Array literal.
-GetNodes()	57	rust/src/field/deformation.rs FieldElement::nodes	missing: given by the caller	rust/src/field/deformation/tests.rs — Slice.
+GetNodes()	57	rust/src/field/deformation.rs FieldElement::nodes	createNodeField element query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — The nodes in element order; the loadable wrapper takes them as a list.
 GetNumNodes()	66	rust/src/field/deformation.rs FieldElement::nodes	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Length of the node array.
 GetNode(unsigned int n)	69	rust/src/field/deformation.rs FieldElement::nodes	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Index into the array.
 GetSpatialDimensions()	72	rust/src/field/deformation.rs FieldElement::spatial_dimensions	createNodeField element.query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Read back from the class.

@@ -22,7 +22,10 @@
 use chrono_rs::{
     constrained_hht::ImplicitSettings,
     field::{
-        builder::{face_nodes, faces_from_boundary, faces_from_node_set, Cells, Face, VolumeBox},
+        builder::{
+            face_nodes, faces_from_boundary, faces_from_node_set, Cells, Face, ModelSurface,
+            VolumeBox, MAX_SURFACE_FACES,
+        },
         heat::{HeatLoad, ThermalMaterial},
         model::NewtonReport,
         thermal_model::{ElementLoad, ThermalModel},
@@ -117,6 +120,58 @@ fn builder_replay() {
         let mut all: Vec<Face> = b.faces.iter().flatten().copied().collect();
         all.sort();
         assert_eq!(faces_from_boundary(&m, false), all);
+
+        // ChSurfaceOfModel: Getmodel, Setmodel, AddFace twice and GetFaces.
+        let row = &rows(7., c)[0];
+        let mut surface = ModelSurface::new(None);
+        let face = Face {
+            element: 0,
+            face: 2,
+        };
+        assert_eq!(f64::from(u8::from(surface.model().is_none())), row[2]);
+        assert!(surface.add_face(face).is_err());
+        assert!(surface.add_faces_from_node_set(&far).is_err());
+        assert!(surface.add_faces_from_boundary(true).is_err());
+        assert!(surface.faces().is_empty());
+        surface.set_model(Some(&m));
+        assert_eq!(
+            f64::from(u8::from(
+                surface.model().is_some_and(|x| std::ptr::eq(x, &m))
+            )),
+            row[3]
+        );
+        surface.add_face(face).unwrap();
+        surface.add_face(face).unwrap();
+        assert_eq!(surface.faces().len() as f64, row[4]);
+        surface.add_faces_from_node_set(&far).unwrap();
+        assert_eq!(surface.faces().len() as f64, row[5]);
+        for r in rows(8., c) {
+            let nodes = face_nodes(&m, surface.faces()[r[2] as usize]).unwrap();
+            assert_eq!(nodes, indices(&r[3..]));
+        }
+        assert_eq!(surface.faces()[2..], faces_from_node_set(&m, &far));
+        // A face or an element that the model lacks leaves the list as it was.
+        let before = surface.faces().to_vec();
+        for (element, face) in [(b.elements.len(), 0), (0, 6)] {
+            assert!(surface.add_face(Face { element, face }).is_err());
+        }
+        assert_eq!(surface.faces(), before);
+        surface.add_faces_from_boundary(false).unwrap();
+        assert_eq!(surface.faces()[before.len()..], all);
+        let list = surface.faces().to_vec();
+        surface.set_model(None);
+        assert_eq!(surface.faces(), list);
+        let again = ModelSurface::with_faces(Some(&m), &list).unwrap();
+        assert_eq!(again.faces(), list);
+        let long = vec![face; MAX_SURFACE_FACES + 1];
+        assert!(ModelSurface::with_faces(Some(&m), &long).is_err());
+        surface.set_model(Some(&m));
+        while surface.faces().len() < MAX_SURFACE_FACES {
+            surface.add_face(face).unwrap();
+        }
+        assert!(surface.add_face(face).is_err());
+        assert!(surface.add_faces_from_boundary(false).is_err());
+        assert_eq!(surface.faces().len(), MAX_SURFACE_FACES);
 
         // The loaded model on the builder faces.
         for n in 0..b.nodes.len() {

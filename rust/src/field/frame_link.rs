@@ -3,8 +3,8 @@
 //! constraints, the components of the node position minus the attachment
 //! point along the axes of the attachment frame.
 //!
-//! The link stores the node index and the attachment in body coordinates;
-//! the field and the body pose are arguments of each call, as the link
+//! The link stores the node index, the index of the body in the list of its
+//! owner and the attachment in body coordinates; the field and the body pose are arguments of each call, as the link
 //! reads them through pointers in the class. Positions in m, multipliers
 //! and reactions in N. The node takes velocity coordinates `off_node` to
 //! `off_node + 2` of a residual, the body `off_body` to `off_body + 5`
@@ -24,6 +24,8 @@ pub type JacobianBlock = [[f64; 3]; 3];
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldFrameLink {
     node: usize,
+    body: usize,
+    time: f64,
     attach: Coordsys,
     react: Vec3,
     multipliers: [f64; 3],
@@ -50,6 +52,9 @@ impl FieldFrameLink {
     /// GetNumConstraintsBilateral.
     pub const NUM_CONSTRAINTS_BILATERAL: usize = 3;
 
+    /// Values of [Self::archive_out].
+    pub const ARCHIVE_SIZE: usize = 10;
+
     /// Initialize: node `node` of the displacement field `field` joined to
     /// `body` at `pos` in absolute coordinates, or at the node position.
     /// Refused for a node the field does not hold, another field kind or a
@@ -72,6 +77,8 @@ impl FieldFrameLink {
         }
         let mut link = Self {
             node,
+            body: 0,
+            time: 0.,
             attach: Coordsys::new(Vec3::ZERO, Quat::default()),
             react: Vec3::ZERO,
             multipliers: [0.; 3],
@@ -85,6 +92,58 @@ impl FieldFrameLink {
     /// GetConstrainedNode: the node index in the field.
     pub fn node(&self) -> usize {
         self.node
+    }
+
+    /// The same link on body `body` of the owner (0 by default).
+    pub fn with_body(mut self, body: usize) -> Self {
+        self.body = body;
+        self
+    }
+
+    /// GetConstrainedBodyFrame: the index of the body whose pose each call
+    /// takes.
+    pub fn constrained_body(&self) -> usize {
+        self.body
+    }
+
+    /// Update: stores the time; the class updates nothing else.
+    pub fn update(&mut self, time: f64) -> Result<(), node_field::Error> {
+        if !time.is_finite() {
+            return Err(node_field::Error::InvalidInput);
+        }
+        self.time = time;
+        Ok(())
+    }
+
+    /// GetChTime.
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// ArchiveOut: the attachment position and rotation w, x, y, z in body
+    /// coordinates and the reaction on the node. The compiled method writes
+    /// nothing (an empty body); the node and the body are references that
+    /// the owner stores.
+    pub fn archive_out(&self) -> [f64; Self::ARCHIVE_SIZE] {
+        let (p, q, r) = (self.attach.position, self.attach.rotation, self.react);
+        [p.x, p.y, p.z, q.w, q.x, q.y, q.z, r.x, r.y, r.z]
+    }
+
+    /// ArchiveIn: restores what [Self::archive_out] wrote; refuses a list
+    /// of another length, a nonfinite value or a rotation more than 1e-6
+    /// from unit length, leaving the link unchanged.
+    pub fn archive_in(&mut self, data: &[f64]) -> Result<(), node_field::Error> {
+        let &[x, y, z, qw, qx, qy, qz, fx, fy, fz] = data else {
+            return Err(node_field::Error::InvalidInput);
+        };
+        let rotation = Quat::new(qw, qx, qy, qz);
+        let unit = (rotation.norm() - 1.).abs() <= 1e-6;
+        if !unit || !data.iter().all(|v| v.is_finite()) {
+            return Err(node_field::Error::InvalidInput);
+        }
+        self.attach = Coordsys::new(Vec3::new(x, y, z), rotation);
+        self.react = Vec3::new(fx, fy, fz);
+        Ok(())
     }
 
     /// GetAttachPosition, in body coordinates.

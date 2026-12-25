@@ -431,7 +431,9 @@ fn put_matrix(out: &mut Vec<f64>, j: &[[f64; 3]; 3]) {
 /// ChFieldElementLine fallback ComputeJ from n positions and n dN/dη
 /// values, kind 6 the ChFieldElementSurface fallback from n positions and
 /// n pairs of dN/dη (at most 64 nodes): GetManifoldDimensions, the return
-/// and J. Zero means rejected.
+/// and J. Kind 7 ChFEModelThermoDeformation::ComputeB from F (9,
+/// row-major) and dN/dX of n nodes (3 each, at most 64 nodes): the 9 rows of
+/// 4 n values. Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_element_query(
     kind: u32,
@@ -524,6 +526,19 @@ pub extern "C" fn field_element_query(
             };
             out.extend([manifold as f64, r]);
             put_matrix(&mut out, &j);
+        }
+        7 => {
+            let (matrix, rest) = values.as_chunks::<3>();
+            let Some((f, dndx)) = matrix.split_first_chunk::<3>() else {
+                return 0;
+            };
+            if !rest.is_empty() || dndx.is_empty() || dndx.len() > MAX_FALLBACK_NODES {
+                return 0;
+            }
+            let Some(b) = crate::field::deformation::thermo_strain_matrix(dndx, f) else {
+                return 0;
+            };
+            out.extend((0..9).flat_map(|r| b.iter().map(move |column| column[r])));
         }
         _ => return 0,
     }
@@ -882,10 +897,13 @@ pub extern "C" fn field_model_query(kind: u32) -> usize {
 /// (3), the right-hand sides after ConstraintsBiReset, ConstraintsBiLoad_C
 /// and ConstraintsBiLoad_Ct (9), GetReactionOnNode after
 /// ConstraintsFetch_react (3), and GetAttachPosition, GetAttachPosition,
-/// GetAttachReference and GetAttachReference after each setter (20). Zero
-/// means rejected.
+/// GetAttachReference and GetAttachReference after each setter (20); then
+/// for the clone of the link after Update(`time`) and ArchiveOut into a new
+/// link on the same node read by ArchiveIn: GetConstrainedBodyFrame (the
+/// index `body`), GetChTime, the archive (10), and GetAttachReference (7) and
+/// GetReactionOnNode (3) of the restored link. Zero means rejected.
 #[no_mangle]
-pub extern "C" fn field_frame_link_query() -> usize {
+pub extern "C" fn field_frame_link_query(body_index: usize, time: f64) -> usize {
     use crate::field::frame_link::FieldFrameLink;
     use crate::math::{Coordsys, Frame, Quat};
     let Some(v) = input(54).filter(|v| v.len() == 54 && v.iter().all(|x| x.is_finite())) else {
@@ -898,8 +916,10 @@ pub extern "C" fn field_frame_link_query() -> usize {
         f.add_field_node(0, &FieldNode::new(p(0))).ok()?;
         let body0 = Frame::new(p(3), q(6));
         let at = (v[10] == 1.).then(|| p(11));
-        let mut l = FieldFrameLink::new(&f, 0, body0, at).ok()?;
-        let mut out = Vec::with_capacity(85);
+        let mut l = FieldFrameLink::new(&f, 0, body0, at)
+            .ok()?
+            .with_body(body_index);
+        let mut out = Vec::with_capacity(107);
         out.extend([
             FieldFrameLink::NUM_AFFECTED_COORDS as f64,
             FieldFrameLink::NUM_CONSTRAINTS_BILATERAL as f64,
@@ -956,7 +976,110 @@ pub extern "C" fn field_frame_link_query() -> usize {
             .ok()?;
         put3(&mut out, l.attach_reference().position);
         put4(&mut out, l.attach_reference().rotation);
+        let mut copy = l.clone();
+        copy.update(time).ok()?;
+        out.extend([copy.constrained_body() as f64, copy.time()]);
+        let saved = copy.archive_out();
+        out.extend(saved);
+        let mut restored = FieldFrameLink::new(&f, 0, body, None).ok()?;
+        restored.archive_in(&saved).ok()?;
+        put3(&mut out, restored.attach_reference().position);
+        put4(&mut out, restored.attach_reference().rotation);
+        put3(&mut out, restored.reaction_on_node());
         Some(out)
+    };
+    run().map_or(0, publish)
+}
+
+/// ChLinkField (`pair` false) or ChLinkFieldField (field::scalar_link) on
+/// node 0, and node 1 for a pair, of one-state fields. The input holds 16
+/// values: per field its kind (0 ChFieldScalar, 1 ChFieldTemperature, 2
+/// ChFieldElectricPotential) and the State and StateDt of its node (6; the
+/// second field is ignored without `pair`), the offset and its rate, the time of
+/// Update, c and c_vel, the clamp of IntLoadConstraint_C (−1 for none), the
+/// factors of ConstraintsBiLoad_C and ConstraintsBiLoad_Ct, the multiplier
+/// of IntStateScatterReactions and the reaction that ArchiveIn replaces in
+/// another link. The answer: GetChTime, GetConstraintViolation, the
+/// loads of IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand
+/// side after ConstraintsBiReset, ConstraintsBiLoad_C and
+/// ConstraintsBiLoad_Ct, GetFrame1Abs and GetFrame2Abs as position and
+/// rotation (14), the archive (3) and the reaction of a link with the given
+/// reaction after ArchiveIn. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_scalar_link_query(pair: bool, compiled_quirks: bool) -> usize {
+    use crate::field::scalar_link::ScalarFieldLink;
+    use crate::field::thermal_model::TemperatureLink;
+    let Some(v) = input(16).filter(|v| v.len() == 16 && v.iter().all(|x| x.is_finite())) else {
+        return 0;
+    };
+    let run = || -> Option<Vec<f64>> {
+        let field = |node: usize| -> Option<NodeField> {
+            let at = 3 * node;
+            let mut f = NodeField::new(match v[at] {
+                0. => FieldKind::Scalar,
+                1. => FieldKind::Temperature,
+                2. => FieldKind::ElectricPotential,
+                _ => return None,
+            })?;
+            f.add_node(node).ok()?;
+            let data = f.node_data_mut(node)?;
+            data.set_state(&[v[at + 1]]).ok()?;
+            data.set_state_dt(&[v[at + 2]]).ok()?;
+            Some(f)
+        };
+        let (offset, rate) = (v[6], v[7]);
+        let (first, link) = (
+            field(0)?,
+            TemperatureLink::Node {
+                node: 0,
+                offset,
+                rate,
+            },
+        );
+        let (second, link) = if pair {
+            (
+                field(1)?,
+                TemperatureLink::Pair {
+                    a: 0,
+                    b: 1,
+                    offset,
+                    rate,
+                },
+            )
+        } else {
+            (first.clone(), link)
+        };
+        let fields = [&first, &second];
+        let mut l = ScalarFieldLink::new(link, fields).ok()?;
+        l.update(v[8]).ok()?;
+        let mut out = vec![
+            l.time(),
+            l.constraint_violation(fields, compiled_quirks).ok()?,
+        ];
+        let (mut load, mut rate_load) = ([0.], [0.]);
+        let clamp = (v[11] != -1.).then_some(v[11]);
+        l.load_constraint_c(fields, 0, &mut load, v[9], v[10], clamp, compiled_quirks)
+            .ok()?;
+        l.load_constraint_ct(fields, 0, &mut rate_load, v[9], v[10])
+            .ok()?;
+        out.extend([load[0], rate_load[0]]);
+        l.bi_reset();
+        out.push(l.right_hand_side());
+        l.bi_load_c(fields, v[12], compiled_quirks).ok()?;
+        out.push(l.right_hand_side());
+        l.bi_load_ct(v[13]);
+        out.push(l.right_hand_side());
+        for f in [l.frame1_abs(), l.frame2_abs()] {
+            let (p, q) = (f.position, f.rotation);
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
+        l.set_reaction(v[14]).ok()?;
+        out.extend(l.archive_out());
+        let mut other = ScalarFieldLink::new(link, fields).ok()?;
+        other.set_reaction(v[15]).ok()?;
+        other.archive_in(&l.archive_out()).ok()?;
+        out.push(other.reaction());
+        out.iter().all(|x| x.is_finite()).then_some(out)
     };
     run().map_or(0, publish)
 }

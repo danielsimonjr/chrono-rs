@@ -20705,6 +20705,40 @@ export async function createFieldHeat(source) {
         writeBytes(wasm, new Uint8Array(Float64Array.from([...nodes.flat(), ...extra]).buffer));
     };
     const rows = d => [0, 1, 2].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
+    // ChSurfaceOfModel: a list of element faces of a mesh {nodes: [[x, y,
+    // z], ...], elements: lists of 4 or 8 node indices}, or null for no
+    // model. getModel and setModel read and replace the mesh, faces() gives
+    // [[element, face], ...], addFace appends a face (a second time too),
+    // addFacesFromNodeSet the faces whose nodes are all in the list, and
+    // addFacesFromBoundary those no other face shares (compiledQuirks keys
+    // them on their first node, as the class). A refused call throws and
+    // leaves the list unchanged; without a model every add is refused.
+    const surface = (model = null) => {
+        let mesh = null, faces = [];
+        const encode = m => {
+            check(Array.isArray(m?.nodes) && m.nodes.length <= 2000 && m.nodes.every(p => p?.length === 3));
+            check(Array.isArray(m.elements) && m.elements.length <= 2000 && m.elements.every(e => e?.length === 4 || e?.length === 8));
+            return [m.nodes.length, ...m.nodes.flat(), m.elements.length, ...m.elements.flatMap(e => [e.length, ...e, 0])];
+        };
+        const run = (operation, data, compiledQuirks = false) => {
+            check(mesh !== null && typeof compiledQuirks === "boolean", "model");
+            const values = [...mesh.values, faces.length, ...faces.flat(), ...data];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_surface_faces(operation, compiledQuirks));
+            faces = Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+        };
+        const self = {
+            getModel: () => mesh?.model ?? null,
+            setModel(model) { mesh = model === null ? null : { model, values: encode(model) }; },
+            faces: () => faces.map(f => [...f]),
+            addFace(face) { check(face?.length === 2, "face"); run(0, face); },
+            addFacesFromNodeSet(nodeSet) { check(Array.isArray(nodeSet), "nodeSet"); run(1, [nodeSet.length, ...nodeSet]); },
+            addFacesFromBoundary({ compiledQuirks = false } = {}) { run(2, [], compiledQuirks); },
+        };
+        self.setModel(model);
+        return self;
+    };
     return {
         material({ density = 1000, conductivity = 1, specificHeat = 1000 } = {}) {
             const values = [density, ...property(conductivity), ...property(specificHeat)];
@@ -20820,27 +20854,23 @@ export async function createFieldHeat(source) {
             const faces = Array.from({ length: 6 }, () => Array.from({ length: take(1)[0] }, () => take(2)));
             return { nodes, elements, faces };
         },
-        // The face search of ChSurfaceOfModel over nodes [[x, y, z], ...] and
-        // elements of 4 or 8 node indices: the faces whose nodes are all in
-        // nodeSet, or with boundary the faces no other face shares
-        // (compiledQuirks keys them on their first node, as the class).
-        // Returns [[element, face], ...].
+        surface,
+        // The faces of one search of surface(): with boundary those of
+        // addFacesFromBoundary, else those of addFacesFromNodeSet(nodeSet).
         surfaceFaces(nodes, elements, { nodeSet = [], boundary = false, compiledQuirks = false } = {}) {
-            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
-            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
-            check(Array.isArray(nodeSet) && typeof boundary === "boolean" && typeof compiledQuirks === "boolean");
-            const values = [nodes.length, ...nodes.flat(), elements.length, ...elements.flatMap(e => [e.length, ...e, 0]),
-                nodeSet.length, ...nodeSet];
-            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_surface_faces(boundary, compiledQuirks));
-            return Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+            check(typeof boundary === "boolean");
+            const found = surface({ nodes, elements });
+            if (boundary) found.addFacesFromBoundary({ compiledQuirks });
+            else found.addFacesFromNodeSet(nodeSet);
+            return found.faces();
         },
         // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
         // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
-        // velocities and residual per node.
+        // velocities and residual per node, and pointData as newton() of
+        // createFieldStressMaterial: what CreateMaterialPointData gives each
+        // integration point and PointUpdateEndStep commits after a step.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
@@ -20854,14 +20884,18 @@ export async function createFieldHeat(source) {
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
-            const width = 3 + 11 * n;
+            const out = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
+            const counts = Array.from(out.subarray(0, elements.length)), d = out.subarray(elements.length);
+            const width = d.length / (steps + 1);
+            const pointData = at => counts.map(c => (at += c, Array.from({ length: c / 6 }, (_, i) =>
+                Array.from(d.slice(at - c + 6 * i, at - c + 6 * i + 6)))));
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
             return Array.from({ length: d.length / width }, (_, k) => {
                 const at = k * width;
                 return { time: d[at], iterations: d[at + 1], converged: d[at + 2] === 1,
                     temperatures: Array.from(d.slice(at + 3, at + 3 + n)), heat: Array.from(d.slice(at + 3 + n, at + 3 + 2 * n)),
-                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n) };
+                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n),
+                    pointData: pointData(at + 3 + 11 * n) };
             });
         },
         continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity = 1 } = {}) {
@@ -20914,6 +20948,7 @@ export async function createNodeField(source) {
         return positions.flatMap(p => Array.from(p));
     };
     const points = d => Array.from({ length: d.length / 3 }, (_, i) => Array.from(d.slice(3 * i, 3 * i + 3)));
+    const handles = new WeakMap();
     return {
         maxNodes: wasm.node_field_max_nodes(),
         clear() { wasm.node_field_clear(); },
@@ -20998,12 +21033,16 @@ export async function createNodeField(source) {
                     const element = elementKinds[kind];
                     check(element !== undefined && (face === undefined || Number.isInteger(face)), "loadable");
                     const code = face === undefined ? element : element + 2;
+                    let on = h;
                     const call = (op, offA, offB, n, parts) => {
                         write([...elementValues(element, positions), ...list(fieldNodes).map(index), ...parts.flat()]);
-                        return geometryResult(wasm, wasm.node_field_loadable(h, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
+                        return geometryResult(wasm, wasm.node_field_loadable(on, code, face ?? 0, op, index(offA), index(offB), n)).subarray(1);
                     };
                     const vector = (v, name) => list(v, name);
                     const loadable = {
+                        // SetField: the later queries read another field of this
+                        // module, with the same field node numbers.
+                        setField(field) { check(handles.has(field), "field"); on = handles.get(field); },
                         // {numCoordsPosLevel, numCoordsVelLevel, density (NaN for a
                         // surface), isTetrahedronIntegrationNeeded,
                         // isTrianglePrismIntegrationNeeded, isTriangleIntegrationNeeded,
@@ -21034,6 +21073,7 @@ export async function createNodeField(source) {
                     return loadable;
                 },
             };
+            handles.set(self, h);
             return self;
         },
         // ChFieldElementTetrahedron4 or ChFieldElementHexahedron8 ("tetrahedron"
@@ -21093,6 +21133,18 @@ export async function createNodeField(source) {
             write([...positions.flatMap(p => (check(p?.length === 3), p)), ...dNde.flatMap(d => (check(d?.length === 2), d))]);
             const d = geometryResult(wasm, wasm.field_element_query(6, 0, 0, 0, compiledQuirks));
             return { manifoldDimensions: d[0], scale: d[1], j: Array.from(d.slice(2)) };
+        },
+        // ComputeB of ChFEModelThermoDeformation from the shape gradients
+        // dN/dX [[x, y, z], ...] of at most 64 nodes and F as three rows: the
+        // 9 x 4n matrix (rows) from the variations of [x, y, z, T] of each node to
+        // those of the Green-Lagrange strain xx, yy, zz, yz, xz, xy (engineering
+        // shear) and of the temperature gradient.
+        thermoStrainMatrix(dNdX, f) {
+            const triples = v => Array.isArray(v) && v.every(p => p?.length === 3);
+            check(triples(dNdX) && triples(f) && f.length === 3 && dNdX.length > 0 && dNdX.length <= 64, "gradients");
+            write([...f, ...dNdX].flatMap(p => Array.from(p)));
+            const d = geometryResult(wasm, wasm.field_element_query(7, 0, 0, 0, false)), width = 4 * dNdX.length;
+            return Array.from({ length: 9 }, (_, r) => Array.from(d.slice(r * width, (r + 1) * width)));
         },
         // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
         // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,
@@ -21230,7 +21282,8 @@ export async function createFieldFrameLink(source) {
         evaluate({ node, body, at = null, moved, multipliers, c = 1, recoveryClamp = 0.1, rightHandSides = [0, 0, 0],
             factor = 1, reactFactor = 1, attachInBody = [0, 0, 0], attachAbsolute = [0, 0, 0],
             referenceInBody = { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
-            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] } }) {
+            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, bodyIndex = 0, time = 0 }) {
+            check(Number.isInteger(bodyIndex) && bodyIndex >= 0 && bodyIndex <= 0xffffffff && typeof time === "number", "bodyIndex");
             const values = [...v3(node, "node"), ...pose(body, "body"), at ? 1 : 0, ...(at ? v3(at, "at") : [0, 0, 0]),
                 ...v3(moved?.node, "moved node"), ...pose(moved?.body, "moved body"), ...v3(multipliers, "multipliers"),
                 c, recoveryClamp, ...v3(rightHandSides, "rightHandSides"), factor, reactFactor, ...v3(attachInBody, "attachInBody"),
@@ -21238,7 +21291,7 @@ export async function createFieldFrameLink(source) {
                 ...pose(referenceAbsolute, "referenceAbsolute")];
             check(values.every(x => typeof x === "number"), "values");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_frame_link_query());
+            const d = geometryResult(wasm, wasm.field_frame_link_query(bodyIndex, time));
             let i = 0;
             const take = n => Array.from(d.slice(i, (i += n)));
             const frame = () => ({ position: take(3), rotation: take(4) });
@@ -21248,7 +21301,38 @@ export async function createFieldFrameLink(source) {
                 descriptorRightHandSides: take(3), fromDescriptor: take(3), rightHandSidesReset: take(3),
                 rightHandSidesLoadC: take(3), rightHandSidesLoadCt: take(3), fetchedReaction: take(3),
                 attachInBodyPosition: take(3), attachAbsolutePosition: take(3), referenceInBody: frame(),
-                referenceAbsolute: frame() };
+                referenceAbsolute: frame(),
+                // Of the Clone after Update(time): GetConstrainedBodyFrame (the
+                // bodyIndex), GetChTime, ArchiveOut, and what ArchiveIn gives a
+                // new link.
+                clone: { bodyIndex: take(1)[0], time: take(1)[0], archive: take(10),
+                    restored: { reference: frame(), reactionOnNode: take(3) } } };
+        },
+        // ChLinkField on one node, or with second ChLinkFieldField between two
+        // nodes, outside of a model: first and second {kind ("scalar",
+        // "temperature" or "potential"), state, stateDt}, offset + rate t, time
+        // of Update, c and cVel of IntLoadConstraint_C (recoveryClamp null for no
+        // clamping) and IntLoadConstraint_Ct, factor of ConstraintsBiLoad_C,
+        // rateFactor of ConstraintsBiLoad_Ct, reaction the multiplier. Returns
+        // {time, violation, loadC, loadCt, rightHandSideReset,
+        // rightHandSideLoadC, rightHandSideLoadCt, frame1Abs, frame2Abs, archive:
+        // [offset, rate, reaction], restoredReaction (another link with
+        // previousReaction after ArchiveIn)}. compiledQuirks adds the offset in
+        // the violation of a pair and ignores the clamp on one node.
+        scalarLink({ first, second = null, offset = 0, rate = 0, time = 0, c = 1, cVel = 1, recoveryClamp = null, factor = 1,
+            rateFactor = 1, reaction = 0, previousReaction = 0 }, { compiledQuirks = false } = {}) {
+            const kinds = { scalar: 0, temperature: 1, potential: 2 };
+            const state = f => (check(f?.kind in kinds, "field"), [kinds[f.kind], f.state, f.stateDt]);
+            check(typeof compiledQuirks === "boolean" && (recoveryClamp === null || recoveryClamp >= 0), "recoveryClamp");
+            const values = [...state(first), ...(second === null ? [0, 0, 0] : state(second)), offset, rate, time, c, cVel,
+                recoveryClamp ?? -1, factor, rateFactor, reaction, previousReaction];
+            check(values.every(x => typeof x === "number"), "values");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_scalar_link_query(second !== null, compiledQuirks));
+            const frame = i => ({ position: Array.from(d.slice(i, i + 3)), rotation: Array.from(d.slice(i + 3, i + 7)) });
+            return { time: d[0], violation: d[1], loadC: d[2], loadCt: d[3], rightHandSideReset: d[4], rightHandSideLoadC: d[5],
+                rightHandSideLoadCt: d[6], frame1Abs: frame(7), frame2Abs: frame(14), archive: Array.from(d.slice(21, 24)),
+                restoredReaction: d[24] };
         },
     };
 }

@@ -8980,7 +8980,8 @@ decomposition), placed by a frame, with the boundary faces of each side;
 deformation, thermal and thermo-deformation models) in the order of
 AddToModel, so the side lists feed `ElementLoad::Face`.
 `faces_from_node_set` and `faces_from_boundary` are the face searches of
-ChSurfaceOfModel. The class keys each face for the boundary search by its
+ChSurfaceOfModel, and `ModelSurface` (`surface` of `createFieldHeat`) is the
+class itself: a model and a list of its faces. The class keys each face for the boundary search by its
 first node repeated, not its node set, so it keeps only faces whose first
 node no other face starts with (14 of the 32 faces of a 3 × 2 × 2 box of
 hexahedra); the default returns the whole boundary and `compiled_quirks`
@@ -9005,6 +9006,18 @@ IntLoadConstraint_C subtracts, so a satisfied pair with offset 4 reports 8
 (`link_violation(_, true)` repeats it). The [field-links](PARITY.md) replay
 matches six steps within 1e-11 and the reactions within 1e-12; the `links`
 option of `model` in `createFieldHeat` runs it in chrono.mjs.
+
+`field::scalar_link::ScalarFieldLink` is one such link outside of a model, on
+any fields with one state per node: its violation, the loads of
+IntLoadConstraint_C and IntLoadConstraint_Ct, the right-hand side of the older
+descriptor calls, the identity frames, and an archive of the offset and the
+reaction, which the empty archive methods of the class do not write. It acts
+on StateDt with the factor c_vel where every field is first order, and on
+State with c otherwise. The compiled ChLinkField ignores the clamp that its
+header documents (ChLinkFieldNode.cpp:130) while the pair applies it; the
+default clamps both, `compiled_quirks` repeats the class. In JavaScript,
+`scalarLink` of `createFieldFrameLink`. The [field-scalar-link](PARITY.md)
+replay matches six compiled rows exactly.
 
 ### Thermal materials and heat loads
 
@@ -9116,9 +9129,11 @@ the classes throw on return None. `field::face::line_jacobian` and
 ChFieldElementSurface. `FieldLoadable` is ChFieldElementLoadableVolume and
 ChFieldElementLoadableSurface: an element or face with the field nodes of
 its nodes, which reads their state blocks and variables from a `NodeField`
-given to each query. In JavaScript, `element`, `lineJacobian` and
-`surfaceJacobian` of `createNodeField` and `loadable` of its fields. The
-[field-elements](PARITY.md) replay matches 24 rows of the compiled classes
+given to each query, so another field takes the place of SetField
+(`setField` of the JavaScript wrapper). `thermo_strain_matrix` is the ComputeB
+of ChFEModelThermoDeformation. In JavaScript, `element`, `lineJacobian` and
+`surfaceJacobian` and `thermoStrainMatrix` of `createNodeField` and `loadable` of its fields. The
+[field-elements](PARITY.md) replay matches 26 rows of the compiled classes
 within 1e-15, natively and through WebAssembly. Two compiled results
 differ from the documented ones and come with `compiled_quirks`: the
 tetrahedron face 3 takes the tangents of face 2, and the surface fallback
@@ -9164,8 +9179,10 @@ blocks of the node and of the body translation and rotation, the residual
 c Cqᵀ L and the constraint term c C (clamped on request), the reactions,
 the descriptor exchange and the four attachment setters. In JavaScript,
 `evaluate` of `createFieldFrameLink`. The [field-frame-link](PARITY.md)
-replay matches 8 rows of the compiled class within 1e-15, natively and
-through WebAssembly. A test compares the three Jacobian blocks with
+replay matches 10 rows of the compiled class within 1e-15, natively and
+through WebAssembly. `constrained_body` is the index of the body in the list
+of the owner, and `archive_out` and `archive_in` keep the attachment and the
+reaction, for which the class has empty methods. A test compares the three Jacobian blocks with
 central differences of the violation at a pose where the constraint does
 not hold.
 

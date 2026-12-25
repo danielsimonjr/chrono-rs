@@ -21,6 +21,7 @@ pub mod frame_link;
 pub mod heat;
 pub mod model;
 pub mod node_field;
+pub mod scalar_link;
 pub mod stress;
 pub mod thermal_model;
 pub mod visual;

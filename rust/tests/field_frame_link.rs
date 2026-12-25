@@ -150,6 +150,23 @@ fn frame_link_matches_the_class() {
             got.extend(v3(copy.reaction_on_node()));
         }
         worst = worst.max(compare("attachment", &got, &row(3.)[2..]));
+
+        // GetConstrainedBodyFrame is the body of the link; Update stores the
+        // time. The compiled ArchiveOut writes no character and ArchiveIn
+        // reads nothing; the archive here holds the attachment and the
+        // reaction.
+        let row = row(4.);
+        let mut l = l.with_body(7);
+        assert_eq!((row[2], l.constrained_body()), (1., 7));
+        l.update(0.25).unwrap();
+        assert_eq!(l.time(), row[3]);
+        assert_eq!(row[4], 0.);
+        assert_eq!(v3(l.reaction_on_node()), row[5..8]);
+        let saved = l.archive_out();
+        let mut other = FieldFrameLink::new(&f, 0, body, None).unwrap();
+        other.archive_in(&saved).unwrap();
+        assert_eq!(other.attach_reference(), l.attach_reference());
+        assert_eq!(other.reaction_on_node(), l.reaction_on_node());
     }
     println!("largest relative error {worst:e}");
 }
@@ -176,6 +193,15 @@ fn frame_link_rejects_bad_input() {
     assert!(l
         .set_attach_position_in_body_coords(Vec3::new(f64::INFINITY, 0., 0.))
         .is_err());
+    assert!(l.update(f64::NAN).is_err());
+    let saved = l.archive_out();
+    assert!(l.archive_in(&saved[1..]).is_err());
+    for (i, v) in [(0, f64::NAN), (3, 2.), (9, f64::INFINITY)] {
+        let mut bad = saved;
+        bad[7] = 5.;
+        bad[i] = v;
+        assert!(l.archive_in(&bad).is_err());
+    }
     assert_eq!(l, before);
     // Out-of-range offsets leave the vectors unchanged.
     let mut r = [1.; 8];
