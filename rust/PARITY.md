@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4658 | 4206 | 22001 | 82.5% |
-| Rust items | 3785 | 4211 | 22869 | 85.8% |
-| JavaScript items | 4186 | 4235 | 22444 | 84.3% |
-| Tests | 4372 | 4238 | 22255 | 83.6% |
+| Entries | 4658 | 4205 | 22002 | 82.5% |
+| Rust items | 3785 | 4210 | 22870 | 85.8% |
+| JavaScript items | 4186 | 4234 | 22445 | 84.3% |
+| Tests | 4372 | 4237 | 22256 | 83.6% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -2059,8 +2059,12 @@ All 31 implementation files in `src/chrono/functions` have at least
 one operation represented in the source map. The base rotation entry
 refers to its finite-difference rates used by several derived functions.
 The header-only lambda wrapper also has a direct comparison. This
-measures the reach of the tests. Archive support, object identity,
-sequence editing and exhaustive input coverage remain open.
+measures the reach of the tests.
+
+`FunctionLaw` archives 27 classes with shared operands. Not ported there:
+trajectories other than ChLineSegment, and ChFunctionSequence as an
+operand (`SequenceArchive` reads a sequence). An archive with another
+class version is refused, where the compiled readers ignore the number.
 
 - In the polynomial cancellation test, C++ reports zero for the third
   derivative of x³ + 10¹²x². The three samples of the second derivative

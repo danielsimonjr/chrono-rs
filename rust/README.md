@@ -1583,7 +1583,10 @@ cannot read its own archive, the default writes what it can read and `compiled_q
 the compiled bytes. The archive of a rotation curve has no knots: a curve with other
 than uniform knots is refused. In JavaScript use `loadFunctionArchive`, and
 `createArchivedFunction` for a law from its members (`rust/tests/archive_functions.rs`,
-`.mjs`). `ChFunctionSequence` has its own reader, `SequenceArchive`.
+`.mjs`). `ChFunctionSequence` has its own reader, `SequenceArchive`, and cannot be an
+operand here. The trajectory of a `ChFunctionPositionLine` is a `ChLineSegment`; another
+line is refused as a class that is not registered. A version token other than that of the
+compiled class is refused: the compiled readers take any version and ignore it.
 
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
