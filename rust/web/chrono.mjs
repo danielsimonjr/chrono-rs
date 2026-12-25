@@ -28598,6 +28598,203 @@ export async function createAssetShapes(source) {
     };
 }
 
+// ChVisualSystem as data records for a three.js or Babylon.js scene: the attached systems with their counters, the
+// item bindings, cameras, grids, visualization-only models, sky mode, frames of the image, image output and real-time
+// factors. The host owns the window, the loop, the clock and the canvas. One visual system for each call.
+const visualSystemTypes = ["IRRLICHT", "VSG", "OptiX", "NONE"];
+const skyModes = ["DOME", "BOX", "NONE"];
+export async function createVisualSystem(source, { type = "NONE" } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.visual_system_put === "function" && visualSystemTypes.includes(type));
+    const names = ["bodies", "links", "meshes", "shafts", "states", "constraints", "contacts"];
+    // The attached system objects, by index.
+    const systems = [];
+    const put = (op, id, ...parts) => {
+        writeVectors(wasm, wasm.mesh_values, ...parts);
+        const result = wasm.visual_system_put(op, id);
+        check(result >= 0);
+        return result;
+    };
+    const list = (kind, width) => {
+        const n = wasm.visual_system_get(kind);
+        const data = n === 0 ? [] : Array.from(geometryResult(wasm, n));
+        return Array.from({ length: n / width }, (_, i) => data.slice(i * width, (i + 1) * width));
+    };
+    const identity = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+    const pose = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = identity) =>
+        [...vector(position), ...vehicleRotation(rotation)];
+    const poseOf = v => ({ position: v.slice(0, 3), rotation: v.slice(3, 7) });
+    const id = value => {
+        check(Number.isInteger(value) && value >= 0 && value < 2 ** 31);
+        return value;
+    };
+    const object = (value, keys) =>
+        check(value && typeof value === "object" && Object.keys(value).every(k => keys.includes(k)));
+    const boolean = value => {
+        check(typeof value === "boolean");
+        return value;
+    };
+    const state = () => {
+        const v = list(0, 26)[0];
+        return {
+            initialized: v[0] === 1, run: v[1] === 1, type: visualSystemTypes[v[2]], sky: skyModes[v[3]],
+            verbose: v[4] === 1, imageOutput: v[5] === 1, background: v.slice(6, 9),
+            activeCamera: v[9] < 0 ? null : v[9], cameraPosition: v.slice(10, 13), cameraTarget: v.slice(13, 16),
+            cogAxes: v[16] || null, time: v[17], rtf: v[18], counts: Object.fromEntries(names.map((k, i) => [k, v[19 + i]])),
+        };
+    };
+    // The labels are written together, so that one of them never changes alone after a refusal.
+    const labels = changes => {
+        const s = { ...state(), ...changes };
+        put(15, -1, [visualSystemTypes.indexOf(s.type), skyModes.indexOf(s.sky), Number(s.verbose), Number(s.imageOutput)]);
+    };
+    // The counters of a world of createSystem, then the given ones: contacts, constraints and rtf come from the host.
+    const counters = (system, info) => {
+        object(info, ["time", "rtf", ...names]);
+        let read = {};
+        if (typeof system?.itemCounts === "function") {
+            const { active, links } = system.itemCounts(), { shafts } = system.shaftCounts();
+            read = { time: system.time, bodies: active, links, shafts, states: 6 * active + shafts };
+        }
+        const all = { time: 0, rtf: 0, ...Object.fromEntries(names.map(k => [k, 0])), ...read, ...info };
+        return [all.time, all.rtf, ...names.map(k => all[k])];
+    };
+    const text = (field, name) => {
+        writeText(wasm, name);
+        check(wasm.visual_system_set_name(field) === 0);
+    };
+    const camera = (camera, position, target) => put(6, camera ?? -1,
+        [Number(position !== undefined), Number(target !== undefined)],
+        vector(position ?? [0, 0, 0]), vector(target ?? [0, 0, 0]));
+    const binding = ({ system = 0, item, model }) => [id(system), id(item), id(model)];
+    wasm.visual_system_new();
+    labels({ type });
+    return {
+        types: [...visualSystemTypes],
+        skyModes: [...skyModes],
+        getType: () => state().type,
+        setSkyMode: mode => {
+            check(skyModes.includes(mode));
+            labels({ sky: mode });
+        },
+        getSkyMode: () => state().sky,
+        setVerbose: on => labels({ verbose: boolean(on) }),
+        isVerbose: () => state().verbose,
+        // The world of createSystem, or any object that stands for a system with the counters `info`. Returns the
+        // index; a system that is attached already keeps its place and counters.
+        attachSystem(system, info = {}) {
+            check(system && typeof system === "object");
+            const known = systems.indexOf(system);
+            if (known >= 0) return known;
+            const index = put(0, -1, [systems.length], counters(system, info));
+            systems[index] = system;
+            return index;
+        },
+        // Read the counters again, after a step.
+        updateSystem(system, info = {}) {
+            const index = systems.indexOf(system);
+            check(index >= 0);
+            put(1, index, counters(system, info));
+        },
+        getSystems: () => [...systems],
+        getSystem(index) {
+            check(id(index) < systems.length);
+            return systems[index];
+        },
+        getSystemInfo(index) {
+            check(id(index) < systems.length);
+            const [, time, rtf, ...counts] = list(6, 10)[index];
+            return { time, rtf, ...Object.fromEntries(names.map((k, i) => [k, counts[i]])) };
+        },
+        // The first call returns true. Later calls change nothing.
+        initialize() {
+            writeVectors(wasm, wasm.mesh_values);
+            return wasm.visual_system_put(16, -1) === 0;
+        },
+        isInitialized: () => state().initialized,
+        // Rows { system = 0, item, model }: the visual model ID of each item of the attached systems.
+        bindAll(rows) {
+            check(Array.isArray(rows) && rows.length <= 100_000);
+            put(2, -1, rows.flatMap(binding));
+        },
+        bindItem: row => { put(3, -1, binding(row)); },
+        unbindItem(item, system = 0) {
+            writeVectors(wasm, wasm.mesh_values, [id(system), id(item)]);
+            return wasm.visual_system_put(4, -1) === 0;
+        },
+        getBindings: () => list(5, 3).map(([system, item, model]) => ({ system, item, model })),
+        addCamera: (position, target = [0, 0, 0]) => put(5, -1, vector(position), vector(target)),
+        setActiveCamera: camera => { put(7, id(camera)); },
+        getActiveCamera: () => state().activeCamera,
+        // Without a camera ID the active camera changes.
+        setCameraPosition: (position, camera_) => { camera(camera_ === undefined ? undefined : id(camera_), vector(position)); },
+        setCameraTarget: (target, camera_) => { camera(camera_ === undefined ? undefined : id(camera_), undefined, vector(target)); },
+        updateCamera: (position, target, camera_) => {
+            camera(camera_ === undefined ? undefined : id(camera_), vector(position), vector(target));
+        },
+        getCameraPosition: () => state().cameraPosition,
+        getCameraTarget: () => state().cameraTarget,
+        getCameras: () => list(1, 6).map(v => ({ position: v.slice(0, 3), target: v.slice(3) })),
+        addGrid({ step, divisions, pose: at, color = [.1, .1, .1] }) {
+            check([step, divisions].every(v => Array.isArray(v) && v.length === 2));
+            return put(8, -1, step, divisions, pose(at), vector(color));
+        },
+        getGrids: () => list(2, 14).map(v => ({ step: v.slice(0, 2), divisions: v.slice(2, 4), pose: poseOf(v.slice(4)),
+            color: v.slice(11) })),
+        setBackgroundColor: color => { put(9, -1, vector(color)); },
+        getBackgroundColor: () => state().background,
+        // { model } or { shape }: the ID that the host gave to it.
+        addVisualModel(content, at) {
+            object(content, ["model", "shape"]);
+            check(Object.keys(content).length === 1);
+            return put(10, -1, [Number("shape" in content), id(content.shape ?? content.model)], pose(at));
+        },
+        updateVisualModel: (model, at) => { put(11, id(model), pose(at)); },
+        getVisualModels: () => list(3, 9).map(([shape, n, ...at]) => ({ [shape ? "shape" : "model"]: n, pose: poseOf(at) })),
+        run: () => state().run,
+        quit: () => { put(17, -1); },
+        beginScene: () => { put(18, -1); },
+        endScene: () => { put(19, -1); },
+        renderFrame: (at, axisLength = 1) => put(12, -1, pose(at), [axisLength]),
+        getFrames: () => list(4, 8).map(v => ({ pose: poseOf(v), axisLength: v[7] })),
+        renderCogFrames: (axisLength = 1) => { put(13, -1, [axisLength]); },
+        getCogAxes: () => state().cogAxes,
+        // `clock` is the wall clock in s. compiledQuirks measures the advance from the last render call of any visual
+        // system of this instance, as the static variable of the C++ function does.
+        render: (clock = performance.now() / 1000, { compiledQuirks = false } = {}) => {
+            put(14, -1, [clock, Number(boolean(compiledQuirks))]);
+        },
+        // A new visual system in the same Wasm instance: the state of the constructor.
+        reset() {
+            wasm.visual_system_new();
+            systems.length = 0;
+            labels({ type });
+        },
+        getSimulationTime: () => state().time,
+        getRtf: () => state().rtf,
+        getSimulationRtf: index => list(6, 10)[id(index)]?.[2] ?? 0,
+        getSimulationRtfs: () => list(6, 10).map(v => v[2]),
+        getNumBodies: () => state().counts.bodies,
+        getNumLinks: () => state().counts.links,
+        getNumMeshes: () => state().counts.meshes,
+        getNumShafts: () => state().counts.shafts,
+        getNumStates: () => state().counts.states,
+        getNumConstraints: () => state().counts.constraints,
+        getNumContacts: () => state().counts.contacts,
+        writeImageToFile: name => text(1, name),
+        // The file name of the image that the host has to write now, or null.
+        takeImageRequest() {
+            const n = wasm.visual_system_name(1);
+            return n === 0 ? null : readText(wasm, n);
+        },
+        setImageOutputDirectory: name => text(0, name),
+        getImageOutputDirectory: () => readText(wasm, wasm.visual_system_name(0)),
+        setImageOutput: on => labels({ imageOutput: boolean(on) }),
+        getImageOutput: () => state().imageOutput,
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // Shared visual shapes are independent of the rigid system and its colliders.
 // Mesh buffers use local coordinates. A snapshot supplies each world pose.
 export async function createVisualModel(source) {

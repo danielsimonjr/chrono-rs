@@ -11283,6 +11283,22 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   name (`m.set("fresnelExp", 12.5)`), reads them with `values()`, and
   keeps texture names with `setTexture` and `texture`. The replay
   assets-material checks them.
+- `render::visual_system::VisualSystem` and `await createVisualSystem(source)` hold the state of `ChVisualSystem` as records for a three.js or Babylon.js scene: attached systems with their counters, item bindings, cameras, grids, visualization-only models, sky mode, frames of the current image and image names. The page owns the window, the loop and the canvas:
+
+  ```js
+  const visual = await createVisualSystem(module);
+  visual.attachSystem(world, { contacts: world.contacts().length });
+  visual.addCamera([4, -6, 2], [0, 0, 0.5]);
+  visual.initialize();
+  while (visual.run()) {
+      world.step(0.005);
+      visual.updateSystem(world);
+      visual.render(performance.now() / 1000);
+      // Draw from visual.getCameras(), getGrids(), getBindings(); getRtf() is the real-time factor.
+  }
+  ```
+
+  `ChVisualSystem::Render` keeps the last simulation time in one static variable of all visual systems, so with two of them the factor is wrong. By default each visual system has its own; `render(clock, { compiledQuirks: true })` gives the compiled value.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
 - `enableWireframe(value)`, `erase(mesh)`, `clear()` and `addShapeFea(settings)` with `getNumShapesFea`, `getShapeFea` and `getShapesFea` complete ChVisualModel. `getNumShapes` counts the instances and, as AddShapeFEA does, two shapes for each FEA shape: its surface mesh and its glyphs. `erase` removes every instance of the mesh, as the C++ documentation says; ChVisualModel::Erase removes only the first (ChVisualModel.cpp:45-50), which `{ compiledQuirks: true }` reproduces. `clear` removes the instances and FEA shapes but keeps meshes and materials, whose IDs stay valid. The replay assets-visual-model compares the remaining instances, the flags, the shape counts and the FEA data types with the C++ text.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.

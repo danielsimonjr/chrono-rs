@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4653 | 4245 | 21967 | 82.5% |
-| Rust items | 3765 | 4250 | 22850 | 85.9% |
-| JavaScript items | 4172 | 4274 | 22419 | 84.3% |
-| Tests | 4328 | 4292 | 22245 | 83.7% |
+| Entries | 4612 | 4245 | 22008 | 82.7% |
+| Rust items | 3731 | 4250 | 22884 | 86.0% |
+| JavaScript items | 4135 | 4274 | 22456 | 84.4% |
+| Tests | 4289 | 4292 | 22284 | 83.9% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -878,7 +878,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [multicore-cg-restart](tests/multicore-cg-restart.csv) | 5 × 10/787 | ChSolverMulticoreCG from zero for 100, 101, 150 and 400 iterations, past its restart at 100, on the Schur problem (SLIDING) of one compiled ChSystemMulticoreNSC step on a lattice of 100 touching spheres of alternating mass; the replays build the problem with a SystemNsc step of the same scene (CG through ChangeSolverType, compiled_quirks) and compare the impulses and the residual bit for bit | [Rust](tests/multicore_solvers.rs) · [Wasm](tests/multicore_solvers.mjs) | [Generator](../src/tests/rust/multicore-cg-restart.sh) |
 | [parser-cable-motion](tests/parser-cable-motion.csv) | 20 × 117 | Gravity, nodal force and release on both cables of the YAML demo | [Rust](tests/parser_cable_motion.rs) · [Wasm](tests/parser_cable_motion.mjs) | [Generator](../src/tests/rust/parser-cable.sh) |
 | [vsg-perspective](tests/vsg-perspective.csv) | 9 × 1029 | Perspective clipping, reversed depth and RGBA from a Vulkan render pass | [Rust](tests/vsg_perspective.rs) · [Wasm](tests/vsg_perspective.mjs) | [Generator](../src/tests/rust/vsg-offscreen.sh) |
-| [vsg-display](tests/vsg-display.csv) | 2289 × 3/4/5/7/9/11/13/14/15/16 | Vehicle and mouse cameras, point-to-point frames and finite element display meshes with colored values. The defaults of ChVisualSystem::Settings are in [assets-visual-settings.txt](tests/assets-visual-settings.txt): [native replay](tests/assets_visual_settings.rs) · [Wasm replay](tests/assets_visual_settings.mjs) · [generator](../src/tests/rust/assets-visual-settings.sh) | [Rust](tests/vsg_display.rs) · [Wasm](tests/vsg_display.mjs) | [Generator](../src/tests/rust/vsg-display.sh) |
+| [vsg-display](tests/vsg-display.csv) | 2289 × 3/4/5/7/9/11/13/14/15/16 | Vehicle and mouse cameras, point-to-point frames and finite element display meshes with colored values. The defaults of ChVisualSystem::Settings are in [assets-visual-settings.txt](tests/assets-visual-settings.txt): [native replay](tests/assets_visual_settings.rs) · [Wasm replay](tests/assets_visual_settings.mjs) · [generator](../src/tests/rust/assets-visual-settings.sh). The enumerations, the counters of three attached systems and the real-time factor of ChVisualSystem are in [assets-visual-system.txt](tests/assets-visual-system.txt): [native replay](tests/assets_visual_system.rs) · [Wasm replay](tests/assets_visual_system.mjs) · [generator](../src/tests/rust/assets-visual-system.sh) | [Rust](tests/vsg_display.rs) · [Wasm](tests/vsg_display.mjs) | [Generator](../src/tests/rust/vsg-display.sh) |
 | [vsg-plugins](tests/vsg-plugins.csv) | 1043 × 3/4/6/7/8/15/20/25/27/77/154 | Force networks, vibration modes and reduced flexible bodies of the VSG plugins | [Rust](tests/vsg_plugins.rs) · [Wasm](tests/vsg_plugins.mjs) | [Generator](../src/tests/rust/vsg-plugins.sh) |
 | [vsg-shapes](tests/vsg-shapes.csv) | 6865 × 5/10 | Vertex and index buffers of ten VSG display shapes and four Irrlicht barrels | [Rust](tests/vsg_shapes.rs) · [Wasm](tests/render_scene.mjs) | [Generator](../src/tests/rust/vsg-shapes.sh) |
 | [profile-cursor](tests/profile-cursor.csv) | 14 × 10 | Independent profiler traversal, invalid selection, parent identity and elapsed time | [Rust](tests/profile.rs) · [Wasm](tests/profile.mjs) | [Generator](../src/tests/rust/profile.sh) |

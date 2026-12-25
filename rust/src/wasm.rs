@@ -627,6 +627,7 @@ mod vehicle_cosim_wheeled;
 mod vehicle_record;
 mod visual_material;
 mod visual_shape;
+mod visual_system;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod asset_shape;

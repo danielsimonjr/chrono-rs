@@ -240,6 +240,7 @@ assets-point-point.csv	assets-point-point		cpp.csv
 assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
 assets-visual-settings.txt	assets-visual-settings		cpp.txt
 assets-visual-model.txt	assets-visual-model		cpp.txt
+assets-visual-system.txt	assets-visual-system		cpp.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv

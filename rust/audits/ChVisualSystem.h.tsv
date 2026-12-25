@@ -2,16 +2,16 @@ name	line	rust	js	evidence
 enum class CameraVerticalDir	42	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — A Y or Z character. Defaults against the compiled Settings().
 Y	43	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Character Y. Defaults against the compiled Settings().
 Z	44	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Character Z, the default. Defaults against the compiled Settings().
-enum SkyMode	48	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — The caller passes the sky geometry. No test adds a sky.
-DOME	49	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — A sphere passed as sky geometry. No test.
-BOX	50	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — A box passed as sky geometry. No test.
-NONE	51	missing	missing	missing — No sky is the default.
+enum SkyMode	48	rust/src/render/visual_system.rs SkyMode	createVisualSystem.setSkyMode	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — The value and the name of each enumerator. The renderer takes the geometry of Scene::add_sky.
+DOME	49	rust/src/render/visual_system.rs SkyMode::Dome	createVisualSystem.skyModes	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 0. A half-sphere passed as sky geometry.
+BOX	50	rust/src/render/visual_system.rs SkyMode::Box	createVisualSystem.skyModes	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 1. A cube passed as sky geometry.
+NONE	51	rust/src/render/visual_system.rs SkyMode::None	createVisualSystem.getSkyMode	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 2, the default.
 class ChApi ChVisualSystem	55	rust/src/render/scene.rs Scene	createRenderScene	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Scene data packed for the GPU. The caller runs the loop.
-enum class Type	58	missing	missing	missing — One browser renderer.
-IRRLICHT	59	missing	missing	missing — One browser renderer.
-VSG	60	missing	missing	missing — One browser renderer.
-OptiX	61	missing	missing	missing — One browser renderer.
-NONE	62	missing	missing	missing — One browser renderer.
+enum class Type	58	rust/src/render/visual_system.rs SystemType	createVisualSystem.getType	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — A label: one renderer replaces every back-end.
+IRRLICHT	59	rust/src/render/visual_system.rs SystemType::Irrlicht	createVisualSystem.types	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 0.
+VSG	60	rust/src/render/visual_system.rs SystemType::Vsg	createVisualSystem.types	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 1.
+OptiX	61	rust/src/render/visual_system.rs SystemType::OptiX	createVisualSystem.types	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 2.
+NONE	62	rust/src/render/visual_system.rs SystemType::None	createVisualSystem.types	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Value 3, the default.
 struct ChApi Settings	66	rust/src/mbs_yaml/utils.rs VisualSettings	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Values read from the visual section of the YAML files. Defaults against the compiled Settings().
 Settings()	67	rust/src/mbs_yaml/utils.rs VisualSettings::default	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — C++ defaults except image_dir. Defaults against the compiled Settings().
 Settings(const Settings& other)	68	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.
@@ -26,50 +26,50 @@ camera_location	79	rust/src/mbs_yaml/utils.rs VisualSettings.camera_location	des
 camera_target	80	rust/src/mbs_yaml/utils.rs VisualSettings.camera_target	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Public field. Defaults against the compiled Settings().
 enable_shadows	81	rust/src/mbs_yaml/utils.rs VisualSettings.enable_shadows	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Public field. Defaults against the compiled Settings().
 write_images	82	rust/src/mbs_yaml/utils.rs VisualSettings.write_images	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Public field. Defaults against the compiled Settings().
-image_dir	83	missing	missing	missing — Not read or stored.
+image_dir	83	rust/src/render/visual_system.rs ImageOutput.directory	createVisualSystem.getImageOutputDirectory	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — The default of the compiled Settings().
 image_type	84	rust/src/mbs_yaml/utils.rs VisualSettings.image_type	describeMbsYaml	rust/tests/assets_visual_settings.rs + rust/tests/assets_visual_settings.mjs — Public field. Defaults against the compiled Settings().
 virtual ~ChVisualSystem()	87	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-SetVerbose	90	missing	missing	missing — No console output.
-IsInitialized	93	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
-AttachSystem	96	missing	missing	missing — The caller passes poses. No system link.
-Initialize	101	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
-BindAll	106	missing	missing	missing — The caller adds objects. No system link.
-BindItem	111	missing	missing	missing — The caller adds objects. No system link.
-UnbindItem	114	missing	missing	missing — Hide an object with set_visible.
-AddCamera	119	rust/src/render/view.rs Camera	createRenderScene.pack camera	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — One camera per pack call. No camera IDs.
-AddGrid	122	rust/src/render/shapes.rs grid	createRenderScene.lines	rust/tests/vsg_shapes.rs — Segments in the XY plane. The caller places and colors them.
+SetVerbose	90	rust/src/render/visual_system.rs VisualSystem.verbose	createVisualSystem.setVerbose	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — A flag for the host, which writes the report.
+IsInitialized	93	rust/src/render/visual_system.rs VisualSystem::is_initialized	createVisualSystem.isInitialized	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — False for a new visual system, as compiled.
+AttachSystem	96	rust/src/render/visual_system.rs VisualSystem::attach_system	createVisualSystem.attachSystem	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Identity and counters of the system. A repeated system keeps its place, as compiled.
+Initialize	101	rust/src/render/visual_system.rs VisualSystem::initialize	createVisualSystem.initialize	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — True once.
+BindAll	106	rust/src/render/visual_system.rs VisualSystem::bind_all	createVisualSystem.bindAll	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Table of system, item and model IDs.
+BindItem	111	rust/src/render/visual_system.rs VisualSystem::bind_item	createVisualSystem.bindItem	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — One row of the table.
+UnbindItem	114	rust/src/render/visual_system.rs VisualSystem::unbind_item	createVisualSystem.unbindItem	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — False for an item without a row.
+AddCamera	119	rust/src/render/visual_system.rs VisualSystem::add_camera	createVisualSystem.addCamera	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Camera IDs. The renderer takes one Camera per pack call.
+AddGrid	122	rust/src/render/visual_system.rs VisualSystem::add_grid	createVisualSystem.addGrid	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — The parameters of the grid. rust/src/render/shapes.rs grid gives its segments.
 SetBackgroundColor	131	rust/src/render/view.rs View.background	createRenderScene.pack background	rust/tests/render_scene.mjs — Clear color of the packed view.
-SetCameraPosition(int id, const ChVector3d& pos)	134	rust/src/render/view.rs Camera.eye	createRenderScene.pack camera.eye	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — No camera IDs.
-SetCameraTarget(int id, const ChVector3d& target)	137	rust/src/render/view.rs Camera.target	createRenderScene.pack camera.target	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — No camera IDs.
+SetCameraPosition(int id, const ChVector3d& pos)	134	rust/src/render/visual_system.rs VisualSystem::update_camera	createVisualSystem.setCameraPosition	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — With a camera ID.
+SetCameraTarget(int id, const ChVector3d& target)	137	rust/src/render/visual_system.rs VisualSystem::update_camera	createVisualSystem.setCameraTarget	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — With a camera ID.
 SetCameraPosition(const ChVector3d& pos)	140	rust/src/render/view.rs Camera.eye	createRenderScene.pack camera.eye	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
 SetCameraTarget(const ChVector3d& target)	143	rust/src/render/view.rs Camera.target	createRenderScene.pack camera.target	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
-GetCameraPosition	146	rust/src/render/view.rs Camera.eye	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
-GetCameraTarget	149	rust/src/render/view.rs Camera.target	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
-UpdateCamera(int id, const ChVector3d& pos, ChVector3d target)	152	rust/src/render/view.rs Camera	createRenderScene.pack camera	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — No camera IDs.
+GetCameraPosition	146	rust/src/render/visual_system.rs VisualSystem::camera_position	createVisualSystem.getCameraPosition	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — The zero vector without a camera, as compiled.
+GetCameraTarget	149	rust/src/render/visual_system.rs VisualSystem::camera_target	createVisualSystem.getCameraTarget	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — The zero vector without a camera, as compiled.
+UpdateCamera(int id, const ChVector3d& pos, ChVector3d target)	152	rust/src/render/visual_system.rs VisualSystem::update_camera	createVisualSystem.updateCamera	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — With a camera ID.
 UpdateCamera(const ChVector3d& pos, ChVector3d target)	155	rust/src/render/view.rs Camera	createRenderScene.pack camera	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Eye and target.
-AddVisualModel(std::shared_ptr<ChVisualModel> model, const ChFrame<>& frame)	159	rust/src/render/model.rs Scene::add_vsg	missing	missing — Objects for each draw of a VSG scene. Not exposed to JavaScript and no test calls it.
+AddVisualModel(std::shared_ptr<ChVisualModel> model, const ChFrame<>& frame)	159	rust/src/render/visual_system.rs VisualSystem::add_visual_model	createVisualSystem.addVisualModel	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Model ID and pose.
 AddVisualModel(std::shared_ptr<ChVisualShape> shape, const ChFrame<>& frame)	164	rust/src/render/scene.rs Scene::add_object	createRenderScene.object	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Mesh and material IDs with a pose.
 UpdateVisualModel	167	rust/src/render/scene.rs Scene::set_pose	createRenderScene.setObject	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — New pose of one object.
-Run	171	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
-Quit	174	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
-BeginScene	177	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+Run	171	rust/src/render/visual_system.rs VisualSystem::run	createVisualSystem.run	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — From initialize to quit. The host owns the loop.
+Quit	174	rust/src/render/visual_system.rs VisualSystem::quit	createVisualSystem.quit	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Ends run.
+BeginScene	177	rust/src/render/visual_system.rs VisualSystem::begin_scene	createVisualSystem.beginScene	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Starts the records of an image.
 Render	189	rust/src/render/scene.rs Scene::pack	createRenderScene.pack	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Buffers and draws for a GPU back end.
-RenderFrame	192	rust/src/render/shapes.rs unit_axes	createRenderScene.lines	missing — Three axes. No test draws a single frame.
+RenderFrame	192	rust/src/render/visual_system.rs VisualSystem::render_frame	createVisualSystem.renderFrame	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Pose and axis length. rust/src/render/shapes.rs unit_axes gives the lines.
 RenderCOGFrames	195	rust/src/render/symbols.rs FrameKind::Com	createRenderScene.symbols	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Center of mass frames of the bodies.
-EndScene	198	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
-GetSystems	201	missing	missing	missing — No system link.
-GetSystem	204	missing	missing	missing — No system link.
-GetSimulationTime	208	missing	missing	missing — No system link.
-GetRTF	213	missing	missing	missing — No real time factor.
-GetSimulationRTF	217	missing	missing	missing — No real time factor.
-GetSimulationRTFs	221	missing	missing	missing — No real time factor.
-GetNumBodies	225	missing	missing	missing — No system link.
-GetNumLinks	229	missing	missing	missing — No system link.
-GetNumMeshes	232	missing	missing	missing — No system link.
-GetNumShafts	235	missing	missing	missing — No system link.
-GetNumStates	238	missing	missing	missing — No system link.
-GetNumConstraints	241	missing	missing	missing — No system link.
-GetNumContacts	244	missing	missing	missing — No system link.
-WriteImageToFile	248	missing	missing	missing — No file output. The browser reads the canvas.
-SetImageOutputDirectory	251	missing	missing	missing — No file output.
-SetImageOutput	254	missing	missing	missing — No file output.
+EndScene	198	rust/src/render/visual_system.rs VisualSystem::end_scene	createVisualSystem.endScene	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Ends the records of an image.
+GetSystems	201	rust/src/render/visual_system.rs VisualSystem::systems	createVisualSystem.getSystems	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Size after each compiled AttachSystem.
+GetSystem	204	rust/src/render/visual_system.rs VisualSystem::system	createVisualSystem.getSystem	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — None for an index without a system.
+GetSimulationTime	208	rust/src/render/visual_system.rs VisualSystem::simulation_time	createVisualSystem.getSimulationTime	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Time of the first system.
+GetRTF	213	rust/src/render/visual_system.rs VisualSystem::rtf	createVisualSystem.getRtf	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — After VisualSystem::render, against ten compiled calls. By default each visual system measures its own advance; render_compiled shares the time of the last call, as ChVisualSystem.cpp:72.
+GetSimulationRTF	217	rust/src/render/visual_system.rs VisualSystem::simulation_rtf	createVisualSystem.getSimulationRtf	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — 0 for an index without a system, as compiled.
+GetSimulationRTFs	221	rust/src/render/visual_system.rs VisualSystem::simulation_rtfs	createVisualSystem.getSimulationRtfs	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — One value for each system.
+GetNumBodies	225	rust/src/render/visual_system.rs VisualSystem::num_bodies	createVisualSystem.getNumBodies	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the active bodies.
+GetNumLinks	229	rust/src/render/visual_system.rs VisualSystem::num_links	createVisualSystem.getNumLinks	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the links.
+GetNumMeshes	232	rust/src/render/visual_system.rs VisualSystem::num_meshes	createVisualSystem.getNumMeshes	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the meshes; the host gives the count.
+GetNumShafts	235	rust/src/render/visual_system.rs VisualSystem::num_shafts	createVisualSystem.getNumShafts	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the active shafts.
+GetNumStates	238	rust/src/render/visual_system.rs VisualSystem::num_states	createVisualSystem.getNumStates	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the velocity coordinates.
+GetNumConstraints	241	rust/src/render/visual_system.rs VisualSystem::num_constraints	createVisualSystem.getNumConstraints	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the constraints; the host gives the count.
+GetNumContacts	244	rust/src/render/visual_system.rs VisualSystem::num_contacts	createVisualSystem.getNumContacts	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Sum of the contacts; the host gives the count.
+WriteImageToFile	248	rust/src/render/visual_system.rs VisualSystem::write_image_to_file	createVisualSystem.writeImageToFile	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — File name of the request that the host takes once and writes.
+SetImageOutputDirectory	251	rust/src/render/visual_system.rs VisualSystem::set_image_output_directory	createVisualSystem.setImageOutputDirectory	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Folder of the numbered image names.
+SetImageOutput	254	rust/src/render/visual_system.rs VisualSystem::set_image_output	createVisualSystem.setImageOutput	rust/tests/assets_visual_system.rs + rust/tests/assets_visual_system.mjs — Requests a numbered image from the second render call on.
