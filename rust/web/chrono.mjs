@@ -38012,8 +38012,50 @@ export async function createFmiForceElementTire(source, tire, { compiledQuirks =
     return fmiUnit(await geometryInput(source, tire), 2, compiledQuirks);
 }
 
+// The resource files { name: text } of a powered unit (at most 64 files and 1 MiB) as the Wasm input.
+async function fmiResources(source, files) {
+    check(files !== null && typeof files === "object");
+    const entries = Object.entries(files);
+    check(entries.length > 0 && entries.length <= 64
+        && entries.every(([n, t]) => n.length > 0 && typeof t === "string" && !n.includes("\0") && !t.includes("\0")));
+    return geometryInput(source, entries.flat().join("\0"));
+}
+
+// FMU_Powertrain (co-simulation): an engine and a transmission on a fixed chassis. `files` maps the names
+// of the resource files to their JSON text; engine_JSON and transmission_JSON name two of them (default
+// EngineShafts.json and AutomaticTransmissionShafts.json; the simple templates also work). Each doStep
+// integrates the shafts; with compiledQuirks they stay at rest and every output is 0, as compiled.
+// state() gives { gear, motorSpeed (rad/s) }.
+export async function createFmiPowertrain(source, files, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await fmiResources(source, files);
+    return {
+        ...fmiUnit(wasm, 3, compiledQuirks),
+        state() {
+            check(wasm.fmi_unit_powertrain_state());
+            const [gear, motorSpeed] = geometryResult(wasm, 2);
+            return { gear, motorSpeed };
+        },
+    };
+}
+
+// FMU_WheeledVehiclePtrain (co-simulation): the JSON vehicle that vehicle_JSON names (default Vehicle.json)
+// with its powertrain. `files` maps every file name that the vehicle file refers to, the engine and the
+// transmission to their JSON text. The driver inputs and wheel_FL|FR|RL|RR.point, force and moment (world
+// axes) are inputs. With compiledQuirks the brake and engine torques act one update late and the Pitman arm
+// takes the compiled link row. setSolverIterations(n) sets the 1 to 4096 sweeps of the joint solver (default
+// 150) after the initialization.
+export async function createFmiWheeledVehiclePtrain(source, files, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const wasm = await fmiResources(source, files);
+    return {
+        ...fmiUnit(wasm, 4, compiledQuirks),
+        setSolverIterations(n) { check(Number.isInteger(n) && n > 0 && wasm.fmi_unit_solver_iterations(n)); },
+    };
+}
+
 function fmiUnit(wasm, kind, compiledQuirks) {
-    check(wasm.fmi_unit_new(kind, compiledQuirks));
+    check(kind > 2 ? wasm.fmi_unit_new_powered(kind === 4, compiledQuirks) : wasm.fmi_unit_new(kind, compiledQuirks));
     const familyName = name => {
         check(typeof name === "string" && name.length > 0 && name.length <= 256 && !/[\t\n\0\uD800-\uDFFF]/u.test(name));
         return name;
@@ -38035,6 +38077,11 @@ function fmiUnit(wasm, kind, compiledQuirks) {
         check(references.has(name));
         return references.get(name);
     };
+    const typed = (type, name) => {
+        const row = rows.find(r => r[0] === "var" && r[4] === type && r[2] === name);
+        check(row !== undefined);
+        return Number(row[3]);
+    };
     return {
         description: rows,
         enterInitializationMode() { check(wasm.fmi_unit_enter()); },
@@ -38045,6 +38092,13 @@ function fmiUnit(wasm, kind, compiledQuirks) {
             check(!Number.isNaN(value));
             return value;
         },
+        setString(name, text) {
+            const id = typed("String", name);
+            check(typeof text === "string");
+            writeText(wasm, text);
+            check(wasm.fmi_unit_set_text(id));
+        },
+        setBoolean(name, value) { check(typeof value === "boolean" && wasm.fmi_unit_set_boolean(typed("Boolean", name), value)); },
         // FmuChronoUnit family accessors: Vec { x, y, z } as [x, y, z], Quat as [e0, e1, e2, e3],
         // Coordsys and Frame as { pos, rot }, FrameMoving as { pos, rot, posDt, rotDt }.
         getVecVariable(name) { return family(0, name); },

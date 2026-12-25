@@ -13,9 +13,11 @@ use crate::{
 };
 
 pub mod driver;
+pub mod powertrain;
 pub mod tire;
 pub mod units;
 mod vehicle;
+pub mod vehicle_ptrain;
 pub mod vehicle_units;
 pub use vehicle::vehicle_variables;
 use vehicle::Rig;
