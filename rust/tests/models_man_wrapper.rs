@@ -67,7 +67,7 @@ const MEASURED: [[f64; 9]; 8] = [
         1.4e-07, 8.4e-08, 6.6e-06, 1.6e-04, 3.5e-04, 1.7e-03, 3.4e-04, 2.3e-02, 2.5e-05,
     ],
     [
-        7.7e-07, 1.7e-07, 4.9e-05, 3.6e-02, 5.2e-02, 2.5e-02, 3.8e-02, 4.3e-01, 6.8e-03,
+        7.1e-07, 2.0e-07, 7.0e-05, 1.4e-02, 5.1e-02, 5.5e-02, 4.1e-02, 1.1e+00, 1.0e-02,
     ],
 ];
 /// The factor of the bounds over [MEASURED].
@@ -98,7 +98,7 @@ fn model(variant: usize) -> VehicleModel {
         assert!(m.set_init_fwd_vel(4.));
         assert!(m.set_init_wheel_ang_vels(&[6., 6.5, 7., 7.5]));
         m.enable_brake_locking(true);
-        assert!(m.set_aerodynamic_drag(0.5, 5., 1.2));
+        assert!(m.set_aerodynamic_drag(0.5, 50., 1.2));
     }
     m.set_compiled_quirks(true);
     m
@@ -490,8 +490,10 @@ fn the_documented_start_moves_every_body() {
     assert!(m.vehicle.driveshaft_speed(&m.train).unwrap().abs() > 1.);
 }
 
-/// The last window of variant 7 locks the hubs and starts at 6 m/s: without
-/// the brake locking or without the drag it leaves the bounds.
+/// The last window of variant 7 locks the hubs and starts at speed: without the
+/// brake locking or without the drag it leaves the bounds. The drag area of the
+/// variant is 50 m² for that: with the 5 m² of a truck the drag changes the speed
+/// by 1.0e-4 m/s in a window, less than the bound of the solver error.
 #[test]
 fn the_last_window_needs_the_locking_and_the_drag() {
     let base = scene(7);
@@ -501,16 +503,18 @@ fn the_last_window_needs_the_locking_and_the_drag() {
         .enable_brake_locking_with(&mut free.world, false, true)
         .unwrap();
     let spindles = window(&free, &l, 7, 6)[3];
+    eprintln!("without locking {spindles:.1e} rad/s");
     assert!(spindles > 2. * MARGIN * MEASURED[7][3], "{spindles}");
     let mut options = model(7);
-    assert!(options.set_aerodynamic_drag(0., 5., 1.2));
+    assert!(options.set_aerodynamic_drag(0., 50., 1.2));
     let mut calm = options.initialize().unwrap();
     calm.world
         .set_bb_contact_settings(base.world.bb_contact_settings());
     *calm.world.wheel_terrain_mut() = base.world.wheel_terrain().clone();
     calm.vehicle.set_brake_lag(&mut calm.world, true).unwrap();
     let speed = window(&calm, &l, 7, 6)[2];
-    assert!(speed > MARGIN * MEASURED[7][2], "{speed}");
+    eprintln!("without drag {speed:.1e} m/s");
+    assert!(speed > 2. * MARGIN * MEASURED[7][2], "{speed}");
 }
 
 #[test]

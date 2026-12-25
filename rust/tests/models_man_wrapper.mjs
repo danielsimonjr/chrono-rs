@@ -25,11 +25,11 @@ const MEASURED = [
     [8.4e-08, 4.2e-08, 1.1e-05, 1.9e-04, 8.7e-05, 4.2e-04, 7.5e-05, 6.0e-03, 4.8e-06],
     [9.2e-07, 1.8e-07, 1.6e-04, 2.4e-02, 9.7e-02, 2.8e-01, 1.6e-01, 2.0e+00, 2.7e-02],
     [1.4e-07, 8.4e-08, 6.6e-06, 1.6e-04, 3.5e-04, 1.7e-03, 3.4e-04, 2.3e-02, 2.5e-05],
-    [7.7e-07, 1.7e-07, 4.9e-05, 3.6e-02, 5.2e-02, 2.5e-02, 3.8e-02, 4.3e-01, 6.8e-03],
+    [7.1e-07, 2.0e-07, 7.0e-05, 1.4e-02, 5.1e-02, 5.5e-02, 4.1e-02, 1.1e+00, 1.0e-02],
 ];
 const MARGIN = 4;
 const simple = { engine: "simple", speed: 4, wheelSpeeds: [6, 6.5, 7, 7.5], brakeLocking: true,
-    aerodynamicDrag: [0.5, 5, 1.2] };
+    aerodynamicDrag: [0.5, 50, 1.2] };
 const VARIANTS = [["MAN_5t", {}], ["MAN_7t", {}], ["MAN_7t", { drive: "awd6" }], ["MAN_10t", {}],
     ["MAN_10t", { drive: "awd8" }], ["MAN_5t", { brake: "shafts" }], ["MAN_10t", { drive: "awd8", brake: "shafts" }],
     ["MAN_5t", simple]];
