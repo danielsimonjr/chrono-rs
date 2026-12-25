@@ -1,4 +1,4 @@
-OPEN: who adds shaft brakes, axles without brakes and the analytical driveline to the two-axle step?
+ANSWERED: this lane adds them (LEAD.md, "models-cars3: YES, you own the brake kinds and the analytical driveline").
 
 Lane models-cars3, branch rust-models-cars3.
 
