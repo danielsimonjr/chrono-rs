@@ -12,8 +12,13 @@
 //! `ChShaftBodyRotation` (SHAFT_BODY); `ChConstraintBilateral::Build_D`
 //! writes their columns in ascending order. Every item has a zero
 //! right-hand side (`ConstraintsBiLoad_C` with no residual) and zero
-//! compliance. `ChShaftBodyTranslation` has no type there and its row is
-//! never injected, so it has no variant here.
+//! compliance. `ChShaftBodyTranslation` has no type there (`UNKNOWN`), so
+//! the compiled system never injects its row and the shaft and the body
+//! move as if the item were absent. The row is injected here as
+//! `ChShaftBodyTranslation::InjectConstraints` does it in the other
+//! systems, and dropped with `compiled_quirks`.
+//!
+//! Items that apply torques and add no row are [`ShaftLoad`]s.
 //!
 //! A motor with one variable (`ChLinkMotorRotationSpeed`,
 //! `ChLinkMotorLinearSpeed`, `ChSystemMulticore::AddLink`) has a column of
@@ -26,13 +31,18 @@
 //! Angles in rad, speeds in rad/s, torques in N·m, inertias in kg·m².
 
 use super::constraints::ShaftRow;
-use crate::math::Vec3;
+use super::loads::ShaftLoad;
+use crate::math::{Quat, Vec3};
 pub use crate::shaft::Shaft;
 
 /// Largest number of shafts of one system.
 pub const MAX_SHAFTS: usize = 4096;
 /// Largest number of shaft items of one system.
 pub const MAX_SHAFT_LINKS: usize = 4096;
+/// Largest number of shaft loads of one system.
+pub const MAX_SHAFT_LOADS: usize = 4096;
+/// Largest number of curve points in all shaft loads of one system.
+pub const MAX_CURVE_POINTS: usize = 65536;
 /// Largest number of motor variables of one system.
 pub const MAX_MOTORS: usize = 4096;
 
@@ -68,6 +78,15 @@ pub enum ShaftLink {
         shaft: usize,
         body: usize,
         direction: Vec3,
+    },
+    /// `ChShaftBodyTranslation`: the unit direction of the shaft and a
+    /// point on it (m), in the body frame. One radian of the shaft is one
+    /// metre along the direction.
+    BodyTranslation {
+        shaft: usize,
+        body: usize,
+        direction: Vec3,
+        position: Vec3,
     },
 }
 
@@ -161,6 +180,30 @@ impl ShaftLink {
         })
     }
 
+    /// `ChShaftBodyTranslation::Initialize(shaft, body, direction,
+    /// position)`: the direction normalized as `Vnorm` does. `None` for a
+    /// value that is not finite.
+    pub fn body_translation(
+        shaft: usize,
+        body: usize,
+        direction: Vec3,
+        position: Vec3,
+    ) -> Option<Self> {
+        let direction = vnorm(direction)?;
+        finite(position).then_some(Self::BodyTranslation {
+            shaft,
+            body,
+            direction,
+            position,
+        })
+    }
+
+    /// Whether `GetBilateralType` knows the item, so that the compiled
+    /// system injects its row.
+    pub fn typed(&self) -> bool {
+        !matches!(self, Self::BodyTranslation { .. })
+    }
+
     /// The shafts of the item.
     pub fn shafts(&self) -> Vec<usize> {
         match *self {
@@ -168,7 +211,7 @@ impl ShaftLink {
             | Self::Gearbox { shafts, .. }
             | Self::GearboxAngled { shafts, .. } => shafts.to_vec(),
             Self::Planetary { shafts, .. } => shafts.to_vec(),
-            Self::BodyRotation { shaft, .. } => vec![shaft],
+            Self::BodyRotation { shaft, .. } | Self::BodyTranslation { shaft, .. } => vec![shaft],
         }
     }
 
@@ -177,13 +220,16 @@ impl ShaftLink {
         match *self {
             Self::Gearbox { body, .. }
             | Self::GearboxAngled { body, .. }
-            | Self::BodyRotation { body, .. } => Some(body),
+            | Self::BodyRotation { body, .. }
+            | Self::BodyTranslation { body, .. } => Some(body),
             _ => None,
         }
     }
 
     /// The row that `LoadConstraintJacobians` leaves in the descriptor.
-    pub fn row(&self) -> ShaftRow {
+    /// `rotation` is the rotation of the body of the item, which only
+    /// [`Self::BodyTranslation`] reads.
+    pub fn row(&self, rotation: Quat) -> ShaftRow {
         match *self {
             Self::Couple { shafts, cq } => ShaftRow::ShaftShaft { shafts, cq },
             Self::Gearbox {
@@ -226,12 +272,29 @@ impl ShaftLink {
                 cq_shaft: -1.,
                 cq_body: [0., 0., 0., d.x, d.y, d.z],
             },
+            Self::BodyTranslation {
+                shaft,
+                body,
+                direction,
+                position,
+            } => {
+                let m = crate::rotation::raw_quat_matrix(rotation);
+                let d = direction;
+                let x = |r: usize| m[r][0] * d.x + m[r][1] * d.y + m[r][2] * d.z;
+                let w = position.cross(d);
+                ShaftRow::ShaftBody {
+                    shaft,
+                    body,
+                    cq_shaft: -1.,
+                    cq_body: [x(0), x(1), x(2), w.x, w.y, w.z],
+                }
+            }
         }
     }
 
     /// `ConstraintsFetch_react(1 / step)` from the Lagrange multiplier of
     /// the row (N·m·s): the reaction torque of the item, N·m (negated for
-    /// `ChShaftBodyRotation`). `None` for a step that is not finite and
+    /// `ChShaftBodyRotation` and `ChShaftBodyTranslation`). `None` for a step that is not finite and
     /// positive.
     pub fn reaction(&self, multiplier: f64, step: f64) -> Option<f64> {
         if !(step.is_finite() && step > 0.) {
@@ -239,7 +302,7 @@ impl ShaftLink {
         }
         let factor = 1. / step;
         Some(match self {
-            Self::BodyRotation { .. } => -multiplier * factor,
+            Self::BodyRotation { .. } | Self::BodyTranslation { .. } => -multiplier * factor,
             _ => multiplier * factor,
         })
     }
@@ -267,6 +330,7 @@ pub struct ShaftSet {
     shafts: Vec<Shaft>,
     accelerations: Vec<f64>,
     links: Vec<ShaftLink>,
+    loads: Vec<ShaftLoad>,
     motors: Vec<MotorVariable>,
     // The rows of the shaft items in the last step and their multipliers.
     reactions: Vec<f64>,
@@ -332,6 +396,24 @@ impl ShaftSet {
         &self.links
     }
 
+    /// `Add` of an item that loads shafts. The index of the item, or `None`
+    /// with nothing added for more than [`MAX_SHAFT_LOADS`] items or
+    /// [`MAX_CURVE_POINTS`] curve points, a shaft out of range or twice, or
+    /// a parameter that [`ShaftLoad::torques`] refuses.
+    pub fn add_load(&mut self, load: ShaftLoad) -> Option<usize> {
+        let points = self.loads.iter().map(ShaftLoad::points).sum::<usize>() + load.points();
+        if self.loads.len() >= MAX_SHAFT_LOADS || points > MAX_CURVE_POINTS {
+            return None;
+        }
+        load.torques(&self.shafts, 0.)?;
+        self.loads.push(load);
+        Some(self.loads.len() - 1)
+    }
+
+    pub fn loads(&self) -> &[ShaftLoad] {
+        &self.loads
+    }
+
     /// `AddLink` of a motor with one variable. `None` with nothing added
     /// for more than [`MAX_MOTORS`] motors or a value that is not finite.
     pub fn add_motor(&mut self, motor: MotorVariable) -> Option<usize> {
@@ -371,9 +453,15 @@ impl ShaftSet {
         self.shafts.len() + self.motors.len()
     }
 
-    /// The rows of the items in the order of `Add`.
-    pub fn rows(&self) -> Vec<ShaftRow> {
-        self.links.iter().map(ShaftLink::row).collect()
+    /// The rows that `UpdateOtherPhysics` injects, in the order of `Add`,
+    /// for bodies with the rotations `rotation`. With `compiled_quirks` the
+    /// row of a [`ShaftLink::BodyTranslation`] is left out.
+    pub fn rows(&self, compiled_quirks: bool, rotation: impl Fn(usize) -> Quat) -> Vec<ShaftRow> {
+        self.links
+            .iter()
+            .filter(|l| l.typed() || !compiled_quirks)
+            .map(|l| l.row(l.body().map_or(Quat::IDENTITY, &rotation)))
+            .collect()
     }
 
     /// The diagonal of `M^-1` over the shaft columns: `GetInvInertia` of
@@ -396,31 +484,49 @@ impl ShaftSet {
             .collect()
     }
 
-    /// `UpdateShafts` and `UpdateMotorLinks`: append the speed of every
-    /// shaft and motor to `v` and its force over the step to `hf`
-    /// (`VariablesFbLoadForces` into a cleared force: the applied load, the
-    /// imposed speed of a motor, times `dt`).
-    pub fn load(&self, dt: f64, v: &mut Vec<f64>, hf: &mut Vec<f64>) {
-        for s in &self.shafts {
+    /// `UpdateOtherPhysics`, `UpdateShafts` and `UpdateMotorLinks`: append
+    /// the speed of every shaft and motor to `v` and its force over the
+    /// step to `hf` (`VariablesFbLoadForces` into a cleared force: the
+    /// torques of the [`ShaftLoad`]s at `time`, then the applied load, the
+    /// imposed speed of a motor, times `dt`). `None` for a load that is not
+    /// finite.
+    pub fn load(&self, time: f64, dt: f64, v: &mut Vec<f64>, hf: &mut Vec<f64>) -> Option<()> {
+        let mut force = vec![0.; self.shafts.len()];
+        for item in &self.loads {
+            for (shaft, torque) in item.torques(&self.shafts, time)? {
+                force[shaft] += torque * dt;
+            }
+        }
+        for (s, f) in self.shafts.iter().zip(force) {
             v.push(s.speed);
-            hf.push(0. + s.torque * dt);
+            hf.push(f + s.torque * dt);
         }
         for m in &self.motors {
             v.push(m.aux);
             hf.push(0. + m.speed * dt);
         }
+        Some(())
     }
 
     /// The scatter of `AdvanceDynamics`: an active shaft takes its new
     /// speed `velocity[i]`, advances its angle by speed × `dt`
     /// (`VariablesQbIncrementPosition`) and sets its acceleration
     /// (`VariablesQbSetSpeed`); a motor variable takes its new value. The
-    /// reactions of the items come from `multipliers` (one per item).
+    /// reactions of the items come from `multipliers` (one per row of
+    /// [`Self::rows`]); an item without a row has none.
     /// `None`, with nothing changed, for a size mismatch or a non-finite
     /// result.
-    pub fn advance(&self, velocity: &[f64], multipliers: &[f64], dt: f64) -> Option<Self> {
+    pub fn advance(
+        &self,
+        velocity: &[f64],
+        multipliers: &[f64],
+        dt: f64,
+        compiled_quirks: bool,
+    ) -> Option<Self> {
         let ns = self.shafts.len();
-        if velocity.len() != self.columns() || multipliers.len() != self.links.len() {
+        let injected = |l: &ShaftLink| l.typed() || !compiled_quirks;
+        let rows = self.links.iter().filter(|l| injected(l)).count();
+        if velocity.len() != self.columns() || multipliers.len() != rows {
             return None;
         }
         let mut out = self.clone();
@@ -437,11 +543,14 @@ impl ShaftSet {
         for (m, &v) in out.motors.iter_mut().zip(&velocity[ns..]) {
             m.aux = v;
         }
+        let mut multipliers = multipliers.iter();
         out.reactions = self
             .links
             .iter()
-            .zip(multipliers)
-            .map(|(l, &g)| l.reaction(g, dt))
+            .map(|l| match injected(l) {
+                true => l.reaction(*multipliers.next()?, dt),
+                false => Some(0.),
+            })
             .collect::<Option<_>>()?;
         let ok = out
             .shafts
@@ -462,26 +571,26 @@ mod tests {
     fn rows_follow_the_jacobians_of_each_item() {
         let g = ShaftLink::gear(3, 1, -2.).unwrap();
         assert_eq!(
-            g.row(),
+            g.row(Quat::IDENTITY),
             ShaftRow::ShaftShaft {
                 shafts: [3, 1],
                 cq: [-2., -1.]
             }
         );
         let b = ShaftLink::gearbox(0, 1, 2, Vec3::new(2., 0., 0.), 0.25).unwrap();
-        let ShaftRow::ShaftShaftBody { cq, cq_body, .. } = b.row() else {
+        let ShaftRow::ShaftShaftBody { cq, cq_body, .. } = b.row(Quat::IDENTITY) else {
             panic!()
         };
         assert_eq!(cq, [0.25, -1.]);
         assert_eq!(cq_body, [0., 0., 0., 1.5, 0., 0.]);
         let a = ShaftLink::gearbox_angled(0, 1, 2, [Vec3::X, Vec3::Y], 1.5).unwrap();
-        let ShaftRow::ShaftShaftBody { cq_body, .. } = a.row() else {
+        let ShaftRow::ShaftShaftBody { cq_body, .. } = a.row(Quat::IDENTITY) else {
             panic!()
         };
         assert_eq!(cq_body, [0., 0., 0., 1.5, -1., 0.]);
         let p = ShaftLink::planetary_ordinary([0, 1, 2], -0.5).unwrap();
         assert_eq!(
-            p.row(),
+            p.row(Quat::IDENTITY),
             ShaftRow::ShaftShaftShaft {
                 shafts: [0, 1, 2],
                 cq: [1.5, -0.5, -1.]
@@ -489,7 +598,7 @@ mod tests {
         );
         let r = ShaftLink::body_rotation(0, 1, Vec3::new(0., 0., 2.)).unwrap();
         assert_eq!(
-            r.row(),
+            r.row(Quat::IDENTITY),
             ShaftRow::ShaftBody {
                 shaft: 0,
                 body: 1,
@@ -553,9 +662,11 @@ mod tests {
         assert!(set.set_motor_speed(0, 2.));
         assert_eq!(set.columns(), 3);
         let before = set.clone();
-        assert!(set.advance(&[1., 2.], &[0.], 0.1).is_none());
-        assert!(set.advance(&[1., 2., 3.], &[], 0.1).is_none());
-        assert!(set.advance(&[1., f64::NAN, 3.], &[0.], 0.1).is_none());
+        assert!(set.advance(&[1., 2.], &[0.], 0.1, false).is_none());
+        assert!(set.advance(&[1., 2., 3.], &[], 0.1, false).is_none());
+        assert!(set
+            .advance(&[1., f64::NAN, 3.], &[0.], 0.1, false)
+            .is_none());
         assert_eq!(set, before);
     }
 
@@ -587,10 +698,10 @@ mod tests {
         });
         set.add_motor(MotorVariable { speed: 4., aux: 1. });
         let (mut v, mut hf) = (Vec::new(), Vec::new());
-        set.load(0.25, &mut v, &mut hf);
+        set.load(0., 0.25, &mut v, &mut hf).unwrap();
         assert_eq!(v, vec![1., 3., 1.]);
         assert_eq!(hf, vec![0., 0., 1.]);
-        let out = set.advance(&[2., 7., 2.], &[], 0.25).unwrap();
+        let out = set.advance(&[2., 7., 2.], &[], 0.25, false).unwrap();
         assert_eq!(out.shafts()[0].angle, 1.);
         assert_eq!(out.shafts()[0].speed, 2.);
         assert_eq!(out.accelerations()[0], 4.);
@@ -598,5 +709,35 @@ mod tests {
         assert_eq!(out.shafts()[1].speed, 3.);
         assert_eq!(out.accelerations()[1], 0.);
         assert_eq!(out.motors()[0].aux, 2.);
+    }
+
+    #[test]
+    fn the_translation_row_turns_with_the_body() {
+        let t = ShaftLink::body_translation(0, 1, Vec3::X * 2., Vec3::Y * 3.).unwrap();
+        // A quarter turn about Z takes the X axis of the body to Y; the
+        // lever 3 Y x X is -3 Z in body axes.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let ShaftRow::ShaftBody {
+            cq_shaft, cq_body, ..
+        } = t.row(Quat::new(h, 0., 0., h))
+        else {
+            panic!()
+        };
+        assert_eq!(cq_shaft, -1.);
+        for (x, y) in cq_body.iter().zip([0., 1., 0., 0., 0., -3.]) {
+            assert!((x - y).abs() < 1e-15, "{cq_body:?}");
+        }
+        assert_eq!(t.reaction(0.5, 0.25), Some(-2.));
+        assert!(ShaftLink::body_translation(0, 1, Vec3::X, Vec3::Y * f64::NAN).is_none());
+        assert!(ShaftLink::body_translation(0, 1, Vec3::X * f64::NAN, Vec3::Y).is_none());
+        let mut set = ShaftSet::default();
+        set.add_shaft(Shaft::default());
+        set.add_link(t, 2);
+        assert_eq!(set.rows(false, |_| Quat::IDENTITY).len(), 1);
+        assert_eq!(set.rows(true, |_| Quat::IDENTITY).len(), 0);
+        let out = set.advance(&[1.], &[0.5], 0.25, false).unwrap();
+        assert_eq!(out.reactions(), [-2.]);
+        let out = set.advance(&[1.], &[], 0.25, true).unwrap();
+        assert_eq!(out.reactions(), [0.]);
     }
 }

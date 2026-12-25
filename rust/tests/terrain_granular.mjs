@@ -96,6 +96,16 @@ for (let id = 0; id < 4; id++) {
     queries(t, rows(id, 3).slice(0, 2));
 }
 
+// The sampler of the port draws the layers of the compiled one.
+for (const [id, spec, least] of [[0, { length: 0.4, width: 0.3, layers: 2 }, 90], [3, { length: 0.6, width: 0.5, layers: 1 }, 0]]) {
+    const t = await createGranularPatch(module, { method: "nsc" });
+    t.setMinNumParticles(least);
+    t.initialize({ center: CENTER, radius: RADIUS, density: 2000, ...spec });
+    assert.equal(t.getNumParticles(), rows(id, 1).length);
+    const bodies = t.bodies();
+    for (const r of rows(id, 1)) close("own points", bodies[r[0]].position, r.slice(2, 5), 1e-13);
+}
+
 const at = z => 0.5 + z;
 let t = await scene(0, true);
 [[1, 2, at(0.02)], [0.95, 2.125, at(0.2)], [0.95, 1.875, at(0.2)], [1.175, 2, at(0.2)], [0.825, 2, at(0.2)], [1.18, 2.13, at(0.0325)]]
@@ -183,7 +193,7 @@ assert.throws(() => t.addBody({ mass: 1, inertia: 1, position: [0, 0, 9] }));
 // The particle limit: 4096 spheres settle for a few steps under 96 MiB.
 const big = await createGranularPatch(module, { method: "smc" });
 big.setMinNumParticles(4000);
-assert.ok(big.initialize({ ...spec, length: 1.2, width: 1.2, velocity: [0, 0, -2] }) >= 4000);
+assert.ok(big.initialize({ ...spec, length: 1.1, width: 1.1, velocity: [0, 0, -2] }) >= 4000);
 for (let i = 0; i < 40; i++) { big.synchronize(); big.step(1e-3); }
 assert.ok(big.boundaryContacts().length > 100);
 const memory = big.wasm.memory.buffer.byteLength;

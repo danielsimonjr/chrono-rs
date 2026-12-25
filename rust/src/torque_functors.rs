@@ -213,44 +213,50 @@ impl TorqueFunctor {
     /// of the same double (1.2499999999999999e22 for 1.25e22), so a text can
     /// differ in such digits while every value is the same.
     pub fn export_json(&self) -> String {
-        fn write(v: &Value, out: &mut String) {
-            match v {
-                Value::Float(x) => out.push_str(&rapidjson_double(*x)),
-                Value::Str(s) => {
-                    out.push('"');
-                    out.push_str(s);
-                    out.push('"');
-                }
-                Value::Array(items) => {
-                    out.push('[');
-                    for (i, item) in items.iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
-                        }
-                        write(item, out);
-                    }
-                    out.push(']');
-                }
-                Value::Object(fields) => {
-                    out.push('{');
-                    for (i, (key, value)) in fields.iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
-                        }
-                        out.push('"');
-                        out.push_str(key);
-                        out.push_str("\":");
-                        write(value, out);
-                    }
-                    out.push('}');
-                }
-                other => other.write(out),
-            }
-        }
-        let mut out = String::new();
-        write(&self.to_json(), &mut out);
-        out
+        write_json(&self.to_json())
     }
+}
+
+/// The text of the compact rapidjson Writer, for keys and strings that need no
+/// escape.
+pub(crate) fn write_json(value: &Value) -> String {
+    fn write(v: &Value, out: &mut String) {
+        match v {
+            Value::Float(x) => out.push_str(&rapidjson_double(*x)),
+            Value::Str(s) => {
+                out.push('"');
+                out.push_str(s);
+                out.push('"');
+            }
+            Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(item, out);
+                }
+                out.push(']');
+            }
+            Value::Object(fields) => {
+                out.push('{');
+                for (i, (key, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push('"');
+                    out.push_str(key);
+                    out.push_str("\":");
+                    write(value, out);
+                }
+                out.push('}');
+            }
+            other => other.write(out),
+        }
+    }
+    let mut out = String::new();
+    write(value, &mut out);
+    out
 }
 
 /// A finite double as the rapidjson Writer prints it: the Grisu2 digits of `rapidjson/internal/dtoa.h` (not always

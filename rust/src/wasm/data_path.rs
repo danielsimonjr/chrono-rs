@@ -7,8 +7,8 @@ thread_local! {
     static PATHS: RefCell<DataPaths> = RefCell::new(DataPaths::default());
 }
 
-/// 0 data, 1 demo output, 2 test output, 3 vehicle data. Input is UTF-8 in
-/// INPUT.
+/// 0 data, 1 demo output, 2 test output, 3 vehicle data, 4 validation data.
+/// Input is UTF-8 in INPUT.
 #[no_mangle]
 pub extern "C" fn data_path_set(kind: u32) -> bool {
     INPUT.with_borrow(|bytes| {
@@ -20,14 +20,15 @@ pub extern "C" fn data_path_set(kind: u32) -> bool {
             1 => paths.set_output_path(text),
             2 => paths.set_test_output_path(text),
             3 => paths.set_vehicle_data_path(text),
+            4 => paths.set_validation_data_path(text),
             _ => false,
         })
     })
 }
 
-/// Prefixes 0 to 2 as for data_path_set and 5 the vehicle prefix. 3
-/// concatenates the data prefix, 6 the vehicle prefix and a name in INPUT, and
-/// 4 resolves a name in INPUT. Replaces INPUT with the UTF-8 result and
+/// Prefixes 0 to 2 as for data_path_set, 5 the vehicle and 7 the validation
+/// prefix. 3 concatenates the data prefix, 6 the vehicle prefix, 8 the
+/// validation prefix and a name in INPUT, and 4 resolves a name in INPUT. Replaces INPUT with the UTF-8 result and
 /// returns bytes or -1.
 #[no_mangle]
 pub extern "C" fn data_path_get(kind: u32) -> i32 {
@@ -36,11 +37,13 @@ pub extern "C" fn data_path_get(kind: u32) -> i32 {
         1 => Some(paths.output_path().to_owned()),
         2 => Some(paths.test_output_path().to_owned()),
         5 => Some(paths.vehicle_data_path().to_owned()),
-        3 | 4 | 6 => INPUT.with_borrow(|bytes| {
+        7 => Some(paths.validation_data_path().to_owned()),
+        3 | 4 | 6 | 8 => INPUT.with_borrow(|bytes| {
             let name = std::str::from_utf8(bytes).ok()?;
             match kind {
                 3 => paths.data_file(name),
                 4 => paths.resource(name),
+                8 => paths.validation_data_file(name),
                 _ => paths.vehicle_data_file(name),
             }
         }),

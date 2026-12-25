@@ -3,7 +3,7 @@
 //! `src/chrono/utils/ChFilters.cpp`. Use uniformly sampled acceleration in
 //! m/s². Chrono's whole-body vibration test uses 1 kHz (dt = 0.001 s).
 
-use crate::{functions::sine_step, math::Vec3};
+use crate::{cxx_text::stream, functions::sine_step, math::Vec3};
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
 /// Direct-form IIR section, with feedback normalized by the first denominator coefficient.
@@ -268,6 +268,10 @@ impl SeatLogger {
     /// acceleration ramps in from 0.2 to 0.5 seconds as in Chrono.
     /// Returns the weighted acceleration, or None without updating on error.
     pub fn add(&mut self, speed: f64, acceleration: Vec3) -> Option<Vec3> {
+        self.sample(speed, acceleration).map(|s| s.weighted)
+    }
+
+    fn sample(&mut self, speed: f64, acceleration: Vec3) -> Option<Sample> {
         if !speed.is_finite() || !acceleration.is_finite() {
             return None;
         }
@@ -290,7 +294,15 @@ impl SeatLogger {
             next.axes[2].add(a.z, dt, count)?,
         );
         *self = next;
-        Some(weighted)
+        let squares = [0, 1, 2].map(|i| self.axes[i].squared.total);
+        Some(Sample {
+            time,
+            ramped: a,
+            weighted,
+            integrals: squares,
+            // C++ sets the first average to zero instead of dividing by no time.
+            averages: squares.map(|s| if time > 0. { (s / time).sqrt() } else { 0. }),
+        })
     }
 
     pub fn metrics(&self) -> Metrics {
@@ -328,6 +340,115 @@ impl SeatLogger {
             },
             absorbed_power: self.power_integral.total / duration,
         }
+    }
+}
+
+/// The series of one sample that `GeneratePlotFile` writes, by axis: the
+/// ramped input, the weighted acceleration, the integral of its square and
+/// the running RMS value.
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    time: f64,
+    ramped: Vec3,
+    weighted: Vec3,
+    integrals: [f64; 3],
+    averages: [f64; 3],
+}
+
+/// A [SeatLogger] that keeps the series of every sample for
+/// `ChISO2631_Vibration_SeatCushionLogger::GeneratePlotFile`.
+#[derive(Clone, Debug)]
+pub struct SeatPlot {
+    logger: SeatLogger,
+    samples: Vec<Sample>,
+}
+
+impl SeatPlot {
+    /// Most samples of one plot (131 s at 1 kHz).
+    pub const MAX_SAMPLES: usize = 1 << 17;
+    /// Longest title in bytes.
+    pub const MAX_TITLE: usize = 4096;
+
+    /// A plot of samples `dt` seconds apart; None as for [SeatLogger::new].
+    pub fn new(dt: f64) -> Option<Self> {
+        Some(Self {
+            logger: SeatLogger::new(dt)?,
+            samples: Vec::new(),
+        })
+    }
+
+    /// `Reset`: drop the samples and restart the filters.
+    pub fn reset(&mut self) {
+        self.logger.reset();
+        self.samples.clear();
+    }
+
+    /// `AddData`, as [SeatLogger::add]. None, unchanged, also past
+    /// [Self::MAX_SAMPLES].
+    pub fn add(&mut self, speed: f64, acceleration: Vec3) -> Option<Vec3> {
+        if self.samples.len() >= Self::MAX_SAMPLES {
+            return None;
+        }
+        self.samples.try_reserve(1).ok()?;
+        let sample = self.logger.sample(speed, acceleration)?;
+        self.samples.push(sample);
+        Some(sample.weighted)
+    }
+
+    /// The logger with the metrics of the samples.
+    pub fn logger(&self) -> &SeatLogger {
+        &self.logger
+    }
+
+    /// `GeneratePlotFile(fName, testInfo)`: the text of the gnuplot script
+    /// that C++ writes to `fName`, a data block of 13 columns (time in s,
+    /// accelerations in m/s²) and four plots titled with `test_info`. None
+    /// for a title above [Self::MAX_TITLE] bytes, with a quote or with a
+    /// control character, which would end the quoted gnuplot text.
+    pub fn generate_plot_file(&self, test_info: &str) -> Option<String> {
+        if test_info.len() > Self::MAX_TITLE
+            || test_info.contains('\'')
+            || test_info.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let mut out = String::from("$ALLDATA << EOD\n");
+        // At most 13 numbers of 12 characters with a separator.
+        out.try_reserve_exact(self.samples.len() * 13 * 13 + 4 * test_info.len() + 2048)
+            .ok()?;
+        for s in &self.samples {
+            out.push_str(&stream(s.time));
+            let axes = [s.ramped, s.weighted].map(|v| [v.x, v.y, v.z]);
+            for x in axes.iter().chain([&s.integrals, &s.averages]).flatten() {
+                out.push('\t');
+                out.push_str(&stream(*x));
+            }
+            out.push('\n');
+        }
+        out.push_str("EOD\n");
+        // The last name is spelled "AWzavz" in C++.
+        for (label, column, names) in [
+            ("A", 2, ["Ax", "Ay", "Az"]),
+            ("AW", 5, ["AWx", "AWy", "AWz"]),
+            ("AWi", 8, ["AWxi", "AWyi", "AWzi"]),
+            ("AWavg", 11, ["AWxavg", "AWyavg", "AWzavz"]),
+        ] {
+            if column > 2 {
+                out.push_str("pause -1\n");
+            }
+            out.push_str(&format!(
+                "set title 'ISO2631 Vibration Test: {test_info}'\nset xlabel 'Time [s]'\nset ylabel '{label} [m/s^2]'\n"
+            ));
+            for (i, name) in names.iter().enumerate() {
+                let lead = if i == 0 { "plot" } else { "    " };
+                let tail = if i < 2 { ", \\" } else { "" };
+                out.push_str(&format!(
+                    "{lead} $ALLDATA u 1:{}  t '{name}' with lines{tail}\n",
+                    column + i
+                ));
+            }
+        }
+        Some(out)
     }
 }
 
