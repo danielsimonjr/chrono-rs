@@ -57,6 +57,10 @@ const before = base.drawShape();
 assert.throws(() => base.setDrawThickness(0.1, -1), RangeError);
 assert.throws(() => base.setDrawCircularRadius(NaN), RangeError);
 assert.throws(() => base.setDrawShape({lines: [[[0, 0]]]}), RangeError);
+// SetCircular has an empty body in C++: the profile stays.
+base.setCircular(false);
+base.setCircular(true);
+assert.throws(() => base.setCircular(1), RangeError);
 assert.equal(base.drawShape(), before);
 assert.deepEqual(before.aabb, [-0.5, 0.5, -0.5, 0.5]);
 assert.throws(() => before.points(1), RangeError);

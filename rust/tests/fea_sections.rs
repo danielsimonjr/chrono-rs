@@ -127,6 +127,9 @@ fn beam_section_setters_reject_without_change() {
     let before = base.clone();
     assert!(base.set_draw_thickness(0.1, f64::INFINITY).is_none());
     assert!(base.set_draw_circular_radius(-0.1).is_none());
+    // SetCircular has an empty body in C++ (ChBeamSection.h:88).
+    base.set_circular(false);
+    base.set_circular(true);
     assert_eq!(base, before);
     assert_eq!(
         base.draw_shape().kind(),

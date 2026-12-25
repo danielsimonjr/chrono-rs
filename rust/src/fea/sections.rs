@@ -179,6 +179,10 @@ impl BeamSection {
         self.draw_shape = SectionShape::rectangular(width_y, width_z)?;
         Some(())
     }
+    /// `SetCircular`: obsolete in C++, kept there for backward
+    /// compatibility with an empty body. The flag has no effect: the
+    /// profile stays as it is.
+    pub fn set_circular(&mut self, _circular: bool) {}
     /// `SetDrawCircularRadius`: a centered circle of ten segments. An
     /// invalid radius leaves the profile unchanged and returns `None`.
     pub fn set_draw_circular_radius(&mut self, radius: f64) -> Option<()> {

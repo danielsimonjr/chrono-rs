@@ -9322,6 +9322,8 @@ export async function createBeamSection(source) {
         setDrawShape(definition) { shape = draw(3, sectionShapeInput(definition)); },
         setDrawThickness(widthY, widthZ) { shape = draw(1, [widthY, widthZ]); },
         setDrawCircularRadius(radius) { shape = draw(2, [radius]); },
+        // Obsolete in C++ (an empty body): the flag changes nothing.
+        setCircular(circular) { check(typeof circular === "boolean"); },
     };
 }
 
