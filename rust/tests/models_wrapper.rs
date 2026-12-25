@@ -287,7 +287,8 @@ fn refused_options_leave_the_system_unchanged() {
         Couplings::default(),
     );
     let before = format!("{world:?}{train:?}{links:?}");
-    // The constructor default, a rigid tire, has no tire model on these wheels.
+    // No table names the contact mesh of a rigid tire.
+    model.set_tire_type(TireKind::RigidMesh);
     assert!(matches!(
         model.initialize_in(&mut world, &mut train, &mut links),
         Err(ModelError::Unsupported(_))

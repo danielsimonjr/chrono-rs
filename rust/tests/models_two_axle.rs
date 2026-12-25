@@ -643,10 +643,10 @@ fn tires_by_type_match_cpp() {
         let text = tire_json(kind).unwrap();
         let Stand { mut world, car, .. } = install(&spec, [0.; 4]);
         if kind == TireKind::RigidMesh {
-            assert!(fit_tires(&mut world, car.wheels, &text, |_| None).is_none());
+            assert!(fit_tires(&mut world, &car.wheels, &text, |_| None).is_none());
             assert_eq!(world.tire_template(car.wheels[0]), Some(None));
         }
-        fit_tires(&mut world, car.wheels, &text, mesh).unwrap_or_else(|| panic!("{kind:?}"));
+        fit_tires(&mut world, &car.wheels, &text, mesh).unwrap_or_else(|| panic!("{kind:?}"));
         if kind == TireKind::RigidMesh {
             // Generic_RigidTire.cpp:45.
             let contact = Value::parse(&text)
@@ -679,9 +679,9 @@ fn tires_by_type_match_cpp() {
         }
         // A wheel takes one tire, and a failure leaves the world as it was.
         let mass = world.body(car.axles[0].spindles()[0]).unwrap().mass();
-        assert!(fit_tires(&mut world, car.wheels, &text, mesh).is_none());
+        assert!(fit_tires(&mut world, &car.wheels, &text, mesh).is_none());
         assert_eq!(world.body(car.axles[0].spindles()[0]).unwrap().mass(), mass);
-        assert!(fit_tires(&mut world, [99; 4], &text, mesh).is_none());
+        assert!(fit_tires(&mut world, &[99; 4], &text, mesh).is_none());
     }
     eprintln!("tires: largest error {largest:.1e}");
 }

@@ -348,13 +348,13 @@ impl Car {
     }
 }
 
-/// `CreateAndInitializeTires`: fit the tire of the description `tire` on the bare rims `wheels`, from front left to rear
-/// right, with the one-step force lag of `ChWheel::Synchronize` for the force element tires. `mesh` returns the text of
+/// `CreateAndInitializeTires`: fit the tire of the description `tire` on the bare rims `wheels`, left before right of
+/// every axle from the front, with the one-step force lag of `ChWheel::Synchronize` for the force element tires. `mesh` returns the text of
 /// the Wavefront file that a rigid tire with a contact mesh names, by its path in `data/vehicle`. None, with the world
 /// unchanged, for a description that no tire model of [System] reads, a missing mesh, or a wheel that has a tire.
 pub fn fit_tires(
     world: &mut System,
-    wheels: [usize; 4],
+    wheels: &[usize],
     tire: &str,
     mesh: impl FnOnce(&str) -> Option<String>,
 ) -> Option<()> {
@@ -364,19 +364,19 @@ pub fn fit_tires(
         "RigidTire" => {
             let (model, shape): (RigidTire, Option<CollisionMesh>) =
                 RigidTire::from_json(tire, mesh)?;
-            for id in wheels {
+            for &id in wheels {
                 scene.fit_rigid(id, model.clone(), shape.clone())?;
             }
         }
         "FialaTire" => {
             let model = FialaTire::from_json(tire)?;
-            for id in wheels {
+            for &id in wheels {
                 scene.fit_fiala(id, model.clone())?;
             }
         }
         "TMeasyTire" => {
             let model = TMeasyModel::from_json(tire)?;
-            for id in wheels {
+            for &id in wheels {
                 scene.fit_tmeasy(id, model.clone())?;
             }
         }
@@ -384,13 +384,13 @@ pub fn fit_tires(
             let model = HandlingModel::from_json_with(tire, false, |file| {
                 super::tir(file).map(str::to_owned)
             })?;
-            for (i, id) in wheels.into_iter().enumerate() {
+            for (i, &id) in wheels.iter().enumerate() {
                 let side = [Side::Left, Side::Right][i % 2];
                 scene.fit_handling(id, model.clone(), side)?;
             }
         }
     }
-    for id in wheels {
+    for &id in wheels {
         scene.set_tire_force_lag(id, true);
     }
     *world = scene;

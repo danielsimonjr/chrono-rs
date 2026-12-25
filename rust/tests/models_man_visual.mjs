@@ -89,6 +89,46 @@ for (const [model, name] of MODELS.entries()) {
 }
 assert.deepEqual(count, [471, 108]);
 
+// Rigid tires (models-man-rigid.csv, rigid_tires_match_the_compiled_wrappers of the Rust test): the mass and the contact
+// cylinder of every spindle, then a smoke test of the MAN_5t standing on a box.
+{
+    const RIGID = 4e-15;
+    const wheels = (await readFile(new URL("models-man-rigid.csv", import.meta.url), "utf8")).trim().split("\n")
+        .map(l => l.split(",").map(Number));
+    assert.equal(wheels.length, 18);
+    const close = (a, b, label) => assert.ok(Math.abs(a - b) <= RIGID * Math.max(1, Math.abs(b)), `${label}: ${a}, ${b}`);
+    for (const [model, name] of MODELS.entries()) {
+        const { world, ...system } = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        const car = system.addVehicleModel(name, { tire: "rigid" });
+        const own = wheels.filter(r => r[0] === model);
+        assert.equal(car.wheels.length, own.length);
+        for (const r of own) {
+            assert.equal(world.tireTemplate(car.wheels[2 * r[1] + r[2]]), "RigidTire");
+            const body = world.wheelSpindle(car.wheels[2 * r[1] + r[2]]);
+            const view = world.contactable(body), contact = view.collisionModel();
+            const frame = world.referenceToCom(body);
+            close(view.contactableMass(), r[4], "spindle mass");
+            assert.equal(contact.family, r[22]);
+            assert.deepEqual([contact.shape.radius, contact.shape.height], [r[12], r[13]]);
+            r.slice(14, 17).forEach((x, i) => close(frame.position[i], x, "cylinder position"));
+            const own = axis(frame.orientation), z = axis(r.slice(17, 21));
+            close(Math.abs(own[0] * z[0] + own[1] * z[1] + own[2] * z[2]), 1, "cylinder axis");
+        }
+        assert.throws(() => system.addVehicleModel(name, { tire: "rigidMesh" }), RangeError);
+    }
+    const { world, ...system } = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const car = system.addVehicleModel("MAN_5t", { tire: "rigid", position: [0, 0, 0.65] });
+    world.addBody({ box: [40, 40, 1], position: [0, 0, -0.5], fixed: true });
+    for (let i = 0; i < 1500; i++) {
+        car.synchronize({});
+        car.advance(1e-3);
+    }
+    for (const axle of [0, 1]) for (const side of ["left", "right"]) {
+        const z = car.spindle(axle, side).position[2];
+        assert.ok(Math.abs(z - 0.629) < 5e-3, `spindle at ${z} m`);
+    }
+}
+
 // Data that the tables do not hold is refused, and the raw export refuses a code above 3 and a missing vehicle.
 {
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);

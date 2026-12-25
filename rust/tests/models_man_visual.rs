@@ -8,8 +8,8 @@ use chrono_rs::{
     joints::Joint,
     math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
-    physics::System,
-    vehicle_core::record::ShapeKind,
+    physics::{Body, System},
+    vehicle_core::{record::ShapeKind, DriverCommands},
     vehicle_models::wrapper::{
         ModelError, ModelVehicle, TireKind, VehicleModel, VehiclePart, VehicleShapes,
         VehicleVisualization,
@@ -18,6 +18,9 @@ use chrono_rs::{
 
 // Positions, lengths (m) and quaternion components; the largest measured difference is 2.7e-15.
 const TOLERANCE: f64 = 2e-14;
+// Masses, inertias and frames of the wheels with rigid tires, relative above 1; the largest measured difference is
+// 4.6e-16.
+const RIGID: f64 = 4e-15;
 
 const MODELS: [&str; 3] = ["MAN_5t", "MAN_7t", "MAN_10t"];
 const PARTS: [VehiclePart; 5] = [
@@ -328,4 +331,90 @@ fn missing_data_and_other_vehicles_are_refused() {
         .visual_shapes(&h.world, &h.vehicle, only(1, VisualizationType::Mesh))
         .unwrap();
     assert!(!shapes.bodies.is_empty());
+}
+
+/// TireModelType::RIGID against the compiled wrappers (models-man-rigid.csv, format in models-man-visual.sh): the mass
+/// of the vehicle, and the mass, inertia and contact cylinder of every spindle.
+#[test]
+fn rigid_tires_match_the_compiled_wrappers() {
+    let rows: Vec<Vec<f64>> = include_str!("models-man-rigid.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 4 + 6 + 8);
+    let mut largest = 0_f64;
+    let mut close = |a: f64, b: f64, name: &str| {
+        let e = (a - b).abs() / b.abs().max(1.);
+        assert!(e <= RIGID, "{name}: {a} against {b}");
+        largest = largest.max(e);
+    };
+    for (model, name) in MODELS.iter().enumerate() {
+        let mut m = VehicleModel::new(name).unwrap();
+        m.set_tire_type(TireKind::Rigid);
+        let v = m.initialize().unwrap();
+        let wheels: Vec<usize> = v.vehicle.wheels().chain(v.vehicle.outer_wheels()).collect();
+        let own: Vec<_> = rows.iter().filter(|r| r[0] == model as f64).collect();
+        assert_eq!(own.len(), wheels.len());
+        for r in own {
+            assert_eq!(
+                v.world.tire_template(wheels[(2. * r[1] + r[2]) as usize]),
+                Some(Some("RigidTire"))
+            );
+            let spindle = v
+                .world
+                .wheel_spindle(wheels[(2. * r[1] + r[2]) as usize])
+                .unwrap();
+            let body = v.world.body(spindle).unwrap();
+            close(v.mass().unwrap(), r[3], "vehicle mass");
+            close(body.mass(), r[4], "spindle mass");
+            for (a, b) in [body.inertia.x, body.inertia.y, body.inertia.z]
+                .iter()
+                .zip(&r[5..8])
+            {
+                close(*a, *b, "spindle inertia");
+            }
+            assert_eq!((&r[8..11], r[11]), (&[0.; 3][..], 1.));
+            let cylinder = body.cylinder.unwrap();
+            assert_eq!((cylinder.radius(), cylinder.height()), (r[12], r[13]));
+            let frame = body.reference_to_com;
+            for (a, b) in [frame.position.x, frame.position.y, frame.position.z]
+                .iter()
+                .zip(&r[14..17])
+            {
+                close(*a, *b, "cylinder position");
+            }
+            // The cylinder is the same after half a turn.
+            let axis = frame.rotation.rotate(Vec3::Z);
+            let expected = Quat::new(r[17], r[18], r[19], r[20]).rotate(Vec3::Z);
+            close(axis.cross(expected).norm(), 0., "cylinder axis");
+            assert_eq!(
+                (body.material.friction, f64::from(body.family)),
+                (Some(r[21]), r[22])
+            );
+        }
+        m.set_tire_type(TireKind::RigidMesh);
+        assert!(matches!(m.initialize(), Err(ModelError::Unsupported(_))));
+    }
+    eprintln!("rigid tires: largest relative difference {largest:e}");
+}
+
+/// A smoke test without C++ values: the truck settles on a fixed box with its spindles one tire radius above it.
+#[test]
+fn a_truck_stands_on_its_rigid_tires() {
+    let mut m = VehicleModel::new("MAN_5t").unwrap();
+    m.set_tire_type(TireKind::Rigid);
+    assert!(m.set_init_position(Frame::new(0.65 * Vec3::Z, Quat::IDENTITY)));
+    let mut v = m.initialize().unwrap();
+    let mut ground = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(40., 40., 1.)).unwrap();
+    ground.fixed = true;
+    v.world.add_body(ground);
+    for _ in 0..1500 {
+        v.synchronize(&DriverCommands::default()).unwrap();
+        v.advance(1e-3).unwrap();
+    }
+    for wheel in v.vehicle.wheels() {
+        let spindle = v.world.wheel_spindle(wheel).unwrap();
+        let z = v.world.body(spindle).unwrap().position.z;
+        assert!((z - 0.629).abs() < 5e-3, "spindle at {z} m");
+    }
 }

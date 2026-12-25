@@ -181,7 +181,7 @@ console.log(`models man wrapper: ${compared} values, largest errors`, largest.ma
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     for (const [name, options] of [["MAN_7t", { wheelSpeeds: [1, 1, 1, 1] }], ["MAN_10t", { wheelSpeeds: Array(6).fill(1) }],
         ["MAN_5t", { drive: "awd6" }], ["MAN_7t", { drive: "awd8" }], ["MAN_5t", { tire: "pac02" }],
-        ["MAN_5t", { tire: "rigid" }], ["MAN_10t", { wheelSpeeds: Array(10).fill(1) }],
+        ["MAN_5t", { tire: "rigidMesh" }], ["MAN_10t", { wheelSpeeds: Array(10).fill(1) }],
         ["MAN_5t", { tireCollision: "envelop" }], ["MAN_5t", { tireStepSize: NaN }],
         // This world has the NSC law.
         ["MAN_5t", { compiledQuirks: 1 }], ["MAN_5t", { contactMethod: "smc" }], ["MAN_5t", { chassisCollision: "mesh" }]]) {

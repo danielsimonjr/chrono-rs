@@ -15,6 +15,10 @@
 #         MAN_5t_chassis.obj, 1 MAN_7t_chassis.obj, 2 MAN_10t_chassis.obj, 3 MAN_rim.obj, 4 MAN_tire.obj), 0 and 0;
 #      3: part, type, shape of a link (0 segment, 1 spring), radius, resolution and turns of a spring (0 for a segment),
 #         the two end points of the link in world axes.
+#  - man-rigid.csv, the same wrappers with TireModelType::RIGID after Initialize, one row per wheel: model, axle, side (0
+#    left, 1 right), GetVehicle().GetMass(), mass and inertia matrix (xx, yy, zz, xy, xz, yz) of the spindle body, number
+#    of its collision shapes, radius and height of the cylinder, its frame in body axes (position xyz, quaternion
+#    e0..e3), its friction, and the collision family of the body.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
@@ -39,6 +43,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono/assets/ChVisualShapeCylinder.h"
 #include "chrono/assets/ChVisualShapePointPoint.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
+#include "chrono/collision/ChCollisionShapeCylinder.h"
 #include "chrono/physics/ChLinkDistance.h"
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono_models/vehicle/man/MAN_10t.h"
@@ -167,6 +172,32 @@ static void run(int model) {
         }
 }
 
+template <class Model>
+static void rigid(int model, std::ostream& out) {
+    Model m;
+    m.SetInitPosition(ChCoordsys<>(ChVector3d(1, 2, 0.65), QuatFromAngleZ(0.3)));
+    m.SetTireType(TireModelType::RIGID);
+    m.Initialize();
+    for (int axle = 0; axle < (int)m.GetVehicle().GetNumberAxles(); axle++)
+        for (int side = 0; side < 2; side++) {
+            auto body = m.GetVehicle().GetWheel(axle, side == 0 ? LEFT : RIGHT)->GetSpindle();
+            auto collision = body->GetCollisionModel();
+            const auto& [shape, frame] = collision->GetShapeInstance(0);
+            auto cylinder = std::dynamic_pointer_cast<ChCollisionShapeCylinder>(shape);
+            if (!cylinder)
+                throw std::runtime_error("a rigid tire without a cylinder");
+            const ChVector3d p = frame.GetPos(), ii = body->GetInertiaXX(), ij = body->GetInertiaXY();
+            const ChQuaterniond q = frame.GetRot();
+            out << model << ',' << axle << ',' << side << ',' << m.GetVehicle().GetMass() << ',' << body->GetMass();
+            for (double v : {ii.x(), ii.y(), ii.z(), ij.x(), ij.y(), ij.z()})
+                out << ',' << v;
+            out << ',' << collision->GetNumShapes() << ',' << cylinder->GetRadius() << ',' << cylinder->GetHeight();
+            for (double v : {p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3()})
+                out << ',' << v;
+            out << ',' << cylinder->GetMaterial()->GetSlidingFriction() << ',' << collision->GetFamily() << '\n';
+        }
+}
+
 static std::string relative(const std::string& file) {
     const std::string root = GetVehicleDataFile("");
     if (file.compare(0, root.size(), root) == 0)
@@ -208,7 +239,12 @@ int main(int, char** argv) {
     run<MAN_5t>(0);
     run<MAN_7t>(1);
     run<MAN_10t>(2);
-    if (!csv || !table)
+    std::ofstream wheels(dir + "/man-rigid.csv");
+    wheels << std::setprecision(17);
+    rigid<MAN_5t>(0, wheels);
+    rigid<MAN_7t>(1, wheels);
+    rigid<MAN_10t>(2, wheels);
+    if (!csv || !table || !wheels)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP

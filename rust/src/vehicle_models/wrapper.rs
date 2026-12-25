@@ -22,9 +22,8 @@
 //! What the port does not build yet, [VehicleModel::initialize] refuses with
 //! [ModelError] and leaves the system unchanged: chassis contact shapes
 //! (`SetChassisCollisionType` other than NONE: the descriptions hold no
-//! shapes), rigid and Fiala tires on the wheels of a vehicle
-//! (the wheels of [crate::wheeled::WheeledVehicle] take TMeasy and handling
-//! tires), a powertrain of a shaft and a simple part, and `Duro_Vehicle`, whose roll stabilizer
+//! shapes), the contact mesh of a rigid tire (`RIGID_MESH`: the descriptions
+//! do not name it), deformable tires, a powertrain of a shaft and a simple part, and `Duro_Vehicle`, whose roll stabilizer
 //! ([super::trucks::install_duro]) the wheeled vehicle does not hold. The
 //! templates of the classes that the options select, not the options, decide
 //! the powertrain and the tire model, since a wrapper may build one class for
@@ -46,7 +45,6 @@ use crate::{
     shaft::checkpoint::Train,
     terrain::DiscMethod,
     vehicle_core::DriverCommands,
-    wheel::{HandlingModel, Side, TMeasyModel},
     wheeled::{
         AxleSpec, ModelVehicleSpec, MultiAxleSpec, SteeringSpec, SuspensionSpec, VehicleSpec,
         WheeledVehicle, XwdVehicleSpec,
@@ -667,7 +665,7 @@ impl VehicleModel {
             }
             _ => None,
         };
-        let tire = self.tire_model(parts.tire)?;
+        let tire = self.fitted_tire(parts.tire)?;
         let text = super::json(parts.vehicle).ok_or(ModelError::Invalid)?;
         let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -680,23 +678,14 @@ impl VehicleModel {
             car.initialize_simple_powertrain(p)
                 .ok_or(ModelError::Invalid)?;
         }
-        for (i, wheel) in car.wheels().chain(car.outer_wheels()).enumerate() {
-            let side = if i % 2 == 0 { Side::Left } else { Side::Right };
-            let fitted = match &tire {
-                Tire::TMeasy(m) => w.fit_tmeasy(wheel, m.clone()),
-                Tire::Handling(m) => w.fit_handling(wheel, m.clone(), side),
-            };
-            fitted.ok_or(ModelError::Invalid)?;
+        let wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
+        super::cars::fit_tires(&mut w, &wheels, &tire, |_| None).ok_or(ModelError::Invalid)?;
+        for wheel in wheels {
             let step = match o.tire_step_size {
                 h if h > 0. => Some(h),
                 _ => self.compiled_quirks.then_some(CHRONO_TIRE_STEP),
             };
-            // ChWheel::Synchronize applies the tire force of the previous
-            // Advance.
-            if !w.set_tire_force_lag(wheel, true)
-                || !w.set_wheel_disc_method(wheel, o.tire_collision)
-                || !w.set_tire_step(wheel, step)
-            {
+            if !w.set_wheel_disc_method(wheel, o.tire_collision) || !w.set_tire_step(wheel, step) {
                 return Err(ModelError::Invalid);
             }
         }
@@ -759,25 +748,20 @@ impl VehicleModel {
         }
     }
 
-    fn tire_model(&self, class: &str) -> Result<Tire, ModelError> {
+    fn fitted_tire(&self, class: &str) -> Result<String, ModelError> {
         let text = self.tire_json(class).ok_or(ModelError::Invalid)?;
         // The template of the class, not the option, picks the model: a
         // wrapper that falls back to another tire class for an option (as
         // `jeep::Cherokee` builds TMeasy tires for every non-rigid type) is
         // built as C++ builds it.
         match template(&text)?.as_str() {
-            "TMeasyTire" => Ok(Tire::TMeasy(
-                TMeasyModel::from_json(&text).ok_or(ModelError::Invalid)?,
-            )),
-            "TMsimpleTire" | "Pac89Tire" | "Pac02Tire" => {
-                let tir = |file: &str| super::tir(file).map(str::to_owned);
-                Ok(Tire::Handling(
-                    HandlingModel::from_json_with(&text, false, tir).ok_or(ModelError::Invalid)?,
-                ))
+            // The mesh of the class is not in the tables.
+            "RigidTire" if self.options.tire == TireKind::RigidMesh => {
+                Err(ModelError::Unsupported("the contact mesh of a rigid tire"))
             }
-            _ => Err(ModelError::Unsupported(
-                "rigid, Fiala and deformable tires on a vehicle",
-            )),
+            "RigidTire" | "FialaTire" | "TMeasyTire" | "TMsimpleTire" | "Pac89Tire"
+            | "Pac02Tire" => Ok(text),
+            _ => Err(ModelError::Unsupported("deformable tires on a vehicle")),
         }
     }
 }
@@ -833,11 +817,6 @@ fn template(text: &str) -> Result<String, ModelError> {
     let json = crate::json::Value::parse(text).ok_or(ModelError::Invalid)?;
     let template = json.get("Template").and_then(|t| t.as_str());
     template.map(str::to_owned).ok_or(ModelError::Invalid)
-}
-
-enum Tire {
-    TMeasy(TMeasyModel),
-    Handling(HandlingModel),
 }
 
 /// The classes that [VehicleModel::initialize] builds.
@@ -921,8 +900,8 @@ mod tests {
         assert!(VehicleModel::new("HMMWV").is_none());
         let mut m = VehicleModel::new("HMMWV_Full").unwrap();
         assert_eq!(*m.options(), HMMWV_DEFAULTS);
-        // The default rigid tire is not built on a vehicle yet.
         assert_eq!(m.parts().unwrap().tire, "HMMWV_RigidTire");
+        m.set_tire_type(TireKind::RigidMesh);
         assert!(matches!(m.initialize(), Err(ModelError::Unsupported(_))));
         m.set_tire_type(TireKind::TMeasy);
         let before = m;

@@ -24,7 +24,7 @@ world.resetWheelTerrain(0, Math.fround(0.9));
 // Refused names and options leave the system empty.
 const refused = [
     ["HMMWV", { tire: "tmeasy" }],
-    ["HMMWV_Full", {}],
+    ["HMMWV_Full", { tire: "rigidMesh" }],
     ["HMMWV_Full", { tire: "tmeasy", chassisCollision: "primitives" }],
     ["HMMWV_Full", { tire: "tmeasy", wheelSpeeds: [1, 1, 1, 1, 1, 1] }],
     ["HMMWV_Full", { tire: "tmeasy", drive: "fwd" }],

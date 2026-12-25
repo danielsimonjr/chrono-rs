@@ -533,7 +533,7 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
     let defaults = table(include_str!("models-trucks-defaults.csv"));
     let configs = table(include_str!("models-trucks-configs.csv"));
     assert_eq!((defaults.len(), configs.len()), (2, 34));
-    let mut built = 0;
+    let mut built = Vec::new();
     for (w, name) in ["Duro", "U401"].into_iter().enumerate() {
         // The wrapper finds the entry of trucks::WRAPPERS by name.
         let classes = vehicle_models::wrapper::model_classes(name).unwrap();
@@ -609,14 +609,14 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
             // Both brake types build shaft brakes (code 2).
             assert!(row[23..27].iter().all(|&b| b == 2.));
             // The wheeled vehicle holds no roll stabilizer, so Duro is refused; U401 is built with its four shaft
-            // brakes and its powertrain where the port builds the other options. A refused call leaves a given
+            // brakes and its powertrain unless its tires need a contact mesh. A refused call leaves a given
             // system unchanged.
             let mut s = scene();
             let before = format!("{:?}", (&s.world, &s.train, &s.links));
             match m.initialize_in(&mut s.world, &mut s.train, &mut s.links) {
                 Ok(car) => {
                     assert_eq!(name, "U401");
-                    built += 1;
+                    built.push(c);
                     assert_eq!(car.simple_powertrain().is_some(), power.is_some());
                     let torques = car.brake_torques(&s.world, &s.train).unwrap();
                     assert!(torques.iter().all(|t| *t == Some(0.)));
@@ -629,6 +629,7 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
             }
         }
     }
-    eprintln!("U401 option sets built: {built}");
-    assert!(built > 0);
+    // Only the contact mesh of the rigid tire (option set 4) is not built.
+    let all: Vec<usize> = (0..17).filter(|&c| c != 4).collect();
+    assert_eq!(built, all);
 }

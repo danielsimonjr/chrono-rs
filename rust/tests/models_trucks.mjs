@@ -118,8 +118,8 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
 }
 
 // The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel) with the option sets of
-// models-trucks-configs.csv. Duro is refused for its roll stabilizer, U401 for the options that the port does not
-// build (among them its default rigid tire); a refused call leaves the world empty.
+// models-trucks-configs.csv. Duro is refused for its roll stabilizer, U401 for the contact mesh
+// of a rigid tire; a refused call leaves the world empty.
 {
     const defaults = await table("models-trucks-defaults.csv");
     const configs = await table("models-trucks-configs.csv");
@@ -137,19 +137,19 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     const built = [];
     for (const r of configs) {
         const name = ["Duro", "U401"][r[0]], options = sets[r[1]];
-        // TMeasy, also with a tire step and brake locking, and TMsimple, the class of "pac02" too.
-        if (name === "U401" && [1, 2, 11, 16].includes(r[1])) {
+        // U401 is built but for the contact mesh of a rigid tire and SMC, which this NSC world does not have.
+        if (name === "U401" && ![4, 12].includes(r[1])) {
             const own = await createShaftCoupledSystem(module);
             const car = own.addVehicleModel(name, options);
             assert.deepEqual(car.brakes, [null, null, null, null]);
             assert.deepEqual(car.brakeTorques(), [0, 0, 0, 0]);
-            assert.ok(car.powertrain);
+            assert.equal(car.powertrain, ![5, 6].includes(r[1]) && r[13] === 1);
             built.push(r[1]);
             continue;
         }
         assert.throws(() => sim.addVehicleModel(name, options), RangeError, `${name} option set ${r[1]}`);
     }
-    assert.deepEqual(built, [1, 2, 11, 16]);
+    assert.equal(built.length, 15);
     assert.equal(sim.world.addBody(), 0);
 }
 

@@ -150,11 +150,11 @@ for (const [variant, element, length, velocity, force] of forces) {
 }
 assert.equal(forces.length, 287);
 
-// jeep::Cherokee builds the simple-map engine and transmission and shaft brakes for every option; rigid tires are
-// refused and leave the world empty.
+// jeep::Cherokee builds the simple-map engine and transmission and shaft brakes for every option; the contact
+// mesh of a rigid tire is refused and leaves the world empty.
 {
     const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-    assert.throws(() => s.addVehicleModel("Cherokee", { tire: "rigid" }), RangeError);
+    assert.throws(() => s.addVehicleModel("Cherokee", { tire: "rigidMesh" }), RangeError);
     const car = s.addVehicleModel("Cherokee", { brake: "simple", tire: "pac02", position: [0, 0, 0.5] });
     assert.deepEqual(car.brakes, [null, null, null, null]);
     assert.equal(car.simplePowertrain().gear, 1);
