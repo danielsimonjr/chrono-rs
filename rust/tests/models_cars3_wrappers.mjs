@@ -210,7 +210,8 @@ if (!only) {
     assert.notEqual(models.artcarJson(engine, { stallTorque: 2 }), models.artcarJson(engine));
     assert.notEqual(models.artcarJson(tire, { rollingResistance: 0.02 }), models.artcarJson(tire));
     assert.equal(models.artcarJson("Sedan_Vehicle"), models.json("Sedan_Vehicle"));
-    for (const bad of [{ voltageRatio: NaN }, { voltageRatio: 0 }, { stallTorque: -1 }, { rollingResistance: Infinity }]) {
+    for (const bad of [{ voltageRatio: NaN }, { voltageRatio: 0 }, { stallTorque: -1 }, { rollingResistance: Infinity },
+        { voltageRatio: "1" }, { stallTorque: true }, { rollingResistance: null }, { rollingResistance: [1] }]) {
         assert.throws(() => models.artcarJson(engine, bad), RangeError);
     }
     assert.throws(() => models.artcarJson("ARTcar_Engine"), RangeError);

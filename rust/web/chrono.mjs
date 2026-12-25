@@ -39926,6 +39926,7 @@ export async function createVehicleModels(source) {
         artcarJson(name, { voltageRatio = 1, stallTorque = 1, rollingResistance = 0.05 } = {}) {
             check(typeof name === "string" && name.length > 0 && name.length <= 1024);
             writeBytes(wasm, encoder.encode(name));
+            check([voltageRatio, stallTorque, rollingResistance].every(Number.isFinite));
             const n = wasm.vehicle_model_artcar(voltageRatio, stallTorque, rollingResistance);
             check(n >= 0);
             return pathString(wasm, n);
