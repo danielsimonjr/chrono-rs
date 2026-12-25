@@ -67,16 +67,19 @@ const compiled = `SYSTEM\n${head[1]}\n${head[2]} ${head[3]}\n${rows(6).map(v => 
     assert.equal(time, head[1]);
     rows(4).forEach((v, i) => {
         const b = bodies[i];
-        near("pose", [...b.com, ...sign(b.rotation, v.slice(5, 9))], v.slice(2, 9), 1e-10, worst, 0);
-        near("rate", [...b.velocity, ...b.angularVelocity], v.slice(9), 1e-8, worst, 1);
+        near("pose", [...b.com, ...sign(b.rotation, v.slice(5, 9))], v.slice(2, 9), 1e-13, worst, 0);
+        near("rate", [...b.velocity, ...b.angularVelocity], v.slice(9), 1e-11, worst, 1);
     });
     const lines = end.checkpoint.trimEnd().split("\n"), states = lines.slice(3).map(Number), expected = rows(6);
     assert.deepEqual([lines[0], Number(lines[1]), lines[2], states.length], ["SYSTEM", head[1], "298 256", 554]);
-    assert.ok(Math.abs(end.wheelBottom - head[4]) < 1e-5);
+    // The reference holds the lowest wheel, wheelBottom the first one; they differ by 4e-6 m.
+    const { wheelRadius } = robot.geometry(), bottoms = robot.wheels().map(w => w.position[2] - wheelRadius);
+    assert.equal(end.wheelBottom, bottoms[0]);
+    assert.ok(Math.abs(Math.min(...bottoms) - head[4]) < 1e-12);
     expected.forEach((v, i) => {
         const at = i - i % 7 + 3;
         const same = i >= 294 || i % 7 < 3 || [0, 1, 2, 3].reduce((d, k) => d + states[at + k] * expected[at + k][3], 0) >= 0;
-        near("state", [same ? states[i] : -states[i]], [v[3]], [1e-10, 1e-8][v[1]], worst, v[1]);
+        near("state", [same ? states[i] : -states[i]], [v[3]], [1e-13, 1e-11][v[1]], worst, v[1]);
     });
     assert.equal(expected.length, 554);
     console.log(`robot-robosimian-urdf start pose and checkpoint: 597 samples, largest errors ${worst}`);
@@ -95,13 +98,13 @@ const compiled = `SYSTEM\n${head[1]}\n${head[2]} ${head[3]}\n${rows(6).map(v => 
         robot.updateActuation(robot.state().time);
         robot.step(STEP);
         const torso = robot.state().bodies[1], wheels = robot.wheels(), at = i => v.slice(15 + 6 * i, 18 + 6 * i);
-        const early = v[1] < 18, [out, bounds] = early ? [worst, [1e-7, 1e-5]] : [late, [1e-4, 1e-2]];
+        const early = v[1] < 18, [out, bounds] = early ? [worst, [1e-8, 1e-6]] : [late, [1e-4, 1e-2]];
         near("pose", [...torso.com, ...sign(torso.rotation, v.slice(5, 9)), ...wheels.flatMap(w => w.position)],
             [...v.slice(2, 9), ...[0, 1, 2, 3].flatMap(at)], bounds[0], out, 0);
         near("rate", [...torso.velocity, ...torso.angularVelocity], v.slice(9, 15), bounds[1], out, 1);
         // Later a wheel takes one more contact point in another step, see the Rust test.
         wheels.forEach((w, i) => {
-            near("force", w.contactForce, v.slice(18 + 6 * i, 21 + 6 * i), early ? 0.02 : 100, out, 2);
+            near("force", w.contactForce, v.slice(18 + 6 * i, 21 + 6 * i), early ? 0.01 : 100, out, 2);
         });
     }
     assert.equal(rows(7).length, 30);

@@ -197,12 +197,11 @@ fn the_start_pose_and_its_checkpoint_match_the_compiled_robot() {
         let mut row = Vec::new();
         put(&mut row, body.position);
         put_rotation(&mut row, body.collision_frame().rotation, &v[2..9]);
-        // The motor rows of the drives leave out the tilt of the hinge, whose square moves a fast limb.
-        compare("pose", &row, &v[2..9], 1e-10, &mut worst[0]);
+        compare("pose", &row, &v[2..9], 1e-13, &mut worst[0]);
         let mut row = Vec::new();
         put(&mut row, body.velocity);
         put(&mut row, body.angular_velocity);
-        compare("rate", &row, &v[9..], 1e-8, &mut worst[1]);
+        compare("rate", &row, &v[9..], 1e-11, &mut worst[1]);
     }
     println!("robot-robosimian-urdf start pose: 43 samples, largest errors {worst:?}");
     let head = &rows(5.)[0];
@@ -210,8 +209,11 @@ fn the_start_pose_and_its_checkpoint_match_the_compiled_robot() {
     assert_eq!(lines[0], "SYSTEM");
     assert_eq!(lines[1].parse::<f64>().unwrap(), head[1]);
     assert_eq!(lines[2], format!("{} {}", head[2], head[3]));
-    // Wheel 1 is not the lowest one; the poses of the four differ by 4e-6 m.
-    assert!((end.wheel_bottom - head[4]).abs() < 1e-5);
+    // The reference holds the lowest wheel, wheel_bottom the first one; they differ by 4e-6 m.
+    let bottom = |limb| robot.wheel_position(limb).z - robot.wheel_radius();
+    assert_eq!(end.wheel_bottom, bottom(Limb::FrontRight));
+    let lowest = Limb::ALL.map(bottom).into_iter().fold(1e9, f64::min);
+    assert!((lowest - head[4]).abs() < 1e-12, "{lowest}");
     let expected = rows(6.);
     let states = states(&end.checkpoint);
     assert_eq!((expected.len(), states.len()), (554, 554));
@@ -230,7 +232,7 @@ fn the_start_pose_and_its_checkpoint_match_the_compiled_robot() {
         };
         let e = (sign * value - v[3]).abs();
         worst[group] = worst[group].max(e);
-        assert!(e <= [1e-10, 1e-8][group], "state {i}: {value} vs {}", v[3]);
+        assert!(e <= [1e-13, 1e-11][group], "state {i}: {value} vs {}", v[3]);
     }
     println!("robot-robosimian-urdf checkpoint: 554 samples, largest errors {worst:?}");
     // The written text restores the same state.
@@ -286,9 +288,9 @@ fn steps_after_the_checkpoint_match_the_compiled_robot() {
             forces.extend(&v[18 + 6 * i..21 + 6 * i]);
         }
         if v[1] < 18. {
-            compare("pose", &pose, &places, 1e-7, &mut worst[0]);
-            compare("rate", &rate, &v[9..15], 1e-5, &mut worst[1]);
-            compare("force", &force, &forces, 0.02, &mut worst[2]);
+            compare("pose", &pose, &places, 1e-8, &mut worst[0]);
+            compare("rate", &rate, &v[9..15], 1e-6, &mut worst[1]);
+            compare("force", &force, &forces, 0.01, &mut worst[2]);
         } else {
             // The contact line of a wheel is 1.4e-6 m to 4e-6 m out of level, a few units of the
             // single-precision coordinates of Bullet. The step in which a wheel takes one more contact
