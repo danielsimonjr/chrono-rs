@@ -198,7 +198,7 @@ pub extern "C" fn coupling_read(id: usize) -> f64 {
     COUPLINGS.with_borrow(|couplings| couplings.reactions.get(id).copied().unwrap_or(f64::NAN))
 }
 
-// The fluid/rigid solver already exports coupled_step.
+/// Advance the world and the shaft train with their couplings by `dt` (s).
 #[no_mangle]
 pub extern "C" fn shaft_coupled_step(dt: f64) -> bool {
     WORLD.with_borrow_mut(|world| {

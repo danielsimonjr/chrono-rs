@@ -297,18 +297,22 @@ fn description(name: &str) -> chrono_rs::mbs_yaml::sph::SphDescription {
 #[test]
 fn yaml_fluid_files_build_their_problems() {
     use chrono_rs::mbs_yaml::sph::{Domain, GeometryType};
-    use chrono_rs::sph::problem::Error;
     let mut built = 0;
     for name in FLUID_FILES {
         let d = description(name);
         let result = Problem::from_description(&d);
-        if d.wave_tank.is_some() {
-            assert_eq!(result.err(), Some(Error::Unsupported), "{name}");
+        let (p, props) = result.unwrap();
+        let s = d.sph.initial_spacing;
+        if let Some(t) = &d.wave_tank {
+            // The rows of the free surface reach the end wall and the wave maker follows the file.
+            let (m, w) = (p.initialize().unwrap(), p.wavemaker().unwrap());
+            assert!((w.size.y - t.dimensions.y).abs() < 1e-12, "{name}");
+            let top = m.sph.iter().fold(f64::MIN, |a, p| a.max(p.z));
+            assert!((top - t.origin.z - t.depth).abs() < s, "{name}: {top}");
+            built += 1;
             continue;
         }
-        let (p, props) = result.unwrap();
         let m = p.initialize().unwrap();
-        let s = d.sph.initial_spacing;
         assert_eq!(p.spacing(), s);
         assert_eq!(p.num_bce_layers(), d.sph.num_bce_layers as usize);
         match (d.geometry_type, d.fluid_domain.unwrap()) {
@@ -345,7 +349,7 @@ fn yaml_fluid_files_build_their_problems() {
         assert!(state.density > 0. && state.velocity.is_finite());
         built += 1;
     }
-    assert_eq!(built, 7);
+    assert_eq!(built, 8);
 }
 
 fn sphere_drop() -> chrono_rs::mbs_yaml::fsi::FsiDescription {
