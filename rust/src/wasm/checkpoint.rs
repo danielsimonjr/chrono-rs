@@ -33,6 +33,9 @@ pub extern "C" fn checkpoint_buffer() -> *const u8 {
 
 #[no_mangle]
 pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
+    if kind == 5 {
+        return super::peridynamics::load_checkpoint(INPUT.take());
+    }
     INPUT.with_borrow(|bytes| match kind {
         0 => {
             let Some(world) = System::from_checkpoint(bytes) else {

@@ -59,14 +59,48 @@ fn data(name: &str) -> String {
     .unwrap()
 }
 
+/// The texts of the variants of suspension-getters-variants.tsv (cases 26 and up), in the order of first appearance:
+/// the source file with each (old, new) row applied in turn to the first occurrence of old, as the generator does.
+fn variants() -> Vec<(String, String)> {
+    let table = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/suspension-getters-variants.tsv"
+    ))
+    .unwrap();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in table.lines() {
+        let [name, source, old, new] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("variant row {line}");
+        };
+        if !out.iter().any(|(n, _)| n == name) {
+            out.push((name.to_string(), data(source)));
+        }
+        let text = &mut out.iter_mut().find(|(n, _)| n == name).unwrap().1;
+        assert!(text.contains(old), "variant {name}: text not found: {old}");
+        *text = text.replacen(old, new, 1);
+    }
+    out
+}
+
+/// The names and texts of every case: FILES, then the variants.
+fn cases() -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = FILES.iter().map(|f| (f.to_string(), data(f))).collect();
+    all.extend(variants());
+    all
+}
+
 /// The rest-length getter whose value the generator passes to a force functor.
-fn rest_getter(name: &str, case: usize) -> String {
+fn rest_getter(name: &str, spec: &SuspensionSpec) -> String {
     let element = name
         .trim_start_matches("get")
         .trim_end_matches("ForceFunctor")
         .trim_end_matches("ForceCallback");
     // DoubleWishboneReduced has only getSpringRestLength.
-    let element = if case == 20 { "Spring" } else { element };
+    let element = if matches!(spec, SuspensionSpec::Reduced(_)) {
+        "Spring"
+    } else {
+        element
+    };
     format!("get{element}RestLength")
 }
 
@@ -78,9 +112,15 @@ fn every_getter_matches_chrono() {
     ))
     .unwrap();
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split(',').collect()).collect();
-    let specs: Vec<SuspensionSpec> = FILES
+    let cases = cases();
+    let specs: Vec<SuspensionSpec> = cases
         .iter()
-        .map(|f| SuspensionSpec::from_json(&data(f)).unwrap_or_else(|| panic!("{f}")))
+        // The C++ CSV holds what the compiled readers store (SAELeafspringAxle.cpp:167-168).
+        .map(|(f, text)| {
+            SuspensionSpec::from_json(text)
+                .unwrap_or_else(|| panic!("{f}"))
+                .with_compiled_quirks()
+        })
         .collect();
     let mut worst = [0f64; 2];
     let close = |a: f64, b: f64, tol: f64, worst: &mut f64, what: &str| {
@@ -91,7 +131,7 @@ fn every_getter_matches_chrono() {
     for row in &rows {
         let case: usize = row[0].parse().unwrap();
         let (name, values) = (row[1], &row[2..]);
-        let what = format!("{} {name}", FILES[case]);
+        let what = format!("{} {name}", cases[case].0);
         let got = specs[case]
             .getter(name)
             .unwrap_or_else(|| panic!("{what} unanswered"));
@@ -101,8 +141,14 @@ fn every_getter_matches_chrono() {
             .map(|v| v.parse().unwrap())
             .collect();
         match got {
-            Getter::Number(v) => close(v, numbers[0], NUMBER, &mut worst[0], &what),
-            Getter::Flag(v) => assert_eq!(f64::from(u8::from(v)), numbers[0], "{what}"),
+            Getter::Number(v) => {
+                assert_eq!(numbers.len(), 1, "{what}");
+                close(v, numbers[0], NUMBER, &mut worst[0], &what)
+            }
+            Getter::Flag(v) => {
+                assert_eq!(numbers.len(), 1, "{what}");
+                assert_eq!(f64::from(u8::from(v)), numbers[0], "{what}")
+            }
             Getter::Vector(v) => {
                 assert_eq!(numbers.len(), 3, "{what}");
                 for (a, b) in [v.x, v.y, v.z].into_iter().zip(&numbers) {
@@ -112,13 +158,14 @@ fn every_getter_matches_chrono() {
             Getter::Bushing(b) => match b {
                 None => assert_eq!(values, &["none"], "{what}"),
                 Some(b) => {
+                    assert_eq!(numbers.len(), b.len(), "{what}");
                     for (a, c) in b.iter().zip(&numbers) {
                         close(*a, *c, NUMBER, &mut worst[0], &what);
                     }
                 }
             },
             ref f @ Getter::Force(_) => {
-                let rest_name = rest_getter(name, case);
+                let rest_name = rest_getter(name, &specs[case]);
                 let rest: f64 = rows
                     .iter()
                     .find(|r| r[0] == row[0] && r[1] == rest_name)
@@ -144,6 +191,34 @@ fn every_getter_matches_chrono() {
             }
         }
     }
+    // SAELeafspringAxle.cpp:167-168 and SAEToeBarLeafspringAxle.cpp:208-209 store "Leafspring Bushing Data" in the
+    // shackle bushing. By default the data belong to the leaf spring joints: getLeafspringBushingData gives the values
+    // that the compiled getShackleBushingData reports.
+    let mut stored = 0;
+    for row in rows
+        .iter()
+        .filter(|r| r[1] == "getShackleBushingData" && r[2] != "none")
+    {
+        let (name, text) = &cases[row[0].parse::<usize>().unwrap()];
+        let spec = SuspensionSpec::from_json(text).unwrap();
+        let Some(Getter::Bushing(Some(leaf))) = spec.getter("getLeafspringBushingData") else {
+            continue;
+        };
+        stored += 1;
+        for (a, b) in leaf.iter().zip(&row[2..]) {
+            let what = format!("{name} documented leaf spring bushing");
+            close(*a, b.parse().unwrap(), NUMBER, &mut worst[0], &what);
+        }
+        assert_ne!(
+            spec.getter("getShackleBushingData"),
+            Some(Getter::Bushing(Some(leaf))),
+            "{name}"
+        );
+    }
+    assert_eq!(stored, 2);
+    // Every case is answered, the variants included.
+    let last: usize = rows.last().unwrap()[0].parse().unwrap();
+    assert_eq!(last + 1, cases.len());
     println!(
         "{} rows; worst relative error: values {:.2e}, functors {:.2e}",
         rows.len(),

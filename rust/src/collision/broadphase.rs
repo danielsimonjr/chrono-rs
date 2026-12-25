@@ -37,6 +37,13 @@ pub enum GridType {
     FixedDensity(f64),
 }
 
+impl Default for GridType {
+    /// The grid of a new `ChBroadphase`: 10 bins per axis.
+    fn default() -> Self {
+        Self::FixedResolution([10, 10, 10])
+    }
+}
+
 /// One collision shape seen by the broadphase: its AABB, the body it belongs
 /// to (`None` for an inactive shape, `UINT_MAX` in C++) and its collision
 /// family bits and mask (`short2` of `ChCollisionData::shape_data.fam_rigid`).
@@ -95,6 +102,57 @@ fn hash_max(p: [f64; 3], inv: [f64; 3]) -> [i64; 3] {
 pub(super) fn hash_index(c: [i64; 3], bins: [u32; 3]) -> u64 {
     let b = bins.map(u64::from);
     (c[2] as u64 * b[1]) * b[0] + c[1] as u64 * b[0] + c[0] as u64
+}
+
+/// `Hash_Decode`: the bin coordinates of a bin index, the inverse of
+/// `Hash_Index`. The Z coordinate of an index beyond the grid passes the
+/// last bin, as in C++. None without bins on an axis, where C++ divides by
+/// zero.
+pub fn hash_decode(index: u64, bins: [u32; 3]) -> Option<[u64; 3]> {
+    let b = bins.map(u64::from);
+    if b.contains(&0) {
+        return None;
+    }
+    let layer = b[0] * b[1];
+    Some([index % layer % b[0], index % layer / b[0], index / layer])
+}
+
+// Compute_Grid_Resolution: bins of a box `d` that holds `count` AABBs at `k`
+// AABBs per bin.
+fn grid_resolution(count: usize, d: [f64; 3], k: f64) -> [i64; 3] {
+    let v = d[0] * d[1] * d[2];
+    let f = (k * count as f64 / v).powf(1.0 / 3.0);
+    d.map(|d| ((d * f).min(i32::MAX as f64) as i64).max(1))
+}
+
+// Number of bins, checked: three counts below 2^32 can exceed 64 bits.
+fn bin_count(bins: [i64; 3]) -> Option<u64> {
+    bins.iter()
+        .try_fold(1u64, |p, &b| p.checked_mul(u64::try_from(b).ok()?))
+}
+
+// First and last bin of an AABB given relative to the grid origin. Without
+// `quirks` a flat box on a bin boundary keeps the bin it lies in.
+fn bin_range(
+    (a, b): ([f64; 3], [f64; 3]),
+    inv: [f64; 3],
+    last: [i64; 3],
+    quirks: bool,
+) -> ([i64; 3], [i64; 3]) {
+    let mut gmin = hash_min(a, inv);
+    let mut gmax = hash_max(b, inv);
+    for i in 0..3 {
+        gmin[i] = gmin[i].clamp(0, last[i]);
+        gmax[i] = gmax[i].clamp(0, last[i]);
+        if !quirks {
+            gmax[i] = gmax[i].max(gmin[i]);
+        }
+    }
+    (gmin, gmax)
+}
+
+fn range_count((lo, hi): ([i64; 3], [i64; 3])) -> u64 {
+    (0..3).map(|i| (hi[i] - lo[i] + 1).max(0) as u64).product()
 }
 
 fn valid_vec(v: Vec3) -> bool {
@@ -218,17 +276,9 @@ pub fn grid_broadphase_bounded(
             let b = axes(b);
             [0, 1, 2].map(|i| (diag[i] / b[i]).ceil().min(i32::MAX as f64) as i64)
         }
-        GridType::FixedDensity(k) => {
-            let v = diag[0] * diag[1] * diag[2];
-            let f = (k * shapes.len() as f64 / v).powf(1.0 / 3.0);
-            [0, 1, 2].map(|i| ((diag[i] * f).min(i32::MAX as f64) as i64).max(1))
-        }
+        GridType::FixedDensity(k) => grid_resolution(shapes.len(), diag, k),
     };
-    // Three counts below 2^32 can exceed 64 bits: multiply with a check.
-    let count = bins
-        .iter()
-        .try_fold(1u64, |p, &b| p.checked_mul(u64::try_from(b).ok()?));
-    if bins.iter().any(|&b| b < 1) || count.is_none_or(|n| n > MAX_GRID_BINS) {
+    if bins.iter().any(|&b| b < 1) || bin_count(bins).is_none_or(|n| n > MAX_GRID_BINS) {
         return None;
     }
     let bins = bins.map(|b| b as u32);
@@ -247,24 +297,10 @@ pub fn grid_broadphase_bounded(
         })
         .collect();
     let last = bins.map(|b| i64::from(b) - 1);
-    let range = |index: usize| {
-        let (a, b) = offset[index];
-        let gmin = hash_min(a, inv).map(|g| g.max(0));
-        let mut gmax = hash_max(b, inv);
-        for i in 0..3 {
-            gmax[i] = gmax[i].min(last[i]);
-            if !compiled_quirks {
-                gmax[i] = gmax[i].max(gmin[i].min(last[i]));
-            }
-        }
-        (gmin, gmax)
-    };
+    let range = |index: usize| bin_range(offset[index], inv, last, compiled_quirks);
     let mut total = 0u64;
     for (index, _) in shapes.iter().enumerate().filter(|(_, s)| colliding(s)) {
-        let (gmin, gmax) = range(index);
-        total += (0..3)
-            .map(|i| (gmax[i] - gmin[i] + 1).max(0) as u64)
-            .product::<u64>();
+        total += range_count(range(index));
         if total > MAX_BIN_ENTRIES {
             return None;
         }
@@ -324,6 +360,7 @@ pub fn grid_broadphase_bounded(
             }
         }
     }
+    pairs.shrink_to_fit();
     Some(GridOutcome {
         bins_per_axis: bins,
         bin_size: vec(bin_size),
@@ -332,6 +369,104 @@ pub fn grid_broadphase_bounded(
         pairs,
         entries,
     })
+}
+
+/// Second level of the two-level grid, [`leaf_grid`]. The bins are the
+/// active bins of the first level in ascending order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LeafGrid {
+    /// Leaves of each active bin (`leaves_per_bin`).
+    pub leaves: Vec<u64>,
+    /// Shape-leaf intersections of each active bin (`leaves_intersected`).
+    pub intersections: Vec<u64>,
+    /// Leaf number, counted through all active bins, and shape of each
+    /// intersection (`leaf_number`, `leaf_shape_number`), by bin, by shape
+    /// and by the X, Y and Z of the leaf.
+    pub entries: Vec<(u64, usize)>,
+}
+
+/// The two-level broadphase functions `f_TL_Count_Leaves`,
+/// `f_TL_Count_AABB_Leaf_Intersection` and
+/// `f_TL_Write_AABB_Leaf_Intersection`: each active bin of `grid`, a result
+/// of [`grid_broadphase`] for the same shapes, splits into leaves so that
+/// `density` of its shapes fall on one, and every shape is filed under the
+/// leaves it touches. In the C++ sources the functions stand in a comment
+/// (ChCollisionUtilsBroadphase.cpp:221), so [`grid_broadphase`] works on one
+/// level. Flat boxes follow `compiled_quirks` as there.
+///
+/// None for a density that is not finite and positive, an entry of `grid`
+/// without a shape or outside its bins, more than [`MAX_GRID_BINS`] leaves
+/// or more than [`MAX_BIN_ENTRIES`] intersections.
+pub fn leaf_grid(
+    shapes: &[GridShape],
+    grid: &GridOutcome,
+    density: f64,
+    compiled_quirks: bool,
+) -> Option<LeafGrid> {
+    if !(density.is_finite() && density > 0.) {
+        return None;
+    }
+    let size = axes(grid.bin_size);
+    let origin = axes(grid.origin);
+    // The leaves of a bin along each axis, and the first and last one that a
+    // shape touches.
+    let split = |shapes_in_bin| grid_resolution(shapes_in_bin, size, density);
+    let touched = |bin: [u64; 3], res: [i64; 3], shape: &GridShape| {
+        let inv = [0, 1, 2].map(|i| res[i] as f64 / size[i]);
+        let corner = [0, 1, 2].map(|i| bin[i] as f64 * size[i]);
+        let (a, b) = (axes(shape.aabb_min), axes(shape.aabb_max));
+        let hi = [0, 1, 2].map(|i| b[i] - origin[i] - corner[i]);
+        let lo = [0, 1, 2].map(|i| (a[i] - origin[i] - corner[i]).min(hi[i]).max(0.));
+        bin_range((lo, hi), inv, res.map(|r| r - 1), compiled_quirks)
+    };
+    let bins = grid.entries.chunk_by(|a, b| a.0 == b.0).count();
+    let mut out = LeafGrid {
+        leaves: Vec::with_capacity(bins),
+        intersections: Vec::with_capacity(bins),
+        ..LeafGrid::default()
+    };
+    // First pass: the grid of each bin, checked before an entry is stored.
+    // The second pass repeats the ranges, which take more memory than the
+    // entries.
+    let (mut leaves, mut total) = (0u64, 0u64);
+    for group in grid.entries.chunk_by(|a, b| a.0 == b.0) {
+        let bin = hash_decode(group[0].0, grid.bins_per_axis)?;
+        if bin[2] >= u64::from(grid.bins_per_axis[2]) {
+            return None;
+        }
+        let res = split(group.len());
+        let count = bin_count(res)?;
+        leaves = leaves.checked_add(count).filter(|&n| n <= MAX_GRID_BINS)?;
+        let mut hits = 0;
+        for &(_, s) in group {
+            hits += range_count(touched(bin, res, shapes.get(s)?));
+            if total + hits > MAX_BIN_ENTRIES {
+                return None;
+            }
+        }
+        total += hits;
+        out.leaves.push(count);
+        out.intersections.push(hits);
+    }
+    out.entries.reserve_exact(total as usize);
+    let mut first = 0;
+    for (group, count) in grid.entries.chunk_by(|a, b| a.0 == b.0).zip(&out.leaves) {
+        let bin = hash_decode(group[0].0, grid.bins_per_axis)?;
+        let res = split(group.len());
+        for &(_, s) in group {
+            let (lo, hi) = touched(bin, res, &shapes[s]);
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        let leaf = first + hash_index([x, y, z], res.map(|r| r as u32));
+                        out.entries.push((leaf, s));
+                    }
+                }
+            }
+        }
+        first += count;
+    }
+    Some(out)
 }
 
 #[cfg(test)]

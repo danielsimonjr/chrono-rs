@@ -19,5 +19,5 @@ GetStart()	75	rust/src/integral.rs Integral::start	createIntegral.settings().sta
 GetEnd()	78	rust/src/integral.rs Integral::end	createIntegral.settings().end	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Current upper bound including pending Setup.
 SetIntegrandFunction(std::shared_ptr<ChFunction> integrand_fun)	81	rust/src/integral.rs LinkedIntegral::set_integrand	createIntegral.setIntegrand	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Replace linked derivative while preserving the old table.
 GetIntegrandFunction()	84	rust/src/integral.rs LinkedIntegral::integrand	createIntegral.integrand	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Current operand identity and order checked throughout.
-ArchiveOut(ChArchiveOut& archive_out)	87	missing	missing	missing — No Chrono serialization of linked integral graphs.
-ArchiveIn(ChArchiveIn& archive_in)	90	missing	missing	missing — No Chrono import of linked integral graphs.
+ArchiveOut(ChArchiveOut& archive_out)	87	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::write_json, FunctionLaw::write_binary	loadFunctionArchive law.json	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The text and the stream of the compiled class, byte for byte.
+ArchiveIn(ChArchiveIn& archive_in)	90	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::read_json, FunctionLaw::read_binary	loadFunctionArchive	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The compiled text and stream, sampled as the compiled object.

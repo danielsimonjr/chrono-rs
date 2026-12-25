@@ -11,11 +11,11 @@ GetOrder()	61	rust/src/spline_function.rs BSpline::degree	createBSplineFunction	
 GetControlPoints()	64	rust/src/spline_function.rs BSpline::control_points	createBSplineFunction.controlPoints	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Compared per row.
 GetControlPointsAbscissae()	69	rust/src/spline_function.rs BSpline::abscissae	createBSplineFunction.abscissae	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Compared per row.
 GetKnots()	72	rust/src/spline_function.rs BSpline::knots	createBSplineFunction.knots	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Uniform and custom knots.
-GetBasisTool()	75	rust/src/spline_function.rs BSpline::basis	missing	rust/tests/core_function_law.rs — The basis of the degree and knots.
+GetBasisTool()	75	rust/src/spline_function.rs BSpline::basis	createBSplineFunction curve.basisTool	rust/tests/core_function_law.rs + rust/tests/core_bspline.mjs — The basis of the degree and knots; its weights give the reference values.
 GetVal(double x)	78	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 0.
 GetDer(double x)	81	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 1.
 GetDer2(double x)	84	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 2.
 GetDer3(double x)	87	rust/src/spline_function.rs BSpline::evaluate	createBSplineFunction.evaluate	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Order 3.
 ApplyInterpolationConstraints(int p, const ChVectorDynamic<>& x_interp, const ChVectorDynamic<>& y_dN_interp, const ChVectorDynamic<int> der_order, ChVectorDynamic<>* knots = 0)	91	rust/src/spline_function.rs BSpline::interpolate	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Square constraint systems only; up to 4096 rows.
-ArchiveOut(ChArchiveOut& archive_out)	99	missing	missing	missing — No archive reader or writer for this class.
-ArchiveIn(ChArchiveIn& archive_in)	102	missing	missing	missing — No archive reader or writer for this class.
+ArchiveOut(ChArchiveOut& archive_out)	99	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::write_json, FunctionLaw::write_binary	loadFunctionArchive law.json	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The text and the stream of the compiled class, byte for byte. The compiled class has no default constructor and cannot be read.
+ArchiveIn(ChArchiveIn& archive_in)	102	rust/src/chrono_archive/functions/law_archive.rs FunctionLaw::read_json, FunctionLaw::read_binary	loadFunctionArchive	rust/tests/archive_functions.rs + rust/tests/archive_functions.mjs — The compiled text and stream, sampled as the compiled object. The compiled class has no default constructor and cannot be read.

@@ -8,7 +8,7 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const [ASSEMBLY, DT] = [1e-9, 1e-3];
-const bounds = { position: 1e-6, velocity: 1e-3, force: 0.1 };
+const bounds = { position: 1e-7, velocity: 1e-4, force: 0.05 };
 const LOADS = [0, 2000, -1000, 3500];
 
 const families = {
@@ -28,18 +28,18 @@ const families = {
         "MAN/suspension/MAN_10t_Front2SolidThreeLinkAxle.json", "MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json",
         "truck/json/truck_FrontSolidThreeLinkAxle.json"],
     solid: ["generic/suspension/SolidAxle.json"],
-    generic: ["generic/suspension/HendricksonPRIMAXX.json"],
+    generic: ["generic/suspension/HendricksonPRIMAXX.json", "variant:primaxx-tierod-body", "variant:primaxx-bushings"],
     double: ["generic/suspension/DoubleWishbone.json", "generic/suspension/DoubleWishboneCurve.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json", "hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneRear.json", "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json", "variant:wishbone-products", "variant:vehicle-frame"],
-    strut: ["generic/suspension/MacPhersonStrut.json"],
+    strut: ["generic/suspension/MacPhersonStrut.json", "variant:strut-tierod-body", "variant:strut-bushings"],
     // A null entry is a data file of the table that only the native replay checks (axle_replay.rs explains why).
-    single: [null, "variant:arm-level"],
-    multilink: [null, null, "variant:univ-unit"],
-    three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json"],
-    semi: ["generic/suspension/SemiTrailingArm.json"],
-    unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null],
+    single: [null, "variant:arm-level", "variant:single-tierod-body", "variant:single-bushings"],
+    multilink: [null, null, "variant:univ-unit", "variant:multilink-tierod-body", "variant:multilink-bushings"],
+    three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json", "variant:three-bushings"],
+    semi: ["generic/suspension/SemiTrailingArm.json", "variant:semi-bushing"],
+    unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null, "variant:tierod-bushing"],
     arb: [
         "generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json",
@@ -49,11 +49,28 @@ const families = {
 // WheeledTrailer files on the fixed HMMWV chassis. "fifth:" replaces the connector by a fifth wheel.
 families["trailer-hitch"] = ["trailer:ultra_tow/UT_Trailer.json", "trailer:utv_trailer/UTV_Trailer.json"];
 families["trailer-fifth"] = ["trailer:fifth:ultra_tow/UT_Trailer.json", "trailer:fifth:utv_trailer/UTV_Trailer.json"];
-// Data files with one text replacement, as in the VARIANT table of axle-assembly.sh: [source, old text, new text].
+// Data files with text replacements, as in the VARIANT table of axle-assembly.sh: [source, old text, new text, ...]. Each
+// pair replaces every occurrence of its old text, in order.
 const variants = {
     "arm-level": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]'],
     "univ-unit": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'],
     "wishbone-products": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Products of Inertia": [ 0, 0, 0 ]', '"Products of Inertia": [ 0.005, -0.004, 0.003 ]'],
+    "semi-bushing": ["generic/suspension/SemiTrailingArm.json", '"Location Spindle":         [0.0, 0.9, 0.0]',
+        '"Location Spindle": [0.0, 0.9, 0.0], "Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 800, "Damping Rotational": 40 } }',
+        '"Damping Coefficient":      20000.000', '"Damping Coefficient":      1500.000'],
+    "tierod-bushing": ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", '"Inertia": [ 0.05, 0.05, 0.5 ],',
+        '"Inertia": [ 0.05, 0.05, 0.5 ], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },'],
+    "strut-tierod-body": ["generic/suspension/MacPhersonStrut.json", '"Location Chassis":         [-0.300, 0.520, -0.059],', '"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.04, 0.002], "Location Chassis": [-0.300, 0.520, -0.059],'],
+    "multilink-tierod-body": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]', '"Location Chassis":             [-0.257, 0.320, -0.116],', '"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.035, 0.0018], "Location Chassis": [-0.257, 0.320, -0.116],'],
+    "multilink-bushings": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]', '"Location Chassis":             [-0.257, 0.320, -0.116],', '"Mass": 2.2, "Radius": 0.014, "Inertia": [0.035, 0.035, 0.0018], "Bushing Data": { "Stiffness Linear": 6e7, "Damping Linear": 3e4, "Stiffness Rotational": 9e4, "Damping Rotational": 450, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 600, "Damping Rotational": 35 } }, "Location Chassis": [-0.257, 0.320, -0.116],'],
+    "single-tierod-body": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]', '"Location Chassis": [ -0.05, 0.21, 0.08 ],', '"Mass": 1.4, "Radius": 0.012, "Inertia": [0.012, 0.012, 0.0009], "Location Chassis": [ -0.05, 0.21, 0.08 ],'],
+    "single-bushings": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]', '"Location Chassis": [ -0.05, 0.21, 0.08 ],', '"Mass": 1.4, "Radius": 0.012, "Inertia": [0.012, 0.012, 0.0009], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Location Chassis": [ -0.05, 0.21, 0.08 ],', '"Products of Inertia": [ 0, 0, 0 ]', '"Products of Inertia": [ 0.0012, -0.0008, 0.0005 ]', '"Location Chassis": [ 0, 0.06, 0 ],', '"Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Location Chassis": [ 0, 0.06, 0 ],'],
+    "primaxx-tierod-body": ["generic/suspension/HendricksonPRIMAXX.json", '"Location Chassis": [ -0.091, 0.400, -0.079 ],', '"Mass": 3.1, "Radius": 0.018, "Inertia": [0.07, 0.07, 0.003], "Location Chassis": [ -0.091, 0.400, -0.079 ],'],
+    "primaxx-bushings": ["generic/suspension/HendricksonPRIMAXX.json", '"Location Chassis": [ -0.091, 0.400, -0.079 ],', '"Mass": 3.1, "Radius": 0.018, "Inertia": [0.07, 0.07, 0.003], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Location Chassis": [ -0.091, 0.400, -0.079 ],'],
+    "three-bushings": ["generic/suspension/ThreeLinkIRS.json", '"Location Spindle":         [0.0, 0.9, 0.0]', '"Bushing Data Chassis": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Location Spindle":         [0.0, 0.9, 0.0]', '"Location Arm":             [-0.1, 0.9, 0.1],', '"Bushing Data Arm": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Bushing Data Chassis": { "Stiffness Linear": 6e7, "Damping Linear": 3e4, "Stiffness Rotational": 9e4, "Damping Rotational": 450, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 600, "Damping Rotational": 35 } }, "Location Arm":             [-0.1, 0.9, 0.1],', '"Location Arm":             [-0.1, 0.9, 0.0],', '"Bushing Data Arm": { "Stiffness Linear": 5.5e7, "Damping Linear": 2.7e4, "Stiffness Rotational": 8.5e4, "Damping Rotational": 420, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 550, "Damping Rotational": 32 } }, "Bushing Data Chassis": { "Stiffness Linear": 6.5e7, "Damping Linear": 3.2e4, "Stiffness Rotational": 9.5e4, "Damping Rotational": 470, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 650, "Damping Rotational": 38 } }, "Location Arm":             [-0.1, 0.9, 0.0],'],
+    "strut-bushings": ["generic/suspension/MacPhersonStrut.json", '"Location Chassis":         [-0.300, 0.520, -0.059],', '"Mass": 2.5, "Radius": 0.015, "Inertia": [0.04, 0.04, 0.002], "Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } }, "Location Chassis": [-0.300, 0.520, -0.059],', '"Location Chassis Front":   [0.220, 0.520, -0.156],', '"Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Location Chassis Front": [0.220, 0.520, -0.156],'],
+    "sae-bushings": ["uaz/suspension/UAZBUS_RearSAELeafspringAxle.json", '"Stiffness Bias":                             1,', '"Stiffness Bias": 1, "Shackle Bushing Data": { "Stiffness Linear": 3e7, "Damping Linear": 1.5e4, "Stiffness Rotational": 6e4, "Damping Rotational": 300, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 400, "Damping Rotational": 20 } }, "Clamp Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Leafspring Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },', '"Lateral Stiffness":           1026438.85771329', '"Lateral Stiffness": 1e5', '[0.000532413, 0.000655461, 0.0011722]', '[1, 1, 1]'],
+    "sae-toebar-bushings": ["uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json", '"Stiffness Bias":                             1,', '"Stiffness Bias": 1, "Shackle Bushing Data": { "Stiffness Linear": 3e7, "Damping Linear": 1.5e4, "Stiffness Rotational": 6e4, "Damping Rotational": 300, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 400, "Damping Rotational": 20 } }, "Clamp Bushing Data": { "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }, "Leafspring Bushing Data": { "Stiffness Linear": 5e7, "Damping Linear": 2.5e4, "Stiffness Rotational": 8e4, "Damping Rotational": 400, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 500, "Damping Rotational": 30 } },', '"Lateral Stiffness":           947482.0', '"Lateral Stiffness": 1e5', '[0.000532413, 0.000655461, 0.0011722]', '[1, 1, 1]'],
     "vehicle-frame": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Vehicle-Frame Inertia": false', '"Vehicle-Frame Inertia": true'],
 };
 const tables = {
@@ -127,16 +144,18 @@ async function trailerStand(spec, read) {
     return { system, world, axle: trailer.axles[0].axle, scale: 1, rear: trailer.chassis.body, brakes };
 }
 
-async function stand(spec) {
+async function stand(spec, spin = [4, -6]) {
     const read = name => readFile(new URL("../../data/vehicle/" + name, import.meta.url), "utf8");
     if (spec.startsWith("trailer:")) return trailerStand(spec, read);
     const [file, barFile] = spec.split("+");
     let json;
     if (file.startsWith("variant:")) {
-        const [source, old, replacement] = variants[file.slice(8)];
+        const [source, ...pairs] = variants[file.slice(8)];
         json = await read(source);
-        assert.ok(json.includes(old), `${file}: nothing to replace`);
-        json = json.replace(old, replacement);
+        for (let k = 0; k < pairs.length; k += 2) {
+            assert.ok(json.includes(pairs[k]), `${file}: nothing to replace`);
+            json = json.replaceAll(pairs[k], () => pairs[k + 1]);
+        }
     } else json = await read(file);
     const template = json.match(/"Template"\s*:\s*"([^"]+)"/)[1];
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
@@ -144,7 +163,10 @@ async function stand(spec) {
     world.setJointSolver("bb");
     const chassis = world.addBody({ mass: 2000, position, fixed: true });
     world.setOrientation(chassis, orientation);
-    const axle = system[methods[template]](chassis, json, [1.3, 0, 0.05], [4, -6]);
+    // SAELeafspringAxle::Create stores "Leafspring Bushing Data" in the shackle bushings: the compiled quirks of addSuspension.
+    const axle = file.startsWith("variant:sae-")
+        ? system.addSuspension(chassis, json, [1.3, 0, 0.05], spin, undefined, { compiledQuirks: true })
+        : system[methods[template]](chassis, json, [1.3, 0, 0.05], spin);
     if (barFile) {
         const supports = file.includes("Reduced") ? axle.uprights : axle.lower;
         world.addAntirollBar(chassis, supports, await read(barFile), [1.4, 0, -0.1]);
@@ -290,6 +312,62 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
 
 let total = 0;
 for (const [family, files] of Object.entries(families)) total += await replay(family, files);
+
+// Every template with bushing data, restarted from the compiled state of each row (axle_replay.rs). Each window installs a new
+// axle whose spins give the axle shafts their speeds, sets the body states and steps to the next row.
+{
+    const files = ["tierod-bushing", "semi-bushing", "strut-bushings", "multilink-bushings", "single-bushings",
+        "primaxx-bushings", "three-bushings", "sae-bushings", "sae-toebar-bushings"].map(name => `variant:${name}`);
+    const table = (await readFile(new URL("axle-restart.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(table.at(-1)[0] + 1, files.length);
+    total += table.length;
+    const limit = { position: 1e-6, velocity: 1e-4 };
+    for (const [index, file] of files.entries()) {
+        const rows = table.filter(r => r[0] === index);
+        const parts = rows.filter(r => r[1] === 1);
+        const states = rows.filter(r => r[1] === 6);
+        assert.equal(states.length, 9);
+        let bodies;
+        for (let w = 0; w + 1 < states.length; w++) {
+            const [from, to] = [states[w], states[w + 1]];
+            context = `${file} steps ${from[2]} to ${to[2]}`;
+            // The speed of an axle shaft (ChShaftBodyRotation) is opposite to the spin of its spindle.
+            const s = await stand(file, from.slice(5, 7).map(v => -v));
+            // The first window starts at the assembly: its spinning spindles tell apart bodies with one center of mass. The
+            // later axles have the same body IDs.
+            if (w === 0) {
+                const free = bodyStates(s.world).map((state, id) => ({ id, ...state })).slice(1);
+                assert.equal(free.length, parts.length);
+                bodies = parts.map((row, i) => {
+                    const spin = from.slice(17 + 13 * i, 20 + 13 * i);
+                    const k = free.findIndex(b => Math.hypot(...b.position.map((v, j) => v - row[3 + j])) < 1e-9
+                        && Math.hypot(...b.angularVelocity.map((v, j) => v - spin[j])) < 1e-9);
+                    assert.ok(k >= 0, `${context}: a body for each row`);
+                    const [b] = free.splice(k, 1);
+                    // The turn from the Chrono axes to the principal axes that a body with products of inertia has here.
+                    return { id: b.id, turn: qmul(qconj(row.slice(6, 10)), b.orientation) };
+                });
+            }
+            bodies.forEach(({ id, turn }, k) => {
+                const v = from.slice(7 + 13 * k, 20 + 13 * k);
+                s.world.setPosition(id, v.slice(0, 3));
+                s.world.setOrientation(id, qmul(v.slice(3, 7), turn));
+                s.world.setVelocity(id, v.slice(7, 10));
+                s.world.setAngularVelocity(id, v.slice(10, 13));
+            });
+            for (let k = 0; k < 20; k++) step(s, from[4]);
+            bodies.forEach(({ id, turn }, k) => {
+                const v = to.slice(7 + 13 * k, 20 + 13 * k), b = s.world.state(id);
+                check("restarted position", Math.hypot(...b.position.map((x, j) => x - v[j])), limit.position);
+                check("restarted rotation", rotationError(b.orientation, qmul(v.slice(3, 7), turn)), limit.position);
+                check("restarted velocity", Math.hypot(...b.velocity.map((x, j) => x - v[7 + j])), limit.velocity);
+                check("restarted angular velocity",
+                    Math.hypot(...b.angularVelocity.map((x, j) => x - v[10 + j])), limit.velocity);
+            });
+        }
+    }
+}
 
 // The VW van arm diverges in Chrono and in Rust alike (axle_replay.rs): both reach speeds above 20 m/s within 10 steps.
 {

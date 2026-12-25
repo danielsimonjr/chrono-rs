@@ -21,6 +21,7 @@ use super::model::{
     MAX_ELEMENTS, MAX_FACTOR_ENTRIES, MAX_NODES,
 };
 use super::node_field::{free_offsets, FieldData, FieldKind};
+use super::visual::AuxiliaryData;
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
@@ -50,10 +51,30 @@ pub enum TemperatureLink {
 
 impl TemperatureLink {
     // Constrained nodes with their Jacobian entries, and the offset at t.
-    fn terms(&self, t: f64) -> ([(usize, f64); 2], usize, f64) {
+    pub(super) fn terms(&self, t: f64) -> ([(usize, f64); 2], usize, f64) {
         match *self {
             Self::Node { node, offset, rate } => ([(node, 1.), (node, 0.)], 1, offset + rate * t),
             Self::Pair { a, b, offset, rate } => ([(a, 1.), (b, -1.)], 2, offset + rate * t),
+        }
+    }
+
+    /// The offset at time 0 and its rate.
+    pub fn offset(&self) -> (f64, f64) {
+        match *self {
+            Self::Node { offset, rate, .. } | Self::Pair { offset, rate, .. } => (offset, rate),
+        }
+    }
+
+    /// GetConstraintViolation at time `t` from `value`, the state of the
+    /// node or the difference of the states of a pair: value − offset. The
+    /// pair of the class adds the offset instead (ChLinkFieldNode.cpp:277,
+    /// against the − offset its IntLoadConstraint_C solves);
+    /// `compiled_quirks` repeats that.
+    pub fn violation(&self, value: f64, t: f64, compiled_quirks: bool) -> f64 {
+        let (_, _, target) = self.terms(t);
+        match self {
+            Self::Pair { .. } if compiled_quirks => value + target,
+            _ => value - target,
         }
     }
 }
@@ -162,11 +183,8 @@ impl ThermalModel {
     pub fn add_link(&mut self, link: TemperatureLink) -> Result<usize, Error> {
         let (terms, count, _) = link.terms(0.);
         let free = |n: usize| self.fixed.get(n) == Some(&false);
-        let finite = match link {
-            TemperatureLink::Node { offset, rate, .. }
-            | TemperatureLink::Pair { offset, rate, .. } => offset.is_finite() && rate.is_finite(),
-        };
-        if !finite
+        let (offset, rate) = link.offset();
+        if !(offset.is_finite() && rate.is_finite())
             || !terms[..count].iter().all(|&(n, _)| free(n))
             || (count == 2 && terms[0].0 == terms[1].0)
             || self.links.len() >= MAX_LINKS
@@ -193,21 +211,17 @@ impl ThermalModel {
     }
 
     /// GetConstraintViolation of a link at the current temperatures and
-    /// time: T − offset, or T(a) − T(b) − offset for a pair. The pair of the
-    /// class adds the offset instead (ChLinkFieldNode.cpp:277, against the
-    /// − offset its IntLoadConstraint_C solves), so a satisfied pair with
-    /// offset 4 reports 8; `compiled_quirks` repeats that.
+    /// time ([TemperatureLink::violation]): T − offset, or T(a) − T(b) −
+    /// offset for a pair, where a satisfied pair with offset 4 reports 8
+    /// with `compiled_quirks`.
     pub fn link_violation(&self, link: usize, compiled_quirks: bool) -> Option<f64> {
         let link = self.links.get(link)?;
-        let (terms, count, target) = link.terms(self.time);
+        let (terms, count, _) = link.terms(self.time);
         let value: f64 = terms[..count]
             .iter()
             .map(|&(n, q)| q * self.temperatures[n])
             .sum();
-        Some(match link {
-            TemperatureLink::Pair { .. } if compiled_quirks => value + target,
-            _ => value - target,
-        })
+        Some(link.violation(value, self.time, compiled_quirks))
     }
 
     pub fn material(&self) -> &ThermalMaterial {
@@ -848,6 +862,22 @@ impl FieldModel for ThermalModel {
             _ => false,
         }
     }
+    fn node_reference(&self, node: usize) -> Option<Vec3> {
+        self.reference.get(node).copied()
+    }
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        let e = self.elements.get(id).filter(|e| !e.removed)?;
+        Some(e.order.unwrap_or(e.shape.default_order()))
+    }
+    /// ChFieldDataAuxiliaryThermal.
+    fn auxiliary_data(&self, id: usize) -> Result<Vec<AuxiliaryData>, Error> {
+        let all = self.heat_flux_points(id).transpose()?.unwrap_or_default();
+        let one = |q| AuxiliaryData {
+            tensors: None,
+            heat_flux: Some(q),
+        };
+        Ok(all.into_iter().map(one).collect())
+    }
     fn model_nodes(&self) -> usize {
         self.reference.len()
     }
@@ -885,6 +915,20 @@ impl FieldModel for ThermoDeformationModel {
             return false;
         }
         self.heat.remove_element(id) && self.mechanics.remove_element(id)
+    }
+    fn node_reference(&self, node: usize) -> Option<Vec3> {
+        self.heat.node_reference(node)
+    }
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        self.heat.quadrature_order(id)
+    }
+    /// ChFieldDataAuxiliaryThermoDeformation.
+    fn auxiliary_data(&self, id: usize) -> Result<Vec<AuxiliaryData>, Error> {
+        let mut all = self.mechanics.auxiliary_data(id)?;
+        for (d, q) in all.iter_mut().zip(self.heat.auxiliary_data(id)?) {
+            d.heat_flux = q.heat_flux;
+        }
+        Ok(all)
     }
     fn model_nodes(&self) -> usize {
         self.heat.model_nodes()

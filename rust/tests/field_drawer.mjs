@@ -3,8 +3,8 @@
 // through WebAssembly with createFieldDrawer, as field_drawer.rs does
 // natively, in the element order of row 1 of each case. Tolerance,
 // declared before the comparison: indices exact, positions, normals and
-// properties 1e-14 absolute.
-const TOLERANCE = 1e-14;
+// properties 4e-15 absolute (measured 4.4e-16).
+const TOLERANCE = 4e-15;
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createFieldDrawer } from "../web/chrono.mjs";
@@ -69,10 +69,11 @@ assert.equal(big.vertices.length, 16000);
 assert.throws(() => drawer.build({ nodes: blockNodes, elements: [...stacked, hexa[0]] }));
 const four = Array.from({ length: 4001 }, (_, k) => ({ reference: [k, 0, 0], pos: [k, 0, 0], vel: [0, 0, 0] }));
 assert.throws(() => drawer.build({ nodes: four, elements: [] }));
-const raw = [4001, ...four.flatMap(() => [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0, 0, 0, 0, 0];
+const raw = [4001, ...four.flatMap(() => new Array(10).fill(0)), ...new Array(12).fill(0)];
+raw[raw.length - 5] = -1;
 const bytes = new Uint8Array(Float64Array.from(raw).buffer);
 const off = exports.input_buffer(bytes.length) >>> 0;
 new Uint8Array(memory.buffer, off, bytes.length).set(bytes);
-assert.equal(exports.field_drawer_query(), 0);
+assert.equal(exports.field_drawer_query(2, 0, 0), 0);
 assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`field_drawer: ${rows.length} rows, largest error ${worst.toExponential(1)}`);

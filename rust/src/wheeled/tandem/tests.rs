@@ -86,7 +86,7 @@ fn three_struts_mount_at_their_own_origins_and_drive_only_the_first_two_axles() 
             panic!()
         };
         for (j, sign) in [1., -1.].into_iter().enumerate() {
-            let Joint::DistanceAt { a, b, .. } = world.joints[axle.tierods[j]] else {
+            let Joint::DistanceAt { a, b, .. } = world.joints[axle.tierods[j].unwrap()] else {
                 panic!()
             };
             assert_eq!(a, if i == 0 { arm.link } else { car.chassis.body });
@@ -128,7 +128,7 @@ fn two_front_axles_can_share_a_rack_or_use_distinct_actuators() {
                 a,
                 b,
                 local_a,
-                rotation: Rotation::Free,
+                rotation: Rotation::LockSpherical { .. },
                 ..
             } = world.joints[axle.draglink_ball]
             else {

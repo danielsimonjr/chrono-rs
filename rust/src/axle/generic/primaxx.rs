@@ -3,7 +3,7 @@
 //! C++ assembly, including the unconnected transverse beam.
 use super::{Component, Connection, GenericSpec, Kind, Pivot, Spindle, Spring, Target};
 use crate::{
-    axle::{mirror, shapes::PrimaxxPoints, Upright},
+    axle::{mirror, shapes::PrimaxxPoints, TierodSpec, Upright},
     math::{Frame, Quat, Vec3},
     tsda::ForceLaw,
     vehicle_json::Object,
@@ -122,8 +122,20 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
         || !lower.only_keys(&[
             "Mass", "COM", "Inertia", "Radius", CHASSIS, HOUSING, TRANSVERSE,
         ])
-        || !tierod.only_keys(&["Location Chassis", "Location Knuckle"])
+        || !tierod.only_keys(&[
+            "Location Chassis",
+            "Location Knuckle",
+            "Mass",
+            "Radius",
+            "Inertia",
+            "Bushing Data",
+        ])
     {
+        return None;
+    }
+    // HendricksonPRIMAXX::Create reads the "Bushing Data" of a tie rod body only.
+    let (tierod_body, tierod_bushing) = TierodSpec::body_from_object(tierod)?;
+    if tierod_body.is_some_and(|b| !b.valid_body()) || tierod_bushing.is_some_and(|b| !b.valid()) {
         return None;
     }
 
@@ -175,12 +187,15 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
             upper: knuckle.vector(UPPER)?,
             lower: knuckle.vector(LOWER)?,
             tierod: tie[1],
+            tierod_chassis: tie[0],
             rod_chassis: rod.vector(CHASSIS)?,
             rod_housing: rod.vector(HOUSING)?,
             beam_chassis: lower.vector(CHASSIS)?,
             beam_housing: lower.vector(HOUSING)?,
             beam_transverse: lower.vector(TRANSVERSE)?,
         }),
+        tierod_body,
+        tierod_bushing,
     };
     let axle_body = Target::Body(0);
     // Both chassis pivots on both sides use chassis rotation times Rx(pi/2).
@@ -214,6 +229,7 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
                 kind,
                 frame,
                 bushing: None,
+                world_axes: false,
             },
         };
         spec.joints.extend([
@@ -243,11 +259,55 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
                 Frame::new(lc, hinge),
             ),
         ]);
-        spec.distances.push(Connection {
-            key: Default::default(),
-            ends: [Target::SteeringOrChassis, knuckle_body],
-            element: tie.map(point),
-        });
+        if let Some(body) = tierod_body {
+            // ChHendricksonPRIMAXX.cpp:298-324: the body has Z along the rod and X in the plane of the rod and chassis
+            // X; a spherical joint on the world axes joins it to the knuckle and a universal joint on the body axes to
+            // the steering link or chassis, both bushings with the tie rod bushing data.
+            let [inboard, outboard] = tie.map(point);
+            let z = unit(outboard - inboard)?;
+            let y = unit(z.cross(Vec3::X))?;
+            let rotation = Quat::from_axes(y.cross(z), y, z);
+            let rod_body = Target::Body(spec.bodies.len());
+            spec.bodies.push(Component {
+                key: Default::default(),
+                shapes: Vec::new(),
+                frame: Frame::new((inboard + outboard) * 0.5, rotation),
+                mass: body.mass,
+                inertia: body.inertia,
+            });
+            let pivot = |a, b, kind, frame, world_axes| Connection {
+                key: Default::default(),
+                ends: [a, b],
+                element: Pivot {
+                    kind,
+                    frame,
+                    bushing: tierod_bushing,
+                    world_axes,
+                },
+            };
+            spec.joints.extend([
+                pivot(
+                    knuckle_body,
+                    rod_body,
+                    Kind::Spherical,
+                    Frame::new(outboard, Quat::IDENTITY),
+                    true,
+                ),
+                pivot(
+                    Target::SteeringOrChassis,
+                    rod_body,
+                    Kind::Universal,
+                    Frame::new(inboard, rotation),
+                    false,
+                ),
+            ]);
+        } else {
+            spec.distances.push(Connection {
+                key: Default::default(),
+                ends: [Target::SteeringOrChassis, knuckle_body],
+                element: tie.map(point),
+            });
+        }
         // ChHendricksonPRIMAXX::ReportSuspensionForce lists ShockLB, then ShockAH.
         for (mut spring, name) in shocks.clone().into_iter().zip(["ShockAH", "ShockLB"]).rev() {
             spring.points = spring.points.map(point);

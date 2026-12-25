@@ -348,3 +348,41 @@ fn pins_have_the_joints_of_connect() {
     parts.description.shoes.bushing = None;
     assert!(build(&parts, true).is_none());
 }
+
+// ChTrackShoeDoublePin::Construct, Connect, Connect1 and Connect2 through TrackAssembly::install
+// on a bare chassis: one or two connector bodies follow each shoe, as in the rig, and the rig
+// gives the connector bodies GetSprocketContactMaterial (DoublePinShoeSpec::connector_material,
+// stored at f32 friction and restitution as ChContactMaterialData::CreateMaterial does).
+#[test]
+fn installed_connectors_and_their_material() {
+    use chrono_rs::{
+        driveline::track::TrackAssembly,
+        physics::{Body, System},
+    };
+    for two in [false, true] {
+        let parts = parts(two);
+        let TrackShoe::DoublePin(shoe) = &parts.shoe else {
+            panic!()
+        };
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
+        chassis.fixed = true;
+        let chassis = world.add_body(chassis);
+        let a = TrackAssembly::install(&mut world, &parts, chassis, Vec3::ZERO, true, 0).unwrap();
+        assert_eq!(shoe.shoe.topology == DoublePinTopology::TwoConnectors, two);
+        let width = if two { 2 } else { 1 };
+        assert_eq!(a.shoes.len(), 63);
+        assert!(a.connectors.iter().all(|c| c.len() == width));
+        let rig = rig(two);
+        let f = |v: Option<f64>| v.map(|v| f64::from(v as f32));
+        for &c in rig.assembly.connectors.iter().flatten() {
+            let m = rig.world.body(c).unwrap().material;
+            assert_eq!(m.friction, f(shoe.connector_material.friction));
+            assert_eq!(m.restitution, f(shoe.connector_material.restitution));
+        }
+        let count = world.bodies().len();
+        let nan = Vec3::new(f64::NAN, 0., 0.);
+        assert!(TrackAssembly::install(&mut world, &parts, chassis, nan, true, 0).is_none());
+        assert_eq!(world.bodies().len(), count);
+    }
+}
