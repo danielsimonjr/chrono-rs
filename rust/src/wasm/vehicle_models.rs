@@ -167,24 +167,6 @@ fn visuals(bodies: &[Vec<crate::vehicle_models::tracked::ModelShape>]) -> String
     )
 }
 
-/// [crate::vehicle_models::tire_output::tire_plots] of the class, directory and
-/// part name in INPUT, separated by NUL. Replaces INPUT with the file name, a
-/// NUL and the script and returns the length in bytes, or -1 for a class
-/// without plots, a name that is too long or another number of fields.
-#[no_mangle]
-pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
-    output(INPUT.with_borrow(|bytes| {
-        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
-        let (class, dirname, name) = (fields.next()?, fields.next()?, fields.next()?);
-        if fields.next().is_some() {
-            return None;
-        }
-        let plots =
-            crate::vehicle_models::tire_output::tire_plots(class, dirname, name, compiled_quirks)?;
-        Some(format!("{}\0{}", plots.path, plots.script))
-    }))
-}
-
 /// The description of the tire class named in INPUT with the contact mesh of
 /// `use_mesh`, see [crate::vehicle_models::tire_output::tire_visual]: a JSON
 /// `RigidTire` with "Contact Mesh". Replaces INPUT and returns the length in
@@ -210,6 +192,40 @@ pub extern "C" fn vehicle_model_feda_pac02_file(pressure: f64) -> i32 {
 #[no_mangle]
 pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
     output(crate::vehicle_models::feda::pac02_json(pressure))
+}
+
+/// [crate::vehicle_models::feda::suspension_json]: replaces INPUT with the description of the front or `rear` double
+/// wishbone of the FEDA for a ride height and a damper mode and returns its length in bytes, or -1 for another damper
+/// mode than 2 and 3.
+#[no_mangle]
+pub extern "C" fn vehicle_model_feda_suspension_json(
+    rear: bool,
+    ride_height: i32,
+    damper_mode: i32,
+) -> i32 {
+    use crate::vehicle_models::feda::{suspension_json, Axle};
+    let axle = if rear { Axle::Rear } else { Axle::Front };
+    output(suspension_json(axle, ride_height, damper_mode))
+}
+
+/// [crate::vehicle_models::plots::characteristic_plots] of the class named in the NUL-separated INPUT, before the
+/// directory and the part name. Replaces INPUT with the path, NUL and the script and returns the length in bytes, or -1
+/// for another class or invalid input.
+#[no_mangle]
+pub extern "C" fn vehicle_model_tire_plots(compiled_quirks: bool) -> i32 {
+    let input = INPUT.with_borrow(|bytes| {
+        // A class name, a directory and a part name of at most 1024 bytes each, and two separators.
+        (bytes.len() <= 3 * 1024 + 2).then(|| std::str::from_utf8(bytes).map(str::to_owned).ok())?
+    });
+    let plot = input.and_then(|input| {
+        let mut fields = input.split('\0');
+        let (class, directory, part) = (fields.next()?, fields.next()?, fields.next()?);
+        if fields.next().is_some() {
+            return None;
+        }
+        crate::vehicle_models::plots::characteristic_plots(class, directory, part, compiled_quirks)
+    });
+    output(plot.map(|p| format!("{}\0{}", p.path, p.script)))
 }
 
 /// [crate::vehicle_models::wrapper::VehicleModel]: build the wrapper named

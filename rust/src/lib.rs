@@ -76,6 +76,7 @@ pub mod hmmwv;
 pub mod hydraulic;
 pub mod image;
 pub mod industrial_arm;
+pub mod industrial_kinematics;
 pub mod integral;
 pub mod joint_trajectory;
 pub mod joints;

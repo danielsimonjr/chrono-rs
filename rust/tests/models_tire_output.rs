@@ -12,7 +12,8 @@ use chrono_rs::{
     mbs_yaml::utils::VisualizationType,
     vehicle_models::{
         json,
-        tire_output::{mesh_tire_json, tire_plots, tire_visual, MAX_PLOT_NAME},
+        plots::characteristic_plots,
+        tire_output::{mesh_tire_json, tire_visual},
     },
     wheel::{RigidTire, Side, SpindleShape, SpindleVisual},
 };
@@ -174,11 +175,11 @@ fn characteristic_plots_match_the_compiled_classes() {
     for section in file.split("== ").skip(1) {
         let (head, text) = section.split_once('\n').unwrap();
         let (class, name) = head.split_once(' ').unwrap();
-        let compiled = tire_plots(class, "out", "FL", true).unwrap();
+        let compiled = characteristic_plots(class, "out", "FL", true).unwrap();
         assert_eq!(compiled.path, format!("out/{name}"));
         same_script(&compiled.script, text);
         // The documented script of either template has data and closed quotes.
-        let plots = tire_plots(class, "out", "FL", false).unwrap();
+        let plots = characteristic_plots(class, "out", "FL", false).unwrap();
         assert_eq!(plots.path, compiled.path);
         assert!(plots.script.contains("$ForceX << EOD\n0\t0\t0\n0.01\t"));
         let closed = |l: &str| l.matches('\'').count().is_multiple_of(2);
@@ -198,7 +199,7 @@ fn characteristic_plots_match_the_compiled_classes() {
         ("UAZBUS_TMeasyTireFront", "TMeasy: 225/75R20"),
         ("mrole_TMeasyTireSand", "TMeasy: 37x12.5x16.5"),
     ] {
-        let script = tire_plots(class, "", "", false).unwrap().script;
+        let script = characteristic_plots(class, "", "", false).unwrap().script;
         assert!(
             script.contains(&format!("set title '{title}'\n")),
             "{class}"
@@ -209,10 +210,20 @@ fn characteristic_plots_match_the_compiled_classes() {
 #[test]
 fn classes_without_plots_and_long_names_are_refused() {
     for class in ["Duro_RigidTire", "U401_FialaTire", "UAZBUS_Pac02Tire", "x"] {
-        assert_eq!(tire_plots(class, ".", "FL", false), None, "{class}");
+        assert_eq!(
+            characteristic_plots(class, ".", "FL", false),
+            None,
+            "{class}"
+        );
     }
-    let (long, most) = ("d".repeat(MAX_PLOT_NAME + 1), "d".repeat(MAX_PLOT_NAME));
-    assert_eq!(tire_plots("Duro_TMeasyTire", &long, "FL", false), None);
-    assert_eq!(tire_plots("Duro_TMeasyTire", ".", &long, false), None);
-    assert!(tire_plots("Duro_TMeasyTire", &most, &most, false).is_some());
+    let (long, most) = ("d".repeat(1024 + 1), "d".repeat(1024));
+    assert_eq!(
+        characteristic_plots("Duro_TMeasyTire", &long, "FL", false),
+        None
+    );
+    assert_eq!(
+        characteristic_plots("Duro_TMeasyTire", ".", &long, false),
+        None
+    );
+    assert!(characteristic_plots("Duro_TMeasyTire", &most, &most, false).is_some());
 }

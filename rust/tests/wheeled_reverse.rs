@@ -9,19 +9,20 @@
 //!
 //! The drive mode is set before Synchronize and must stay through the
 //! following Synchronize calls: the gear is compared exactly on every row.
-//! The other columns carry the settling drift of wheeled_sync.rs (a body
-//! Jacobian of ChLinkRevoluteSpherical, see rust/README.md). Tolerances,
-//! declared before the comparison: x 0.02 m, y 3e-3 m, z 2e-4 m, speed
-//! 0.05 m/s, spindle omegas 1 rad/s, motorshaft 0.5 rad/s, driveshaft 1 rad/s,
-//! output torque 60 N·m (measured 7.2e-3, 9.8e-4, 5.6e-5, 0.023, 0.34, 0.20,
-//! 0.24, 21; in Wasm the driveshaft reaches 0.61 rad/s and the torque 38 N·m
-//! in the transient after the forward selection, where the 150 iterations
-//! of the solver amplify the last-bit differences of the two builds).
+//! The replay has the compiled terms of wheeled_sync.rs: the plane row of the
+//! revolute-spherical link, the brake lag and the powertrain lag. With 4096
+//! sweeps on both sides the whole run stays within 9e-9 m, 4.1e-8 m/s, 3.6e-6
+//! rad/s and 1e-3 N·m. The rest is the stop of the solver at 150 sweeps, which
+//! moves the output torque of the compiled vehicle by 72 N·m between runs of
+//! 135 to 165 sweeps. Tolerances: x 4e-3 m, y 3e-4 m, z 1.5e-4 m, speed 0.012
+//! m/s, spindle omegas 0.2, 0.3, 0.05 and 0.05 rad/s, motorshaft 0.04 rad/s,
+//! driveshaft 0.25 rad/s, output torque 60 N·m (measured natively or in Wasm
+//! 1.7e-3, 1.1e-4, 6.1e-5, 5.5e-3, 0.083, 0.13, 0.021, 0.021, 0.018, 0.13, 42).
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, CompiledQuirks, System},
     powertrain::{DriveMode, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
     terrain::Terrain,
@@ -51,7 +52,9 @@ const PARTS: [&str; 8] = [
 ];
 
 /// Tolerance of each CSV column after step and time.
-const TOLERANCE: [f64; 13] = [0.02, 3e-3, 2e-4, 0.05, 1., 1., 1., 1., 0., 0.5, 1., 60., 0.];
+const TOLERANCE: [f64; 13] = [
+    4e-3, 3e-4, 1.5e-4, 0.012, 0.2, 0.3, 0.05, 0.05, 0., 0.04, 0.25, 60., 0.,
+];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     let texts: Vec<(String, String)> = PARTS
@@ -75,9 +78,14 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         ..Default::default()
     }));
     assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
+    // The compiled terms of the vehicle without contacts, as in wheeled_sync.rs.
+    world.set_compiled_quirks(CompiledQuirks {
+        revolute_spherical_jacobian: true,
+        ..Default::default()
+    });
     *world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     let (mut train, mut links) = (Train::default(), Couplings::default());
-    let car = WheeledVehicle::install(
+    let mut car = WheeledVehicle::install(
         &spec,
         Some(&power),
         (&mut world, &mut train, &mut links),
@@ -85,6 +93,8 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         0.,
     )
     .unwrap();
+    car.set_brake_lag(&mut world, true).unwrap();
+    car.set_powertrain_lag(true);
     let tire = TMeasyTire::from_json(&data("tire/HMMWV_TMeasyTire")).unwrap();
     for &wheel in &car.car.wheels {
         world.fit_tmeasy(wheel, tire).unwrap();

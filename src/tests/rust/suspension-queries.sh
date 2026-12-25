@@ -15,8 +15,9 @@
 #    by the rotation vector 1e-2 (cos a, cos(2a + 1), cos(3a + 2)) in world axes, a = 37 x + 11 y + 5 z + mass of its center
 #    and mass: side, label, then the printed components (of the ChSolidAxle point-plane joint the one component of its
 #    vector: the log reads five more values past its end)
-#  1 LogHardpointLocations(ref = (0.1, 0.2, 0.3), inches), of the templates that declare it: inches, name, x, y, z (of
-#    ChThreeLinkIRS the formula of the method over its PointId names)
+#  1 LogHardpointLocations(ref = (0.1, 0.2, 0.3), inches), inches, name, x, y, z of ChDoubleWishbone,
+#    ChLeafspringAxle, ChMultiLink, ChSemiTrailingArm, ChSingleWishbone and ChThreeLinkIRS (of the last one the formula of
+#    the method over its PointId names). The other templates that declare it are left out
 #  2 GetAntirollBody(side) of the templates that declare it: side, center xyz of the body
 #  3 cylinder of AddVisualizationAssets(PRIMITIVES): body center xyz, both end points xyz in the world, radius
 #  4 shape of a spring-damper or distance link: 0 = ChVisualShapeSpring or 1 = ChVisualShapeSegment, both end points xyz in
@@ -211,6 +212,7 @@ static void hardpoints(ChSuspension* s, int id, std::ostream& csv) {
 static size_t shapes(const std::shared_ptr<ChVisualModel>& m) { return m ? m->GetNumShapes() : 0; }
 
 static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
+    hardpoints<ChDoubleWishbone>(s, id, csv);
     hardpoints<ChLeafspringAxle>(s, id, csv);
     hardpoints<ChMultiLink>(s, id, csv);
     hardpoints<ChSemiTrailingArm>(s, id, csv);

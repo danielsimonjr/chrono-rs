@@ -26,7 +26,7 @@ const VELOCITY: f64 = 1e-4;
 const FORCE: f64 = 0.05;
 // Windows of 20 steps that start from the compiled state (metres or radians, m/s or rad/s). The largest differences are 3.1e-8 m,
 // 9.4e-6 rad/s and 3.5e-7 rad; the last is the twist of the multi-link rods, whose JSON axes are 1e-7 longer than a unit
-// vector (ChMultiLink builds the joint frame from them as they are, the port normalizes them).
+// vector (ChMultiLink builds the joint frame from them as they are, the port normalizes them without `compiled_quirks`).
 const RESTART_POSITION: f64 = 1e-6;
 const RESTART_VELOCITY: f64 = 1e-4;
 const DT: f64 = 1e-3;
@@ -253,10 +253,13 @@ fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
     let (file, bar) = file
         .split_once('+')
         .map_or((file, None), |(a, b)| (a, Some(b)));
+    let (file, compiled) = file
+        .strip_prefix("compiled:")
+        .map_or((file, false), |f| (f, true));
     let mut spec =
         SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
-    if file.starts_with("variant:sae-") {
-        // As SAELeafspringAxle::Create stores the bushing data.
+    if compiled || file.starts_with("variant:sae-") {
+        // As SAELeafspringAxle::Create stores the bushing data, and the universal joints of ChMultiLink.
         spec = spec.with_compiled_quirks();
     }
     let (position, orientation) = pose();
@@ -1056,12 +1059,23 @@ fn multilink_matches_chrono_vehicle() {
     );
 }
 
+/// With the compiled universal joints every file matches, also the two whose axis is shorter than a unit vector.
+#[test]
+fn compiled_multilink_matches_chrono_vehicle_for_every_axis() {
+    let files = MULTILINK.map(|file| format!("compiled:{file}"));
+    replay(
+        "compiled multilink",
+        include_str!("axle-multilink.csv"),
+        &files.each_ref().map(String::as_str),
+    );
+}
+
 /// ChMultiLink.cpp:254-260 builds the frame of the trailing-link universal joint from the data axis (-0.272, 0.962, 0), whose
 /// length is 0.99971, and w = u x v. The quaternion of that matrix is shorter than one and ChFrame keeps it, so the joint
 /// frame of Chrono is skewed and Chrono removes the resulting constraint violation as a velocity in the first step. Rust uses
 /// unit axes. Both data files agree with Rust at assembly and differ in the velocity of the first gravity step by more than
-/// the load-phase bound; with a unit axis (variant:univ-unit) the whole replay agrees. The assertion turns into a failure when
-/// Chrono is fixed.
+/// the load-phase bound; with a unit axis (variant:univ-unit) the whole replay agrees, and so do these files with
+/// `compiled_quirks`. The assertion turns into a failure when Chrono is fixed.
 #[test]
 fn multilink_data_with_a_non_unit_universal_axis_makes_chrono_skew_the_joint_frame() {
     let table = rows(include_str!("axle-multilink.csv"));

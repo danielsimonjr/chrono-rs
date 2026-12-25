@@ -122,6 +122,7 @@ driveline-initial.csv	driveline-initial		initial.csv
 driveline-sync.csv	driveline-sync		driveline-sync.csv
 driveline-simple.csv	driveline-simple		driveline-simple.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
+scm-rounded-rays.csv	scm-rounded-rays		cpp.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 driver-outputs.csv	driver-outputs		outputs.csv
@@ -861,18 +862,27 @@ quadric-solids.csv	quadric-solids		quadric-solids.csv
 radar-process.csv	radar-process		cpp.csv
 rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
 robot-arm.csv	robot-arm		cpp.csv
+robot-copter.csv	robot-copter		cpp.csv
 robot-curiosity.csv	robot-curiosity		cpp.csv
 robot-gravity.csv	robot-gravity	?	-
+robot-industrial.csv	robot-industrial		cpp.csv
 robot-joints.csv	robot-joints		cpp.csv
 robot-numerical.csv	robot-numerical		cpp.csv
 robot-pose.csv	robot-pose		cpp.csv
 robot-robosimian.csv	robot-robosimian		robot-robosimian.csv
 robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
+robot-setup.csv	robot-setup		cpp.csv
+robot-shapes.csv	robot-shapes		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
+robot-robosimian-rig.csv	robot-robosimian-rig		cpp.csv
+robot-robosimian-urdf.csv	robot-robosimian-urdf		cpp.csv
+robot-rover.csv	robot-rover		cpp.csv
+robot-turtlebot.csv	robot-turtlebot		cpp.csv
 robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
 robot-curiosity-step.csv	robot-curiosity-step		cpp.csv
+robot-viper-scm.csv	robot-viper-scm		cpp.csv
 robot-viper-step.csv	robot-viper-step		cpp.csv
 ros-cdr.csv	ros-cdr		ros-cdr.csv
 ros-message.csv	ros-message		ros-message.csv
@@ -1215,3 +1225,10 @@ models-trucks-springs.csv	models-trucks		springs.csv
 models-trucks-stabilizer.csv	models-trucks		stabilizer.csv
 core-marker-force.csv	core-marker-force		core-marker-force.csv
 core-cluster-spheres.csv	core-cluster-spheres		core-cluster-spheres.csv
+models-generic-suspension.csv	models-generic-suspension		models-generic-suspension.csv
+models-two-axle.csv	models-two-axle		models-two-axle.csv
+models-tire-visual.csv	models-tire-visual		models-tire-visual.csv
+models-tire-plots.csv	models-tire-visual		models-tire-plots.csv
+models-feda-suspension.csv	models-feda-suspension		models-feda-suspension.csv
+models-feda-strut.csv	models-feda-suspension		models-feda-strut.csv
+models-rim-shape.csv	models-tire-visual		models-rim-shape.csv

@@ -1,0 +1,52 @@
+feda	FEDA_Vehicle	Name	s	FEDA_Vehicle
+feda	FEDA_Vehicle	Type	s	Vehicle
+feda	FEDA_Vehicle	Template	s	WheeledVehicle
+feda	FEDA_Vehicle	Chassis|Input File	s	FEDA_Chassis
+feda	FEDA_Vehicle	Axles[0]|Suspension Input File	s	FEDA_DoubleWishboneFront
+feda	FEDA_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+feda	FEDA_Vehicle	Axles[0]|Steering Index	n	0
+feda	FEDA_Vehicle	Axles[0]|Left Wheel Input File	s	FEDA_Wheel
+feda	FEDA_Vehicle	Axles[0]|Right Wheel Input File	s	FEDA_Wheel
+feda	FEDA_Vehicle	Axles[0]|Left Brake Input File	s	FEDA_BrakeSimple
+feda	FEDA_Vehicle	Axles[0]|Right Brake Input File	s	FEDA_BrakeSimple
+feda	FEDA_Vehicle	Axles[0]|Antirollbar Input File	s	FEDA_AntirollBarRSD
+feda	FEDA_Vehicle	Axles[0]|Antirollbar Location	v	0.29999999999999999,0,0.050000000000000003
+feda	FEDA_Vehicle	Axles[1]|Suspension Input File	s	FEDA_DoubleWishboneRear
+feda	FEDA_Vehicle	Axles[1]|Suspension Location	v	-3.302,0,0
+feda	FEDA_Vehicle	Axles[1]|Left Wheel Input File	s	FEDA_Wheel
+feda	FEDA_Vehicle	Axles[1]|Right Wheel Input File	s	FEDA_Wheel
+feda	FEDA_Vehicle	Axles[1]|Left Brake Input File	s	FEDA_BrakeSimple
+feda	FEDA_Vehicle	Axles[1]|Right Brake Input File	s	FEDA_BrakeSimple
+feda	FEDA_Vehicle	Steering Subsystems[0]|Input File	s	FEDA_PitmanArm
+feda	FEDA_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+feda	FEDA_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+feda	FEDA_Vehicle	Wheelbase	n	3.302
+feda	FEDA_Vehicle	Minimum Turning Radius	n	6.52332
+feda	FEDA_Vehicle	Maximum Steering Angle (deg)	n	30.502554139379637
+feda	FEDA_Vehicle	Driveline|Input File	s	FEDA_Driveline4WD
+feda	FEDA_Vehicle	Driveline|Suspension Indexes	v	0,1
+generic	Generic_Vehicle	Name	s	Generic_Vehicle
+generic	Generic_Vehicle	Type	s	Vehicle
+generic	Generic_Vehicle	Template	s	WheeledVehicle
+generic	Generic_Vehicle	Chassis|Input File	s	Generic_Chassis
+generic	Generic_Vehicle	Axles[0]|Suspension Input File	s	Generic_DoubleWishboneFront
+generic	Generic_Vehicle	Axles[0]|Suspension Location	v	1.688965,0,0
+generic	Generic_Vehicle	Axles[0]|Steering Index	n	0
+generic	Generic_Vehicle	Axles[0]|Left Wheel Input File	s	Generic_Wheel
+generic	Generic_Vehicle	Axles[0]|Right Wheel Input File	s	Generic_Wheel
+generic	Generic_Vehicle	Axles[0]|Left Brake Input File	s	Generic_BrakeSimple
+generic	Generic_Vehicle	Axles[0]|Right Brake Input File	s	Generic_BrakeSimple
+generic	Generic_Vehicle	Axles[1]|Suspension Input File	s	Generic_DoubleWishboneRear
+generic	Generic_Vehicle	Axles[1]|Suspension Location	v	-1.688965,0,0
+generic	Generic_Vehicle	Axles[1]|Left Wheel Input File	s	Generic_Wheel
+generic	Generic_Vehicle	Axles[1]|Right Wheel Input File	s	Generic_Wheel
+generic	Generic_Vehicle	Axles[1]|Left Brake Input File	s	Generic_BrakeSimple
+generic	Generic_Vehicle	Axles[1]|Right Brake Input File	s	Generic_BrakeSimple
+generic	Generic_Vehicle	Steering Subsystems[0]|Input File	s	Generic_RackPinion
+generic	Generic_Vehicle	Steering Subsystems[0]|Location	v	1.24498,0,0.101322
+generic	Generic_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+generic	Generic_Vehicle	Wheelbase	n	3.3780000000000001
+generic	Generic_Vehicle	Minimum Turning Radius	n	8
+generic	Generic_Vehicle	Maximum Steering Angle (deg)	n	25
+generic	Generic_Vehicle	Driveline|Input File	s	Generic_Driveline4WD
+generic	Generic_Vehicle	Driveline|Suspension Indexes	v	0,1

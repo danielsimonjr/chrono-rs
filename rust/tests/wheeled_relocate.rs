@@ -5,24 +5,26 @@
 //!
 //! The row right after the relocation (step -1) checks the transform itself;
 //! the rows after it check that the vehicle drives on from the new place.
-//! Tolerances, declared before the comparison, by column after step and
-//! time: x, y, z (m), quaternion (1), speed (m/s), spindle omegas (rad/s), COM
-//! velocity (m/s): 1e-3, 1e-3, 8.1e-4, 1e-3 each, 0.0124, 2.6 front and 0.28
-//! rear, 0.01 each. Measured natively and through Wasm: 2.7e-4 and 4.0e-4,
-//! 4.4e-4 and 5.8e-4, 2.4e-4 and 6.5e-4, 4.5e-4 and 6.3e-4 at most, 3.5e-3 and
-//! 9.9e-3, 0.76 and 2.05, 0.68 and 1.91, 0.031 and 0.22, 0.029 and 0.11, natively
-//! 8.1e-3 at most; the raised bounds are 1.25 times the larger. The compiled
-//! table, run with 150 sweeps of the ChVehicle solver, is itself that far from
-//! convergence: the same generator with 4096 sweeps moves by 1.6e-3, 3.0e-3 and
-//! 2.7e-3 m, 4.1e-3, 8.9e-3 m/s, 1.7, 2.1, 0.29 and 0.18 rad/s and 0.026 m/s in
-//! the COM velocity. At step -1 the frame lands exactly on the target
-//! and the height, speed, wheel speeds and COM velocity in the reference axes
-//! keep the values of the row before to 1e-9.
+//! The replay has the compiled terms of wheeled_sync.rs: the plane row of the
+//! revolute-spherical link, the brake lag and the powertrain lag. The solver
+//! takes 4096 sweeps for 0.1 s after the steering jump on both sides and 150
+//! otherwise. Up to the jump the position agrees within 2.2e-7 m, up to the
+//! relocation within 6.5e-5 m. The step after the relocation leaves 2e-3 m/s,
+//! which grows to 5.8e-4 m in x at 1.5 s for every number of sweeps: the compiled
+//! step still applies the tire forces of the step before, and here they turn
+//! with the vehicle (the cause is not proved).
+//! Tolerances, by column after step and time: x, y, z (m), quaternion (1),
+//! speed (m/s), spindle omegas (rad/s), COM velocity (m/s): 1e-3, 1e-3, 2e-4,
+//! 3e-4, 1e-4, 2e-4, 5e-4, 4.5e-3, 0.035, 0.035, 0.06, 0.03, 4e-3 each
+//! (measured natively or in Wasm 5.8e-4, 9.1e-4, 9.8e-5, 1.3e-4, 4e-5, 8e-5,
+//! 2.4e-4, 2.2e-3, 0.015, 0.016, 0.03, 0.014, 2.1e-3). At step -1 the frame
+//! lands exactly on the target and the height, speed, wheel speeds and COM
+//! velocity in the reference axes keep the values of the row before to 1e-9.
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, CompiledQuirks, System},
     powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     terrain::Terrain,
@@ -53,7 +55,7 @@ const PARTS: [&str; 8] = [
 
 /// Tolerance of each CSV column after step and time.
 const TOLERANCE: [f64; 15] = [
-    1e-3, 1e-3, 8.1e-4, 1e-3, 1e-3, 1e-3, 1e-3, 0.0124, 2.6, 2.6, 0.28, 0.28, 0.01, 0.01, 0.01,
+    1e-3, 1e-3, 2e-4, 3e-4, 1e-4, 2e-4, 5e-4, 4.5e-3, 0.035, 0.035, 0.06, 0.03, 4e-3, 4e-3, 4e-3,
 ];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {
@@ -78,9 +80,14 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         ..Default::default()
     }));
     assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
+    // The compiled terms of the vehicle without contacts, as in wheeled_sync.rs.
+    world.set_compiled_quirks(CompiledQuirks {
+        revolute_spherical_jacobian: true,
+        ..Default::default()
+    });
     *world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     let (mut train, mut links) = (Train::default(), Couplings::default());
-    let car = WheeledVehicle::install(
+    let mut car = WheeledVehicle::install(
         &spec,
         Some(&power),
         (&mut world, &mut train, &mut links),
@@ -88,6 +95,8 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
         0.,
     )
     .unwrap();
+    car.set_brake_lag(&mut world, true).unwrap();
+    car.set_powertrain_lag(true);
     let tire = TMeasyTire::from_json(&data("tire/HMMWV_TMeasyTire")).unwrap();
     for &wheel in &car.car.wheels {
         world.fit_tmeasy(wheel, tire).unwrap();
@@ -135,6 +144,11 @@ fn run() -> Vec<Vec<f64>> {
         let mut d = DriverCommands::default();
         assert!(d.set_throttle(0.5));
         assert!(d.set_steering(if t >= 0.3 { 0.3 } else { 0. }));
+        // The steering jumps at 0.3 s, where 150 sweeps are far from convergence: 4096 for 0.1 s on both sides.
+        assert!(world.set_bb_contact_settings(BbContactSettings {
+            max_iterations: if (0.3..0.4).contains(&t) { 4096 } else { 150 },
+            ..Default::default()
+        }));
         car.synchronize(&mut world, &mut train, &d).unwrap();
         t += 1e-3;
         car.advance(&mut world, &mut train, &mut links, 1e-3)

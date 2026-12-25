@@ -65,10 +65,10 @@ const kinds = [0, 0];
 for (const section of (await text("models-tire-plots.txt")).split("== ").slice(1)) {
     const end = section.indexOf("\n");
     const [name, file] = section.slice(0, end).split(" ");
-    const compiled = models.tirePlots(name, "out", "FL", { compiledQuirks: true });
+    const compiled = models.tirePlots(name, { directory: "out", part: "FL", compiledQuirks: true });
     assert.equal(compiled.path, `out/${file}`);
     sameScript(compiled.script, section.slice(end + 1));
-    const plots = models.tirePlots(name, "out", "FL");
+    const plots = models.tirePlots(name, { directory: "out", part: "FL" });
     assert.ok(plots.script.includes("$ForceX << EOD\n0\t0\t0\n0.01\t"));
     assert.ok(plots.script.split("\n").every(l => l.split("'").length % 2 === 1));
     kinds[section.length === end + 1 ? 1 : 0]++;
@@ -76,13 +76,13 @@ for (const section of (await text("models-tire-plots.txt")).split("== ").slice(1
 assert.deepEqual(kinds, [2, 10]);
 
 for (const name of ["Duro_RigidTire", "U401_FialaTire", "missing"])
-    assert.throws(() => models.tirePlots(name, ".", "FL"), RangeError);
+    assert.throws(() => models.tirePlots(name, { directory: ".", part: "FL" }), RangeError);
 for (const name of ["Duro_TMeasyTire", "missing"]) assert.throws(() => models.meshTireJson(name), RangeError);
-assert.throws(() => models.tirePlots("Duro_TMeasyTire", "d".repeat(1025), "FL"), RangeError);
-assert.throws(() => models.tirePlots("Duro_TMeasyTire", ".", "é".repeat(600)), RangeError);
-assert.throws(() => models.tirePlots("Duro_TMeasyTire", ".", "a\0b"), RangeError);
+assert.throws(() => models.tirePlots("Duro_TMeasyTire", { directory: "d".repeat(1025), part: "FL" }), RangeError);
+assert.throws(() => models.tirePlots("Duro_TMeasyTire", { directory: ".", part: "é".repeat(600) }), RangeError);
+assert.throws(() => models.tirePlots("Duro_TMeasyTire", { directory: ".", part: "a\0b" }), RangeError);
 // The instance still answers after the refusals.
-assert.ok(models.tirePlots("Duro_TMeasyTire", "d".repeat(1024), "FL").script.length > 1000);
+assert.ok(models.tirePlots("Duro_TMeasyTire", { directory: "d".repeat(1024), part: "FL" }).script.length > 1000);
 // The largest accepted names on the instance that holds the text.
 const raw = (await WebAssembly.instantiate(module, {})).exports;
 const input = new TextEncoder().encode(`Duro_TMsimpleTire\0${"d".repeat(1024)}\0${"n".repeat(1024)}`);

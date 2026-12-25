@@ -87,11 +87,8 @@ fn run(kind: RoverKind) -> (Vec<Vec<Traffic>>, RoverNode) {
         let mut s = Serial::new(&nodes).unwrap();
         s.initialize(&mut nodes).unwrap();
         s.synchronize(&mut nodes, 0, 0.).unwrap();
-        // The rover does not step.
-        assert!(matches!(
-            s.advance(&mut nodes, 1e-3),
-            Err(CosimError::Invalid(_))
-        ));
+        // One step of the rover without a terrain force; robot_rover.rs compares the motion with the C++.
+        s.advance(&mut nodes, 1e-3).unwrap();
     }
     let mut traffic = vec![mbs.traffic, terrain.traffic];
     traffic.extend(tires.into_iter().map(|t| t.traffic));

@@ -4,7 +4,7 @@
 # chrono_models/vehicle, constructed and mounted on a spindle. Writes into OUT:
 #  - trucks-visual.tsv: the table rust/src/vehicle_models/trucks-visual.tsv (vehicle, class, key, kind, value): the mesh
 #    files of AddVisualizationAssets(MESH), GetVisualizationWidth [m] where it is not the tire width, the contact mesh
-#    and sphere sweep radius [m] of the rigid tires built with use_mesh, and the file prefix and title of
+#    and sphere sweep radius [m] of the rigid tires built with use_mesh, and the file name and title of
 #    GenerateCharacteristicPlots.
 #  - visual.csv (headerless, 17 significant digits), record 0, one per tire: 0, tire index, GetVisualizationWidth
 #    (GetWidth of a rigid tire) [m], GetRadius [m]. Record 1, one per tire, use_mesh (0 or 1, 1 for rigid tires
@@ -117,7 +117,7 @@ struct Plots<T, std::void_t<decltype(std::declval<T&>().GenerateCharacteristicPl
             std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             std::fprintf(plots, "== %s %s\n%s", name, file.c_str(), text.c_str());
             // The part name FL ends the stem of the file.
-            row(vehicle, name, "Characteristic Plots|File Prefix", 's', file.substr(0, file.size() - 6));
+            row(vehicle, name, "Characteristic Plots|File Name", 's', "/" + file.substr(0, file.size() - 6));
         }
     }
 };

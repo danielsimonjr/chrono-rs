@@ -11,7 +11,7 @@ use crate::{
     shaft::{MotorFunction, SetpointState},
     solver::Constraint,
 };
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 /// Largest rate at which Chrono's non-smooth solver removes a constraint error, as the change of the residual per second
 /// (`max_penetration_recovery`, 0.6 by default).
@@ -635,6 +635,17 @@ impl Drive {
         })
     }
 
+    /// Distance in metres from the neutral point of a rack on its chassis to the point `lever` in the frame of the rack:
+    /// the marker distance of `ChLinkLockLinActuator`. None for another drive.
+    pub(crate) fn rack_distance(&self, bodies: &[Body], lever: Vec3) -> Option<f64> {
+        let Kind::Steering { neutral, .. } = self.kind else {
+            return None;
+        };
+        let (chassis, rack) = frames(self.a, self.b, bodies)?;
+        let distance = (chassis.transform_point(neutral) - rack.transform_point(lever)).norm();
+        distance.is_finite().then_some(distance)
+    }
+
     /// Signed speed relation ω_B = ratio × ω_A along the supplied axes.
     /// This couples two angular velocities without modeling tooth contact.
     pub fn gear(
@@ -812,6 +823,26 @@ impl Drive {
         true
     }
 
+    /// The quaternion that takes frame 2 of a ChLinkMotorRotationAngle to its frame 1 turned back by the setpoint, in
+    /// the axes of body B, for the turn `held` of B relative to A in radians. `first` and `second` are the frames of
+    /// A and B. The product keeps the signs of the body quaternions, as compiled, so it has a period of two turns.
+    fn angular_residual(&self, neutral: Quat, held: f64, first: Frame, second: Frame) -> Quat {
+        let (sin, cos) = (0.5 * held).sin_cos();
+        let axis = self.axis_a * sin;
+        let turn = Quat::new(cos, axis.x, axis.y, axis.z);
+        second.rotation.conjugate() * first.rotation * turn * neutral
+    }
+
+    /// The scalar part of the residual quaternion of a [Self::angular_steering] drive at the poses of `bodies` for the
+    /// turn `held` in radians; None for the other drives.
+    pub(crate) fn residual_scalar(&self, held: f64, bodies: &[Body]) -> Option<f64> {
+        let Kind::AngularSteering { neutral, .. } = self.kind else {
+            return None;
+        };
+        let (first, second) = frames(self.a, self.b, bodies)?;
+        Some(self.angular_residual(neutral, held, first, second).w)
+    }
+
     /// Append the row of the drive. `fresh` says that ChSystem ran an Update
     /// at the start of the step (an NSC system with contacts does), which
     /// overrides [Self::set_stale_residual] for that step.
@@ -830,6 +861,8 @@ impl Drive {
         let (a, b) = (6 * self.a, 6 * self.b);
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
+        // Axis of the angular row in the axes of B.
+        let mut twist = second.rotation.conjugate().rotate(n);
         let speed = if let Kind::PositionLinear {
             local_a,
             local_b,
@@ -873,32 +906,23 @@ impl Drive {
             neutral, setpoint, ..
         } = self.kind
         {
-            // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the position residual is the vector part of the
-            // quaternion that takes the rotating frame to the other frame (half the angle error, to second order),
-            // the prescribed rate is the backward difference of the setpoint, and the correction is clamped as
-            // ChLink::IntLoadConstraint_C does. The row of the residual is half of the angular velocity times the
-            // scalar part of the residual quaternion, and the rate enters as half of the setpoint rate with no such
-            // factor (ChLinkMotorRotationAngle::IntLoadConstraint_Ct), so the whole speed is divided by that scalar part.
-            let state = self.steering_state(previous).ok_or(())?;
+            // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the residual is the Z part of the quaternion (e0, v)
+            // that takes frame 2 to the frame 1 turned back by the setpoint, the prescribed rate is the backward
+            // difference of the setpoint, and the correction is clamped as ChLink::IntLoadConstraint_C does. The row
+            // is 0.5 (e0 z + v x z) in the axes of frame 2, with the tilt of the hinge in v, and the rate enters as
+            // half of the setpoint rate (ChLinkMotorRotationAngle::IntLoadConstraint_Ct). The whole row is divided
+            // by e0 / 2, so that its force is the torque about the axis.
             let rate = setpoint.map_or(0., |s| s.rate);
             let held = match setpoint {
                 Some(s) => s.residual_value(self.stale && !fresh),
-                None => state.target,
+                None => self.steering_state(previous).ok_or(())?.target,
             };
-            // Half the turn from the quaternion as it is, without the choice of sign of the reported angle: the
-            // quaternion holds the angle modulo 4 pi, so a target beyond pi is reached as in the C++.
-            let delta = first.rotation.conjugate() * second.rotation * neutral.conjugate();
-            let raw = self.axis_a.dot(delta.vector()).atan2(delta.w) - 0.5 * held;
-            let half = if raw > PI {
-                raw - TAU
-            } else if raw <= -PI {
-                raw + TAU
-            } else {
-                raw
-            };
+            let q = self.angular_residual(neutral, held, first, second);
+            let z = neutral.conjugate().rotate(self.axis_a);
+            twist = z + q.vector().cross(z) / q.w;
             let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
-            let speed = (rate - 2. * (half.sin() / dt).clamp(-limit, limit)) / half.cos();
-            if !speed.is_finite() {
+            let speed = (rate + 2. * (q.vector().dot(z) / dt).clamp(-limit, limit)) / q.w;
+            if !speed.is_finite() || !twist.is_finite() {
                 return Err(());
             }
             speed
@@ -951,9 +975,11 @@ impl Drive {
                 jac.extend(components(b, direction));
                 (angular_a, angular_b)
             }
-            Kind::Rotation | Kind::Brake { .. } | Kind::AngularSteering { .. } => {
-                (-self.axis_a, second.rotation.conjugate().rotate(n))
+            Kind::AngularSteering { .. } => {
+                let world = second.rotation.rotate(twist);
+                (-first.rotation.conjugate().rotate(world), twist)
             }
+            Kind::Rotation | Kind::Brake { .. } => (-self.axis_a, twist),
             Kind::Linear { .. }
             | Kind::TrackedLinear { .. }
             | Kind::PositionLinear { .. }

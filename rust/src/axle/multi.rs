@@ -35,6 +35,10 @@ pub struct MultiLinkSpec {
     pub camber: f64,
     /// Toe in radians.
     pub toe: f64,
+    /// The universal joints of ChMultiLink.cpp:254-262 and 273-281 as compiled: the axes of the file, rounded and not at
+    /// an exact right angle, go into a quaternion that is not normalized. Unset, the axes are unit vectors at a right
+    /// angle. See [Joint::universal_compiled].
+    pub compiled_quirks: bool,
 }
 
 /// Link with a universal inboard pivot and an outboard ball joint.
@@ -151,14 +155,13 @@ impl MultiLinkSpec {
                 let x = direction(rod.axis_chassis.normalized());
                 let y = direction(rod.axis_link.normalized());
                 let ball = Joint::lock_spherical(id, upright, point(rod.upright), trial.bodies())?;
-                let universal = Joint::universal(
-                    id,
-                    chassis,
-                    point(rod.chassis),
-                    x,
-                    y - x * x.dot(y),
-                    trial.bodies(),
-                )?;
+                let pivot = point(rod.chassis);
+                let universal = if self.compiled_quirks {
+                    let [x, y] = [rod.axis_chassis, rod.axis_link].map(direction);
+                    Joint::universal_compiled(id, chassis, pivot, x, y, trial.bodies())?
+                } else {
+                    Joint::universal(id, chassis, pivot, x, y - x * x.dot(y), trial.bodies())?
+                };
                 let index = trial.joints.len();
                 trial.joints.extend([ball, universal]);
                 Some((id, index, index + 1))
