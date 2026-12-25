@@ -20,8 +20,8 @@ use std::cell::RefCell;
 /// Most generators of an instance.
 const MAX_GENERATORS: usize = 64;
 
-/// The points of a call that has no bodies yet, with the engine and the
-/// sampler as they are after it.
+/// The points of a call that has no bodies yet, with the engine before them
+/// and the sampler after them.
 struct Pending {
     generator: usize,
     points: Vec<Vec3>,
@@ -147,13 +147,17 @@ fn pend(
     let made = with(index, |_, g| {
         let (volume, mut sampler) = (volume?, sampler(g)?);
         few_sites_of(&sampler, volume).then_some(())?;
-        let mut engine = ENGINE.get();
-        let points = sampler.sample(&mut engine, center, volume)?;
-        (points.len() <= MAX_BODIES).then_some(Pending {
-            generator: index,
-            points,
-            engine,
-            sampler: keep.then_some(sampler),
+        let engine = ENGINE.get();
+        let mut draws = engine;
+        let points = sampler.sample(&mut draws, center, volume)?;
+        (points.len() <= MAX_BODIES).then(|| {
+            ENGINE.set(draws);
+            Pending {
+                generator: index,
+                points,
+                engine,
+                sampler: keep.then_some(sampler),
+            }
         })
     });
     let Some(made) = made else { return -1 };
@@ -167,8 +171,9 @@ fn pend(
 
 /// The points of a `CreateObjects` call with the sampler of this instance, in
 /// a volume of `sample_points` (radii and half heights as `float`). Returns
-/// the number of values in DATA, or -1. The engine and the sampler change
-/// only with `generator_create`.
+/// the number of values in DATA, or -1. The engine of the instance has made
+/// the draws of a Poisson disk, so that the choice of the points can draw from
+/// it as in C++; the sampler changes only with `generator_create`.
 #[no_mangle]
 pub extern "C" fn generator_points(
     index: usize,
@@ -212,7 +217,8 @@ pub extern "C" fn generator_grid_points(
 /// Bodies at the points of the last call, which this one uses up, with one
 /// flag for each in DATA (0 leaves the point out) and the velocity
 /// (vx, vy, vz); also in the system when `in_system` is set. Returns the
-/// number of new bodies, or -1 with the rest unchanged.
+/// number of new bodies, or -1 with the engine as it was before the points and
+/// the rest unchanged.
 #[no_mangle]
 pub extern "C" fn generator_create(
     index: usize,
@@ -221,35 +227,46 @@ pub extern "C" fn generator_create(
     vz: f64,
     in_system: bool,
 ) -> i32 {
-    let Some(mut pending) = PENDING.take().filter(|p| p.generator == index) else {
+    let Some(pending) = PENDING.take() else {
         return -1;
     };
+    let before = pending.engine;
+    let made = create(index, pending, Vec3::new(vx, vy, vz), in_system);
+    made.map_or_else(
+        || {
+            ENGINE.set(before);
+            -1
+        },
+        |n| n as i32,
+    )
+}
+
+fn create(index: usize, pending: Pending, velocity: Vec3, in_system: bool) -> Option<usize> {
+    if pending.generator != index {
+        return None;
+    }
     let flags = DATA.with_borrow(|v| {
         (v.len() == pending.points.len()).then(|| v.iter().map(|&x| x != 0.).collect::<Vec<_>>())
-    });
+    })?;
     // All generators of an instance share the limit of one.
     let held: usize = GENERATORS.with_borrow(|l| l.iter().map(|(_, g)| g.bodies().len()).sum());
-    let new = flags
-        .as_ref()
-        .map_or(0, |f| f.iter().filter(|&&x| x).count());
-    if held + new > MAX_BODIES {
-        return -1;
+    if held + flags.iter().filter(|&&x| x).count() > MAX_BODIES {
+        return None;
     }
+    let mut engine = ENGINE.get();
     let made = with(index, |_, g| {
-        let (points, engine) = (&pending.points, &mut pending.engine);
-        let velocity = Vec3::new(vx, vy, vz);
+        let (points, flags) = (&pending.points, Some(&flags[..]));
         if in_system {
-            WORLD.with_borrow_mut(|w| g.create_at(Some(w), engine, points, Some(&flags?), velocity))
+            WORLD.with_borrow_mut(|w| g.create_at(Some(w), &mut engine, points, flags, velocity))
         } else {
-            g.create_at(None, engine, points, Some(&flags?), velocity)
+            g.create_at(None, &mut engine, points, flags, velocity)
         }
-    });
-    let Some(made) = made else { return -1 };
-    ENGINE.set(pending.engine);
+    })?;
+    ENGINE.set(engine);
     if let Some(sampler) = pending.sampler {
         SAMPLER.set(Some(sampler));
     }
-    made.len() as i32
+    Some(made.len())
 }
 
 /// Write a body: the ingredient, the type, the tag, the density, the size,

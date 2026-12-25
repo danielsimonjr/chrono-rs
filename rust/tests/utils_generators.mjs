@@ -1,7 +1,7 @@
 // Replay utils-generators.csv (ChGenerator and ChMixtureIngredient) through Wasm.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createGenerator, createSystem } from "../web/chrono.mjs";
+import { createGenerator, createRandomEngine, createSampler, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -186,6 +186,41 @@ assert.equal(count, 1781);
     g.registerCreateObjectsCallback((points, flags) => { flags.length = 0; });
     assert.throws(() => g.createObjectsBoxGrid({ distances: [3, 3, 3], halfDimensions: [1, 1, 1] }), RangeError);
     assert.equal(g.writeObjectInfo(), "");
+}
+
+// The callback that chooses the points draws from the engine after the sampler, as in C++, and a call of the
+// generator inside it is refused. A callback that throws leaves the engine.
+{
+    const make = async f => {
+        const g = await createGenerator(module, { sampler: { sampler: "poisson", separation: 0.4, seed: 3 } });
+        g.registerCreateObjectsCallback(f && ((points, flags) => f(g, points, flags)));
+        return g;
+    };
+    const box = { halfDimensions: [1, 1, 1] };
+    const plain = await make(null);
+    plain.createObjectsBox(box);
+    const draw = { mean: 0, stddev: 1, min: -9, max: 9, count: 3 };
+    const states = [];
+    const g = await make(g => { states.push(g.engine.state()); g.engine.sampleTruncated(draw); states.push(g.engine.state()); });
+    const bodies = g.createObjectsBox(box).length;
+    const points = await createSampler(module, { sampler: "poisson", separation: 0.4, seed: 3 });
+    assert.equal(points.sample({ volume: { box: [1, 1, 1] } }).length, bodies);
+    assert.equal(states[0], points.engine.state());
+    // One canonical number, two engine values, chooses the ingredient of each body.
+    const engine = await createRandomEngine(module, states[1]);
+    let x = BigInt(states[1]);
+    for (let i = 0; i < 2 * bodies; i++) x = x * 16807n % 2147483647n;
+    assert.equal(g.engine.state(), Number(x));
+    assert.notEqual(engine.state(), g.engine.state());
+    const thrower = await make(() => { throw new Error("stop"); });
+    const before = thrower.engine.state();
+    assert.throws(() => thrower.createObjectsBox(box), /stop/);
+    assert.deepEqual([thrower.engine.state(), thrower.numBodies()], [before, 0]);
+    const nested = await make(g => { g.createObjectsBoxGrid({ distances: [1, 1, 1], halfDimensions: [1, 1, 1] }); });
+    assert.throws(() => nested.createObjectsBox(box), RangeError);
+    assert.deepEqual([nested.engine.state(), nested.numBodies()], [before, 0]);
+    nested.registerCreateObjectsCallback(null);
+    assert.equal(nested.createObjectsBox(box).length, bodies);
 }
 
 // The largest accepted number of bodies, 2^14 in a system, and one more.

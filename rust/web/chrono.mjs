@@ -689,14 +689,27 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
         return { ingredient, type: MIXTURE_TYPES[type], tag, density, size, velocity, id: id < 0 ? null : id, material,
             ...reader.body() };
     }
-    function create(n, velocity) {
-        check(n >= 0);
-        const points = sampledPoints(wasm, n), flags = points.map(() => true);
-        if (choose) choose(points, flags);
-        check(flags.length === points.length && flags.every(f => typeof f === "boolean"));
-        writeVectors(wasm, wasm.mesh_values, flags.map(Number));
-        const made = wasm.generator_create(g, ...velocity, system !== undefined);
-        check(made >= 0);
+    // draw() makes the points. The instance holds those of one call, so the callback cannot make bodies.
+    function create(draw, velocity) {
+        check(!creating.has(wasm));
+        creating.add(wasm);
+        const before = wasm.random_engine_state();
+        let made;
+        try {
+            const n = draw();
+            check(n >= 0);
+            const points = sampledPoints(wasm, n), flags = points.map(() => true);
+            if (choose) choose(points, flags);
+            check(flags.length === points.length && flags.every(f => typeof f === "boolean"));
+            writeVectors(wasm, wasm.mesh_values, flags.map(Number));
+            made = wasm.generator_create(g, ...velocity, system !== undefined);
+            check(made >= 0);
+        } catch (e) {
+            wasm.random_engine_seed(before);
+            throw e;
+        } finally {
+            creating.delete(wasm);
+        }
         system?.add(made);
         const end = totals()[0], bodies = Array.from({ length: made }, (_, i) => body(end - made + i));
         for (const b of bodies) callbacks[b.ingredient]?.(b);
@@ -704,7 +717,8 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
     }
     function createIn(volume, center = [0, 0, 0], velocity = [0, 0, 0]) {
         const [kind, ...size] = samplingVolume(volume), v = vector(velocity);
-        return create(wasm.generator_points(g, kind, ...vector(center), ...size), v);
+        const at = vector(center);
+        return create(() => wasm.generator_points(g, kind, ...at, ...size), v);
     }
     const cylinder = axis => ({ center, radius, halfHeight, velocity }) =>
         createIn({ cylinder: radius, halfHeight, axis }, center, velocity);
@@ -750,14 +764,15 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
             };
         },
         setStartTag(tag) { check(int32(tag) && wasm.generator_set_start_tag(g, tag)); },
-        // f(points, flags): set flags[i] = false to leave point i without a body; null removes it.
+        // f(points, flags): set flags[i] = false to leave point i without a body; null removes it. f can draw from
+        // engine, but it cannot call the createObjects functions of this instance.
         registerCreateObjectsCallback(f) { choose = callback(f); },
         // The createObjects functions return the new bodies. A call that throws makes none.
         createObjectsBox: ({ center, halfDimensions, velocity }) => createIn({ box: halfDimensions }, center, velocity),
         // Without a sampler: a grid with the spacings distances: [x, y, z].
         createObjectsBoxGrid({ distances, center = [0, 0, 0], halfDimensions, velocity = [0, 0, 0] }) {
             const args = [...vector(distances), ...vector(center), ...vector(halfDimensions)], v = vector(velocity);
-            return create(wasm.generator_grid_points(g, ...args), v);
+            return create(() => wasm.generator_grid_points(g, ...args), v);
         },
         createObjectsCylinderX: cylinder("x"),
         createObjectsCylinderY: cylinder("y"),
@@ -777,6 +792,8 @@ function mixtureGenerator(wasm, { contactMethod = "nsc", startTag = 0, compiledQ
     if (sampler !== undefined) generator.setSampler(sampler);
     return generator;
 }
+// The Wasm instances whose generator chooses points.
+const creating = new WeakSet();
 const MIXTURE_TYPES = ["sphere", "ellipsoid", "box", "cylinder", "cone", "capsule"];
 const geometryCount = n => (check(n > 0), n);
 
