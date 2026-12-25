@@ -179,12 +179,20 @@ mod tests {
     fn a_manifest_of_another_layout_is_refused() {
         let bar = vehicle_models::json("FMTV_AntirollBarRSD").unwrap();
         assert!(crate::antiroll::AntirollBarSpec::from_json(&bar).is_some());
+        // The keys of the rear chassis; the steering has a "Chassis Index" of its own.
+        let text = vehicle_models::json("LMTV_Vehicle").unwrap();
+        let start = text.find("\"Rear Chassis\"").unwrap();
+        let back = &text[start..start + text[start..].find('}').unwrap()];
         let index = r#""Chassis Index":-1.0"#;
+        assert_eq!(back.matches(index).count(), 1);
         let rear = "\"Input File\":\"LMTV_ChassisRear\"";
         for (from, to) in [
             // The rear chassis on another chassis, a key without meaning and a chassis that is not there.
-            (index, r#""Chassis Index":0"#.to_owned()),
-            (index, r#""Chassis Index":-1,"Stiffness":1"#.to_owned()),
+            (back, back.replace(index, r#""Chassis Index":0"#)),
+            (
+                back,
+                back.replace(index, r#""Chassis Index":-1,"Stiffness":1"#),
+            ),
             (rear, "\"Input File\":\"absent\"".to_owned()),
             (
                 "\"Connector Input File\":\"LMTV_ChassisConnector\"",
@@ -226,6 +234,14 @@ mod tests {
             |s| s.vehicle.axles[1].suspension = s.vehicle.axles[0].suspension.clone(),
             |s| s.vehicle.axles[0].suspension = s.vehicle.axles[1].suspension.clone(),
             |s| s.vehicle.axles.truncate(1),
+            // The rear axle is behind the front one in its own chassis only.
+            |s| s.rear.front.as_mut().unwrap().x -= 4.,
+            // An anti-roll bar, which this truck does not install.
+            |s| {
+                let bar = vehicle_models::json("FMTV_AntirollBarRSD").unwrap();
+                let bar = crate::antiroll::AntirollBarSpec::from_json(&bar).unwrap();
+                s.vehicle.axles[0].bar = Some((bar, Vec3::ZERO));
+            },
         ] {
             let mut s = good.clone();
             edit(&mut s);
