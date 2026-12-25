@@ -167,6 +167,11 @@ impl Data {
 
 /// Norms of one table or of the difference of two (`ChValidation` after a successful
 /// `Process`). `Validation::default()` is `ChValidation()`: no tables and no norms.
+///
+/// Each call makes a new value. A `ChValidation` that is used again keeps old state:
+/// `ReadDataFile` appends the headers to those of the last file, which doubles the
+/// columns, `Process(sim_data, ref_data)` leaves the simulation headers of a file, and
+/// `Process(sim_data)` leaves the reference data (`ChValidation.cpp`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Validation {
     sim: Data,
