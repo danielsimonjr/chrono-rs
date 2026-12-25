@@ -68,6 +68,13 @@ const withPage = require("./webgpu-page.cjs");
                     rows(gpu, cpu, stride, same);
                 }
             }
+            // New vertices of a mesh: the device gets its hierarchy again.
+            const { vertices } = scene.sheet();
+            for (const { sensors } of setups) await sensors.deformMesh(0, { vertices: vertices.map(([x, y, z]) => [x, y, 1.5 - 2 * z]) });
+            for (const options of scene.cameras) {
+                const [cpu, gpu] = await Promise.all(setups.map(({ sensors }) => sensors.surfaceCamera({ seed: 5, ...options })));
+                rows(gpu, cpu, 6, [4, 5]);
+            }
             const { options, ...studio } = scene.photo;
             const photos = [];
             for (const more of [{}, { backend: "webgpu", device }]) {

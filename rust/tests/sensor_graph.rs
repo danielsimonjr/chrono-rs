@@ -102,6 +102,19 @@ fn enum_names_match_sensor_utils() {
     );
 }
 
+// ChFilterGrayscale.cpp:26 and ChFilterImageOps.cpp:54-306.
+const NAMES_WITHOUT_CUDA: [&str; 9] = [
+    "Grayscale",
+    "ImageHalf4ToRGBA8",
+    "RGBDHalf4ToImageHalf4",
+    "RGBDHalf4ToR8",
+    "ImageHalf4ToRGBA16",
+    "DepthToRGBA8",
+    "NormalToRGBA8",
+    "ImageResize",
+    "ImgAlias",
+];
+
 /// The default names of the filter constructors, from sensor-defaults.csv (the
 /// same generator): filter code, name.
 #[test]
@@ -113,8 +126,14 @@ fn default_names_match_the_constructors() {
         let given = kind(code).default_name();
         // The image operations of the CUDA build have no name; the port has the
         // names that the other builds give.
-        if matches!(code, 5 | 9..=16) {
-            assert!(name.is_empty() && !given.is_empty(), "{line}");
+        let other = match code {
+            5 => Some(0),
+            9..=16 => Some(code - 8),
+            _ => None,
+        };
+        if let Some(i) = other {
+            assert!(name.is_empty(), "{line}");
+            assert_eq!(given, NAMES_WITHOUT_CUDA[i], "{line}");
         } else {
             assert_eq!(given, name, "{line}");
         }

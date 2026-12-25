@@ -41,12 +41,14 @@ for (const line of names) {
 }
 assert.equal(names.length, 30);
 // The default names of the filter constructors (sensor-defaults.csv).
+const namesWithoutCuda = ["Grayscale", "ImageHalf4ToRGBA8", "RGBDHalf4ToImageHalf4", "RGBDHalf4ToR8", "ImageHalf4ToRGBA16",
+    "DepthToRGBA8", "NormalToRGBA8", "ImageResize", "ImgAlias"];
 const defaults = (await readFile(new URL("sensor-defaults.csv", import.meta.url), "utf8")).trimEnd().split("\n");
 for (const line of defaults) {
     const at = line.indexOf(","), code = Number(line.slice(0, at));
     const given = sm.defaultName(code >= 100 ? { access: sm.buffers[code - 100] } : sm.filters[code]), name = line.slice(at + 1);
     // The image operations of the CUDA build have no name; the port has the names that the other builds give.
-    if (code === 5 || (code >= 9 && code <= 16)) assert.ok(name === "" && given.length > 0, line);
+    if (code === 5 || (code >= 9 && code <= 16)) assert.deepEqual([name, given], ["", namesWithoutCuda[code === 5 ? 0 : code - 8]], line);
     else assert.equal(given, name, line);
 }
 assert.equal(defaults.length, 51);
