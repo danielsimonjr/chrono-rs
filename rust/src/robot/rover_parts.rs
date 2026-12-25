@@ -22,9 +22,8 @@ use crate::{
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
     physics::{Body, HertzMaterial, Material, Smc},
-    scm::Grid,
+    scm::{Grid, Mesh},
     surface::ConnectedAsset,
-    vehicle_cosim::swept_mesh,
 };
 use std::f64::consts::PI;
 
@@ -39,6 +38,18 @@ pub const ELASTICITY: HertzMaterial = HertzMaterial {
     young: 2e7,
     poisson: 0.3_f32 as f64,
 };
+
+/// Ray test between the soil nodes and the collision meshes of the wheels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SoilRays {
+    /// The Bullet collision system: moved faces, cylinders around the edges and spheres
+    /// at the vertices.
+    #[default]
+    Bullet,
+    /// `SCMTerrain::EnableRaycastGpuReference(true)`: the faces, with the hit moved by the
+    /// swept-sphere radius along their normal.
+    Reference,
+}
 
 /// Wheel of `CuriosityWheelType` and `ViperWheelType`. It selects the mesh files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -390,10 +401,13 @@ pub trait RoverModel {
     }
 
     /// Places the wheels on a Soil Contact Model grid, as an `SCMTerrain` in the
-    /// system of the rover. The soil rays meet the collision meshes with their
-    /// swept-sphere radius. False, with nothing changed, when a wheel has no mesh or
-    /// the grid does not take the meshes.
-    fn set_soil(&mut self, mut grid: Grid) -> bool {
+    /// system of the rover. The soil loads act from the next step on, and
+    /// [`Self::soil`] reads the grid. The active domains of the grid name the wheels by
+    /// their part index. `rays` selects the ray test of the collision meshes. The
+    /// shapes have no envelope, as in a system with smooth contacts
+    /// ([`Self::use_smooth_contacts`]). False, with nothing changed, when a
+    /// wheel has no mesh or the grid does not take the meshes.
+    fn set_soil(&mut self, mut grid: Grid, rays: SoilRays) -> bool {
         let rover = self.state_mut();
         for index in rover.wheels() {
             let Some(body) = rover.body(index) else {
@@ -408,7 +422,11 @@ pub trait RoverModel {
                 .iter()
                 .map(|&p| to_com.transform_point(p))
                 .collect();
-            let swept = swept_mesh(&vertices, mesh.faces(), contact::SWEEP_RADIUS);
+            let build = match rays {
+                SoilRays::Bullet => Mesh::rounded,
+                SoilRays::Reference => Mesh::new,
+            };
+            let swept = build(vertices, mesh.faces().to_vec(), contact::SWEEP_RADIUS);
             let id = rover.first + index;
             if swept
                 .and_then(|m| grid.add_body(id, Some(m), None))
@@ -418,6 +436,21 @@ pub trait RoverModel {
             }
         }
         rover.system.set_scm(Some(grid))
+    }
+
+    /// The soil grid of [`Self::set_soil`] after the last step.
+    fn soil(&self) -> Option<&Grid> {
+        self.state().system.scm()
+    }
+
+    /// `SCMTerrain::GetContactForceBody`: force in N and torque in N m about the center of
+    /// mass that the soil gave part `index` in the last step, in world axes. `None` without
+    /// a soil or for an index that is not a part.
+    fn soil_load(&self, index: usize) -> Option<(Vec3, Vec3)> {
+        let rover = self.state();
+        rover.shapes.items.get(index)?;
+        let load = rover.system.scm_load(rover.first + index)?;
+        Some((load.force, load.torque))
     }
 
     /// Applies `force` in N at the world point `point` and `torque` in N m in world

@@ -215,6 +215,9 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
     for _ in 0..count {
         triangles.push([r.usize()?, r.usize()?, r.usize()?]);
     }
+    if margin < 0. {
+        return Mesh::rounded(vertices, triangles, -margin);
+    }
     Mesh::new(vertices, triangles, margin)
 }
 
@@ -385,7 +388,9 @@ impl Grid {
             }
             w.bool(collider.mesh.is_some())?;
             if let Some(mesh) = &collider.mesh {
-                w.f64(mesh.margin())?;
+                // A negative margin is the radius of a rounded mesh.
+                let sign = if mesh.is_rounded() { -1. } else { 1. };
+                w.f64(sign * mesh.margin())?;
                 w.usize(mesh.vertices().len())?;
                 for &vertex in mesh.vertices() {
                     w.vec3(vertex)?;
@@ -1208,7 +1213,15 @@ mod tests {
         };
         g.add_body(9, Some(mesh), Some(material)).unwrap();
         g.add_body(1, None, None).unwrap();
+        let corners = vec![Vec3::ZERO, Vec3::X, Vec3::Y];
+        let rounded = Mesh::rounded(corners, vec![[0, 1, 2]], 0.02).unwrap();
+        g.add_body(3, Some(rounded), None).unwrap();
         let clean = save(&g).unwrap();
+        for (id, round, margin) in [(9, false, 0.01), (3, true, 0.02)] {
+            let restored = load(&clean).unwrap();
+            let mesh = restored.colliders[&id].mesh.as_ref().unwrap();
+            assert_eq!((mesh.is_rounded(), mesh.margin()), (round, margin));
+        }
         g.state.cells[0].stress.pressure = 99.;
         g.state.cells[0].body = Some(9);
         assert_eq!(save(&g).unwrap(), clean);

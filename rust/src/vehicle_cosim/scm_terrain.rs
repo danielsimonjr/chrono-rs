@@ -3,8 +3,8 @@
 //! free proxy body per tire (BODY interface) that carries the tire's contact
 //! geometry. The SCM grid ([crate::scm::Grid] on [System]) computes the soil
 //! force and torque on each proxy (`GetContactForceBody`) at the start of
-//! every terrain step; a proxy mesh is ray-cast with its faces moved by the
-//! proxy contact radius (see `swept_mesh`).
+//! every terrain step; a proxy mesh is ray-cast with the proxy
+//! contact radius ([Mesh::rounded]).
 //!
 //! In co-simulation mode the C++ terrain does not apply the soil forces to the
 //! proxies, which fall freely between exchanges. [System] applies them, so a
@@ -150,35 +150,6 @@ impl ScmTerrain {
     }
 }
 
-/// The mesh as the soil rays see it. `cbtChTriangleShape::rayTest` (the
-/// closed-form ray test that `cbtCollisionWorld::rayTestSingleInternal` uses
-/// for mesh triangles) meets the face moved by `radius` toward the ray
-/// origin, a cylinder of `radius` around each edge and a sphere at each
-/// vertex; the SMC system has no collision envelope. Here each face and two
-/// copies moved by `radius` along both normals are ray-cast, so a vertical
-/// ray meets a face `radius / |n_z|` below it, as in the C++, for either
-/// winding. The cylinders and spheres are not modelled: in the gap that the
-/// moved copies leave at a convex edge the ray meets the face itself, up to
-/// `radius / |n_z|` above the C++ hit.
-pub(crate) fn swept_mesh(vertices: &[Vec3], faces: &[[usize; 3]], radius: f64) -> Option<Mesh> {
-    let mut points = Vec::with_capacity(vertices.len() + 6 * faces.len());
-    points.extend_from_slice(vertices);
-    let mut triangles = Vec::with_capacity(3 * faces.len());
-    triangles.extend_from_slice(faces);
-    if radius > 0. {
-        for f in faces {
-            let [a, b, c] = f.map(|i| vertices[i]);
-            let n = (b - a).cross(c - a).normalized() * radius;
-            for n in [n, -n] {
-                let first = points.len();
-                points.extend([a + n, b + n, c + n]);
-                triangles.push([first, first + 1, first + 2]);
-            }
-        }
-    }
-    Mesh::new(points, triangles, 0.)
-}
-
 impl Terrain for ScmTerrain {
     fn init_height(&self) -> f64 {
         0.
@@ -200,7 +171,9 @@ impl Terrain for ScmTerrain {
             let mesh = body
                 .mesh
                 .take()
-                .map(|m| swept_mesh(m.vertices(), m.faces(), self.proxy_radius))
+                .map(|m| {
+                    Mesh::rounded(m.vertices().to_vec(), m.faces().to_vec(), self.proxy_radius)
+                })
                 .map(|m| m.ok_or(CosimError::Invalid("unsupported proxy geometry")))
                 .transpose()?;
             body.mesh_sweep_radius = 0.;
@@ -256,33 +229,5 @@ impl Terrain for ScmTerrain {
             };
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // `cbtChTriangleShape::rayTest` moves a face by the radius toward the ray
-    // origin, whatever the winding of the face.
-    #[test]
-    fn swept_faces_do_not_depend_on_the_winding() {
-        let v = [
-            Vec3::new(0., 0., 1.),
-            Vec3::new(1., 0., 1.),
-            Vec3::new(0., 1., 1.),
-        ];
-        for face in [[0, 1, 2], [0, 2, 1]] {
-            let m = swept_mesh(&v, &[face], 0.01).unwrap();
-            let z = |f: fn(f64, f64) -> f64, s| m.vertices().iter().map(|p| p.z).fold(s, f);
-            assert!(
-                (z(f64::min, f64::INFINITY) - 0.99).abs() < 1e-15,
-                "{face:?}"
-            );
-            assert!(
-                (z(f64::max, f64::NEG_INFINITY) - 1.01).abs() < 1e-15,
-                "{face:?}"
-            );
-        }
     }
 }

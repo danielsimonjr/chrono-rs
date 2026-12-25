@@ -6,7 +6,7 @@ use crate::{
     math::{Frame, Vec3},
     surface::TriangleMesh,
 };
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 const MAX_ELEMENTS: usize = 1 << 18;
 
@@ -15,6 +15,7 @@ const MAX_ELEMENTS: usize = 1 << 18;
 pub struct Mesh {
     surface: Arc<TriangleMesh>,
     margin: f64,
+    rounded: bool,
 }
 
 impl Mesh {
@@ -31,6 +32,20 @@ impl Mesh {
         Some(Self {
             surface: Arc::new(TriangleMesh::new(vertices, triangles).ok()?),
             margin,
+            rounded: false,
+        })
+    }
+
+    /// The mesh as a ray of Bullet meets it (`cbtChTriangleShape::rayTest`): each
+    /// face moved by `radius` toward the ray origin, a cylinder of `radius` around
+    /// each edge and a sphere at each vertex, with `radius` the swept-sphere radius of
+    /// the collision mesh plus the envelope of its model, in metres. [`Self::new`] gives
+    /// the hits of `EnableRaycastGpuReference`, which moves the hit of a face only.
+    /// The limits are those of [`Self::new`].
+    pub fn rounded(vertices: Vec<Vec3>, triangles: Vec<[usize; 3]>, radius: f64) -> Option<Self> {
+        Mesh::new(vertices, triangles, radius).map(|mesh| Mesh {
+            rounded: radius > 0.,
+            ..mesh
         })
     }
 
@@ -46,6 +61,11 @@ impl Mesh {
         self.margin
     }
 
+    /// True for a mesh of [`Self::rounded`] with a radius above zero.
+    pub fn is_rounded(&self) -> bool {
+        self.rounded
+    }
+
     /// Emit each upward ray crossing as (node, raw Z, corrected Z). The grid
     /// selects the lowest raw crossing before using its margin correction.
     pub(super) fn rasterize(
@@ -53,8 +73,30 @@ impl Mesh {
         frame: Frame,
         grid: &Grid,
         remaining: &mut usize,
-        emit: impl FnMut(usize, f64, f64),
+        mut emit: impl FnMut(usize, f64, f64),
     ) -> Option<()> {
+        if self.rounded {
+            let (vertices, faces) = (self.vertices(), self.triangles());
+            let r = self.margin;
+            let world = project(vertices, faces, r, frame, grid, remaining)?;
+            for face in faces {
+                let corners = face.map(|id| world[id]);
+                let [xs, ys] = padded_range(grid, corners, r)?;
+                for y in ys {
+                    let row = y.checked_mul(grid.columns)?;
+                    for x in xs.clone() {
+                        let index = row.checked_add(x)?;
+                        if let Some(z) = rounded_entry(corners, r, grid.point(index)) {
+                            if !z.is_finite() {
+                                return None;
+                            }
+                            emit(index, z, z);
+                        }
+                    }
+                }
+            }
+            return Some(());
+        }
         rasterize_surface(
             self.vertices(),
             self.triangles(),
@@ -67,17 +109,26 @@ impl Mesh {
     }
 }
 
-// The body's rigid collision surface and an optional SCM-specific override
-// use the same projection. The rigid surface has zero collision margin.
-pub(super) fn rasterize_surface(
+/// Node ranges below a triangle that is `pad` larger on every side.
+fn padded_range(grid: &Grid, corners: [Vec3; 3], pad: f64) -> Option<[Range<usize>; 2]> {
+    let mut bounds = Aabb::default();
+    for p in corners {
+        bounds.include(p);
+    }
+    let pad = Vec3::splat(pad);
+    grid.range(bounds.min - pad, bounds.max + pad)
+}
+
+/// The vertices in grid axes. Takes all projected boxes out of the shared grid budget
+/// before any triangle emits a hit, and leaves the budget intact on rejection.
+fn project(
     vertices: &[Vec3],
     triangles: &[[usize; 3]],
-    margin: f64,
+    pad: f64,
     frame: Frame,
     grid: &Grid,
     remaining: &mut usize,
-    mut emit: impl FnMut(usize, f64, f64),
-) -> Option<()> {
+) -> Option<Vec<Vec3>> {
     if !frame.position.is_finite()
         || !frame.rotation.is_finite()
         || frame.rotation.norm() < f64::MIN_POSITIVE
@@ -95,31 +146,76 @@ pub(super) fn rasterize_surface(
         world.push(p);
     }
 
-    // Reserve all projected boxes against the shared grid budget before
-    // any triangle emits a hit. Leave the budget intact on rejection.
-    let ranges = |face: [usize; 3]| {
-        let mut bounds = Aabb::default();
-        for id in face {
-            bounds.include(world[id]);
-        }
-        grid.range(bounds.min, bounds.max)
-    };
     let mut available = *remaining;
-    for &face in triangles {
-        let [xs, ys] = ranges(face)?;
+    for face in triangles {
+        let [xs, ys] = padded_range(grid, face.map(|id| world[id]), pad)?;
         available = available.checked_sub(xs.len().checked_mul(ys.len())?)?;
     }
-    if available == *remaining {
-        return Some(());
-    }
     *remaining = available;
+    Some(world)
+}
 
+/// Height at which an upward ray at the XY of `ray` enters the solid of all points
+/// within `r` of the triangle.
+fn rounded_entry(corners: [Vec3; 3], r: f64, ray: Vec3) -> Option<f64> {
+    let [a, b, c] = corners;
+    let mut best = f64::INFINITY;
+    let (ab, ac) = (b - a, c - a);
+    // The face below the triangle: the ray, moved back by r along the normal, crosses
+    // the triangle itself.
+    let mut n = ab.cross(ac).normalized();
+    if n.z > 0. {
+        n = -n;
+    }
+    if n.z < -1e-9 {
+        let p = ray - n * r - a;
+        let signed = ab.x * ac.y - ab.y * ac.x;
+        let u = (p.x * ac.y - p.y * ac.x) / signed;
+        let v = (ab.x * p.y - ab.y * p.x) / signed;
+        if u >= 0. && v >= 0. && u + v <= 1. {
+            best = a.z + u * ab.z + v * ac.z + n.z * r;
+        }
+    }
+    for (p, q) in [(a, b), (b, c), (c, a)] {
+        let edge = q - p;
+        let w = Vec3::new(ray.x - p.x, ray.y - p.y, 0.);
+        // |(w + s Z) x E|^2 = r^2 |E|^2
+        let (c0, c1) = (w.cross(edge), Vec3::Z.cross(edge));
+        let (aa, bb, ee) = (c1.dot(c1), c0.dot(c1), edge.dot(edge));
+        let disc = bb * bb - aa * (c0.dot(c0) - r * r * ee);
+        if aa > 0. && disc >= 0. {
+            let s = (-bb - disc.sqrt()) / aa;
+            let along = (w.dot(edge) + s * edge.z) / ee;
+            if (0. ..=1.).contains(&along) {
+                best = best.min(p.z + s);
+            }
+        }
+        let height = r * r - w.dot(w);
+        if height >= 0. {
+            best = best.min(p.z - height.sqrt());
+        }
+    }
+    (best < f64::INFINITY).then_some(best)
+}
+
+// The body's rigid collision surface and an optional SCM-specific override
+// use the same projection. The rigid surface has zero collision margin.
+pub(super) fn rasterize_surface(
+    vertices: &[Vec3],
+    triangles: &[[usize; 3]],
+    margin: f64,
+    frame: Frame,
+    grid: &Grid,
+    remaining: &mut usize,
+    mut emit: impl FnMut(usize, f64, f64),
+) -> Option<()> {
+    let world = project(vertices, triangles, 0., frame, grid, remaining)?;
     for &face in triangles {
-        let [xs, ys] = ranges(face)?;
+        let [a, b, c] = face.map(|id| world[id]);
+        let [xs, ys] = padded_range(grid, [a, b, c], 0.)?;
         if xs.is_empty() || ys.is_empty() {
             continue;
         }
-        let [a, b, c] = face.map(|id| world[id]);
         let (ab, ac) = (b - a, c - a);
         let normal = ab.cross(ac);
         if !normal.is_finite() {
@@ -169,6 +265,36 @@ mod tests {
 
     fn grid() -> Grid {
         Grid::new(Vec3::new(-1., -1., 0.), 5, 4, 1., Soil::default()).unwrap()
+    }
+
+    // The solid of all points within r of a triangle, entered from below: the face moved by r along its normal, a
+    // cylinder around an edge and a sphere at a vertex, for either winding.
+    #[test]
+    fn rounded_mesh_has_faces_cylinders_and_spheres() {
+        let r = 0.1;
+        let v = [Vec3::Z, Vec3::new(3., 0., 1.), Vec3::new(0., 3., 1.)];
+        let entry = |v: [Vec3; 3], x: f64, y: f64| rounded_entry(v, r, Vec3::new(x, y, 0.));
+        for corners in [v, [v[0], v[2], v[1]]] {
+            for (x, y, z) in [
+                (0.5, 0.5, 0.9),
+                (1., -0.06, 1. - 0.08),
+                (-0.06, 0., 1. - 0.08),
+                (3.06, 0., 1. - 0.08),
+            ] {
+                assert!((entry(corners, x, y).unwrap() - z).abs() < 1e-14, "{x} {y}");
+            }
+            assert!(entry(corners, 1., -0.11).is_none());
+            assert!(entry(corners, -0.08, -0.08).is_none());
+        }
+        // A face at 45 degrees is r / cos(45) lower, and a vertical one leaves its edges.
+        let tilted = [Vec3::ZERO, Vec3::new(3., 0., 3.), Vec3::new(0., 3., 0.)];
+        let z = entry(tilted, 1., 1.).unwrap();
+        assert!((z - (1. - r * 2f64.sqrt())).abs() < 1e-14, "{z}");
+        let upright = [Vec3::ZERO, Vec3::new(3., 0., 0.), Vec3::new(0., 0., 3.)];
+        assert!((entry(upright, 1., 0.06).unwrap() + 0.08).abs() < 1e-15);
+        // Without a radius the hits are those of the plain mesh.
+        let mesh = Mesh::rounded(v.to_vec(), vec![[0, 1, 2]], 0.).unwrap();
+        assert!(!mesh.is_rounded() && Mesh::rounded(v.to_vec(), vec![[0, 1, 2]], -r).is_none());
     }
 
     #[test]
