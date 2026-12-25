@@ -70,9 +70,6 @@ pub struct PivotSpec {
 
 impl PivotSpec {
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
-        if part.contains("Type") && part.string("Type")? != "Revolute" {
-            return None;
-        }
         // ReadBushingDataJSON reads all four DOF values. ChJoint::CreateBushing
         // overrides just the (5,5) entries for a revolute joint.
         let (k, c, linear_dof) = if part.contains("DOF") {
@@ -504,10 +501,6 @@ mod tests {
                 r#""Tierod": {"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1},"#,
             ),
             BUSHINGS.replace(r#""Upright": {"#, r#""Upright": {"Bushing Data":{},"#),
-            BUSHINGS.replace(
-                r#""Bushing Data": {"#,
-                r#""Bushing Data": {"Type":"Spherical","#,
-            ),
             BUSHINGS.replace("7e7", "-1"),
             BUSHINGS.replace(r#""Mass": 6,"#, r#""Mass": -1,"#),
             BUSHINGS.replace(r#""DOF": {"#, r#""DOF": 1,"unused":{"#),
@@ -517,6 +510,16 @@ mod tests {
         ] {
             assert!(DoubleSpec::from_json(&text).is_none(), "{text}");
         }
+        // ReadBushingDataJSON (ChUtilsJSON.cpp:111-129) does not read a "Type": the template chooses the joint.
+        let typed = BUSHINGS.replace(
+            r#""Bushing Data": {"#,
+            r#""Bushing Data": {"Type":"Spherical","#,
+        );
+        assert_ne!(typed, BUSHINGS);
+        assert_eq!(
+            DoubleSpec::from_json(&typed),
+            DoubleSpec::from_json(BUSHINGS)
+        );
         let mut spec = DoubleSpec::from_json(FRONT).unwrap();
         spec.lower.points.back = spec.lower.points.front;
         assert!(!spec.valid());
