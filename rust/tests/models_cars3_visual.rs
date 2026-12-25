@@ -150,9 +150,9 @@ fn the_assets_of_the_artcar_wheels_match_cpp() {
         let label = format!("{class} {:?}", &row[2..5]);
         let mut spindle = SpindleVisual::new(side(row[3]), row[2]).unwrap();
         spindle.add_wheel(&w, vis(row[4])).unwrap();
-        let mesh = spindle
-            .shapes()
-            .any(|(_, s)| matches!(s, SpindleShape::Mesh { file, .. } if Some(file) == w.mesh.as_ref()));
+        let mesh = spindle.shapes().any(
+            |(_, s)| matches!(s, SpindleShape::Mesh { file, .. } if Some(file) == w.mesh.as_ref()),
+        );
         // The compiled shape carries GetMeshName, which the table holds.
         assert_eq!(if mesh { 0. } else { -1. }, row[5], "{label}: GetMeshName");
         worst = worst.max(compare(&spindle, &row[6..17], &label));
@@ -189,7 +189,10 @@ fn the_compiled_characteristic_plots_match_cpp() {
         // The documented file is in the folder, holds curves and closes its quotes.
         let (path, script) =
             vehicle_models::characteristic_plot(class, "DIR", "NAME", false).unwrap();
-        assert!(path.starts_with("DIR/") && !path.starts_with("DIR//"), "{path}");
+        assert!(
+            path.starts_with("DIR/") && !path.starts_with("DIR//"),
+            "{path}"
+        );
         assert_eq!(script.matches("$Force").count(), 6, "{class}");
         assert!(
             script.lines().all(|l| l.matches('\'').count() % 2 == 0),
@@ -233,7 +236,11 @@ fn the_tmeasy_curves_match_the_compiled_forces() {
         assert!((slip - row[3]).abs() < 1e-12);
         for (a, b) in [(one, row[4]), (two, row[5])] {
             let e = (a - b).abs() / b.abs().max(1.);
-            assert!(e <= SCRIPT, "{} slip {slip}: {a} against {b}", CLASSES[class]);
+            assert!(
+                e <= SCRIPT,
+                "{} slip {slip}: {a} against {b}",
+                CLASSES[class]
+            );
             worst = worst.max(e);
         }
         seen += 1;
