@@ -119,6 +119,34 @@ await replay("HMMWV_Reduced", 2);
     fixed.advance(1e-3);
     assert.deepEqual(fixed.state().position, [0, 0, 1]);
 }
+// The contact method, tire step, tire collision type, wheel speeds and brake locking reach the parts.
+for (const compiledQuirks of [false, true]) {
+    const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const smc = { tire: "tmeasy", contactMethod: "smc" };
+    // A given system keeps its contact law, which is NSC here.
+    assert.throws(() => s.addVehicleModel("HMMWV_Full", smc), RangeError);
+    s.world.setSmc();
+    const car = s.addVehicleModel("HMMWV_Full", { ...smc, tireCollision: "envelope", wheelSpeeds: [1, 2, 3, 4],
+        engine: "simpleMap", transmission: "automaticSimpleMap", brakeLocking: true, compiledQuirks });
+    for (const wheel of car.wheels) {
+        assert.equal(s.world.wheelDiscMethod(wheel), "envelope");
+        // ChTire keeps 1 ms, the port follows the system.
+        assert.equal(s.world.tireStep(wheel), compiledQuirks ? 1e-3 : null);
+    }
+    car.state().spindleOmegas.forEach((w, i) => assert.ok(Math.abs(Math.abs(w) - (i + 1)) <= 1e-14, `wheel ${i}: ${w}`));
+    car.synchronize({ braking: 1 });
+    car.synchronize({ braking: 1 });
+    assert.ok(car.brakes.every(id => s.world.brakeState(id).locked));
+    const other = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const free = other.addVehicleModel("HMMWV_Full", { tire: "tmeasy", tireStepSize: 1e-4, tireCollision: "fourPoints" });
+    for (const wheel of free.wheels) {
+        assert.equal(other.world.wheelDiscMethod(wheel), "four-points");
+        assert.equal(other.world.tireStep(wheel), 1e-4);
+    }
+    free.synchronize({ braking: 1 });
+    free.synchronize({ braking: 1 });
+    assert.ok(free.brakes.every(id => !other.world.brakeState(id).locked));
+}
 // The raw export refuses malformed option text without growing the memory.
 {
     const raw = (await WebAssembly.instantiate(module, {})).exports;

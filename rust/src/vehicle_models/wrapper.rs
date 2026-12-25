@@ -383,6 +383,9 @@ pub struct VehicleModel {
     compiled_quirks: bool,
 }
 
+// ChTire::m_stepsize of a new tire in s (ChTire.cpp:40).
+const CHRONO_TIRE_STEP: f64 = 1e-3;
+
 impl VehicleModel {
     /// The wrapper named `name` (see [model_names]) with the defaults of its
     /// constructor, or None.
@@ -464,7 +467,9 @@ impl VehicleModel {
     }
 
     /// `SetTireStepSize` in s; false, unchanged, for a value that is not
-    /// finite.
+    /// finite. Without a positive step the bristle states of the tires advance
+    /// over the system step; `ChTire` keeps its 1 ms whatever that step is,
+    /// as [Self::set_compiled_quirks] does.
     pub fn set_tire_step_size(&mut self, step: f64) -> bool {
         let ok = step.is_finite();
         if ok {
@@ -538,7 +543,8 @@ impl VehicleModel {
     /// forward speed only the chassis moves, and the shafts start as
     /// [WheeledVehicle::install_spinning] describes, and a brake that locked its
     /// hub keeps it when locking is disabled
-    /// ([WheeledVehicle::enable_brake_locking_with]). Off by default.
+    /// ([WheeledVehicle::enable_brake_locking_with]). The tires without a step
+    /// of their own take 1 ms at any system step. Off by default.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -681,7 +687,10 @@ impl VehicleModel {
                 Tire::Handling(m) => w.fit_handling(wheel, m.clone(), side),
             };
             fitted.ok_or(ModelError::Invalid)?;
-            let step = (o.tire_step_size > 0.).then_some(o.tire_step_size);
+            let step = match o.tire_step_size {
+                h if h > 0. => Some(h),
+                _ => self.compiled_quirks.then_some(CHRONO_TIRE_STEP),
+            };
             // ChWheel::Synchronize applies the tire force of the previous
             // Advance.
             if !w.set_tire_force_lag(wheel, true)

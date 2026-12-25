@@ -15203,8 +15203,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // world.setSmc selects, since a wrapper keeps the law of a given system), chassisFixed, tirePressure (Pa),
         // tireStepSize (s, the interval of the bristle states; not positive takes the system step), tireCollision
         // ("singlePoint", "fourPoints", "envelope"), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and
-        // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking and compiledQuirks (start and lock the
-        // brakes as the compiled classes do). drive "awd6" is SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of
+        // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking and compiledQuirks
+        // (start, lock the brakes and, without a tireStepSize, step the tires by 1 ms as the compiled classes do). drive "awd6" is SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of
         // MAN_10t. The tires are fitted; options that the port does not build yet throw. The handle has visualShapes
         // beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {

@@ -255,6 +255,15 @@ fn contact_and_tire_options(name: &str) {
             assert_eq!(own.world.wheel_disc_method(wheel), Some(method));
         }
     }
+    // Without a step the tires follow the system; ChTire keeps its 1 ms at any system step (ChTire.cpp:40).
+    model.set_compiled_quirks(true);
+    for (step, expected) in [(-1., 1e-3), (0., 1e-3), (5e-4, 5e-4)] {
+        assert!(model.set_tire_step_size(step));
+        let own = model.initialize().unwrap();
+        for wheel in own.vehicle.wheels() {
+            assert_eq!(own.world.tire_step(wheel), Some(Some(expected)));
+        }
+    }
     for wheel in plain.vehicle.wheels() {
         assert_eq!(plain.world.tire_step(wheel), Some(None));
         let method = plain.world.wheel_disc_method(wheel);
