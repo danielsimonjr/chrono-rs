@@ -164,12 +164,13 @@ fn staged_contacts_are_those_of_one_run() {
     w.stage_contacts().unwrap();
     w.step(1e-3).unwrap();
     assert!(w.staged_contacts().is_err());
-    // A body that is not valid refuses the first phase and drops the pairs.
+    // A body that is not valid refuses the first phase and drops the pairs,
+    // also where the bounds of the broadphase do not show it.
     w.stage_contacts().unwrap();
-    w.body_mut(0).unwrap().position.x = f64::NAN;
+    w.body_mut(0).unwrap().velocity.x = f64::NAN;
     assert!(w.stage_contacts().is_err());
     assert!(w.staged_contacts().is_err());
-    w.body_mut(0).unwrap().position.x = 0.;
+    w.body_mut(0).unwrap().velocity.x = 0.;
     w.stage_contacts().unwrap();
     w.clear();
     assert!(w.staged_contacts().is_err());
