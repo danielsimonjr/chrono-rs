@@ -20,6 +20,10 @@ for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",")
         const options = { formulas: names[formulas] };
         assert.deepEqual([...filter(input, a, b, seed, options)], expected);
         if (formulas === 0) assert.deepEqual([...filter(input, a, b, seed)], expected);
+        const byName = model === 0 ? ["constNormal", { mean: a, stdev: b }] : ["pixelDependent", { slope: a, intercept: b }];
+        assert.deepEqual([...image.cameraNoise(input, byName[0], { ...byName[1], seed, ...options })], expected);
+        assert.deepEqual(image.cameraNoise(input, "none", { seed, ...options }), input);
+        assert.throws(() => image.cameraNoise(input, "NONE"), RangeError);
         compared++;
     } else if (kind === 6) {
         assert.deepEqual([...image.grayscale(input, { formulas: names[row[0]] })], row.slice(1));

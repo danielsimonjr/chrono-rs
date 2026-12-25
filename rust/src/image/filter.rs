@@ -84,6 +84,40 @@ pub fn downsample_f32(
     Some(out)
 }
 
+/// Average disjoint squares of interleaved 16-bit pixels (one to four
+/// channels) with the truncated integer mean of image_alias_rgba16_kernel. The
+/// sum has 64 bits. With `compiled_quirks` it has 32 bits, as in the kernel
+/// (image_ops.cu:580), and wraps around for a bright square above the factor 256.
+pub fn downsample_u16(
+    values: &[u16],
+    width: usize,
+    height: usize,
+    channels: usize,
+    factor: usize,
+    compiled_quirks: bool,
+) -> Option<Vec<u16>> {
+    let length = sampled_len(values.len(), width, height, channels, factor)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(length).ok()?;
+    for y in (0..height).step_by(factor) {
+        for x in (0..width).step_by(factor) {
+            for c in 0..channels {
+                let mut sum = 0u64;
+                for i in y..y + factor {
+                    for j in x..x + factor {
+                        sum += u64::from(values[(i * width + j) * channels + c]);
+                    }
+                }
+                if compiled_quirks {
+                    sum = u64::from(sum as u32);
+                }
+                out.push((sum / (factor * factor) as u64) as u16);
+            }
+        }
+    }
+    Some(out)
+}
+
 // Gaussian kernels use abs(i) at the low edge and 2*n-i-1 at the high
 // edge. Repeat those reflections when the kernel is wider than the image.
 fn reflected(i: usize, radius: usize, n: usize) -> usize {
@@ -144,6 +178,56 @@ pub fn gaussian_rgba(rgba: &[u8], width: usize, height: usize, factor: usize) ->
                 }
             }
             out.extend(pixel.map(|s| s.round() as u8));
+        }
+    }
+    Some(out)
+}
+
+/// The blur as image_gauss_kernel_vert and image_gauss_kernel_horiz of
+/// image_ops.cu compile it, with the threads in index order. Three things
+/// differ from [gaussian_rgba]: a sample above or left of the pixel is
+/// already blurred, because the kernels write to their own input; the weights
+/// do not add up to one, so each pass with the factor 1 multiplies the image by 1.596; and
+/// both passes truncate to bytes. The kernels read outside of an image that is
+/// not wider and higher than their radius, 0.785 times the factor; such an
+/// image is rejected.
+#[allow(clippy::approx_constant)]
+pub fn gaussian_rgba_in_place(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    factor: usize,
+) -> Option<Vec<u8>> {
+    if !(1..=16).contains(&factor) || width.checked_mul(height)? != pixels(rgba.len(), 4)? {
+        return None;
+    }
+    let sigma = factor as f32 / 4.;
+    let radius = (3.14 * sigma) as usize;
+    if radius >= width.min(height) {
+        return None;
+    }
+    let weights: Vec<f32> = (0..=2 * radius)
+        .map(|k| {
+            let offset = k as f32 - radius as f32;
+            (-offset * offset / (2. * sigma * sigma)).exp() / (2f32 * 3.14 * sigma * sigma).sqrt()
+        })
+        .collect();
+    let mut out = Vec::new();
+    out.try_reserve_exact(rgba.len()).ok()?;
+    out.extend_from_slice(rgba);
+    let row_bytes = 4 * width;
+    for (step, n) in [(row_bytes, height), (4, width)] {
+        for index in 0..out.len() {
+            let i = index / step % n;
+            let first = index - i * step;
+            let sum: f32 = weights
+                .iter()
+                .enumerate()
+                .map(|(k, weight)| {
+                    weight * f32::from(out[first + reflected(i + k, radius, n) * step])
+                })
+                .sum();
+            out[index] = sum as u8;
         }
     }
     Some(out)

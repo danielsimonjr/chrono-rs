@@ -529,12 +529,10 @@ pub extern "C" fn drive_stale_residual(id: usize, enabled: u32) -> bool {
     })
 }
 
-/// Attach the mesh in the shared buffer to a body (ChLoadBodyMesh). The buffer
-/// holds the vertex count, the triangle count, then 3 coordinates per vertex and
-/// 3 indices per triangle.
-#[no_mangle]
-pub extern "C" fn body_mesh_add(body: usize) -> i32 {
-    let parsed = DATA.with_borrow(|data| {
+/// The mesh in the shared buffer: the vertex count, the triangle count, then 3 coordinates per vertex and 3 indices per
+/// triangle.
+pub(super) fn read_body_mesh() -> Option<(Vec<Vec3>, Vec<[usize; 3]>)> {
+    DATA.with_borrow(|data| {
         // A product of a count from the caller can overflow in 32 bits.
         let (&[nv, nt], rest) = data.split_first_chunk()?;
         let (vertices, triangles) = rest.split_at_checked(index(nv)?.checked_mul(3)?)?;
@@ -554,8 +552,15 @@ pub extern "C" fn body_mesh_add(body: usize) -> i32 {
             .map(|c| Some([index(c[0])?, index(c[1])?, index(c[2])?]))
             .collect::<Option<Vec<_>>>()?;
         Some((vertices, triangles))
-    });
-    let Some((vertices, triangles)) = parsed else {
+    })
+}
+
+/// Attach the mesh in the shared buffer to a body (ChLoadBodyMesh). The buffer
+/// holds the vertex count, the triangle count, then 3 coordinates per vertex and
+/// 3 indices per triangle.
+#[no_mangle]
+pub extern "C" fn body_mesh_add(body: usize) -> i32 {
+    let Some((vertices, triangles)) = read_body_mesh() else {
         return -1;
     };
     handle(WORLD.with_borrow_mut(|w| w.add_body_mesh(body, vertices, triangles)))

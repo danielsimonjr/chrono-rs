@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-preprocess_RGBA8_to_FLOAT3()	28	rust/src/image/tensor.rs	image tensor	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to normalized float tensors and back
-preprocess_RGBA8_to_FLOAT4()	34	rust/src/image/tensor.rs	image tensor	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to normalized float tensors and back
-postprocess_FLOAT4_to_RGBA8()	40	rust/src/image/tensor.rs	image tensor	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to normalized float tensors and back
-preprocess_RGBA8_to_FLOAT4_CHW()	48	rust/src/image/tensor.rs	image tensor	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to normalized float tensors and back
-preprocess_normalize_float()	57	rust/src/image/tensor.rs	image tensor	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to normalized float tensors and back
-postprocess_FLOAT4_to_RGBA8_CHW()	65	rust/src/image/tensor.rs	image tensor	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to normalized float tensors and back
+preprocess_RGBA8_to_FLOAT3()	28	rust/src/image/tensor.rs rgb_f32	createImageFilters rgbFloat	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images; every value is equal.
+preprocess_RGBA8_to_FLOAT4()	34	rust/src/image/tensor.rs rgba_tensor	createImageFilters rgbaTensor	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Hwc; every value is equal.
+postprocess_FLOAT4_to_RGBA8()	40	rust/src/image/tensor.rs tensor_rgba	createImageFilters tensorRgba	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Hwc; every byte is equal.
+preprocess_RGBA8_to_FLOAT4_CHW()	48	rust/src/image/tensor.rs rgba_tensor	createImageFilters rgbaTensor	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Chw; every value is equal.
+preprocess_normalize_float()	57	rust/src/image/tensor.rs normalize	createImageFilters normalize	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images; every value is equal.
+postprocess_FLOAT4_to_RGBA8_CHW()	65	rust/src/image/tensor.rs tensor_rgba	createImageFilters tensorRgba	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled nn_prep.cu on 3 images with Layout::Chw; every byte is equal.

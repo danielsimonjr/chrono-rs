@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 class ChContinuumThermal	25	rust/src/field/heat.rs Continuum::Thermal	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Continuum 2, the same law as ChMaterial3DThermalLinear.
 ChContinuumThermal()	31	rust/src/field/heat.rs ThermalMaterial::default	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k = 1, c = 1000.
-ChContinuumThermal(const ChContinuumThermal& other)	32	rust/src/field/heat.rs Continuum::clone	missing: values are copied in JavaScript	rust/src/field/heat/tests.rs — Derived Clone.
+ChContinuumThermal(const ChContinuumThermal& other)	32	rust/src/field/heat.rs Continuum::clone	missing — n/a: copy of a value type; a JavaScript object is copied by the caller	rust/src/field/heat/tests.rs — Derived Clone.
 ~ChContinuumThermal()	36	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
 SetThermalConductivity(double mk)	42	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k.
 GetThermalConductivity()	50	rust/src/field/heat.rs ThermalMaterial::conductivity	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Scalar column.
 SetSpecificHeatCapacity(double mc)	54	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — c.
-GetSpecificHeatCapacity()	58	rust/src/field/heat.rs ThermalMaterial::specific_heat	missing: given by the caller	rust/src/field/heat/tests.rs — Accessor.
+GetSpecificHeatCapacity()	58	rust/src/field/heat.rs ThermalMaterial::specific_heat	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — specificHeat (specific_heat) read back from the Rust material; the compiled Get_DtMultiplier uses it.
 GetConductivityMatrix()	61	rust/src/field/heat.rs Continuum::matrix	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k I.
 Get_DtMultiplier()	64	rust/src/field/heat.rs Continuum::dt_multiplier	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — ρ c.

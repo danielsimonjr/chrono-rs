@@ -49,6 +49,8 @@ const markers = [[0.25, 0, 1], [-0.25, 0.125, 1.5]];
 const handle = m.attachFsiSphSystem({ markers, initialSpacing: 0.01, spriteShapes: [square], spritePositionJitter: [0, 0, 0],
     renderParticleSpacing: 0.01 });
 assert.equal(handle, 0);
+assert.deepEqual(m.fsiSphMarkers(handle), markers);
+assert.equal(m.fsiSphMarkers(7), null);
 assert.equal(m.reconstructScenes(), 2);
 assert.ok(Math.abs(m.ray([0.25, 0, 5], [0, 0, -1]) - 4) < 1e-6);
 assert.ok(Math.abs(m.ray([-0.25, 0.125, 5], [0, 0, -1]) - 3.5) < 1e-6);
@@ -58,7 +60,9 @@ assert.throws(() => m.updateFsiSphMarkers(handle, [[0, 0]]), RangeError);
 assert.equal(m.updateFsiSphMarkers(7, [[0, 0, 0]]), false);
 assert.equal(m.reconstructScenes(), 2);
 assert.ok(Math.abs(m.ray([0, 0, 5], [0, 0, -1]) - 3) < 1e-6);
+assert.deepEqual(m.fsiSphMarkers(handle), [[0, 0, 2], [1, 1, 1]]);
 assert.equal(m.detachFsiSphSystem(handle), true);
+assert.equal(m.fsiSphMarkers(handle), null);
 assert.equal(m.detachFsiSphSystem(handle), false);
 assert.equal(m.reconstructScenes(), 0);
 assert.equal(m.numReconstructions(), 3);

@@ -27,6 +27,9 @@ use super::{invert, mat_vec, Element as MeshElement, Error};
 use crate::quadrature::GaussLegendre;
 use std::sync::Arc;
 
+mod section;
+pub(crate) use section::{frame_displacement, gradient_frame};
+
 /// A 6 x 6 matrix of elastic coefficients for the strain order `(xx, yy, zz, yz, xz, xy)`.
 pub type Voigt = [[f64; 6]; 6];
 
@@ -380,6 +383,8 @@ pub struct Solid {
     gravity: Vec<f64>,
     density: f64,
     cache: Option<(Vec<f64>, Vec<f64>)>,
+    dimensions: [f64; 3],
+    compiled_quirks: bool,
 }
 
 impl Solid {
@@ -417,6 +422,8 @@ impl Solid {
             gravity,
             density,
             cache: None,
+            dimensions: [0.; 3],
+            compiled_quirks: false,
         })
     }
 

@@ -1,6 +1,6 @@
 //! Clipping and seeded XYZI noise on flat single- or dual-echo scans.
 use chrono_rs::{
-    lidar::{point_cloud, Noise, Return},
+    lidar::{point_cloud, Noise, Point, Return},
     math::Vec3,
 };
 
@@ -42,9 +42,12 @@ fn clipping_includes_equality_and_keeps_flat_echo_indices_and_mixed_means() {
     assert_eq!(cloud.next_seed, 42);
     assert_eq!(cloud.points.len(), 2);
     for (point, source) in cloud.points.iter().zip([1, 3]) {
-        assert_eq!(point.source, source);
-        assert_eq!(point.position, scan[source].point);
-        assert_eq!(point.intensity, scan[source].intensity);
+        let expected = Point {
+            source,
+            position: scan[source].point,
+            intensity: scan[source].intensity,
+        };
+        assert_eq!(*point, expected);
     }
     let all = point_cloud(&scan, 0., Noise::default(), 0).unwrap();
     assert_eq!(all.points.len(), 3);

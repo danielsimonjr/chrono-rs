@@ -67,6 +67,7 @@ struct Material {
     opacity: f32,
     diffuse: vec3f,
     // Bits 0 and 1: 0 principled, 1 diffuse, 2 specular, 3 Hapke. Bit 2: reflectance from `specular`.
+    // Bit 3: a volume, dark and without a normal.
     kind: u32,
     specular: vec3f,
     power: f32,
@@ -1277,6 +1278,11 @@ fn legacy_pass(w: ptr<function, Walk>, id: u32, pixel: u32) {
         if (arrive(w, pixel)) { return; }
         ray.origin = (*w).at;
     }
+    if (goal == VIEW && (materials[(*w).material].kind & 8u) != 0u) {
+        if ((*w).depth == 2u) { (*w).hazy = 0u; }
+        (*w).goal = NEXT;
+        return;
+    }
     let grains = (materials[(*w).material].kind & 3u) == 3u;
     if (goal == VIEW && !grains && (*w).blended == 1u && (*w).clearness < 1e-6) {
         ray.contribution = (*w).contribution;
@@ -1395,6 +1401,10 @@ fn path_pass(w: ptr<function, Walk>, pixel: u32) {
     let origin = (*w).at;
     if ((goal == VIEW || (goal == THROUGH && bright)) && !open) {
         if (arrive(w, pixel)) { return; }
+    }
+    if (goal == VIEW && (materials[(*w).material].kind & 8u) != 0u) {
+        (*w).goal = NEXT;
+        return;
     }
     let kind = materials[(*w).material].kind & 3u;
     let v = values((*w).material, 1.0, (*w).uv, true, true);

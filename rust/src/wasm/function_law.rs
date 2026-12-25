@@ -455,6 +455,20 @@ fn sample_law(laws: &[Law], law: &Law, x: f64, depth: usize) -> Sample {
     }
 }
 
+/// A law of the registry as the function of another object, read at each evaluation. A removed law and a sample that
+/// [function_law_sample] refuses give NaN.
+pub(super) struct RegisteredLaw(pub u32);
+
+impl functions::ScalarFunction for RegisteredLaw {
+    fn value(&self, x: f64) -> f64 {
+        EVALUATIONS.set(0);
+        LAWS.with_borrow(|laws| {
+            let index = (self.0 as usize).checked_sub(1).filter(|&i| i < laws.len());
+            index.map_or(f64::NAN, |i| value(laws, Some(i), x, 0))
+        })
+    }
+}
+
 /// Value and three derivatives. Returns 4, or 0 for an unknown handle, a
 /// non-finite sample, an operand chain deeper than 32 or more than
 /// 1,000,000 operand reads.

@@ -93,7 +93,7 @@ fn evaluates_as_compiled() {
         let mut body = initialized(m, &rows);
         let row = |code: u32| rows[&(m, code)][0].clone();
         let matrix = |code: u32| row(code)[2..].to_vec();
-        body.reset_evaluation_statistics();
+        body.reset_evaluation_statistics(false);
         body.evaluate(false).unwrap();
         body.evaluate(false).unwrap();
         let e: Evaluation = body.evaluate(true).unwrap().clone();
@@ -181,12 +181,63 @@ fn evaluates_as_compiled() {
     println!("fea_ffrf_body evaluation: largest relative error {worst:e}");
 }
 
+/// Each step of `states` from the compiled state before it; the largest relative error.
+fn steps(m: u32, mut body: Body, states: &[Vec<f64>]) -> f64 {
+    let (np, nv) = (body.num_positions(), body.num_velocities());
+    let mut worst = 0_f64;
+    for k in 1..states.len() {
+        let before = &states[k - 1];
+        body.state_scatter(
+            &before[2..2 + np],
+            &before[2 + np..2 + np + nv],
+            before[1],
+            true,
+        );
+        body.state_scatter_reactions(&before[2 + np + nv..]);
+        let forces = body
+            .evaluate(false)
+            .unwrap()
+            .force
+            .iter()
+            .fold(0_f64, |s, f| s.max(f.abs()));
+        let mut stepper = Timestepper::new(TimestepperKind::EulerImplicitLinearized, body).unwrap();
+        stepper.set_recovery_speed(Some(0.6)).unwrap();
+        stepper.advance(1e-3).unwrap();
+        body = stepper.into_integrable();
+        let after = &states[k];
+        let (mut x, mut v, mut l) = (vec![0.; np], vec![0.; nv], [0.; 6]);
+        let t = body.state_gather(&mut x, &mut v);
+        body.state_gather_reactions(&mut l);
+        assert!((t - after[1]).abs() < 1e-15, "time");
+        worst = worst.max(compare(
+            &format!("model {m} step {k} x"),
+            &x,
+            &after[2..2 + np],
+            STEP_TOLERANCE,
+        ));
+        worst = worst.max(compare(
+            &format!("model {m} step {k} v"),
+            &v,
+            &after[2 + np..2 + np + nv],
+            STEP_TOLERANCE,
+        ));
+        worst = worst.max(compare_to(
+            &format!("model {m} step {k} reactions"),
+            &l,
+            &after[2 + np + nv..],
+            STEP_TOLERANCE,
+            forces,
+        ));
+    }
+    worst
+}
+
 #[test]
 fn steps_as_compiled() {
     let rows = rows();
     let mut worst = 0_f64;
     for m in 0..2 {
-        let mut body = initialized(m, &rows);
+        let body = initialized(m, &rows);
         let states = &rows[&(m, 1)];
         let (np, nv) = (body.num_positions(), body.num_velocities());
         // The state gathered after Initialize is the compiled one.
@@ -204,53 +255,126 @@ fn steps_as_compiled() {
             &states[0][2 + np..2 + np + nv],
             EVALUATION_TOLERANCE,
         ));
-        for k in 1..=20 {
-            let before = &states[k - 1];
-            body.state_scatter(
-                &before[2..2 + np],
-                &before[2 + np..2 + np + nv],
-                before[1],
-                true,
-            );
-            body.state_scatter_reactions(&before[2 + np + nv..]);
-            let forces = body
-                .evaluate(false)
-                .unwrap()
-                .force
-                .iter()
-                .fold(0_f64, |s, f| s.max(f.abs()));
-            let mut stepper =
-                Timestepper::new(TimestepperKind::EulerImplicitLinearized, body).unwrap();
-            stepper.set_recovery_speed(Some(0.6)).unwrap();
-            stepper.advance(1e-3).unwrap();
-            body = stepper.into_integrable();
-            let after = &states[k];
-            let (mut x, mut v, mut l) = (vec![0.; np], vec![0.; nv], [0.; 6]);
-            let t = body.state_gather(&mut x, &mut v);
-            body.state_gather_reactions(&mut l);
-            assert!((t - after[1]).abs() < 1e-15, "time");
-            worst = worst.max(compare(
-                &format!("model {m} step {k} x"),
-                &x,
-                &after[2..2 + np],
-                STEP_TOLERANCE,
-            ));
-            worst = worst.max(compare(
-                &format!("model {m} step {k} v"),
-                &v,
-                &after[2 + np..2 + np + nv],
-                STEP_TOLERANCE,
-            ));
-            worst = worst.max(compare_to(
-                &format!("model {m} step {k} reactions"),
-                &l,
-                &after[2 + np + nv..],
-                STEP_TOLERANCE,
-                forces,
-            ));
-        }
+        worst = worst.max(steps(m, body, states));
     }
     println!("fea_ffrf_body steps: largest relative error {worst:e}");
+}
+
+fn vector(v: &[f64]) -> Vec3 {
+    Vec3::new(v[0], v[1], v[2])
+}
+
+/// `IntLoadResidual_F` and `IntLoadResidual_F_applied` with loads on every boundary node, and five steps under them.
+#[test]
+fn boundary_loads_as_compiled() {
+    let rows = rows();
+    let mut worst = 0_f64;
+    for m in 0..2 {
+        let mut body = initialized(m, &rows);
+        let states = &rows[&(m, 22)];
+        let (np, nv) = (body.num_positions(), body.num_velocities());
+        let s = &states[0];
+        body.state_scatter(&s[2..2 + np], &s[2 + np..2 + np + nv], s[1], true);
+        let width = if m == 0 { 3 } else { 6 };
+        for (i, load) in rows[&(m, 19)][0].chunks(width).enumerate() {
+            let torque = if m == 0 {
+                Vec3::ZERO
+            } else {
+                vector(&load[3..])
+            };
+            body.set_boundary_load(i, vector(load), torque).unwrap();
+        }
+        let mut all = vec![1.; nv];
+        let mut applied = vec![1.; nv];
+        body.load_residual_f(&mut all, 0.7);
+        body.load_residual_f_applied(&mut applied, 0.7);
+        worst = worst
+            .max(compare("F", &all, &rows[&(m, 20)][0], EVALUATION_TOLERANCE))
+            .max(compare("applied", &applied, &rows[&(m, 21)][0], 1e-15));
+        // Refused loads leave the loads.
+        let bad = Vec3::new(f64::NAN, 0., 0.);
+        let nodes = body.boundary_nodes().to_vec();
+        assert!(body.set_boundary_load(0, bad, Vec3::ZERO).is_err());
+        assert!(body.set_boundary_load(0, Vec3::X, bad).is_err());
+        assert!(body
+            .set_boundary_load(nodes.len(), Vec3::X, Vec3::ZERO)
+            .is_err());
+        assert_eq!(
+            body.set_boundary_load(0, nodes[0].force, Vec3::X).is_err(),
+            m == 0
+        );
+        body.set_boundary_load(0, nodes[0].force, nodes[0].torque)
+            .unwrap();
+        assert_eq!(body.boundary_nodes(), nodes);
+        worst = worst.max(steps(m, body, states));
+    }
+    println!("fea_ffrf_body loads: largest relative error {worst:e}");
+}
+
+thread_local! {
+    static CLOCK: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Reading `n` is `n (n + 1) / 2` seconds, so the interval after reading `n` takes `n + 1` seconds.
+fn clock() -> u64 {
+    let (n, now) = CLOCK.get();
+    CLOCK.set((n + 1, now + (n + 1) * 1_000_000_000));
+    now
+}
+
+fn times(s: &EvaluationStatistics) -> [f64; 5] {
+    [s.lookup, s.mapping, s.invariants, s.projection, s.tangent]
+}
+
+/// `ResetEvaluationStatistics(true)`: one clock reading at the start and one after each part, as in the C++.
+#[test]
+fn times_the_parts_of_an_evaluation() {
+    let rows = rows();
+    let mut body = initialized(1, &rows);
+    body.set_evaluation_clock(Some(clock));
+    body.reset_evaluation_statistics(false);
+    body.evaluate(true).unwrap();
+    assert_eq!(times(&body.evaluation_statistics()), [0.; 5]);
+    assert_eq!(CLOCK.get().0, 0);
+    let gravity = GRAVITY;
+    body.set_gravity(gravity * 2.).unwrap();
+    body.reset_evaluation_statistics(true);
+    body.evaluate(true).unwrap();
+    let s = body.evaluation_statistics();
+    assert_eq!(times(&s), [1., 2., 3., 4., 5.]);
+    assert_eq!((s.requests, s.evaluations, s.tangents), (1, 1, 1));
+    // An unchanged state is looked up only: the readings 6 and 7.
+    body.evaluate(true).unwrap();
+    assert_eq!(times(&body.evaluation_statistics()), [8., 2., 3., 4., 5.]);
+    // A new state without the tangent: 8 to 12; then the lookup 13 and the tangent 14.
+    body.set_gravity(gravity).unwrap();
+    body.evaluate(false).unwrap();
+    assert_eq!(
+        times(&body.evaluation_statistics()),
+        [17., 12., 14., 16., 5.]
+    );
+    body.evaluate(true).unwrap();
+    assert_eq!(
+        times(&body.evaluation_statistics()),
+        [31., 12., 14., 16., 20.]
+    );
+    // A clock that runs backwards adds nothing, and without a clock the times stay.
+    fn backwards() -> u64 {
+        u64::MAX - clock()
+    }
+    body.set_evaluation_clock(Some(backwards));
+    body.evaluate(true).unwrap();
+    body.set_evaluation_clock(None);
+    body.set_gravity(gravity * 2.).unwrap();
+    body.evaluate(true).unwrap();
+    let s = body.evaluation_statistics();
+    assert_eq!(times(&s), [31., 12., 14., 16., 20.]);
+    assert_eq!((s.requests, s.evaluations, s.tangents), (6, 3, 3));
+    body.reset_evaluation_statistics(true);
+    assert_eq!(
+        body.evaluation_statistics(),
+        EvaluationStatistics::default()
+    );
 }
 
 /// The compiled component files of both bodies, read and written again, come back byte for byte: the RapidJSON

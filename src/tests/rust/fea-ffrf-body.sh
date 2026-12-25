@@ -15,6 +15,9 @@
 #   15 GetLocalSpeed, 16 evaluation statistics (requests, evaluations, tangents) after ResetEvaluationStatistics,
 #   Evaluate(), Evaluate(), Evaluate(true), 17 GetFrame, 18 counts (GetNumCoordinatesModal, nq, positions, velocities,
 #   constraints)
+#   19 loads on the boundary nodes after step 20 (force; for xyzrot nodes also the torque in node axes),
+#   20 IntLoadResidual_F and 21 IntLoadResidual_F_applied with the factor 0.7 on a vector of ones, 22 as code 1 for five
+#   further steps with these loads
 # OUT/fea-ffrf-body-history.txt: the ChFfrfHistoryWriter file of model 1, rows at steps 0, 10 and 20.
 # OUT/fea-ffrf-body.txt: "label<TAB>what()" of each refused call.
 set -euo pipefail
@@ -116,6 +119,24 @@ ChFfrfReductionResult BeamModel() {
     return r;
 }
 
+// k, time, x, v and the reactions.
+std::vector<double> State(ChSystem& sys, int k) {
+    ChState x(sys.GetNumCoordsPosLevel(), &sys);
+    ChStateDelta v(sys.GetNumCoordsVelLevel(), &sys);
+    ChVectorDynamic<> l(sys.GetNumConstraints());
+    double t;
+    sys.StateGather(x, v, t);
+    sys.StateGatherReactions(l);
+    std::vector<double> row = {double(k), t};
+    for (int i = 0; i < x.size(); ++i)
+        row.push_back(x[i]);
+    for (int i = 0; i < v.size(); ++i)
+        row.push_back(v[i]);
+    for (int i = 0; i < l.size(); ++i)
+        row.push_back(l[i]);
+    return row;
+}
+
 int main() {
     std::ofstream txt(OUT_TXT);
     auto reject = [&](const std::string& label, const std::function<void()>& f) {
@@ -186,25 +207,35 @@ int main() {
         for (int k = 0; k <= 20; ++k) {
             if (k > 0)
                 sys.DoStepDynamics(1e-3);
-            ChState x(sys.GetNumCoordsPosLevel(), &sys);
-            ChStateDelta v(sys.GetNumCoordsVelLevel(), &sys);
-            ChVectorDynamic<> l(sys.GetNumConstraints());
-            double t;
-            sys.StateGather(x, v, t);
-            sys.StateGatherReactions(l);
-            std::vector<double> row = {double(k), t};
-            for (int i = 0; i < x.size(); ++i)
-                row.push_back(x[i]);
-            for (int i = 0; i < v.size(); ++i)
-                row.push_back(v[i]);
-            for (int i = 0; i < l.size(); ++i)
-                row.push_back(l[i]);
-            Row(m, 1, row);
+            Row(m, 1, State(sys, k));
             if (history && k % 10 == 0)
                 history->Write(sys.GetChTime());
         }
         if (history)
             history->Close();
+        std::vector<double> loads;
+        for (size_t i = 0; i < body->GetBoundaryNodesXYZ().size(); ++i) {
+            const ChVector3d f(3.0 + i, -2.5 * i, 1.75);
+            body->GetBoundaryNodesXYZ()[i]->SetForce(f);
+            loads.insert(loads.end(), {f.x(), f.y(), f.z()});
+        }
+        for (size_t i = 0; i < body->GetBoundaryNodesXYZrot().size(); ++i) {
+            const ChVector3d f(0.3 + i, -0.25 * i, 0.175), t(0.02, -0.01 * i, 0.03);
+            body->GetBoundaryNodesXYZrot()[i]->SetForce(f);
+            body->GetBoundaryNodesXYZrot()[i]->SetTorque(t);
+            loads.insert(loads.end(), {f.x(), f.y(), f.z(), t.x(), t.y(), t.z()});
+        }
+        Row(m, 19, loads);
+        ChVectorDynamic<> all = ChVectorDynamic<>::Ones(sys.GetNumCoordsVelLevel()), applied = all;
+        body->IntLoadResidual_F(0, all, 0.7);
+        body->IntLoadResidual_F_applied(0, applied, 0.7);
+        Row(m, 20, Flat(all, false));
+        Row(m, 21, Flat(applied, false));
+        for (int k = 0; k <= 5; ++k) {
+            if (k > 0)
+                sys.DoStepDynamics(1e-3);
+            Row(m, 22, State(sys, k));
+        }
     }
 
     // Refused calls.

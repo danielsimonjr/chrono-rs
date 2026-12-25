@@ -1154,6 +1154,23 @@ pub const SAVE_ROWS: usize = 1 << 20;
 /// four values. Each value takes 8 bytes in DATA and up to 14 in the text.
 pub const SAVE_VALUES: usize = 1 << 20;
 
+/// The name of frame `number` of a save filter over its path in INPUT. With
+/// `directory` the path is one of ChFilterSave. `extension` 0 png, 1 bin, 2 csv.
+/// Returns the length of the name or -1, with INPUT unchanged.
+#[no_mangle]
+pub extern "C" fn sensor_frame_name(number: u32, extension: u32, directory: bool) -> i32 {
+    use crate::sensor::save::{data_path, frame_name};
+    let name = INPUT.with_borrow(|bytes| {
+        let extension = ["png", "bin", "csv"].get(extension as usize)?;
+        let path = data_path(std::str::from_utf8(bytes).ok()?, directory)?;
+        Some(frame_name(&path, number.into(), extension))
+    });
+    let Some(name) = name else { return -1 };
+    let length = name.len() as i32;
+    INPUT.set(name.into_bytes());
+    length
+}
+
 /// The file of a save filter, written over INPUT. `kind` 0: PNG of the
 /// INPUT pixels with 1 to 4 channels (ChFilterSave), `flip` writes the last
 /// row first; 1: RGBA16 dump of INPUT as little-endian `u16`; 2: depth dump
