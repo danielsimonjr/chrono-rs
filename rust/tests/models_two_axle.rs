@@ -481,6 +481,16 @@ fn generic_constructor_rejects_what_the_class_cannot_build() {
         let mut ours = vec![mass, radius];
         ours.extend(inertia);
         assert_eq!(ours, numbers(&row[1..]));
+        // The description of the class with tierod bodies holds the same values.
+        let kind = DoubleWishbone;
+        let mut vehicle = GenericVehicle::new(kind, kind, rack, awd, BrakeType::Simple);
+        vehicle.tierod_bodies = true;
+        let class = ["Generic_DoubleWishboneFront", "Generic_DoubleWishboneRear"]
+            [row[0].parse::<usize>().unwrap()];
+        let text = vehicle.spec().unwrap().files()[class].clone();
+        let tierod = Value::parse(&text).unwrap().get("Tierod").unwrap().clone();
+        let number = |key: &str| tierod.get(key).unwrap().as_f64().unwrap();
+        assert_eq!([number("Mass"), number("Radius")], [mass, radius]);
     }
 }
 
@@ -637,6 +647,16 @@ fn tires_by_type_match_cpp() {
             assert_eq!(world.tire_template(car.wheels[0]), Some(None));
         }
         fit_tires(&mut world, car.wheels, &text, mesh).unwrap_or_else(|| panic!("{kind:?}"));
+        if kind == TireKind::RigidMesh {
+            // Generic_RigidTire.cpp:45.
+            let contact = Value::parse(&text)
+                .unwrap()
+                .get("Contact Mesh")
+                .unwrap()
+                .clone();
+            let sweep = contact.get("Sweep Sphere Radius").unwrap();
+            assert_eq!(sweep.as_f64(), Some(0.005));
+        }
         for i in 0..4 {
             let id = car.wheels[i];
             let body = world.body(car.axles[i / 2].spindles()[i % 2]).unwrap();

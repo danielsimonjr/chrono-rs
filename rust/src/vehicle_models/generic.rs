@@ -212,7 +212,7 @@ pub fn tire_class(tire: TireKind) -> &'static str {
 
 /// The description of the tire of `CreateAndInitializeTires`, for [super::cars::fit_tires]. [TireKind::RigidMesh] is
 /// `Generic_RigidTire(use_mesh = true)`: the rigid tire with the contact mesh `generic/tire/generic_tire_coarse.obj`
-/// and spheres of 5 mm on it (Generic_RigidTire.cpp:47-51).
+/// and spheres of 5 mm on it (Generic_RigidTire.cpp:42-47).
 pub fn tire_json(tire: TireKind) -> Option<String> {
     let class = tire_class(tire);
     if tire != TireKind::RigidMesh {
