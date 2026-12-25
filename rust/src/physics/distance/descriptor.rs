@@ -205,7 +205,8 @@ impl System {
                     Joint::RevoluteSpherical { .. }
                         | Joint::RevoluteTranslational { .. }
                         | Joint::Anchored {
-                            rotation: Rotation::Universal { .. },
+                            rotation: Rotation::Universal { .. }
+                                | Rotation::UniversalMarkers { .. },
                             ..
                         }
                 )

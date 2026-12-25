@@ -659,3 +659,31 @@ fn gathered_multipliers_follow_the_compiled_system_on_request() {
     }
     assert_eq!((limits, stale), (3, 12));
 }
+
+/// ChLinkUniversal on a frame that is not normalized keeps its old multipliers too (ChLinkUniversal.cpp:375).
+#[test]
+fn fetched_multipliers_of_a_universal_joint_on_markers_follow_the_option() {
+    for compiled in [false, true] {
+        let mut s = System::new(Vec3::ZERO);
+        let ids = [0., 1.].map(|x| {
+            let mut body = Body::new(1., v(1., 1., 1.)).unwrap();
+            body.position = Vec3::X * x;
+            s.add_body(body)
+        });
+        let [x, y] = [Vec3::new(1., 0.01, 0.), Vec3::Y];
+        let joint = Joint::universal_compiled(ids[0], ids[1], Vec3::ZERO, x, y, s.bodies());
+        s.joints = vec![joint.unwrap()];
+        s.set_compiled_quirks(CompiledQuirks {
+            gathered_multipliers: compiled,
+            ..Default::default()
+        });
+        let l = [1., 2., 3., 4.];
+        s.state_scatter_reactions(&l).unwrap();
+        let d = s
+            .int_to_descriptor(0, &[0.; 12], &[0.; 12], 0, &l, &[0.; 4])
+            .unwrap();
+        s.constraints_fetch_reactions(&d, 0.5).unwrap();
+        let expected = if compiled { l } else { l.map(|l| 0.5 * l) };
+        assert_eq!(s.state_gather_reactions().unwrap(), expected);
+    }
+}
