@@ -571,6 +571,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+joint-lock-multipliers.csv	joint-lock-multipliers		cpp.csv
 rev-sph-jacobian.csv	rev-sph-jacobian		rows.csv
 joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv

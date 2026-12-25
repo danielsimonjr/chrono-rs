@@ -189,6 +189,16 @@ pub enum Rotation {
     },
 }
 
+impl Rotation {
+    /// The joint keeps the multipliers of its rows after a step: the lock joints with marker orientations.
+    fn reports_multipliers(self) -> bool {
+        matches!(
+            self,
+            Self::LockFixed { .. } | Self::LockSpherical { .. } | Self::LockRevolute { .. }
+        )
+    }
+}
+
 fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
     let (first, second) = (bodies.get(a)?, bodies.get(b)?);
     if a == b
@@ -921,12 +931,9 @@ pub(crate) fn project_stiff(
                     universals.push((index, constraints.len()));
                 }
                 anchored_rows(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
-                // GetReaction1 and GetReaction2 of ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical and
-                // ChLinkMateSpherical, as world loads on both bodies.
-                if matches!(
-                    rotation,
-                    Rotation::LockFixed { .. } | Rotation::LockSpherical { .. }
-                ) {
+                // GetReaction1 and GetReaction2 of ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical,
+                // ChLinkMateSpherical and ChLinkLockRevolute, as world loads on both bodies.
+                if rotation.reports_multipliers() {
                     links.push(link::LinkRows {
                         index,
                         start,
@@ -1449,11 +1456,7 @@ pub(crate) fn project_stiff(
     }
     for rows in links {
         let joint = joints[rows.index];
-        let reaction = if let Joint::Anchored {
-            rotation: Rotation::LockFixed { .. } | Rotation::LockSpherical { .. },
-            ..
-        } = joint
-        {
+        let reaction = if let Joint::Anchored { .. } = joint {
             // ChLinkLock and ChLinkMateGeneric scatter the multipliers through the Jacobians of the Update that
             // follows the step, at the end pose, and GetFrame2Abs is at that pose too.
             let mut end = Vec::with_capacity(rows.count);
