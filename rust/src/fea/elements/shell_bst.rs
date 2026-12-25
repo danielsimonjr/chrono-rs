@@ -140,14 +140,12 @@ impl ShellBst {
     }
 
     /// `SetNodes`: the main triangle `main` (counterclockwise) and the far vertices across the edges 1-2, 2-0 and
-    /// 0-1, each optional. Refused for repeated nodes.
+    /// 0-1, each optional. Two edges may have the same far vertex, as in a tetrahedron. Refused for a main node
+    /// that is there twice.
     pub fn set_nodes(&mut self, main: [usize; 3], neighbours: [Option<usize>; 3]) -> Option<()> {
-        let all: Vec<usize> = main
-            .iter()
-            .copied()
-            .chain(neighbours.iter().flatten().copied())
-            .collect();
-        (all.iter().enumerate().all(|(i, a)| !all[..i].contains(a))).then_some(())?;
+        let [a, b, c] = main;
+        (a != b && b != c && c != a).then_some(())?;
+        (!neighbours.iter().flatten().any(|n| main.contains(n))).then_some(())?;
         self.nodes = [
             Some(main[0]),
             Some(main[1]),

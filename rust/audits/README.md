@@ -28,7 +28,7 @@ item or a test that never names the item.
 | src/chrono/collision/bullet | 3 | 109 | 29 | 40 | 40 | 58.0% |
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
-| src/chrono/fea | 88 | 3229 | 89 | 162 | 2978 | 97.1% |
+| src/chrono/fea | 88 | 3229 | 84 | 162 | 2983 | 97.3% |
 | src/chrono/fea/multiphysics | 38 | 937 | 86 | 40 | 811 | 90.4% |
 | src/chrono/functions | 33 | 625 | 64 | 94 | 467 | 87.9% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4531 | 4206 | 22128 | 83.0% |
+| **All folders** | 1528 | 30865 | 4526 | 4206 | 22133 | 83.0% |
 
 ## Entries by header
 
@@ -366,8 +366,8 @@ item or a test that never names the item.
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 0 | 61 | 0 / 0 / 61 | 0 / 0 / 61 | 0 / 0 / 61 | 100.0% | 100.0% | 100.0% |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChMesh.h](ChMesh.h.tsv) | 80 | 65 | 0 | 15 | 60 / 0 / 20 | 64 / 0 / 16 | 61 / 0 / 19 | 25.0% | 20.0% | 23.8% |
-| [ChMeshExporter.h](ChMeshExporter.h.tsv) | 3 | 3 | 0 | 0 | 0 / 0 / 3 | 0 / 0 / 3 | 3 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChMeshFileLoader.h](ChMeshFileLoader.h.tsv) | 5 | 2 | 0 | 3 | 1 / 0 / 4 | 1 / 0 / 4 | 2 / 0 / 3 | 80.0% | 80.0% | 60.0% |
+| [ChMeshExporter.h](ChMeshExporter.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
+| [ChMeshFileLoader.h](ChMeshFileLoader.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChMeshSurface.h](ChMeshSurface.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChNodeFEAbase.h](ChNodeFEAbase.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChNodeFEAcurv.h](ChNodeFEAcurv.h.tsv) | 47 | 0 | 3 | 44 | 0 / 3 / 44 | 0 / 3 / 44 | 0 / 3 / 44 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4531 | 4206 | 22128 | 3629 / 4211 / 23025 | 4043 / 4238 / 22584 | 4208 / 4253 / 22404 | 86.4% | 84.8% | 84.2% |
+| **All reviewed declarations** | 30865 | 4526 | 4206 | 22133 | 3628 / 4211 / 23026 | 4042 / 4238 / 22585 | 4203 / 4253 / 22409 | 86.4% | 84.8% | 84.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -25,7 +25,8 @@ impl<'a, I: Iterator<Item = (usize, &'a str)>> Tokens<'a, I> {
     }
 }
 
-pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
+/// The mesh and its quadrilaterals as the file gives them.
+pub(super) fn parse(text: &str) -> Result<(MeshData, Vec<[usize; 4]>), Error> {
     let words = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -47,6 +48,7 @@ pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
         return Err(Error::new(input.line, "expected dimension 2 or 3"));
     }
     let mut mesh = MeshData::default();
+    let mut quads = Vec::new();
     while let Some(section) = input.next() {
         if section == "End" {
             if input.next().is_some() {
@@ -93,7 +95,10 @@ pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
                 let [a, b, c, d] = nodes;
                 match section {
                     "Triangles" => mesh.triangles.push([a, b, c]),
-                    "Quadrilaterals" => mesh.triangles.extend([[a, b, c], [a, c, d]]),
+                    "Quadrilaterals" => {
+                        mesh.triangles.extend([[a, b, c], [a, c, d]]);
+                        quads.push(nodes);
+                    }
                     "Tetrahedra" => mesh.tetrahedra.push(nodes),
                     _ => {} // Edges contribute only to boundary node sets.
                 }
@@ -109,7 +114,7 @@ pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
     if mesh.points.is_empty() {
         return Err(Error::new(input.line, "missing Medit vertices"));
     }
-    Ok(mesh)
+    Ok((mesh, quads))
 }
 
 #[cfg(test)]

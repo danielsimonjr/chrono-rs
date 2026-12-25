@@ -10833,8 +10833,8 @@ export async function createShellBst(source) {
     const v3 = o => [o[0], o[1], o[2]];
     const rows = (flat, n) => Array.from({ length: n }, (_, i) => flat.slice(n * i, n * i + n));
     const chunks = (flat, k) => Array.from({ length: flat.length / k }, (_, i) => flat.slice(k * i, k * i + k));
-    function node(position) {
-        const handle = make(wasm.bst_node, vector(position));
+    const node = position => nodeAt(make(wasm.bst_node, vector(position)));
+    function nodeAt(handle) {
         const op = (code, args = []) => run(wasm.bst_node_op, args, handle, code);
         const state = () => op(4);
         return {
@@ -10856,8 +10856,20 @@ export async function createShellBst(source) {
         // getDensity reads the value of the Rust material (ChMaterialFEA::GetDensity).
         return { handle, kind, density, getDensity: () => wasm.bst_material_density(handle) };
     }
-    function element() {
-        const handle = make(wasm.bst_element, []);
+    const element = () => elementAt(make(wasm.bst_element, []));
+    // ChMeshFileLoader::BSTShellFromObjFile: one node for each vertex of the Wavefront text, at rotation (three rows) *
+    // vertex + position in m, and one element for each triangle with its neighbours and one layer. connectivity holds the
+    // places of the nodes of each element in nodes: main and, across the edges 1-2, 2-0 and 0-1, neighbours or null.
+    function fromObj(text, { material, thickness, position = [0, 0, 0], rotation = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }) {
+        check(typeof text === "string" && text.length <= 1 << 20 && Number.isFinite(thickness) && rotation?.length === 3);
+        const placement = [...vector(position), ...Array.from(rotation).flatMap(vector)];
+        writeText(wasm, text);
+        const [n, count, e, elements, ...rest] = run(wasm.bst_from_obj, placement, material.handle, thickness);
+        return { nodes: Array.from({ length: count }, (_, i) => nodeAt(n + i)),
+            elements: Array.from({ length: elements }, (_, i) => elementAt(e + i)),
+            connectivity: chunks(rest, 6).map(r => ({ main: r.slice(0, 3), neighbours: r.slice(3).map(k => k < 0 ? null : k) })) };
+    }
+    function elementAt(handle) {
         const op = (code, args = []) => run(wasm.bst_element_op, args, handle, code);
         const done = (code, args) => (op(code, args), undefined);
         const size = () => op(7)[1];
@@ -10968,7 +10980,7 @@ export async function createShellBst(source) {
         };
         return el;
     }
-    return { node, material, element, clear: () => wasm.bst_clear(), memoryBytes: () => wasm.memory.buffer.byteLength };
+    return { node, material, element, fromObj, clear: () => wasm.bst_clear(), memoryBytes: () => wasm.memory.buffer.byteLength };
 }
 
 export async function createShell(source, gravity = [0, 0, 0]) {
@@ -17018,6 +17030,83 @@ export async function createShockLogger(source, step = 0.001) {
 
 // Keep topology in its own instance so the solver can advance independently.
 // Returned arrays are copies of the reference mesh.
+// ChMeshFileLoader::ANCFShellFromGMFFile: the quadrilaterals of a Medit text as ANCF 3423 shells. A vertex goes to
+// rotation (three rows) * scale * vertex + position, in m. Returns nodes { position, director, averageArea, boundary }
+// and elements { nodes, dimensions } without layers, as the C++ loader, which never uses its material.
+// compiledQuirks exchanges the corner areas of the nodes C and D as the compiled loader does.
+export async function parseAncfShellMesh(source, text, { scale = 1, position = [0, 0, 0],
+    rotation = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], compiledQuirks = false } = {}) {
+    check(typeof text === "string" && !/[\uD800-\uDFFF]/u.test(text) && text.length <= 1 << 24);
+    check(Number.isFinite(scale) && rotation?.length === 3 && typeof compiledQuirks === "boolean");
+    const placement = [scale, ...vector(position), ...Array.from(rotation).flatMap(vector)];
+    const wasm = await geometryInput(source, text);
+    writeVectors(wasm, wasm.mesh_values, placement);
+    const count = wasm.mesh_ancf_shells(compiledQuirks);
+    if (count < 0) throw new RangeError(readText(wasm, -count));
+    const d = geometryResult(wasm, count);
+    const [n, m] = d;
+    const row = (at, size) => Array.from(d.subarray(at, at + size));
+    return {
+        nodes: Array.from({ length: n }, (_, i) => {
+            const v = row(2 + 8 * i, 8);
+            return { position: v.slice(0, 3), director: v.slice(3, 6), averageArea: v[6], boundary: v[7] === 1 };
+        }),
+        elements: Array.from({ length: m }, (_, i) => {
+            const v = row(2 + 8 * n + 6 * i, 6);
+            return { nodes: v.slice(0, 4), dimensions: v.slice(4) };
+        }),
+    };
+}
+
+// The cells of ChMeshExporter: { type: "cable", nodes: [A, B], deflection, strain: [axial, curvature] },
+// { type: "shell", nodes: [A..D], deflection, strain: [xx, yy, xy] }, { type: "brick", nodes: [A..H] } or
+// { type: "other" }. deflection is currentLength() less restLength() of a cable, or EvaluateDeflection of a shell, in m.
+function exportCells(cells, frame) {
+    check(Array.isArray(cells) && cells.length <= 100000);
+    const types = { cable: [2, 2], shell: [4, 3], brick: [8, 0], other: [0, 0] };
+    const names = Object.keys(types), values = [];
+    for (const { type, nodes = [], deflection = 0, strain } of cells) {
+        const code = names.indexOf(type);
+        check(code >= 0);
+        const [size, strains] = types[type];
+        check(nodes.length === size && Array.from(nodes).every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff));
+        values.push(code, ...nodes);
+        if (!strains) continue;
+        const numbers = [deflection, ...(strain ?? (check(!frame), new Array(strains).fill(0)))];
+        check(numbers.length === strains + 1 && numbers.every(Number.isFinite));
+        values.push(...numbers);
+    }
+    return values;
+}
+
+// ChMeshExporter::WriteMesh: the CELLS and CELL_TYPES sections of the cells as text. An "other" cell is left out;
+// compiledQuirks counts it without a line, as the compiled C++ does.
+export async function writeFeaMesh(source, cells, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const values = exportCells(cells, false);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.mesh_write_cells(compiledQuirks);
+    check(size > 0);
+    return readText(wasm, size);
+}
+
+// ChMeshExporter::WriteFrame: a VTK file of nodes { position, velocity, acceleration } and cells, with the text of
+// writeFeaMesh. compiledQuirks omits the bricks from the CELL_DATA count and repeats the numbers of the cell before for
+// them, as the compiled C++ does.
+export async function writeFeaFrame(source, { nodes, cells, meshText, compiledQuirks = false }) {
+    check(typeof compiledQuirks === "boolean" && Array.isArray(nodes) && nodes.length <= 100000);
+    check(typeof meshText === "string" && meshText.length > 0 && meshText.length <= 1 << 24);
+    const states = nodes.flatMap(({ position, velocity = [0, 0, 0], acceleration = [0, 0, 0] }) =>
+        [...vector(position), ...vector(velocity), ...vector(acceleration)]);
+    const values = states.concat(exportCells(cells, true));
+    const wasm = await geometryInput(source, meshText);
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.mesh_write_frame(nodes.length, compiledQuirks);
+    check(size > 0);
+    return readText(wasm, size);
+}
+
 export async function parseMesh(source, format, text, elements) {
     const kind = ["tetgen", "abaqus", "medit", "abaqus10", "abaqus10-straight"].indexOf(format);
     check(kind >= 0 && typeof text === "string");
