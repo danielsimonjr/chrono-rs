@@ -408,10 +408,8 @@ pub fn rig_replay(
         }
         let d = m.as_doubles().unwrap_or_default();
         if let Some(c) = terrain.contacts.last_mut() {
-            c.vforce = d
-                .chunks_exact(3)
-                .map(|v| Vec3::new(v[0], v[1], v[2]))
-                .collect();
+            let (rows, _) = d.as_chunks::<3>();
+            c.vforce = rows.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect();
         } else if let Some(f) = TerrainForce::from_slice(&d) {
             terrain.forces.push(f);
         }
