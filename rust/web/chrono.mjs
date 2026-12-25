@@ -916,6 +916,100 @@ function rigidStateApi(wasm, counts) {
             Object.assign(out, { krm: take(nw * nw), increment: take(nx), x: take(nx), w: take(nw), qAfterJacobian: take(nw) });
             return out;
         },
+        // ChLoad of a ChLoader on one loadable. The loadable is { kind: "body", x: [7], w: [6], offset, active = true } or
+        // an element { kind, nodes }: "cable" (2 nodes with a slope; density, area), "hexahedron" (8 nodes; density),
+        // "hexahedronFace" (4), "tetrahedron" (4; density), "tetrahedronFace" (3), "shell" (3 and the present neighbours;
+        // density, thickness, neighbours = [false, false, false]) or "node" (1, with or without a slope). A node is
+        // { position, velocity = [0, 0, 0], slope, slopeVelocity = [0, 0, 0], reference = position, offset, fixed = false }.
+        // The loader is { rule, at, force }: rule "U", "UV" or "UVW" (distributed; at the integration orders) or
+        // "atomicU", "atomicUV" or "atomicUVW" (at the point of SetApplication, zeros by default). The force is
+        // { kind: "field", coefficients: { constant, u, v, w, ww } (6 numbers each), stiffness = 0, damping = 0,
+        // stiff = false }, { kind: "force", force: [3] } (ChLoaderForceOnSurface) or { kind: "gravity", acceleration = [0,
+        // -9.8, 0], density = -1 } (ChLoaderGravity). compiledQuirks: false gives a triangle prism the thickness points
+        // of its order, a hexahedron face its area, and each active block its own rows; true follows the compiled code.
+        // A refused loadable, loader or application throws and leaves the load as it was.
+        createLoad({ loadable, loader, compiledQuirks = false, ...unknown }) {
+            check(!Object.keys(unknown).length && typeof compiledQuirks === "boolean");
+            let jacobians = false;
+            const run = (op, args = [], object = loadable, field = loader) => {
+                writeVectors(wasm, wasm.mesh_values, loadableRecord(object), loaderRecord(field), ...args);
+                return Array.from(geometryResult(wasm, wasm.load_object(op, +compiledQuirks)));
+            };
+            const own = structuredClone;
+            const counts = () => {
+                const [position, velocity, field, , stiff, checkpoint, density, ...blocks] = run(2);
+                return { position, velocity, field, stiff: stiff === 1, checkpoint: checkpoint === 1, density,
+                    blocks: Array.from({ length: blocks.length / 3 }, (_, i) => ({ offset: blocks[3 * i],
+                        size: blocks[3 * i + 1], active: blocks[3 * i + 2] === 1 })) };
+            };
+            const square = (d, n, at) => Array.from({ length: n }, (_, i) => d.slice(at + n * i, at + n * (i + 1)));
+            const terms = d => {
+                const n = counts().velocity;
+                return { k: square(d, n, 0), r: square(d, n, n * n), m: square(d, n, 2 * n * n), q: d.slice(3 * n * n) };
+            };
+            run(2);
+            [loadable, loader] = [own(loadable), own(loader)];
+            const load = {
+                // ChLoader::GetLoadable and SetLoadable; ChLoad::loader and SetLoader.
+                getLoadable: () => own(loadable),
+                setLoadable(object) { run(2, [], object); loadable = own(object); },
+                getLoader: () => own(loader),
+                setLoader(field) { run(2, [], loadable, field); loader = own(field); },
+                // SetApplication of an atomic loader.
+                setApplication(...at) {
+                    check(loader.rule.startsWith("atomic"));
+                    load.setLoader({ ...loader, at });
+                },
+                // SetForce and GetForce of a ChLoaderForceOnSurface.
+                setForce(force) {
+                    check(loader.force.kind === "force");
+                    load.setLoader({ ...loader, force: { kind: "force", force: Array.from(force) } });
+                },
+                getForce() { check(loader.force.kind === "force"); return own(loader.force.force); },
+                numCoordsPosLevel: () => counts().position,
+                numCoordsVelLevel: () => counts().velocity,
+                numFieldCoords: () => counts().field,
+                subBlocks: () => counts().blocks,
+                density: () => counts().density,
+                isStiff: () => counts().stiff,
+                supportsCheckpoint: () => counts().checkpoint,
+                // Which tables a distributed loader takes: triangle, tetrahedron or triangle prism.
+                integration() {
+                    const [triangle, tetrahedron, trianglePrism] = run(12).map(b => b === 1);
+                    return { triangle, tetrahedron, trianglePrism };
+                },
+                stateBlockX: () => run(3).slice(0, counts().position),
+                stateBlockW: () => run(3).slice(counts().position),
+                stateIncrement: (x, dw) => run(5, [x, dw]),
+                // ComputeNF of the loadable at (u), (u, v) or (u, v, w) for the field load f: { q, detJ }.
+                computeNF(at, f) {
+                    check(Array.isArray(at) && at.length >= 1 && at.length <= 3);
+                    const d = run(11, [[at.length - 1, ...at, 0, 0].slice(0, 4), f]);
+                    return { q: d.slice(0, -1), detJ: d.at(-1) };
+                },
+                // Q at the state of the loadable, or at the states x and w.
+                computeQ(x, w) { return x === undefined && w === undefined ? run(0) : run(1, [x, w]); },
+                // K = -dQ/dx, R = -dQ/dw and M (rows) by differences, and Q afterwards.
+                computeJacobian: (x = load.stateBlockX(), w = load.stateBlockW()) => terms(run(4, [x, w])),
+                // Without the matrices (a load that is not stiff has none until this call) the mass hooks add nothing.
+                createJacobianMatrices() { jacobians = true; },
+                update() {
+                    const d = run(6), n = counts().velocity;
+                    return d.length === n ? { q: d } : { ...terms(d.slice(n)), q: d.slice(0, n) };
+                },
+                loadResidualF: (residual, scale) => run(7, [[scale], residual]),
+                loadResidualMv(residual, w, scale) {
+                    check(residual.length === w.length);
+                    return run(8, [[scale, +(jacobians || load.isStiff())], residual, w]);
+                },
+                loadLumpedMass(md, scale) {
+                    const d = run(9, [[scale, +(jacobians || load.isStiff())], md]);
+                    return { diagonal: d.slice(0, -1), error: d.at(-1) };
+                },
+                loadKRM: (k, r, m) => square(run(10, [[k, r, m]]), counts().velocity, 0),
+            };
+            return load;
+        },
         // ChLoadContainer::Add of a custom load on one or two bodies of this world (System::add_custom_load): kind
         // inertia (ChLoadBodyInertia), centerSpring or pairSpring with the parameters of loadCustomHooks. Each step
         // applies its Q and puts M + dt R + dt^2 K in the system matrix. compiledQuirks leaves Q at the last forward
@@ -1476,6 +1570,73 @@ function loadRecord(load) {
     };
     return [...loadParams(kind, p).slice(0, 1), bodies.length, ...bodies.flatMap(body),
         ...loadParams(kind, p).slice(1)];
+}
+
+// The loadable of createLoad as the record that load_object reads.
+function loadableRecord(loadable) {
+    check(isArchiveRecord(loadable));
+    const triple = v => { check(v?.length === 3); return Array.from(v); };
+    const { kind, ...p } = loadable;
+    if (kind === "body") {
+        const { x, w, offset, active = true, ...unknown } = p;
+        check(!Object.keys(unknown).length && x?.length === 7 && w?.length === 6 && typeof active === "boolean");
+        return [0, 0, 0, 0, ...x, ...w, 0, 0, 0, 0, 0, 0, offset, +active];
+    }
+    const kinds = { cable: [1, 2], hexahedron: [2, 8], hexahedronFace: [3, 4], tetrahedron: [4, 4],
+        tetrahedronFace: [5, 3], shell: [6, 3], node: [7, 1] };
+    check(Object.hasOwn(kinds, kind));
+    const { nodes, density = 0, area = 0, thickness = 0, neighbours = [false, false, false], ...unknown } = p;
+    check(!Object.keys(unknown).length && Array.isArray(nodes) && neighbours?.length === 3 &&
+        neighbours.every(b => typeof b === "boolean"));
+    let [code, count] = kinds[kind];
+    const mask = neighbours.reduce((m, b, i) => m + (b ? 1 << i : 0), 0);
+    count += neighbours.filter(Boolean).length;
+    const slope = kind === "cable" || (kind === "node" && nodes[0]?.slope !== undefined);
+    if (kind === "node" && slope) code = 8;
+    check(nodes.length === count);
+    return [code, density, kind === "cable" ? area : thickness, mask, ...nodes.flatMap(node => {
+        const { position, velocity = [0, 0, 0], slope: gradient, slopeVelocity = [0, 0, 0], reference = position, offset,
+            fixed = false, ...other } = node;
+        check(!Object.keys(other).length && typeof fixed === "boolean" && slope === (gradient !== undefined));
+        return [...triple(position), ...(slope ? triple(gradient) : []), ...triple(velocity),
+            ...(slope ? triple(slopeVelocity) : []), ...triple(reference), offset, +!fixed];
+    })];
+}
+
+// The loader of createLoad as the record that load_object reads.
+function loaderRecord(loader) {
+    check(isArchiveRecord(loader) && isArchiveRecord(loader.force));
+    const { rule, force, at, ...unknown } = loader;
+    const rules = ["U", "atomicU", "UV", "atomicUV", "UVW", "atomicUVW"];
+    const code = rules.indexOf(rule), size = 1 + (code >> 1);
+    check(code >= 0 && !Object.keys(unknown).length);
+    const point = at ?? (code % 2 ? Array(size).fill(0) : []);
+    check(point.length === size);
+    const { kind, ...p } = force;
+    const laws = {
+        field() {
+            const { coefficients, stiffness = 0, damping = 0, stiff = false, ...rest } = p;
+            const names = ["constant", "u", "v", "w", "ww"];
+            check(!Object.keys(rest).length && isArchiveRecord(coefficients) && typeof stiff === "boolean" &&
+                Object.keys(coefficients).every(k => names.includes(k)));
+            return [0, ...names.flatMap(k => {
+                const row = Array.from(coefficients[k] ?? [0, 0, 0, 0, 0, 0]);
+                check(row.length === 6);
+                return row;
+            }), stiffness, damping, +stiff];
+        },
+        force() {
+            check(Object.keys(p).length === 1 && p.force?.length === 3);
+            return [1, ...p.force];
+        },
+        gravity() {
+            const { acceleration = [0, -9.8, 0], density = -1, ...rest } = p;
+            check(!Object.keys(rest).length && acceleration?.length === 3);
+            return [2, ...acceleration, density];
+        },
+    };
+    check(Object.hasOwn(laws, kind));
+    return [code, ...point, ...Array(3 - size).fill(code % 2 ? 0 : 1), ...laws[kind]()];
 }
 
 // The model of a custom load as [kind code, ...parameters]: inertia (ChLoadBodyInertia), centerSpring or pairSpring.

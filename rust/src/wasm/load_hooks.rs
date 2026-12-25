@@ -9,9 +9,9 @@ use crate::loads::{
 use crate::math::Vec3;
 
 /// Largest system velocity size of these hooks.
-const MAX_SYSTEM: usize = 6 * 4096;
+pub(super) const MAX_SYSTEM: usize = 6 * 4096;
 
-fn flag(x: f64) -> Option<bool> {
+pub(super) fn flag(x: f64) -> Option<bool> {
     match x {
         0. => Some(false),
         1. => Some(true),
@@ -19,8 +19,24 @@ fn flag(x: f64) -> Option<bool> {
     }
 }
 
-fn vec3(d: &[f64]) -> Vec3 {
+pub(super) fn vec3(d: &[f64]) -> Vec3 {
     Vec3::new(d[0], d[1], d[2])
+}
+
+/// The loadable of a body: x 7, w 6, acceleration 3, angular acceleration 3, offset, active.
+pub(super) fn body_loadable(b: &[f64; 21]) -> Option<BodyLoadable> {
+    let offset = b[19];
+    if !(0. ..=MAX_SYSTEM as f64).contains(&offset) || offset.fract() != 0. {
+        return None;
+    }
+    BodyLoadable::new(
+        b[0..7].try_into().ok()?,
+        b[7..13].try_into().ok()?,
+        b[13..16].try_into().ok()?,
+        b[16..19].try_into().ok()?,
+        offset as usize,
+        flag(b[20])?,
+    )
 }
 
 /// Read one load record from `d`: the number of bodies, 21 values per body (x 7, w 6, acceleration 3, angular
@@ -36,18 +52,7 @@ fn record(kind: f64, d: &[f64], quirks: bool) -> Option<(LoadCustom, usize)> {
     let bodies = d.get(1..1 + 21 * n)?;
     let mut loadables = Vec::with_capacity(n);
     for b in bodies.as_chunks::<21>().0 {
-        let offset = b[19];
-        if !(0. ..=MAX_SYSTEM as f64).contains(&offset) || offset.fract() != 0. {
-            return None;
-        }
-        loadables.push(BodyLoadable::new(
-            b[0..7].try_into().ok()?,
-            b[7..13].try_into().ok()?,
-            b[13..16].try_into().ok()?,
-            b[16..19].try_into().ok()?,
-            offset as usize,
-            flag(b[20])?,
-        )?);
+        loadables.push(body_loadable(b)?);
     }
     let (model, used) = model(kind, &d[1 + 21 * n..], n, quirks)?;
     Some((LoadCustom::new(loadables, model)?, 1 + 21 * n + used))

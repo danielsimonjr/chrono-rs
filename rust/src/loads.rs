@@ -143,6 +143,12 @@ pub use custom::{
 mod held;
 pub(crate) use held::HeldLoads;
 mod link;
+mod loadable;
+mod loader;
+pub use loadable::{ElementLoadable, Loadable, Nf, MAX_LOAD_COORDS};
+pub use loader::{
+    FieldForce, ForceOnSurface, Load, Loader, LoaderForce, LoaderRule, MAX_LOADER_POINTS,
+};
 mod node;
 pub use link::LinkLoad;
 pub use node::{node_force, node_pair_loads, NodeBushing, NodeSpring};
