@@ -12,11 +12,11 @@ READY: 91fd8617f7f39fdd53b2427dd1a0b1617435ed79
 | 6 `package.sh --runtime` and `check-wasm.sh` | exit 0 |
 | 7 Checkpoint exchange and every command of "Prepare standalone package" | exit 0 |
 | 8 `check-portable.sh` | exit 0 |
-| `web/test.mjs`, `boundary_fuzz.mjs`, 68 Wasm replays, `check-parity.mjs` | exit 0 |
+| `web/test.mjs`, `boundary_fuzz.mjs`, 73 Wasm replays, `check-parity.mjs` | exit 0 |
 
 The gate ran in an export of the commit. Its target folder was used by the two gates before; the sources were written anew, and the
 file list was compared with the commit. On cabd066490 step 7 failed because the examples do not replace the output files of an
-earlier run in the same folder; with a clean folder it passes. The release Wasm of the bit comparison is not part of it: that
+earlier run in the same folder; with a clean folder it passes. The bit comparison is not part of it: that
 comparison is native and ran at 1eb5bb7711, one commit before the head.
 
 # Lane system-mesh: design of the joined step
