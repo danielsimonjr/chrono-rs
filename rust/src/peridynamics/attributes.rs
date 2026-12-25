@@ -89,7 +89,7 @@ impl System {
     }
 
     /// Whether each node belongs to a liquid part.
-    fn liquid_nodes(&self) -> Vec<bool> {
+    pub(super) fn liquid_nodes(&self) -> Vec<bool> {
         let mut liquid = vec![matches!(self.law, Law::Liquid(..)); self.nodes.len()];
         for part in self.parts() {
             if matches!(part.matter, Matter::Liquid(_)) {
@@ -115,9 +115,14 @@ impl System {
     pub(super) fn sync_collision_models(&self) -> Vec<bool> {
         let liquid = self.liquid_nodes();
         let member = self.initial_colliding();
-        (0..self.nodes.len())
+        let mut colliding: Vec<bool> = (0..self.nodes.len())
             .map(|i| member[i] && (self.nodes[i].boundary || (liquid[i] && self.time > 0.)))
-            .collect()
+            .collect();
+        // Nothing updates the flag of a node removed as compiled.
+        for leak in &self.leaks {
+            colliding[leak.node] = self.colliding[leak.node];
+        }
+        colliding
     }
 
     /// The ChNodePeri members of node `i`, `None` for an unknown node. The
@@ -153,7 +158,12 @@ impl System {
         first
     }
 
-    fn attributes_in(&self, i: usize, first: Option<usize>, liquid: bool) -> NodeAttributes {
+    pub(super) fn attributes_in(
+        &self,
+        i: usize,
+        first: Option<usize>,
+        liquid: bool,
+    ) -> NodeAttributes {
         let node = &self.nodes[i];
         let collision_radius = match (&self.surfaces, &self.contact, &self.collision_radii) {
             (Some(s), ..) => s.radii[i],

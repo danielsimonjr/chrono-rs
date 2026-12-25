@@ -1,0 +1,233 @@
+//! Counts, proximities and node removal of ChPeridynamics and ChMatterPeri.
+use super::*;
+
+/// Which horizon decides a pair of nodes with different horizons
+/// ([System::new_composite_with_horizons]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HorizonRule {
+    /// The mean of the two horizons, for the bond and for the influence of a
+    /// linear elastic bond: the order of the nodes does not matter. The
+    /// boxes of the broadphase, of half size horizon/2, reach the same
+    /// distance along an axis.
+    #[default]
+    Mean,
+    /// ChMatterPeri::AddProximity as compiled (ChMatterPeridynamics.h:246):
+    /// the horizon of the node with the lower address, for which the index
+    /// stands here, within the broadphase boxes. In C++ the bonds depend on
+    /// the allocation order.
+    Compiled,
+}
+
+impl HorizonRule {
+    /// The horizon (m) of the pair of nodes `a` and `b`.
+    pub(super) fn reach(self, horizons: &[f64], a: usize, b: usize) -> f64 {
+        match self {
+            Self::Mean => 0.5 * horizons[a] + 0.5 * horizons[b],
+            Self::Compiled => horizons[a.min(b)],
+        }
+    }
+}
+
+/// Sizes that ChPeridynamics reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    /// GetNnodes().
+    pub nodes: usize,
+    /// GetNumCoordsPosLevel(): three per node that is not fixed.
+    pub coordinates: usize,
+    /// GetNumConstraints(): one per implicit bond that is not broken, the
+    /// rows of the next step.
+    pub constraints: usize,
+    /// Bonds that are not broken. A liquid part keeps none.
+    pub bonds: usize,
+    /// GetNproximities(): see [System::proximities].
+    pub proximities: usize,
+}
+
+/// A node that ChMatterPeri::RemoveNode took from its matter with its bonds
+/// left behind; see [System::remove_node].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Leak {
+    pub(super) part: usize,
+    pub(super) node: usize,
+    /// ChNodePeri::F_peridyn (N) of the last step.
+    pub(super) force: Vec3,
+    /// The neighbor volumes in ChNodePeri::vol_accumulator (m³) after the
+    /// last step.
+    pub(super) volume: f64,
+}
+
+impl System {
+    /// Counts of the current state. Fails as [System::proximities] does.
+    pub fn counts(&self) -> Result<Counts, Error> {
+        let bonds = self.bonds.iter().filter(|b| !b.broken);
+        Ok(Counts {
+            nodes: self.nodes.len(),
+            coordinates: 3 * self.nodes.iter().filter(|n| !n.fixed).count(),
+            constraints: bonds
+                .clone()
+                .filter(|b| self.matter_kind(b.material) == Some(MatterKind::Implicit))
+                .count(),
+            bonds: bonds.count(),
+            proximities: self.proximities()?.len(),
+        })
+    }
+
+    /// The pairs of nodes with a collision model in the last search whose
+    /// boxes overlap, in increasing order. The box of a node has the half
+    /// size max(collision radius, horizon/2), as
+    /// ChMatterPeri::ComputeCollisionStateChanges sets it. The C++ counts
+    /// the pairs of its broadphase, whose boxes are a few centimeters
+    /// larger, and ReportAllProximities is empty. On Wasm more than
+    /// 1,000,000 pairs within the sphere around the largest box are
+    /// rejected.
+    pub fn proximities(&self) -> Result<Vec<(usize, usize)>, Error> {
+        let (first, liquid) = (self.first_parts(), self.liquid_nodes());
+        let ids: Vec<usize> = (0..self.nodes.len())
+            .filter(|&i| self.colliding[i])
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let half: Vec<f64> = ids
+            .iter()
+            .map(|&i| {
+                let node = self.attributes_in(i, first[i], liquid[i]);
+                node.collision_radius.max(0.5 * node.horizon)
+            })
+            .collect();
+        let positions: Vec<Vec3> = ids.iter().map(|&i| self.nodes[i].position).collect();
+        // The diagonal of the largest pair of boxes, with a margin for the
+        // rounding of the product.
+        let reach = 2. * half.iter().copied().fold(0., f64::max) * 1.7320508075688774;
+        let mut grid = NeighborGrid::default();
+        let pairs = grid
+            .search(&positions, reach * (1. + 1e-12), true, PAIR_LIMIT)
+            .ok_or(Error::NumericalFailure)?;
+        Ok(pairs
+            .iter()
+            .filter(|&&(i, j)| {
+                let d = positions[j] - positions[i];
+                let sum = half[i] + half[j];
+                [d.x, d.y, d.z].iter().all(|x| x.abs() <= sum)
+            })
+            .map(|&(i, j)| (ids[i], ids[j]))
+            .collect())
+    }
+
+    /// The contact surface of each part ([System::set_surfaces]), empty when
+    /// every node has the material of [System::set_contact]
+    /// (ChMatterPeri::GetContactMaterial).
+    pub fn surfaces(&self) -> &[ContactMaterialNsc] {
+        self.surfaces.as_ref().map_or(&[], |s| &s.materials)
+    }
+
+    /// ChMatterPeri::RemoveNode: take node `i` out of part `part` of a
+    /// composite system. The node stays in the container with its state, its
+    /// mass and its other parts; its bonds in this part vanish from
+    /// [System::bonds], which renumbers the later ones, and from
+    /// [System::damage]. A node of no part has no collision model.
+    ///
+    /// The compiled RemoveNode leaves the bonds of the node
+    /// (ChMatterPeridynamics.h:225), and as the matter no longer resets the
+    /// node, its force and its neighbor volume add up from step to step.
+    /// `compiled_quirks` reproduces this for a node that no other part
+    /// holds. It is rejected for a linear elastic or liquid part, where the
+    /// second step after it dereferences a null pointer in C++.
+    ///
+    /// Rejected, with the system unchanged, for an unknown part, a node that
+    /// the part does not hold, or forces that are not finite without it.
+    pub fn remove_node(
+        &mut self,
+        part: usize,
+        i: usize,
+        compiled_quirks: bool,
+    ) -> Result<(), Error> {
+        let kind = self.matter_kind(part);
+        let held = self.parts().iter().filter(|p| p.nodes.contains(&i)).count();
+        let place = self
+            .parts()
+            .get(part)
+            .and_then(|p| p.nodes.iter().position(|&n| n == i))
+            .ok_or(Error::InvalidInput)?;
+        let crash = matches!(kind, Some(MatterKind::Linear | MatterKind::Liquid));
+        if compiled_quirks && (crash || held > 1) {
+            return Err(Error::InvalidInput);
+        }
+        let mut next = self.clone();
+        if let Law::Composite(parts, _) = &mut next.law {
+            parts[part].nodes.remove(place);
+        }
+        if compiled_quirks {
+            // The accumulator starts from zero, not from the own volume.
+            let volume = if self.time > 0. {
+                self.neighbor_volume(part, i, &self.fresh_fractures)
+            } else {
+                -self.nodes[i].volume
+            };
+            next.leaks.push(Leak {
+                part,
+                node: i,
+                force: self.applied[i],
+                volume,
+            });
+        } else {
+            let gone = |b: &Bond| b.material == part && (b.a == i || b.b == i);
+            let fresh = &self.fresh_breaks;
+            next.fresh_breaks.clear();
+            next.bonds.clear();
+            for (k, bond) in self.bonds.iter().enumerate() {
+                if gone(bond) {
+                    if !bond.fractured {
+                        next.damage.intact -= 1;
+                    } else {
+                        next.damage.fractured -= 1;
+                    }
+                    next.damage.broken -= usize::from(bond.broken);
+                    continue;
+                }
+                if fresh.binary_search(&k).is_ok() {
+                    next.fresh_breaks.push(next.bonds.len());
+                }
+                next.bonds.push(*bond);
+            }
+            next.fresh_fractures.clear();
+            let first = next.first_parts();
+            next.colliding[i] &= first[i].is_some();
+            if let Some(surfaces) = &mut next.surfaces {
+                surfaces.first = first;
+            }
+        }
+        next.response = forces::evaluate(&next)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// The volumes of the neighbors of node `i` in `part` over the bonds
+    /// that are intact or in `also`, a list in increasing order.
+    fn neighbor_volume(&self, part: usize, i: usize, also: &[usize]) -> f64 {
+        let ends = |(k, b): (usize, &Bond)| {
+            let other = if b.a == i {
+                b.b
+            } else if b.b == i {
+                b.a
+            } else {
+                return None;
+            };
+            let intact = !b.fractured || also.binary_search(&k).is_ok();
+            (b.material == part && intact).then(|| self.nodes[other].volume)
+        };
+        self.bonds.iter().enumerate().filter_map(ends).sum()
+    }
+
+    /// The accumulators that nothing resets after the step that applies the
+    /// current response.
+    pub(super) fn grown_leaks(&self) -> Vec<Leak> {
+        let grow = |leak: &Leak| Leak {
+            force: self.response.forces[leak.node],
+            volume: leak.volume + self.neighbor_volume(leak.part, leak.node, &[]),
+            ..*leak
+        };
+        self.leaks.iter().map(grow).collect()
+    }
+}

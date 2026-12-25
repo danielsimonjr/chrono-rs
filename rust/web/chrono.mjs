@@ -8771,10 +8771,11 @@ export async function createPeridynamicsMaterials(source) {
 // within the horizon of its lower-index node and its per-axis broadphase boxes; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
-export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit } = {}) {
+export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit,
+    compiledHorizons } = {}) {
     // Without a cloud horizon every node carries its own.
     check(Array.isArray(parts));
-    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit });
+    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit, compiledHorizons });
 }
 
 // Solid or liquid peridynamics. Loads are packed XYZ forces in node
@@ -8784,7 +8785,7 @@ export async function createPeridynamicsComposite(source, { nodes, parts, horizo
 // bulkDamping (Pa s/m) and maxStretch, which the C++ class documents and never reads (compiledQuirks: true).
 export async function createPeridynamics(source, { nodes, young, bulk, density, horizon,
     damping, maxStretch, gravity = [0, 0, 0], normalization = "intact",
-    implicit, contact, obstacles, linearElastic, springs, liquid, parts } = {}) {
+    implicit, contact, obstacles, linearElastic, springs, liquid, parts, compiledHorizons } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     const composite = parts !== undefined;
@@ -8888,9 +8889,11 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
             }
             partData.push(...head, reach ?? 0, part.nodes.length, ...part.nodes);
         }
-        // A horizon on every node (ChNodePeri::SetHorizonRadius) replaces the part horizons. With it, a
-        // collision radius on every node (ChNodePeri::SetCollisionRadius, m) widens the broadphase box of a
-        // node to max(collisionRadius, horizon / 2) for the bond search.
+        // A horizon on every node (ChNodePeri::SetHorizonRadius) replaces the part horizons. A pair is bonded
+        // within the mean of its two horizons. compiledHorizons: true takes the horizon of the node with the
+        // lower index, as ChMatterPeri::AddProximity that of the lower address, within the broadphase boxes
+        // of half size max(collisionRadius, horizon / 2); collisionRadius (ChNodePeri::SetCollisionRadius, m)
+        // is given on every node or on none.
         perNode = nodes.some(node => node?.horizon !== undefined);
         withRadii = nodes.some(node => node?.collisionRadius !== undefined);
         if (perNode) {
@@ -8903,6 +8906,7 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
         constructor = withRadii ? "peri_new_composite_radii"
             : perNode ? "peri_new_composite_horizons" : "peri_new_composite";
         properties = perNode ? [nodes.length] : [nodes.length, horizon];
+        check(compiledHorizons === undefined || (perNode && typeof compiledHorizons === "boolean"));
     } else if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
@@ -8939,7 +8943,9 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
         constructor = useImplicit ? "peri_new_implicit" : "peri_new";
         properties = [young, density, horizon, damping, maxStretch];
     }
+    check(composite || compiledHorizons === undefined);
     properties.push(...vector(gravity));
+    if (perNode) properties.push(Number(compiledHorizons ?? false));
     if (fluid || springs !== undefined) properties.push(quirks);
     if (useImplicit && !composite) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
@@ -8978,7 +8984,7 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
     if (composite) input.set(partData, columns * n);
     writeVectors(wasm, wasm.mesh_values, input);
     const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
-    const bonds = wasm[constructor](...properties);
+    let bonds = wasm[constructor](...properties);
     check(bonds >= 0);
     if ((composite || useImplicit) && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
     if (composite && useImplicit) {
@@ -9133,6 +9139,45 @@ export async function createPeridynamics(source, { nodes, young, bulk, density, 
                 return { horizon, collisionRadius, volumeSize, volume, mass, requiringBonds: bonding !== 0,
                     boundary: edge !== 0, fluid: moving !== 0, colliding: active !== 0,
                     requiringCollision: edge !== 0 || moving !== 0 || bonding !== 0, acceleration: a };
+            });
+        },
+        // The sizes that ChPeridynamics reports: GetNnodes, GetNumCoordsPosLevel, GetNumConstraints, unbroken bonds
+        // and GetNproximities.
+        counts() {
+            check(wasm.peri_counts() === 5);
+            const [nodes, coordinates, constraints, unbroken, proximities] = geometryResult(wasm, 5);
+            return { nodes, coordinates, constraints, bonds: unbroken, proximities };
+        },
+        // The node pairs [a, b] with overlapping boxes in the last search (System::proximities).
+        proximities() {
+            const page = 100000, pairs = [];
+            for (let start = 0; start === pairs.length; start += page) {
+                const size = wasm.peri_proximities(start, page);
+                check(size >= 0 && size % 2 === 0);
+                const data = size ? geometryResult(wasm, size) : [];
+                for (let k = 0; k < size; k += 2) pairs.push([data[k], data[k + 1]]);
+            }
+            return pairs;
+        },
+        // ChMatterPeri::RemoveNode: take a node out of a part of a composite with its bonds there, which
+        // renumbers the later bonds. compiledQuirks leaves its bonds and lets its force add up, as compiled
+        // (System::remove_node).
+        removeNode(node, { part = 0, compiledQuirks = false } = {}) {
+            check(composite && Number.isInteger(node) && node >= 0 && node < n);
+            check(Number.isInteger(part) && part >= 0 && part < 64 && typeof compiledQuirks === "boolean");
+            const left = wasm.peri_remove_node(part, node, Number(compiledQuirks));
+            check(left >= 0);
+            bonds = left;
+        },
+        // The contact surface of each part (ChMatterPeri::GetContactMaterial), empty without contact.surfaces.
+        surfaces() {
+            const size = wasm.peri_surface_state();
+            check(size >= 0 && size % 6 === 0);
+            const data = size ? geometryResult(wasm, size) : [];
+            return Array.from({ length: size / 6 }, (_, i) => {
+                const [friction, restitution, cohesion, damping, compliance, complianceT] =
+                    data.subarray(6 * i, 6 * i + 6);
+                return { friction, restitution, cohesion, damping, compliance, complianceT };
             });
         },
         // ChNodePeri::SetVolumeSize of one node in m, read by nodeAttributes() alone.

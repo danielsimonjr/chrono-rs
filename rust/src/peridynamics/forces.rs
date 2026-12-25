@@ -11,11 +11,15 @@ pub(super) fn family(model: &System) -> Result<Cow<'_, [f64]>, Error> {
 }
 
 pub(super) fn intact_volumes(model: &System) -> Result<Vec<f64>, Error> {
-    intact_volumes_of(model, &model.bonds)
+    intact_volumes_of(model, 0, &model.bonds)
 }
 
-/// Family volumes over the intact bonds of one part (all bonds for one law).
-pub(super) fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f64>, Error> {
+/// Family volumes over the intact bonds of `part` (all bonds for one law).
+pub(super) fn intact_volumes_of(
+    model: &System,
+    part: usize,
+    bonds: &[Bond],
+) -> Result<Vec<f64>, Error> {
     // A node's family includes itself. Every bond in this evaluation sees
     // the same intact neighborhood, including bonds about to break.
     let mut family: Vec<_> = model.nodes.iter().map(|node| node.volume).collect();
@@ -24,6 +28,9 @@ pub(super) fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f6
             family[bond.a] += model.nodes[bond.b].volume;
             family[bond.b] += model.nodes[bond.a].volume;
         }
+    }
+    for leak in model.leaks.iter().filter(|l| l.part == part) {
+        family[leak.node] += leak.volume;
     }
     if family.iter().any(|v| !v.is_finite() || *v <= 0.) {
         return Err(Error::NumericalFailure);
@@ -103,6 +110,9 @@ fn composite(
 ) -> Result<Response, Error> {
     let n = model.nodes.len();
     let mut forces = vec![Vec3::ZERO; n];
+    for leak in &model.leaks {
+        forces[leak.node] = leak.force;
+    }
     let mut fractures = Vec::new();
     let mut breaks = Vec::new();
     let mut elastic_energy = 0.;
@@ -114,7 +124,7 @@ fn composite(
         let horizon = part.horizon.unwrap_or(model.horizon);
         match &part.matter {
             Matter::Brittle(material) => {
-                let family = intact_volumes_of(model, group)?;
+                let family = intact_volumes_of(model, k, group)?;
                 brittle_group(
                     model,
                     material,
@@ -135,7 +145,7 @@ fn composite(
             } => {
                 // ChMatterPeriBBimplicit::ComputeForces only updates the
                 // bond states: its bonds act as constraints of the step.
-                let family = intact_volumes_of(model, group)?;
+                let family = intact_volumes_of(model, k, group)?;
                 let mut unused = vec![Vec3::ZERO; n];
                 brittle_group(
                     model,

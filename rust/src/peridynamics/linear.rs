@@ -59,12 +59,9 @@ pub(super) fn group(
     record: &mut impl FnMut(usize, f64),
 ) -> Result<f64, Error> {
     let nodes = &model.nodes;
-    // The horizon of node A, the lower index, with node horizons.
-    let reach = |bond: &Bond| {
-        model
-            .horizons
-            .as_ref()
-            .map_or(horizon, |h| h[bond.a.min(bond.b)])
+    let reach = |bond: &Bond| match &model.horizons {
+        Some(h) => model.horizon_rule.reach(h, bond.a, bond.b),
+        None => horizon,
     };
     let mut members = vec![false; nodes.len()];
     for bond in bonds.iter().filter(|b| !b.broken) {

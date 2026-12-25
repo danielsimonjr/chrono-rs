@@ -1,5 +1,6 @@
 //! One bond network per Wasm instance. All particle and bond data cross the
 //! ABI in the shared f64 buffer. Negative results indicate failure.
+mod container;
 mod fill;
 mod materials;
 mod view;
@@ -7,8 +8,8 @@ use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
     peridynamics::{
-        Contact, Error, Implicit, LinearElastic, Liquid, Material, Matter, Node, Normalization,
-        Obstacle, Part, Springs, System, MAX_PARTS,
+        Contact, Error, HorizonRule, Implicit, LinearElastic, Liquid, Material, Matter, Node,
+        Normalization, Obstacle, Part, Springs, System, MAX_PARTS,
     },
     physics::{contact_material::ContactMaterialNsc, Nsc},
 };
@@ -216,11 +217,31 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
 
 /// [System::new_composite_with_horizons]: the buffer of
 /// [peri_new_composite] with one horizon (m) per node after the masses, and
-/// every part horizon 0. Returns the bond count, or -1 for invalid input
+/// every part horizon 0. `rule` is 0 for [HorizonRule::Mean] and 1 for
+/// [HorizonRule::Compiled]. Returns the bond count, or -1 for invalid input
 /// with the previous network kept.
 #[no_mangle]
-pub extern "C" fn peri_new_composite_horizons(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
-    composite(nodes as usize, PerNode::Horizons, Vec3::new(gx, gy, gz))
+pub extern "C" fn peri_new_composite_horizons(
+    nodes: u32,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    rule: u32,
+) -> i32 {
+    let Some(rule) = horizon_rule(rule) else {
+        return -1;
+    };
+    composite(
+        nodes as usize,
+        PerNode::Horizons(rule),
+        Vec3::new(gx, gy, gz),
+    )
+}
+
+fn horizon_rule(code: u32) -> Option<HorizonRule> {
+    [HorizonRule::Mean, HorizonRule::Compiled]
+        .get(code as usize)
+        .copied()
 }
 
 /// [System::new_composite_with_radii]: the buffer of
@@ -228,8 +249,17 @@ pub extern "C" fn peri_new_composite_horizons(nodes: u32, gx: f64, gy: f64, gz: 
 /// after the horizons. Returns the bond count, or -1 for invalid input with
 /// the previous network kept.
 #[no_mangle]
-pub extern "C" fn peri_new_composite_radii(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
-    composite(nodes as usize, PerNode::Radii, Vec3::new(gx, gy, gz))
+pub extern "C" fn peri_new_composite_radii(
+    nodes: u32,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    rule: u32,
+) -> i32 {
+    let Some(rule) = horizon_rule(rule) else {
+        return -1;
+    };
+    composite(nodes as usize, PerNode::Radii(rule), Vec3::new(gx, gy, gz))
 }
 
 /// What a composite buffer holds per node after the masses.
@@ -238,9 +268,9 @@ enum PerNode {
     /// Nothing: every node takes the parts' horizons or this one (m).
     None(f64),
     /// One horizon.
-    Horizons,
+    Horizons(HorizonRule),
     /// One horizon, then one collision radius.
-    Radii,
+    Radii(HorizonRule),
 }
 
 /// A composite from the buffer, with the values `extra` per node after the
@@ -248,8 +278,8 @@ enum PerNode {
 fn composite(n: usize, extra: PerNode, gravity: Vec3) -> i32 {
     let columns = match extra {
         PerNode::None(_) => 0,
-        PerNode::Horizons => 1,
-        PerNode::Radii => 2,
+        PerNode::Horizons(_) => 1,
+        PerNode::Radii(_) => 2,
     };
     let per_node = 9 + columns;
     let model = DATA.with_borrow(|data| {
@@ -350,20 +380,22 @@ fn composite(n: usize, extra: PerNode, gravity: Vec3) -> i32 {
         }
         match extra {
             PerNode::None(h) => System::new_composite(list, masses.to_vec(), parts, h, gravity),
-            PerNode::Horizons => System::new_composite_with_horizons(
+            PerNode::Horizons(rule) => System::new_composite_with_horizons(
                 list,
                 masses.to_vec(),
                 parts,
                 horizons.to_vec(),
                 gravity,
+                rule,
             ),
-            PerNode::Radii => System::new_composite_with_radii(
+            PerNode::Radii(rule) => System::new_composite_with_radii(
                 list,
                 masses.to_vec(),
                 parts,
                 horizons.to_vec(),
                 radii.to_vec(),
                 gravity,
+                rule,
             ),
         }
         .ok()
