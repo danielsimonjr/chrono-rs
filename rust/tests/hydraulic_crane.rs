@@ -2,7 +2,7 @@
 //! valve command. A second run applies a transverse force to the payload.
 use chrono_rs::{
     hydraulic::{Actuator, Cylinder, State},
-    joints::Joint,
+    joints::{Joint, Rotation},
     math::{Frame, Quat, Vec3},
     physics::{Body, HydraulicMarkers, System},
 };
@@ -524,4 +524,77 @@ fn oblique_spherical_marker_clamps_two_components() {
             assert!((speed + 0.125 * std::f64::consts::SQRT_2).abs() < 1e-9);
         }
     }
+}
+
+/// The crane with its two joints as the lock joints of Chrono: ChLinkLockRevolute and ChLinkLockSpherical, which the
+/// trailer hitch, the balancer pins and the suspension templates build.
+fn locked_crane() -> System {
+    let mut world = crane();
+    let hinge = Frame::new(
+        Vec3::ZERO,
+        Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2),
+    );
+    let tip = Vec3::new(FRAC_PI_6.cos(), 0., FRAC_PI_6.sin());
+    world.joints[0] = Joint::lock_revolute(0, 1, hinge, world.bodies()).unwrap();
+    world.joints[1] = Joint::lock_spherical(1, 2, tip, world.bodies()).unwrap();
+    world
+}
+
+#[test]
+fn lock_joints_step_as_the_direct_joints() {
+    type Step = fn(&mut System, &HydraulicMarkers);
+    let steps: [(&str, Step); 4] = [
+        ("implicit", |w, _| {
+            w.step_implicit_hydraulics(DT, 50, 1e-4).unwrap();
+        }),
+        ("linearized", |w, _| {
+            w.step_linearized_hydraulics(DT).unwrap()
+        }),
+        ("sparse", |w, _| w.step_sparse_qr_hydraulics(DT).unwrap()),
+        ("marker", |w, m| w.step_marker_hydraulics(DT, m).unwrap()),
+    ];
+    // With an open valve one rounding error in the input moves the two finite-difference steps as much as a change of
+    // joint does (step_linearized_hydraulics), so these compare with the valve closed.
+    let cases = steps.into_iter().flat_map(|(name, step)| {
+        let open = matches!(name, "implicit" | "marker").then_some(0.5);
+        [Some(0.), open]
+            .into_iter()
+            .flatten()
+            .map(move |command| (name, step, command))
+    });
+    for (name, step, command) in cases {
+        let (mut plain, mut locked) = (crane(), locked_crane());
+        let setup = plain.hydraulic_markers(&placement(&plain)).unwrap();
+        let locks = locked.hydraulic_markers(&placement(&locked)).unwrap();
+        for world in [&mut plain, &mut locked] {
+            assert!(world.set_hydraulic_command(0, command));
+        }
+        for _ in 0..20 {
+            step(&mut plain, &setup);
+            step(&mut locked, &locks);
+        }
+        for id in [1, 2] {
+            let (a, b) = (plain.body(id).unwrap(), locked.body(id).unwrap());
+            assert!((a.position - b.position).norm() < 1e-12, "{name}");
+            assert!((a.velocity - b.velocity).norm() < 1e-10, "{name}");
+        }
+        for id in 0..2 {
+            let (a, b) = (
+                plain.hydraulic_joint_reaction(id).unwrap(),
+                locked.hydraulic_joint_reaction(id).unwrap(),
+            );
+            assert!((a.force - b.force).norm() < 1e-9 * a.force.norm(), "{name}");
+        }
+    }
+    // A marker that is not a rotation is refused.
+    let mut bad = locked_crane();
+    let Joint::Anchored {
+        rotation: Rotation::LockRevolute { marker_a, .. },
+        ..
+    } = &mut bad.joints[0]
+    else {
+        panic!("no lock revolute")
+    };
+    marker_a.w = 3.;
+    assert!(bad.step_implicit_hydraulics(DT, 50, 1e-4).is_err());
 }

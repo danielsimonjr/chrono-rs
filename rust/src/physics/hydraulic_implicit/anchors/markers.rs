@@ -2,7 +2,7 @@
 //! linearized hydraulic descriptor. Preserve the arithmetic of ChFrame,
 //! ChLinkRevolute and ChLinkLock spherical and prismatic constraints.
 use super::super::{linearized::product, Error, System};
-use super::{Anchors, Body, Joint, Rates, Rotation, Row, Vec3, MAX_ROWS};
+use super::{direct, Anchors, Body, Joint, Rates, Rotation, Row, Vec3, MAX_ROWS};
 use crate::{
     joints::contact::rotation,
     math::{Frame, Quat},
@@ -135,7 +135,7 @@ impl HydraulicMarkers {
             {
                 return None;
             }
-            rows += match joint {
+            rows += match direct(joint) {
                 Joint::Prismatic {
                     axis_a, relative, ..
                 } => {
@@ -215,7 +215,7 @@ impl Anchors {
         self.marker_order = true;
         for (&joint, &[p, q]) in joints.iter().zip(&markers.joints) {
             // ChLinkLock uses the second marker as its reference frame.
-            let (a, b, p, q, lock_axes) = match joint {
+            let (a, b, p, q, lock_axes) = match direct(joint) {
                 Joint::Anchored {
                     a,
                     b,
