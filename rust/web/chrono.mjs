@@ -41246,12 +41246,16 @@ export async function driverPathLine(source, name, path, { closed = false, color
 // supplies the steering that CalculateSteering would return.
 // `gains` are [Kp, Ki, Kd]. `{ json }` reads the text of an AIDriver file instead (gains,
 // throttle threshold and steering map); `synchronize` then takes the steering from the map when
-// its last argument is left out.
+// its last argument is left out. `{ model: "Sedan_AIDriver" }` makes the driver of the Sedan model, whose steering is the
+// front angle over 0.63 rad.
 export async function createAiDriver(source, gains = [0, 0, 0]) {
-    const json = gains?.json;
+    const json = gains?.json, model = gains?.model;
+    check(model === undefined || (model === "Sedan_AIDriver" && json === undefined));
     check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
     const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
-    if (json === undefined) {
+    if (model !== undefined) {
+        wasm.ai_driver_init_sedan();
+    } else if (json === undefined) {
         check(wasm.ai_driver_init && wasm.ai_driver_init(...vector(gains)));
     } else {
         check(wasm.ai_driver_init_json && wasm.ai_driver_init_json());
@@ -41259,7 +41263,7 @@ export async function createAiDriver(source, gains = [0, 0, 0]) {
     return {
         synchronize(time, longAcc, frontAngle, rearAngle, steering) {
             if (steering === undefined) {
-                check(json !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
+                check((json ?? model) !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
                 check(wasm.ai_driver_synchronize_mapped(time, longAcc, frontAngle, rearAngle));
                 return;
             }
