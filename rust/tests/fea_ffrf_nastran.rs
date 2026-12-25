@@ -594,3 +594,29 @@ fn drops_only_roundoff_on_rotational_components() {
     assert_eq!(with(1e-13).unwrap(), base);
     assert_eq!(with(1e-9).unwrap_err(), expected["op4_rotational"]);
 }
+
+/// The F06 file at MAX_TEXT_BYTES is read and one byte more is refused; an OUTPUT4 file of exactly MAX_OP4_BYTES is
+/// read (it then fails on its content, not on its size).
+#[test]
+fn reads_the_f06_and_output4_files_at_their_limits() {
+    let mut padded = F06.to_vec();
+    padded.resize(MAX_TEXT_BYTES - 1, b' ');
+    padded.push(b'\n');
+    assert_eq!(padded.len(), MAX_TEXT_BYTES);
+    assert_eq!(
+        load(BDF, OP4, &padded).unwrap(),
+        load(BDF, OP4, F06).unwrap()
+    );
+    padded.push(b'\n');
+    assert_eq!(
+        load(BDF, OP4, &padded).unwrap_err(),
+        format!(
+            "Nastran file v.f06 has {} bytes, above the limit {MAX_TEXT_BYTES} of this port",
+            MAX_TEXT_BYTES + 1
+        )
+    );
+    let at = vec![0; MAX_OP4_BYTES];
+    let error = load(BDF, &at, F06).unwrap_err();
+    assert!(!error.contains("above the limit"), "{error}");
+    assert!(error.starts_with("OUTPUT4 file v.op4"), "{error}");
+}

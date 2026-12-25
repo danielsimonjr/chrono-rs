@@ -111,6 +111,16 @@ assert.equal(wasm.ffrf_reduction_error(), 0);
 assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 1)[0], 7.5);
 assert.equal(wasm.ffrf_body_get(99, false), 0);
 assert.ok(wasm.ffrf_reduction_error() > 0);
+// A NaN recovery speed is refused, not read as "no clamp", and the body keeps its state.
+{
+    const count = wasm.ffrf_body_state();
+    const before = Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, count));
+    assert.equal(wasm.ffrf_body_step(1e-3, NaN), 0);
+    assert.equal(rawError(), "FFRF step recovery speed is NaN");
+    assert.equal(wasm.ffrf_body_state(), count);
+    assert.deepEqual(Array.from(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, count)), before);
+    assert.throws(() => body.step(1e-3, { recoverySpeed: NaN }), RangeError);
+}
 raw([NaN, 0, 0, 1, 0, 0, 0, ...zeros(nd), ...zeros(12 + 2 * nd)]);
 assert.equal(wasm.ffrf_body_set_state(nd, 6 + nd, 6 + nd), 0);
 assert.equal(rawError(), texts.get("state_position"));
