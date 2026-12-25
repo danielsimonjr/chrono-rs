@@ -303,6 +303,9 @@ fn a_load_changes_and_clones() {
     load.update(0.).unwrap();
     let relative = Vec3::new(0.7, 0.6, -0.7);
     assert!((load.force() + relative * 60.).norm() < 1e-13);
+    // The load object has the force of the new law too.
+    let q = load.load().q();
+    assert_eq!(Vec3::new(q[0], q[1], q[2]), load.force());
     assert!(copy.is_stiff() && !load.is_stiff());
     assert!(matches!(copy.law(), NodeLaw::Spring(s) if *s == spring));
     assert_eq!(copy.load().q()[..3], all[7][2][..3]);
