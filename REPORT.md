@@ -2,7 +2,8 @@ READY: 5bfe2d7f45
 
 # Lane core-utils2
 
-Branch `rust-core-utils2`, last pushed commit `5bfe2d7f45`. origin/main is 8c40914b0a, with nothing to merge.
+Branch `rust-core-utils2`, last pushed commit `5bfe2d7f45`. The gate ran on top of origin/main
+8c40914b0a. origin/main moved to b7f73f4b7f during the gate and is not merged: see "Merge with main".
 
 ## Open rows of src/chrono/utils
 
@@ -124,6 +125,17 @@ ChBenchmark.h
 - cargo test ran on f55fb4c7b5. The last commit only adds assertions to utils_benchmark.rs and utils_benchmark.mjs; fmt,
   clippy and both replays were run again with it.
 - Mutations (a changed sign, factor or branch): each one applied to the new modules was killed.
+
+## Merge with main
+
+A trial merge with origin/main b7f73f4b7f outside the branch has three conflicts:
+
+- rust/PARITY.md and rust/audits/README.md: generated totals. Take either side, then `node rust/check-parity.mjs --write`.
+- rust/tests/boundary_fuzz.mjs, the set COUNT: keep both additions, "generator_create" and "peri_remove_node".
+
+With these, check-parity (4452 open: 4653 of main less 201), fmt, clippy of the library, the library tests (2095), the
+native tests of this lane with tsda and terrain_granular, its Wasm replays, boundary_fuzz and web/test.mjs pass in a debug
+build. The whole test suite, the package and check-portable did not run on the merged tree.
 
 ## Defects for other lanes
 
