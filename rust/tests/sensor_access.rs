@@ -3,8 +3,9 @@
 use chrono_rs::{
     math::Frame,
     sensor::{
-        AddError, BufferKind, Filter, FilterKind, FrameMeta, LagQueue, ManagedSensor, RadarCluster,
-        RenderedSensor, Sensor, SensorClass, SensorFrame, SensorManager,
+        access::MAX_LAG_BUFFERS, AddError, BufferKind, Filter, FilterKind, FrameMeta, LagQueue,
+        ManagedSensor, RadarCluster, RenderedSensor, Sensor, SensorClass, SensorFrame,
+        SensorManager,
     },
 };
 
@@ -206,6 +207,14 @@ fn bad_frames_and_filters_are_refused() {
     assert!(base.push_filter(Filter::new(FilterKind::Access(BufferKind::Di))));
     assert!(base.set_lag(1.) && LagQueue::<u8>::new(&base).unwrap().capacity() == 10_001);
     assert!(base.set_lag(1e9) && LagQueue::<u8>::new(&base).is_none());
+    // The longest queue and one buffer above.
+    assert!(base.set_update_rate(1.) && base.set_collection_window(0.));
+    assert!(base.set_lag((MAX_LAG_BUFFERS - 1) as f32));
+    assert_eq!(
+        LagQueue::<u8>::new(&base).unwrap().capacity(),
+        MAX_LAG_BUFFERS
+    );
+    assert!(base.set_lag(MAX_LAG_BUFFERS as f32) && LagQueue::<u8>::new(&base).is_none());
     let s = RenderedSensor::new(SensorClass::Lidar, base).unwrap();
     assert_eq!(
         m.add_sensor(ManagedSensor::Rendered(s)),

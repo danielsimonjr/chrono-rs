@@ -23,11 +23,12 @@ use crate::{
             estimate_render_count_with, sprite_instances, MAX_SPRITES, MAX_SPRITE_SHAPES,
         },
         graph::{initialize_filter, GraphError, SensorClass},
-        manager::{make_rng_stream_id, AddError, RngError},
+        manager::{make_rng_stream_id, AddError, RngError, MAX_SPRITE_BODIES},
         ray::{
             CameraSensor, LensModel, LensSettings, PhysCameraSensor, RaySettings, Rendering,
             Setting, SurfaceSensor,
         },
+        volume::{Volume, VolumeShape},
         DynamicSensor, FrameMeta, FsiSphRenderOptions, ManagedSensor, RadarCluster, RenderedSensor,
         RngUsage, SensorFrame, SensorManager, SpriteShape,
     },
@@ -39,6 +40,9 @@ use std::{cell::RefCell, sync::Arc};
 pub const MAX_MANAGERS: usize = 64;
 /// The most sensors of the pending pool and of each manager here.
 pub const MAX_WASM_SENSORS: usize = 4096;
+
+/// The most bytes of the archive of a volume shape, ten times what C++ writes.
+pub const MAX_SHAPE_TEXT: usize = 8192;
 /// The bytes that the filters of all sensors may take: 64 bytes for each
 /// filter plus its name. Keeps the filter lists below 32 MiB.
 pub const FILTER_BUDGET: usize = 32 << 20;
@@ -49,12 +53,16 @@ pub const FILTER_BUDGET: usize = 32 << 20;
 pub const FSI_BUDGET: usize = 1 << 20;
 
 /// The bytes of the buffers that the access filters of all ray-traced
-/// sensors may hold, with those that the user reads. A full image copy on
-/// its way in and out comes on top.
-pub const FRAME_BUDGET: usize = 48 << 20;
+/// sensors may hold, with those that the user reads. A copy of the largest
+/// frame on its way in or out comes on top, and both stay below 96 MiB.
+pub const FRAME_BUDGET: usize = 44 << 20;
+
+fn cost_of(length: usize, clusters: usize) -> usize {
+    length + 64 + clusters * size_of::<RadarCluster>()
+}
 
 fn frame_cost(f: &SensorFrame) -> usize {
-    f.bytes().len() + 64 + f.meta.clusters.len() * size_of::<RadarCluster>()
+    cost_of(f.bytes().len(), f.meta.clusters.len())
 }
 
 fn frames_held() -> usize {
@@ -413,7 +421,13 @@ fn decode_settings(class: SensorClass, rate: f32, d: &[f64]) -> Option<RaySettin
             let filters = decode_filters(whole(v[4])?)?;
             let camera = PhysCamera::new(width, height, lens, filters, flag(v[5])?, rate)?;
             let rendering = decode_rendering(v[6..].first_chunk()?)?;
-            RaySettings::PhysCamera(PhysCameraSensor::new(camera, rendering)?)
+            let mut settings = RaySettings::PhysCamera(PhysCameraSensor::new(camera, rendering)?);
+            // The lens of the camera has the coefficients of a radial model only; the
+            // sensor keeps them for every model, as after its setter.
+            if k != [0.; 3] && !settings.set(Setting::Radial(k.map(|k| k as f32))) {
+                return None;
+            }
+            settings
         }
         SensorClass::Depth | SensorClass::Normal | SensorClass::Segmentation => {
             let v: &[f64; 6] = rest.try_into().ok()?;
@@ -639,7 +653,7 @@ pub extern "C" fn sensor_change(h: i32, index: usize, what: u32) -> bool {
                 })
             }
             7 => {
-                let (seed, v) = d.split_last()?;
+                let (seed, v) = d.split_last().filter(|(_, v)| v.len() == 27)?;
                 let v: Vec<f32> = v.iter().map(|&v| v as f32).collect();
                 Setting::Model(decode_model(&v, whole(*seed)?)?)
             }
@@ -898,6 +912,19 @@ fn rng_code(e: &RngError) -> i32 {
     }
 }
 
+/// The name that the constructor of the filter `code` of [sensor_push] gives
+/// without a name argument, in INPUT. Returns its length (0 for
+/// ChFilterPCfromDepth) or -1 for an unknown code.
+#[no_mangle]
+pub extern "C" fn sensor_default_name(code: u32) -> i32 {
+    let Some(kind) = filter_kind(code) else {
+        return -1;
+    };
+    let name = kind.default_name();
+    INPUT.set(name.as_bytes().to_vec());
+    name.len() as i32
+}
+
 /// The `...AsString` functions of ChSensorUtils: `kind` 0 to 4 in the order
 /// of [crate::sensor::utils::NAME_FUNCTIONS], then the ordinal of the C++
 /// enum value. Returns the byte length of the text in INPUT, or -1 for a bad
@@ -1076,11 +1103,12 @@ fn decode_meta(d: &[f64]) -> Option<FrameMeta> {
 
 /// `ChFilterAccess::Apply` of filter `filter` in the list of the rendered
 /// sensor `index`: queue the buffer that the caller made from a launch. The
-/// elements are the bytes of INPUT, taken from there, in the layout of the
+/// elements are the bytes of INPUT, moved from there, in the layout of the
 /// C++ pixel structs; DATA holds the return count, the dual flag, the
 /// invalid returns and seven values for each radar cluster (centroid,
-/// velocity, amplitude). Returns false, with nothing queued, for a filter
-/// that is no access filter, a wrong size or past [FRAME_BUDGET].
+/// velocity, amplitude). Returns false, with nothing queued and INPUT kept,
+/// for a filter that is no access filter, a wrong size or past
+/// [FRAME_BUDGET].
 #[no_mangle]
 pub extern "C" fn manager_deliver(
     h: i32,
@@ -1091,33 +1119,29 @@ pub extern "C" fn manager_deliver(
     launched: u32,
     time_stamp: f32,
 ) -> bool {
-    let bytes = INPUT.with_borrow_mut(std::mem::take);
+    let length = INPUT.with_borrow(Vec::len);
     let frame = || {
-        let kind = with_manager(h, |m| {
+        let (kind, dropped) = with_manager(h, |m| {
             let s = m.rendered_sensor(index)?;
-            match s.base().filter_list().nth(filter)?.kind() {
-                FilterKind::Access(kind) => Some(kind),
-                _ => None,
-            }
+            let FilterKind::Access(kind) = s.base().filter_list().nth(filter)?.kind() else {
+                return None;
+            };
+            let queue = s.access_queues().find(|(i, _)| *i == filter);
+            let dropped = queue.and_then(|(_, q)| q.next_dropped().map(frame_cost));
+            Some((kind, dropped.unwrap_or(0)))
         })
         .flatten()?;
+        // The cost of the clusters counts before they are decoded.
+        let clusters = DATA.with_borrow(|d| d.len().saturating_sub(3) / 7);
+        if frames_held() - dropped + cost_of(length, clusters) > FRAME_BUDGET {
+            return None;
+        }
         let meta = DATA.with_borrow(|d| decode_meta(d))?;
+        SensorFrame::fits(kind, [width, height], length, time_stamp, &meta)?;
+        let bytes = INPUT.take();
         SensorFrame::new(kind, [width, height], bytes, launched, time_stamp, meta)
     };
     let Some(frame) = frame() else { return false };
-    let dropped = with_manager(h, |m| {
-        let queue = m
-            .rendered_sensor(index)?
-            .access_queues()
-            .find(|(i, _)| *i == filter)?
-            .1;
-        queue.next_dropped().map(frame_cost)
-    })
-    .flatten()
-    .unwrap_or(0);
-    if frames_held() - dropped + frame_cost(&frame) > FRAME_BUDGET {
-        return false;
-    }
     with_manager(h, |m| m.deliver(index, filter, frame)).unwrap_or(false)
 }
 
@@ -1300,6 +1324,107 @@ pub extern "C" fn manager_fsi(h: i32, handle: i32, move_markers: bool) -> bool {
         m.detach_fsi_sph_system(handle)
     })
     .unwrap_or(false)
+}
+
+/// The sprite list of ChOptixScene: `what` 0 reads it, 1 replaces it by the
+/// body indices in DATA and 2 adds the one body in DATA. Leaves the list in
+/// DATA and returns its length, or -1 with the list kept for another index
+/// than 0 to 2^32 - 1 and above [MAX_SPRITE_BODIES] bodies.
+#[no_mangle]
+pub extern "C" fn manager_sprites(h: i32, what: u32) -> i32 {
+    let bodies = DATA.with_borrow(|d| match what {
+        0 => Some(Vec::new()),
+        1 | 2 if d.len() <= MAX_SPRITE_BODIES => (d.iter())
+            .map(|&v| {
+                (v >= 0. && v <= f64::from(u32::MAX) && v.fract() == 0.).then_some(v as usize)
+            })
+            .collect(),
+        _ => None,
+    });
+    let list = with_manager(h, |m| {
+        let done = match (what, bodies?.as_slice()) {
+            (0, _) => true,
+            (1, bodies) => m.set_sprites(bodies),
+            (_, &[body]) => m.add_sprite(body),
+            _ => false,
+        };
+        done.then(|| m.sprites().iter().map(|&b| b as f64).collect::<Vec<_>>())
+    });
+    let Some(list) = list.flatten() else {
+        return -1;
+    };
+    let n = list.len() as i32;
+    DATA.set(list);
+    n
+}
+
+/// The marker positions of an attached SPH system, three values each in DATA:
+/// `GetFSIParticles`. Returns their number, `GetNumFSIParticles`, or -1 for
+/// an unknown handle.
+#[no_mangle]
+pub extern "C" fn manager_fsi_markers(h: i32, handle: i32) -> i32 {
+    let markers = with_manager(h, |m| {
+        let source = m.fsi_sph_sources().iter().find(|s| s.id == handle)?;
+        let positions = source.positions();
+        Some(
+            positions
+                .iter()
+                .flat_map(|p| [p.x, p.y, p.z])
+                .collect::<Vec<_>>(),
+        )
+    });
+    let Some(markers) = markers.flatten() else {
+        return -1;
+    };
+    let n = markers.len() / 3;
+    DATA.set(markers);
+    n as i32
+}
+
+// The flags and the side lengths of a volume shape in DATA, the archive in INPUT.
+fn publish_volume(shape: &VolumeShape, head: &[f64]) -> Option<i32> {
+    let text = shape.to_archive()?;
+    let l = shape.geometry.map_or(Vec3::ZERO, |g| g.lengths());
+    let flags = [shape.visible, shape.mutable, shape.double_faced].map(|f| f64::from(u8::from(f)));
+    let values = [head, &flags, &[l.x, l.y, l.z]].concat();
+    let n = values.len() as i32;
+    DATA.set(values);
+    INPUT.set(text.into_bytes());
+    Some(n)
+}
+
+/// `ChNVDBVolume`: the mass in kg and the diagonal of the inertia in kg m² of
+/// a box of the side lengths in metres and the density in kg/m³, in DATA.
+/// With `visualize` the three flags (visible, mutable, double faced) and the
+/// side lengths of its `ChNVDBShape` follow, and INPUT holds the archive of
+/// the shape. Returns the count of values, or 0 for a size, a density or a
+/// mass that is not positive and finite.
+#[no_mangle]
+pub extern "C" fn sensor_volume(x: f64, y: f64, z: f64, density: f64, visualize: bool) -> i32 {
+    let Some(volume) = Volume::new(Vec3::new(x, y, z), density, visualize) else {
+        return 0;
+    };
+    let i = volume.body.inertia;
+    let head = [volume.body.mass(), i.x, i.y, i.z];
+    match &volume.shape {
+        Some(shape) => publish_volume(shape, &head).unwrap_or(0),
+        None => {
+            DATA.set(head.to_vec());
+            head.len() as i32
+        }
+    }
+}
+
+/// `ChNVDBShape::ArchiveIn` of the text in INPUT, at most [MAX_SHAPE_TEXT]
+/// bytes: the three flags and the side lengths in DATA, and the archive that
+/// `ArchiveOut` writes in INPUT. Returns 6, or 0 for another text.
+#[no_mangle]
+pub extern "C" fn sensor_volume_shape() -> i32 {
+    let shape = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b.get(..b.len().min(MAX_SHAPE_TEXT + 1))?).ok()?;
+        (text.len() <= MAX_SHAPE_TEXT).then(|| VolumeShape::from_archive(text))?
+    });
+    (shape.and_then(|s| publish_volume(&s, &[]))).unwrap_or(0)
 }
 
 /// `ReconstructScenes` from the bodies of the world with the default

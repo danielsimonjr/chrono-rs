@@ -85,7 +85,7 @@ assert.equal(m.mostRecentBuffer(0, "RGBA8", 1), null);
 assert.throws(() => m.mostRecentBuffer(0, "DI", 1), /does not contain an entry of type ChFilterDIAccess$/);
 assert.ok(m.deliver(0, place, launch(1), small));
 assert.deepEqual(m.mostRecentBuffer(0, "RGBA8", 1).data, small.data);
-// Largest frames: 2^21 pixels of 4 bytes. The queues hold 48 MiB at most, a full queue replaces its oldest frame, and
+// Largest frames: 2^21 pixels of 4 bytes. The queues hold 44 MiB at most, a full queue replaces its oldest frame, and
 // the memory stays below 96 MiB.
 const large = { width: 2048, height: 1024, data: new Uint8Array(2 ** 23).fill(9) };
 for (let n = 2; n < 40; n++) assert.ok(m.deliver(0, place, launch(n), large), `${n}`);
@@ -101,4 +101,62 @@ assert.ok(sm.memoryBytes() < 96 * 2 ** 20, `${sm.memoryBytes()} bytes`);
 others.forEach(o => o.m.dispose());
 assert.ok(m.deliver(0, place, launch(40), large));
 m.dispose();
+
+// A cloud with few returns keeps the memory of its returns only, also when the frame before was large. The memory of
+// an instance never shrinks, so each case has its own.
+const cloudFrame = { width: 1024, height: 1024, data: new Uint8Array(2 ** 24), returns: 1 };
+async function instance() {
+    const one = await createSensorManager(module);
+    const sensor = one.rendered({ kind: "lidar", rate: 10, lag: 0.5, collectionWindow: 0 });
+    assert.ok(sensor.pushFilter("ChFilterPCfromDepth") && sensor.pushFilter({ access: "XYZI" }));
+    const list = one.manager();
+    list.addSensor(sensor);
+    return { one, list };
+}
+{
+    const { one, list } = await instance();
+    for (let n = 1; n <= 12; n++) assert.ok(list.deliver(0, 1, launch(n), cloudFrame), `${n}`);
+    assert.equal(list.mostRecentBuffer(0, "XYZI", 9).data.length, 16);
+    assert.ok(one.memoryBytes() < 48 * 2 ** 20, `${one.memoryBytes()} bytes`);
+}
+// The largest frame is read back below 96 MiB, and one element more is refused with the queue as it is.
+{
+    const { one, list } = await instance();
+    const count = (44 * 2 ** 20 - 64) / 16;
+    const whole = n => ({ width: n, height: 1, data: new Uint8Array(16 * n).fill(7), returns: n });
+    assert.equal(list.deliver(0, 1, launch(1), whole(count + 1)), false);
+    assert.equal(list.mostRecentBuffer(0, "XYZI", 9), null);
+    assert.ok(list.deliver(0, 1, launch(1), whole(Math.floor(count))));
+    assert.equal(list.deliver(0, 1, launch(2), { ...cloudFrame, width: 1, height: 1, data: new Uint8Array(64) }), false);
+    assert.equal(list.mostRecentBuffer(0, "XYZI", 9).launched, 1);
+    assert.equal(list.mostRecentBuffer(0, "XYZI", 9).data.length, 16 * Math.floor(count));
+    assert.ok(one.memoryBytes() < 96 * 2 ** 20, `${one.memoryBytes()} bytes`);
+}
+// Clusters count before they are decoded.
+{
+    const one = await createSensorManager(module);
+    const sensor = one.rendered({ kind: "radar", rate: 10, lag: 0, collectionWindow: 0 });
+    assert.ok(sensor.pushFilter("ChFilterRadarProcess") && sensor.pushFilter({ access: "RadarXYZ" }));
+    const list = one.manager();
+    list.addSensor(sensor);
+    const cluster = { centroid: [1, 2, 3], velocity: [0, 0, 0], amplitude: 1 };
+    const frame = { width: 1, height: 1, data: new Uint8Array(32), returns: 1 };
+    assert.equal(list.deliver(0, 1, launch(1), { ...frame, clusters: new Array(1.7e6).fill(cluster) }), false);
+    assert.ok(list.deliver(0, 1, launch(1), { ...frame, clusters: [cluster] }));
+    assert.ok(one.memoryBytes() < 4 * 2 ** 20, `${one.memoryBytes()} bytes`);
+}
+// The raw export keeps the bytes of a refused frame.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const at = wasm.input_buffer(4) >>> 0;
+    new Uint8Array(wasm.memory.buffer, at, 4).set([1, 2, 3, 4]);
+    assert.equal(wasm.manager_deliver(0, 0, 0, 1, 1, 1, 0), 0);
+    assert.equal(wasm.sensor_text(), 4);
+    assert.deepEqual([...new Uint8Array(wasm.memory.buffer, at, 4)], [1, 2, 3, 4]);
+    // A model of a wrong length is refused before its values are copied.
+    assert.ok(wasm.mesh_values(1 << 22));
+    const size = wasm.memory.buffer.byteLength;
+    assert.equal(wasm.sensor_change(-1, 0, 7), 0);
+    assert.equal(wasm.memory.buffer.byteLength, size);
+}
 console.log(`sensor_access.mjs: ${reads} reads, ${(sm.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);

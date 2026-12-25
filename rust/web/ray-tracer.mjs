@@ -4,12 +4,12 @@
 import { shader } from "./rays-shader.mjs";
 
 export async function rayTracer(host, providedDevice) {
-    const setup = host.setup();
+    let setup = host.setup();
     const device = providedDevice ?? await (await globalThis.navigator?.gpu?.requestAdapter())?.requestDevice();
     if (!device) throw new Error("WebGPU unavailable. Use the wasm backend or provide a GPUDevice.");
     const { limits, queue } = device;
     const usage = GPUBufferUsage;
-    const scene = [];
+    let scene = [];
     function allocate(size, use) {
         if (size > Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize)) {
             throw new RangeError("Ray tracing buffer exceeds device limits");
@@ -25,12 +25,29 @@ export async function rayTracer(host, providedDevice) {
         for (const buffer of scene) buffer.destroy();
         if (!providedDevice) device.destroy();
     }
+    // Nodes, objects, triangles, corners and materials: bindings 1 to 5. The images: binding 8.
+    function load() {
+        const loaded = [];
+        try {
+            loaded.push(upload(setup.nodes));
+            loaded.push(allocate(setup.objects, usage.STORAGE | usage.COPY_DST));
+            for (const part of [setup.triangles, setup.corners, setup.materials, setup.texels]) loaded.push(upload(part));
+        } catch (error) {
+            for (const buffer of loaded) buffer.destroy();
+            throw error;
+        }
+        for (const buffer of scene) buffer.destroy();
+        scene = loaded;
+    }
+    // Pack the scene again after its meshes have changed.
+    function refresh() {
+        setup = host.setup();
+        load();
+    }
     const pipelines = new Map();
     let module;
     try {
-        // Nodes, objects, triangles, corners and materials: bindings 1 to 5. The images: binding 8.
-        scene.push(upload(setup.nodes), allocate(setup.objects, usage.STORAGE | usage.COPY_DST),
-            upload(setup.triangles), upload(setup.corners), upload(setup.materials), upload(setup.texels));
+        load();
         module = device.createShaderModule({ code: shader });
     } catch (error) {
         dispose();
@@ -103,5 +120,5 @@ export async function rayTracer(host, providedDevice) {
             for (const buffer of own) buffer.destroy();
         }
     }
-    return { run, dispose };
+    return { run, refresh, dispose };
 }
