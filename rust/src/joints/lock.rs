@@ -1326,6 +1326,9 @@ impl LinkLock {
         if !force.is_finite() || !torque.is_finite() {
             return false;
         }
+        if !force.is_finite() || !torque.is_finite() {
+            return false;
+        }
         self.react = l[..n].to_vec();
         self.react_force = force;
         self.react_torque = torque;
@@ -1474,9 +1477,11 @@ impl LinkLock {
 
     /// `ArchiveOut` of ChLinkLock and ChLinkLockLock, in the binary archive of the port: the type, the lock modes and
     /// the disabled and broken flags of the mask, both markers, the rest length, every force and limit term and the
-    /// motion functions. The C++ archive stores the type, the mask, the rest length and the distance force only; the
-    /// port keeps every setting, so that [Self::read_archive] restores the joint as it was. The values of the last
-    /// update are not stored: the next [Self::update] computes them.
+    /// motion functions, then the state that the next update reads: whether the markers were placed, the imposed
+    /// coordinates (an active limit holds them) and the multipliers and reaction of the last scatter. The archive of a
+    /// ChLinkLock stores the type, the mask, the rest length and the distance force only, and that of a ChLinkLockLock
+    /// the motion functions. The port keeps every setting, so that the next [Self::update] of the joint of
+    /// [Self::read_archive] gives the same bits. The other values of the last update are not stored.
     pub fn write_archive(&self) -> Vec<u8> {
         let mut w = crate::archive::Writer::new(*b"LOCK");
         let ok = (|| {
@@ -1514,14 +1519,30 @@ impl LinkLock {
                     .position(|&r| r == m.representation)?;
                 w.u8(rep as u8)?;
             }
+            w.bool(self.initialized())?;
+            let s = &self.state;
+            for c in [s.delta_c, s.delta_c_dt, s.delta_c_dtdt] {
+                w.vec3(c.pos)?;
+                w.quat(c.rot)?;
+            }
+            w.usize(self.react.len())?;
+            for &v in &self.react {
+                w.f64(v)?;
+            }
+            w.vec3(self.react_force)?;
+            w.vec3(self.react_torque)?;
             Some(())
         })();
         debug_assert!(ok.is_some());
         w.finish()
     }
 
-    /// `ArchiveIn`: the joint of [Self::write_archive], or None for a damaged or foreign record. The rows of the mask
-    /// are valid, as after `Initialize`.
+    /// True after [Self::initialize_frames]: the rows of the mask are bound to the two bodies.
+    fn initialized(&self) -> bool {
+        self.mask.row(0).is_some_and(|r| r.is_valid())
+    }
+
+    /// `ArchiveIn`: the joint of [Self::write_archive], or None for a damaged or foreign record.
     pub fn read_archive(bytes: &[u8]) -> Option<Self> {
         use crate::physics::link_mask::ConstraintMode;
         let mut r = crate::archive::Reader::new(bytes, *b"LOCK")?;
@@ -1574,17 +1595,36 @@ impl LinkLock {
                     representation,
                 }
             });
-            if !ok || (axis.norm() - 1.).abs() > 1e-10 {
+            if !ok
+                || (axis.norm() - 1.).abs() > 1e-10
+                || representation == RotRepresentation::Rodrigues
+            {
                 return None;
             }
         }
-        if !r.done() {
-            return None;
+        if r.bool()? {
+            link.set_two_bodies_variables();
         }
-        link.set_two_bodies_variables();
         link.set_disabled(disabled);
         link.set_broken(broken);
-        Some(link)
+        let mut coords = || {
+            Some(LockCoords {
+                pos: r.vec3()?,
+                rot: r.quat()?,
+            })
+        };
+        link.state.delta_c = coords()?;
+        link.state.delta_c_dt = coords()?;
+        link.state.delta_c_dtdt = coords()?;
+        if (link.state.delta_c.rot.norm() - 1.).abs() > 1e-10 || r.usize()? != link.react.len() {
+            return None;
+        }
+        for v in &mut link.react {
+            *v = r.f64()?;
+        }
+        link.react_force = r.vec3()?;
+        link.react_torque = r.vec3()?;
+        r.done().then_some(link)
     }
 }
 

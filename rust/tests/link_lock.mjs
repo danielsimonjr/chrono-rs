@@ -186,6 +186,22 @@ assert.equal(at, table.length);
     copy.update(0.37);
     forced.update(0.37);
     assert.deepEqual(copy.state(), forced.state());
+    // A joint with motion functions, limits and multipliers restarts bit for bit: the active limit holds the imposed
+    // coordinates of the update before it.
+    const l = multipliers(limited.state().constraints);
+    limited.loads(l);
+    const saved = limited.checkpoint();
+    copy.restore(saved);
+    assert.deepEqual(copy.checkpoint(), saved);
+    for (const time of [0.37, 0.9]) {
+        limited.update(time);
+        copy.update(time);
+        assert.deepEqual(copy.state(), limited.state());
+        assert.deepEqual(copy.rows(), limited.rows());
+        assert.deepEqual(copy.loads(l), limited.loads(l));
+    }
+    copy.restore(bytes);
+    copy.update(0.37);
     const bad = Uint8Array.from(bytes);
     bad[20] ^= 1;
     assert.throws(() => copy.restore(bad), RangeError);

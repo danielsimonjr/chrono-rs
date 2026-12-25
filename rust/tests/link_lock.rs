@@ -387,15 +387,10 @@ fn write_archive_and_read_archive_restore_every_setting() {
         assert_eq!(back.motion(), link.motion());
         assert_eq!(back.mask(), link.mask());
         assert_eq!(back.is_disabled(), link.is_disabled());
-        // The imposed coordinates that an active limit holds are state, not settings: like the C++ archive, the record
-        // does not keep them, so the joint of case 17 (which SupportsCheckpoint refuses) evaluates afresh.
-        if c != 17 {
-            let mut again = link.clone();
-            again.update(0.37, &b1, &b2).unwrap();
-            back.update(0.37, &b1, &b2).unwrap();
-            assert_eq!(back.constraint_violation(), again.constraint_violation());
-            assert_eq!(back.lock_state().c_force, again.lock_state().c_force);
-        }
+        let mut again = link.clone();
+        again.update(0.37, &b1, &b2).unwrap();
+        back.update(0.37, &b1, &b2).unwrap();
+        assert_eq!(back, again, "case {c}");
         // A damaged record is rejected.
         let mut bad = bytes.clone();
         bad[20] ^= 1;
@@ -531,4 +526,66 @@ fn scatter_rejects_a_reaction_that_is_not_finite() {
     let l = vec![1.7e308; link.num_constraints()];
     assert!(!link.int_state_scatter_reactions(&l));
     assert_eq!(link, before);
+}
+
+fn bits(v: impl IntoIterator<Item = f64>) -> Vec<u64> {
+    v.into_iter().map(f64::to_bits).collect()
+}
+
+#[test]
+fn read_archive_restarts_a_limited_joint_with_motion_functions_bit_for_bit() {
+    // Case 17: the active limit on Z holds the imposed coordinates of t = 0.1. ChLinkLockLock::UpdateTime reads them
+    // back at every later update, so a restored joint needs them, and it needs the multipliers of the last scatter.
+    let (mut link, [b1, b2]) = case(17);
+    assert!(link.int_state_scatter_reactions(&multipliers(link.num_constraints())));
+    let mut back = LinkLock::read_archive(&link.write_archive()).unwrap();
+    assert_eq!(back.react(), link.react());
+    assert_eq!(back.reaction2(), link.reaction2());
+    for time in [0.37, 0.9] {
+        link.update(time, &b1, &b2).unwrap();
+        back.update(time, &b1, &b2).unwrap();
+        assert_eq!(back, link);
+        let (s, t) = (back.lock_state(), link.lock_state());
+        assert_eq!(bits(coords(&s.rel_c)), bits(coords(&t.rel_c)));
+        assert_eq!(bits(s.qc.clone()), bits(t.qc.clone()));
+    }
+    // Without the limit both joints follow the functions again.
+    link.limit_z().set_active(false);
+    back.limit_z().set_active(false);
+    link.update(1.1, &b1, &b2).unwrap();
+    back.update(1.1, &b1, &b2).unwrap();
+    assert_eq!(back, link);
+}
+
+#[test]
+fn a_joint_that_was_not_initialized_is_restored_without_active_rows() {
+    let link = LinkLock::with_type(LockType::Revolute);
+    assert_eq!(link.num_constraints(), 0);
+    let back = LinkLock::read_archive(&link.write_archive()).unwrap();
+    assert_eq!(back, link);
+}
+
+#[test]
+fn motion_functions_need_an_increasing_sine_step() {
+    // ChFunctionSineStep between equal or reversed times has no value: the setters of the force terms refuse it, and
+    // so do the motion functions.
+    let mut link = LinkLock::lock_lock();
+    let before = link.clone();
+    for (start, end) in [
+        (1., 1.),
+        (2., 1.),
+        (1., f64::INFINITY),
+        (f64::NEG_INFINITY, 1.),
+    ] {
+        let step = Modulation::SineStep {
+            start,
+            end,
+            from: 0.,
+            to: 1.,
+        };
+        assert!(!link.set_motion_x(step), "{start} {end}");
+        assert!(!link.set_motion_ang3(step), "{start} {end}");
+        assert_eq!(link, before);
+    }
+    assert!(LinkLock::read_archive(&link.write_archive()).is_some());
 }
