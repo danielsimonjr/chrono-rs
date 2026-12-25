@@ -327,7 +327,12 @@ const CHEROKEE: &[ModelClasses] = &[ModelClasses {
 /// The wrapper classes of the port, one list per model family: a family adds
 /// its list here and its constants above, so that two families never edit
 /// the same lines.
-const FAMILIES: &[&[ModelClasses]] = &[HMMWV, CHEROKEE, &super::trucks::WRAPPERS];
+const FAMILIES: &[&[ModelClasses]] = &[
+    HMMWV,
+    CHEROKEE,
+    &super::trucks::WRAPPERS,
+    &super::car_wrappers::WRAPPERS,
+];
 
 fn models() -> impl Iterator<Item = &'static ModelClasses> {
     FAMILIES.iter().flat_map(|family| family.iter())
