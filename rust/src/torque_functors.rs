@@ -253,42 +253,30 @@ impl TorqueFunctor {
     }
 }
 
-/// A finite double as the rapidjson Writer prints it (Grisu shortest
-/// digits, then Prettify): decimal notation with `.0` for integers up to
-/// 21 digits, `0.000ddd` down to 1e-6, else `d.ddde-7` style exponents
-/// without a plus sign.
+/// A finite double as the rapidjson Writer prints it: the Grisu2 digits of `rapidjson/internal/dtoa.h` (not always
+/// the shortest round-trip digits), then Prettify: decimal notation with `.0` for integers up to 21 digits,
+/// `0.000ddd` down to 1e-6, else `d.ddde-7` style exponents without a plus sign. One implementation,
+/// [crate::ffrf::dtoa::rapidjson_dtoa]; a nonfinite value (which rapidjson refuses) prints as `null`.
 pub fn rapidjson_double(x: f64) -> String {
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0.0" } else { "0.0" }.to_owned();
+    crate::ffrf::dtoa::rapidjson_dtoa(x).unwrap_or_else(|| "null".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rapidjson_double;
+
+    /// RapidJSON's Grisu2 does not always give the shortest round-trip digits: the compiled component document
+    /// rust/tests/fea-ffrf-component.json holds -0.34830635403496998 for the double that Rust prints as
+    /// -0.34830635403496996.
+    #[test]
+    fn prints_the_rapidjson_grisu_digits() {
+        let x = -0.34830635403496998_f64;
+        assert_eq!(format!("{x}"), "-0.34830635403496996");
+        assert_eq!(rapidjson_double(x), "-0.34830635403496998");
+        assert_eq!(rapidjson_double(1e21), "1e21");
+        assert_eq!(rapidjson_double(1e20), "100000000000000000000.0");
+        assert_eq!(rapidjson_double(-0.0), "-0.0");
+        assert_eq!(rapidjson_double(1.5e-7), "1.5e-7");
+        assert_eq!(rapidjson_double(0.000123), "0.000123");
     }
-    let sci = format!("{:e}", x.abs());
-    let (mantissa, exp) = sci.split_once('e').expect("exponent form");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let length = digits.len() as i32;
-    // Value = digits x 10^k, and kk = length + k is the decimal point.
-    let kk = exp.parse::<i32>().expect("exponent") + 1;
-    let k = kk - length;
-    let mut out = String::from(if x < 0.0 { "-" } else { "" });
-    if 0 <= k && kk <= 21 {
-        out.push_str(&digits);
-        out.extend(std::iter::repeat_n('0', k as usize));
-        out.push_str(".0");
-    } else if 0 < kk && kk <= 21 {
-        out.push_str(&digits[..kk as usize]);
-        out.push('.');
-        out.push_str(&digits[kk as usize..]);
-    } else if -6 < kk && kk <= 0 {
-        out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-kk) as usize));
-        out.push_str(&digits);
-    } else {
-        out.push_str(&digits[..1]);
-        if length > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push('e');
-        out.push_str(&(kk - 1).to_string());
-    }
-    out
 }

@@ -78,17 +78,9 @@ fn torques_match_chrono() {
     for r in rows.iter().filter(|r| r[0] == 2.) {
         let text: String = r[2..].iter().map(|&b| b as u8 as char).collect();
         let functor = &f[r[1] as usize];
-        if r[1] == 7. {
-            // rapidjson writes 1.2499999999999999e22 and 0.000030000000000000005
-            // where the shortest digits are 1.25e22 and 0.000030000000000000004.
-            assert_eq!(
-                Value::parse(&functor.export_json()).unwrap(),
-                Value::parse(&text).unwrap()
-            );
-            assert_ne!(functor.export_json(), text);
-        } else {
-            assert_eq!(functor.export_json(), text);
-        }
+        // rapidjson writes 1.2499999999999999e22 and 0.000030000000000000005 for functor 7, where the shortest
+        // digits are 1.25e22 and 0.000030000000000000004: the Grisu2 port gives the compiled text byte for byte.
+        assert_eq!(functor.export_json(), text);
         assert_eq!(
             Value::parse(&text).unwrap().get("type").unwrap().as_str(),
             Some(functor.type_name())
