@@ -66,14 +66,58 @@ fn link_of(code: usize) -> LinkLock {
     }
 }
 
-/// The joint of case `c` of the generator, updated at its time.
+/// `place_limits` of the generator: the eight limits around the present relative coordinates. Side 0 is below the lower
+/// bound, 1 in the lower cushion, 2 in the upper cushion and 3 above the upper bound.
+fn place_limits(link: &mut LinkLock, side: usize) {
+    use LockLimitDof::*;
+    let low = [0.05, -0.04, -0.3, -0.35][side];
+    let high = [0.35, 0.3, 0.04, -0.05][side];
+    let s = link.lock_state().clone();
+    let (p, r, q) = (s.rel_m.pos, s.rel_rotaxis, s.rel_m.rot);
+    let at = [p.x, p.y, p.z, r.x, r.y, r.z, s.dist];
+    for (i, dof) in [X, Y, Z, Rx, Ry, Rz, D].into_iter().enumerate() {
+        let n = i as f64;
+        let l = link.limit_mut(dof);
+        l.set_active(true);
+        l.set_penalty([0, 4, 6].contains(&i));
+        assert!(l.set_max(at[i] + high) && l.set_min(at[i] + low));
+        assert!(l.set_max_cushion(0.1) && l.set_min_cushion(0.1));
+        assert!(l.set_spring_coefficient_max(1000. + 100. * n));
+        assert!(l.set_spring_coefficient_min(900. + 100. * n));
+        assert!(l.set_damping_coefficient_max(if i == 5 { 500. } else { 5. + n }));
+        assert!(l.set_damping_coefficient_min(if i == 5 { 500. } else { 4. + n }));
+    }
+    let ramp = |intercept, slope| Modulation::Ramp { intercept, slope };
+    assert!(link.limit_x().set_spring_modulation_max(ramp(0.5, 1.)));
+    assert!(link.limit_x().set_spring_modulation_min(ramp(0.4, 1.)));
+    assert!(link.limit_y().set_damper_modulation_max(ramp(0.3, 1.)));
+    assert!(link.limit_y().set_damper_modulation_min(ramp(0.2, 1.)));
+    // The zenith and polar angles of the X axis of marker 1.
+    let arm = q.rotate(Vec3::X);
+    let polar = (arm.y / arm.y.hypot(arm.z)).acos();
+    let rp = link.limit_rp();
+    rp.set_active(true);
+    assert!(rp.set_max(3.) && rp.set_max_cushion(0.1) && rp.set_damping_coefficient_max(7.));
+    let bound = arm.x.acos() + [0.5, 0.05, 0.04, -0.05][side] - 0.1 * polar;
+    assert!(rp.set_polar_angle_modulation_max(ramp(bound, 0.1)));
+}
+
+/// The joint of case `c` of the generator, updated at its time. Cases 27 to 33 take the compiled quirks.
 fn case(c: usize) -> (LinkLock, [LockBodyState; 2]) {
-    let rest = c == 21;
-    let [b1, b2] = bodies(rest);
+    let rest = c == 21 || c == 35;
+    let [mut b1, mut b2] = bodies(rest);
+    if c == 34 {
+        for b in [&mut b1, &mut b2] {
+            b.position = Vec3::new(0.5, 0., 0.);
+            b.rotation = Quat::IDENTITY;
+        }
+    }
     let code = match c {
         0..=13 => c,
         16 | 18 | 19 | 20 => 8,
-        22 => 1,
+        22 | 34 | 35 => 1,
+        23..=26 => 2,
+        29 => 9,
         _ => 0,
     };
     let mut link = link_of(code);
@@ -84,7 +128,7 @@ fn case(c: usize) -> (LinkLock, [LockBodyState; 2]) {
             quat(-0.3, Vec3::new(0.8, 0., 0.6)),
         ),
     );
-    if rest {
+    if rest || c == 34 {
         f1 = Frame::new(Vec3::new(0.5, 0., 0.), Quat::IDENTITY);
         f2 = f1;
     }
@@ -178,8 +222,62 @@ fn case(c: usize) -> (LinkLock, [LockBodyState; 2]) {
         link.limit_x().set_active(true);
         link.change_type(LockType::Prismatic);
     }
+    link.set_compiled_quirks((27..=33).contains(&c));
+    if (30..=33).contains(&c) {
+        use RotRepresentation::*;
+        let rep = [
+            EulerAnglesZxz,
+            CardanAnglesZxy,
+            CardanAnglesZyx,
+            CardanAnglesXyz,
+        ][c - 30];
+        impose_angle_set(&mut link, rep);
+    }
+    if c == 27 || c == 28 {
+        link.build_link_mask([true; 7]);
+    }
+    if (23..=29).contains(&c) && c != 27 {
+        link.update(0.37, &b1, &b2).unwrap();
+        place_limits(&mut link, if c <= 26 { c - 23 } else { 1 });
+    }
+    if c == 34 || c == 35 {
+        for dof in [LockForceDof::D, LockForceDof::Rp] {
+            let f = link.force_mut(dof);
+            f.set_active(true);
+            assert!(f.set_spring_coefficient(50.) && f.set_damping_coefficient(2.));
+            assert!(f.set_actuator_force_torque(0.1));
+        }
+        for dof in [LockLimitDof::D, LockLimitDof::Rp] {
+            let l = link.limit_mut(dof);
+            l.set_active(true);
+            assert!(l.set_max(0.05) && l.set_min(-0.1) && l.set_max_cushion(0.08));
+        }
+        let rp = link.limit_rp();
+        assert!(rp.set_polar_angle_modulation_max(Modulation::Constant(0.05)));
+    }
     link.update(0.37, &b1, &b2).unwrap();
     (link, [b1, b2])
+}
+
+/// The three angle functions of cases 30 to 33.
+fn impose_angle_set(link: &mut LinkLock, rep: RotRepresentation) {
+    assert!(link.set_rotation_representation(rep, false));
+    assert!(link.set_motion_ang1(Modulation::Sine {
+        amplitude: 0.6,
+        frequency_hz: 0.8,
+        phase: 0.2,
+        shift: 0.
+    }));
+    assert!(link.set_motion_ang2(Modulation::Ramp {
+        intercept: 0.1,
+        slope: 0.5
+    }));
+    assert!(link.set_motion_ang3(Modulation::SineStep {
+        start: 0.1,
+        end: 0.6,
+        from: -0.05,
+        to: 0.15
+    }));
 }
 
 fn multipliers(m: usize) -> Vec<f64> {
@@ -288,7 +386,7 @@ fn update_matches_the_compiled_lock_joints() {
         .collect();
     let mut worst = 0f64;
     let mut at = 0;
-    for c in 0..=22 {
+    for c in 0..=35 {
         for (kind, values) in replay_rows(c) {
             let row = &table[at];
             assert_eq!((row[0] as u32, row[1] as usize), (kind, c), "row {at}");
@@ -303,10 +401,114 @@ fn update_matches_the_compiled_lock_joints() {
             at += 1;
         }
     }
-    assert_eq!(at, table.len());
+    // The rows of Lock() of each subclass follow: see the next test.
+    assert!(table[at..].iter().all(|row| row[0] == 5.));
     if std::env::var_os("REPORT_ERRORS").is_some() {
         eprintln!("link-lock native worst error {worst:e} over {at} rows");
     }
+}
+
+#[test]
+fn lock_matches_every_compiled_subclass() {
+    // Lock(false) and Lock(true) of the 13 subclasses: the active rows, and marker 2 at the pose of marker 1.
+    let rows: Vec<Vec<f64>> = include_str!("link-lock.csv")
+        .lines()
+        .filter(|l| l.starts_with("5,"))
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 26);
+    let [b1, b2] = bodies(false);
+    let (f1, f2) = (
+        Frame::new(Vec3::new(0.7, 0.1, 0.2), quat(0.4, Vec3::new(0., 0.6, 0.8))),
+        Frame::new(
+            Vec3::new(0.75, 0.05, 0.1),
+            quat(-0.3, Vec3::new(0.8, 0., 0.6)),
+        ),
+    );
+    for (n, row) in rows.iter().enumerate() {
+        assert_eq!((row[1] as usize, row[2] as usize), (1 + n / 2, n % 2));
+        let mut link = link_of(row[1] as usize);
+        assert!(link.initialize_frames(&b1, &b2, false, f1, f2));
+        assert!(link.lock(row[2] == 1., &b1, &b2));
+        for i in 0..7 {
+            let active = link.mask().row(i).unwrap().is_active();
+            assert_eq!(f64::from(active), row[3 + i], "type {} row {i}", row[1]);
+        }
+        let m2 = link.marker_frames()[1];
+        let got = [
+            m2.position.x,
+            m2.position.y,
+            m2.position.z,
+            m2.rotation.w,
+            m2.rotation.x,
+            m2.rotation.y,
+            m2.rotation.z,
+        ];
+        for (a, e) in got.iter().zip(&row[10..]) {
+            assert!((a - e).abs() <= TOL, "type {}: {a} vs {e}", row[1]);
+        }
+    }
+}
+
+#[test]
+fn compiled_quirks_drop_the_limits_of_a_free_joint() {
+    // ChLinkLock::LoadConstraintJacobians returns at once when the mask has no active row (ChLinkLock.cpp:1584), so
+    // the limits of a FREE joint have zero Jacobians and no effect. The documented limit pushes the bodies apart: the
+    // rows equal those of the same limits on a joint with locked rows.
+    let (compiled, [b1, b2]) = case(29);
+    let mut link = compiled.clone();
+    link.set_compiled_quirks(false);
+    assert!(compiled.compiled_quirks() && !link.compiled_quirks());
+    let l = multipliers(12);
+    let zero = compiled.int_load_residual_cql(&l, 1., &b1, &b2).unwrap();
+    assert_eq!(zero, [[0.; 6]; 2]);
+    let rows = link.limit_jacobians(&b1, &b2);
+    // The lower row of X pushes body 1 along the X axis of marker 2, in world axes.
+    let m2 = b2.rotation * link.marker_frames()[1].rotation;
+    let x = m2.rotate(Vec3::X);
+    for (a, e) in rows[0][0].iter().zip(v3(x)) {
+        assert!((a - e).abs() < 1e-14);
+    }
+    let mut other = link.clone();
+    other.build_link_mask([true, false, false, false, false, false, false]);
+    other.update(0.37, &b1, &b2).unwrap();
+    assert_eq!(rows, other.limit_jacobians(&b1, &b2));
+    assert!(link.int_load_residual_cql(&l, 1., &b1, &b2).unwrap()[0][0] != 0.);
+}
+
+#[test]
+fn compiled_quirks_misread_the_multipliers_after_a_locked_e0_row() {
+    // ChLinkLock::IntStateScatterReactions does not step over the multiplier of E0 (ChLinkLock.cpp:854): the torque
+    // takes the rows E0, E1 and E2 in place of E1, E2 and E3, and each limit reads the multiplier before its own. The
+    // documented reaction is Cqw2^T times the multipliers of every rotation row, then the limits.
+    let (compiled, _) = case(28);
+    let mut link = compiled.clone();
+    link.set_compiled_quirks(false);
+    let one = |link: &LinkLock, k: usize| {
+        let mut link = link.clone();
+        let mut l = vec![0.; 19];
+        l[k] = 1.;
+        assert!(link.int_state_scatter_reactions(&l));
+        link.reaction2()
+    };
+    // Rows 7 and 8 are the lower and upper rows of the limit on X.
+    assert_eq!(one(&link, 7), (Vec3::new(-1., 0., 0.), Vec3::ZERO));
+    assert_eq!(one(&link, 8), (Vec3::new(1., 0., 0.), Vec3::ZERO));
+    assert_eq!(one(&compiled, 7), (Vec3::new(1., 0., 0.), Vec3::ZERO));
+    assert_eq!(one(&link, 18), (Vec3::ZERO, Vec3::new(0., 0., 0.5)));
+    assert_eq!(one(&compiled, 18), (Vec3::ZERO, Vec3::ZERO));
+    // The rotation rows E0 to E3 turn body 2 by their own Jacobian rows (Cqw2^T times the multipliers). As compiled,
+    // the last of them is taken for the lower row of the limit on X.
+    for k in 3..7 {
+        let row = link.cqw2()[k];
+        let expected = link.marker_frames()[1]
+            .rotation
+            .conjugate()
+            .rotate(Vec3::new(row[3], row[4], row[5]));
+        assert!(expected.norm() > 0.1, "row {k}");
+        assert!((one(&link, k).1 - expected).norm() < 1e-15, "row {k}");
+    }
+    assert_eq!(one(&compiled, 6), (Vec3::new(-1., 0., 0.), Vec3::ZERO));
 }
 
 #[test]
@@ -378,9 +580,10 @@ fn documented_rotation_representations_impose_angle_sets() {
 fn write_archive_and_read_archive_restore_every_setting() {
     // ArchiveOut and ArchiveIn of the joint of case 17 (motion functions and limits) and of case 15 (forces): the
     // restored joint evaluates the same values. SupportsCheckpoint is false while a limit is active.
-    for c in [15, 17, 19, 22] {
+    for c in 0..=35 {
         let (link, [b1, b2]) = case(c);
-        assert_eq!(link.supports_checkpoint(), c != 17, "case {c}");
+        let limited = [16, 17, 23, 24, 25, 26, 28, 29, 34, 35].contains(&c);
+        assert_eq!(link.supports_checkpoint(), !limited, "case {c}");
         let bytes = link.write_archive();
         let mut back = LinkLock::read_archive(&bytes).unwrap();
         assert_eq!(back.marker_frames(), link.marker_frames());

@@ -475,6 +475,7 @@ pub struct LinkLock {
     motion: Option<LockMotion>,
     disabled: bool,
     broken: bool,
+    compiled_quirks: bool,
     state: LockState,
     react: Vec<f64>,
     react_force: Vec3,
@@ -506,6 +507,7 @@ impl LinkLock {
             motion: None,
             disabled: false,
             broken: false,
+            compiled_quirks: false,
             state: LockState::default(),
             react: Vec::new(),
             react_force: Vec3::ZERO,
@@ -664,6 +666,24 @@ impl LinkLock {
         if self.mask.set_all_broken(broken) > 0 {
             self.build_link();
         }
+    }
+
+    /// Evaluate the joint as the compiled class does where that differs from the documented constraint:
+    ///
+    /// - `LoadConstraintJacobians` returns at once when no row of the mask is active (ChLinkLock.cpp:1584), so the
+    ///   limits of a FREE joint have zero Jacobians and no effect ([Self::limit_jacobians]).
+    /// - `IntStateScatterReactions` does not step over a locked E0 row (ChLinkLock.cpp:854), so the torque takes the
+    ///   rows E0, E1 and E2 in place of E1, E2 and E3, and the limits read the multiplier before their own
+    ///   ([Self::int_state_scatter_reactions]).
+    ///
+    /// False, the default, gives the documented constraint.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// The flag of [Self::set_compiled_quirks].
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// `IsBroken`.
@@ -1297,12 +1317,14 @@ impl LinkLock {
                     torque.x = p.z * r;
                     torque.z += -p.x * r;
                 }
+                // The compiled class does not step over E0: E1, E2 and E3 then take the rows and multipliers before.
+                3 if self.compiled_quirks => continue,
                 2 => {
                     force.z = -r;
                     torque.x += -p.y * r;
                     torque.y += p.x * r;
                 }
-                4..=6 => {
+                3..=6 => {
                     let row = s.cqw2[k];
                     torque_l += Vec3::new(row[3], row[4], row[5]) * r;
                 }
@@ -1313,7 +1335,7 @@ impl LinkLock {
         torque += self.marker2.rotation.conjugate().rotate(torque_l);
         for (j, &(temp, upper, _)) in rows.iter().enumerate() {
             let sign = if upper { 1. } else { -1. };
-            let value = l[n + j];
+            let value = l[k + j];
             match temp {
                 0 => force.x += sign * value,
                 1 => force.y += sign * value,
@@ -1347,9 +1369,12 @@ impl LinkLock {
         body1: &LockBodyState,
         body2: &LockBodyState,
     ) -> Vec<[[f64; 6]; 2]> {
+        let rows = self.limit_rows();
+        if self.compiled_quirks && self.mask.active() == 0 {
+            return vec![[[0.; 6]; 2]; rows.len()];
+        }
         let (gl1, gl2) = (gl(body1.rotation), gl(body2.rotation));
-        self.limit_rows()
-            .into_iter()
+        rows.into_iter()
             .map(|(temp, upper, _)| {
                 let sign = if upper { -1. } else { 1. };
                 [
@@ -1519,6 +1544,7 @@ impl LinkLock {
                     .position(|&r| r == m.representation)?;
                 w.u8(rep as u8)?;
             }
+            w.bool(self.compiled_quirks)?;
             w.bool(self.initialized())?;
             let s = &self.state;
             for c in [s.delta_c, s.delta_c_dt, s.delta_c_dtdt] {
@@ -1602,6 +1628,7 @@ impl LinkLock {
                 return None;
             }
         }
+        link.compiled_quirks = r.bool()?;
         if r.bool()? {
             link.set_two_bodies_variables();
         }

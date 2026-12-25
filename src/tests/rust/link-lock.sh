@@ -13,6 +13,11 @@
 # Kind 3: 3, case, GetReaction2 force (3) and torque (3) after IntStateScatterReactions, then
 #   IntLoadResidual_CqL with c = 0.5 (body 1: 6, body 2: 6), then IntLoadResidual_F with c = 1.5 (12).
 # Kind 4 (ChLinkLockLock only): 4, case, relC (7), relC_dt (7), relC_dtdt (7).
+# Kind 5, one row for each subclass with Lock(): 5, type, lock, the seven active rows, marker 2 in body 2 (7).
+# Cases 23 to 26 hold the eight limits below the lower bound, in the lower cushion, in the upper cushion and
+# above the upper bound. Cases 27 and 28 lock E0 too, without and with the six limits that have rows. Case 29 is
+# a FREE joint with limits. Cases 30 to 33 set the angle set of the motion functions in place of
+# SetRotationRepresentation, which throws. Cases 34 and 35 have markers at one pose, moving and at rest.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -72,6 +77,42 @@ static std::shared_ptr<ChLinkLock> make(int type) {
     }
 }
 
+// Activate the eight limits, each placed around the present relative coordinate: side 0 below the lower bound,
+// 1 in the lower cushion, 2 in the upper cushion, 3 above the upper bound.
+static void place_limits(ChLinkLock& link, int side) {
+    const double low[4] = {0.05, -0.04, -0.3, -0.35}, high[4] = {0.35, 0.3, 0.04, -0.05};
+    ChVector3d p = link.relM.pos, r = link.relRotaxis;
+    ChLinkLimit* limits[7] = {&link.LimitX(),  &link.LimitY(),  &link.LimitZ(), &link.LimitRx(),
+                              &link.LimitRy(), &link.LimitRz(), &link.LimitD()};
+    double at[7] = {p.x(), p.y(), p.z(), r.x(), r.y(), r.z(), link.dist};
+    for (int i = 0; i < 7; i++) {
+        auto& l = *limits[i];
+        l.SetActive(true);
+        l.SetPenalty(i == 0 || i == 4 || i == 6);
+        l.SetMax(at[i] + high[side]);
+        l.SetMin(at[i] + low[side]);
+        l.SetMaxCushion(0.1);
+        l.SetMinCushion(0.1);
+        l.SetSpringCoefficientMax(1000 + 100 * i);
+        l.SetSpringCoefficientMin(900 + 100 * i);
+        l.SetDampingCoefficientMax(i == 5 ? 500 : 5 + i);
+        l.SetDampingCoefficientMin(i == 5 ? 500 : 4 + i);
+    }
+    link.LimitX().SetSpringModulationMax(chrono_types::make_shared<ChFunctionRamp>(0.5, 1));
+    link.LimitX().SetSpringModulationMin(chrono_types::make_shared<ChFunctionRamp>(0.4, 1));
+    link.LimitY().SetDamperModulationMax(chrono_types::make_shared<ChFunctionRamp>(0.3, 1));
+    link.LimitY().SetDamperModulationMin(chrono_types::make_shared<ChFunctionRamp>(0.2, 1));
+    auto& rp = link.LimitRp();
+    ChVector3d arm = VaxisXfromQuat(link.relM.rot);
+    const double polar[4] = {0.5, 0.05, 0.04, -0.05};
+    rp.SetActive(true);
+    rp.SetMax(3);
+    rp.SetMaxCushion(0.1);
+    rp.SetDampingCoefficientMax(7);
+    rp.SetPolarAngleModulationMax(
+        chrono_types::make_shared<ChFunctionRamp>(VangleYZplaneNorm(arm) + polar[side] - 0.1 * VangleRX(arm), 0.1));
+}
+
 // Case c: type, then the edits of the case (see the Rust replay for the same table).
 static void run(int c) {
     ChSystemNSC sys;
@@ -79,8 +120,11 @@ static void run(int c) {
     auto b2 = chrono_types::make_shared<ChBody>();
     sys.AddBody(b1);
     sys.AddBody(b2);
-    bool rest = c == 21;
-    if (rest) {
+    bool rest = c == 21 || c == 35;
+    if (c == 34) {
+        state(*b1, {0.5, 0, 0}, QUNIT, {0.4, -0.1, 0.25}, {0.3, -0.5, 0.8}, {0.2, 0.1, -0.3}, {-0.4, 0.6, 0.2});
+        state(*b2, {0.5, 0, 0}, QUNIT, {-0.2, 0.3, 0.1}, {-0.6, 0.2, 0.4}, {0.05, -0.2, 0.15}, {0.3, -0.1, 0.5});
+    } else if (rest) {
         state(*b1, {0.5, 0, 0}, QUNIT, VNULL, VNULL, VNULL, VNULL);
         state(*b2, {0.5, 0, 0}, QUNIT, VNULL, VNULL, VNULL, VNULL);
     } else {
@@ -89,11 +133,11 @@ static void run(int c) {
         state(*b2, {1.1, 0.4, -0.3}, QuatFromAngleAxis(1.1, ChVector3d(-2, 1, 0.5).GetNormalized()), {-0.2, 0.3, 0.1},
               {-0.6, 0.2, 0.4}, {0.05, -0.2, 0.15}, {0.3, -0.1, 0.5});
     }
-    int type = c < 14 ? c : (c == 16 || c == 18 || c == 19 || c == 20) ? 8 : (c == 22 ? 1 : 0);
+    int type = c < 14 ? c : (c == 16 || c == 18 || c == 19 || c == 20) ? 8 : (c == 22 || c == 34 || c == 35) ? 1 : (c >= 23 && c <= 26) ? 2 : c == 29 ? 9 : 0;
     auto link = make(type);
     ChFrame<> f1({0.7, 0.1, 0.2}, QuatFromAngleAxis(0.4, ChVector3d(0, 0.6, 0.8)));
     ChFrame<> f2({0.75, 0.05, 0.1}, QuatFromAngleAxis(-0.3, ChVector3d(0.8, 0, 0.6)));
-    if (rest)
+    if (rest || c == 34)
         f1 = f2 = ChFrame<>({0.5, 0, 0}, QUNIT);
     link->Initialize(b1, b2, false, f1, f2);
     sys.AddLink(link);
@@ -193,7 +237,40 @@ static void run(int c) {
     }
     b1->Update(t, UpdateFlags::UPDATE_ALL);
     b2->Update(t, UpdateFlags::UPDATE_ALL);
+    if (c >= 30 && c <= 33) {
+        lock->SetMotionAng1(chrono_types::make_shared<ChFunctionSine>(0.6, 0.8, 0.2));
+        lock->SetMotionAng2(chrono_types::make_shared<ChFunctionRamp>(0.1, 0.5));
+        lock->SetMotionAng3(chrono_types::make_shared<ChFunctionSineStep>(ChVector2d(0.1, -0.05), ChVector2d(0.6, 0.15)));
+        lock->angleset = c == 30   ? RotRepresentation::EULER_ANGLES_ZXZ
+                         : c == 31 ? RotRepresentation::CARDAN_ANGLES_ZXY
+                         : c == 32 ? RotRepresentation::CARDAN_ANGLES_ZYX
+                                   : RotRepresentation::CARDAN_ANGLES_XYZ;
+    }
+    if (c == 27 || c == 28)
+        link->BuildLink(true, true, true, true, true, true, true);
+    if (c >= 23 && c <= 29 && c != 27) {
+        link->Update(t, UpdateFlags::UPDATE_ALL);
+        place_limits(*link, c <= 26 ? c - 23 : 1);
+    }
+    if (c == 34 || c == 35) {
+        for (auto f : {&link->ForceD(), &link->ForceRp()}) {
+            f->SetActive(true);
+            f->SetSpringCoefficient(50);
+            f->SetDampingCoefficient(2);
+            f->SetActuatorForceTorque(0.1);
+        }
+        for (auto l : {&link->LimitD(), &link->LimitRp()}) {
+            l->SetActive(true);
+            l->SetMax(0.05);
+            l->SetMin(-0.1);
+            l->SetMaxCushion(0.08);
+        }
+        link->LimitRp().SetPolarAngleModulationMax(chrono_types::make_shared<ChFunctionConst>(0.05));
+    }
     link->Update(t, UpdateFlags::UPDATE_ALL);
+    ChSystemDescriptor descriptor;
+    if (c == 29)
+        link->InjectConstraints(descriptor);  // binds the limit rows to the bodies, as a system does
     link->LoadConstraintJacobians();
 
     std::cout << "0," << c << ',' << link->GetNumConstraints() << ',' << link->GetNumConstraintsBilateral() << ','
@@ -253,9 +330,45 @@ static void run(int c) {
     }
 }
 
+template <class T>
+static void lock_rows(int type) {
+    for (int lock = 0; lock < 2; lock++) {
+        ChSystemNSC sys;
+        auto b1 = chrono_types::make_shared<ChBody>();
+        auto b2 = chrono_types::make_shared<ChBody>();
+        sys.AddBody(b1);
+        sys.AddBody(b2);
+        state(*b1, {0.3, -0.2, 0.5}, QuatFromAngleAxis(0.7, ChVector3d(1, 2, 3).GetNormalized()), VNULL, VNULL, VNULL, VNULL);
+        state(*b2, {1.1, 0.4, -0.3}, QuatFromAngleAxis(1.1, ChVector3d(-2, 1, 0.5).GetNormalized()), VNULL, VNULL, VNULL, VNULL);
+        auto link = chrono_types::make_shared<T>();
+        link->Initialize(b1, b2, false, ChFrame<>({0.7, 0.1, 0.2}, QuatFromAngleAxis(0.4, ChVector3d(0, 0.6, 0.8))),
+                         ChFrame<>({0.75, 0.05, 0.1}, QuatFromAngleAxis(-0.3, ChVector3d(0.8, 0, 0.6))));
+        sys.AddLink(link);
+        sys.Setup();
+        link->Lock(lock == 1);
+        std::cout << "5," << type << ',' << lock;
+        for (int i = 0; i < 7; i++) std::cout << ',' << link->GetMask().GetConstraint(i).IsActive();
+        put(link->marker2->GetCoordsys());
+        std::cout << '\n';
+    }
+}
+
 int main() {
     std::cout << std::setprecision(17);
-    for (int c = 0; c <= 22; c++) run(c);
+    for (int c = 0; c <= 35; c++) run(c);
+    lock_rows<ChLinkLockSpherical>(1);
+    lock_rows<ChLinkLockPointPlane>(2);
+    lock_rows<ChLinkLockPointLine>(3);
+    lock_rows<ChLinkLockCylindrical>(4);
+    lock_rows<ChLinkLockPrismatic>(5);
+    lock_rows<ChLinkLockPlanar>(6);
+    lock_rows<ChLinkLockOldham>(7);
+    lock_rows<ChLinkLockRevolute>(8);
+    lock_rows<ChLinkLockFree>(9);
+    lock_rows<ChLinkLockAlign>(10);
+    lock_rows<ChLinkLockParallel>(11);
+    lock_rows<ChLinkLockPerpend>(12);
+    lock_rows<ChLinkLockRevolutePrismatic>(13);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

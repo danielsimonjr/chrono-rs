@@ -229,7 +229,8 @@ pub extern "C" fn link_lock_rest_length(length: f64) -> bool {
 }
 
 /// Operations: 0 `SetDisabled(flag)`, 1 `SetBroken(flag)`, 2 `Lock(flag)` of the subclass at the stored body states,
-/// 3 `ChangeType` to the C++ type value `value`, 4 `BuildLink` with the lock mask of bits x..e3 of `value` (bit 0 x).
+/// 3 `ChangeType` to the C++ type value `value`, 4 `BuildLink` with the lock mask of bits x..e3 of `value` (bit 0 x),
+/// 5 the compiled quirks (`LinkLock::set_compiled_quirks(flag)`).
 #[no_mangle]
 pub extern "C" fn link_lock_op(op: f64, flag: bool, value: f64) -> bool {
     LOCK.with_borrow_mut(|(link, [b1, b2])| match index(op) {
@@ -256,6 +257,10 @@ pub extern "C" fn link_lock_op(op: f64, flag: bool, value: f64) -> bool {
             }
             None => false,
         },
+        Some(5) => {
+            link.set_compiled_quirks(flag);
+            true
+        }
         _ => false,
     })
 }

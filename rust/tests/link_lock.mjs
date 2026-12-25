@@ -36,15 +36,49 @@ const TYPES = ["lock", "spherical", "pointPlane", "pointLine", "cylindrical", "p
     "revolute", "free", "align", "parallel", "perpend", "revolutePrismatic"];
 const sine = (amplitude, frequencyHz, phase) => ({ kind: "sine", amplitude, frequencyHz, phase, shift: 0 });
 
+// place_limits of the generator: the eight limits around the present relative coordinates.
+function placeLimits(link, side) {
+    const s = link.state(), low = [0.05, -0.04, -0.3, -0.35][side], high = [0.35, 0.3, 0.04, -0.05][side];
+    const at = [...s.relM.pos, ...s.relAngleAxis, s.distance];
+    ["x", "y", "z", "rx", "ry", "rz", "d"].forEach((dof, i) => {
+        const set = Object.entries({ active: true, penalty: [0, 4, 6].includes(i), max: at[i] + high, min: at[i] + low,
+            maxCushion: 0.1, minCushion: 0.1, springMax: 1000 + 100 * i, springMin: 900 + 100 * i,
+            dampingMax: i === 5 ? 500 : 5 + i, dampingMin: i === 5 ? 500 : 4 + i });
+        for (const [name, value] of set) link.setLimit(dof, name, value);
+    });
+    const ramp = (intercept, slope) => ({ kind: "ramp", intercept, slope });
+    link.setLimitModulation("x", "springMax", ramp(0.5, 1));
+    link.setLimitModulation("x", "springMin", ramp(0.4, 1));
+    link.setLimitModulation("y", "damperMax", ramp(0.3, 1));
+    link.setLimitModulation("y", "damperMin", ramp(0.2, 1));
+    const [w, x, y, z] = s.relM.rot;
+    const arm = [2 * (w * w + x * x) - 1, 2 * (x * y + w * z), 2 * (x * z - w * y)];
+    const polar = Math.acos(arm[1] / Math.hypot(arm[1], arm[2]));
+    for (const [name, value] of [["active", true], ["max", 3], ["maxCushion", 0.1], ["dampingMax", 7]]) {
+        link.setLimit("rp", name, value);
+    }
+    link.setLimitModulation("rp", "polarMax", ramp(Math.acos(arm[0]) + [0.5, 0.05, 0.04, -0.05][side] - 0.1 * polar, 0.1));
+}
+
+const ANGLE_SETS = ["eulerAnglesZxz", "cardanAnglesZxy", "cardanAnglesZyx", "cardanAnglesXyz"];
+function imposeAngleSet(link, name) {
+    link.setRotationRepresentation(name);
+    link.setMotion("ang1", sine(0.6, 0.8, 0.2));
+    link.setMotion("ang2", { kind: "ramp", intercept: 0.1, slope: 0.5 });
+    link.setMotion("ang3", { kind: "sineStep", start: 0.1, end: 0.6, from: -0.05, to: 0.15 });
+}
+
 async function makeCase(c) {
-    const rest = c === 21;
+    const rest = c === 21 || c === 35;
     let [b1, b2] = bodies(rest);
-    const code = c <= 13 ? c : [16, 18, 19, 20].includes(c) ? 8 : c === 22 ? 1 : 0;
+    if (c === 34) [b1, b2] = [b1, b2].map(b => ({ ...b, position: [0.5, 0, 0], rotation: [1, 0, 0, 0] }));
+    const code = c <= 13 ? c : [16, 18, 19, 20].includes(c) ? 8 : [22, 34, 35].includes(c) ? 1
+        : c >= 23 && c <= 26 ? 2 : c === 29 ? 9 : 0;
     const link = await createLinkLock(module, code === 0 ? { motion: true } : { type: TYPES[code] });
     link.setBodies(b1, b2);
     let f1 = { position: [0.7, 0.1, 0.2], rotation: quat(0.4, [0, 0.6, 0.8]) };
     let f2 = { position: [0.75, 0.05, 0.1], rotation: quat(-0.3, [0.8, 0, 0.6]) };
-    if (rest) f1 = f2 = { position: [0.5, 0, 0], rotation: [1, 0, 0, 0] };
+    if (rest || c === 34) f1 = f2 = { position: [0.5, 0, 0], rotation: [1, 0, 0, 0] };
     link.initialize(f1, f2);
     if (c === 14 || c === 17) {
         link.setMotion("x", { kind: "ramp", intercept: 0.1, slope: 0.5 });
@@ -83,6 +117,22 @@ async function makeCase(c) {
     }
     if (c === 19) link.setDisabled(true);
     if (c === 20) { link.setLimit("x", "active", true); link.changeType("prismatic"); }
+    if (c >= 27 && c <= 33) link.setCompiledQuirks(true);
+    if (c >= 30 && c <= 33) imposeAngleSet(link, ANGLE_SETS[c - 30]);
+    if (c === 27 || c === 28) link.buildLinkMask(new Array(7).fill(true));
+    if (c >= 23 && c <= 29 && c !== 27) {
+        link.update(0.37);
+        placeLimits(link, c <= 26 ? c - 23 : 1);
+    }
+    if (c === 34 || c === 35) {
+        for (const dof of ["d", "rp"]) {
+            link.setForce(dof, { active: true, stiffness: 50, damping: 2, actuator: 0.1 });
+            for (const [name, value] of [["active", true], ["max", 0.05], ["min", -0.1], ["maxCushion", 0.08]]) {
+                link.setLimit(dof, name, value);
+            }
+        }
+        link.setLimitModulation("rp", "polarMax", { kind: "constant", value: 0.05 });
+    }
     link.update(0.37);
     return link;
 }
@@ -91,7 +141,7 @@ const multipliers = m => Array.from({ length: m }, (_, j) => 0.3 + 0.7 * j - 0.1
 const flat = c => [...c.pos, ...c.rot];
 
 let at = 0;
-for (let c = 0; c <= 22; c++) {
+for (let c = 0; c <= 35; c++) {
     const link = await makeCase(c);
     const s = link.state();
     const rows = [[0, [s.constraints, s.bilateral, s.unilateral, ...flat(s.relM), ...flat(s.relMDt), ...flat(s.relMDt2),
@@ -118,7 +168,20 @@ for (let c = 0; c <= 22; c++) {
         at++;
     }
 }
-assert.equal(at, table.length);
+// Lock(false) and Lock(true) of the 13 subclasses: the active rows, and marker 2 at the pose of marker 1.
+assert.equal(table.length - at, 26);
+for (; at < table.length; at++) {
+    const [kind, type, flag, ...values] = table[at];
+    assert.equal(kind, 5);
+    const link = await createLinkLock(module, { type: TYPES[type] });
+    link.setBodies(...bodies(false));
+    link.initialize({ position: [0.7, 0.1, 0.2], rotation: quat(0.4, [0, 0.6, 0.8]) },
+        { position: [0.75, 0.05, 0.1], rotation: quat(-0.3, [0.8, 0, 0.6]) });
+    link.lock(flag === 1);
+    const s = link.state();
+    [...s.mask.map(Number), ...flat(s.marker2)].forEach((v, i) =>
+        assert.ok(Math.abs(v - values[i]) <= TOL, `type ${type} column ${i}: ${v} vs ${values[i]}`));
+}
 
 // Rejected input leaves the joint unchanged; every compiled SetRotationRepresentation throws.
 {
@@ -147,6 +210,22 @@ assert.equal(at, table.length);
     assert.deepEqual(revolute.state().mask, [true, true, true, false, true, true, false]);
     revolute.buildLinkMask([false, true, false, false, false, false, true]);
     assert.deepEqual(revolute.state().mask, [false, true, false, false, false, false, true]);
+}
+
+// The compiled quirks: the limits of a FREE joint have no effect, and the limits after a locked E0 row read the
+// multiplier before their own. The documented joint, the default, applies each row.
+{
+    const free = await makeCase(29);
+    const l = multipliers(12);
+    assert.deepEqual(free.loads(l).residualCqL, new Array(12).fill(0));
+    free.setCompiledQuirks(false);
+    assert.ok(free.loads(l).residualCqL.some(v => Math.abs(v) > 0.1));
+    const full = await makeCase(28);
+    const one = Array.from({ length: 19 }, (_, k) => Number(k === 7));
+    assert.deepEqual(full.loads(one).reactionForce, [1, 0, 0]);
+    full.setCompiledQuirks(false);
+    assert.deepEqual(full.loads(one).reactionForce, [-1, 0, 0]);
+    assert.throws(() => full.setCompiledQuirks(1), RangeError);
 }
 
 // The most rows of one joint: seven lock rows and a lower and an upper row for each of six limits.

@@ -26686,6 +26686,8 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
         setDisabled(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(0, flag, 0)); },
         setBroken(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(1, flag, 0)); },
         lock(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(2, flag, 0)); },
+        // The compiled class drops the limits of a FREE joint and misreads the multipliers after a locked E0 row.
+        setCompiledQuirks(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(5, flag, 0)); },
         changeType(name) { check(wasm.link_lock_op(3, false, pick(LOCK_TYPES, name))); },
         buildLinkMask(mask) {
             check(Array.isArray(mask) && mask.length === 7 && mask.every(b => typeof b === "boolean"));
