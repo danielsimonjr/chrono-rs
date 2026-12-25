@@ -125,6 +125,9 @@ fn refused_batches_and_failed_steps() {
     assert!(fixture.simulate_once(MAX_STEPS, 1, 1).is_none());
     assert!(fixture.simulate_once(usize::MAX, 1, 1).is_none());
     assert_eq!((*fixture.timers(), fixture.test().steps), (before, 2));
+    // The largest accepted number of repetitions, for batches without a step.
+    let reports = fixture.simulate_loop(0, 1, MAX_REPETITIONS).unwrap();
+    assert_eq!((reports.len(), fixture.test().steps), (MAX_REPETITIONS, 2));
     // The steps before a failure stay in the sums.
     assert!(fixture.simulate(39).is_none());
     assert_eq!(fixture.test().steps, 40);

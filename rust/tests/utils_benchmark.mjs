@@ -61,6 +61,8 @@ assert.throws(() => benchmark.simulateLoop({ steps: 2 ** 24, iterations: 2 }), R
 assert.throws(() => benchmark.simulateLoop({ steps: 0, repetitions: 2 ** 12 + 1 }), RangeError);
 await assert.rejects(benchmark.reset(0.5), RangeError);
 assert.deepEqual(benchmark.timers(), before);
+// The largest accepted number of repetitions, for batches without a step.
+assert.equal(benchmark.simulateLoop({ steps: 0, repetitions: 2 ** 12 }).length, 2 ** 12);
 assert.throws(() => benchmark.simulate(40), /end of the model/);
 assert.equal(benchmark.test().steps, 40);
 await assert.rejects(createBenchmark(module, { createTest: () => ({}) }), RangeError);
