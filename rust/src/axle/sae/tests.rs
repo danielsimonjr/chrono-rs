@@ -67,6 +67,13 @@ fn sae_toe_bar_aligns_wheels_and_mirrors_both_spring_halves() {
             body(side.shackle).position,
             point((spec.shackle + spec.rear_hanger) * 0.5),
         );
+        // The shackle is the first body of its revolute (ChSAELeafspringAxle.cpp:246-247).
+        let Joint::Anchored { a, b, local_a, .. } = world.joints[side.shackle_hinge.unwrap()]
+        else {
+            panic!()
+        };
+        assert_eq!((a, b), (side.shackle, 0));
+        near(body(a).point_to_world(local_a), point(spec.rear_hanger));
         let middle = (spec.clamps[0] + spec.clamps[1]) * 0.5;
         for (j, end) in [spec.front_hanger, spec.shackle].into_iter().enumerate() {
             let clamp = spec.clamps[j];
@@ -236,7 +243,7 @@ fn rejects_invalid_bushings_degenerate_geometry_and_invalid_models() {
 const BUSHING: &str = r#"{ "Stiffness Linear": 7e7, "Damping Linear": 3.5e4, "Stiffness Rotational": 1e5, "Damping Rotational": 500, "DOF": { "Stiffness Linear": 0, "Damping Linear": 0, "Stiffness Rotational": 900, "Damping Rotational": 45 } }"#;
 
 /// SAELeafspringAxle::Create reads "Shackle Bushing Data", "Clamp Bushing Data" and "Leafspring Bushing Data", and
-/// stores the last in the shackle data (SAELeafspringAxle.cpp:166-168): the documented reading builds each bushing on
+/// stores the last in the shackle data (SAELeafspringAxle.cpp:167-168): the documented reading builds each bushing on
 /// its own joints, SaeSpec::with_compiled_quirks the C++ one, with the shackle on the leaf spring data and the
 /// clamp-leaf revolutes kinematic.
 #[test]

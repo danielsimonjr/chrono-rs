@@ -115,7 +115,7 @@ fn every_getter_matches_chrono() {
     let cases = cases();
     let specs: Vec<SuspensionSpec> = cases
         .iter()
-        // The C++ CSV holds what the compiled readers store (SAELeafspringAxle.cpp:166-168).
+        // The C++ CSV holds what the compiled readers store (SAELeafspringAxle.cpp:167-168).
         .map(|(f, text)| {
             SuspensionSpec::from_json(text)
                 .unwrap_or_else(|| panic!("{f}"))
@@ -191,7 +191,7 @@ fn every_getter_matches_chrono() {
             }
         }
     }
-    // SAELeafspringAxle.cpp:166-168 and SAEToeBarLeafspringAxle.cpp:207-209 store "Leafspring Bushing Data" in the
+    // SAELeafspringAxle.cpp:167-168 and SAEToeBarLeafspringAxle.cpp:208-209 store "Leafspring Bushing Data" in the
     // shackle bushing. By default the data belong to the leaf spring joints: getLeafspringBushingData gives the values
     // that the compiled getShackleBushingData reports.
     let mut stored = 0;

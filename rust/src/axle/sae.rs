@@ -151,8 +151,8 @@ impl SaeSpec {
     }
 
     /// The spec as SAELeafspringAxle::Create and SAEToeBarLeafspringAxle::Create store it (compiled quirks): both
-    /// read "Leafspring Bushing Data" into the shackle bushing data (SAELeafspringAxle.cpp:166-168,
-    /// SAEToeBarLeafspringAxle.cpp:207-209), so the shackle pivot takes the leaf spring data when the file has it, and
+    /// read "Leafspring Bushing Data" into the shackle bushing data (SAELeafspringAxle.cpp:167-168,
+    /// SAEToeBarLeafspringAxle.cpp:208-209), so the shackle pivot takes the leaf spring data when the file has it, and
     /// getLeafspringBushingData stays null: the clamp-leaf revolutes are always kinematic.
     pub fn with_compiled_quirks(&self) -> Self {
         Self {

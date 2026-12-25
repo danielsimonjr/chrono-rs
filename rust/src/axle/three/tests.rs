@@ -43,6 +43,16 @@ fn tilted_chassis_mirrors_points_and_axes_before_world_frame_construction() {
         let point = |p| base.point_to_world(location + mirror(p, side));
         let arm = world.body(axle.arms[i]).unwrap();
         near(arm.position, point(spec.arm.com));
+        // The arm is the second body of the three spherical joints (ChThreeLinkIRS.cpp:193-206).
+        let supports = [0, axle.upper[i], axle.lower[i]];
+        let points = [spec.arm.chassis, spec.upper.arm, spec.lower.arm];
+        for ((ball, support), p) in axle.balls[i].into_iter().zip(supports).zip(points) {
+            let Joint::Anchored { a, b, local_b, .. } = world.joints[ball.unwrap()] else {
+                panic!()
+            };
+            assert_eq!((a, b), (support, axle.arms[i]));
+            near(arm.point_to_world(local_b), point(p));
+        }
         near(
             arm.velocity,
             base.point_velocity(location + mirror(spec.arm.com, side)),
