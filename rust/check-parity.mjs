@@ -331,6 +331,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields[0] === "text" && /^[0-9a-f]+$/.test(fields[3]), "Invalid archive head row");
             continue;
         }
+        if (/^archive-(laws|graphs|position-laws|rotation-laws)$/.test(name)) {
+            // A row kind and a case, then a JSON line, a stream in hexadecimal, an outcome, a refusal or samples.
+            const kind = /^(json|binary|write|read|sample|knots|refused)$/.test(fields[0]);
+            const samples = fields[0] !== "sample" || (fields.length > 4 && fields.slice(2).every(v => /nan$/.test(v) || Number.isFinite(Number(v))));
+            assert.ok(kind && samples && fields.length >= 3, "Invalid function archive row");
+            continue;
+        }
         if (name === "archive-in-xml") {
             // The base document, then a row kind and a case with a change of it, settings, changed dump
             // lines and their count, an exception or the reader state.

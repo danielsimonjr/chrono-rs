@@ -27,11 +27,15 @@ archive-loads.csv	archive-hinge	--loads	cpp.csv
 archive-lock.csv	archive-hinge	--lock	cpp.csv
 archive-marker.csv	archive-hinge	--marker	cpp.csv
 archive-math.csv	archive-math		cpp.csv
+archive-graphs.csv	archive-functions		archive-graphs.csv
 archive-heads.csv	archive-model		archive-heads.csv
 archive-in-binary.csv	archive-in		archive-in-binary.csv
 archive-in.csv	archive-in		archive-in.csv
 archive-in-xml.csv	archive-in		archive-in-xml.csv
+archive-laws.csv	archive-functions		archive-laws.csv
 archive-model.csv	archive-model		archive-model.csv
+archive-position-laws.csv	archive-functions		archive-position-laws.csv
+archive-rotation-laws.csv	archive-functions		archive-rotation-laws.csv
 archive-moving.csv	archive-free	--moving	cpp.csv
 archive-multi.csv	archive-multi		cpp.csv
 archive-orbit.csv	archive-orbit		cpp.csv

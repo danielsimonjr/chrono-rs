@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 5951 | 3810 | 21104 | 78.0% |
-| Rust items | 4707 | 3815 | 22343 | 82.6% |
-| JavaScript items | 5296 | 3839 | 21730 | 80.4% |
-| Tests | 5581 | 3841 | 21443 | 79.3% |
+| Entries | 5887 | 3809 | 21169 | 78.2% |
+| Rust items | 4667 | 3814 | 22384 | 82.7% |
+| JavaScript items | 5232 | 3838 | 21795 | 80.6% |
+| Tests | 5542 | 3840 | 21483 | 79.5% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -570,6 +570,10 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-remap](tests/solver-remap.csv) | 22 × 97/148/199 | ADMM warm starts across moving and reordered contacts with a persistent joint | [Rust](tests/solver_remap.rs) · [Wasm](tests/solver_remap.mjs) | [Generator](../src/tests/rust/solver-remap.sh) |
 | [archive-math](tests/archive-math.csv) | 12 × 35 | Named planar and spatial vectors, raw coordinates, non-unit quaternions, frames and moving frames in Chrono JSON | [Rust](tests/archive_math.rs) · [Wasm](tests/archive_math.mjs) | [Generator](../src/tests/rust/archive-math.sh) |
 | [archive-heads](tests/archive-heads.csv) | 1473 × 3/5/6 | ChArchiveOutJSON text at full precision and with six digits and ChArchiveOutBinary streams of the class of archive-model under nine settings of ChArchive and ChArchiveOut, and of strings and numbers that JSON cannot hold, with whether the compiled readers take them back | [Rust](tests/archive_heads.rs) · [Wasm](tests/archive_heads.mjs) | [Generator](../src/tests/rust/archive-model.sh) |
+| [archive-laws](tests/archive-laws.csv) | 979 × 3/4/5/6/8 | ChArchiveOutJSON text and ChArchiveOutBinary stream of 30 scalar ChFunction objects of 14 classes, by default and with parameters set, what the compiled archives read back, the samples of the written and the read objects, and refused changes of the text | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
+| [archive-graphs](tests/archive-graphs.csv) | 846 × 3/4/5/6/8 | The same for ChFunctionMirror, Repeat, Operator with its ten operations and shared operands, Derivative and Integral | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
+| [archive-position-laws](tests/archive-position-laws.csv) | 504 × 3/4/5/6/13 | The same for ChFunctionPositionXYZFunctions, PositionLine and PositionSetpoint, also with the class version that the compiled writer leaves out | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
+| [archive-rotation-laws](tests/archive-rotation-laws.csv) | 997 × 3/4/5/6/14 | The same for ChFunctionRotationABCFunctions, RotationAxis, RotationBSpline, RotationSQUAD and RotationSetpoint | [Rust](tests/archive_functions.rs) · [Wasm](tests/archive_functions.mjs) | [Generator](../src/tests/rust/archive-functions.sh) |
 | [archive-in](tests/archive-in.csv) | 6352 × 2/3/4/5/7 | ChArchiveInJSON reads of 120 documents written by ChArchiveOutJSON and changed (std::map keys out of order and repeated, repeated keys of std::unordered_map and std::unordered_set, missing members with and without TryTolerateMissingTokens, values of other JSON types, object, reference and external IDs, polymorphic, unregistered and non-polymorphic `_type`, duplicate IDs, versions with and without clustering, external conflicts with and without rebinding) into a default-constructed class with every ChArchive value kind: the ChArchiveOutASCII text of the object read, the exception text, the reader state and the tolerance of ChArchiveInBinary | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
 | [archive-in-binary](tests/archive-in-binary.csv) | 1093 × 3/4/5/7 | ChArchiveInBinary reads of 21 streams written by ChArchiveOutBinary and changed (versions, external conflicts, reference IDs, class names, sizes, pointer tags, streams that end early) into the class of archive-in: the ChArchiveOutASCII text of the object read, the exception text, the reader state, and what the compiled reader does with seven damaged streams | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
 | [archive-in-xml](tests/archive-in-xml.csv) | 4486 × 2/3/4/5/6/7 | ChArchiveInXML reads of 552 documents written by ChArchiveOutXML and changed (every member missing with and without TryTolerateMissingTokens, the texts that std::stoi, std::stoul, std::stoull, std::from_chars and strncmp take or refuse, character references, comments, CDATA, items by name and out of order, object, reference and external IDs, class names, and the markup that rapidxml takes or refuses) into the class of archive-in: the ChArchiveOutASCII text of the object read, the exception text with the line of a parse error, and the reader state | [Rust](tests/archive_in.rs) · [Wasm](tests/archive_in.mjs) | [Generator](../src/tests/rust/archive-in.sh) |
@@ -2108,6 +2112,21 @@ sequence editing and exhaustive input coverage remain open.
   error; a string size is not checked (`ChArchiveBinary.cpp:311`), and after an
   unknown pointer tag it goes on (`ChArchiveBinary.cpp:262`) and crashes. Rust writes
   text that reads back and refuses the damaged streams.
+- C++ defects of the function archives (archive-laws and its three companions):
+  `ChFunctionPositionLine::ArchiveOut` (`ChFunctionPositionLine.cpp:79`) and
+  `ChFunctionPositionXYZFunctions::ArchiveOut` (`ChFunctionPositionXYZFunctions.cpp:52`)
+  leave out the version of the class that `ArchiveIn` asks for, so neither reads its own
+  archive (`Cannot find '_version_ChFunctionPositionLine'`, `std::bad_alloc` for a
+  stream). `ChFunctionSineStep` and `ChFunctionBSpline` have no default constructor and
+  cannot be read. `ChFunctionRotationSQUAD()` throws for its own two rotations, so that
+  no archive of it can be read, and archives the member `p` that no constructor sets
+  (`ChFunctionRotationSQUAD.h:117`). `ChFunctionRotationBSpline` does not archive its
+  knots: the reader keeps the four of the default constructor and reads past their end.
+  `ChFunctionPositionSetpoint.cpp:112` and `ChFunctionRotationSetpoint.cpp:110` both
+  define a class `eChSetpointMode_mapper`, of which the linker keeps one, so that the
+  rotation mode OVERRIDE is written as `SOH`. `ChFunctionDerivative()` has a null
+  operand, which `GetVal` calls (signal 11). Rust writes archives that read back,
+  rebuilds uniform knots and refuses others; `compiled_quirks` writes the compiled bytes.
 - The `exchange-output` generator steps a system with a COM-offset body, a
   revolute joint, a distance constraint, a gear couple, a bushing, TSDA, RSDA,
   two motors and FEA nodes of four types, and prints the 17-digit state that

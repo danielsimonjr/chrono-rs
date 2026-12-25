@@ -15,7 +15,7 @@ use crate::chrono_serialization::model_json::{archive_from_value, value_from_jso
 use crate::chrono_serialization::utils::{PointerMap, SetUniqueTags};
 use crate::json::Value as Json;
 
-fn put(bytes: Vec<u8>) -> usize {
+pub(super) fn put(bytes: Vec<u8>) -> usize {
     let n = bytes.len();
     INPUT.with(|b| b.replace(bytes));
     n
@@ -23,26 +23,27 @@ fn put(bytes: Vec<u8>) -> usize {
 
 /// The width of `unsigned long` in a binary archive: `longBytes`, 8 (Linux and macOS,
 /// the default) or 4 (Windows).
-fn long_width(options: &Json) -> Result<LongWidth, String> {
-    match options.get("longBytes").map(Json::as_i64) {
+pub(super) fn long_width(options: &Json, key: &str) -> Result<LongWidth, String> {
+    match options.get(key).map(Json::as_i64) {
         None | Some(Some(8)) => Ok(LongWidth::Lp64),
         Some(Some(4)) => Ok(LongWidth::Llp64),
-        _ => Err("longBytes is 4 or 8".into()),
+        _ => Err(format!("{key} is 4 or 8")),
     }
 }
 
-fn from_hex(text: &str) -> Option<Vec<u8>> {
+pub(super) fn from_hex(text: &str) -> Option<Vec<u8>> {
     let digit = |c: u8| char::from(c).to_digit(16);
-    let pairs = text.as_bytes().chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return None;
     }
     pairs
+        .iter()
         .map(|p| Some((digit(p[0])? * 16 + digit(p[1])?) as u8))
         .collect()
 }
 
-fn flag(options: &Json, key: &str, default: bool) -> Result<bool, String> {
+pub(super) fn flag(options: &Json, key: &str, default: bool) -> Result<bool, String> {
     match options.get(key) {
         None => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| format!("{key} is not a boolean")),
@@ -152,7 +153,7 @@ fn write(kind: u32, input: &Json) -> Result<Vec<u8>, String> {
         out.write(&archive, &root_value)?;
         Ok(out.finish().into_bytes())
     } else {
-        let mut out = ArchiveOutBinary::new(long_width(&options)?);
+        let mut out = ArchiveOutBinary::new(long_width(&options, "longBytes")?);
         settings(&mut out.archive, &options, n)?;
         out.compiled_quirks = out.archive.compiled_quirks;
         out.write(&archive, &root_value)?;
@@ -327,7 +328,7 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
             let mut value = root_value;
             let read = if bytes.is_some() {
                 let stream = from_hex(document).ok_or("bytes are not hexadecimal")?;
-                let long = long_width(&options)?;
+                let long = long_width(&options, "longBytes")?;
                 let used = reader.read_binary(&mut archive, &mut value, &stream, long)?;
                 if used != stream.len() {
                     return Err(format!("{} bytes follow the value", stream.len() - used));

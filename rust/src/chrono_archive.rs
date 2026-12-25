@@ -72,7 +72,11 @@ pub use casting::CastingMap;
 pub use distance::DistanceArchive;
 pub use explicit::{ExplicitArchive, ProjectedExplicitArchive};
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
-pub use functions::FunctionLibrary;
+pub use functions::{
+    function_class, Family, FunctionArchiveOptions, FunctionClass, FunctionLaw, FunctionLibrary,
+    PositionLaw, RotationLaw, ScalarLaw, SegmentLine, SharedLaw, FUNCTION_CLASSES, MAX_LAW_DEPTH,
+    MAX_SAMPLES, MAX_SAMPLE_WORK, MAX_TABLE_VALUES, MAX_TABLE_WORK, MAX_WORK,
+};
 pub use hht::{HhtArchive, ImplicitArchive, NewmarkArchive};
 pub use lumped::{LumpedArchive, LumpedPsorArchive};
 pub use math_archive::{FrameArchive, FrameGroup, MathArchive, MathValue};

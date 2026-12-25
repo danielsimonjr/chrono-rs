@@ -17263,12 +17263,15 @@ export async function createBSplineFunction(source, options) {
     check(size === 3 * count + degree + 1);
     const values = geometryResult(wasm, size);
     const knotValues = values.slice(2 * count);
+    const basisKnots = knotValues.slice();
     return {
         degree,
         controlPoints: values.slice(0, count),
         abscissae: values.slice(count, 2 * count),
         knots: knotValues,
         domain: [knotValues[degree], knotValues[count]],
+        // GetBasisTool: the basis of the degree and knots (createBSplineBasis).
+        basisTool: () => createBSplineBasis(source, { degree, count, knots: basisKnots }),
         evaluate(x, derivative = 0) {
             check(Number.isFinite(x) && Number.isInteger(derivative) && derivative >= 0 && derivative <= 1024);
             const result = wasm.spline_function_evaluate(x, derivative);
@@ -23306,7 +23309,8 @@ export async function createFunctionOperator(source, kind, first, second, option
 }
 
 // ChFunctionSequence. Supply a deterministic sample(localTime) returning
-// [value, d1, d2, d3] per segment, or fillet:true for an automatic cubic.
+// [value, d1, d2, d3] per segment, or fillet:true for an automatic cubic. A segment lasts
+// 1 with weight 1 and no continuity by default, as ChFseqNode().
 export async function createSequence(source, segments, options = {}) {
     check(Array.isArray(segments) && segments.length > 0 && segments.length <= 100_000);
     check(Object.prototype.toString.call(options) === "[object Object]");
@@ -23314,7 +23318,7 @@ export async function createSequence(source, segments, options = {}) {
     check(!Object.keys(unknown).length && Number.isFinite(start) && typeof clamped === "boolean");
     function definition(segment, edit) {
         check(Object.prototype.toString.call(segment) === "[object Object]");
-        const { duration, weight = 1, c0 = false, c1 = false, c2 = false,
+        const { duration = 1, weight = 1, c0 = false, c1 = false, c2 = false,
             fillet = false, sample, ...rest } = segment;
         check(!Object.keys(rest).length && Number.isFinite(duration) && Number.isFinite(weight));
         check([c0, c1, c2, fillet].every(v => typeof v === "boolean"));
@@ -23634,14 +23638,26 @@ function scalarDifferences(wasm) {
 }
 
 // Custom ChFunction overrides are optional. Missing derivatives difference
-// the nearest lower callback, matching the virtual GetDer/GetDer2 calls.
-export async function createFunctionLambda(source, f, overrides = {}) {
-    check(typeof f === "function" && Object.prototype.toString.call(overrides) === "[object Object]");
+// the nearest lower callback, matching the virtual GetDer/GetDer2 calls. setFunction and
+// getFunction are those of ChFunctionLambda; without a function (null, the default) a call
+// throws a RangeError.
+export async function createFunctionLambda(source, f = null, overrides = {}) {
+    let held = f;
+    check((f === null || typeof f === "function") && Object.prototype.toString.call(overrides) === "[object Object]");
     const { first, second, third, weight = () => 1, update = () => {}, ...extra } = overrides;
     check(!Object.keys(extra).length && typeof weight === "function" && typeof update === "function");
     check([first, second, third].every(v => v === undefined || typeof v === "function"));
     const { finite, wrap } = scalarDifferences(await instantiate(source));
-    const value = wrap(x => finite(f(finite(x))), { first, second, third });
+    const value = wrap(x => {
+        finite(x);
+        check(held !== null);
+        return finite(held(x));
+    }, { first, second, third });
+    value.setFunction = other => {
+        check(typeof other === "function");
+        held = other;
+    };
+    value.getFunction = () => held;
     value.weight = x => finite(weight(finite(x)));
     value.update = x => { update(finite(x)); };
     return value;
@@ -25246,6 +25262,102 @@ export async function readArchiveBinary(source, model, bytes, options = {}) {
     if (bytes.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
     const text = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
     return JSON.parse(await archiveModel(source, 4, model, { ...options, bytes: text }));
+}
+
+// A law of chrono/functions as an archived object, whose archive is `source` (see
+// rust/src/wasm/function_archive.rs).
+async function functionLawObject(source, input) {
+    const wasm = await instantiate(source);
+    function run(kind, options) {
+        writeBytes(wasm, new TextEncoder().encode(JSON.stringify({ ...input, ...options })));
+        const size = wasm.function_archive_run(kind);
+        if (size < 0) throw new RangeError(fmiText(wasm, -size));
+        return new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size).slice();
+    }
+    const text = (kind, options) => new TextDecoder().decode(run(kind, options));
+    const about = JSON.parse(text(0, {}));
+    const held = member => async () => {
+        if (!about.functions.includes(member)) return null;
+        return functionLawObject(source, { family: "ChFunction", json: text(1, { function: member }) });
+    };
+    const width = { ChFunction: 4, ChFunctionPosition: 9, ChFunctionRotation: 10 }[about.family];
+    return {
+        className: about.class,
+        family: about.family,
+        // Per argument: GetVal, GetDer, GetDer2, GetDer3; or GetPos, GetLinVel, GetLinAcc
+        // (x, y, z each); or GetQuat, GetAngVel, GetAngAcc (local). NaN without a value.
+        // compiledQuirks: the compiled results of a line and of a setpoint.
+        sample(xs, { compiledQuirks = false } = {}) {
+            check(Array.isArray(xs) && xs.every(Number.isFinite));
+            const data = new Float64Array(run(3, { xs, compiledQuirks }).buffer);
+            return xs.map((_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+        },
+        // ChArchiveOutJSON text of a std::shared_ptr to the base class.
+        json({ name = "fun", fullPrecision = true, compiledQuirks = false } = {}) {
+            check(typeof name === "string");
+            return text(1, { outName: name, fullPrecision, compiledQuirks });
+        },
+        // ChArchiveOutBinary stream; longBytes is the width of C++ unsigned long, 8 or 4.
+        binary({ longBytes = 8, compiledQuirks = false } = {}) {
+            check(longBytes === 8 || longBytes === 4);
+            return run(2, { outLongBytes: longBytes, compiledQuirks });
+        },
+        // GetLine() of ChFunctionPositionLine: { start, end, closed }, else null.
+        line: () => about.line ?? null,
+        // GetSpaceFunction() of ChFunctionPositionLine and the rotation curves, else null.
+        spaceFunction: held(about.family === "ChFunctionPosition" ? "m_space_fun" : "space_fx"),
+        // GetFunctionAngleA(), B and C of ChFunctionRotationABCFunctions, else null.
+        functionAngleA: held("angleA"),
+        functionAngleB: held("angleB"),
+        functionAngleC: held("angleC"),
+        // GetRotationRepresentation() of ChFunctionRotationABCFunctions, else null.
+        rotationRepresentation: () => about.representation ?? null,
+        // GetFunctionAngle() of ChFunctionRotationAxis, else null.
+        functionAngle: held("fangle"),
+        // Update(t) of ChFunctionPosition and ChFunctionRotation: empty in the base class
+        // and in every class that is archived.
+        update(t) { check(Number.isFinite(t)); },
+    };
+}
+
+const FUNCTION_FAMILIES = ["ChFunction", "ChFunctionPosition", "ChFunctionRotation"];
+
+// ArchiveIn of the classes of chrono/functions: read a std::shared_ptr to `family`
+// (ChFunction, ChFunctionPosition or ChFunctionRotation) from ChArchiveOutJSON text (its
+// `name` is "fun" by default) or from a ChArchiveOutBinary stream (a Uint8Array, with
+// `longBytes`), of at most 1 MiB. Damaged archives, a class that is not registered (the
+// message has its name) and values that the class refuses throw a RangeError.
+export async function loadFunctionArchive(source, archive, { family = "ChFunction", name = "fun", longBytes = 8 } = {}) {
+    check(FUNCTION_FAMILIES.includes(family) && typeof name === "string" && (longBytes === 8 || longBytes === 4));
+    if (typeof archive === "string") return functionLawObject(source, { family, name, json: archive });
+    check(archive instanceof Uint8Array);
+    if (archive.length > 1 << 20) throw new RangeError("the document is over 1 MiB");
+    const bytes = Array.from(archive, b => b.toString(16).padStart(2, "0")).join("");
+    return functionLawObject(source, { family, bytes, longBytes });
+}
+
+// The same object from the members that the class archives, by the names of the archive:
+// { type: "ChFunctionMirror", m_operand_fun: { type: "ChFunctionRamp", m_y0: 0,
+// m_ang_coeff: 1 }, m_mirror_axis: 2 }. A law that several members hold is shared.
+export async function createArchivedFunction(source, law, { family = "ChFunction" } = {}) {
+    check(FUNCTION_FAMILIES.includes(family));
+    const ids = new Map();
+    const convert = value => {
+        if (value === null || typeof value !== "object") return value;
+        if (Array.isArray(value)) return value.map(convert);
+        const { type, ...members } = value;
+        const head = {};
+        if (type !== undefined) {
+            check(typeof type === "string");
+            if (ids.has(value)) return { _type: type, _reference_ID: ids.get(value) };
+            ids.set(value, ids.size + 1);
+            Object.assign(head, { _type: type, _object_ID: ids.size });
+        }
+        for (const [key, member] of Object.entries(members)) head[key] = convert(member);
+        return head;
+    };
+    check(law && typeof law === "object" && typeof law.type === "string");
+    return functionLawObject(source, { family, members: JSON.stringify({ fun: convert(law) }) });
 }
 
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];

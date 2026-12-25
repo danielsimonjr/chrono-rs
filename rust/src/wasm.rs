@@ -508,6 +508,7 @@ mod fmi_external;
 mod fmi_output;
 mod fmi_units;
 mod function_analysis;
+mod function_archive;
 mod function_law;
 mod function_operator;
 mod gauss_rule;

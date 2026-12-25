@@ -1523,6 +1523,20 @@ early, and runs out of memory or crashes on a damaged string size or pointer tag
 8 MiB, a document that is read at most 1 MiB. In JavaScript use `archiveJson`,
 `archiveBinary`, `readArchiveJson` and `readArchiveBinary`.
 
+`chrono_archive::FunctionLaw` archives the classes of `src/chrono/functions` over this
+model: 19 scalar laws, three of positions and five of rotations, behind a
+`std::shared_ptr` of their base class. One table (`FUNCTION_CLASSES`) holds the members
+of every class. `write_json` and `write_binary` give the bytes of the compiled classes
+and `read_json` and `read_binary` a typed law that `sample` evaluates; operands that
+several laws hold stay shared. An unregistered class is an error with its name.
+A graph has at most 48 levels and 2^20 evaluations in a sample, all integrals together
+1,000,000 table values, and `samples` takes 100,000 arguments. Where the compiled class
+cannot read its own archive, the default writes what it can read and `compiled_quirks`
+the compiled bytes. The archive of a rotation curve has no knots: a curve with other
+than uniform knots is refused. In JavaScript use `loadFunctionArchive`, and
+`createArchivedFunction` for a law from its members (`rust/tests/archive_functions.rs`,
+`.mjs`). `ChFunctionSequence` has its own reader, `SequenceArchive`.
+
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
 `char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for
