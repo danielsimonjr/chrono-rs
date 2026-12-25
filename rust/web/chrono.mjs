@@ -18108,7 +18108,8 @@ export async function createElementLoads(source) {
 // "xyzP" or "curv" from its constructor vectors (one [x, y, z] per block; the position for "xyzP"). Block k is the
 // position (k = 0) or slope k, or the curvature xx, yy, zz. The state and solver hooks take and return plain arrays
 // with the offsets of the C++ calls; a hook that would reach past an array throws and changes nothing. Units: m,
-// m/s, kg, N; slopes are dimensionless.
+// m/s, kg, N; slopes are dimensionless. element(kind, nodes) is the node bookkeeping and the ChLoadable interface of
+// one element class over nodes of this instance.
 export async function createFeaNodes(source) {
     const wasm = await instantiate(source);
     const kinds = ["xyz", "xyzD", "xyzDD", "xyzDDD", "xyzP", "curv"];
@@ -18118,6 +18119,13 @@ export async function createFeaNodes(source) {
     };
     const int = i => (check(Number.isInteger(i) && i >= 0 && i <= 0x7fffffff), i);
     const num = x => (check(Number.isFinite(x)), x);
+    const elements = ["CableANCF", "BeamANCF_3243", "BeamANCF_3333", "ShellANCF_3423", "ShellANCF_3443",
+        "ShellANCF_3833", "HexaANCF_3813", "HexaANCF_3813_9", "HexaANCF_3843", "BeamEuler", "BeamTaperedTimoshenko",
+        "BeamIGA", "ShellReissner4", "ShellBST", "TetraCorot_4", "TetraCorot_4_P", "TetraCorot_10", "HexaCorot_8",
+        "HexaCorot_20"];
+    // The nodes of this instance: "point" or "frame". clear() forgets them.
+    let owned = new WeakMap();
+    const own = (node, kind) => (owned.set(node, kind), node);
     return {
         node(kind, vectors) {
             check(kinds.includes(kind) && Array.isArray(vectors));
@@ -18131,7 +18139,7 @@ export async function createFeaNodes(source) {
                 return Array.from(geometryResult(wasm, n));
             };
             const done = (code, args) => (op(code, args), undefined);
-            return {
+            return own({
                 kind,
                 handle,
                 // The state of every block, its proxy, the reference position, force, fixed flag and active count.
@@ -18252,7 +18260,7 @@ export async function createFeaNodes(source) {
                     writeText(wasm, name + text);
                     check(wasm.fea_node_read_archive(handle, bytes.length));
                 },
-            };
+            }, "point");
         },
         // A ChNodeFEAxyzrot at `position` with the rotation quaternion [w, x, y, z]. Its state is the position, the
         // quaternion and their rates; velocities are the world linear velocity and the angular velocity in node axes.
@@ -18270,7 +18278,7 @@ export async function createFeaNodes(source) {
             const done = (code, args) => (op(code, args), undefined);
             const quat = q => (check(Array.isArray(q) && q.length === 4), q.map(num));
             const at = (from, n) => op(0).slice(from, from + n);
-            return {
+            return own({
                 handle,
                 // Position, rotation, their two rates, local angular velocity and acceleration, the proxy state and
                 // force, its disabled flag, mass and 9 inertia entries, X0, force, torque and the fixed flag.
@@ -18388,9 +18396,52 @@ export async function createFeaNodes(source) {
                     writeText(wasm, name + text);
                     check(wasm.fea_rot_node_read_archive(handle, bytes.length));
                 },
+            }, "frame");
+        },
+        // The nodes of one element of class ChElement<kind>, e.g. "CableANCF" or "TetraCorot_4_P", in the order of
+        // SetNodes. The BST shell takes its existing nodes only; the IGA beam 2 to 64 control points. Three compiled
+        // results contradict their headers: the increment of HexaANCF_3813, the loadable counts of TetraCorot_4_P and
+        // the active count of the ANCF classes. compiledQuirks selects them instead of the documented ones.
+        element(kind, nodes, { compiledQuirks = false } = {}) {
+            check(elements.includes(kind) && typeof compiledQuirks === "boolean");
+            const store = /^Beam(Euler|Tapered|IGA)|^ShellReissner/.test(kind) ? "frame" : "point";
+            check(Array.isArray(nodes) && nodes.length >= 2 && nodes.length <= 64);
+            const list = [...nodes];
+            const op = (code, args = []) => {
+                check(list.every(n => owned.get(n) === store));
+                writeVectors(wasm, wasm.mesh_values, [list.length, ...list.map(n => n.handle), ...args]);
+                const n = wasm.fea_element_nodes_op(elements.indexOf(kind), code, compiledQuirks ? 1 : 0);
+                check(n > 0);
+                return Array.from(geometryResult(wasm, n));
+            };
+            op(0);
+            return {
+                kind,
+                numNodes: () => op(0)[0],
+                node: n => (check(Number.isInteger(n) && n >= 0 && n < list.length), list[n]),
+                numCoordsPosLevel: () => op(0)[1],
+                numCoordsPosLevelActive: () => op(0)[2],
+                nodeNumCoordsPosLevel: n => op(1, [int(n)])[0],
+                nodeNumCoordsPosLevelActive: n => op(1, [int(n)])[1],
+                loadableNumCoordsPosLevel: () => op(0)[3],
+                loadableNumCoordsVelLevel: () => op(0)[4],
+                loadableGetStateBlockPosLevel: (off, s) => op(2, [int(off), ...seq(s)]),
+                loadableGetStateBlockVelLevel: (off, s) => op(3, [int(off), ...seq(s)]),
+                loadableStateIncrement: (offX, xNew, x, offV, dv) =>
+                    op(4, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                numFieldCoords: () => op(0)[5],
+                numSubBlocks: () => op(0)[6],
+                subBlockOffset: n => op(1, [int(n)])[2],
+                subBlockSize: n => op(1, [int(n)])[3],
+                isSubBlockActive: n => op(1, [int(n)])[4] === 1,
+                // The solver proxies as [node, proxy of that node]: 0 the position (or the only proxy), k slope k.
+                loadableGetVariables() {
+                    const o = op(5);
+                    return Array.from({ length: o.length / 2 }, (_, i) => [o[2 * i], o[2 * i + 1]]);
+                },
             };
         },
-        clear: () => (wasm.fea_node_clear(), wasm.fea_rot_node_clear()),
+        clear: () => (wasm.fea_node_clear(), wasm.fea_rot_node_clear(), owned = new WeakMap(), undefined),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

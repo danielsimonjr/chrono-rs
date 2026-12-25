@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChElementBeam	27	rust/src/fea/element_traits.rs BeamElement	createCableElement().element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs replay ChElementCableANCF (fea-cable-element.csv) — BeamElement over the ANCF cable; the Euler and Timoshenko beams keep their own interfaces.
 ChElementBeam()	29	rust/src/fea/element_traits.rs BeamElement	createCableElement().element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs replay ChElementCableANCF (fea-cable-element.csv) — An interface has no state to construct; the cable is built by its own constructor.
-~ChElementBeam()	31	missing — a destructor	missing — a destructor	missing — a destructor
+~ChElementBeam()	31	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 EvaluateSectionDisplacement()	35	rust/src/fea/element_traits.rs BeamElement::section_displacement	createCableElement().element().section().displacement	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs replay ChElementCableANCF (fea-cable-element.csv) — Zero for the cable, as ChElementCableANCF.cpp:646-647 sets it.
 EvaluateSectionVelocity()	39	rust/src/fea/element_traits.rs BeamElement::section_velocity	createCableElement().element().section().velocity	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs replay ChElementCableANCF (fea-cable-element.csv)
 EvaluateSectionFrame()	46	rust/src/fea/element_traits.rs BeamElement::section_frame	createCableElement().element().section().rotation	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs replay ChElementCableANCF (fea-cable-element.csv)

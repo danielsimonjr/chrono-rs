@@ -414,6 +414,7 @@ fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
 fea-lu.csv	fea-lu		fea-lu.csv
 fea-nodes.csv	fea-nodes		cpp.csv
 fea-node-rot.csv	fea-node-rot		cpp.csv
+fea-element-nodes.csv	fea-element-nodes		cpp.csv
 fea-kirchhoff.csv	fea-kirchhoff		cpp.csv
 fea-shell-bst.csv	fea-shell-bst		cpp.csv
 fea-continuum.csv	fea-continuum		cpp.csv

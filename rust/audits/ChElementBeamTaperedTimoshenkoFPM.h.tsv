@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ShapeFunctionGroupFPM	47	rust/src/beam/timoshenko.rs Station	station(eta)	rust/tests/tapered_fpm.rs (not named) + rust/tests/tapered_fpm.mjs — Returns both shape matrices as fields.
 ChElementBeamTaperedTimoshenkoFPM()	49	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Requires positive length, end sections, and quadrature order (JS default 4).
-~ChElementBeamTaperedTimoshenkoFPM()	51	missing	missing	missing — No mutable builder or pointer ownership interface.
+~ChElementBeamTaperedTimoshenkoFPM()	51	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 SetTaperedSection(...)	58	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Two immutable sections.
 GetTaperedSection()	63	rust/src/beam/timoshenko.rs Element::sections	createTaperedTimoshenko().sectionA	rust/tests/tapered_fpm.rs + rust/tests/fea_sections.mjs — Rust returns both ends. JS exposes interpolated properties at the endpoints. createTaperedTimoshenko gives sectionA() and sectionB(), replayed in rust/tests/fea_sections.mjs.
 ShapeFunctionsTimoshenkoFPM(...)	69	rust/src/beam/timoshenko.rs Element::station	station(eta).shape and strainShape	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Solves 14-by-14 equilibrium and end constraints, including off-diagonal stiffness contributions.

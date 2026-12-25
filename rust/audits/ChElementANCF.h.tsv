@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
 ChElementANCF	27	rust/src/ancf_core.rs, the shared ANCF kernels of the beam, shell and brick elements	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
 ChElementANCF()	29	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
-~ChElementANCF()	30	missing — a destructor	missing — a destructor	missing — a destructor
+~ChElementANCF()	30	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChBeamSectionEuler()	30	rust/src/beam/euler.rs Section	createEulerBeam	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — The JavaScript options default beta to 0.01 and alpha to 0 as the C++ constructor does; the Rust Section has no defaults. The artificial transverse inertia factor is fixed at 1/500 (rust/src/beam.rs SectionMass).
-~ChBeamSectionEuler()	35	missing	missing	missing — Ownership follows the containing motion.
+~ChBeamSectionEuler()	35	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 GetAxialRigidity() const	40	rust/src/beam/euler.rs GenericSection.ea	createGenericEulerBeam ea	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Pure virtual in C++; Section derives it as area times young before assembly.
 GetTorsionRigidityX() const	43	rust/src/beam/euler.rs GenericSection.gj	createGenericEulerBeam gj	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Pure virtual in C++; Section derives it as the torsion constant times shear.
 GetBendingRigidityY() const	46	rust/src/beam/euler.rs GenericSection.eiy	createGenericEulerBeam eiy	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Pure virtual in C++.
@@ -28,7 +28,7 @@ compute_inertia_damping_matrix	156	missing	missing	missing — The damping matri
 compute_inertia_stiffness_matrix	160	missing	missing	missing — The inertial stiffness is always computed.
 compute_Ri_Ki_by_num_diff	164	missing	missing	missing — No numerical-differentiation switch for the sectional matrices.
 ChBeamSectionEulerSimple()	192	rust/src/beam/euler.rs Section	createEulerBeam	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — No defaults: C++ starts with E 0.01e9, density 1000, Poisson 0.3 and a 0.01 m square; Rust and JavaScript require shape, young, shear and density.
-~ChBeamSectionEulerSimple()	197	missing	missing	missing — Ownership follows the containing motion.
+~ChBeamSectionEulerSimple()	197	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 SetArea(const double ma)	200	missing	missing	missing — Area is derived from the Shape; generic sections take ea directly.
 GetArea() const	201	rust/src/beam/euler.rs Shape::moments	missing	rust/tests/euler_beam.rs (not named) — Crate-private; derived from the shape.
 SetIyy(double ma)	205	missing	missing	missing — Derived from the Shape; generic sections take eiy.
@@ -51,7 +51,7 @@ SetShearModulus(double mG)	275	rust/src/beam/euler.rs Section.shear	createEulerB
 GetShearModulus() const	276	rust/src/beam/euler.rs Section.shear	createEulerBeam shear	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Read at construction.
 SetShearModulusFromPoisson(double mpoisson)	279	missing	missing	missing — Supply shear = young / (2 (1 + poisson)) directly.
 ChBeamSectionEulerAdvanced()	355	rust/src/beam/euler.rs Motion::with_placement	createEulerBeam	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Elastic and shear centers specified at construction. No mutable section object.
-~ChBeamSectionEulerAdvanced()	357	missing	missing	missing — Owned data is dropped with the motion.
+~ChBeamSectionEulerAdvanced()	357	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 SetSectionRotation(double ma)	360	rust/src/beam.rs Section.rotation	createEulerBeam + createGenericEulerBeam rotation	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Placement values read at construction. No live section getter or setter.
 SetCentroid(double my, double mz)	363	rust/src/beam.rs Section.centroid	createEulerBeam + createGenericEulerBeam centroid	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Placement values read at construction. No live section getter or setter.
 SetShearCenter(double my, double mz)	371	rust/src/beam.rs Section.shear_center	createEulerBeam + createGenericEulerBeam shearCenter	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Placement values read at construction. No live section getter or setter.
@@ -62,7 +62,7 @@ GetShearCenterY()	383	rust/src/beam.rs Section.shear_center	createEulerBeam + cr
 GetShearCenterZ()	384	rust/src/beam.rs Section.shear_center	createEulerBeam + createGenericEulerBeam shearCenter	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Placement values read at construction. No live section getter or setter.
 ChBeamSectionEulerAdvancedGeneric()	417	missing	missing	missing — Explicit section properties required for generic beams.
 ChBeamSectionEulerAdvancedGeneric(const double mAx, const double mTxx, const double mByy, const double mBzz, const double malpha, const double mCy, const double mCz, const double mSy, const double mSz, const double mmu, const double mJxx, const double mMy = 0, const double mMz = 0)	419	rust/src/beam/euler.rs Motion::new_generic	createGenericEulerBeam	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Uses polar inertia relative to the center of mass.
-~ChBeamSectionEulerAdvancedGeneric()	435	missing	missing	missing — Owned data is dropped with the motion.
+~ChBeamSectionEulerAdvancedGeneric()	435	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 SetAxialRigidity(const double mv)	438	rust/src/beam/euler.rs GenericSection.ea	createGenericEulerBeam ea	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Rigidity supplied at construction. No mutation or lookup after assembly.
 SetTorsionRigidityX(const double mv)	441	rust/src/beam/euler.rs GenericSection.gj	createGenericEulerBeam gj	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Rigidity supplied at construction. No mutation or lookup after assembly.
 SetBendingRigidityY(const double mv)	444	rust/src/beam/euler.rs GenericSection.eiy	createGenericEulerBeam eiy	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Rigidity supplied at construction. No mutation or lookup after assembly.
@@ -101,7 +101,7 @@ ChBeamSectionRayleighEasyRectangular(double width_y, double width_z, double E, d
 ChBeamSectionRayleighEasyCircular(double diameter, double E, double G, double density)	629	rust/src/beam/euler.rs GenericSection.mass	createGenericEulerBeam transverseInertiaPerLength	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Partial: no shape constructor for Rayleigh sections; supply rigidities and the summed transverse inertia.
 ChBeamSectionRayleighAdvancedGeneric()	645	missing	missing	missing — Mass, rigidities and inertias must be provided.
 ChBeamSectionRayleighAdvancedGeneric(mAx,mTxx,mByy,mBzz,malpha,mCy,mCz,mSy,mSz,mmu,mJyy,mJzz,mJyz,mMy,mMz)	647	rust/src/beam/euler.rs Motion::new_generic	createGenericEulerBeam	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Uses mass-centered moments transformed to centerline, matching SetArtificialJyyJzzFactor(0).
-~ChBeamSectionRayleighAdvancedGeneric()	665	missing	missing	missing — Ownership follows the containing beam.
+~ChBeamSectionRayleighAdvancedGeneric()	665	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.	missing — n/a: destructor; Rust drops the value.
 SetInertiasPerUnitLength(double mJyy, double mJzz, double mJyz)	674	rust/src/beam/euler.rs GenericSection.mass	createGenericEulerBeam transverseInertiaPerLength	rust/tests/euler_beam.rs + rust/tests/euler_beam.mjs — Mass-centered moments supplied on creation, then transported. No centerline mutation.
 SetMainInertiasInMassReference(double Jmyy, double Jmzz, double phi)	681	missing	missing	missing — Supply the rotated COM tensor directly. No principal-axis setter.
 GetMainInertiasInMassReference(double& Jmyy, double& Jmzz, double& phi)	687	missing	missing	missing — No principal-axis decomposition getter.

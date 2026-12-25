@@ -7,8 +7,8 @@ GetNumNodes()	43	rust/src/tetra10/corot.rs Corotational::new	element	rust/tests/
 GetNumCoordsPosLevel()	44	rust/src/tetra10/corot.rs Corotational::krm	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30 coordinates.
 GetNodeNumCoordsPosLevel(unsigned int n)	45	rust/src/tetra10/corot.rs Corotational::krm	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Three per node.
 GetVolume()	47	rust/src/tetra10/corot.rs Corotational::volume	element.volume	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Volume of the corner tetrahedron, even for curved edges.
-GetNode(unsigned int n)	49	missing — positions are passed to each call	missing	missing — No node objects in Rust.
-GetTetrahedronNode(unsigned int n)	52	missing — positions are passed to each call	missing	missing — No node objects in Rust.
+GetNode(unsigned int n)	49	rust/src/fea/elements/loadable.rs ElementNodes::node	createFeaNodes element.node	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — The node of each position, compared by identity.
+GetTetrahedronNode(unsigned int n)	52	rust/src/fea/elements/loadable.rs ElementNodes::node	createFeaNodes element.node	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — The node of each position, compared by identity.
 SetNodes(std::shared_ptr<ChNodeFEAxyz> nodeA,	54	rust/src/tetra10/corot.rs Corotational::new	element(reference)	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Corners then edges 01, 12, 02, 03, 13, 23.
 Update()	70	rust/src/tetra10/corot.rs Corotational::rotation	element.state	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — The rotation is computed from the positions of each call.
 ShapeFunctions(ShapeVector& N, double r, double s, double t)	77	rust/src/tetra10/corot.rs shape_functions	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Quadratic shape functions at (0.2, 0.3, 0.1).
@@ -29,15 +29,15 @@ GetMatrB(int n)	142	rust/src/tetra10/compiled.rs matrix_b	missing	rust/tests/fea
 GetStiffnessMatrix()	143	rust/src/tetra10/corot.rs Corotational::stiffness	element.stiffness	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30 x 30 row-major.
 GetLoadableNumCoordsPosLevel()	154	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30.
 GetLoadableNumCoordsVelLevel()	157	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — 30.
-LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	160	missing — no global state vector	missing	missing — Positions are passed to each call.
-LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	163	missing — no global state vector	missing	missing — Velocities are passed to each call.
-LoadableStateIncrement(const unsigned int off_x,	166	missing — no global state vector	missing	missing — Solver plumbing.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	160	rust/src/fea/elements/loadable.rs ElementNodes::loadable_get_state_block_pos_level	createFeaNodes element.loadableGetStateBlockPosLevel	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — Compared with the compiled class in every variant.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	163	rust/src/fea/elements/loadable.rs ElementNodes::loadable_get_state_block_vel_level	createFeaNodes element.loadableGetStateBlockVelLevel	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — Compared with the compiled class in every variant.
+LoadableStateIncrement(const unsigned int off_x,	166	rust/src/fea/elements/loadable.rs ElementNodes::loadable_state_increment	createFeaNodes element.loadableStateIncrement	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — At offsets, with a fixed node and a fixed slope.
 GetNumFieldCoords()	173	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Three.
-GetNumSubBlocks()	176	missing — no global state vector	missing	missing — Solver plumbing.
-GetSubBlockOffset(unsigned int nblock)	179	missing — no global state vector	missing	missing — Solver plumbing.
-GetSubBlockSize(unsigned int nblock)	184	missing — no global state vector	missing	missing — Solver plumbing.
-IsSubBlockActive(unsigned int nblock)	187	missing — no global state vector	missing	missing — Solver plumbing.
-LoadableGetVariables(std::vector<ChVariables*>& mvars)	190	missing — no solver variables	missing	missing — Solver plumbing.
+GetNumSubBlocks()	176	rust/src/fea/elements/loadable.rs ElementNodes::num_sub_blocks	createFeaNodes element.numSubBlocks	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — Compared with the compiled class in every variant.
+GetSubBlockOffset(unsigned int nblock)	179	rust/src/fea/elements/loadable.rs ElementNodes::sub_block_offset	createFeaNodes element.subBlockOffset	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — The velocity offset of each node.
+GetSubBlockSize(unsigned int nblock)	184	rust/src/fea/elements/loadable.rs ElementNodes::sub_block_size	createFeaNodes element.subBlockSize	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — Compared with the compiled class in every variant.
+IsSubBlockActive(unsigned int nblock)	187	rust/src/fea/elements/loadable.rs ElementNodes::is_sub_block_active	createFeaNodes element.isSubBlockActive	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — Compared with the compiled class in every variant.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	190	rust/src/fea/elements/loadable.rs ElementNodes::loadable_get_variables	createFeaNodes element.loadableGetVariables	rust/tests/fea_element_nodes.rs + rust/tests/fea_element_nodes.mjs — The proxies in the C++ order, also of a fixed slope.
 ComputeNF(const double U, V, W, Qi, detJ, F, state_x, state_w)	196	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — N^T F at volume coordinates in 0..1, detJ = 6 V.
 GetDensity()	207	rust/src/tetra10/corot.rs Material::density	element(…,{density})	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — kg/m³.
 IsTetrahedronIntegrationNeeded()	211	rust/src/tetra10/corot.rs Corotational::load	element.load	rust/tests/fea_tetra10_corot.rs + rust/tests/fea_tetra10_corot.mjs — Volume coordinates in 0..1.

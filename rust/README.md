@@ -187,6 +187,16 @@ node.nodeIntStateGather(2, Array(11).fill(0), 1, Array(10).fill(0)); // position
 - `frameNode(position, [w, x, y, z])` is a ChNodeFEAxyzrot (Rust `fea::elements::FeaFrameNode`): 7 position coordinates, 6 velocity coordinates (world linear, angular in node axes), a 6×6 mass of point mass and inertia, `setTorque` in node axes and `accumulateWrench(idx, worldForce, localTorque)`; its residual adds the gyroscopic torque `−ω × Jω` and `nodeIntLoadLumpedMassMd` the off-diagonal inertia to the error. `fea-node-rot.csv` replays it natively and in Wasm within 2.2e-16.
 - A hook that would reach past an array throws and leaves the node unchanged. One instance holds at most 4096 nodes, a vector at most 4096 entries and a node at most 64 force accumulators.
 
+`element(kind, nodes)` is the node bookkeeping and the ChLoadable interface of the 19 element classes of `src/chrono/fea` (Rust `fea::elements::ElementNodes`), written once for all of them: node and coordinate counts, sub blocks, position and velocity blocks, `loadableStateIncrement` and the solver proxies. The kind is the C++ class name without `ChElement`.
+
+```js
+const cable = fea.element("CableANCF", [fea.node("xyzD", [[0, 0, 0], [1, 0, 0]]), fea.node("xyzD", [[1, 0, 0], [1, 0, 0]])]);
+cable.loadableGetStateBlockPosLevel(0, Array(12).fill(0));  // position and slope of both nodes
+```
+
+- By default the results follow the headers; `{ compiledQuirks: true }` gives the compiled ones where they differ: `ChElementHexaANCF_3813::LoadableStateIncrement` writes every node over node 1 (ChElementHexaANCF_3813.cpp:1830), `ChElementTetraCorot_4_P` declares 12 loadable coordinates for its four field values (ChElementTetraCorot_4.h:306), and the active count of the ANCF elements includes fixed slopes, or is 0 for the bricks 3813 and 3813_9.
+- `fea-element-nodes.csv` replays 45 elements with free nodes, a fixed node and a fixed slope, natively and in Wasm: equal, except for the quaternions and the angular velocity of frame nodes (within 1.2e-16).
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.
