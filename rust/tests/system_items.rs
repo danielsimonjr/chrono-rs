@@ -192,7 +192,10 @@ fn edits_match_chsystem() {
     r.world.add_spring(0, 1, 3., 50., 0.).unwrap();
     let bodies = [ball(0., "a"), ball(3., "b")];
     let slide = Joint::prismatic(1, 0, Vec3::ZERO, Vec3::Z, &bodies).unwrap();
-    assert_eq!(r.world.add(NewItem::Joint(slide)), Some(Item::Joint(0)));
+    assert_eq!(
+        r.world.add(NewItem::Joint(Box::new(slide))),
+        Some(Item::Joint(0))
+    );
     r.world.add_torsion(0, 1, Vec3::Z, 1., 0., 0.).unwrap();
     r.links = vec![Item::Spring(0), Item::Joint(0), Item::Torsion(0)];
     assert_eq!(r.world.links(), r.links);
@@ -263,16 +266,16 @@ fn refused_items_leave_the_system_unchanged() {
         length: 1.,
         mode: chrono_rs::joints::Mode::Rod,
     };
-    assert!(w.add(NewItem::Joint(joint(0, 1))).is_none() && w.links().is_empty());
+    assert!(w.add(NewItem::Joint(Box::new(joint(0, 1)))).is_none() && w.links().is_empty());
     let mut bad = ball(0., "bad");
     bad.position.x = f64::NAN;
     assert!(w.add(NewItem::Body(Box::new(bad))).is_none() && w.body_list().is_empty());
     // The items before a refused one are added, it comes back, and those after it wait.
     for item in [
         NewItem::Body(Box::new(ball(0., "a"))),
-        NewItem::Joint(joint(0, 9)),
+        NewItem::Joint(Box::new(joint(0, 9))),
         NewItem::Body(Box::new(ball(1., "b"))),
-        NewItem::Joint(joint(0, 1)),
+        NewItem::Joint(Box::new(joint(0, 1))),
     ] {
         assert!(w.add_batch(item));
     }
@@ -280,7 +283,7 @@ fn refused_items_leave_the_system_unchanged() {
     assert_eq!((w.body_list().len(), w.batch_len()), (1, 2));
     assert_eq!(w.flush_batch().unwrap(), [Item::Body(1), Item::Joint(0)]);
     // A step fails on a refused item and keeps it.
-    assert!(w.add_batch(NewItem::Joint(joint(0, 9))));
+    assert!(w.add_batch(NewItem::Joint(Box::new(joint(0, 9)))));
     assert_eq!(w.step(DT), Err(Error::InvalidBody));
     assert_eq!((w.batch_len(), w.links().len(), w.time()), (1, 1, 0.));
     assert!(w.flush_batch().is_err() && w.batch_len() == 0);

@@ -33,7 +33,7 @@ pub enum NewItem {
     Body(Box<Body>),
     Shaft(Shaft),
     /// A joint between bodies that the system holds when the joint is added.
-    Joint(Joint),
+    Joint(Box<Joint>),
     Mesh(Box<Mesh>),
     Ode(ExternalOde),
     Dae(ExternalDae),
@@ -108,7 +108,7 @@ impl System {
                 if joint.bodies().iter().any(|&b| self.body(b).is_none()) {
                     return None;
                 }
-                self.joints.push(joint);
+                self.joints.push(*joint);
                 Item::Joint(self.joints.len() - 1)
             }
             NewItem::Mesh(mesh) => Item::Mesh(self.add_mesh(*mesh)?),
