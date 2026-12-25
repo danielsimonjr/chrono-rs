@@ -455,7 +455,7 @@ impl ContactContainer {
 
     /// `ChContactContainerSMC::IntLoadResidual_F`: add `c` times the forces of the penalty contacts to the system
     /// residual `r`. The compiled `ConstraintsFbLoadForces` does nothing but print that it is obsolete
-    /// (ChContactContainerSMC.cpp:216-218); this call is its replacement.
+    /// (ChContactContainerSMC.cpp:209-211); this call is its replacement.
     pub fn load_residual_f(
         &self,
         system: &System,
