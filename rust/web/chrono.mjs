@@ -22848,45 +22848,47 @@ export async function lineSegmentFrame(source, start, end) {
         rotation: [0, 1, 2].map(i => Array.from(out.subarray(3 + 3 * i, 6 + 3 * i))) };
 }
 
+// One piece of a ChLinePath as the numbers of the Wasm piece decoder.
+function encodeLinePiece(piece) {
+    const data = new Float64Array(13);
+    check(piece && typeof piece === "object");
+    const { type, duration = 1 } = piece;
+    check(Number.isFinite(duration) && duration > 0);
+    if (type === "segment") {
+        data.set([0, duration, ...vector(piece.start), ...vector(piece.end)]);
+    } else if (type === "bspline") {
+        const { degree, points, knots, closed = false } = piece;
+        check(Number.isInteger(degree) && degree >= 1 && degree <= 128 && typeof closed === "boolean");
+        check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
+        const n = points.length;
+        check(knots === undefined || knots?.length === n + degree + 1);
+        const row = new Float64Array(13 + n * 3 + (knots?.length ?? 0));
+        row.set([2, duration, degree, n, Number(knots !== undefined), Number(closed)]);
+        for (let i = 0; i < n; i++) row.set(vector(points[i]), 13 + 3 * i);
+        if (knots !== undefined) {
+            check(Array.from(knots).every(Number.isFinite));
+            row.set(knots, 13 + 3 * n);
+        }
+        return row;
+    } else {
+        check(type === "arc");
+        const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1, degrees = false,
+            angle1 = degrees ? 360 : 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
+        check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
+            radius > 0 && typeof counterclockwise === "boolean");
+        const scale = degrees ? Math.PI / 180 : 1;
+        // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
+        const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
+        data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
+            radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
+    }
+    return data;
+}
+
 // The pieces of a ChLinePath as the numbers of the Wasm piece decoder.
 function linePathData(pieces) {
     check(Array.isArray(pieces) && pieces.length >= 1 && pieces.length <= 100_000);
-    function encode(piece) {
-        const data = new Float64Array(13);
-        check(piece && typeof piece === "object");
-        const { type, duration = 1 } = piece;
-        check(Number.isFinite(duration) && duration > 0);
-        if (type === "segment") {
-            data.set([0, duration, ...vector(piece.start), ...vector(piece.end)]);
-        } else if (type === "bspline") {
-            const { degree, points, knots, closed = false } = piece;
-            check(Number.isInteger(degree) && degree >= 1 && degree <= 128 && typeof closed === "boolean");
-            check(Array.isArray(points) && points.length > degree && points.length <= 1_000_000);
-            const n = points.length;
-            check(knots === undefined || knots?.length === n + degree + 1);
-            const row = new Float64Array(13 + n * 3 + (knots?.length ?? 0));
-            row.set([2, duration, degree, n, Number(knots !== undefined), Number(closed)]);
-            for (let i = 0; i < n; i++) row.set(vector(points[i]), 13 + 3 * i);
-            if (knots !== undefined) {
-                check(Array.from(knots).every(Number.isFinite));
-                row.set(knots, 13 + 3 * n);
-            }
-            return row;
-        } else {
-            check(type === "arc");
-            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1, degrees = false,
-                angle1 = degrees ? 360 : 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
-            check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
-                radius > 0 && typeof counterclockwise === "boolean");
-            const scale = degrees ? Math.PI / 180 : 1;
-            // CSYSNULL, the zero quaternion of the default ChLineArc, maps p to -p.
-            const csysNull = rotation?.length === 4 && Array.from(rotation).every(x => x === 0);
-            data.set([1, duration, ...vector(center), ...(csysNull ? [0, 0, 0, 0] : vehicleRotation(rotation)),
-                radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
-        }
-        return data;
-    }
-    const rows = Array.from(pieces, encode);
+    const rows = Array.from(pieces, encodeLinePiece);
     const data = new Float64Array(rows.reduce((sum, row) => sum + row.length, 0));
     let offset = 0;
     for (const row of rows) {
@@ -22929,7 +22931,7 @@ export async function createLinePath(source, { pieces, closed = false, compiledQ
         durations: () => Array.from(geometryResult(wasm, wasm.line_path_durations())),
         insert(i, piece) {
             check(validIndex(i));
-            writeVectors(wasm, wasm.mesh_values, encode(piece));
+            writeVectors(wasm, wasm.mesh_values, encodeLinePiece(piece));
             check(wasm.line_path_insert(i));
         },
         erase(i) {
