@@ -1,4 +1,4 @@
-OPEN: two questions of lane fsi-rest2 (the work goes on with the defaults)
+ANSWERED: both defaults accepted (LEAD.md, fsi-rest2)
 
 The session `Mothership` is not reachable by name from this session, so this file is the only copy.
 
