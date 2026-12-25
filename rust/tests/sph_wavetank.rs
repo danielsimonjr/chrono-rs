@@ -477,6 +477,18 @@ fn relocated_markers_lose_their_state() {
             assert_eq!(b.rho_pres_mu[i], [1000., 0., 1e-3, 0.]);
         }
     }
+    // SPHShift takes the particles and leaves the walls.
+    let mut s = before.clone();
+    assert!(!s.shift_particles(nan, false) && s.state() == before.state());
+    assert!(s.shift_particles(Vec3::new(0.1, 0., -0.2), false));
+    let b = s.state();
+    for i in 0..nf {
+        assert_eq!(b.position[i], a.position[i] + Vec3::new(0.1, 0., -0.2));
+        assert_eq!(b.velocity[i], Vec3::ZERO);
+        assert_eq!(b.rho_pres_mu[i], [1000., 0., 1e-3, -1.]);
+    }
+    assert_eq!(b.position[nf..], a.position[nf..]);
+    assert_eq!(b.rho_pres_mu[nf..], a.rho_pres_mu[nf..]);
     // The lowest layer (25 particles) moves to the grid points 6..=10, 0..=4 of layer 7.
     let mut s = before.clone();
     let (low, high) = (Vec3::new(-1., -1., -0.05), Vec3::new(1., 1., 0.05));

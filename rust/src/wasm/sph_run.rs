@@ -1149,6 +1149,17 @@ pub extern "C" fn sph_run_shift_walls(x: f64, y: f64, z: f64, quirks: bool) -> i
     moved.unwrap_or(-1)
 }
 
+/// `SPHShift` (`System::shift_particles`): move the fluid particles of the current run by (x, y, z)
+/// (m). Returns 1, or -1 with the system unchanged.
+#[no_mangle]
+pub extern "C" fn sph_run_shift_particles(x: f64, y: f64, z: f64, quirks: bool) -> i32 {
+    let moved = RUN.with_borrow_mut(|slot| {
+        let (s, ..) = slot.as_mut()?;
+        s.shift_particles(Vec3::new(x, y, z), quirks).then_some(1)
+    });
+    moved.unwrap_or(-1)
+}
+
 /// `SPHMoveAABB2AABB` (`System::move_particles`) with 13 values of the input block
 /// (`mesh_values`): the source box (m), the destination box (grid indices) and the spacing (m).
 /// Returns the number of moved particles, or -1 with the system unchanged.

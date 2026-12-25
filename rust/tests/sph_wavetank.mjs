@@ -206,6 +206,17 @@ shifted.markers.slice(first.fluid, first.fluid + first.wall).forEach((m, i) => {
     assert.deepEqual(state(m), [1000, 0, 1e-3, 0]);
 });
 assert.deepEqual(shifted.markers.slice(0, first.fluid), first.markers.slice(0, first.fluid));
+// SPHShift takes the particles and leaves the walls; the way back puts them on their old places.
+assert.throws(() => run.shiftParticles([0, Infinity, 0]));
+assert.deepEqual(run.state(), shifted);
+run.shiftParticles([0.5, 0, 0.25]);
+const lifted = run.state();
+lifted.markers.slice(0, first.fluid).forEach((m, i) => {
+    all(m.position, first.markers[i].position.map((x, k) => x + [0.5, 0, 0.25][k]), "shift");
+    assert.deepEqual([state(m), m.velocity], [[1000, 0, 1e-3, -1], [0, 0, 0]]);
+});
+assert.deepEqual(lifted.markers.slice(first.fluid), shifted.markers.slice(first.fluid));
+run.shiftParticles([-0.5, 0, -0.25]);
 const low = first.markers.slice(0, first.fluid).filter(m => m.position[2] < 0.05).length;
 assert.equal(run.moveParticles({ min: [-1, -1, -0.05], max: [1, 1, 0.05] }, { min: [6, 0, 7], max: [10, 4, 7] }, 0.1), low);
 run.state().markers.slice(0, low).forEach((m, k) => {

@@ -8058,6 +8058,11 @@ function sphRunHandle(wasm, markers) {
             check(typeof compiledQuirks === "boolean");
             check(wasm.sph_run_shift_walls(...vector(shift), compiledQuirks) === 1);
         },
+        // SPHShift: the same for every fluid particle; the walls stay.
+        shiftParticles(shift, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            check(wasm.sph_run_shift_particles(...vector(shift), compiledQuirks) === 1);
+        },
         // SPHMoveAABB2AABB: the particles inside the box { min, max } (m) move to the grid points of `dest` ({ min, max } in
         // grid indices) at `spacing` (m), lose their state and come first. Returns their number.
         moveParticles({ min, max }, dest, spacing, { compiledQuirks = false } = {}) {

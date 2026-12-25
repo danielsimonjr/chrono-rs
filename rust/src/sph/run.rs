@@ -831,8 +831,27 @@ impl System {
     /// [Self::move_patch] does; the computational domain stays. False, with the system unchanged,
     /// for a value that is not finite.
     pub fn shift_walls(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
-        let walls = self.num_fluid..self.num_fluid + self.num_wall;
-        let mut at = self.state.position[walls.clone()].iter();
+        self.shift_range(
+            self.num_fluid..self.num_fluid + self.num_wall,
+            shift,
+            compiled_quirks,
+        )
+    }
+
+    /// `ChFsiProblemSPH::SPHShift`: move every fluid particle by `shift` (m), otherwise as
+    /// [Self::shift_walls].
+    pub fn shift_particles(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
+        self.shift_range(0..self.num_fluid, shift, compiled_quirks)
+    }
+
+    // SphParticleRelocator::Shift of the markers in `range`.
+    fn shift_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        shift: Vec3,
+        compiled_quirks: bool,
+    ) -> bool {
+        let mut at = self.state.position[range.clone()].iter();
         if !at.all(|&p| (p + shift).is_finite()) {
             return false;
         }
