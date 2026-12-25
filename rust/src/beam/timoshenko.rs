@@ -4,7 +4,14 @@
 //! The caller supplies the displacement in the corotated element frame.
 //! Consistent mass includes all couplings in the centerline mass law.
 //! Lumped mass uses the Rayleigh end blocks scaled by half the length.
-use crate::{dense::Cholesky, linear::CsrMatrix, mbd_matrix::Matrix, quadrature::GaussLegendre};
+use crate::{
+    beam::euler::Load,
+    dense::Cholesky,
+    linear::CsrMatrix,
+    math::{Quat, Vec3},
+    mbd_matrix::Matrix,
+    quadrature::GaussLegendre,
+};
 use std::array::from_fn;
 
 mod corotation;
@@ -350,6 +357,70 @@ impl Element {
                 strain,
                 wrench,
             })
+    }
+}
+
+impl Station {
+    /// `EvaluateSectionStrain` with one output vector: the extension, then the curvatures about Y and Z in 1/m, all at
+    /// the elastic center. The compiled body is empty ("To be completed") and leaves its argument unchanged.
+    pub fn axial_bending(&self) -> [f64; 3] {
+        [self.strain[0], self.strain[4], self.strain[5]]
+    }
+
+    /// The station with its wrench turned by `turn`, [`Response::imposed_turn`] of an element with an imposed rotation:
+    /// `EvaluateSectionForceTorque` gives force and torque in the axes computed from the nodes.
+    pub fn turned(mut self, turn: Quat) -> Self {
+        let [a, b, c, d, e, f] = self.wrench;
+        let force = turn.rotate(Vec3::new(a, b, c));
+        let torque = turn.rotate(Vec3::new(d, e, f));
+        self.wrench = [force.x, force.y, force.z, torque.x, torque.y, torque.z];
+        self
+    }
+}
+
+/// Generalized loads of a wrench on a [`Element`], for a quadrature over the beam.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointLoad {
+    /// Force and torque at the two nodes, in the axes of the wrench.
+    pub ends: [Load; 2],
+    /// Determinant of the line coordinate, `L / 2` in m.
+    pub jacobian: f64,
+    /// The one of the volume coordinates, `L / 8` in m.
+    pub volume_jacobian: f64,
+}
+
+impl Element {
+    /// `ComputeNF`: the generalized loads `N(eta)^T F` of a wrench at `eta` in `[-1, 1]`, as in the base class
+    /// `ChElementBeamTaperedTimoshenko`. The compiled override of the FPM class ignores `eta`, evaluates the shape
+    /// functions at the two ends instead and copies the first six of the twelve products to both nodes, so the
+    /// first node takes the whole wrench and the second one none; `compiled_quirks` selects that result.
+    pub fn point_load(&self, eta: f64, load: Load, compiled_quirks: bool) -> Option<PointLoad> {
+        if !(-1. ..=1.).contains(&eta) || !load.force.is_finite() || !load.torque.is_finite() {
+            return None;
+        }
+        let (f, t) = (load.force, load.torque);
+        let wrench = [f.x, f.y, f.z, t.x, t.y, t.z];
+        let project = |eta: f64| {
+            let (k, _, _) = self.laws(eta)?;
+            let (n, _) = shapes(self.length, eta, k)?;
+            Some(n.transpose().apply(wrench))
+        };
+        let q: [f64; 12] = if compiled_quirks {
+            let (a, b) = (project(-1.)?, project(1.)?);
+            from_fn(|i| if i < 6 { a[i] } else { b[i - 6] })
+        } else {
+            project(eta)?
+        };
+        let vector = |i: usize| Vec3::new(q[i], q[i + 1], q[i + 2]);
+        let jacobian = self.length / 2.;
+        q.iter().all(|x| x.is_finite()).then_some(PointLoad {
+            ends: [0, 6].map(|i| Load {
+                force: vector(i),
+                torque: vector(i + 3),
+            }),
+            jacobian,
+            volume_jacobian: jacobian / 4.,
+        })
     }
 }
 

@@ -48,6 +48,15 @@ pub extern "C" fn ancf_cable_element_create() -> bool {
     true
 }
 
+/// `SetRestLength` of the element made by `ancf_cable_element_create`, in m.
+#[no_mangle]
+pub extern "C" fn ancf_cable_element_rest_length(length: f64) -> bool {
+    ELEMENT.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|e| BeamElement::set_rest_length(e, length))
+    })
+}
+
 // Each query reads its vectors from DATA and writes its result there.
 fn query(
     e: Option<&CableElement>,

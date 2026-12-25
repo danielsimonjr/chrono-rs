@@ -1,6 +1,9 @@
 use super::DATA;
 use crate::{
-    beam::timoshenko::{Binding, Damping, Element, Lumping, MassReference, Section},
+    beam::{
+        euler::Load,
+        timoshenko::{Binding, Damping, Element, Lumping, MassReference, Section},
+    },
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix,
@@ -121,12 +124,21 @@ pub extern "C" fn tapered_station(eta: f64) -> usize {
     ELEMENT.with_borrow(|slot| {
         DATA.with_borrow_mut(|data| {
             let Some(element) = slot else { return 0 };
-            let Ok(local) = data.as_slice().try_into() else {
+            // Local displacements, then the optional turn of an imposed rotation.
+            let Some((&local, turn)) = data.split_first_chunk::<12>() else {
                 return 0;
             };
-            let Some(s) = element.station(eta, local) else {
+            let turn = match turn {
+                [] => None,
+                [_, _, _, _] if (rotation(turn).norm() - 1.).abs() <= 1e-10 => Some(rotation(turn)),
+                _ => return 0,
+            };
+            let Some(mut s) = element.station(eta, local) else {
                 return 0;
             };
+            if let Some(turn) = turn {
+                s = s.turned(turn);
+            }
             data.clear();
             for matrix in [s.stiffness, s.damping, s.mass] {
                 data.extend_from_slice(matrix.0.as_flattened());
@@ -137,6 +149,35 @@ pub extern "C" fn tapered_station(eta: f64) -> usize {
             data.extend(s.displacement);
             data.extend(s.strain);
             data.extend(s.wrench);
+            data.len()
+        })
+    })
+}
+
+/// `ComputeNF` at `eta` for the wrench in DATA: the two nodal loads, then the line and the volume Jacobian. `quirks`
+/// selects the compiled result.
+#[no_mangle]
+pub extern "C" fn tapered_point_load(eta: f64, quirks: u32) -> usize {
+    ELEMENT.with_borrow(|slot| {
+        let Some(element) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            if data.len() != 6 || quirks > 1 {
+                return 0;
+            }
+            let load = Load {
+                force: vector(data),
+                torque: vector(&data[3..]),
+            };
+            let Some(result) = element.point_load(eta, load, quirks == 1) else {
+                return 0;
+            };
+            data.clear();
+            for end in result.ends {
+                for v in [end.force, end.torque] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+            }
+            data.extend([result.jacobian, result.volume_jacobian]);
             data.len()
         })
     })
@@ -222,9 +263,12 @@ pub extern "C" fn tapered_response(lumped: usize, corotate: usize) -> usize {
             return 0;
         };
         DATA.with_borrow_mut(|data| {
-            if data.len() != 66 {
-                return 0;
-            }
+            // 66 values, then an imposed rotation and the axes it turns.
+            let imposed = match data.get(66..) {
+                Some([]) => None,
+                Some(q @ [_, _, _, _, _, _, _, _]) => Some((rotation(q), rotation(&q[4..]))),
+                _ => return 0,
+            };
             let inertia = |i| Lumping {
                 center: [data[i], data[i + 1]],
                 artificial_inertia: data[i + 2],
@@ -235,9 +279,12 @@ pub extern "C" fn tapered_response(lumped: usize, corotate: usize) -> usize {
                 lumped_mass: lumped == 1,
                 inertia: [inertia(60usize), inertia(63)],
             };
-            let Some(beam) = element.bind([pose(data), pose(&data[7..])], binding) else {
+            let Some(mut beam) = element.bind([pose(data), pose(&data[7..])], binding) else {
                 return 0;
             };
+            if !beam.set_imposed_rotation(imposed) {
+                return 0;
+            }
             let Some(response) = beam.response([motion(&data[22..]), motion(&data[41..])]) else {
                 return 0;
             };
@@ -254,6 +301,8 @@ pub extern "C" fn tapered_response(lumped: usize, corotate: usize) -> usize {
                 }
             }
             data.push(response.tension);
+            let q = response.imposed_turn;
+            data.extend([q.w, q.x, q.y, q.z]);
             data.len()
         })
     })

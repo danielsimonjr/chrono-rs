@@ -425,9 +425,38 @@ impl CableElement {
         (q[2] - q[0]).norm_squared().sqrt()
     }
 
-    /// Rest length in m (`GetRestLength`).
+    /// Distance between the two end points of the reference coordinates in m.
+    pub fn reference_length(&self) -> f64 {
+        Self::current_length(self.reference)
+    }
+
+    /// Rest length in m (`GetRestLength`): the reference length, or the one of
+    /// [`CableElement::set_rest_length`].
     pub fn rest_length(&self) -> f64 {
         self.element.length
+    }
+
+    /// Set the rest length in m (`SetRestLength`), for example for a cable that is stretched when it is built. The
+    /// strains and the shape functions use it. The mass and gravity terms and the reference force that
+    /// [`CableElement::internal_forces`] subtracts keep the values of the reference coordinates, as compiled. Returns
+    /// false, with the element unchanged, for a length that is not positive and finite or whose stiffness overflows.
+    pub fn set_rest_length(&mut self, length: f64) -> bool {
+        let s = &self.section;
+        let axial = s.young * s.area * length;
+        let bending = s.young * s.inertia * length;
+        // The second derivatives divide by the square of the length.
+        let square = length * length;
+        if !(length > 0.
+            && [length, square, axial, bending]
+                .iter()
+                .all(|x| x.is_normal()))
+        {
+            return false;
+        }
+        self.element.length = length;
+        self.element.axial = axial;
+        self.element.bending = bending;
+        true
     }
 
     /// Whether strain-rate damping is active.
@@ -545,8 +574,7 @@ impl CableElement {
         if self.compiled_quirks {
             return Some(incoming);
         }
-        let l = self.rest_length();
-        let strains = |q: [Vec3; 4]| -> Option<(f64, f64, Vec3)> {
+        let strains = |q: [Vec3; 4], l: f64| -> Option<(f64, f64, Vec3)> {
             let rx = interpolate(q, cable_shape_derivatives(xi, l));
             let rxx = interpolate(q, cable_shape_derivatives2(xi, l));
             let speed = rx.norm_squared().sqrt();
@@ -554,7 +582,10 @@ impl CableElement {
             let curvature = rotation.conjugate().rotate(rx.cross(rxx)) / speed.powf(3.);
             Some((0.5 * (rx.norm_squared() - 1.), speed, curvature))
         };
-        let ((e, speed, k), (e0, _, k0)) = (strains(q)?, strains(self.reference)?);
+        let ((e, speed, k), (e0, _, k0)) = (
+            strains(q, self.rest_length())?,
+            strains(self.reference, self.reference_length())?,
+        );
         let s = &self.section;
         let force = Vec3::new(s.young * s.area * (e - e0) * speed, 0., 0.);
         let bending = (k - k0) * (s.young * s.inertia / speed);

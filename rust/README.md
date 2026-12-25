@@ -212,6 +212,25 @@ beam.sectionDisplacement(x, [0.5, 0, 0]);  // { displacement, rotation } from th
 - `EvaluateSectionStrain` and `EvaluateSectionForceTorque` of the beams 3243 and 3333 are documented dummies and return their arguments.
 - `fea-ancf-queries.csv` replays 95 rows natively and in Wasm: frames within 2.2e-16, nodal masses within 7.3e-15, the checkpoint block within 1.1e-12 (relative above 1).
 
+### Imposed axes, rest length and section queries of the beams
+
+`beam::euler::Motion`, `beam::timoshenko::Corotated`, `beam::cosserat::iga::Iga` and `beam::ancf::CableElement` cover the settings of `ChElementBeam`.
+
+```js
+const frame = await createEulerFrame(source, { nodes, members });
+frame.setNodes(states);                     // positions, quaternions, velocities and local angular velocities
+frame.setImposedRotation(0, [w, x, y, z]);  // the axes stop following the nodes; clearImposedRotation(0) undoes it
+frame.setRestLength(1, 1.02 * length);      // m; the member is then compressed
+frame.memberProperties(0);                  // { section, restLength, imposedRotation }
+frame.sectionStrain(0, 0.25);               // [extension, curvature Y, curvature Z]
+```
+
+- An imposed rotation turns the axes that the element had before it. The section forces stay in the axes computed from the nodes, as in C++.
+- `SetRestLength` is documented for beams that are compressed when they are built. The compiled Euler beam changes its length only and never builds its stiffness again, so no force results (ChElementBeam.h:65, ChElementBeamEuler.cpp:463). The default agrees with a compiled element that was built at the new length; `compiled_quirks` gives the compiled result. The cable of C++ already works as documented.
+- `ComputeNF` of the tapered FPM beam ignores the abscissa and gives the whole load to the first node (ChElementBeamTaperedTimoshenkoFPM.cpp:428). The default is `N(U)^T F`, as in its base class.
+- `EvaluateSectionStrain` of the Euler, FPM and IGA beams and `EvaluateSectionDisplacement` and `EvaluateSectionForceTorque` of the IGA beam have empty bodies in C++; the port returns the documented values.
+- `fea-beam-queries.csv` replays 65 rows natively and in Wasm: internal forces within 2.0e-11 N (up to 535 N), section forces within 2.6e-11, tangents within 1.2e-12, IGA strains within 4.5e-16.
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.

@@ -452,6 +452,132 @@ pub extern "C" fn euler_member_frames(id: usize) -> usize {
     })
 }
 
+/// Section and settings of a member: EA, GJ, E Iyy, E Izz, rotation, centroid (Y, Z), shear center (Y, Z), mass per
+/// length, polar inertia per length, mass center (Y, Z), Rayleigh alpha and beta, rest length, then the imposed rotation
+/// (zeros without one) and the transverse inertias per length (absent for those of the polar inertia). Returns the
+/// number of values, zero for an unknown member.
+#[no_mangle]
+pub extern "C" fn euler_member_properties(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(m) = slot.as_ref() else { return 0 };
+        let (Some(s), Some(length)) = (m.member_section(id), m.rest_length(id)) else {
+            return 0;
+        };
+        let (p, mass) = (s.placement, s.mass);
+        let q = m.imposed_rotation(id).unwrap_or(Quat::new(0., 0., 0., 0.));
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([s.ea, s.gj, s.eiy, s.eiz, p.rotation]);
+            data.extend(p.centroid.into_iter().chain(p.shear_center));
+            data.extend([mass.mass_per_length, mass.polar_inertia_per_length]);
+            data.extend(mass.mass_center);
+            data.extend([s.alpha, s.beta, length, q.w, q.x, q.y, q.z]);
+            data.extend(mass.transverse_inertia_per_length.into_iter().flatten());
+            data.len()
+        })
+    })
+}
+
+/// `SetRestLength` of a member; `quirks` selects the compiled result.
+#[no_mangle]
+pub extern "C" fn euler_set_rest_length(id: usize, length: f64, quirks: u32) -> bool {
+    quirks <= 1
+        && BEAM.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|m| m.set_rest_length(id, length, quirks == 1))
+        })
+}
+
+/// `SetImposedRotation` with the quaternion (w, x, y, z), or `ClearImposedRotation` with four zeros.
+#[no_mangle]
+pub extern "C" fn euler_set_imposed_rotation(id: usize, w: f64, x: f64, y: f64, z: f64) -> bool {
+    let rotation = ([w, x, y, z] != [0.; 4]).then(|| Quat::new(w, x, y, z));
+    BEAM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|m| m.set_imposed_rotation(id, rotation))
+    })
+}
+
+/// Put every node at the position, quaternion, velocity and local angular velocity in DATA (13 values each).
+#[no_mangle]
+pub extern "C" fn euler_set_nodes() -> bool {
+    BEAM.with_borrow_mut(|slot| {
+        let Some(motion) = slot else { return false };
+        DATA.with_borrow(|data| {
+            let (rows, []) = data.as_chunks::<13>() else {
+                return false;
+            };
+            if rows.len() != motion.nodes().len() {
+                return false;
+            }
+            let nodes: Vec<_> = rows
+                .iter()
+                .map(|&[x, y, z, w, i, j, k, vx, vy, vz, wx, wy, wz]| {
+                    (
+                        Frame {
+                            position: Vec3::new(x, y, z),
+                            rotation: Quat::new(w, i, j, k),
+                        },
+                        Vec3::new(vx, vy, vz),
+                        Vec3::new(wx, wy, wz),
+                    )
+                })
+                .collect();
+            motion.set_nodes(&nodes)
+        })
+    })
+}
+
+/// `EvaluateSectionStrain` at `eta`: extension and curvatures about Y and Z. With `quirks` the vector in DATA, which the
+/// compiled body leaves unchanged.
+#[no_mangle]
+pub extern "C" fn euler_section_strain(id: usize, eta: f64, quirks: u32) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(motion) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            let &[x, y, z] = data.as_slice() else {
+                return 0;
+            };
+            let strain = match quirks {
+                0 => motion.section_strain(id, eta),
+                1 => motion.compiled_section_strain(id, eta, Vec3::new(x, y, z)),
+                _ => None,
+            };
+            let Some(v) = strain else { return 0 };
+            data.clear();
+            data.extend(xyz(v));
+            data.len()
+        })
+    })
+}
+
+/// `ComputeNF` of a volume at (u, v, w) for the wrench in DATA: the two nodal loads, then the Jacobian.
+#[no_mangle]
+pub extern "C" fn euler_volume_load(id: usize, u: f64, v: f64, w: f64) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(motion) = slot else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            let &[x, y, z, a, b, c] = data.as_slice() else {
+                return 0;
+            };
+            let load = Load {
+                force: Vec3::new(x, y, z),
+                torque: Vec3::new(a, b, c),
+            };
+            let Some((ends, jacobian)) = motion.volume_load(id, [u, v, w], load) else {
+                return 0;
+            };
+            data.clear();
+            for end in ends {
+                data.extend(xyz(end.force));
+                data.extend(xyz(end.torque));
+            }
+            data.push(jacobian);
+            data.len()
+        })
+    })
+}
+
 fn init(offset: bool) -> bool {
     let Some(motion) = DATA.with_borrow(|data| create(data, offset)) else {
         return false;

@@ -10217,6 +10217,15 @@ export async function createIgaBeam(source, definition) {
         const points = Array.from({length:count}, () => ({strain: read(6), stress: read(6)}));
         return {loads, points};
     }
+    function sectionAt(nodes, eta) {
+        check(Number.isFinite(eta));
+        writeVectors(wasm, wasm.mesh_values, encode(nodes, true));
+        const d = geometryResult(wasm, wasm.iga_section(eta));
+        check(d.length === 19 || d.length === 25);
+        const at = (i, n = 3) => Array.from(d.subarray(i, i+n));
+        return {frame: {position: at(0), rotation: at(3, 4)}, displacement: {displacement: at(7), rotationVector: at(10)},
+            strain: at(13, 6), wrench: d.length === 25 ? {force: at(19), torque: at(22)} : null};
+    }
     return {
         length: info[0], mass: info[1], integrationPoints: count, knots: Array.from(info.subarray(3)),
         nodalMass: info[1]/n,
@@ -10248,6 +10257,28 @@ export async function createIgaBeam(source, definition) {
             const data = geometryResult(wasm, wasm.iga_krm(stiffness,damping,mass,delta,flags));
             check(data.length === 36*n*n);
             return data;
+        },
+        // Position and rotation of the section at eta in [-1, 1].
+        sectionFrame: (nodes, eta) => sectionAt(nodes, eta).frame,
+        // World displacement and rotation vector of the section from the reference configuration.
+        sectionDisplacement: (nodes, eta) => sectionAt(nodes, eta).displacement,
+        // Extension and curvatures about Y and Z; the six strains (with shears and twist) in `all`.
+        sectionStrain(nodes, eta) {
+            const all = sectionAt(nodes, eta).strain;
+            return {strain: [all[0], all[4], all[5]], all};
+        },
+        // Elastic force and torque in section axes; not for a span with plasticity.
+        sectionForceTorque(nodes, eta) {
+            const {wrench} = sectionAt(nodes, eta);
+            check(wrench !== null);
+            return wrench;
+        },
+        // Stiffness and damping matrices in rows and the mass per length of the section.
+        sectionLaw() {
+            const d = geometryResult(wasm, wasm.iga_section_law());
+            check(d.length === 73);
+            const rows = k => Array.from({length: 6}, (_, i) => Array.from(d.subarray(k+6*i, k+6*i+6)));
+            return {stiffness: rows(0), damping: rows(36), massPerLength: d[72]};
         },
         trial(nodes) { return evaluate(nodes, 0); },
         advance(nodes) { return evaluate(nodes, 1); },
@@ -37650,17 +37681,25 @@ export async function createCableElement(source) {
             // The instance holds one element: make this one again when another
             // element of the same instance has replaced it.
             const token = {};
-            const own = (...args) => {
-                if (active !== token) {
-                    writeVectors(wasm, wasm.mesh_values, ...input);
-                    check(wasm.ancf_cable_element_create());
-                    active = token;
-                }
-                return query(...args);
+            let length;
+            const select = () => {
+                if (active === token) return;
+                writeVectors(wasm, wasm.mesh_values, ...input);
+                check(wasm.ancf_cable_element_create());
+                active = token;
+                if (length !== undefined) check(wasm.ancf_cable_element_rest_length(length));
             };
+            const own = (...args) => (select(), query(...args));
             const info = own(0, []);
             return {
-                restLength: info[0],
+                get restLength() { return own(0, [])[0]; },
+                // Rest length in m for the strains; mass, gravity and the reference force stay those of the reference.
+                setRestLength(value) {
+                    check(Number.isFinite(value));
+                    select();
+                    check(wasm.ancf_cable_element_rest_length(value));
+                    length = value;
+                },
                 usesDamping: info[1] === 1,
                 mass: Array.from(info.slice(2, 146)),
                 // ChElementBeam::GetMass, in kg.
@@ -38078,6 +38117,67 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
         // Chrono projects the components directly, without a frame rotation.
         pointLoad(element, eta, load) { return project(element, eta, load, 0); },
         distributedLoad(element, perUnitLength) { return project(element, 0, perUnitLength, 1); },
+        // ComputeNF of a volume at [u, v, w]: the two nodal loads and the Jacobian L/8 in m.
+        volumeLoad(element, uvw, load) {
+            const [u, v, w] = vector(uvw);
+            location(element, u);
+            writeVectors(wasm, wasm.mesh_values, wrench(load));
+            const data = geometryResult(wasm, wasm.euler_volume_load(element, u, v, w));
+            return {loads: [0, 6].map(i => beamWrench(data, i)), jacobian: data[12]};
+        },
+        // Section as in the input of a generic member, rest length in m and imposed rotation (null without one).
+        // massPerLength is GetDensity.
+        memberProperties(element) {
+            location(element, 0);
+            const d = geometryResult(wasm, wasm.euler_member_properties(element));
+            check(d.length === 20 || d.length === 23);
+            const imposed = Array.from(d.subarray(16, 20));
+            const transverse = d.length === 23 ? {transverseInertiaPerLength: Array.from(d.subarray(20))} : {};
+            return {section: {ea: d[0], gj: d[1], eiy: d[2], eiz: d[3], rotation: d[4], centroid: [d[5], d[6]],
+                shearCenter: [d[7], d[8]], massPerLength: d[9], polarInertiaPerLength: d[10],
+                massCenter: [d[11], d[12]], alpha: d[13], beta: d[14], ...transverse}, restLength: d[15],
+                imposedRotation: imposed.some(x => x !== 0) ? imposed : null};
+        },
+        // The stiffness, the mass and the undeformed length follow the new rest length. The compiled class builds none
+        // of its matrices again, so no force results: compiledQuirks.
+        setRestLength(element, length, {compiledQuirks = false} = {}) {
+            location(element, 0);
+            check(Number.isFinite(length) && typeof compiledQuirks === "boolean");
+            check(wasm.euler_set_rest_length(element, length, Number(compiledQuirks)));
+        },
+        // World rotation [w, x, y, z] of the element axes from the last state without an imposed rotation.
+        setImposedRotation(element, rotation) {
+            location(element, 0);
+            check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+            const q = Array.from(rotation, Number);
+            check(q.every(Number.isFinite) && q.some(x => x !== 0));
+            check(wasm.euler_set_imposed_rotation(element, ...q));
+        },
+        clearImposedRotation(element) {
+            location(element, 0);
+            check(wasm.euler_set_imposed_rotation(element, 0, 0, 0, 0));
+        },
+        // Put all nodes at new states {position, rotation, velocity, spin (local)}. Not for a frame with hinges.
+        setNodes(nodes) {
+            check(Array.isArray(nodes) && nodes.length === count);
+            const input = nodes.flatMap(node => {
+                check(node && typeof node === "object");
+                const {position, rotation, velocity = [0, 0, 0], spin = [0, 0, 0], ...rest} = node;
+                check(Object.keys(rest).length === 0);
+                check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+                return [...vector(position), ...Array.from(rotation, Number), ...vector(velocity), ...vector(spin)];
+            });
+            writeVectors(wasm, wasm.mesh_values, input);
+            check(wasm.euler_set_nodes());
+        },
+        // Extension and curvatures (1/m) about the principal axes Y and Z at the elastic center. The compiled method is
+        // empty: with compiledQuirks the result is `incoming`.
+        sectionStrain(element, eta, {compiledQuirks = false, incoming = [0, 0, 0]} = {}) {
+            location(element, eta);
+            check(typeof compiledQuirks === "boolean");
+            writeVectors(wasm, wasm.mesh_values, vector(incoming));
+            return Array.from(geometryResult(wasm, wasm.euler_section_strain(element, eta, Number(compiledQuirks))));
+        },
         step(dt, gravity = [0, 0, -9.81], loads = []) {
             return advance(dt, [], gravity, loads);
         },
@@ -38652,7 +38752,15 @@ export async function createTaperedTimoshenko(source, definition) {
         // are world vectors. End moments are local, forces are world vectors.
         response(reference,nodes,options={}) {
             object(options);
-            const {offsets = [[1,0,0,0],[1,0,0,0]], corotate = true, ...unknown} = options;
+            // imposed: {rotation, free}, a world rotation and the axes it turns (SetImposedRotation).
+            const {offsets = [[1,0,0,0],[1,0,0,0]], corotate = true, imposed, ...unknown} = options;
+            const axes = [];
+            if (imposed !== undefined) {
+                object(imposed);
+                const {rotation, free, ...rest} = imposed;
+                check(!Object.keys(rest).length);
+                axes.push(...vehicleRotation(rotation),...vehicleRotation(free));
+            }
             check(!Object.keys(unknown).length && typeof corotate === "boolean");
             check([reference,nodes,offsets].every(v => Array.isArray(v) && v.length === 2));
             check(typeof wasm.tapered_response === "function");
@@ -38663,17 +38771,31 @@ export async function createTaperedTimoshenko(source, definition) {
             };
             writeVectors(wasm,wasm.mesh_values,...pose(reference[0]),...pose(reference[1]),
                 vehicleRotation(offsets[0]),vehicleRotation(offsets[1]),
-                ...motionFields(nodes[0]),...motionFields(nodes[1]),lumping);
+                ...motionFields(nodes[0]),...motionFields(nodes[1]),lumping,axes);
             const x = geometryResult(wasm,wasm.tapered_response(+lumpedMass,+corotate));
-            check(x.length === 57);
+            check(x.length === 61);
             const field = (i,size=3) => Array.from(x.subarray(i,i+size));
             const load = i => ({force:field(i),torque:field(i+3)});
             return {referenceRotation:field(0,4),rotation:field(4,4),displacement:field(8,12),
-                velocity:field(20,12),acceleration:field(32,12),internal:[load(44),load(50)],tension:x[56]};
+                velocity:field(20,12),acceleration:field(32,12),internal:[load(44),load(50)],tension:x[56],
+                imposedTurn:field(57,4)};
         },
-        station(eta, displacement = Array(12).fill(0)) {
+        // ComputeNF of a wrench {force, torque}: the documented loads N(eta)^T F, or with compiledQuirks those of the
+        // compiled class, which ignores eta and gives everything to the first node.
+        pointLoad(eta, load, {compiledQuirks = false} = {}) {
+            object(load);
+            const {force = [0,0,0], torque = [0,0,0], ...rest} = load;
+            check(!Object.keys(rest).length && Number.isFinite(eta) && typeof compiledQuirks === "boolean");
+            writeVectors(wasm,wasm.mesh_values,vector(force),vector(torque));
+            const data = geometryResult(wasm,wasm.tapered_point_load(eta,Number(compiledQuirks)));
+            check(data.length === 14);
+            return {loads:[0,6].map(i => beamWrench(data,i)), jacobian:data[12], volumeJacobian:data[13]};
+        },
+        // imposedTurn of a response with an imposed rotation turns the wrench to the axes computed from the nodes.
+        station(eta, displacement = Array(12).fill(0), imposedTurn) {
             check(Number.isFinite(eta));
-            writeVectors(wasm,wasm.mesh_values,cosseratValues(displacement,12));
+            writeVectors(wasm,wasm.mesh_values,cosseratValues(displacement,12),
+                imposedTurn === undefined ? [] : vehicleRotation(imposedTurn));
             const data = geometryResult(wasm,wasm.tapered_station(eta));
             check(data.length === 270);
             return {
@@ -38681,6 +38803,8 @@ export async function createTaperedTimoshenko(source, definition) {
                 shape:rows(data,108,6,12), strainShape:rows(data,180,6,12),
                 displacement:Array.from(data.subarray(252,258)),
                 strain:Array.from(data.subarray(258,264)),
+                // EvaluateSectionStrain with one vector: extension, curvatures about Y and Z.
+                axialBending:[data[258],data[262],data[263]],
                 wrench:Array.from(data.subarray(264,270)),
             };
         },

@@ -185,5 +185,5 @@ assert.deepEqual(uniform.response(rest,pulled),response);
 const packet = [...frames[0].slice(3,63),0,0,.002,0,0,.002];
 write(packet);
 assert.equal(raw.tapered_response(0,2),0);
-assert.equal(raw.tapered_response(0,1),57);
+assert.equal(raw.tapered_response(0,1),61);
 assert.equal(raw.tapered_response(0,1),0);

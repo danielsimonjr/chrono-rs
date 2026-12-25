@@ -18,6 +18,7 @@ mod hinge;
 pub use hinge::{
     Hinge, HingeEnd, HingeSpring, HingeSpringJacobians, HingeSpringState, HingeState, OffsetHinge,
 };
+mod member;
 mod recovery;
 pub use recovery::Station;
 
@@ -119,7 +120,8 @@ pub enum MemberSection {
 }
 
 /// End rotations relative to the builder frame, setup axes from the
-/// original nodal Y directions, and current element axes in world space.
+/// original nodal Y directions, and the element axes computed from the nodes
+/// (`GetAbsoluteRotation`), also under an imposed rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MemberFrames {
     pub ends: [Quat; 2],
@@ -154,8 +156,12 @@ impl Default for MemberOptions {
     }
 }
 
+#[derive(Clone)]
 struct Element {
     options: MemberOptions,
+    // The rotation of `Motion::set_imposed_rotation` and the axes it
+    // turns: those of the last state before it was imposed.
+    imposed: Option<[Quat; 2]>,
     ids: [usize; 2],
     ends: [Quat; 2],
     reference: Quat,
@@ -174,6 +180,9 @@ struct Response {
     displacement: [Vec3; 4],
     internal: [Load; 2],
     tension: f64,
+    // Axes computed from the nodes. They differ from `frames[0]` only
+    // under an imposed rotation.
+    nodal: Quat,
 }
 
 fn positive(x: f64) -> bool {
@@ -280,6 +289,42 @@ fn mul(row: &[f64; 12], x: &[Vec3; 4]) -> f64 {
         .sum()
 }
 
+// Element matrices that depend on the section and the rest length only.
+struct Operators {
+    k: Matrix12,
+    geometric: Matrix12,
+    mass: [[f64; 6]; 6],
+}
+
+impl Operators {
+    fn new(section: &GenericSection, length: f64) -> Option<Self> {
+        let beam = Beam {
+            a: 0,
+            b: 1,
+            up: Vec3::Y,
+            ea: section.ea,
+            gj: section.gj,
+            eiy: section.eiy,
+            eiz: section.eiz,
+        };
+        let k = beam.stiffness(
+            Basis {
+                length,
+                x: Vec3::X,
+                y: Vec3::Y,
+                z: Vec3::Z,
+            },
+            section.placement,
+        );
+        let geometric = geometric(length, section.placement.shear_center);
+        let mass = section.mass.sectional_mass(AXES, length / 2.).ok()?;
+        ((0..6).all(|i| positive(mass[i][i]))
+            && (0..12).all(|i| positive(k[i][i]))
+            && k.iter().chain(&geometric).flatten().all(|x| x.is_finite()))
+        .then_some(Self { k, geometric, mass })
+    }
+}
+
 impl Element {
     fn new(all: &[State], member: Member, chain: bool) -> Option<Self> {
         let ids = member.nodes;
@@ -304,16 +349,6 @@ impl Element {
         {
             return None;
         }
-        let beam = Beam {
-            a: ids[0],
-            b: ids[1],
-            up: member.up,
-            ea: section.ea,
-            gj: section.gj,
-            eiy: section.eiy,
-            eiz: section.eiz,
-        };
-
         let length = (nodes[1].position - nodes[0].position).norm();
         if !positive(length) {
             return None;
@@ -342,24 +377,10 @@ impl Element {
         };
         let inv = reference.conjugate();
         let rest = from_fn(|i| inv.rotate(nodes[i].position));
-        let k = beam.stiffness(
-            Basis {
-                length,
-                x: Vec3::X,
-                y: Vec3::Y,
-                z: Vec3::Z,
-            },
-            section.placement,
-        );
-        let geometric = geometric(length, section.placement.shear_center);
-        let mass = section.mass.sectional_mass(AXES, length / 2.).ok()?;
-        if !(0..6).all(|i| positive(mass[i][i]))
-            || !k.iter().chain(&geometric).flatten().all(|x| x.is_finite())
-        {
-            return None;
-        }
+        let Operators { k, geometric, mass } = Operators::new(&section, length)?;
         Some(Self {
             options: MemberOptions::default(),
+            imposed: None,
             ids,
             ends,
             reference,
@@ -381,7 +402,7 @@ impl Element {
                 .rotate(self.ends[i].conjugate().rotate(Vec3::Y))
         };
         let chord = nodes[1].position - nodes[0].position;
-        let q = if self.options.corotate {
+        let nodal = if self.options.corotate {
             frame(chord, y(0) + y(1))?
         } else {
             if !chord.norm_squared().is_normal() {
@@ -389,7 +410,11 @@ impl Element {
             }
             self.reference
         };
-        self.response_in_frame(nodes, q)
+        let q = self.imposed.map_or(nodal, |[turn, free]| turn * free);
+        Some(Response {
+            nodal,
+            ..self.response_in_frame(nodes, q)?
+        })
     }
 
     fn response_in_frame(&self, nodes: [State; 2], q: Quat) -> Option<Response> {
@@ -451,6 +476,7 @@ impl Element {
             displacement,
             internal,
             tension,
+            nodal: q,
         })
     }
 
@@ -709,7 +735,7 @@ impl Motion {
         Some(MemberFrames {
             ends: e.ends,
             reference: e.reference,
-            current: self.responses[element].frames[0],
+            current: self.responses[element].nodal,
         })
     }
 
