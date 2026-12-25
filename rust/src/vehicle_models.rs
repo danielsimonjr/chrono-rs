@@ -116,7 +116,7 @@ pub mod trucks;
 /// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
 /// where the class contradicts its documentation: [json] leaves it out and
 /// [compiled_json] puts it in place of the row of the same key.
-const TABLES: [&str; 30] = [
+const TABLES: [&str; 31] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -145,6 +145,7 @@ const TABLES: [&str; 30] = [
     include_str!("vehicle_models/citybus.tsv"),
     include_str!("vehicle_models/man.tsv"),
     include_str!("vehicle_models/man-vehicles.tsv"),
+    include_str!("vehicle_models/man-visual.tsv"),
     include_str!("vehicle_models/cars3-visual.tsv"),
     include_str!("vehicle_models/cars3-vehicles.tsv"),
 ];
@@ -426,7 +427,7 @@ pub const MAX_PLOT_NAME: usize = 4096;
 /// The classes document a file in the output folder and the tire
 /// characteristics as its content. With `compiled_quirks` the result is that of
 /// the compiled classes: some leave out the separator after the folder
-/// (`HMMWV_TMsimpleTire`, `BMW_E90_TMsimpleTireFront` and `BMW_E90_TMsimpleTireRear`), so
+/// (`HMMWV_TMsimpleTire`, `BMW_E90_TMsimpleTireFront`, `BMW_E90_TMsimpleTireRear` and `MAN_TMsimpleTire`), so
 /// that the file lands beside the folder, ChTMeasyTire writes an empty file and ChTMsimpleTire leaves a
 /// quote open (see [crate::wheel::TMeasyModel::plot_script]). `None` for a
 /// class without plots in the table and for a folder or name above

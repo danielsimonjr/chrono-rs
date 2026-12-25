@@ -26,13 +26,15 @@ const MEASURED = [
     [9.2e-07, 1.8e-07, 1.6e-04, 2.4e-02, 9.7e-02, 2.8e-01, 1.6e-01, 2.0e+00, 2.7e-02],
     [1.4e-07, 8.4e-08, 6.6e-06, 1.6e-04, 3.5e-04, 1.7e-03, 3.4e-04, 2.3e-02, 2.5e-05],
     [7.1e-07, 2.0e-07, 7.0e-05, 1.4e-02, 5.1e-02, 5.5e-02, 4.1e-02, 1.1e+00, 1.0e-02],
+    [3.9e-08, 2.0e-08, 4.8e-06, 1.0e-03, 7.4e-04, 1.3e-03, 2.1e-04, 9.6e-03, 6.0e-05],
 ];
 const MARGIN = 4;
 const simple = { engine: "simple", speed: 4, wheelSpeeds: [6, 6.5, 7, 7.5], brakeLocking: true,
     aerodynamicDrag: [0.5, 50, 1.2] };
 const VARIANTS = [["MAN_5t", {}], ["MAN_7t", {}], ["MAN_7t", { drive: "awd6" }], ["MAN_10t", {}],
     ["MAN_10t", { drive: "awd8" }], ["MAN_5t", { brake: "shafts" }], ["MAN_10t", { drive: "awd8", brake: "shafts" }],
-    ["MAN_5t", simple]];
+    ["MAN_5t", simple],
+    ["MAN_5t", { contactMethod: "smc", tireStepSize: 2e-4, tireCollision: "envelope" }]];
 const inputs = t => ({
     throttle: t < 0.1 || t > 1.15 ? 0 : Math.min(1, (t - 0.1) / 0.2),
     steering: t > 0.3 && t < 0.8 ? 0.6 * Math.sin(2 * Math.PI * (t - 0.3)) : 0,
@@ -45,6 +47,8 @@ async function scene(name, options) {
     system.world.setBbContactSettings({ maxIterations: 4096 });
     system.world.setMaxPenetrationRecoverySpeed(0.6);
     system.world.resetWheelTerrain(0, Math.fround(0.9));
+    // A wrapper in a given system keeps the contact law of that system.
+    if (options.contactMethod === "smc") system.world.setSmc();
     const car = system.addVehicleModel(name, { position: [1, 2, 0.65],
         rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)], compiledQuirks: true, ...options });
     // Without contacts the compiled brakes apply the command of the last step.
@@ -58,7 +62,7 @@ for (const [variant, [name, options]] of VARIANTS.entries()) {
     const { system, car } = await scene(name, options);
     const [mass, , , axles, nb, ns, motors] = rows(variant, 0)[0];
     const starts = rows(variant, 1), ends = rows(variant, 2);
-    assert.equal(starts.length, variant === 7 ? 7 : 9);
+    assert.equal(starts.length, { 7: 7, 8: 6 }[variant] ?? 9);
     assert.equal(ends.length, starts.length);
     assert.equal(car.axles, axles);
     assert.deepEqual([car.wheels.length, car.brakes.length, car.actuators.length], [2 * axles, 2 * axles, motors]);
@@ -178,6 +182,8 @@ console.log(`models man wrapper: ${compared} values, largest errors`, largest.ma
     for (const [name, options] of [["MAN_7t", { wheelSpeeds: [1, 1, 1, 1] }], ["MAN_10t", { wheelSpeeds: Array(6).fill(1) }],
         ["MAN_5t", { drive: "awd6" }], ["MAN_7t", { drive: "awd8" }], ["MAN_5t", { tire: "pac02" }],
         ["MAN_5t", { tire: "rigid" }], ["MAN_10t", { wheelSpeeds: Array(10).fill(1) }],
+        ["MAN_5t", { tireCollision: "envelop" }], ["MAN_5t", { tireStepSize: NaN }],
+        // This world has the NSC law.
         ["MAN_5t", { compiledQuirks: 1 }], ["MAN_5t", { contactMethod: "smc" }], ["MAN_5t", { chassisCollision: "mesh" }]]) {
         assert.throws(() => system.addVehicleModel(name, options), RangeError, JSON.stringify([name, options]));
     }

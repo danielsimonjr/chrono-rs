@@ -1,0 +1,16 @@
+man	MAN_5t_Chassis	Visualization|Mesh	s	MAN/meshes/MAN_5t_chassis.obj
+man	MAN_5t_Chassis	Visualization|Primitives[]|Type	s	BOX
+man	MAN_5t_Chassis	Visualization|Primitives[]|Location	v	0,0,0.10000000000000001
+man	MAN_5t_Chassis	Visualization|Primitives[]|Orientation	v	1,0,0,0
+man	MAN_5t_Chassis	Visualization|Primitives[]|Dimensions	v	1,0.5,0.20000000000000001
+man	MAN_7t_Chassis	Visualization|Mesh	s	MAN/meshes/MAN_7t_chassis.obj
+man	MAN_7t_Chassis	Visualization|Primitives[]|Type	s	BOX
+man	MAN_7t_Chassis	Visualization|Primitives[]|Location	v	0,0,0.10000000000000001
+man	MAN_7t_Chassis	Visualization|Primitives[]|Orientation	v	1,0,0,0
+man	MAN_7t_Chassis	Visualization|Primitives[]|Dimensions	v	1,0.5,0.20000000000000001
+man	MAN_10t_Chassis	Visualization|Mesh	s	MAN/meshes/MAN_10t_chassis.obj
+man	MAN_10t_Chassis	Visualization|Primitives[]|Type	s	BOX
+man	MAN_10t_Chassis	Visualization|Primitives[]|Location	v	0,0,0.10000000000000001
+man	MAN_10t_Chassis	Visualization|Primitives[]|Orientation	v	1,0,0,0
+man	MAN_10t_Chassis	Visualization|Primitives[]|Dimensions	v	1,0.5,0.20000000000000001
+man	MAN_5t_Wheel	Visualization|Mesh Filename	s	MAN/meshes/MAN_rim.obj

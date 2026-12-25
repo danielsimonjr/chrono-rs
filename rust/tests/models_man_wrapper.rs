@@ -3,8 +3,9 @@
 //! (src/tests/rust/models-man-wrapper.sh, models-man-wrapper.csv: the format
 //! stands there): two, three and four axles, the 4WD shaft driveline and the
 //! 6WD and 8WD analytical ones, one and two steering mechanisms, simple and
-//! shaft brakes, simple-map and simple engines, initial speeds, brake locking
-//! and aerodynamic drag.
+//! shaft brakes, simple-map and simple engines, initial speeds, brake locking,
+//! aerodynamic drag, and the tire step, the envelope
+//! sampling and SMC contact.
 //!
 //! The replay restarts from the compiled state of the start row of each window
 //! (every body, shaft, tire history, the brake commands, the powertrain, the
@@ -25,10 +26,10 @@ use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{contact_material::ContactMethod, BbContactSettings, System},
     powertrain::PowertrainQueries,
     shaft::{checkpoint::Train, SetpointState},
-    terrain::Terrain,
+    terrain::{DiscMethod, Terrain},
     vehicle_core::DriverCommands,
     vehicle_models::wrapper::{
         BrakeType, DriveKind, EngineKind, ModelError, ModelVehicle, TireKind, TransmissionKind,
@@ -44,7 +45,7 @@ const WINDOW: usize = 20;
 /// (m), rotation, speed (m/s), spindle speeds (rad/s), motor speed (rad/s),
 /// motorshaft torque (N·m), motorshaft speed (rad/s), driveshaft torque (N·m)
 /// and driveshaft speed (rad/s).
-const MEASURED: [[f64; 9]; 8] = [
+const MEASURED: [[f64; 9]; 9] = [
     [
         1.2e-06, 1.9e-07, 1.9e-04, 4.1e-02, 2.1e-01, 1.3e-01, 2.1e-01, 9.3e-01, 3.2e-02,
     ],
@@ -68,6 +69,9 @@ const MEASURED: [[f64; 9]; 8] = [
     ],
     [
         7.1e-07, 2.0e-07, 7.0e-05, 1.4e-02, 5.1e-02, 5.5e-02, 4.1e-02, 1.1e+00, 1.0e-02,
+    ],
+    [
+        3.9e-08, 2.0e-08, 4.8e-06, 1.0e-03, 7.4e-04, 1.3e-03, 2.1e-04, 9.6e-03, 6.0e-05,
     ],
 ];
 /// The factor of the bounds over [MEASURED].
@@ -99,6 +103,11 @@ fn model(variant: usize) -> VehicleModel {
         assert!(m.set_init_wheel_ang_vels(&[6., 6.5, 7., 7.5]));
         m.enable_brake_locking(true);
         assert!(m.set_aerodynamic_drag(0.5, 50., 1.2));
+    }
+    if variant == 8 {
+        m.set_contact_method(ContactMethod::Smc);
+        assert!(m.set_tire_step_size(2e-4));
+        m.set_tire_collision_type(DiscMethod::Envelope);
     }
     m.set_compiled_quirks(true);
     m
@@ -375,7 +384,14 @@ fn replay(variant: usize) {
     let base = scene(variant);
     let l = layout(variant, &base);
     let count = rows(variant, 1).len();
-    assert_eq!(count, if variant == 7 { 7 } else { 9 });
+    assert_eq!(
+        count,
+        match variant {
+            7 => 7,
+            8 => 6,
+            _ => 9,
+        }
+    );
     assert_eq!(rows(variant, 2).len(), count);
     let mut worst = [0f64; 9];
     for k in 0..count {
@@ -432,6 +448,45 @@ fn man_5t_with_the_simple_engine_matches_the_compiled_wrapper() {
     replay(7);
 }
 
+#[test]
+fn man_5t_with_the_tire_options_matches_the_compiled_wrapper() {
+    let m = scene(8);
+    assert_eq!(m.world.contact_method(), Some(ContactMethod::Smc));
+    assert_eq!(scene(0).world.contact_method(), Some(ContactMethod::Nsc));
+    replay(8);
+}
+
+/// The steering onset of variant 8 (window 2): with the tire step of the system or with a single contact point the
+/// result leaves the bounds.
+#[test]
+fn the_tire_options_change_the_replay() {
+    let base = scene(8);
+    let l = layout(8, &base);
+    for (step, method) in [
+        (None, DiscMethod::Envelope),
+        (Some(2e-4), DiscMethod::Single),
+    ] {
+        let mut other = base.clone();
+        for id in base.vehicle.wheels() {
+            assert_eq!(base.world.tire_step(id), Some(Some(2e-4)));
+            assert!(other.world.set_tire_step(id, step));
+            assert!(other.world.set_wheel_disc_method(id, method));
+        }
+        let ratios: Vec<Vec<f64>> = (0..6)
+            .map(|k| {
+                let e = window(&other, &l, 8, k);
+                e.iter()
+                    .zip(MEASURED[8])
+                    .map(|(e, m)| e / (MARGIN * m))
+                    .collect()
+            })
+            .collect();
+        let most = ratios.iter().flatten().fold(0., |m: f64, r| m.max(*r));
+        eprintln!("{step:?} {method:?}: {most:.1} bounds {ratios:.1?}");
+        assert!(most > 2., "{step:?} {method:?}: {most}");
+    }
+}
+
 /// The state after Initialize against the first state row, before any
 /// restart: masses, axle and steering counts, every body and shaft. The
 /// position bound is that of [layout]; velocities and speeds agree to 1e-12
@@ -439,7 +494,7 @@ fn man_5t_with_the_simple_engine_matches_the_compiled_wrapper() {
 #[test]
 fn the_initial_state_matches_the_compiled_wrapper() {
     let mut worst = 0f64;
-    for variant in 0..8 {
+    for variant in 0..9 {
         let m = scene(variant);
         let l = layout(variant, &m);
         assert_eq!(m.vehicle.axle_count(), l.axles);

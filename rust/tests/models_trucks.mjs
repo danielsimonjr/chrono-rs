@@ -137,8 +137,8 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     const built = [];
     for (const r of configs) {
         const name = ["Duro", "U401"][r[0]], options = sets[r[1]];
-        // TMeasy without a tire step and TMsimple, the class of "pac02" too.
-        if (name === "U401" && [1, 2, 16].includes(r[1])) {
+        // TMeasy, also with a tire step and brake locking, and TMsimple, the class of "pac02" too.
+        if (name === "U401" && [1, 2, 11, 16].includes(r[1])) {
             const own = await createShaftCoupledSystem(module);
             const car = own.addVehicleModel(name, options);
             assert.deepEqual(car.brakes, [null, null, null, null]);
@@ -149,7 +149,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
         }
         assert.throws(() => sim.addVehicleModel(name, options), RangeError, `${name} option set ${r[1]}`);
     }
-    assert.deepEqual(built, [1, 2, 16]);
+    assert.deepEqual(built, [1, 2, 11, 16]);
     assert.equal(sim.world.addBody(), 0);
 }
 

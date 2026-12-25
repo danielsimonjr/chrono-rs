@@ -35,7 +35,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
-    terrain::Terrain,
+    terrain::{DiscMethod, Terrain},
     vehicle_core::DriverCommands,
     vehicle_models::{
         self,
@@ -218,6 +218,57 @@ fn hmmwv_reduced_matches_the_compiled_wrapper() {
     eprintln!("largest errors {:?}", &worst[2..]);
 }
 
+/// The contact method, the tire step and the tire collision type reach the system and every tire. A given system keeps
+/// its contact law, since HMMWV.cpp passes `m_contactMethod` only to the vehicle that makes its own system.
+#[test]
+fn the_contact_and_tire_options_reach_the_system() {
+    for name in [
+        "HMMWV_Full",
+        "HMMWV_Reduced",
+        "Cherokee",
+        "U401",
+        "MAN_7t",
+        "MAN_10t",
+    ] {
+        contact_and_tire_options(name);
+    }
+}
+
+fn contact_and_tire_options(name: &str) {
+    let mut model = VehicleModel::new(name).unwrap();
+    model.set_tire_type(TireKind::TMeasy);
+    let plain = model.initialize().unwrap();
+    let wheels = 2 * plain.vehicle.axle_count();
+    model.set_contact_method(ContactMethod::Smc);
+    assert!(model.set_tire_step_size(1e-4) && !model.set_tire_step_size(f64::NAN));
+    for method in [
+        DiscMethod::Single,
+        DiscMethod::FourPoints,
+        DiscMethod::Envelope,
+    ] {
+        model.set_tire_collision_type(method);
+        let own = model.initialize().unwrap();
+        assert_eq!(own.world.contact_method(), Some(ContactMethod::Smc));
+        assert_eq!(own.vehicle.wheels().count(), wheels, "{name}");
+        for wheel in own.vehicle.wheels() {
+            assert_eq!(own.world.tire_step(wheel), Some(Some(1e-4)));
+            assert_eq!(own.world.wheel_disc_method(wheel), Some(method));
+        }
+    }
+    for wheel in plain.vehicle.wheels() {
+        assert_eq!(plain.world.tire_step(wheel), Some(None));
+        let method = plain.world.wheel_disc_method(wheel);
+        assert_eq!(method, Some(DiscMethod::Single));
+    }
+    assert_eq!(plain.world.contact_method(), Some(ContactMethod::Nsc));
+    let mut given = System::new(-9.81 * Vec3::Z);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    model
+        .initialize_in(&mut given, &mut train, &mut links)
+        .unwrap();
+    assert_eq!(given.contact_method(), Some(ContactMethod::Nsc));
+}
+
 #[test]
 fn refused_options_leave_the_system_unchanged() {
     let mut model = VehicleModel::new("HMMWV_Full").unwrap();
@@ -242,13 +293,6 @@ fn refused_options_leave_the_system_unchanged() {
     let refused = |m: &VehicleModel, w: &mut System, t: &mut Train, l: &mut Couplings| {
         m.initialize_in(w, t, l).err()
     };
-    model.set_contact_method(ContactMethod::Smc);
-    let error = refused(&model, &mut world, &mut train, &mut links);
-    assert_eq!(error, Some(ModelError::Unsupported("SMC contact")));
-    model.set_contact_method(ContactMethod::Nsc);
-    assert!(model.set_tire_step_size(1e-4));
-    assert!(refused(&model, &mut world, &mut train, &mut links).is_some());
-    assert!(model.set_tire_step_size(-1.));
     // A shaft and a simple part do not make a powertrain of the port.
     model.set_engine_type(EngineKind::SimpleMap);
     let error = refused(&model, &mut world, &mut train, &mut links);

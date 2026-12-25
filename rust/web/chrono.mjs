@@ -15199,11 +15199,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
         // "manualShafts"), drive ("fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"), brake ("simple",
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
-        // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
-        // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and right of every axle),
-        // aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking and compiledQuirks (start and lock the
+        // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc": it must be the law of this world, which
+        // world.setSmc selects, since a wrapper keeps the law of a given system), chassisFixed, tirePressure (Pa),
+        // tireStepSize (s, the interval of the bristle states; not positive takes the system step), tireCollision
+        // ("singlePoint", "fourPoints", "envelope"), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and
+        // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking and compiledQuirks (start and lock the
         // brakes as the compiled classes do). drive "awd6" is SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of
-        // MAN_10t. The tires are fitted; options that the port does not build yet throw.
+        // MAN_10t. The tires are fitted; options that the port does not build yet throw. The handle has visualShapes
+        // beside the calls of addSyncedWheeledVehicle.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
             check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
@@ -15218,6 +15221,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     "manualShafts"]],
                 tire: ["tire", ["rigid", "rigidMesh", "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf",
                     "ancfLumped", "reissner"]],
+                tireCollision: ["tireCollision", ["singlePoint", "fourPoints", "envelope"]],
             };
             const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
                 rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
@@ -15240,7 +15244,29 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 }
             }
             writeText(wasm, fields.join("\0"));
-            return syncedVehicle(wasm.vehicle_model_add());
+            const car = syncedVehicle(wasm.vehicle_model_add());
+            // SetChassisVisualizationType, SetSuspensionVisualizationType, SetSteeringVisualizationType,
+            // SetWheelVisualizationType and SetTireVisualizationType with "none" (the default), "primitives", "mesh" or
+            // "collision", as the shapes that the vehicle then shows: { bodies: [{ part, body, type, position, rotation,
+            // radius | size | height | file }], links: [{ part, type: "tsda" or "distance", id, coil }] }. part is
+            // "chassis", "suspension", "steering", "wheel" or "tire"; type is "sphere", "box" (size in m), "cylinder"
+            // (along Z, radius and height in m) or "mesh" (file in the vehicle data folder); a pose is in body axes from
+            // the center of mass, for the chassis in its reference frame; coil is { radius, resolution, turns } or null
+            // for a segment. Call it before the first step. Throws for data that the model tables do not hold: at
+            // present only the MAN models have chassis shapes and rim meshes.
+            car.visualShapes = (types = {}) => {
+                check(types && typeof types === "object");
+                const parts = ["chassis", "suspension", "steering", "wheel", "tire"];
+                const names = ["none", "primitives", "mesh", "collision"];
+                check(Object.entries(types).every(([k, v]) => parts.includes(k) && names.includes(v)));
+                writeText(wasm, fields.join("\0"));
+                const n = wasm.vehicle_model_visuals(...parts.map(k => names.indexOf(types[k] ?? "none")));
+                check(n > 0);
+                const { bodies, links } = JSON.parse(pathString(wasm, n));
+                const named = list => list.map(s => ({ ...s, part: parts[s.part] }));
+                return { bodies: named(bodies), links: named(links) };
+            };
+            return car;
         },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");

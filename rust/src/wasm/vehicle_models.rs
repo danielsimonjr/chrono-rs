@@ -235,14 +235,16 @@ pub extern "C" fn vehicle_model_plot(compiled_quirks: bool) -> i32 {
 /// map, 2 simple), `transmission` (0 automatic shafts, 1 automatic simple
 /// map, 2 automatic simple CVT, 3 manual shafts), `tire` (0 rigid, 1 rigid
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
-/// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
+/// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `tireCollision` (0
+/// single point, 1 four points, 2 envelope), `position` (x, y,
 /// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (rad/s,
 /// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0
 /// or 1) and `quirks` (0 or 1: [VehicleModel::set_compiled_quirks]). Lists are
 /// comma-separated. DATA receives the values of `wheeled_sync_add`. Returns
 /// their number, or 0 with the system unchanged for an unknown name or option,
-/// a value that the setter refuses, an option that the port does not build yet
-/// or while the bodies of an installed vehicle are in the world.
+/// a `contact` that is not the contact law of the shared world, a value that
+/// the setter refuses, an option that the port does not build yet or while the
+/// bodies of an installed vehicle are in the world.
 ///
 /// [VehicleModel::set_compiled_quirks]: crate::vehicle_models::wrapper::VehicleModel::set_compiled_quirks
 #[no_mangle]
@@ -251,9 +253,117 @@ pub extern "C" fn vehicle_model_add() -> usize {
     else {
         return 0;
     };
+    let given = INPUT.with_borrow(|bytes| {
+        let mut fields = bytes.split(|b| *b == 0).skip(1);
+        fields.any(|f| f.starts_with(b"contact="))
+    });
     super::wheeled_sync::install(|world, train, links| {
+        if given && world.contact_method() != Some(model.options().contact_method) {
+            return None;
+        }
         model.initialize_in(world, train, links).ok()
     })
+}
+
+/// [VehicleModel::visual_shapes] of the vehicle that [vehicle_model_add]
+/// built with the same INPUT, for a visualization type (0 none, 1 primitives,
+/// 2 mesh, 3 collision) of the chassis, suspensions, steering mechanisms,
+/// wheels and tires. Replaces INPUT with JSON and returns its length in bytes:
+/// `{"bodies":[...],"links":[...]}`. A shape of a body has `part` (0 chassis,
+/// 1 suspension, 2 steering, 3 wheel, 4 tire), `body`, `type` ("sphere",
+/// "box", "cylinder" or "mesh"), `position` and `rotation` in the body, and
+/// `radius`, `height`, `size` or `file`; a link has `part`, `type` ("tsda" or
+/// "distance"), `id` and `coil` (radius, resolution and turns, or null for a
+/// segment). -1, with INPUT unchanged, for a code above 3, without that
+/// vehicle and for data that the descriptions do not hold.
+///
+/// [VehicleModel::visual_shapes]: crate::vehicle_models::wrapper::VehicleModel::visual_shapes
+#[no_mangle]
+pub extern "C" fn vehicle_model_visuals(
+    chassis: u32,
+    suspension: u32,
+    steering: u32,
+    wheel: u32,
+    tire: u32,
+) -> i32 {
+    let types = (|| {
+        Some(crate::vehicle_models::wrapper::VehicleVisualization {
+            chassis: visualization_type(chassis)?,
+            suspension: visualization_type(suspension)?,
+            steering: visualization_type(steering)?,
+            wheel: visualization_type(wheel)?,
+            tire: visualization_type(tire)?,
+        })
+    })();
+    let Some(types) = types else {
+        return -1;
+    };
+    let Some(model) = INPUT.with_borrow(|bytes| read_model(std::str::from_utf8(bytes).ok()?))
+    else {
+        return -1;
+    };
+    let shapes = super::wheeled_sync::with_vehicle(|car| {
+        super::WORLD.with_borrow(|world| model.visual_shapes(world, car, types).ok())
+    });
+    output(shapes.flatten().map(|s| shapes_json(&s)))
+}
+
+fn visualization_type(code: u32) -> Option<crate::mbs_yaml::utils::VisualizationType> {
+    use crate::mbs_yaml::utils::VisualizationType as V;
+    [V::None, V::Primitives, V::Mesh, V::Collision]
+        .get(code as usize)
+        .copied()
+}
+
+// The JSON of [vehicle_model_visuals].
+fn shapes_json(shapes: &crate::vehicle_models::wrapper::VehicleShapes) -> String {
+    use crate::axle::{LinkShape, VisualLink};
+    use crate::vehicle_core::record::ShapeKind;
+    let bodies = shapes.bodies.iter().map(|s| {
+        let i = &s.item;
+        let (p, q, l) = (i.frame.position, i.frame.rotation, i.lengths);
+        let rest = match i.kind {
+            ShapeKind::Sphere => format!("\"type\":\"sphere\",\"radius\":{:?}", i.radius),
+            ShapeKind::Box => {
+                format!("\"type\":\"box\",\"size\":[{:?},{:?},{:?}]", l.x, l.y, l.z)
+            }
+            ShapeKind::Cylinder => format!(
+                "\"type\":\"cylinder\",\"radius\":{:?},\"height\":{:?}",
+                i.radius, i.height
+            ),
+            _ => format!("\"type\":\"mesh\",\"file\":{}", quoted(i.name.as_deref())),
+        };
+        format!(
+            "{{\"part\":{},\"body\":{},\"position\":[{:?},{:?},{:?}],\"rotation\":[{:?},{:?},{:?},{:?}],{rest}}}",
+            s.part as u8, s.body, p.x, p.y, p.z, q.w, q.x, q.y, q.z
+        )
+    });
+    let links = shapes.links.iter().map(|(part, link)| {
+        let (kind, id, shape) = match link {
+            VisualLink::Tsda(id, shape) => ("tsda", id, shape),
+            VisualLink::Distance(id, shape) => ("distance", id, shape),
+        };
+        let coil = match shape {
+            LinkShape::Segment => "null".to_owned(),
+            LinkShape::Spring {
+                radius,
+                resolution,
+                turns,
+            } => {
+                format!("{{\"radius\":{radius:?},\"resolution\":{resolution},\"turns\":{turns:?}}}")
+            }
+        };
+        format!(
+            "{{\"part\":{},\"type\":\"{kind}\",\"id\":{id},\"coil\":{coil}}}",
+            *part as u8
+        )
+    });
+    let (bodies, links): (Vec<_>, Vec<_>) = (bodies.collect(), links.collect());
+    format!(
+        "{{\"bodies\":[{}],\"links\":[{}]}}",
+        bodies.join(","),
+        links.join(",")
+    )
 }
 
 fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel> {
@@ -345,6 +455,11 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
             }
             "pressure" => numbers.len() == 1 && model.set_tire_pressure(numbers[0]),
             "tireStep" => numbers.len() == 1 && model.set_tire_step_size(numbers[0]),
+            "tireCollision" => {
+                use crate::terrain::DiscMethod as D;
+                model.set_tire_collision_type([D::Single, D::FourPoints, D::Envelope][pick(3)?]);
+                true
+            }
             "speed" => numbers.len() == 1 && model.set_init_fwd_vel(numbers[0]),
             "position" => {
                 let &[x, y, z] = numbers.as_slice() else {

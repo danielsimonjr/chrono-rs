@@ -41,7 +41,7 @@ impl SpindleShape {
 
 /// `utils::ChBodyGeometry::AddVisualizationCylinder` between two points: the frame of
 /// `ChLineSegment::GetFrame` (Z from `a` to `b`, Y suggested as the second axis) and the length.
-fn segment_cylinder(a: Vec3, b: Vec3, radius: f64) -> Option<SpindleShape> {
+pub(crate) fn segment_cylinder(a: Vec3, b: Vec3, radius: f64) -> Option<SpindleShape> {
     let d = b - a;
     let height = d.dot(d).sqrt();
     let [w, u, v] = (d * height.recip()).direction_axes_as_x(Some(Vec3::Y))?;

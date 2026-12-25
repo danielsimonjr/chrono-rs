@@ -22,11 +22,9 @@
 //! What the port does not build yet, [VehicleModel::initialize] refuses with
 //! [ModelError] and leaves the system unchanged: chassis contact shapes
 //! (`SetChassisCollisionType` other than NONE: the descriptions hold no
-//! shapes), SMC contact, rigid and Fiala tires on the wheels of a vehicle
+//! shapes), rigid and Fiala tires on the wheels of a vehicle
 //! (the wheels of [crate::wheeled::WheeledVehicle] take TMeasy and handling
-//! tires), a tire step size other than the step of the system (the port
-//! tires integrate over the system step), a powertrain of a shaft and a
-//! simple part, and `Duro_Vehicle`, whose roll stabilizer
+//! tires), a powertrain of a shaft and a simple part, and `Duro_Vehicle`, whose roll stabilizer
 //! ([super::trucks::install_duro]) the wheeled vehicle does not hold. The
 //! templates of the classes that the options select, not the options, decide
 //! the powertrain and the tire model, since a wrapper may build one class for
@@ -43,16 +41,23 @@ use crate::{
     joints::Solver,
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
-    physics::{contact_material::ContactMethod, BbContactSettings, System},
+    physics::{contact_material::ContactMethod, BbContactSettings, Smc, System},
     powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
+    terrain::DiscMethod,
     vehicle_core::DriverCommands,
     wheel::{HandlingModel, Side, TMeasyModel},
-    wheeled::{ModelVehicleSpec, MultiAxleSpec, VehicleSpec, WheeledVehicle, XwdVehicleSpec},
+    wheeled::{
+        AxleSpec, ModelVehicleSpec, MultiAxleSpec, SteeringSpec, SuspensionSpec, VehicleSpec,
+        WheeledVehicle, XwdVehicleSpec,
+    },
 };
 use std::collections::BTreeMap;
 
 pub use super::BrakeType;
+
+mod visual;
+pub use visual::{VehiclePart, VehicleShape, VehicleShapes, VehicleVisualization};
 
 /// `TireModelType` of ChSubsysDefs.h.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +147,8 @@ pub struct ModelOptions {
     pub tire_pressure: f64,
     /// `SetTireStepSize` in s; not positive means the step of the system.
     pub tire_step_size: f64,
+    /// `SetTireCollisionType`: how each tire samples the terrain.
+    pub tire_collision: DiscMethod,
     /// `SetInitPosition`: the chassis reference frame in the world.
     pub init_position: Frame,
     /// `SetInitFwdVel` in m/s.
@@ -186,6 +193,7 @@ const HMMWV_DEFAULTS: ModelOptions = ModelOptions {
     tire: TireKind::Rigid,
     tire_pressure: 0.,
     tire_step_size: -1.,
+    tire_collision: DiscMethod::Single,
     init_position: Frame {
         position: Vec3::new(0., 0., 1.),
         rotation: Quat::IDENTITY,
@@ -399,7 +407,8 @@ impl VehicleModel {
         &self.options
     }
 
-    /// `SetContactMethod`.
+    /// `SetContactMethod`: the contact law of the system that
+    /// [Self::initialize] makes. A given system keeps its own law, as in C++.
     pub fn set_contact_method(&mut self, method: ContactMethod) {
         self.options.contact_method = method;
     }
@@ -462,6 +471,11 @@ impl VehicleModel {
             self.options.tire_step_size = step;
         }
         ok
+    }
+
+    /// `SetTireCollisionType`: `SINGLE_POINT`, `FOUR_POINTS` or `ENVELOPE`.
+    pub fn set_tire_collision_type(&mut self, collision: DiscMethod) {
+        self.options.tire_collision = collision;
     }
 
     /// `SetInitPosition`; false, unchanged, for a position that is not finite
@@ -572,7 +586,8 @@ impl VehicleModel {
     }
 
     /// `Initialize` of a wrapper constructed without a system: a new [System]
-    /// with gravity -9.81 m/s² along Z, NSC contact, the Barzilai-Borwein
+    /// with gravity -9.81 m/s² along Z, the contact law of
+    /// [Self::set_contact_method], the Barzilai-Borwein
     /// solver with 150 iterations and a contact recovery speed of 0.6 m/s, as
     /// `ChVehicle` sets them; the vehicle on a flat terrain at height 0 with
     /// friction 0.8 until the caller sets [System::wheel_terrain_mut].
@@ -585,6 +600,10 @@ impl VehicleModel {
         };
         if !world.set_bb_contact_settings(settings)
             || !world.set_max_penetration_recovery_speed(Some(0.6))
+        {
+            return Err(ModelError::Invalid);
+        }
+        if self.options.contact_method == ContactMethod::Smc && !world.set_smc(Some(Smc::default()))
         {
             return Err(ModelError::Invalid);
         }
@@ -601,7 +620,8 @@ impl VehicleModel {
 
     /// `Initialize` of a wrapper constructed with a system: the vehicle, its
     /// powertrain and its tires in `world`, `train` and `links`, which stay
-    /// unchanged when the call fails.
+    /// unchanged when the call fails. The contact law of `world` stays: C++
+    /// uses `SetContactMethod` for the system of the vehicle only.
     pub fn initialize_in(
         &self,
         world: &mut System,
@@ -612,12 +632,6 @@ impl VehicleModel {
         let parts = self.parts()?;
         if o.chassis_collision != ChassisCollision::None {
             return Err(ModelError::Unsupported("chassis contact shapes"));
-        }
-        if o.contact_method != ContactMethod::Nsc {
-            return Err(ModelError::Unsupported("SMC contact"));
-        }
-        if o.tire_step_size > 0. {
-            return Err(ModelError::Unsupported("tire step size"));
         }
         if parts.vehicle == "Duro_Vehicle" {
             return Err(ModelError::Unsupported("the roll stabilizer of Duro"));
@@ -667,9 +681,13 @@ impl VehicleModel {
                 Tire::Handling(m) => w.fit_handling(wheel, m.clone(), side),
             };
             fitted.ok_or(ModelError::Invalid)?;
+            let step = (o.tire_step_size > 0.).then_some(o.tire_step_size);
             // ChWheel::Synchronize applies the tire force of the previous
             // Advance.
-            if !w.set_tire_force_lag(wheel, true) {
+            if !w.set_tire_force_lag(wheel, true)
+                || !w.set_wheel_disc_method(wheel, o.tire_collision)
+                || !w.set_tire_step(wheel, step)
+            {
                 return Err(ModelError::Invalid);
             }
         }
@@ -692,9 +710,7 @@ impl VehicleModel {
         Ok(car)
     }
 
-    /// The vehicle of a manifest with the first reader that takes it: two
-    /// axles with hub brakes and a shaft driveline, two axles with another
-    /// brake or driveline, then three or four axles.
+    /// The vehicle of a manifest ([Manifest::read]).
     fn install(
         &self,
         text: &str,
@@ -703,30 +719,39 @@ impl VehicleModel {
         systems: (&mut System, &mut Train, &mut Couplings),
     ) -> Option<WheeledVehicle> {
         type Car = WheeledVehicle;
+        let manifest = Manifest::read(text, files)?;
         let (frame, speed) = (self.options.init_position, self.options.init_fwd_vel);
         let quirks = self.compiled_quirks;
         let four = || self.init_wheel_ang_vels(2)?.try_into().ok();
-        if let Some(spec) = VehicleSpec::from_json(text, files) {
-            Car::install_spinning(&spec, power, systems, frame, speed, four()?, quirks)
-        } else if let Some(spec) = ModelVehicleSpec::from_json(text, files) {
-            Car::install_model(&spec, power, systems, frame, speed, four()?, quirks)
-        } else if let Some(spec) = MultiAxleSpec::from_json(text, files) {
-            let omega = self.init_wheel_ang_vels(spec.axles.len())?;
-            Car::install_multi_axle(&spec, power, systems, frame, speed, &omega, quirks)
-        } else {
-            let spec = XwdVehicleSpec::from_json(text, files)?;
-            let omega = self.init_wheel_ang_vels(spec.axles.len())?;
-            Car::install_xwd(&spec, power, systems, frame, speed, &omega, quirks)
+        match &manifest {
+            Manifest::Two(spec) => {
+                Car::install_spinning(spec, power, systems, frame, speed, four()?, quirks)
+            }
+            Manifest::Model(spec) => {
+                Car::install_model(spec, power, systems, frame, speed, four()?, quirks)
+            }
+            Manifest::Multi(spec) => {
+                let omega = self.init_wheel_ang_vels(spec.axles.len())?;
+                Car::install_multi_axle(spec, power, systems, frame, speed, &omega, quirks)
+            }
+            Manifest::Xwd(spec) => {
+                let omega = self.init_wheel_ang_vels(spec.axles.len())?;
+                Car::install_xwd(spec, power, systems, frame, speed, &omega, quirks)
+            }
         }
     }
 
-    fn tire_model(&self, class: &str) -> Result<Tire, ModelError> {
-        let text = if class == "FEDA_Pac02Tire" {
+    /// The description of a tire class; that of FEDA depends on the pressure.
+    fn tire_json(&self, class: &str) -> Option<String> {
+        if class == "FEDA_Pac02Tire" {
             super::feda::pac02_json(self.options.tire_pressure)
         } else {
             super::json(class)
         }
-        .ok_or(ModelError::Invalid)?;
+    }
+
+    fn tire_model(&self, class: &str) -> Result<Tire, ModelError> {
+        let text = self.tire_json(class).ok_or(ModelError::Invalid)?;
         // The template of the class, not the option, picks the model: a
         // wrapper that falls back to another tire class for an option (as
         // `jeep::Cherokee` builds TMeasy tires for every non-rigid type) is
@@ -744,6 +769,52 @@ impl VehicleModel {
             _ => Err(ModelError::Unsupported(
                 "rigid, Fiala and deformable tires on a vehicle",
             )),
+        }
+    }
+}
+
+/// A vehicle manifest in the reader that takes it.
+enum Manifest {
+    Two(VehicleSpec),
+    Model(ModelVehicleSpec),
+    Multi(MultiAxleSpec),
+    Xwd(XwdVehicleSpec),
+}
+
+impl Manifest {
+    /// The first reader that takes the text: two axles with hub brakes and a
+    /// shaft driveline, two axles with another brake or driveline, then three
+    /// or four axles.
+    fn read(text: &str, files: &BTreeMap<&str, &str>) -> Option<Self> {
+        let two = || VehicleSpec::from_json(text, files).map(Self::Two);
+        let model = || ModelVehicleSpec::from_json(text, files).map(Self::Model);
+        let multi = || MultiAxleSpec::from_json(text, files).map(Self::Multi);
+        let xwd = || XwdVehicleSpec::from_json(text, files).map(Self::Xwd);
+        two().or_else(model).or_else(multi).or_else(xwd)
+    }
+
+    /// The suspension of every axle with its location in the chassis frame.
+    fn suspensions(&self) -> Vec<(&SuspensionSpec, Vec3)> {
+        fn list<B>(axles: &[AxleSpec<B>]) -> Vec<(&SuspensionSpec, Vec3)> {
+            axles.iter().map(|a| (&a.suspension, a.location)).collect()
+        }
+        match self {
+            Self::Two(s) => list(&s.axles),
+            Self::Model(s) => list(&s.axles),
+            Self::Multi(s) => list(&s.axles),
+            Self::Xwd(s) => list(&s.axles),
+        }
+    }
+
+    /// The steering mechanisms with their mounts in the chassis frame.
+    fn steering(&self) -> Vec<(&SteeringSpec, Frame)> {
+        match self {
+            Self::Two(s) => vec![(&s.steering, s.mount)],
+            Self::Model(s) => vec![(&s.steering, s.mount)],
+            Self::Multi(MultiAxleSpec { steering, .. })
+            | Self::Xwd(XwdVehicleSpec { steering, .. }) => {
+                steering.iter().map(|(s, mount)| (s, *mount)).collect()
+            }
         }
     }
 }

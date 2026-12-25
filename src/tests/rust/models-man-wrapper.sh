@@ -7,7 +7,8 @@
 #     defaults (EngineModelType::SIMPLE_MAP, TransmissionModelType::AUTOMATIC_SIMPLE_MAP, BrakeType::SIMPLE);
 #   5 MAN_5t and 6 MAN_10t with SetDriveline8WD, both with BrakeType::SHAFTS;
 #   7 MAN_5t with EngineModelType::SIMPLE, SetInitFwdVel(4), SetInitWheelAngVel(6, 6.5, 7, 7.5), EnableBrakeLocking
-#     and SetAerodynamicDrag(0.5, 50, 1.2).
+#     and SetAerodynamicDrag(0.5, 50, 1.2);
+#   8 MAN_5t with SetContactMethod(SMC), SetTireStepSize(2e-4) and SetTireCollisionType(ENVELOPE).
 # Driver inputs (time t in s): throttle 0 until 0.1 s, then (t - 0.1) / 0.2 up to 1, 0 after 1.15 s; steering
 # 0.6 sin(2 pi (t - 0.3)) from 0.3 s to 0.8 s; braking 0.6 from 1.2 s, 1 from 1.3 s.
 # OUT/man-wrapper.csv, headerless, 17 significant digits. A replay restarts from the state row of each window and takes
@@ -227,6 +228,11 @@ int main(int argc, char** argv) {
         m.SetInitWheelAngVel({6, 6.5, 7, 7.5});
         m.EnableBrakeLocking(true);
         m.SetAerodynamicDrag(0.5, 50, 1.2);
+    });
+    run<MAN_5t>(8, {0, 95, 295, 550, 1140, 1290}, [](MAN_5t& m) {
+        m.SetContactMethod(ChContactMethod::SMC);
+        m.SetTireStepSize(2e-4);
+        m.SetTireCollisionType(ChTire::CollisionType::ENVELOPE);
     });
     std::fclose(csv);
     std::fclose(names);

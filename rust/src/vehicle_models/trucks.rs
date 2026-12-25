@@ -14,6 +14,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
+    terrain::DiscMethod,
     wheeled::{Axle, AxleSpec, ShaftVehicle, ShaftVehicleSpec, SuspensionSpec},
 };
 
@@ -269,6 +270,7 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
     tire: TireKind::Rigid,
     tire_pressure: 0.,
     tire_step_size: -1.,
+    tire_collision: DiscMethod::Single,
     init_position: Frame {
         position: Vec3::new(0., 0., 1.),
         rotation: Quat::IDENTITY,

@@ -43,7 +43,7 @@ const VEHICLE_CHECKPOINT: [u8; 4] = *b"WVCP";
 /// Call `f` with the installed vehicle while its bodies are in its world: a
 /// new world from `reset` or an importer, or a checkpoint restore without
 /// the state of the vehicle, leaves no vehicle.
-fn with_vehicle<T>(f: impl FnOnce(&mut WheeledVehicle) -> T) -> Option<T> {
+pub(super) fn with_vehicle<T>(f: impl FnOnce(&mut WheeledVehicle) -> T) -> Option<T> {
     with_installed(|installed| f(&mut installed.car))
 }
 

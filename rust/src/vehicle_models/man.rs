@@ -16,6 +16,7 @@ use super::wrapper::{
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::contact_material::ContactMethod,
+    terrain::DiscMethod,
 };
 
 /// The defaults of the three constructors.
@@ -31,6 +32,7 @@ const DEFAULTS: ModelOptions = ModelOptions {
     tire: TireKind::TMeasy,
     tire_pressure: 0.,
     tire_step_size: -1.,
+    tire_collision: DiscMethod::Single,
     init_position: Frame {
         position: Vec3::new(0., 0., 1.),
         rotation: Quat::IDENTITY,

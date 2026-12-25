@@ -109,7 +109,7 @@ await replay("HMMWV_Reduced", 2);
     const fixed = s.addVehicleModel("HMMWV_Full", {
         tire: "pac02", chassisFixed: true, speed: 3, aerodynamicDrag: [0.5, 5, 1.2], drive: "awd", brake: "simple",
         steering: "pitmanArm", engine: "shafts", transmission: "automaticShafts", contactMethod: "nsc",
-        chassisCollision: "none", tirePressure: 0, tireStepSize: -1, wheelSpeeds: [0, 0, 0, 0], brakeLocking: false,
+        chassisCollision: "none", tirePressure: 0, tireStepSize: 5e-4, tireCollision: "fourPoints", wheelSpeeds: [0, 0, 0, 0], brakeLocking: false,
         rotation: [1, 0, 0, 0],
     });
     fixed.lockAxleDifferential(1, true);
