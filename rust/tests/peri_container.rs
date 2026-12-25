@@ -251,6 +251,40 @@ fn a_removed_node_loses_its_bonds_and_moves_freely() {
     }
 }
 
+/// A compiled removal counts the bonds that lost their tensile strength in
+/// the last step in its neighbor volume. A removal of another node before it
+/// renumbers the bonds and must not lose them: both orders give one system.
+#[test]
+fn a_removal_keeps_the_fresh_fractures_of_the_other_nodes() {
+    let part = |nodes: Vec<usize>, max_stretch| Part {
+        matter: Matter::Brittle(Material {
+            max_stretch,
+            ..BRITTLE
+        }),
+        nodes,
+        horizon: None,
+    };
+    // Two parts without a common node: the removal in one does not change
+    // the other, only the indices of its bonds.
+    let parts = vec![part((0..9).collect(), 1e30), part((9..18).collect(), 0.002)];
+    let g = Vec3::new(0., 0., -9.81);
+    let mut model = System::new_composite(cloud(true), vec![1.; 18], parts, 1.5, g).unwrap();
+    while model.damage().fractured == 0 {
+        model.step(DT, &[]).unwrap();
+    }
+    let node = model.bonds().iter().find(|b| b.fractured).unwrap().a;
+    let (mut first, mut last) = (model.clone(), model);
+    first.remove_node(1, node, true).unwrap();
+    first.remove_node(0, 4, false).unwrap();
+    last.remove_node(0, 4, false).unwrap();
+    last.remove_node(1, node, true).unwrap();
+    for _ in 0..4 {
+        first.step(DT, &[]).unwrap();
+        last.step(DT, &[]).unwrap();
+        assert_eq!(first.nodes(), last.nodes());
+    }
+}
+
 #[test]
 fn rejected_removals_leave_the_system_unchanged() {
     let mut model = system(3);

@@ -215,13 +215,14 @@ impl System {
             }
             self.damage.broken -= usize::from(bond.broken);
         }
-        self.fresh_breaks.retain_mut(|k| {
-            let before = gone.partition_point(|(g, _)| g < k);
-            let keep = gone.get(before).is_none_or(|(g, _)| g != k);
-            *k -= before;
-            keep
-        });
-        self.fresh_fractures.clear();
+        for fresh in [&mut self.fresh_breaks, &mut self.fresh_fractures] {
+            fresh.retain_mut(|k| {
+                let before = gone.partition_point(|(g, _)| g < k);
+                let keep = gone.get(before).is_none_or(|(g, _)| g != k);
+                *k -= before;
+                keep
+            });
+        }
         let first = self.first_parts();
         self.colliding[i] &= first[i].is_some();
         if let Some(surfaces) = &mut self.surfaces {
