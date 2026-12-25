@@ -19,17 +19,42 @@ const close = (actual, expected) => {
 };
 assert.equal(rows.length, 62);
 for (const r of rows) {
-    if (r[0] > 1 && r[0] !== 3) continue; // ratio-from-radii rows are pure arithmetic, replayed natively.
+    if (r[0] === 2) {
+        // SetTransmissionRatioFromRadii: Ra, Rb, internal, then GetTransmissionRatio. Rb 0 marks the default ratio -1.
+        const train = await createShaftSystem(module);
+        if (r[2] === 0) assert.equal(r[4], -1);
+        else close(train.elasticGearRatio(r[1], r[2], r[3] === 1), r[4]);
+        assert.throws(() => train.elasticGearRatio(r[1], 0, r[3] === 1));
+        for (const bad of [true, "1", null, undefined]) {
+            assert.throws(() => train.elasticGearRatio(bad, 1), RangeError);
+            assert.throws(() => train.elasticGearRatio(1, bad), RangeError);
+        }
+        continue;
+    }
     const train = await createShaftSystem(module);
     const a = train.addShaft({ angle: r[6], speed: r[8] }), b = train.addShaft({ angle: r[7], speed: r[9] });
     if (r[0] === 0) {
-        const torque = train.torsionState(train.addTorsion(a, b, r[1], r[2], r[3])).torque;
+        const id = train.addTorsion(a, b, r[1], r[2], r[3]);
+        const torque = train.torsionState(id).torque;
+        // The C++ getters return the values that were set: exact.
+        assert.deepEqual(train.torsionSettings(id), { shafts: [a, b], stiffness: r[1], damping: r[2], rest: r[3] });
+        assert.throws(() => train.elasticGearSettings(id, 1));
+        if (r[1] > 0) {
+            const quirk = train.addTorsion(a, b, r[1], r[2], r[3], { compiledQuirks: true });
+            assert.deepEqual(train.torsionSettings(quirk), train.torsionSettings(id));
+        }
         close(torque, r[10]);
         close(torque, r[11]);
         close(-torque, r[12]);
     } else if (r[0] === 1) {
         const id = train.addElasticGear(a, b, r[1], r[2], r[4], r[5], r[3]);
         const state = train.elasticGearState(id, r[4]);
+        // Read back through the torsional equivalent: the replay tolerance. Column 14 is the compiled GetGearRadius2.
+        const g = train.elasticGearSettings(id, r[4]);
+        [[g.stiffness, r[1]], [g.damping, r[2]], [g.rest, r[3]], [g.ratio, r[5]], [g.radius1, r[4]], [g.radius2, r[14]]]
+            .forEach(([value, expected]) => close(value, expected));
+        assert.throws(() => train.elasticGearSettings(id, 0));
+        assert.throws(() => train.torsionSettings(id));
         close(state.contactForce, r[10]);
         close(state.torques[0], r[11]);
         close(state.torques[1], r[12]);

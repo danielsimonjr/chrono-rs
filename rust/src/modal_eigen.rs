@@ -10,6 +10,7 @@
 // Tests such as `!(norm > limit)` are meant to fail for a NaN as well.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+mod analysis;
 mod complex;
 mod damped;
 mod dense;
@@ -20,6 +21,7 @@ mod problem;
 mod rigid;
 mod search;
 
+pub use analysis::{ModalAnalysis, ModalMatrices, MAX_FREQUENCY_SPANS};
 pub use complex::{dotc, norm, C64};
 pub use dense::{
     complex_schur, expm, inverse, jacobi_svd, mat_mul, move_eigenvalue_up, orthonormalize,

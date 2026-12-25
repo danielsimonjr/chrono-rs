@@ -1,18 +1,17 @@
-//! ChMarker function-driven frames attached to a body's COM.
+//! ChMarker function-driven frames attached to a body's COM, moved by [crate::physics::MarkerMotion], the
+//! implementation the markers of a [crate::physics::System] use.
 use super::{
-    auxref::CachedAcceleration,
     body::{coordinates, save_coordinates},
-    check_item, fields, frame, vector, Body, Frame, Functions, Object, Quat, Vec3,
+    check_item, fields, frame, vector, Body, Functions, Object, Vec3,
 };
-use crate::{kinematics::MovingFrame, quaternion_rate::QuaternionRate};
+use crate::{kinematics::MovingFrame, physics::MarkerMotion, quaternion_rate::QuaternionRate};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Marker {
     pub(super) id: u32,
     pub(super) body: usize,
     functions: [u32; 4],
-    rest: Frame,
-    axis: Vec3,
+    motion: MarkerMotion,
     pub(super) local: MovingFrame,
     pub(super) world: MovingFrame,
 }
@@ -92,19 +91,15 @@ impl Marker {
         // ImposeAbsoluteTransform. Its inverse motion multiplies on the right,
         // even though UpdateTime applies the forward rotation on the left.
         let [x, y, z, a] = functions.map(|id| laws.sample(id, time));
-        let rest = Frame::new(
-            pose.position - Vec3::new(x?[0], y?[0], z?[0]),
-            pose.rotation * Quat::from_axis_angle(axis, -a?[0]),
-        );
-        if !world.is_finite() || !rest.position.is_finite() {
+        let motion = MarkerMotion::imposed(axis, pose, [x?[0], y?[0], z?[0], a?[0]]);
+        if !world.is_finite() || !motion.rest.position.is_finite() {
             return None;
         }
         Some(Self {
             id: o.id("_object_ID")?,
             body,
             functions,
-            rest,
-            axis,
+            motion,
             local,
             world,
         })
@@ -130,20 +125,10 @@ impl Marker {
         time: f64,
     ) -> Option<Self> {
         let [x, y, z, a] = self.functions.map(|id| laws.sample(id, time));
-        let (x, y, z, a) = (x?, y?, z?, a?);
-        let rotation = if a[..3] == [0.; 3] {
-            self.local.frame.rotation
-        } else {
-            Quat::from_axis_angle(self.axis, a[0]) * self.rest.rotation
-        };
-        let local = MovingFrame {
-            frame: Frame::new(self.rest.position + Vec3::new(x[0], y[0], z[0]), rotation),
-            velocity: Vec3::new(x[1], y[1], z[1]),
-            acceleration: Vec3::new(x[2], y[2], z[2]),
-            angular_velocity: self.axis * a[1],
-            angular_acceleration: self.axis * a[2],
-        };
-        let world = CachedAcceleration::scatter(old, new, local)?;
+        let local = self
+            .motion
+            .local_frame(self.local.frame.rotation, [x?, y?, z?, a?]);
+        let world = crate::physics::stale_world(old, new, local)?;
         Some(Self {
             local,
             world,

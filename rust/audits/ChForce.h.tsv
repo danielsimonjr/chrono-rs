@@ -1,49 +1,49 @@
 name	line	rust	js	evidence
-class ChApi ChForce	36	rust/src/chrono_archive/force.rs Loads::read_body	loadSystemArchive, appliedLoad	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Archived ChForce records with modulated components and a moving point replayed against C++ trajectories (applied_force_torque_and_moving_point).
-enum ForceType { FORCE, TORQUE }	39	rust/src/chrono_archive/force.rs Loads::read_body	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — FORCE and TORQUE read from force_type; other strings rejected.
-enum ReferenceFrame { BODY, WORLD }	42	rust/src/chrono_archive/force.rs Loads::read_body	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — BODY and WORLD read from reference_frame_type.
-enum AlignmentFrame { BODY_DIR, WORLD_DIR }	45	rust/src/chrono_archive/force.rs Loads::read_body	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — BODY_DIR and WORLD_DIR read from alignment_frame_type.
-ChForce()	50	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-ChForce(const ChForce& other)	52	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-~ChForce()	54	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-Clone() const	57	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
-GetBody()	60	rust/src/chrono_archive/force.rs Force::body (private)	missing	missing — Body index of the owning record; not queryable.
-SetBody(ChBody* newRB)	62	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-SetMode(ForceType m_mode)	65	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-GetMode() const	66	missing — Stored privately as Force::torque.	missing	missing — Not queryable.
-SetAlignment(AlignmentFrame m_align)	70	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-GetAlignment() const	71	missing — Stored privately as Force::world_dir.	missing	missing — Not queryable.
-SetFrame(ReferenceFrame ref_frame)	75	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-GetFrame() const	76	missing — Stored privately as Force::world_point.	missing	missing — Not queryable.
-GetApplicationPointAbs() const	79	rust/src/chrono_archive/force.rs Loads::evaluate (cached app_point_abs)	checkpointJson	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Recomputed point checked against and written to app_point_abs of saved records (validate_force_records_and_load_caches).
-GetApplicationPointRel() const	81	rust/src/chrono_archive/force.rs Loads::evaluate (cached app_point_rel)	checkpointJson	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Recomputed and written to app_point_rel.
-SetApplicationPointAbs(const ChVector3d& point_abs)	84	missing — Only read from archived ChForce records; no constructor or setter. restpos is taken from the record.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-SetApplicationPointRel(const ChVector3d& point_rel)	86	missing — Only read from archived ChForce records; no constructor or setter. restpos is taken from the record.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-GetDirAbs() const	89	rust/src/chrono_archive/force.rs Loads::evaluate (cached vdir)	checkpointJson	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Recomputed and written to vdir.
-GetDirRel() const	91	rust/src/chrono_archive/force.rs Loads::evaluate (cached vreldir)	checkpointJson	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Recomputed and written to vreldir.
-SetDirAbs(const ChVector3d& newdir_abs)	94	missing — Only read from archived ChForce records; no constructor or setter. A stored direction must already be unit length (1e-12).	missing	missing — Only read from archived ChForce records; no constructor or setter.
-SetDirRel(const ChVector3d& newdir_rel)	96	missing — Only read from archived ChForce records; no constructor or setter. A stored direction must already be unit length (1e-12).	missing	missing — Only read from archived ChForce records; no constructor or setter.
-SetForceMagnitude(double newf)	100	missing — Only read from archived ChForce records; no constructor or setter.	missing	missing — Only read from archived ChForce records; no constructor or setter.
-GetForceMagnitude() const	103	rust/src/chrono_archive/force.rs Force::magnitude (private)	missing	missing — Read from force_magnitude; not queryable.
-SetMagnitudeModulation(std::shared_ptr<ChFunction> func)	106	rust/src/chrono_archive/force.rs Loads::read_body (f_time law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Shared archived ChFunction for the magnitude.
-GetMagnitudeModulation() const	107	missing — Laws are held in the archive function table.	missing	missing — Not queryable.
-SetForceModulationX(std::shared_ptr<ChFunction> func)	110	rust/src/chrono_archive/force.rs Loads::read_body (f_x law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Component law added to the force.
-GetForceModulationX() const	111	missing — Not queryable.	missing	missing — Not queryable.
-SetForceModulationY(std::shared_ptr<ChFunction> func)	113	rust/src/chrono_archive/force.rs Loads::read_body (f_y law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Component law added to the force.
-GetForceModulationY() const	114	missing — Not queryable.	missing	missing — Not queryable.
-SetForceModulationZ(std::shared_ptr<ChFunction> func)	116	rust/src/chrono_archive/force.rs Loads::read_body (f_z law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Component law added to the force.
-GetForceModulationZ() const	117	missing — Not queryable.	missing	missing — Not queryable.
-SetApplicationPointModulationX(std::shared_ptr<ChFunction> func)	120	rust/src/chrono_archive/force.rs Loads::read_body (move_x law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Point motion added to restpos.
-GetApplicationPointModulationX() const	121	missing — Not queryable.	missing	missing — Not queryable.
-SetApplicationPointModulationY(std::shared_ptr<ChFunction> func)	123	rust/src/chrono_archive/force.rs Loads::read_body (move_y law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Point motion added to restpos.
-GetApplicationPointModulationY() const	124	missing — Not queryable.	missing	missing — Not queryable.
-SetApplicationPointModulationZ(std::shared_ptr<ChFunction> func)	126	rust/src/chrono_archive/force.rs Loads::read_body (move_z law)	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Point motion added to restpos.
-GetApplicationPointModulationZ() const	127	missing — Not queryable.	missing	missing — Not queryable.
-GetTotalForceAbs() const	131	rust/src/chrono_archive/force.rs Loads::evaluate	missing	missing — Summed into the body load; the per-force vector is not exposed.
-GetTotalForceRel() const	134	rust/src/chrono_archive/force.rs Loads::evaluate	missing	missing — Summed into the body load; the per-force vector is not exposed.
-GetBodyForceTorque(ChVector3d& body_force, ChVector3d& body_torque) const	137	rust/src/chrono_archive/simulation.rs Simulation::applied_load	appliedLoad	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Sum over a body's forces: world force and COM torque in body axes; the archive Xforce/Xtorque check includes weight.
-GetQf() const	140	missing — No 7-coordinate Lagrangian force; loads act on world force and body torque.	missing	missing — No quaternion-level force.
-UpdateState()	144	rust/src/chrono_archive/force.rs Loads::evaluate	appliedLoad	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Point, direction and modulated force recomputed at the current pose and time.
-Update(double time, UpdateFlags update_flags)	145	rust/src/chrono_archive/force.rs Loads::evaluate	appliedLoad	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Evaluated at each archive simulation step.
+class ChApi ChForce	36	rust/src/physics/force.rs Force	world.addForce	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — forces of a system replayed against a compiled ChSystemNSC; the archive replay computes them with the same ForceSetup::evaluate.
+enum ForceType { FORCE, TORQUE }	39	rust/src/physics/force.rs ForceType	world.setForceOptions	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — FORCE and TORQUE.
+enum ReferenceFrame { BODY, WORLD }	42	rust/src/physics/force.rs ReferenceFrame	world.setForceOptions	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — BODY and WORLD.
+enum AlignmentFrame { BODY_DIR, WORLD_DIR }	45	rust/src/physics/force.rs AlignmentFrame	world.setForceOptions	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — BODY_DIR and WORLD_DIR.
+ChForce()	50	rust/src/physics/force.rs Force::new	world.addForce	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — FORCE, BODY, BODY_DIR, direction x, magnitude 0, modulation 1.
+ChForce(const ChForce& other)	52	missing — n/a: copy of a value type; Force implements Clone, which keeps the identity for state snapshots.	missing — n/a: copy of a value type; Force implements Clone, which keeps the identity for state snapshots.	missing — n/a: copy of a value type; Force implements Clone, which keeps the identity for state snapshots.
+~ChForce()	54	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
+Clone() const	57	missing — n/a: copy of a value type; Force implements Clone, which keeps the identity for state snapshots.	missing — n/a: copy of a value type; Force implements Clone, which keeps the identity for state snapshots.	missing — n/a: copy of a value type; Force implements Clone, which keeps the identity for state snapshots.
+GetBody()	60	rust/src/physics/force.rs Force::body	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — index of the body.
+SetBody(ChBody* newRB)	62	rust/src/physics/force.rs System::set_force_body	world.setForceBody	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — a missing body refused.
+SetMode(ForceType m_mode)	65	rust/src/physics/force.rs Force::set_mode	world.setForceOptions	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — FORCE or TORQUE.
+GetMode() const	66	rust/src/physics/force.rs Force::mode	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — read back.
+SetAlignment(AlignmentFrame m_align)	70	rust/src/physics/force.rs Force::set_alignment	world.setForceOptions	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the stored direction keeps its numbers in the new frame, as the C++ keeps vdir and vreldir.
+GetAlignment() const	71	rust/src/physics/force.rs Force::alignment	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — read back.
+SetFrame(ReferenceFrame ref_frame)	75	rust/src/physics/force.rs System::set_force_frame	world.setForceOptions	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — rest position computed again from the absolute point, as SetFrame calls SetApplicationPointAbs.
+GetFrame() const	76	rust/src/physics/force.rs Force::frame	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — read back.
+GetApplicationPointAbs() const	79	rust/src/physics/force.rs ForceState::point_abs	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — after each update.
+GetApplicationPointRel() const	81	rust/src/physics/force.rs ForceState::point_rel	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — after each update.
+SetApplicationPointAbs(const ChVector3d& point_abs)	84	rust/src/physics/force.rs System::set_force_point	world.setForcePoint	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the displacement of the laws at the current time is taken off the rest position.
+SetApplicationPointRel(const ChVector3d& point_rel)	86	rust/src/physics/force.rs System::set_force_point	world.setForcePoint	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — body coordinates.
+GetDirAbs() const	89	rust/src/physics/force.rs ForceState::dir_abs	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — world axes.
+GetDirRel() const	91	rust/src/physics/force.rs ForceState::dir_rel	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — body axes.
+SetDirAbs(const ChVector3d& newdir_abs)	94	rust/src/physics/force.rs System::set_force_direction	world.setForceDirection	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — normalized; a direction without length refused.
+SetDirRel(const ChVector3d& newdir_rel)	96	rust/src/physics/force.rs System::set_force_direction	world.setForceDirection	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — body axes.
+SetForceMagnitude(double newf)	100	rust/src/physics/force.rs System::set_force_magnitude	world.setForceMagnitude	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — values that are not finite refused.
+GetForceMagnitude() const	103	rust/src/physics/force.rs Force::magnitude	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — read back.
+SetMagnitudeModulation(std::shared_ptr<ChFunction> func)	106	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 6 as a Modulation.
+GetMagnitudeModulation() const	107	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 6 of the seven.
+SetForceModulationX(std::shared_ptr<ChFunction> func)	110	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 3.
+GetForceModulationX() const	111	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 3.
+SetForceModulationY(std::shared_ptr<ChFunction> func)	113	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 4.
+GetForceModulationY() const	114	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 4.
+SetForceModulationZ(std::shared_ptr<ChFunction> func)	116	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 5.
+GetForceModulationZ() const	117	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 5.
+SetApplicationPointModulationX(std::shared_ptr<ChFunction> func)	120	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 0.
+GetApplicationPointModulationX() const	121	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 0.
+SetApplicationPointModulationY(std::shared_ptr<ChFunction> func)	123	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 1.
+GetApplicationPointModulationY() const	124	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 1.
+SetApplicationPointModulationZ(std::shared_ptr<ChFunction> func)	126	rust/src/physics/force.rs Force::set_law	world.setForceLaw	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 2.
+GetApplicationPointModulationZ() const	127	rust/src/physics/force.rs Force::laws	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — law 2.
+GetTotalForceAbs() const	131	rust/src/physics/force.rs ForceState::total_abs	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — world axes.
+GetTotalForceRel() const	134	rust/src/physics/force.rs ForceState::total_rel	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — body axes.
+GetBodyForceTorque(ChVector3d& body_force, ChVector3d& body_torque) const	137	rust/src/physics/force.rs ForceState::body_torque	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — force in world axes (body_force) and torque in body axes.
+GetQf() const	140	rust/src/physics/force.rs ForceState::qf	world.force	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the seven generalized forces with the Gl matrix of the body quaternion.
+UpdateState()	144	rust/src/physics/force.rs ForceSetup::evaluate	world.step	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — the archive replay calls the same function.
+Update(double time, UpdateFlags update_flags)	145	rust/src/physics/force.rs Force::update	world.step	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — at the start and end of each step; with the compiled cache the step uses the sums of the last update.
 ArchiveOut(ChArchiveOut& archive_out)	150	rust/src/chrono_archive/force.rs Applied::save	checkpointJson	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — ChTime and the four caches rewritten in saved records.
 ArchiveIn(ChArchiveIn& archive_in)	153	rust/src/chrono_archive/force.rs Loads::read_body	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Strict member list; unknown enum strings and missing versions rejected.

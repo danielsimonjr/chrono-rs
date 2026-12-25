@@ -276,3 +276,41 @@ enum Solver {
 fn flag_count(v: f64) -> Option<usize> {
     (v >= 0. && v.fract() == 0. && v <= 100_000.).then_some(v as usize)
 }
+
+/// `ChModalAnalysis(freq_spans, scaleCq, verbose)` with the `n` spans of DATA as pairs of mode count and base
+/// frequency (Hz): write GetNumRequestedModes, the position clipping (1, as the C++ starts) and the spans back, and
+/// return `2 + 2 n`; 0 for another count, a count that is not a whole number, no span or more than
+/// [crate::modal_eigen::MAX_FREQUENCY_SPANS], or a frequency that is not finite.
+#[no_mangle]
+pub extern "C" fn modal_analysis_spans(n: usize, scale_cq: bool) -> usize {
+    DATA.with_borrow_mut(|data| {
+        if n.checked_mul(2) != Some(data.len()) {
+            return 0;
+        }
+        let mut spans = Vec::with_capacity(n);
+        for pair in data.as_chunks::<2>().0 {
+            if !(pair[0] >= 0. && pair[0].fract() == 0. && pair[0] <= 1e6) {
+                return 0;
+            }
+            spans.push(crate::modal_eigen::ModeRequest {
+                count: pair[0] as usize,
+                frequency: pair[1],
+            });
+        }
+        let Some(analysis) = crate::modal_eigen::ModalAnalysis::with_spans(spans, scale_cq) else {
+            return 0;
+        };
+        let mut out = vec![
+            analysis.num_requested_modes() as f64,
+            f64::from(u8::from(analysis.clip_position_coords())),
+        ];
+        out.extend(
+            analysis
+                .frequency_spans()
+                .iter()
+                .flat_map(|s| [s.count as f64, s.frequency]),
+        );
+        *data = out;
+        data.len()
+    })
+}

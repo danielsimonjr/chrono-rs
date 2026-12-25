@@ -279,3 +279,82 @@ fn invalid_motors_change_nothing() {
         assert!(world.joints.is_empty() && train.shafts.is_empty() && links.links.is_empty());
     }
 }
+
+/// GetNumCoordsPosLevel, GetNumConstraints, GetNumConstraintsBilateral and GetInnerShaft2RotDirection of every spindle and guide,
+/// against motor-driveline-queries.csv. Counts are exact; the direction is stored as given, so it is compared exactly too.
+#[test]
+fn driveline_queries_match_chrono() {
+    let rows: Vec<Vec<f64>> = include_str!("motor-driveline-queries.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 7);
+    let spins = [Vec3::Z, Vec3::new(0., 2., 0.), Vec3::new(0.3, -0.4, 1.2)];
+    for row in rows {
+        let (linear, hold) = (row[0] == 1., row[1] as usize);
+        let (mut world, frames) = bodies(1);
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let motor = if linear {
+            let guide = Guide::ALL[hold];
+            links.add_linear_driveline(
+                [0, 1],
+                frames,
+                guide,
+                spins[hold],
+                [1.; 3],
+                &mut world,
+                &mut train,
+            )
+        } else {
+            let spindle = [
+                Spindle::Free,
+                Spindle::Revolute,
+                Spindle::Cylindrical,
+                Spindle::Oldham,
+            ][hold];
+            links.add_rotation_driveline([0, 1], frames, spindle, [1.; 2], &mut world, &mut train)
+        }
+        .unwrap();
+        let counts = [
+            motor.num_coords_pos_level(),
+            motor.num_constraints(),
+            motor.num_constraints(),
+        ];
+        assert_eq!(
+            counts.map(|n| n as f64),
+            [row[2], row[3], row[4]],
+            "{row:?}"
+        );
+        for &coupling in &motor.couplings {
+            let direction = links.inner_shaft2_rot_direction(coupling);
+            if linear {
+                let d = direction.unwrap();
+                assert_eq!([d.x, d.y, d.z], [row[5], row[6], row[7]], "{row:?}");
+            } else {
+                assert!(direction.is_none() && row[5..] == [0.; 3]);
+            }
+        }
+    }
+    // No direction for an index past the couplings or for an ordinary coupling.
+    let (mut world, frames) = bodies(1);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    links
+        .add_linear_driveline(
+            [0, 1],
+            frames,
+            Guide::Prismatic,
+            Vec3::X,
+            [1.; 3],
+            &mut world,
+            &mut train,
+        )
+        .unwrap();
+    assert!(links.inner_shaft2_rot_direction(3).is_none());
+    let plain = chrono_rs::coupled::Coupling::Rotation {
+        shaft: 0,
+        body: 0,
+        axis: Vec3::Z,
+    };
+    let id = links.add(plain, &world, &train).unwrap();
+    assert!(links.inner_shaft2_rot_direction(id).is_none());
+}

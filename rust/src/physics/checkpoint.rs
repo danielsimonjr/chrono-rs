@@ -93,6 +93,8 @@ const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
 const IMPLICIT_TAG: [u8; 4] = *b"IM01";
 // The system name and the thread counts of ChSystem::SetNumThreads when they differ from the defaults.
 const SETTINGS_TAG: [u8; 4] = *b"SN01";
+/// The shafts of the system with their links, constraints, reactions, names and removed indices.
+const SHAFTS_TAG: [u8; 4] = *b"SH01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -2078,12 +2080,16 @@ impl System {
     /// spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Jacobi settings persist even when another solver is selected.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
-    /// Returns None for an invalid state, with sleeping allowed, with a custom load (its model is code, which no
-    /// record holds), with a feeder (no record holds it), or with a body whose sleep state or thresholds differ from the defaults.
+    /// The shafts of the system are saved with their links, constraints and last reactions.
+    /// Returns None for an invalid state, with sleeping allowed, with compiled quirks, markers or
+    /// forces, with a custom load (its model is code, which no record holds), with a feeder (no record
+    /// holds it), or with a body whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
-        // with compiled quirks.
+        // with compiled quirks, nor the markers and forces.
         if self.compiled_quirks != super::CompiledQuirks::default()
+            || self.markers.iter().any(Option::is_some)
+            || self.forces.iter().any(Option::is_some)
             || !self.custom_loads.is_empty()
             || !self.feeders.is_empty()
             || self.sleeping
@@ -2583,6 +2589,12 @@ impl System {
                 }
             }
         }
+        if let Some(items) = &self.shafts {
+            for byte in SHAFTS_TAG {
+                w.u8(byte)?;
+            }
+            items.write(&mut w, self)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2728,6 +2740,7 @@ impl System {
             IMPLICIT_TAG,
             SETTINGS_TAG,
             OBJECT_TAG,
+            SHAFTS_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -3240,6 +3253,10 @@ impl System {
                         }
                         Some(())
                     })?;
+                }
+                SHAFTS_TAG => {
+                    let items = super::ShaftItems::read(&mut r, &system)?;
+                    system.shafts = Some(Box::new(items));
                 }
                 RAW_HISTORY_TAG => {
                     let raw = RawHistory::read(&mut r, system.bodies.len())?;
