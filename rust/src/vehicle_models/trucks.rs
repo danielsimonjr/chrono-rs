@@ -286,9 +286,9 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 /// out in Duro.cpp), so its default simple-map choice leaves the vehicle
 /// without powertrain; U401 builds only the simple-map pair (U401.cpp). A tire
 /// type that a wrapper does not handle falls through to its TMsimple tire.
-/// [super::wrapper::VehicleModel::initialize] refuses both vehicles for now:
-/// their vehicle classes have shaft brakes and De Dion or push-pipe axles,
-/// which [crate::wheeled::WheeledVehicle] does not build.
+/// [super::wrapper::VehicleModel::initialize] refuses Duro: its vehicle class
+/// has a roll stabilizer outside the subsystems, which
+/// [crate::wheeled::WheeledVehicle] does not install.
 pub const WRAPPERS: [ModelClasses; 2] = [
     ModelClasses {
         name: "Duro",

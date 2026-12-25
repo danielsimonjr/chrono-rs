@@ -697,6 +697,7 @@ models-man-suspensions-forces.csv	models-man		man-suspensions-forces.csv
 models-man-vehicles.csv	models-man		man-vehicles.csv
 models-man-hardpoints.csv	models-man		man-hardpoints.csv
 models-man-debug-log.csv	models-man		man-debug-log.csv
+models-man-wrapper.csv	models-man-wrapper		man-wrapper.csv
 degressive-damper.csv	degressive-damper		degressive-damper.csv
 models-multilink-forces.csv	models-multilink		multilink-forces.csv
 models-multilink.csv	models-multilink		multilink.csv

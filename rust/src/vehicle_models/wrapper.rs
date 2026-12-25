@@ -24,21 +24,16 @@
 //! (`SetChassisCollisionType` other than NONE: the descriptions hold no
 //! shapes), SMC contact, rigid and Fiala tires on the wheels of a vehicle
 //! (the wheels of [crate::wheeled::WheeledVehicle] take TMeasy and handling
-//! tires), shaft brakes (`BrakeType::SHAFTS` and the vehicle classes that
-//! build them for every brake type, such as `Cherokee_Vehicle`: the wheeled
-//! vehicle installs simple hub brakes only), a tire step size other than the
-//! step of the system (the port
-//! tires integrate over the system step), initial wheel speeds other than
-//! zero, brake locking, and powertrains other than the shaft engine and the
-//! shaft automatic transmission (the wheeled vehicle has no simple-map
-//! powertrain). The templates of the classes that the options select, not the
-//! options, decide the powertrain and the tire model, since a wrapper may build
-//! one class for several types.
+//! tires), a tire step size other than the step of the system (the port
+//! tires integrate over the system step), a powertrain of a shaft and a
+//! simple part, and `Duro_Vehicle`, whose roll stabilizer
+//! ([super::trucks::install_duro]) the wheeled vehicle does not hold. The
+//! templates of the classes that the options select, not the options, decide
+//! the powertrain and the tire model, since a wrapper may build one class for
+//! several types.
 //!
-//! Limits of this version that a model family meets when it adds its data:
-//! four wheels (the initial wheel speeds hold four values, the tire side
-//! follows the wheel order front left, front right, rear left, rear right,
-//! and the Wasm handle has four wheels and four brakes), one vehicle class
+//! A vehicle has two to four axles. Limits of this version that a model family
+//! meets when it adds its data: one vehicle class
 //! per driveline, brake and steering choice, and no options beyond the ones
 //! shared by the wrappers (no `SetRigidSteeringColumn` or `UseTierodBodies`
 //! of `HMMWV_Full`). The tires apply their force one step late, as
@@ -49,12 +44,13 @@ use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, BbContactSettings, System},
-    powertrain::ShaftPowertrainSpec,
+    powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::{HandlingModel, Side, TMeasyModel},
-    wheeled::{ShaftVehicleSpec, VehicleSpec, WheeledVehicle},
+    wheeled::{ModelVehicleSpec, MultiAxleSpec, VehicleSpec, WheeledVehicle, XwdVehicleSpec},
 };
+use std::collections::BTreeMap;
 
 pub use super::BrakeType;
 
@@ -150,7 +146,8 @@ pub struct ModelOptions {
     pub init_position: Frame,
     /// `SetInitFwdVel` in m/s.
     pub init_fwd_vel: f64,
-    /// `SetInitWheelAngVel` in rad/s, front left to rear right.
+    /// `SetInitWheelAngVel` in rad/s, left and right of the first two axles
+    /// ([VehicleModel::init_wheel_ang_vels] has every axle).
     pub init_wheel_ang_vel: [f64; 4],
     /// `SetAerodynamicDrag`: drag coefficient, frontal area in m² and air
     /// density in kg/m³, or None.
@@ -331,7 +328,12 @@ const CHEROKEE: &[ModelClasses] = &[ModelClasses {
 /// The wrapper classes of the port, one list per model family: a family adds
 /// its list here and its constants above, so that two families never edit
 /// the same lines.
-const FAMILIES: &[&[ModelClasses]] = &[HMMWV, CHEROKEE, &super::trucks::WRAPPERS];
+const FAMILIES: &[&[ModelClasses]] = &[
+    HMMWV,
+    CHEROKEE,
+    &super::trucks::WRAPPERS,
+    super::man::WRAPPERS,
+];
 
 fn models() -> impl Iterator<Item = &'static ModelClasses> {
     FAMILIES.iter().flat_map(|family| family.iter())
@@ -366,6 +368,11 @@ pub enum ModelError {
 pub struct VehicleModel {
     classes: &'static ModelClasses,
     options: ModelOptions,
+    /// The initial wheel speeds of the third and the fourth axle.
+    further_omegas: [f64; 4],
+    /// The number of wheel speeds that the caller set, 0 for the defaults.
+    omegas_set: usize,
+    compiled_quirks: bool,
 }
 
 impl VehicleModel {
@@ -376,6 +383,9 @@ impl VehicleModel {
         Some(Self {
             classes,
             options: classes.defaults,
+            further_omegas: [0.; 4],
+            omegas_set: 0,
+            compiled_quirks: false,
         })
     }
 
@@ -476,14 +486,47 @@ impl VehicleModel {
         ok
     }
 
-    /// `SetInitWheelAngVel` in rad/s; false, unchanged, for a value that is
-    /// not finite.
+    /// `SetInitWheelAngVel` of a two-axle vehicle in rad/s, front left to
+    /// rear right; false, unchanged, for a value that is not finite.
     pub fn set_init_wheel_ang_vel(&mut self, omega: [f64; 4]) -> bool {
-        let ok = omega.iter().all(|x| x.is_finite());
+        self.set_init_wheel_ang_vels(&omega)
+    }
+
+    /// `SetInitWheelAngVel` in rad/s, left and right of every axle from the
+    /// front. False, unchanged, for a value that is not finite or a number of
+    /// values other than 4, 6 and 8; [Self::initialize_in] refuses
+    /// ([ModelError::Invalid]) a number other than that of the wheels, which
+    /// `ChWheeledVehicle::Initialize` reads past its end.
+    pub fn set_init_wheel_ang_vels(&mut self, omega: &[f64]) -> bool {
+        let ok = matches!(omega.len(), 4 | 6 | 8) && omega.iter().all(|x| x.is_finite());
         if ok {
-            self.options.init_wheel_ang_vel = omega;
+            let (first, further) = omega.split_at(4);
+            self.options.init_wheel_ang_vel.copy_from_slice(first);
+            self.further_omegas = [0.; 4];
+            self.further_omegas[..further.len()].copy_from_slice(further);
+            self.omegas_set = omega.len();
         }
         ok
+    }
+
+    /// The initial wheel speeds for a vehicle with `axles` axles, or None
+    /// when the caller set another number of values.
+    pub fn init_wheel_ang_vels(&self, axles: usize) -> Option<Vec<f64>> {
+        if axles > 4 || !(self.omegas_set == 0 || self.omegas_set == 2 * axles) {
+            return None;
+        }
+        let first = self.options.init_wheel_ang_vel.iter();
+        let all = first.chain(&self.further_omegas).copied();
+        Some(all.take(2 * axles).collect())
+    }
+
+    /// Start and lock the brakes as the compiled classes do: at an initial
+    /// forward speed only the chassis moves, and the shafts start as
+    /// [WheeledVehicle::install_spinning] describes, and a brake that locked its
+    /// hub keeps it when locking is disabled
+    /// ([WheeledVehicle::enable_brake_locking_with]). Off by default.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
     }
 
     /// `SetAerodynamicDrag`; false, unchanged, when `½ cd area air_density`
@@ -516,14 +559,14 @@ impl VehicleModel {
         let find = |list: &[(TireKind, &'static str)]| {
             list.iter().find(|(k, _)| *k == o.tire).map(|(_, n)| *n)
         };
+        let engine = c.engines.iter().find(|(k, _)| *k == o.engine).map(|e| e.1);
         Ok(ModelParts {
             vehicle,
-            engine: c.engines.iter().find(|(k, _)| *k == o.engine).map(|e| e.1),
-            transmission: c
-                .transmissions
-                .iter()
-                .find(|(k, _)| *k == o.transmission)
-                .map(|t| t.1),
+            engine,
+            transmission: engine.and_then(super::man::own_transmission).or_else(|| {
+                let mut list = c.transmissions.iter();
+                list.find(|(k, _)| *k == o.transmission).map(|t| t.1)
+            }),
             tire: find(c.tires).ok_or(ModelError::NoTireClass)?,
         })
     }
@@ -576,12 +619,10 @@ impl VehicleModel {
         if o.tire_step_size > 0. {
             return Err(ModelError::Unsupported("tire step size"));
         }
-        if o.init_wheel_ang_vel != [0.; 4] {
-            return Err(ModelError::Unsupported("initial wheel speeds"));
+        if parts.vehicle == "Duro_Vehicle" {
+            return Err(ModelError::Unsupported("the roll stabilizer of Duro"));
         }
-        if o.brake_locking {
-            return Err(ModelError::Unsupported("brake locking"));
-        }
+        let mut simple = None;
         let power = match (parts.engine, parts.transmission) {
             (Some(e), Some(t)) => {
                 let (e, t) = (super::json(e), super::json(t));
@@ -592,10 +633,17 @@ impl VehicleModel {
                     template(&e)? == "EngineShafts",
                     template(&t)?.ends_with("TransmissionShafts"),
                 );
-                if shafts != (true, true) {
-                    return Err(ModelError::Unsupported("simple-map powertrain"));
+                match shafts {
+                    (true, true) => {
+                        Some(ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?)
+                    }
+                    (false, false) => {
+                        let p = ConfiguredPowertrain::from_json(&e, &t);
+                        simple = Some(p.ok_or(ModelError::Invalid)?);
+                        None
+                    }
+                    _ => return Err(ModelError::Unsupported("a shaft and a simple part")),
                 }
-                Some(ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?)
             }
             _ => None,
         };
@@ -603,19 +651,16 @@ impl VehicleModel {
         let text = super::json(parts.vehicle).ok_or(ModelError::Invalid)?;
         let files = super::input_files(parts.vehicle).ok_or(ModelError::Invalid)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let Some(spec) = VehicleSpec::from_json(&text, &catalog) else {
-            // The wheeled vehicle installs simple hub brakes only.
-            return Err(match ShaftVehicleSpec::from_json(&text, &catalog) {
-                Some(_) => ModelError::Unsupported("shaft brakes on the wheels of a vehicle"),
-                None => ModelError::Invalid,
-            });
-        };
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
-        let (frame, speed) = (o.init_position, o.init_fwd_vel);
-        let mut car = WheeledVehicle::install(&spec, power.as_ref(), systems, frame, speed)
+        let mut car = self
+            .install(&text, &catalog, power.as_ref(), systems)
             .ok_or(ModelError::Invalid)?;
-        for (i, &wheel) in car.car.wheels.iter().enumerate() {
+        if let Some(p) = simple {
+            car.initialize_simple_powertrain(p)
+                .ok_or(ModelError::Invalid)?;
+        }
+        for (i, wheel) in car.wheels().chain(car.outer_wheels()).enumerate() {
             let side = if i % 2 == 0 { Side::Left } else { Side::Right };
             let fitted = match &tire {
                 Tire::TMeasy(m) => w.fit_tmeasy(wheel, m.clone()),
@@ -637,10 +682,42 @@ impl VehicleModel {
                 .ok_or(ModelError::Invalid)?
                 .fixed = true;
         }
+        if o.brake_locking {
+            car.enable_brake_locking_with(&mut w, true, self.compiled_quirks)
+                .ok_or(ModelError::Invalid)?;
+        }
         *world = w;
         *train = t;
         *links = l;
         Ok(car)
+    }
+
+    /// The vehicle of a manifest with the first reader that takes it: two
+    /// axles with hub brakes and a shaft driveline, two axles with another
+    /// brake or driveline, then three or four axles.
+    fn install(
+        &self,
+        text: &str,
+        files: &BTreeMap<&str, &str>,
+        power: Option<&ShaftPowertrainSpec>,
+        systems: (&mut System, &mut Train, &mut Couplings),
+    ) -> Option<WheeledVehicle> {
+        type Car = WheeledVehicle;
+        let (frame, speed) = (self.options.init_position, self.options.init_fwd_vel);
+        let quirks = self.compiled_quirks;
+        let four = || self.init_wheel_ang_vels(2)?.try_into().ok();
+        if let Some(spec) = VehicleSpec::from_json(text, files) {
+            Car::install_spinning(&spec, power, systems, frame, speed, four()?, quirks)
+        } else if let Some(spec) = ModelVehicleSpec::from_json(text, files) {
+            Car::install_model(&spec, power, systems, frame, speed, four()?, quirks)
+        } else if let Some(spec) = MultiAxleSpec::from_json(text, files) {
+            let omega = self.init_wheel_ang_vels(spec.axles.len())?;
+            Car::install_multi_axle(&spec, power, systems, frame, speed, &omega, quirks)
+        } else {
+            let spec = XwdVehicleSpec::from_json(text, files)?;
+            let omega = self.init_wheel_ang_vels(spec.axles.len())?;
+            Car::install_xwd(&spec, power, systems, frame, speed, &omega, quirks)
+        }
     }
 
     fn tire_model(&self, class: &str) -> Result<Tire, ModelError> {

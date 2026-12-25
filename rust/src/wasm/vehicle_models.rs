@@ -236,9 +236,9 @@ pub extern "C" fn vehicle_model_plot(compiled_quirks: bool) -> i32 {
 /// map, 2 automatic simple CVT, 3 manual shafts), `tire` (0 rigid, 1 rigid
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
 /// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
-/// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (four
-/// rad/s), `drag` (cd, area m², air density kg/m³) and `brakeLocking` (0,
-/// 1); lists are comma-separated. DATA receives the values of
+/// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (rad/s,
+/// two per axle), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0,
+/// 1) and `quirks` (0, 1: [VehicleModel::set_compiled_quirks]); lists are comma-separated. DATA receives the values of
 /// `wheeled_sync_add`. Returns their number, or 0 with the system unchanged
 /// for an unknown name or option, a value that the setter refuses, an option
 /// that the port does not build yet or while the bodies of an installed
@@ -358,11 +358,10 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
                 frame.rotation = Quat::new(w, x, y, z);
                 true
             }
-            "wheelSpeeds" => {
-                let &[a, b, c, d] = numbers.as_slice() else {
-                    return None;
-                };
-                model.set_init_wheel_ang_vel([a, b, c, d])
+            "wheelSpeeds" => model.set_init_wheel_ang_vels(&numbers),
+            "quirks" => {
+                model.set_compiled_quirks(pick(2)? == 1);
+                true
             }
             "drag" => {
                 let &[cd, area, rho] = numbers.as_slice() else {
@@ -383,15 +382,15 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
     model.set_init_position(frame).then_some(model)
 }
 
-// The most numbers of one option (a rotation quaternion or the four wheel speeds).
-const MAX_OPTION_NUMBERS: usize = 4;
+// The most numbers of one option (the wheel speeds of four axles).
+const MAX_OPTION_NUMBERS: usize = 8;
 
 // A `key=value` option of a wrapper INPUT with its numbers.
 type Setting<'a> = (&'a str, Vec<f64>);
 
 // The name and the `key=value` options of a NUL-separated wrapper INPUT,
 // each value a comma-separated list of finite numbers; None for a repeated
-// key, more than 32 options, more than four numbers in one option or a value
+// key, more than 32 options, more than eight numbers in one option or a value
 // that is not such a list.
 fn read_options(text: &str) -> Option<(&str, Vec<Setting<'_>>)> {
     let mut fields = text.split('\0');

@@ -15192,16 +15192,18 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return syncedVehicle(wasm.wheeled_sync_add(...motion, ...spin, compiledQuirks ? 1 : 0,
                 (createPowertrain ? 1 : 0) + (createTires ? 2 : 0)));
         },
-        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced"; "Duro" and "U401" are
-        // refused until the wheeled vehicle builds shaft brakes) with the options of its
+        // A wrapper class of chrono_models/vehicle by name ("HMMWV_Full", "HMMWV_Reduced", "Cherokee", "U401",
+        // "MAN_5t", "MAN_7t", "MAN_10t"; "Duro" is refused for its roll stabilizer) with the options of its
         // setters, Initialize'd in this world and stepped as addSyncedWheeledVehicle: tire ("rigid", "rigidMesh",
         // "fiala", "tmeasy", "tmsimple", "pac89", "pac02", "ancf", "ancfLumped", "reissner"), engine ("shafts",
         // "simpleMap", "simple"), transmission ("automaticShafts", "automaticSimpleMap", "automaticSimpleCvt",
         // "manualShafts"), drive ("fwd", "rwd", "awd", "awd6", "awd8", "simple", "simpleXwd"), brake ("simple",
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
         // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
-        // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
-        // density kg/m^3] and brakeLocking. The tires are fitted; options that the port does not build yet throw.
+        // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and right of every axle),
+        // aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking and compiledQuirks (start and lock the
+        // brakes as the compiled classes do). drive "awd6" is SetDriveline6WD of MAN_7t and "awd8" SetDriveline8WD of
+        // MAN_10t. The tires are fitted; options that the port does not build yet throw.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
             check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
@@ -15220,7 +15222,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
                 rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
                 aerodynamicDrag: ["drag", 3] };
-            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
+            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", compiledQuirks: "quirks" };
             const fields = [name];
             for (const [key, value] of Object.entries(options)) {
                 if (Object.hasOwn(choices, key)) {
@@ -15229,7 +15231,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     fields.push(`${choices[key][0]}=${code}`);
                 } else if (Object.hasOwn(numbers, key)) {
                     const list = numbers[key][1] === 1 ? [value] : value;
-                    check(Array.isArray(list) && list.length === numbers[key][1] && list.every(Number.isFinite));
+                    const sizes = key === "wheelSpeeds" ? [4, 6, 8] : [numbers[key][1]];
+                    check(Array.isArray(list) && sizes.includes(list.length) && list.every(Number.isFinite));
                     fields.push(`${numbers[key][0]}=${list.join(",")}`);
                 } else {
                     check(Object.hasOwn(flags, key) && typeof value === "boolean");

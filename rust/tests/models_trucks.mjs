@@ -117,9 +117,9 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.equal(count, 64);
 }
 
-// The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), whose wheeled vehicle has no
-// shaft brakes: Initialize is refused with the defaults (models-trucks-defaults.csv) and with each option set of
-// models-trucks-configs.csv, which the compiled wrappers build, and leaves the world empty.
+// The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel) with the option sets of
+// models-trucks-configs.csv. Duro is refused for its roll stabilizer, U401 for the options that the port does not
+// build (among them its default rigid tire); a refused call leaves the world empty.
 {
     const defaults = await table("models-trucks-defaults.csv");
     const configs = await table("models-trucks-configs.csv");
@@ -134,10 +134,22 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
         { aerodynamicDrag: [0.5, 5, 1.2] }, { engine: "simpleMap", transmission: "manualShafts" },
         { engine: "simpleMap", transmission: "automaticShafts" }, { tire: "pac02" }];
     const sim = await createShaftCoupledSystem(module);
+    const built = [];
     for (const r of configs) {
-        const name = ["Duro", "U401"][r[0]];
-        assert.throws(() => sim.addVehicleModel(name, sets[r[1]]), RangeError, `${name} option set ${r[1]}`);
+        const name = ["Duro", "U401"][r[0]], options = sets[r[1]];
+        // TMeasy without a tire step and TMsimple, the class of "pac02" too.
+        if (name === "U401" && [1, 2, 16].includes(r[1])) {
+            const own = await createShaftCoupledSystem(module);
+            const car = own.addVehicleModel(name, options);
+            assert.deepEqual(car.brakes, [null, null, null, null]);
+            assert.deepEqual(car.brakeTorques(), [0, 0, 0, 0]);
+            assert.ok(car.powertrain);
+            built.push(r[1]);
+            continue;
+        }
+        assert.throws(() => sim.addVehicleModel(name, options), RangeError, `${name} option set ${r[1]}`);
     }
+    assert.deepEqual(built, [1, 2, 16]);
     assert.equal(sim.world.addBody(), 0);
 }
 
