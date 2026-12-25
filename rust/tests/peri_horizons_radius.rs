@@ -3,7 +3,7 @@
 //! the broadphase box of a node has the half size max(radius, horizon/2).
 use chrono_rs::{
     math::Vec3,
-    peridynamics::{Error, LinearElastic, Matter, Node, Part, System},
+    peridynamics::{Error, HorizonRule, LinearElastic, Matter, Node, Part, System},
 };
 
 /// Absolute tolerance of positions (m) and velocities (m/s), as in
@@ -97,6 +97,7 @@ fn system(small_first: bool, rank: &[usize], radii: bool) -> System {
             place(&horizons),
             place(&radius),
             gravity,
+            HorizonRule::Compiled,
         )
     } else {
         System::new_composite_with_horizons(
@@ -105,6 +106,7 @@ fn system(small_first: bool, rank: &[usize], radii: bool) -> System {
             vec![part],
             place(&horizons),
             gravity,
+            HorizonRule::Compiled,
         )
     }
     .unwrap()
@@ -213,6 +215,7 @@ fn radii_are_rejected_with_a_wrong_count_or_value() {
             horizons.clone(),
             radii,
             Vec3::ZERO,
+            HorizonRule::Compiled,
         )
         .map(|_| ())
     };

@@ -9,7 +9,14 @@ use crate::{
     physics::contact_material::{CompositeNsc, ContactMaterialNsc, DefaultComposition},
 };
 
+mod attributes;
+use attributes::MatterKind;
+pub use attributes::NodeAttributes;
+mod checkpoint;
 mod contact;
+mod container;
+use container::Leak;
+pub use container::{Counts, HorizonRule};
 mod energy;
 mod fill;
 pub use fill::{Cloud, Fill, LayeredCloud, Shape, MAX_LAYERS};
@@ -19,8 +26,12 @@ mod linear;
 mod liquid;
 mod obstacle;
 pub use obstacle::Obstacle;
+mod materials;
+pub use materials::{influence, volume_correction, LinearLimits};
 mod springs;
 mod step;
+mod visual;
+pub use visual::{BondGlyphs, BondVisual, Field, NodeGlyphs, NodeVisual, Property, Range, Values};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -272,8 +283,24 @@ impl Matter {
     }
 }
 
-/// The horizon (m) of each node and the half size (m) of its broadphase box.
-type NodeReach = (Vec<f64>, Vec<f64>);
+/// The horizon (m) of each node, the half size (m) of its broadphase box and
+/// the rule for a pair.
+struct NodeReach {
+    horizons: Vec<f64>,
+    half: Vec<f64>,
+    rule: HorizonRule,
+}
+
+impl NodeReach {
+    /// Whether the nodes `a` and `b`, `delta` apart, are bonded.
+    fn bonds(&self, a: usize, b: usize, delta: Vec3) -> bool {
+        // The boxes of the mean rule always overlap within its distance.
+        let reach = self.half[a] + self.half[b];
+        delta.norm() <= self.rule.reach(&self.horizons, a, b)
+            && (self.rule == HorizonRule::Mean
+                || [delta.x, delta.y, delta.z].iter().all(|d| d.abs() <= reach))
+    }
+}
 
 /// One matter of a composite cloud ([System::new_composite]): its law, the
 /// indices of its nodes and the horizon of its nodes.
@@ -393,7 +420,6 @@ struct LinearLaw {
     bulk: f64,
     shear: f64,
     horizon: f64,
-    weighted_volume: Vec<f64>,
 }
 
 /// One state-based node. Isolated nodes have zero weight and response.
@@ -459,6 +485,27 @@ pub struct System {
     surfaces: Option<Surfaces>,
     /// One horizon per node; see [System::new_composite_with_horizons].
     horizons: Option<Vec<f64>>,
+    /// The limits of each linear elastic part, or none for the defaults.
+    linear_limits: Vec<LinearLimits>,
+    /// Collision radius of each node in m given with the horizons.
+    collision_radii: Option<Vec<f64>>,
+    /// [NodeAttributes::volume_size] of each node in m.
+    volume_sizes: Vec<f64>,
+    /// Velocity change over the last step per second, in m/s².
+    accelerations: Vec<Vec3>,
+    /// The nodes with a collision model in the last search.
+    colliding: Vec<bool>,
+    /// The bonds broken by the last step, in increasing order.
+    fresh_breaks: Vec<usize>,
+    /// The bonds that lost their tensile strength in the last step, those
+    /// broken included, in increasing order.
+    fresh_fractures: Vec<usize>,
+    /// The internal forces (N) that the last step applied.
+    applied: Vec<Vec3>,
+    /// The nodes removed as compiled; see [System::remove_node].
+    leaks: Vec<Leak>,
+    /// The rule for the pairs of [System::horizons].
+    horizon_rule: HorizonRule,
 }
 
 /// The contact surface of each matter (`ChMatterPeri::SetContactMaterial`)
@@ -547,25 +594,19 @@ impl System {
         Self::composite(nodes, masses, parts, horizon, gravity, None)
     }
 
-    fn composite(
-        nodes: Vec<Node>,
-        masses: Vec<f64>,
-        parts: Vec<Part>,
-        horizon: f64,
-        gravity: Vec3,
-        horizons: Option<NodeReach>,
-    ) -> Result<Self, Error> {
-        let mut seen = vec![0u64; nodes.len()];
+    /// The rules of [System::new_composite] for the parts of `n` nodes.
+    fn check_parts(n: usize, masses: &[f64], parts: &[Part]) -> Result<(), Error> {
+        let mut seen = vec![0u64; n];
         if parts.is_empty()
             || parts.len() > MAX_PARTS
-            || masses.len() != nodes.len()
+            || masses.len() != n
             || masses.iter().any(|m| !m.is_finite() || *m <= 0.)
         {
             return Err(Error::InvalidInput);
         }
         for (k, part) in parts.iter().enumerate() {
             if !part.matter.valid()
-                || part.nodes.len() > nodes.len()
+                || part.nodes.len() > n
                 || part.horizon.is_some_and(|h| !(h.is_finite() && h > 0.))
             {
                 return Err(Error::InvalidInput);
@@ -586,6 +627,18 @@ impl System {
                 return Err(Error::InvalidInput);
             }
         }
+        Ok(())
+    }
+
+    fn composite(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizon: f64,
+        gravity: Vec3,
+        horizons: Option<NodeReach>,
+    ) -> Result<Self, Error> {
+        Self::check_parts(nodes.len(), &masses, &parts)?;
         let implicit = parts
             .iter()
             .any(|p| matches!(p.matter, Matter::Implicit { .. }))
@@ -607,10 +660,16 @@ impl System {
 
     /// [System::new_composite] with one horizon per node in m
     /// (ChNodePeri::SetHorizonRadius), in place of [Part::horizon], which
-    /// must be `None`, and collision radii of at most half the horizon. As
-    /// ChMatterPeri::AddProximity compares the distance with the horizon of
-    /// one node of the pair, the lower-address node, a part bonds a pair of
-    /// its nodes when their distance is at most the horizon of the node with
+    /// must be `None`, and collision radii of at most half the horizon.
+    ///
+    /// With [HorizonRule::Mean] a part bonds a pair of its nodes when their
+    /// distance is at most the mean of their horizons, and a linear elastic
+    /// part weights the bond with this mean, so the order of the nodes does
+    /// not matter.
+    ///
+    /// With [HorizonRule::Compiled], as ChMatterPeri::AddProximity compares
+    /// the distance with the horizon of the lower-address node, a part bonds
+    /// a pair when their distance is at most the horizon of the node with
     /// the lower index, and when the boxes of half size horizon/2 around the
     /// two nodes overlap (the Bullet broadphase that reports the pair): on
     /// each axis the separation is at most the mean of the two horizons.
@@ -621,8 +680,9 @@ impl System {
     /// reproduce one run. The C++ tests the boxes in single precision, so a
     /// pair within about 1e-7 of the mean on an axis may differ. A linear
     /// elastic part weights each bond with the horizon of its lower-index
-    /// node, as ChMatterPeriLinearElastic reads that of node A; a liquid part
-    /// is rejected. The contact envelope of a node uses its own horizon. The
+    /// node, as ChMatterPeriLinearElastic reads that of node A.
+    ///
+    /// A liquid part is rejected. The contact envelope of a node uses its own horizon. The
     /// system horizon is the largest one.
     pub fn new_composite_with_horizons(
         nodes: Vec<Node>,
@@ -630,9 +690,10 @@ impl System {
         parts: Vec<Part>,
         horizons: Vec<f64>,
         gravity: Vec3,
+        rule: HorizonRule,
     ) -> Result<Self, Error> {
         let radii = horizons.iter().map(|h| 0.5 * h).collect();
-        Self::new_composite_with_radii(nodes, masses, parts, horizons, radii, gravity)
+        Self::new_composite_with_radii(nodes, masses, parts, horizons, radii, gravity, rule)
     }
 
     /// [System::new_composite_with_horizons] with the collision radius of
@@ -642,7 +703,8 @@ impl System {
     /// max(0, horizon/2 - radius), so the broadphase box of a node has the
     /// half size max(radius, horizon/2), and a pair is reported when its
     /// separation on each axis is at most the sum of the two half sizes. The
-    /// radii decide the bonds only; the contact takes the radii of
+    /// radii decide only the bonds of [HorizonRule::Compiled] and the
+    /// [System::proximities]; the contact takes the radii of
     /// [System::set_surfaces]. Rejected, with no system, for a radius that
     /// is not finite and positive or a wrong count.
     pub fn new_composite_with_radii(
@@ -652,6 +714,7 @@ impl System {
         horizons: Vec<f64>,
         radii: Vec<f64>,
         gravity: Vec3,
+        rule: HorizonRule,
     ) -> Result<Self, Error> {
         if horizons.len() != nodes.len()
             || radii.len() != nodes.len()
@@ -669,14 +732,20 @@ impl System {
             .zip(&radii)
             .map(|(h, r)| r.max(0.5 * h))
             .collect();
-        Self::composite(
+        let mut model = Self::composite(
             nodes,
             masses,
             parts,
             horizon,
             gravity,
-            Some((horizons, half)),
-        )
+            Some(NodeReach {
+                horizons,
+                half,
+                rule,
+            }),
+        )?;
+        model.collision_radii = Some(radii);
+        Ok(model)
     }
 
     /// The tolerance (m/s, the absolute projected velocity residual) and the
@@ -733,7 +802,6 @@ impl System {
             bulk,
             shear,
             horizon,
-            weighted_volume: vec![0.; nodes.len()],
         };
         Self::build(nodes, Law::Linear(linear), horizon, gravity, None, None)
     }
@@ -905,7 +973,7 @@ impl System {
 
     fn build(
         mut nodes: Vec<Node>,
-        mut law: Law,
+        law: Law,
         horizon: f64,
         gravity: Vec3,
         implicit: Option<Implicit>,
@@ -939,14 +1007,7 @@ impl System {
         let bonds = if matches!(law, Law::Liquid(..)) {
             Vec::new()
         } else {
-            Self::reference_bonds(
-                &nodes,
-                &mut law,
-                horizon,
-                horizons
-                    .as_ref()
-                    .map(|(h, half)| (h.as_slice(), half.as_slice())),
-            )?
+            Self::reference_bonds(&nodes, &law, horizon, horizons.as_ref())?
         };
         let rows = match &law {
             _ if implicit.is_none() => 0,
@@ -963,7 +1024,27 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        let mut model = Self {
+        let mut model = Self::assemble(nodes, bonds, law, gravity, horizon, implicit);
+        if let Some(reach) = horizons {
+            model.horizons = Some(reach.horizons);
+            model.horizon_rule = reach.rule;
+        }
+        model.colliding = model.initial_colliding();
+        model.response = forces::evaluate(&model)?;
+        Ok(model)
+    }
+
+    /// A system at time zero without contact, whose response is not
+    /// evaluated yet.
+    fn assemble(
+        nodes: Vec<Node>,
+        bonds: Vec<Bond>,
+        law: Law,
+        gravity: Vec3,
+        horizon: f64,
+        implicit: Option<Implicit>,
+    ) -> Self {
+        Self {
             implicit,
             law,
             response: Response::default(),
@@ -981,21 +1062,29 @@ impl System {
             contact_quirks: false,
             horizon,
             surfaces: None,
-            horizons: horizons.map(|(h, _)| h),
+            horizon_rule: HorizonRule::default(),
+            horizons: None,
+            linear_limits: Vec::new(),
+            collision_radii: None,
+            volume_sizes: vec![NodeAttributes::default().volume_size; nodes.len()],
+            accelerations: vec![Vec3::ZERO; nodes.len()],
+            colliding: Vec::new(),
+            fresh_breaks: Vec::new(),
+            fresh_fractures: Vec::new(),
+            applied: vec![Vec3::ZERO; nodes.len()],
+            leaks: Vec::new(),
             nodes,
             bonds,
             gravity,
             time: 0.,
-        };
-        model.response = forces::evaluate(&model)?;
-        Ok(model)
+        }
     }
 
     fn reference_bonds(
         nodes: &[Node],
-        law: &mut Law,
+        law: &Law,
         horizon: f64,
-        horizons: Option<(&[f64], &[f64])>,
+        horizons: Option<&NodeReach>,
     ) -> Result<Vec<Bond>, Error> {
         let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
         let mut grid = NeighborGrid::default();
@@ -1014,18 +1103,18 @@ impl System {
             return Self::composite_bonds(&positions, pairs, parts, horizon, horizons);
         }
         let mut bonds = Vec::with_capacity(pairs.len());
+        let mut weighted_volume = vec![0.; nodes.len()];
         for &(a, b) in pairs {
             let rest = (positions[b] - positions[a]).norm();
             if rest == 0. {
                 return Err(Error::InvalidInput);
             }
-            if let Law::Linear(law) = law {
+            if let Law::Linear(_) = law {
                 // The influence horizon/rest cancels one factor of rest.
-                // Reference weights stay constant for this undamaged law.
                 for (i, j) in [(a, b), (b, a)] {
                     let weight = linear::weight(horizon, rest, nodes[j].volume);
-                    law.weighted_volume[i] += weight;
-                    if weight <= 0. || !law.weighted_volume[i].is_finite() {
+                    weighted_volume[i] += weight;
+                    if weight <= 0. || !weighted_volume[i].is_finite() {
                         return Err(Error::NumericalFailure);
                     }
                 }
@@ -1051,7 +1140,7 @@ impl System {
         pairs: &[(usize, usize)],
         parts: &[Part],
         horizon: f64,
-        horizons: Option<(&[f64], &[f64])>,
+        horizons: Option<&NodeReach>,
     ) -> Result<Vec<Bond>, Error> {
         let mut member = vec![0u64; positions.len()];
         let mut reach = Vec::with_capacity(parts.len());
@@ -1074,11 +1163,7 @@ impl System {
             let delta = positions[b] - positions[a];
             let distance = delta.norm();
             // With node horizons the pair is the same for every part.
-            let reached = horizons.map(|(h, half)| {
-                let reach = half[a] + half[b];
-                distance <= h[a.min(b)]
-                    && [delta.x, delta.y, delta.z].iter().all(|d| d.abs() <= reach)
-            });
+            let reached = horizons.map(|h| h.bonds(a, b, delta));
             let mut bits = member[a] & member[b];
             let mut mask = 0u64;
             while bits != 0 {
@@ -1230,12 +1315,7 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        let mut first = vec![(self.parts().is_empty()).then_some(0); self.nodes.len()];
-        for (k, part) in self.parts().iter().enumerate() {
-            for &i in &part.nodes {
-                first[i].get_or_insert(k);
-            }
-        }
+        let first = self.first_parts();
         let previous = self.surfaces.replace(Surfaces {
             materials,
             radii,
@@ -1259,16 +1339,19 @@ impl System {
             Some(s) => {
                 let k = s.first[i]?;
                 let r = s.radii[i];
-                let h = match &self.horizons {
-                    Some(h) => h[i],
-                    None => self
-                        .parts()
-                        .get(k)
-                        .and_then(|part| part.horizon)
-                        .unwrap_or(self.horizon),
-                };
+                let h = self.node_horizon(i, Some(k));
                 Some((r, (0.5 * h - r).max(0.)))
             }
+        }
+    }
+
+    /// Horizon of node `i` in m, whose first part is `first`.
+    fn node_horizon(&self, i: usize, first: Option<usize>) -> f64 {
+        match &self.horizons {
+            Some(h) => h[i],
+            None => first
+                .and_then(|k| self.parts().get(k)?.horizon)
+                .unwrap_or(self.horizon),
         }
     }
 

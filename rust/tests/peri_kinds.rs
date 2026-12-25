@@ -278,7 +278,7 @@ fn matters_of_different_kinds_match_cpp() {
 
 /// ChMatterPeriSpringsBreakable as compiled zeroes the whole force of both
 /// nodes when its spring breaks, including the pull of the plain spring on
-/// node 1 (ChMatterPeriSprings.cpp:58-60); by default the breaking spring
+/// node 1 (ChMatterPeriSprings.cpp:62-63); by default the breaking spring
 /// is dropped and the plain spring still acts.
 #[test]
 fn a_breaking_spring_keeps_the_other_matter_forces_by_default() {
