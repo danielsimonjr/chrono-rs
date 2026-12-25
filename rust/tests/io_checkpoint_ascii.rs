@@ -396,6 +396,21 @@ fn malformed_text_and_values_are_refused() {
     assert_eq!(file.read_file(&text), Err(Error::Value));
 }
 
+/// The records that the page exchanges: every refusal is an error, not a stop.
+#[test]
+fn records_with_other_numbers_are_refused() {
+    use chrono_rs::{chrono_io::checkpoint_record::call, json::Value};
+    let run = |options: &str, text: &str| call(&Value::parse(options).unwrap(), text);
+    let load = r#"{"type":"COMPONENT","method":"LoadRotSprings","value":{"rsdas":[{"turns":0,"lastAngle":0}]}}"#;
+    assert!(matches!(run(load, "2 1 0.5\n"), Some(Ok(_))));
+    // An infinite angle gave a stop in the bound of the record.
+    let _ = run(load, "2 0 inf\n");
+    for value in ["[-1,0]", "[0.5,0]", "[1e300,0]", "[0,-0.5]"] {
+        let options = format!(r#"{{"type":"SYSTEM","method":"LoadState","value":{value}}}"#);
+        assert!(!matches!(run(&options, "\n\n"), Some(Ok(_))), "{value}");
+    }
+}
+
 #[test]
 fn the_component_checkpoint_of_bodies_and_shafts_writes_the_same_numbers() {
     let every: Vec<&str> = case("component-every").lines().collect();

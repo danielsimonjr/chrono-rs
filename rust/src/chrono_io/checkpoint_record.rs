@@ -261,7 +261,7 @@ pub fn read_components(v: &Value) -> Option<Components> {
 /// An upper bound of the length of `v.to_text()`: a number is written without an exponent.
 fn text_bound(v: &Value) -> usize {
     match v {
-        Value::Float(x) if *x != 0. => 26 + x.abs().log10().abs() as usize,
+        Value::Float(x) if *x != 0. && x.is_finite() => 26 + x.abs().log10().abs() as usize,
         Value::Array(list) => 2 + list.iter().map(|x| 1 + text_bound(x)).sum::<usize>(),
         Value::Object(fields) => {
             let field = |(k, x): &(String, Value)| k.len() + 4 + text_bound(x);
@@ -324,9 +324,15 @@ pub fn call(options: &Value, text: &str) -> Option<Result<Value, Error>> {
         let name = method.strip_prefix("Load")?;
         // LoadState compares its counts with the third line.
         let [np, nv] = match name {
-            "State" => fixed::<2>(value)?.map(|n| n as usize),
-            _ => [0, 0],
+            "State" => {
+                let [np, nv] = value.as_array()? else {
+                    return None;
+                };
+                [np, nv].map(|n| whole(n).and_then(|n| usize::try_from(n).ok()))
+            }
+            _ => [Some(0); 2],
         };
+        let (np, nv) = (np?, nv?);
         let head = format!("{}\n0\n{np} {nv}\n", kind.name());
         let loaded = file
             .read_file(&(head + text))
