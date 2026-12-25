@@ -15,6 +15,7 @@
 //! [LoadContainer::load_lumped_mass] adds the errors of its loads.
 use std::fmt;
 
+use super::{Loadable, MAX_LOAD_COORDS};
 use crate::math::{Quat, Vec3};
 use crate::rotation_spline::from_rot_vec;
 
@@ -224,25 +225,27 @@ impl LoadJacobians {
 }
 
 /// The `ComputeQ` of a `ChLoadCustom` or `ChLoadCustomMultiple`, with optional analytic Jacobians.
-pub trait LoadModel: fmt::Debug + Send {
+pub trait LoadModel<L = BodyLoadable>: fmt::Debug + Send {
     /// A boxed copy.
-    fn clone_model(&self) -> Box<dyn LoadModel>;
+    fn clone_model(&self) -> Box<dyn LoadModel<L>>;
     /// `ChLoadBase::IsStiff`: an update computes the Jacobians.
     fn is_stiff(&self) -> bool {
         false
     }
+    /// `ChLoadBase::SupportsCheckpoint`: false unless the model says otherwise.
+    fn supports_checkpoint(&self) -> bool {
+        false
+    }
+    /// The parameters of a [BodyInertiaLoad], which a checkpoint of the system stores; None for a model that is code.
+    fn inertia_load(&self) -> Option<BodyInertiaLoad> {
+        None
+    }
     /// `ComputeQ`: write `Q` (velocity size) at the states `x` and `w` of the loadables; None refuses the state.
-    fn compute_q(
-        &self,
-        loadables: &[BodyLoadable],
-        x: &[f64],
-        w: &[f64],
-        q: &mut [f64],
-    ) -> Option<()>;
+    fn compute_q(&self, loadables: &[L], x: &[f64], w: &[f64], q: &mut [f64]) -> Option<()>;
     /// An analytic `ComputeJacobian` written into `jacobians`; Some(false) asks for finite differences.
     fn compute_jacobian(
         &self,
-        _loadables: &[BodyLoadable],
+        _loadables: &[L],
         _x: &[f64],
         _w: &[f64],
         _jacobians: &mut LoadJacobians,
@@ -252,7 +255,7 @@ pub trait LoadModel: fmt::Debug + Send {
     /// An own `LoadIntLoadResidual_Mv` (R += c M w at the offsets of the loadables); Some(false) uses `M`.
     fn load_residual_mv(
         &self,
-        _loadables: &[BodyLoadable],
+        _loadables: &[L],
         _r: &mut [f64],
         _w: &[f64],
         _c: f64,
@@ -261,7 +264,7 @@ pub trait LoadModel: fmt::Debug + Send {
     }
 }
 
-impl Clone for Box<dyn LoadModel> {
+impl<L> Clone for Box<dyn LoadModel<L>> {
     fn clone(&self) -> Self {
         self.clone_model()
     }
@@ -371,6 +374,15 @@ impl LoadModel for BodyInertiaLoad {
     /// `ChLoadBodyInertia::IsStiff`: true, for its M, R and K.
     fn is_stiff(&self) -> bool {
         true
+    }
+
+    /// `ChLoadBodyInertia::SupportsCheckpoint`: true.
+    fn supports_checkpoint(&self) -> bool {
+        true
+    }
+
+    fn inertia_load(&self) -> Option<BodyInertiaLoad> {
+        Some(*self)
     }
 
     /// `ChLoadBodyInertia::ComputeQ`: nothing for an inactive body.
@@ -570,23 +582,31 @@ impl LoadModel for PairSpringLoad {
 }
 
 /// `ChLoadCustom` (one loadable) and `ChLoadCustomMultiple` (several): the load `Q` of a [LoadModel] on its
-/// loadables, with its Jacobians.
+/// loadables, with its Jacobians. The loadables are bodies unless another [Loadable] is named; `ChLoad` is the same
+/// type with a [super::Loader] as its model ([super::Load]).
 #[derive(Debug, Clone)]
-pub struct LoadCustom {
-    loadables: Vec<BodyLoadable>,
-    model: Box<dyn LoadModel>,
+pub struct LoadCustom<L = BodyLoadable> {
+    loadables: Vec<L>,
+    model: Box<dyn LoadModel<L>>,
     q: Vec<f64>,
     jacobians: Option<LoadJacobians>,
     compiled_quirks: bool,
 }
 
-impl LoadCustom {
-    /// A load of `model` on 1 to [MAX_LOADABLES] loadables, with `Q` zero and no Jacobians.
-    pub fn new(loadables: Vec<BodyLoadable>, model: Box<dyn LoadModel>) -> Option<Self> {
+impl<L: Loadable> LoadCustom<L> {
+    /// A load of `model` on 1 to [MAX_LOADABLES] loadables of at most [MAX_LOAD_COORDS] velocity coordinates, with `Q`
+    /// zero and no Jacobians.
+    pub fn new(loadables: Vec<L>, model: Box<dyn LoadModel<L>>) -> Option<Self> {
         if loadables.is_empty() || loadables.len() > MAX_LOADABLES {
             return None;
         }
-        let n = 6 * loadables.len();
+        let n: usize = loadables
+            .iter()
+            .map(|l| l.loadable_num_coords_vel_level())
+            .sum();
+        if n > MAX_LOAD_COORDS {
+            return None;
+        }
         Some(Self {
             loadables,
             model,
@@ -600,6 +620,13 @@ impl LoadCustom {
     /// state, as `ChLoadBase::Update` intends. On: `Q` keeps the value of the last perturbation, `Q(x, w + δ e_n)`,
     /// as the compiled `ChLoadCustom::ComputeJacobian` (ChLoad.cpp:238-277) and `ChLoadCustomMultiple::ComputeJacobian`
     /// leave `load_Q`.
+    ///
+    /// Off, each active block takes its own rows of `Q` and `M`. On, the rows of the inactive blocks are not skipped, so
+    /// an active block behind an inactive one takes the rows of that one, as in the compiled residual and mass hooks of
+    /// `ChLoad` (ChLoad.cpp:142-201) and `ChLoadCustom` (:280-339) and in the mass hooks of `ChLoadCustomMultiple`
+    /// (:477-535; its `LoadIntLoadResidual_F` skips them).
+    ///
+    /// Off, a fixed FEA node takes no rows. On, it takes those at its offset ([Loadable::is_sub_block_fixed]).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -610,25 +637,47 @@ impl LoadCustom {
     }
 
     /// The loadables (`ChLoadCustom::loadable`, `ChLoadCustomMultiple::loadables`).
-    pub fn loadables(&self) -> &[BodyLoadable] {
+    pub fn loadables(&self) -> &[L] {
         &self.loadables
     }
 
-    /// Replace the loadables by as many of the same kind (new states or offsets). None with no change otherwise.
-    pub fn set_loadables(&mut self, loadables: Vec<BodyLoadable>) -> Option<()> {
-        (loadables.len() == self.loadables.len()).then(|| self.loadables = loadables)
+    /// Replace the loadables by as many of the same sizes (new states or offsets). None with no change otherwise.
+    pub fn set_loadables(&mut self, loadables: Vec<L>) -> Option<()> {
+        let sizes = |l: &L| {
+            (
+                l.loadable_num_coords_pos_level(),
+                l.loadable_num_coords_vel_level(),
+            )
+        };
+        (loadables.len() == self.loadables.len()
+            && loadables
+                .iter()
+                .zip(&self.loadables)
+                .all(|(a, b)| sizes(a) == sizes(b)))
+        .then(|| self.loadables = loadables)
     }
 
-    /// The model.
-    pub fn model(&self) -> &dyn LoadModel {
+    /// The model: the `ComputeQ` of the class, or the loader of a `ChLoad`.
+    pub fn model(&self) -> &dyn LoadModel<L> {
         self.model.as_ref()
+    }
+
+    /// Another model on the same loadables, with `Q` zero until the next evaluation.
+    pub(super) fn set_model(&mut self, model: Box<dyn LoadModel<L>>) {
+        self.model = model;
+        self.q.fill(0.);
+    }
+
+    /// `ChLoadBase::SupportsCheckpoint`: whether the class of the model has one.
+    pub fn supports_checkpoint(&self) -> bool {
+        self.model.supports_checkpoint()
     }
 
     /// `ChLoadBase::LoadGetNumCoordsPosLevel`.
     pub fn num_coords_pos_level(&self) -> usize {
         self.loadables
             .iter()
-            .map(BodyLoadable::loadable_num_coords_pos_level)
+            .map(L::loadable_num_coords_pos_level)
             .sum()
     }
 
@@ -636,7 +685,7 @@ impl LoadCustom {
     pub fn num_coords_vel_level(&self) -> usize {
         self.loadables
             .iter()
-            .map(BodyLoadable::loadable_num_coords_vel_level)
+            .map(L::loadable_num_coords_vel_level)
             .sum()
     }
 
@@ -661,13 +710,15 @@ impl LoadCustom {
         if x.len() != self.num_coords_pos_level() || dw.len() != self.num_coords_vel_level() {
             return None;
         }
-        Some(
-            self.loadables
-                .iter()
-                .enumerate()
-                .flat_map(|(k, l)| l.loadable_state_increment(&x[7 * k..], &dw[6 * k..]))
-                .collect(),
-        )
+        let (mut x, mut dw) = (x, dw);
+        let mut out = Vec::with_capacity(x.len());
+        for l in &self.loadables {
+            let (block, rest) = x.split_at(l.loadable_num_coords_pos_level());
+            let (step, others) = dw.split_at(l.loadable_num_coords_vel_level());
+            out.extend(l.loadable_state_increment(block, step)?);
+            (x, dw) = (rest, others);
+        }
+        Some(out)
     }
 
     /// `ChLoadBase::LoadGetNumFieldCoords`: those of the first loadable.
@@ -783,17 +834,22 @@ impl LoadCustom {
         result
     }
 
-    /// The rows of `Q` and their system offsets, active blocks only.
-    fn rows(&self) -> Vec<(usize, usize)> {
+    /// The rows of `Q` or `M` and their system offsets, active blocks only; a fixed node has none unless
+    /// [Self::set_compiled_quirks] is on ([Loadable::is_sub_block_fixed]). `compact` numbers the rows of the active
+    /// blocks alone (see [Self::set_compiled_quirks]).
+    fn rows(&self, compact: bool) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         let mut row = 0;
         for l in &self.loadables {
             for block in 0..l.num_sub_blocks() {
-                if l.is_sub_block_active(block) {
+                let fixed = !self.compiled_quirks && l.is_sub_block_fixed(block);
+                if l.is_sub_block_active(block) && !fixed {
                     for k in 0..l.sub_block_size(block) {
                         out.push((row, l.sub_block_offset(block) + k));
                         row += 1;
                     }
+                } else if !compact {
+                    row += l.sub_block_size(block);
                 }
             }
         }
@@ -801,14 +857,17 @@ impl LoadCustom {
     }
 
     fn fits(&self, size: usize) -> Option<()> {
-        self.rows().iter().all(|&(_, at)| at < size).then_some(())
+        self.rows(false)
+            .iter()
+            .all(|&(_, at)| at < size)
+            .then_some(())
     }
 
     /// `ChLoadBase::LoadIntLoadResidual_F`: `R += c Q` at the offsets of the active blocks. None for a residual too
     /// short, unchanged.
     pub fn load_residual_f(&self, r: &mut [f64], c: f64) -> Option<()> {
         self.fits(r.len())?;
-        for (row, at) in self.rows() {
+        for (row, at) in self.rows(self.compiled_quirks && self.loadables.len() == 1) {
             r[at] += self.q[row] * c;
         }
         Some(())
@@ -825,7 +884,7 @@ impl LoadCustom {
             return Some(());
         }
         let n = j.size;
-        let rows = self.rows();
+        let rows = self.rows(self.compiled_quirks);
         let mut grouped = vec![0.; n];
         for &(row, at) in &rows {
             grouped[row] = w[at];
@@ -845,7 +904,7 @@ impl LoadCustom {
             return Some(0.);
         };
         let n = j.size;
-        for (row, at) in self.rows() {
+        for (row, at) in self.rows(self.compiled_quirks) {
             md[at] += c * j.m[row * n + row];
         }
         let total: f64 = j.m.iter().sum();

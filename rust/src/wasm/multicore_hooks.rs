@@ -2,6 +2,7 @@
 //! beyond their step: settings, measures, the mass matrix, the contact
 //! hooks and the matrix helpers of ChConstraintUtils.h. `smooth` picks the
 //! smooth-contact system. Inputs and outputs pass through DATA.
+use super::contact_material::{composite_nsc, composite_smc};
 use super::geometry::DATA;
 use super::multicore_system::{code, nsc_material, put, smc_material, KINDS, SMC, SYSTEM};
 use crate::collision::system::RigidContact;
@@ -380,12 +381,12 @@ pub extern "C" fn multicore_system_candidates(smooth: bool) -> i32 {
 }
 
 // The next composite; NaN once they run out, which the step refuses.
-fn next_composite<const N: usize>() -> [f32; N] {
+fn next_composite<const N: usize>() -> [f64; N] {
     COMPOSITES.with_borrow_mut(|(values, next)| {
         let from = *next * N;
         *next += 1;
         let record = values.get(from..from + N);
-        std::array::from_fn(|i| record.map_or(f32::NAN, |r| r[i] as f32))
+        std::array::from_fn(|i| record.map_or(f64::NAN, |r| r[i]))
     })
 }
 
@@ -405,22 +406,10 @@ pub extern "C" fn multicore_system_set_composites(smooth: bool, count: usize) ->
     };
     let set = if smooth {
         let callback = AddContactCallback::new(|_, m: &mut CompositeSmc| {
-            let [e, g, mu, roll, spin, cr, a, dmt, perko, kn, kt, gn, gt] = next_composite();
-            *m = CompositeSmc {
-                e_eff: e,
-                g_eff: g,
-                mu_eff: mu,
-                mu_roll_eff: roll,
-                mu_spin_eff: spin,
-                cr_eff: cr,
-                adhesion_eff: a,
-                adhesion_mult_dmt_eff: dmt,
-                adhesion_s_perko_eff: perko,
-                kn,
-                kt,
-                gn,
-                gt,
-            };
+            *m = composite_smc(&next_composite::<SMC_COMPOSITE>()).unwrap_or(CompositeSmc {
+                mu_eff: f32::NAN,
+                ..CompositeSmc::default()
+            });
         });
         SMC.with_borrow_mut(|slot| {
             slot.as_mut()
@@ -428,20 +417,10 @@ pub extern "C" fn multicore_system_set_composites(smooth: bool, count: usize) ->
         })
     } else {
         let callback = AddContactCallback::new(|_, m: &mut CompositeNsc| {
-            let [fixed, slide, roll, spin, cr, c, damping, e, et, er, es] = next_composite();
-            *m = CompositeNsc {
-                static_friction: fixed,
-                sliding_friction: slide,
-                rolling_friction: roll,
-                spinning_friction: spin,
-                restitution: cr,
-                cohesion: c,
-                dampingf: damping,
-                compliance: e,
-                compliance_t: et,
-                compliance_rolling: er,
-                compliance_spinning: es,
-            };
+            *m = composite_nsc(&next_composite::<NSC_COMPOSITE>()).unwrap_or(CompositeNsc {
+                static_friction: f32::NAN,
+                ..CompositeNsc::default()
+            });
         });
         SYSTEM.with_borrow_mut(|slot| {
             slot.as_mut()
