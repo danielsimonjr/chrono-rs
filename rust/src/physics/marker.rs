@@ -13,6 +13,7 @@ use crate::{
     kinematics::MovingFrame,
     loads::Modulation,
     math::{Frame, Quat, Vec3},
+    quaternion_rate::QuaternionRate,
 };
 
 /// Most markers that one system holds.
@@ -286,9 +287,9 @@ impl Marker {
     }
 
     /// `ChMarker::SetMotionX` (index 0), `SetMotionY` (1), `SetMotionZ` (2) and `SetMotionAngle` (3). False for
-    /// another index.
+    /// another index or a law with a parameter that is not finite.
     pub fn set_motion_law(&mut self, index: usize, law: Modulation) -> bool {
-        let Some(slot) = self.laws.get_mut(index) else {
+        let Some(slot) = self.laws.get_mut(index).filter(|_| law.is_finite()) else {
             return false;
         };
         *slot = law;
@@ -326,14 +327,14 @@ impl Marker {
         self.world
     }
 
+    /// The laws at the time; None unless each value and its first two derivatives are finite.
     fn samples(&self, time: f64) -> Option<[Sample; 4]> {
-        let [x, y, z, a] = self.laws;
-        Some([
-            x.sample(time)?,
-            y.sample(time)?,
-            z.sample(time)?,
-            a.sample(time)?,
-        ])
+        let [x, y, z, a] = self.laws.map(|law| {
+            // The third derivative is not used here.
+            law.sample(time)
+                .filter(|s| s[..3].iter().all(|v| v.is_finite()))
+        });
+        Some([x?, y?, z?, a?])
     }
 
     /// `ChMarker::UpdateTime`: with motion type FUNCTIONS, the frame relative to the body follows the laws at the
@@ -605,7 +606,11 @@ impl System {
     /// `ChBody::UpdateMarkers`: update the markers of every body to the time `time` and their absolute frames to the
     /// body motion. False, with no marker changed, when a law is not finite at that time.
     pub fn update_markers(&mut self, time: f64) -> bool {
-        self.update_markers_after(time, None)
+        let Some(next) = self.next_markers(&self.bodies, time, None) else {
+            return false;
+        };
+        self.markers = next;
+        true
     }
 
     /// The acceleration and q̈ that each body holds as a ChBody: q̈ is the one set with the frame setters, or the one
@@ -625,34 +630,87 @@ impl System {
             .collect()
     }
 
-    /// [Self::update_markers] at the end of a step whose bodies held the accelerations `old` (see
-    /// [Self::held_accelerations]) at its start: the absolute accelerations follow [stale_world], as the C++ updates
-    /// the markers before it scatters the new accelerations. With None they follow the current body motion.
-    pub(super) fn update_markers_after(&mut self, time: f64, old: Option<&[(Vec3, Quat)]>) -> bool {
+    /// The markers at the time for the body states `bodies`. With `old`, the accelerations that the bodies held at the
+    /// start of the step (see [Self::held_accelerations]): the absolute accelerations follow [stale_world], as the C++ updates
+    /// the markers before it scatters the new accelerations. With None they follow the motion
+    /// of `bodies`. None when a marker is not finite.
+    fn next_markers(
+        &self,
+        bodies: &[Body],
+        time: f64,
+        old: Option<&[(Vec3, Quat)]>,
+    ) -> Option<Vec<Option<Marker>>> {
         let mut next = self.markers.clone();
         for marker in next.iter_mut().flatten() {
-            let Some(body) = self.bodies.get(marker.body) else {
-                return false;
-            };
-            if !marker.update_time(time) {
-                return false;
-            }
+            let body = bodies.get(marker.body)?;
+            marker.update_time(time).then_some(())?;
             match old.and_then(|o| o.get(marker.body)) {
                 Some(&(acceleration, second)) => {
                     let (local, square) = unit_rates(marker.local);
-                    match stale_world_with(acceleration, second, body, local) {
-                        Some(mut world) => {
-                            world.angular_acceleration +=
-                                body.angular_velocity * (2. * marker.along / square);
-                            marker.world = scale_rates(world, square);
-                        }
-                        None => return false,
-                    }
+                    let mut world = stale_world_with(acceleration, second, body, local)?;
+                    world.angular_acceleration +=
+                        body.angular_velocity * (2. * marker.along / square);
+                    marker.world = scale_rates(world, square);
                 }
                 None => marker.update_state(body),
             }
+            marker.world.is_finite().then_some(())?;
         }
-        self.markers = next;
-        true
+        Some(next)
     }
+
+    /// Whether the law of every marker is finite at the time.
+    pub(super) fn marker_laws_hold(&self, time: f64) -> bool {
+        let mut live = self.markers.iter().flatten();
+        live.all(|m| m.motion_type != MotionType::Functions || m.samples(time).is_some())
+    }
+
+    /// The markers and forces at the end of a step of the default timestepper, whose bodies are [System::next] with
+    /// the speeds of the `inactive` bodies still to restore. None when one of them is not finite.
+    pub(super) fn next_items(&self, time: f64, inactive: &[(usize, bool)]) -> Option<StepItems> {
+        let live =
+            self.markers.iter().any(Option::is_some) || self.forces.iter().any(Option::is_some);
+        if !live {
+            return Some(StepItems::default());
+        }
+        let mut bodies = self.next.clone();
+        for &(id, _) in inactive {
+            bodies[id].velocity = self.bodies[id].velocity;
+            bodies[id].angular_velocity = self.bodies[id].angular_velocity;
+        }
+        // The C++ updates the markers before it scatters the new accelerations.
+        let old = self
+            .compiled_quirks
+            .marker_updates
+            .then(|| self.held_accelerations());
+        Some(StepItems {
+            markers: Some(self.next_markers(&bodies, time, old.as_deref())?),
+            forces: Some(self.next_forces(&bodies, time)?),
+        })
+    }
+
+    /// Store the items of [Self::next_items] after the bodies of the step.
+    pub(super) fn commit_items(&mut self, items: StepItems) {
+        if let Some(markers) = items.markers {
+            self.markers = markers;
+        }
+        if let Some(forces) = items.forces {
+            self.forces = forces;
+        }
+        if self.compiled_quirks.marker_updates {
+            let second = |b: &Body| {
+                let local = |v| b.direction_to_local(v);
+                let (w, a) = (local(b.angular_velocity), local(b.angular_acceleration));
+                QuaternionRate::from_local(b.orientation, w, a).map(QuaternionRate::dt2)
+            };
+            self.step_qddot = self.bodies.iter().map(second).collect();
+        }
+    }
+}
+
+/// The markers and forces that a step commits; None leaves them.
+#[derive(Default)]
+pub(super) struct StepItems {
+    markers: Option<Vec<Option<Marker>>>,
+    forces: Option<Vec<Option<super::Force>>>,
 }

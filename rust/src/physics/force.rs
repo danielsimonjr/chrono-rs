@@ -7,7 +7,7 @@
 //! (rust/src/chrono_archive/force.rs) use. The forces of a system act in each step at the state and time of the
 //! start of the step, as the C++ evaluates them in the update before the solve. Forces in N, torques in N m,
 //! points in m.
-use super::{object::ObjectInfo, Body, Error, System};
+use super::{object::ObjectInfo, Body, System};
 use crate::{
     loads::Modulation,
     math::{Quat, Vec3},
@@ -270,9 +270,10 @@ impl Force {
     }
 
     /// `ChForce::SetApplicationPointModulationX` (index 0), `Y` (1), `Z` (2), `SetForceModulationX` (3), `Y` (4),
-    /// `Z` (5) and `SetMagnitudeModulation` (6). False for another index.
+    /// `Z` (5) and `SetMagnitudeModulation` (6). False for another index or a law with a parameter that is not
+    /// finite.
     pub fn set_law(&mut self, index: usize, law: Modulation) -> bool {
-        let Some(slot) = self.laws.get_mut(index) else {
+        let Some(slot) = self.laws.get_mut(index).filter(|_| law.is_finite()) else {
             return false;
         };
         *slot = law;
@@ -496,61 +497,51 @@ impl System {
     /// `ChBody::UpdateForces`: update every force at the time and the current body state. False, with no force
     /// changed, when a state is not finite.
     pub fn update_forces(&mut self, time: f64) -> bool {
-        let mut next = self.forces.clone();
-        for force in next.iter_mut().flatten() {
-            let Some(body) = self.bodies.get(force.body) else {
-                return false;
-            };
-            if !force.update(body, time) {
-                return false;
-            }
-        }
+        let Some(next) = self.next_forces(&self.bodies, time) else {
+            return false;
+        };
         self.forces = next;
         true
     }
 
-    /// The body force and torque of each force, in the order of the forces.
-    pub(super) fn force_sums(&self) -> Vec<(usize, Vec3, Vec3)> {
-        self.forces
-            .iter()
-            .flatten()
-            .map(|f| (f.body, f.state.body_force, f.state.body_torque))
-            .collect()
+    /// The forces at the time for the body states `bodies`. None when a state is not finite.
+    pub(super) fn next_forces(&self, bodies: &[Body], time: f64) -> Option<Vec<Option<Force>>> {
+        let mut next = self.forces.clone();
+        for force in next.iter_mut().flatten() {
+            force.update(bodies.get(force.body)?, time).then_some(())?;
+        }
+        Some(next)
     }
 
-    /// A step of the default timestepper with the forces updated at the state and time of its start, as
-    /// `ChBody::UpdateForces` sums them before the solve (`ChBody::IntLoadResidual_F`). Other timesteppers and
-    /// systems with shafts refuse a system with forces with [Error::InvalidEnvironment]; a force that is not finite
-    /// fails with [Error::InvalidBody]. The forces keep their state on failure.
-    pub(super) fn step_with_forces(&mut self, dt: f64) -> Result<(), Error> {
-        if self.timestepper != crate::timestepper::Type::EulerImplicitLinearized
-            || self.shafts.is_some()
-        {
-            self.step_failure = None;
-            return Err(Error::InvalidEnvironment);
+    /// The body force and torque of each force, in the order of the forces.
+    pub(super) fn force_sums(&self) -> Vec<(usize, Vec3, Vec3)> {
+        sums(&self.forces)
+    }
+
+    /// The sums that a step of the default timestepper applies: the forces at the state and time of its start, as
+    /// `ChBody::UpdateForces` sums them before the solve (`ChBody::IntLoadResidual_F`), or those of the last update
+    /// with [super::CompiledQuirks::cached_weight]. None when a force is not finite.
+    pub(super) fn start_forces(&self) -> Option<Vec<(usize, Vec3, Vec3)>> {
+        if let Some(sums) = self.cached_force_sums() {
+            return Some(sums);
         }
-        let saved = self.forces.clone();
-        let loads = match self.cached_force_sums() {
-            Some(loads) => loads,
-            None => {
-                if !self.update_forces(self.time) {
-                    return Err(Error::InvalidBody);
-                }
-                self.force_sums()
-            }
-        };
-        let result = self.step_with_loads(dt, |bodies| {
-            for (index, force, torque) in loads {
-                if let Some(body) = bodies.get_mut(index) {
-                    let world = body.orientation.rotate(torque);
-                    body.apply_force(force);
-                    body.apply_torque(world);
-                }
-            }
-        });
-        if result.is_err() {
-            self.forces = saved;
+        Some(sums(&self.next_forces(&self.bodies, self.time)?))
+    }
+}
+
+fn sums(forces: &[Option<Force>]) -> Vec<(usize, Vec3, Vec3)> {
+    let live = forces.iter().flatten();
+    live.map(|f| (f.body, f.state.body_force, f.state.body_torque))
+        .collect()
+}
+
+/// Add force sums (force in world axes, torque in body axes) to the one-step loads of the bodies.
+pub(super) fn apply_sums(bodies: &mut [Body], sums: Vec<(usize, Vec3, Vec3)>) {
+    for (index, force, torque) in sums {
+        if let Some(body) = bodies.get_mut(index) {
+            let world = body.orientation.rotate(torque);
+            body.apply_force(force);
+            body.apply_torque(world);
         }
-        result
     }
 }

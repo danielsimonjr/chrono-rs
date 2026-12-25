@@ -6,6 +6,7 @@
 //! the port with Chrono PSOR on the same rows; the tolerance is 1e-12 times the larger of 1 and the magnitude of the
 //! reference value, declared before the comparison (the finite differences of UpdatedExternalTime reach 1.3e3 m/s²).
 use chrono_rs::{
+    coupled::{Coupling, Couplings},
     joints::Solver,
     kinematics::MovingFrame,
     loads::Modulation,
@@ -14,6 +15,8 @@ use chrono_rs::{
         AlignmentFrame, Body, CompiledQuirks, Force, ForceType, Marker, MotionType, ReferenceFrame,
         System,
     },
+    shaft::{checkpoint::Train, Shaft},
+    timestepper::Type,
 };
 
 const TOLERANCE: f64 = 1e-12;
@@ -283,10 +286,8 @@ fn refused_marker_and_force_calls_leave_the_system_unchanged() {
         .set_force_point(f1, Vec3::new(0., f64::INFINITY, 0.), false));
     assert!(!s.world.set_force_magnitude(f2, f64::NAN));
     assert!(!s.world.set_force_body(f2, 7));
-    assert!(!s.world.edit_force(
-        f1,
-        |f| assert!(f.set_law(6, Modulation::Constant(f64::NAN)))
-    ));
+    assert!(!Force::new().set_law(6, Modulation::Constant(f64::NAN)));
+    assert!(!Marker::new().set_motion_law(3, ramp(0., f64::INFINITY)));
     assert!(!s.world.edit_force(99, |_| {}));
     assert!(!Force::new().set_law(7, Modulation::Constant(1.)));
     assert!(!Marker::new().set_motion_axis(Vec3::ZERO));
@@ -618,4 +619,102 @@ fn a_keyframed_marker_adds_no_spin_acceleration() {
     let extra = b.angular_acceleration - a.angular_acceleration;
     assert!((extra - Vec3::Z * (2. * along * 3.)).norm() < 1e-9);
     assert!(extra.norm() > 3.);
+}
+
+/// The values of [observe] as bits, without the identifiers that differ between two scenes.
+fn motion(s: &Scene) -> Vec<u64> {
+    observe(s, true).into_iter().map(f64::to_bits).collect()
+}
+
+/// Every step path of the default type applies the forces and moves the markers.
+#[test]
+fn filtered_and_coupled_steps_carry_the_markers_and_forces() {
+    let (mut plain, mut filtered) = (scene(), scene());
+    for _ in 0..3 {
+        plain.world.step(DT).unwrap();
+        filtered
+            .world
+            .step_filtered(DT, |_, _| true, |_| true)
+            .unwrap();
+    }
+    assert_eq!(motion(&plain), motion(&filtered));
+
+    // A free shaft shares no row with the body, so it changes neither the body nor its markers and forces.
+    let mut shafts = scene();
+    let turning = Shaft {
+        speed: 2.,
+        ..Shaft::default()
+    };
+    let shaft = shafts.world.add_shaft(turning).unwrap();
+    for _ in 0..3 {
+        shafts.world.step(DT).unwrap();
+    }
+    assert_eq!(motion(&plain), motion(&shafts));
+    assert!((shafts.world.shaft(shaft).unwrap().angle - 6. * DT).abs() < 1e-15);
+
+    // One solve with a shaft on the body spin: a train of the caller and the train of the system give the same.
+    let link = Coupling::Rotation {
+        shaft: 0,
+        body: 0,
+        axis: Vec3::Z,
+    };
+    let (mut own, mut joined) = (scene(), scene());
+    own.world.add_shaft(turning).unwrap();
+    own.world.add_shaft_coupling(link).unwrap();
+    let mut train = Train::default();
+    train.shafts.push(turning);
+    let mut couplings = Couplings::default();
+    couplings.add(link, &joined.world, &train).unwrap();
+    for _ in 0..3 {
+        own.world.step(DT).unwrap();
+        couplings.step(&mut joined.world, &mut train, DT).unwrap();
+    }
+    assert_eq!(motion(&own), motion(&joined));
+    assert_eq!(own.world.shaft(0), Some(&train.shafts[0]));
+    // The torque of f1 and f2 reaches the body in the coupled solve.
+    let unloaded = {
+        let mut s = scene();
+        for f in s.forces {
+            assert!(s.world.remove_force(f));
+        }
+        s.world.add_shaft(turning).unwrap();
+        s.world.add_shaft_coupling(link).unwrap();
+        for _ in 0..3 {
+            s.world.step(DT).unwrap();
+        }
+        s.world.body(0).unwrap().angular_velocity
+    };
+    assert!((own.world.body(0).unwrap().angular_velocity - unloaded).norm() > 1e-3);
+
+    // The filtered step and the coupled step of another train cannot turn the train of the system.
+    let (before, angle) = (state(&own), own.world.shaft(0).copied());
+    assert!(own.world.step_filtered(DT, |_, _| true, |_| true).is_err());
+    assert!(couplings.step(&mut own.world, &mut train, DT).is_err());
+    assert_eq!((before, angle), (state(&own), own.world.shaft(0).copied()));
+}
+
+#[test]
+fn a_law_that_overflows_fails_the_step_and_keeps_the_system() {
+    // The law is finite at t = 0 and infinite at the end of the step.
+    let overflow = ramp(f64::MAX, f64::MAX);
+    for kind in [Type::EulerImplicitLinearized, Type::RungeKutta] {
+        let mut s = scene();
+        for f in s.forces {
+            assert!(s.world.remove_force(f));
+        }
+        s.world.set_timestepper_type(kind).unwrap();
+        assert!(s
+            .world
+            .edit_marker(s.markers[1], |m| assert!(m.set_motion_law(0, overflow))));
+        let before = state(&s);
+        assert!(s.world.step(DT).is_err());
+        assert_eq!(before, state(&s));
+    }
+    let mut s = scene();
+    assert!(s
+        .world
+        .edit_force(s.forces[1], |f| assert!(f.set_law(0, overflow))));
+    let before = state(&s);
+    assert!(s.world.step(DT).is_err());
+    assert_eq!(before, state(&s));
 }

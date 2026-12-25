@@ -2608,48 +2608,29 @@ impl System {
     ///   [Self::implicit_stepper]: the correction matrix `[c_a M, Cqᵀ; Cq, 0]` is solved directly, as a ChSystem
     ///   with ChSolverSparseLU does. [Self::step_filtered] and the coupled steps of other modules refuse any type
     ///   but the default with [Error::InvalidEnvironment].
+    ///
+    /// Every step of the default type, also [Self::step_filtered] and the coupled steps of other modules, applies the
+    /// [Force] items and updates the markers and the forces to the new state, as `ChBody::Update` does; a law that is
+    /// not finite at the end of the step fails it with [Error::InvalidBody]. The other types refuse a system with
+    /// forces or shafts with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        let markers = self.markers.iter().any(Option::is_some);
-        let forces = self.forces.iter().any(Option::is_some);
-        // The default timestepper of C++ updates the markers before it scatters the new accelerations.
-        let stale = self.compiled_quirks.marker_updates
-            && self.timestepper == crate::timestepper::Type::EulerImplicitLinearized;
-        let old = (markers && stale).then(|| self.held_accelerations());
-        let result = if forces {
-            self.step_with_forces(dt)
-        } else {
-            self.step_items(dt)
-        };
-        // ChBody::Update updates the markers and the forces at the new state: a law that is not finite there leaves
-        // them as they were.
-        if result.is_ok() {
-            self.step_qddot = if stale {
-                self.bodies
-                    .iter()
-                    .map(|b| {
-                        let local = |v| b.direction_to_local(v);
-                        crate::quaternion_rate::QuaternionRate::from_local(
-                            b.orientation,
-                            local(b.angular_velocity),
-                            local(b.angular_acceleration),
-                        )
-                        .map(crate::quaternion_rate::QuaternionRate::dt2)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if markers {
-                self.update_markers_after(self.time, old.as_deref());
-            }
-            if forces {
-                self.update_forces(self.time);
-            }
-            if self.compiled_quirks.cached_weight {
-                self.weight_cache.forces = self.force_sums();
-            }
+        if self.timestepper == crate::timestepper::Type::EulerImplicitLinearized {
+            // step_selected applies the forces and updates the markers.
+            return self.step_items(dt);
         }
-        result
+        if self.forces.iter().any(Option::is_some) {
+            self.step_failure = None;
+            return Err(Error::InvalidEnvironment);
+        }
+        if !self.marker_laws_hold(self.time + dt) {
+            self.step_failure = None;
+            return Err(Error::InvalidBody);
+        }
+        self.step_items(dt)?;
+        if self.markers.iter().any(Option::is_some) {
+            self.update_markers(self.time);
+        }
+        Ok(())
     }
 
     fn step_items(&mut self, dt: f64) -> Result<(), Error> {
@@ -2760,6 +2741,11 @@ impl System {
         {
             return Err(Error::InvalidEnvironment);
         }
+        // A train of the system steps only through System::step, which takes it out before the coupled solve.
+        if self.shafts.is_some() {
+            return Err(Error::InvalidEnvironment);
+        }
+        let forces = self.start_forces().ok_or(Error::InvalidBody)?;
         let external = self.external_trial(dt, external_dynamics::StepMethod::Linearized)?;
         self.next.clone_from(&self.bodies);
         // ChSystem collides at the quaternions as ChBody stores them, without
@@ -2778,6 +2764,7 @@ impl System {
             }
         }
         apply(&mut self.next);
+        force::apply_sums(&mut self.next, forces);
         let mut applied = applied::Applied::start(&self.next, self.gravity, self.nsc.is_none());
         for load in &self.loads {
             load.apply(&mut self.next, self.time)
@@ -3143,6 +3130,7 @@ impl System {
                 }
             }
         }
+        let items = self.next_items(time, &inactive).ok_or(Error::InvalidBody)?;
         crate::drive::work::commit_motor_work(&mut self.joints, &self.next, &projection.drives, dt)
             .inspect_err(|_| self.step_failure = Some(StepFailure::NotFinite))?;
         self.applied = Some(applied);
@@ -3206,11 +3194,13 @@ impl System {
             body.angular_velocity = old.angular_velocity;
         }
         self.time = time;
+        self.commit_items(items);
         self.custom_hits.clear();
         if self.compiled_quirks.cached_weight {
             // ChSystem::Update at the end of the step caches each weight with the gravity and mass of that time.
             let gravity = self.gravity;
             self.weight_cache.weights = self.bodies.iter().map(|b| gravity * b.mass).collect();
+            self.weight_cache.forces = self.force_sums();
             self.weight_cache.items = Some(self.item_counts());
         }
         Ok(())
