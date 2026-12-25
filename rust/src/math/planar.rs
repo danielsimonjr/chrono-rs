@@ -291,20 +291,25 @@ impl PlanarHull {
             return None;
         }
         let mut hull = vec![vertices.points[0]];
+        // A point on two edges, as on the way back of a line, belongs to the first.
+        let mut used = vec![false; points.len()];
         for edge in vertices.points.windows(2) {
             let (a, b) = (edge[0], edge[1]);
             let mut between = Vec::new();
-            for &p in points {
-                if on_segment(a, p, b)? && !vertices.points.contains(&p) {
+            for (&p, used) in points.iter().zip(&mut used) {
+                if !*used && on_segment(a, p, b)? && !vertices.points.contains(&p) {
                     between.push(((p - a).norm(), p));
+                    *used = true;
                 }
             }
-            between.sort_by(|p, q| p.0.total_cmp(&q.0));
-            for (_, p) in between {
-                if !hull.contains(&p) {
-                    hull.push(p);
-                }
-            }
+            // In order along the edge; the coordinates bring repeated points together.
+            between.sort_by(|(d, p), (e, q)| {
+                let x = (p.x + 0.).total_cmp(&(q.x + 0.));
+                let y = (p.y + 0.).total_cmp(&(q.y + 0.));
+                d.total_cmp(e).then(x).then(y)
+            });
+            between.dedup();
+            hull.extend(between.iter().map(|&(_, p)| p));
             hull.push(b);
         }
         Some(Self {

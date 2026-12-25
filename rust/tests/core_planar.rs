@@ -237,3 +237,14 @@ fn jarvis_gives_every_boundary_point_in_order() {
     assert!(PlanarHull::jarvis(&parabola(2895), false).is_some());
     assert!(PlanarHull::jarvis(&parabola(2896), false).is_none());
 }
+
+#[test]
+fn many_points_on_a_line_take_linear_time() {
+    // The largest number that the browser interface accepts, each point given twice.
+    let n = 1 << 15;
+    let points: Vec<Vec2> = (0..2 * n).map(|i| Vec2::new((i % n) as f64, 0.)).collect();
+    let hull = PlanarHull::jarvis(&points, false).unwrap();
+    let ordered = (0..n).chain([0]).map(|i| Vec2::new(i as f64, 0.));
+    assert!(hull.points.iter().copied().eq(ordered));
+    assert_eq!((hull.perimeter, hull.area), (2. * (n - 1) as f64, 0.));
+}
