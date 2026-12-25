@@ -1,30 +1,30 @@
 name	line	rust	js	evidence
 class ChApi ChContactNSCrolling : public ChContactNSC	26	rust/src/joints/contact.rs append (six rows when has_resistance)	setContactResistance	rust/tests/nsc.rs (not named) + rust/tests/pjacobi_resistance.rs (not named) + rust/tests/pjacobi_resistance.mjs (not named) — Rolling and spinning rows replayed against C++.
-ChContactNSCrolling()	28	missing	missing	missing — Rows are built by append.
-ChContactNSCrolling(ChContactContainer* contact_container,	30	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Chosen when combined rolling or spinning length is positive (rust/src/physics/contact.rs resisted).
-virtual ~ChContactNSCrolling()	38	missing	missing	missing — No explicit destruction.
-Reset(ChContactable* obj_A,	41	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rebuilt each step.
+ChContactNSCrolling()	28	rust/src/physics/contact_nsc.rs NscContact::new	createSystem world.createNscContact	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — A composite with rolling or spinning friction gives the 6 rows.
+ChContactNSCrolling(ChContactContainer* contact_container,	30	rust/src/physics/contact_nsc.rs NscContact::new	createSystem world.createNscContact	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — A composite with rolling or spinning friction gives the 6 rows.
+virtual ~ChContactNSCrolling()	38	missing	missing	missing — n/a: destructor; Rust drops the value and dispose() frees the Wasm object.
+Reset(ChContactable* obj_A,	41	rust/src/physics/contact_nsc.rs NscContact::reset	createSystem world.createNscContact.reset	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 6 rows; see ChContactNSC.h:43 on the compliance.
 GetContactTorque()	49	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) + rust/tests/nsc.rs — Direct couple in world axes, separate from the force moment.
 GetRollingFriction()	52	rust/src/physics/material.rs ContactResistance::combine (rolling)	contactResistance	rust/tests/nsc.rs (not named) — Per-body value read back; combined value not exposed.
-SetRollingFriction(float mf)	54	missing	missing	missing — No per-contact override.
+SetRollingFriction(float mf)	54	rust/src/physics/contact_nsc.rs NscContact::set_rolling_friction	createSystem world.createNscContact.setRollingFriction	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — Refused for a sliding contact.
 GetSpinningFriction()	57	rust/src/physics/material.rs ContactResistance::combine (spinning)	contactResistance	rust/tests/nsc.rs (not named) — Per-body value read back; combined value not exposed.
-SetSpinningFriction(float mf)	59	missing	missing	missing — No per-contact override.
-GetConstraintRu()	62	missing	missing	missing — Rows are not exposed as objects.
-GetConstraintRv()	63	missing	missing	missing — Rows are not exposed as objects.
-GetConstraintRx()	64	missing	missing	missing — Rows are not exposed as objects.
-ContIntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	68	missing	missing	missing — Multipliers internal to the step.
-ContIntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	69	missing	missing	missing — Multipliers internal to the step.
-ContIntLoadResidual_CqL(const unsigned int off_L,	70	missing	missing	missing — No state-space contact interface.
-ContIntLoadConstraint_C(const unsigned int off_L,	74	rust/src/joints/contact.rs append (spin_c, roll_c)	missing	rust/src/joints/contact.rs (unit tests) — Rotational compliance 1/(h(h+alpha)) applied even on a bouncing step, as in C++.
-ContIntToDescriptor(const unsigned int off_L,	80	missing	missing	missing — No descriptor round trip.
-ContIntFromDescriptor(const unsigned int off_L, ChVectorDynamic<>& L) override	83	missing	missing	missing — No descriptor round trip.
-InjectConstraints(ChSystemDescriptor& descriptor) override	84	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — N, U, V, then spin and roll rows.
-ConstraintsBiReset() override	85	missing	missing	missing — Rows rebuilt each step.
-ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false) override	86	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Same bounce rule as ContIntLoadConstraint_C; rigid penetration on the uncoupled path is corrected by Nsc.recovery (see ChContactNSC.h.tsv).
+SetSpinningFriction(float mf)	59	rust/src/physics/contact_nsc.rs NscContact::set_spinning_friction	createSystem world.createNscContact.setSpinningFriction	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — Refused for a sliding contact.
+GetConstraintRu()	62	rust/src/physics/contact_nsc.rs NscContact::constraint_ru	createSystem world.createNscContact.state	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — rows[4].
+GetConstraintRv()	63	rust/src/physics/contact_nsc.rs NscContact::constraint_rv	createSystem world.createNscContact.state	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — rows[5].
+GetConstraintRx()	64	rust/src/physics/contact_nsc.rs NscContact::constraint_rx	createSystem world.createNscContact.state	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — rows[3].
+ContIntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	68	rust/src/physics/contact_nsc.rs NscContact::gather_reactions	createSystem world.createNscContact.gatherReactions	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 6 rows.
+ContIntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	69	rust/src/physics/contact_nsc.rs NscContact::scatter_reactions	createSystem world.createNscContact.scatterReactions	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 6 rows.
+ContIntLoadResidual_CqL(const unsigned int off_L,	70	rust/src/physics/contact_nsc.rs NscContact::load_residual_cql	createSystem world.createNscContact.loadResidualCqL	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — With the couples.
+ContIntLoadConstraint_C(const unsigned int off_L,	74	rust/src/physics/contact_nsc.rs NscContact::load_constraint_c	createSystem world.createNscContact.loadConstraintC	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — With the compliance of the couples, also in a bounce.
+ContIntToDescriptor(const unsigned int off_L,	80	rust/src/physics/contact_nsc.rs NscContact::to_descriptor	createSystem world.createNscContact.toDescriptor	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 6 rows.
+ContIntFromDescriptor(const unsigned int off_L, ChVectorDynamic<>& L) override	83	rust/src/physics/contact_nsc.rs NscContact::from_descriptor	createSystem world.createNscContact.fromDescriptor	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 6 rows.
+InjectConstraints(ChSystemDescriptor& descriptor) override	84	rust/src/physics/contact_nsc.rs NscContact::inject_constraints	createSystem world.createNscContact.injectConstraints	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — N, U, V, then spin and roll rows.
+ConstraintsBiReset() override	85	rust/src/physics/contact_nsc.rs NscContact::bi_reset	createSystem world.createNscContact.biReset	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs
+ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false) override	86	rust/src/physics/contact_nsc.rs NscContact::bi_load_c	createSystem world.createNscContact.biLoadC	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — 6 rows.
 ConstraintsFetch_react(double factor) override	87	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) — Multipliers times 1/dt.
-Rx;	91	rust/src/joints/contact.rs append (spin row) + rust/src/joints/contact.rs torque_row	missing	rust/tests/nsc.rs (not named) — angular_resistance_limits_each_couple_and_stops_without_reversal.
-Ru;	92	rust/src/joints/contact.rs append (roll row U)	missing	rust/tests/nsc.rs (not named) — rolling_ball_slows_without_slip.
-Rv;	93	rust/src/joints/contact.rs append (roll row V)	missing	rust/tests/nsc.rs (not named) — rolling_ball_slows_without_slip.
+Rx;	91	rust/src/physics/contact_nsc.rs NscContact::constraint_rx	createSystem world.createNscContact.state	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — rows[3].
+Ru;	92	rust/src/physics/contact_nsc.rs NscContact::constraint_ru	createSystem world.createNscContact.state	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — rows[4].
+Rv;	93	rust/src/physics/contact_nsc.rs NscContact::constraint_rv	createSystem world.createNscContact.state	rust/tests/core_contact_objects.rs + rust/tests/core_contact_objects.mjs — rows[5].
 react_torque;	95	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) — World axes.
 complianceRoll;	97	rust/src/physics/material.rs ContactCompliance.rolling	setContactCompliance	rust/src/joints/contact.rs (unit tests) — Sum in f32.
 complianceSpin;	98	rust/src/physics/material.rs ContactCompliance.spinning	setContactCompliance	rust/src/joints/contact.rs (unit tests) — Sum in f32.

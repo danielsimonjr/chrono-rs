@@ -617,6 +617,8 @@ pub(crate) struct ContactStep<'a> {
     pub feeders: &'a [crate::physics::Feeder],
     /// One flag per hit when there are feeders: the compiled contact has the bodies of the hit in the other order.
     pub feeder_swaps: &'a [bool],
+    /// The composite material of each hit when the system has contact hooks, else none.
+    pub composites: &'a [crate::physics::Composite],
 }
 
 /// World-space reaction on body A about the anchor specified by the query.
@@ -1144,6 +1146,7 @@ pub(crate) fn project_stiff(
         hits,
         feeders,
         feeder_swaps,
+        composites,
         ..
     }) = contacts.as_ref()
     {
@@ -1152,9 +1155,19 @@ pub(crate) fn project_stiff(
         friction.reserve(hits.len());
         for (index, hit) in hits.iter().enumerate() {
             let first = constraints.len();
-            let coefficients =
-                contact::append(hit, material, previous, dt, &mut constraints, coupled)
-                    .map_err(|()| StepFailure::Contact([hit.a, hit.b]))?;
+            let composite = match composites.get(index) {
+                Some(crate::physics::Composite::Nsc(m)) => Some(m),
+                _ => None,
+            };
+            let coefficients = contact::append(
+                hit,
+                (material, composite),
+                previous,
+                dt,
+                &mut constraints,
+                coupled,
+            )
+            .map_err(|()| StepFailure::Contact([hit.a, hit.b]))?;
             let swapped = feeder_swaps.get(index).copied().unwrap_or(false);
             contact::feed(hit, swapped, feeders, coupled, &mut constraints[first..]);
             if coupled {

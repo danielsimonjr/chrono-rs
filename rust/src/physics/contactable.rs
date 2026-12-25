@@ -291,6 +291,20 @@ impl BodyContactable<'_> {
         Some(model)
     }
 
+    /// The frame in which [Self::contact_point] takes its local point: the center of mass and the body axes.
+    pub(super) fn center_of_mass_frame(&self) -> Frame {
+        let [x, y, z, e0, e1, e2, e3] = self.state_block_pos();
+        Frame {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::new(e0, e1, e2, e3),
+        }
+    }
+
+    /// The offset of the body in the speeds of the active bodies; None for an inactive body.
+    pub(super) fn offset_w(&self) -> Option<usize> {
+        self.offset_w
+    }
+
     /// `ContactForceLoadResidual_F`: add the force `f` and the torque `t` (world axes) at the world point
     /// `abs_point` to the system residual `r` at the speed offset of the body. A body that is not active has no
     /// offset and gives [ContactError::Index], as does a residual that is too short; `r` is then unchanged.

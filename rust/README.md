@@ -1376,6 +1376,18 @@ contactable.setUserData({ soil: "clay" });
 const { n, u, v } = contactable.jacobianForContactPart([0, 0, 0.5], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], false);
 ```
 
+`System::register_add_contact_callback` (`world.registerAddContactCallback`) changes the composite material of each contact of a step, as `ChContactContainer::AddContactCallback` does, and `System::add_contact` (`world.addContact`) adds a contact to the next step with the materials of the bodies or with two of its own. `System::report_all_contacts` (`world.reportAllContacts`) visits the contacts of the last step until the visitor returns false. A composite that is not valid fails the step, which leaves the world unchanged.
+
+```js
+world.registerAddContactCallback((contact, composite) => {
+    if (contact.a === floor || contact.b === floor) composite.staticFriction = 0.2;
+});
+world.step(1e-3);
+world.reportAllContacts(contact => { console.log(contact.force, contact.torque); });
+```
+
+`NscContact`, `SmcContact` and `ContactContainer` (`world.createNscContact`, `createSmcContact`, `createContactContainer`) are the contact objects themselves, outside the steps: ChContactNSC and ChContactNSCrolling with their constraint rows and descriptor hooks, ChContactSMC with its force, generalized forces and Jacobians, and the two containers. `System::set_contact_stiff` (`world.setContactStiff`) adds the stiffness and damping of penalty contacts to the implicit step; C++ stores that flag, but the code behind it is in comments. By default a reused NSC contact drops the compliance of the contact before it, a visitor that returns false ends the whole report, and `calculate_q` takes the points in the center-of-mass frame; `set_compiled_quirks(true)` on an object gives the compiled results. The [core-contact-objects](tests/core-contact-objects.csv) table covers all of them.
+
 `physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A system with a feeder has no checkpoint. The [core-feeder](tests/core-feeder.csv) table compares eight scenes with the compiled feeder. The compiled feeder reads the speed at the witness point of body B and the sign along the normal from A to B, so the port takes the body order of the Bullet manifold: the body that was added first, a compound before a single shape, a capsule before a box. A vibration without a normal part therefore drives the object the other way when the bodies are added in the other order.
 
 ```js

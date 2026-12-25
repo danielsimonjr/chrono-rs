@@ -32,7 +32,7 @@ fn friction(v: &[f32]) -> SurfaceFriction {
     }
 }
 
-fn nsc(values: &[f64]) -> Option<ContactMaterialNsc> {
+pub(super) fn nsc(values: &[f64]) -> Option<ContactMaterialNsc> {
     let v = floats::<11>(values)?;
     Some(ContactMaterialNsc {
         friction: friction(&v),
@@ -45,7 +45,7 @@ fn nsc(values: &[f64]) -> Option<ContactMaterialNsc> {
     })
 }
 
-fn smc(values: &[f64]) -> Option<ContactMaterialSmc> {
+pub(super) fn smc(values: &[f64]) -> Option<ContactMaterialSmc> {
     let v = floats::<14>(values)?;
     Some(ContactMaterialSmc {
         friction: friction(&v),
@@ -58,6 +58,45 @@ fn smc(values: &[f64]) -> Option<ContactMaterialSmc> {
         kt: v[11],
         gn: v[12],
         gt: v[13],
+    })
+}
+
+/// The composite of the 11 members in declaration order.
+pub(super) fn composite_nsc(values: &[f64]) -> Option<CompositeNsc> {
+    let [fixed, slide, roll, spin, cr, cohesion, dampingf, c, ct, cr_roll, cr_spin] =
+        floats(values)?;
+    Some(CompositeNsc {
+        static_friction: fixed,
+        sliding_friction: slide,
+        rolling_friction: roll,
+        spinning_friction: spin,
+        restitution: cr,
+        cohesion,
+        dampingf,
+        compliance: c,
+        compliance_t: ct,
+        compliance_rolling: cr_roll,
+        compliance_spinning: cr_spin,
+    })
+}
+
+/// The composite of the 13 members in declaration order.
+pub(super) fn composite_smc(values: &[f64]) -> Option<CompositeSmc> {
+    let [e, g, mu, roll, spin, cr, adhesion, dmt, perko, kn, kt, gn, gt] = floats(values)?;
+    Some(CompositeSmc {
+        e_eff: e,
+        g_eff: g,
+        mu_eff: mu,
+        mu_roll_eff: roll,
+        mu_spin_eff: spin,
+        cr_eff: cr,
+        adhesion_eff: adhesion,
+        adhesion_mult_dmt_eff: dmt,
+        adhesion_s_perko_eff: perko,
+        kn,
+        kt,
+        gn,
+        gt,
     })
 }
 

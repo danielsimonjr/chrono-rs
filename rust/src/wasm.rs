@@ -472,6 +472,7 @@ mod constant_jerk;
 mod constrained_hht;
 mod constraint_rows;
 mod contact_material;
+mod contact_objects;
 mod contact_solver;
 mod contactable;
 mod continuum;

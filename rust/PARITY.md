@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4779 | 4191 | 21895 | 82.1% |
-| Rust items | 3866 | 4196 | 22803 | 85.5% |
-| JavaScript items | 4289 | 4220 | 22356 | 83.9% |
-| Tests | 4451 | 4238 | 22176 | 83.3% |
+| Entries | 4684 | 4191 | 21990 | 82.4% |
+| Rust items | 3802 | 4196 | 22867 | 85.7% |
+| JavaScript items | 4196 | 4220 | 22449 | 84.3% |
+| Tests | 4378 | 4241 | 22246 | 83.6% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -223,6 +223,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-nsc-restitution](tests/core-nsc-restitution.csv) | 1500 × 15 | ChContactNSC::ContIntLoadConstraint_C restitution in a ChSystemNSC: a sphere of the default restitution 0.4f drops on, rests on and approaches a fixed floor within the envelope, minimum bounce speed 0.15 m/s and 0 (the value of the uninitialized container member in this build) | [Rust](tests/core_nsc_restitution.rs) · [Wasm](tests/core_nsc_restitution.mjs) | [Generator](../src/tests/rust/core-nsc-restitution.sh) |
 | [core-feeder](tests/core-feeder.csv) | 2400 × 15 | ChFeeder::IntLoadConstraint_Ct in a ChSystemNSC: a sphere on a fixed floor that is the feeder object, driven by a vibration frame turned about Z, with both signs of the normal screw speed, a gap within the envelope that the compiled feeder never closes, a zero vibration that keeps the overlap, a tilted vibration axis with separated witness points and a normal speed of exactly zero, the last two with both body orders, 300 steps of 1 ms each | [Rust](tests/core_feeder.rs) · [Wasm](tests/core_feeder.mjs) | [Generator](../src/tests/rust/core-feeder.sh) |
 | [core-contactable](tests/core-contactable.csv) | 134 × 8/15/27/29/30/33 | ChContactable as ChBody implements it, for five bodies (fixed with a stored speed, free and turned, ChBodyAuxRef with an offset reference frame, asleep, at the origin): type, activity, mass, collision frame, state blocks and increments, contact points and speeds at a given state (compiled and documented) and at the stored one, ContactForceLoadResidual_F, ContactComputeQ and both Jacobian halves | [Rust](tests/core_contactable.rs) · [Wasm](tests/core_contactable.mjs) | [Generator](../src/tests/rust/core-contactable.sh) |
+| [core-contact-objects](tests/core-contact-objects.csv) | 359 × 2/14/17/23/31/33/34/41/47/57/83/109/114/135/138/161/174/189/831 | ChContactNSC and ChContactNSCrolling (78 contacts: plane, coordinates, Jacobians, bounce, compliance, cohesion, every descriptor hook, a reused object), ChContactSMC (24 contacts: forces of the four models, residual, CalculateQ and the Jacobians that the source keeps in comments), ChContactContainerNSC and ChContactContainerSMC over three passes with own materials, an AddContactCallback and early stops of ReportAllContacts, 80 steps of each system with the callback, and 12 implicit steps with stiff contacts | [Rust](tests/core_contact_objects.rs) · [Wasm](tests/core_contact_objects.mjs) | [Generator](../src/tests/rust/core-contact-objects.sh) |
 | [core-link-mask](tests/core-link-mask.csv) | 15 × 23/31/39/63 | ChLinkMask and ChLinkMaskLF rows through setters, counts, copies and resizing | [Rust](tests/core_link_mask.rs) · [Wasm](tests/core_link_mask.mjs) | [Generator](../src/tests/rust/core-link-mask.sh) |
 | [core-body-frame](tests/core-body-frame.csv) | 9 × 53 | ChBodyFrame of a ChBody: both applied-force wrenches, points and directions in both frames, and an accumulator after local and world forces and torques | [Rust](tests/core_body_frame.rs) · [Wasm](tests/core_body_frame.mjs) | [Generator](../src/tests/rust/core-body-frame.sh) |
 | [core-body-motion](tests/core-body-motion.csv) | 60 × 38 | Frame setters of ChBodyAuxRef (SetRot with a matrix, SetCoordsys, SetRotDt, SetAngVelLocal, SetCoordsysDt, SetPos, SetFrameCOMToAbs) with the moved reference frame, and the ChFrameMoving and ChFrame assignments of ChBodyFrame on a ChBody | [Rust](tests/core_body_motion.rs) · [Wasm](tests/core_body_motion.mjs) | [Generator](../src/tests/rust/core-body-motion.sh) |
@@ -1604,7 +1605,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 23332 samples from
+The [core reference tables](#reference-replays) contain 23691 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1929,6 +1930,7 @@ the C++ links when run in a full checkout.
 | [ChLoadsBody.cpp](../src/chrono/physics/ChLoadsBody.cpp) · [ChAssembly.cpp](../src/chrono/physics/ChAssembly.cpp) | [physics](src/physics.rs) | `createSystem` | [core-inactive-load](tests/core-inactive-load.csv) |
 | [ChFeeder.cpp](../src/chrono/physics/ChFeeder.cpp) | [physics](src/physics.rs) | `createSystem` | [core-feeder](tests/core-feeder.csv) |
 | [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChContactable.cpp](../src/chrono/physics/ChContactable.cpp) | [physics](src/physics.rs) | `createSystem` | [core-contactable](tests/core-contactable.csv) |
+| [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) · [ChContactNSCrolling.cpp](../src/chrono/physics/ChContactNSCrolling.cpp) · [ChContactSMC.cpp](../src/chrono/physics/ChContactSMC.cpp) · [ChContactContainer.cpp](../src/chrono/physics/ChContactContainer.cpp) · [ChContactContainerNSC.cpp](../src/chrono/physics/ChContactContainerNSC.cpp) · [ChContactContainerSMC.cpp](../src/chrono/physics/ChContactContainerSMC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-contact-objects](tests/core-contact-objects.csv) |
 | [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-nsc-restitution](tests/core-nsc-restitution.csv) |
 | [ChLinkMask.cpp](../src/chrono/physics/ChLinkMask.cpp) | [physics](src/physics.rs) | `createLinkMasks` | [core-link-mask](tests/core-link-mask.csv) |
 | [ChBodyFrame.cpp](../src/chrono/physics/ChBodyFrame.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-frame](tests/core-body-frame.csv) |
@@ -6515,7 +6517,7 @@ Across 1,856 samples the maximum component errors against C++ were below 2.78 ×
 
 ## Stiff smooth contact status
 
-In this checkout, `ChContactSMC::CreateJacobians`, `CalculateJacobians` and `ContKRMmatricesLoad` in `src/chrono/physics/ChContactSMC.cpp` have their implementations commented out. The C++ stiffness flag therefore supplies no active contact Jacobian reference here. The Rust solver does not expose this flag or assemble implicit contact stiffness blocks.
+In this checkout, `ChContactSMC::CreateJacobians`, `CalculateJacobians` and `ContKRMmatricesLoad` in `src/chrono/physics/ChContactSMC.cpp` have their implementations commented out. The C++ stiffness flag therefore has no effect. `System::set_contact_stiff` (`world.setContactStiff`) adds the stiffness and damping blocks of that code to the implicit step. `src/tests/rust/core-contact-objects.sh` compiles a copy of the file without the comment marks, and with the two state perturbations set to zero, which `ChStateDelta` leaves uninitialized. Twelve steps match it within a relative 4.1 × 10⁻¹².
 
 ## Persistent body loads
 

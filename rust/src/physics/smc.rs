@@ -199,15 +199,14 @@ pub(crate) fn composite(a: &Surface, b: &Surface) -> CompositeSmc {
 
 fn coefficients(
     settings: Smc,
-    a: &Surface,
-    b: &Surface,
+    [a, b]: [f64; 2],
     pair: &CompositeSmc,
     radius: f64,
     overlap: f64,
 ) -> Option<Coefficients> {
     // GetContactableMass uses the physical mass even on a fixed body.
-    let small = a.mass.min(b.mass);
-    let mass = small / (1. + small / a.mass.max(b.mass));
+    let small = a.min(b);
+    let mass = small / (1. + small / a.max(b));
     if !settings.use_material_properties {
         let (kn, kt, gn, gt) = (
             f64::from(pair.kn),
@@ -287,22 +286,47 @@ fn coefficients(
     })
 }
 
-/// Force on B for the relative witness velocity B minus A.
-pub(super) fn force(
+/// The force on B of the contact law of a system, a [super::PhysicalSmcLaw] or the default one, with the pair values
+/// `pair`: see [composite_force]. None when the law refuses them.
+pub(super) fn law_force(
     settings: Smc,
-    a: &Body,
-    b: &Body,
+    law: Option<super::PhysicalSmcLaw>,
+    masses: [f64; 2],
+    pair: &CompositeSmc,
     contact: Contact,
     relative: Vec3,
     dt: f64,
 ) -> Option<Vec3> {
-    surface_force(settings, &a.into(), &b.into(), contact, relative, dt)
+    match law {
+        Some(law) => physical_force(law, settings, pair, contact, relative, dt).ok(),
+        None => composite_force(settings, masses, pair, contact, relative, dt),
+    }
 }
 
 pub(crate) fn surface_force(
     settings: Smc,
     a: &Surface,
     b: &Surface,
+    contact: Contact,
+    relative: Vec3,
+    dt: f64,
+) -> Option<Vec3> {
+    composite_force(
+        settings,
+        [a.mass, b.mass],
+        &composite(a, b),
+        contact,
+        relative,
+        dt,
+    )
+}
+
+/// The force on B of `ChDefaultContactForceTorqueSMC::CalculateForceTorque` with the pair values `pair` for the
+/// masses of the two objects in kg.
+fn composite_force(
+    settings: Smc,
+    masses: [f64; 2],
+    pair: &CompositeSmc,
     contact: Contact,
     relative: Vec3,
     dt: f64,
@@ -317,8 +341,7 @@ pub(crate) fn surface_force(
     if !radius.is_finite() || radius <= 0. || !dt.is_finite() || dt <= 0. {
         return None;
     }
-    let pair = composite(a, b);
-    let Coefficients { kn, kt, gn, gt } = coefficients(settings, a, b, &pair, radius, overlap)?;
+    let Coefficients { kn, kt, gn, gt } = coefficients(settings, masses, pair, radius, overlap)?;
     let speed = relative.dot(contact.normal);
     let load = kn * overlap - gn * speed;
     if !load.is_finite() || !kt.is_finite() || !gt.is_finite() {
@@ -357,19 +380,17 @@ pub(crate) fn surface_force(
 }
 
 /// The force on B of `ChContactForcePhysicalSMC` installed with `ChSystemSMC::SetContactForceTorqueAlgorithm`, for
-/// the relative witness velocity B minus A, with the pair values of [composite]. The model and the use of material properties in `settings` are not read; `one_step` selects OneStep
+/// the relative witness velocity B minus A, with the pair values `composite`. The model and the use of material properties in `settings` are not read; `one_step` selects OneStep
 /// or None, and the step `dt` in s is the history of OneStep.
-pub(super) fn physical_force(
+fn physical_force(
     law: super::PhysicalSmcLaw,
     settings: Smc,
-    a: &Body,
-    b: &Body,
+    composite: &CompositeSmc,
     contact: Contact,
     relative: Vec3,
     dt: f64,
 ) -> Result<Vec3, super::PhysicalSmcError> {
     use super::physical_smc::{PhysicalSmcSettings, TangentialModel};
-    let composite = composite(&a.into(), &b.into());
     let physical = PhysicalSmcSettings {
         tangential: if settings.one_step {
             TangentialModel::OneStep
@@ -382,7 +403,7 @@ pub(super) fn physical_force(
     super::physical_smc_force(
         law,
         physical,
-        &composite,
+        composite,
         contact.normal,
         Vec3::ZERO,
         relative,
@@ -393,6 +414,17 @@ pub(super) fn physical_force(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn force(
+        settings: Smc,
+        a: &Body,
+        b: &Body,
+        contact: Contact,
+        relative: Vec3,
+        dt: f64,
+    ) -> Option<Vec3> {
+        surface_force(settings, &a.into(), &b.into(), contact, relative, dt)
+    }
 
     #[test]
     fn hertz_damping_uses_the_chrono_expression_order() {
@@ -405,7 +437,8 @@ mod tests {
             let (sa, sb): (Surface, Surface) = ((&a).into(), (&b).into());
             let pair = composite(&sa, &sb);
             let (radius, overlap) = (0.25, 0.01);
-            let got = coefficients(Smc::default(), &sa, &sb, &pair, radius, overlap).unwrap();
+            let got =
+                coefficients(Smc::default(), [sa.mass, sb.mass], &pair, radius, overlap).unwrap();
             let small = sa.mass.min(sb.mass);
             let mass = small / (1. + small / sa.mass.max(sb.mass));
             let loge = f64::from(f64::from(pair.cr_eff).ln() as f32);

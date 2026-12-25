@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 101 | 2 | 111 | 52.4% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 690 | 559 | 2344 | 77.3% |
+| src/chrono/physics | 110 | 3593 | 595 | 559 | 2439 | 80.4% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4779 | 4191 | 21895 | 82.1% |
+| **All folders** | 1528 | 30865 | 4684 | 4191 | 21990 | 82.4% |
 
 ## Entries by header
 
@@ -509,17 +509,17 @@ item or a test that never names the item.
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 0 | 1 | 24 | 0 / 1 / 24 | 0 / 2 / 23 | 0 / 2 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 21 | 0 | 23 | 16 / 0 / 28 | 21 / 0 / 23 | 21 / 0 / 23 | 63.6% | 52.3% | 52.3% |
 | [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 0 | 2 | 15 | 0 / 2 / 15 | 0 / 2 / 15 | 0 / 2 / 15 | 100.0% | 100.0% | 100.0% |
-| [ChContact.h](ChContact.h.tsv) | 28 | 17 | 0 | 11 | 16 / 0 / 12 | 17 / 0 / 11 | 16 / 0 / 12 | 42.9% | 39.3% | 42.9% |
-| [ChContactContainer.h](ChContactContainer.h.tsv) | 23 | 11 | 4 | 8 | 9 / 4 / 10 | 10 / 4 / 9 | 10 / 4 / 9 | 52.6% | 47.4% | 47.4% |
-| [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 11 | 13 | 8 | 6 / 13 / 13 | 11 / 13 / 8 | 6 / 13 / 13 | 68.4% | 42.1% | 68.4% |
-| [ChContactContainerSMC.h](ChContactContainerSMC.h.tsv) | 23 | 12 | 6 | 5 | 8 / 6 / 9 | 10 / 6 / 7 | 10 / 6 / 7 | 52.9% | 41.2% | 41.2% |
+| [ChContact.h](ChContact.h.tsv) | 28 | 1 | 0 | 27 | 1 / 0 / 27 | 1 / 0 / 27 | 0 / 1 / 27 | 96.4% | 96.4% | 100.0% |
+| [ChContactContainer.h](ChContactContainer.h.tsv) | 23 | 3 | 4 | 16 | 2 / 4 / 17 | 2 / 4 / 17 | 3 / 4 / 16 | 89.5% | 89.5% | 84.2% |
+| [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 3 | 13 | 16 | 3 / 13 / 16 | 3 / 13 / 16 | 3 / 13 / 16 | 84.2% | 84.2% | 84.2% |
+| [ChContactContainerSMC.h](ChContactContainerSMC.h.tsv) | 23 | 5 | 6 | 12 | 4 / 6 / 13 | 4 / 6 / 13 | 4 / 7 / 12 | 76.5% | 76.5% | 75.0% |
 | [ChContactForcePhysicalSMC.h](ChContactForcePhysicalSMC.h.tsv) | 5 | 1 | 0 | 4 | 0 / 0 / 5 | 0 / 0 / 5 | 1 / 0 / 4 | 100.0% | 100.0% | 80.0% |
 | [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 8 | 2 | 45 | 8 / 2 / 45 | 8 / 4 / 43 | 8 / 4 / 43 | 84.9% | 84.3% | 84.3% |
 | [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 4 | 1 | 37 | 4 / 1 / 37 | 4 / 3 / 35 | 4 / 3 / 35 | 90.2% | 89.7% | 89.7% |
 | [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 2 | 1 | 48 | 2 / 1 / 48 | 2 / 3 / 46 | 2 / 3 / 46 | 96.0% | 95.8% | 95.8% |
-| [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 22 | 1 | 8 | 12 / 1 / 18 | 21 / 1 / 9 | 14 / 1 / 16 | 60.0% | 30.0% | 53.3% |
-| [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 24 | 0 | 5 | 13 / 0 / 16 | 21 / 0 / 8 | 19 / 0 / 10 | 55.2% | 27.6% | 34.5% |
-| [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 14 | 1 | 7 | 9 / 1 / 12 | 12 / 1 / 9 | 11 / 1 / 10 | 57.1% | 42.9% | 47.6% |
+| [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 1 | 1 | 29 | 0 / 1 / 30 | 0 / 1 / 30 | 1 / 1 / 29 | 100.0% | 100.0% | 96.7% |
+| [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 4 | 0 | 25 | 1 / 0 / 28 | 1 / 0 / 28 | 3 / 1 / 25 | 96.6% | 96.6% | 89.3% |
+| [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 1 | 1 | 20 | 0 / 1 / 21 | 0 / 1 / 21 | 1 / 1 / 20 | 100.0% | 100.0% | 95.2% |
 | [ChContactable.h](ChContactable.h.tsv) | 29 | 2 | 4 | 23 | 2 / 4 / 23 | 2 / 4 / 23 | 2 / 4 / 23 | 92.0% | 92.0% | 92.0% |
 | [ChConveyor.h](ChConveyor.h.tsv) | 61 | 4 | 35 | 22 | 4 / 35 / 22 | 4 / 35 / 22 | 4 / 35 / 22 | 84.6% | 84.6% | 84.6% |
 | [ChExternalDynamicsDAE.h](ChExternalDynamicsDAE.h.tsv) | 56 | 0 | 6 | 50 | 0 / 6 / 50 | 0 / 6 / 50 | 0 / 6 / 50 | 100.0% | 100.0% | 100.0% |
@@ -612,7 +612,7 @@ item or a test that never names the item.
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChSystem.h](ChSystem.h.tsv) | 194 | 71 | 22 | 101 | 62 / 22 / 110 | 66 / 22 / 106 | 70 / 22 / 102 | 64.0% | 61.6% | 59.3% |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 3 | 2 | 5 | 0 / 2 / 8 | 3 / 4 / 3 | 3 / 4 / 3 | 100.0% | 50.0% | 50.0% |
-| [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 3 | 5 | 18 | 2 / 5 / 19 | 2 / 5 / 19 | 3 / 5 / 18 | 90.5% | 90.5% | 85.7% |
+| [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 1 | 5 | 20 | 0 / 5 / 21 | 0 / 5 / 21 | 1 / 5 / 20 | 100.0% | 100.0% | 95.2% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
 | [ChArchive.h](ChArchive.h.tsv) | 189 | 9 | 0 | 180 | 9 / 0 / 180 | 9 / 0 / 180 | 0 / 9 / 180 | 95.2% | 95.2% | 100.0% |
 | [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 1 | 0 | 21 | 1 / 0 / 21 | 1 / 0 / 21 | 0 / 1 / 21 | 95.5% | 95.5% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4779 | 4191 | 21895 | 3866 / 4196 / 22803 | 4289 / 4220 / 22356 | 4451 / 4238 / 22176 | 85.5% | 83.9% | 83.3% |
+| **All reviewed declarations** | 30865 | 4684 | 4191 | 21990 | 3802 / 4196 / 22867 | 4196 / 4220 / 22449 | 4378 / 4241 / 22246 | 85.7% | 84.3% | 83.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

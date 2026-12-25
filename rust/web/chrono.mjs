@@ -1816,7 +1816,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         return geometryResult(wasm, size);
     }
     const discMethods = ["single", "four-points", "envelope"];
-    let registeredPair = null, registeredPoint = null, display = null, onProximity = null;
+    let registeredPair = null, registeredPoint = null, display = null, onProximity = null, onAddContact = null;
     function collisionLines(flags, normalScale = 1) {
         check(Number.isInteger(flags) && flags >= 0 && flags <= 7 && Number.isFinite(normalScale));
         const size = wasm.collision_lines(flags, normalScale);
@@ -1847,6 +1847,146 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         return {rows,hits,groups};
     }
+    const contactRow = ({ a, b, depth, effectiveRadius, normal, pointA, pointB }) =>
+        [id(a), id(b), depth, effectiveRadius, ...vector(normal), ...vector(pointA), ...vector(pointB)];
+    // The fields of the composite materials and of the materials of the contact method of the world.
+    const contactFields = method => {
+        check(method === "nsc" || method === "smc");
+        return { composite: CONTACT_MATERIAL_FIELDS[method + "Composite"], surface: CONTACT_MATERIAL_FIELDS[method] };
+    };
+    const worldMethod = () => ["nsc", "smc", null][wasm.system_contact_method()];
+    // The values of a material by field name; those left out come from `defaults`.
+    const fieldValues = (names, material, defaults = []) => {
+        check(Object.prototype.toString.call(material) === "[object Object]" && Object.keys(material).every(k => names.includes(k)));
+        return names.map((k, i) => {
+            const value = material[k] ?? defaults[i];
+            check(Number.isFinite(value));
+            return value;
+        });
+    };
+    const surfaceValues = (method, materials) => {
+        if (materials === undefined) return [];
+        check(Array.isArray(materials) && materials.length === 2);
+        const { surface } = contactFields(method);
+        check(wasm.contact_material_default(contactMethodCode(method)) === surface.length);
+        const defaults = Array.from(geometryResult(wasm, surface.length));
+        return materials.flatMap(m => fieldValues(surface, m, defaults));
+    };
+    // Contacts of the next step with their composite materials before the callback of registerAddContactCallback.
+    const contactCandidates = () => {
+        const n = wasm.contact_candidates();
+        check(n >= 0);
+        if (n === 0) return [];
+        const { composite } = contactFields(worldMethod()), width = 13 + composite.length;
+        const data = geometryResult(wasm, n);
+        return Array.from({ length: n / width }, (_, i) => {
+            const row = data.subarray(width * i, width * (i + 1));
+            return { ...readContacts(13, 13, row)[0], composite: contactMaterialObject(composite, row.slice(13)) };
+        });
+    };
+    // Run the callback on the contacts of the next step and send the composites. A filtered step gives `filter`, which
+    // returns the contact `i` of the collision detection as the step will see it, or null for one that it drops.
+    const composeContacts = filter => {
+        if (!onAddContact) return;
+        const callback = onAddContact, method = worldMethod(), values = [];
+        if (method === null) return;
+        const { composite } = contactFields(method);
+        for (const [i, { composite: material, ...found }] of contactCandidates().entries()) {
+            const contact = filter ? filter(found, i) : found;
+            if (contact === null || (method === "smc" && contact.depth >= 0)) continue;
+            const row = contactRow(contact);
+            const changed = callback(contact, material) ?? material;
+            values.push(...row, ...fieldValues(composite, changed));
+        }
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.contact_set_composites());
+    };
+    // A failed step or callback leaves no composites behind.
+    const composedStep = (filter, step) => {
+        try {
+            composeContacts(filter);
+            step();
+        } finally {
+            if (onAddContact) wasm.contact_clear_callback();
+        }
+    };
+    const contactGeometry = d => {
+        const xyz = k => Array.from(d.subarray(k, k + 3));
+        return { contact: readContacts(13, 13, d)[0], plane: [xyz(13), xyz(16), xyz(19)],
+            coords: { position: xyz(22), rotation: Array.from(d.subarray(25, 29)) } };
+    };
+    const contactRows = d => Array.from({ length: d.length / 17 }, (_, i) => {
+        const v = Array.from(d.subarray(17 * i, 17 * (i + 1)));
+        return { bodies: v.slice(0, 2), jacobian: [v.slice(2, 8), v.slice(8, 14)], bias: v[14], compliance: v[15], lambda: v[16] };
+    });
+    const contactReportRows = d => Array.from({ length: d.length / 29 }, (_, i) => {
+        const v = d.subarray(29 * i, 29 * (i + 1)), xyz = k => Array.from(v.subarray(k, k + 3));
+        return { ...readContacts(13, 13, v)[0], plane: [xyz(13), xyz(16), xyz(19)], force: xyz(22), torque: xyz(25),
+            constraintOffset: v[28] };
+    });
+    function nscContactState(d) {
+        const v = Array.from(d.subarray(29, 42));
+        return { ...contactGeometry(d), force: v.slice(0, 3), torque: v.slice(3, 6), friction: v[6], rollingFriction: v[7],
+            spinningFriction: v[8], reactionCache: v[9] ? v.slice(10) : null, rows: contactRows(d.subarray(42)) };
+    }
+    function smcContactState(d) {
+        const v = Array.from(d.subarray(29, 42)), k = i => Array.from(d.subarray(42 + 144 * i, 186 + 144 * i));
+        return { ...contactGeometry(d), force: v.slice(0, 3), torque: v.slice(3, 6), forceAbs: v.slice(6, 9),
+            torqueAbs: v.slice(9, 12), penetration: v[12],
+            jacobians: d.length > 42 ? { K: k(0), R: k(1), KRM: k(2) } : null };
+    }
+    // One object of contact_object_new and the hooks that contacts and containers share. Vectors come back as copies.
+    function contactHandle(kind, values) {
+        writeVectors(wasm, wasm.mesh_values, values);
+        const handle = wasm.contact_object_new(kind);
+        check(handle >= 0);
+        const run = (operation, values = [], index = 0) => {
+            check(Number.isInteger(index) && index >= 0 && index <= 0x7fffffff);
+            writeVectors(wasm, wasm.mesh_values, ...(values.some(ArrayBuffer.isView) || values.some(Array.isArray) ? values : [values]));
+            const n = wasm.contact_object(handle, operation, index);
+            check(n >= 0);
+            return n === 0 ? new Float64Array(0) : geometryResult(wasm, n);
+        };
+        const numbers = a => {
+            check((Array.isArray(a) || ArrayBuffer.isView(a)) && a.length <= 1 << 20);
+            return a;
+        };
+        const flag = v => (check(typeof v === "boolean"), +v);
+        const shared = {
+            setCompiledQuirks(enabled) { run(2, [], flag(enabled)); },
+            dispose: () => wasm.contact_object_free(handle) === 1,
+        };
+        // ContIntLoadResidual_F and ContKRMmatricesLoad.
+        const penalty = {
+            loadResidualF: (residual, factor) => Array.from(run(13, [[factor], numbers(residual)])),
+            loadKrm({ K, R }) { run(14, [K, R]); },
+        };
+        const constraints = {
+            // ContIntStateGatherReactions and ContIntStateScatterReactions, from the entry `offset` of L.
+            gatherReactions: (L, offset = 0) => Array.from(run(3, [numbers(L)], offset)),
+            scatterReactions(L, offset = 0) { run(4, [numbers(L)], offset); },
+            // ContIntLoadResidual_CqL: a copy of the residual plus factor Cq' L.
+            loadResidualCqL: (residual, L, factor, offset = 0) =>
+                Array.from(run(6, [[L.length, factor], numbers(L), numbers(residual)], offset)),
+            // ContIntLoadConstraint_C: a copy of Qc plus the terms of the step.
+            loadConstraintC: (Qc, { step, c, clamp = false, recoveryClamp }, offset = 0) =>
+                Array.from(run(7, [[step, c, flag(clamp), recoveryClamp], numbers(Qc)], offset)),
+            // ConstraintsBiLoad_C and ConstraintsBiReset.
+            biLoadC({ step, factor, recoveryClamp, clamp = false }) { run(8, [step, factor, recoveryClamp, flag(clamp)]); },
+            biReset() { run(9); },
+            // ContIntToDescriptor and ContIntFromDescriptor.
+            toDescriptor(L, Qc, offset = 0) {
+                check(L.length === Qc.length);
+                run(10, [numbers(L), numbers(Qc)], offset);
+            },
+            fromDescriptor: (L, offset = 0) => Array.from(run(5, [numbers(L)], offset)),
+            // ConstraintsFetch_react.
+            fetchReact(factor = 1) { run(11, [factor]); },
+            // InjectConstraints: the rows that go into the system descriptor.
+            injectConstraints: () => contactRows(run(12)),
+        };
+        return { run, flag, shared, penalty, constraints };
+    }
     function runFiltered(dt, {broadphase, narrowphase, ...extra} = {}, registered) {
         check(Number.isFinite(dt) && dt > 0 && !Object.keys(extra).length);
         check(broadphase === undefined || typeof broadphase === "function");
@@ -1876,8 +2016,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     mask[index]=1;
                 }
             }
-            writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
-            checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
+            const seen = (contact, i) => {
+                if (i >= hits.length) return contact;
+                if (!mask[i]) return null;
+                const c = changes.subarray?.(11 * i, 11 * i + 11), xyz = k => Array.from(c.subarray(k, k + 3));
+                return c ? { ...contact, depth: c[0], effectiveRadius: c[1], normal: xyz(2), pointA: xyz(5), pointB: xyz(8) } : contact;
+            };
+            composedStep(seen, () => {
+                writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
+                checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
+            });
             return;
         }
         const size=wasm.contact_geometry();
@@ -1893,12 +2041,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             return Number(decisions.get(key) && (!narrowphase || accept(narrowphase(hit))));
         });
-        writeVectors(wasm, wasm.mesh_values, rows, mask);
-        checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
+        composedStep((contact, i) => i >= hits.length || mask[i] ? contact : null, () => {
+            writeVectors(wasm, wasm.mesh_values, rows, mask);
+            checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
+        });
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
-        registeredPair = registeredPoint = display = onProximity = null;
+        registeredPair = registeredPoint = display = onProximity = onAddContact = null;
         counts.bodies = 0;
         counts.removed = new Set();
         counts.scanGeneration = {};
@@ -1916,7 +2066,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     }, true);
                 } else {
                     check(Number.isFinite(dt));
-                    checkStep(wasm, wasm.step(dt));
+                    composedStep(null, () => checkStep(wasm, wasm.step(dt)));
                 }
             },
         }),
@@ -2023,13 +2173,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 registeredPoint = callback;
             },
             getNarrowphaseCallback: () => registeredPoint,
+            // ChContactContainer::RegisterAddContactCallback: onAddContact(contact, composite) runs before each step for
+            // every contact, except those of addContact with their own materials. It changes the composite material
+            // (the fields of combineContactMaterials) in place or returns one. null removes it.
+            registerAddContactCallback(callback) {
+                check(callback === null || typeof callback === "function");
+                onAddContact = callback;
+            },
+            getAddContactCallback: () => onAddContact,
+            // The contacts that the callback sees in the next step without filters, each with its `composite` before it.
+            contactCandidates,
             stepFiltered: (dt, options) => runFiltered(dt, options, false),
             ...rigidStateApi(wasm, counts),
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
                 counts.bodies = loadCheckpoint(wasm, 0, bytes);
                 counts.removed = removedBodies(wasm, counts.bodies);
-                registeredPair = registeredPoint = display = onProximity = null;
+                registeredPair = registeredPoint = display = onProximity = onAddContact = null;
                 counts.scanGeneration = {};
             },
         } : {}),
@@ -4540,6 +4700,154 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         contacts() { return readContacts(wasm.contact_geometry(), 13); },
         // World force and direct rolling/spinning couple on B at the last accepted step.
         contactReports() { return readContacts(wasm.contact_reports(), 19); },
+        // ReportAllContacts of ChContactContainer for the last accepted step: visit(contact) gets each contact with its
+        // plane [normal, u, v], the force and torque on B in that plane and the offset of its first constraint row,
+        // counted from firstRow, until it returns false. Returns the number of contacts visited.
+        reportAllContacts(visit, { firstRow = 0 } = {}) {
+            check(typeof visit === "function" && Number.isInteger(firstRow) && firstRow >= 0 && firstRow < 2 ** 30);
+            const n = wasm.contact_report_all(firstRow);
+            check(n >= 0);
+            const all = n ? contactReportRows(geometryResult(wasm, n)) : [];
+            for (const [i, contact] of all.entries()) if (visit(contact) === false) return i + 1;
+            return all.length;
+        },
+        // AddContact of a custom collision callback, for the next step only: a contact of contacts(), with the depth
+        // negative for overlap, and `materials` for the two surfaces instead of those of the bodies (fields left out
+        // have the C++ defaults). The callback of registerAddContactCallback does not see a contact with materials.
+        addContact(contact, { materials } = {}) {
+            const surfaces = surfaceValues(worldMethod(), materials);
+            writeVectors(wasm, wasm.mesh_values, contactRow(contact), surfaces);
+            check(wasm.contact_add());
+        },
+        // ChSystemSMC::SetContactStiff: penalty contacts add their stiffness and damping to the implicit step.
+        // C++ stores the flag, but its contact code for it is disabled.
+        setContactStiff(stiff) {
+            check(typeof stiff === "boolean" && wasm.contact_set_stiff(+stiff));
+        },
+        isContactStiff: () => wasm.contact_is_stiff() === 1,
+        // ChContactNSC, or ChContactNSCrolling for a composite with rolling or spinning friction, between two bodies of
+        // the world: a contact of contacts(), a composite material (nscComposite fields of combineContactMaterials) and
+        // optionally the 3 reactions of the last step. Methods with the bodies read the world at the call. dispose()
+        // frees it; at most 256 contact objects and containers exist at once.
+        createNscContact(contact, composite, reactionCache) {
+            const names = CONTACT_MATERIAL_FIELDS.nscComposite;
+            const input = (contact, composite, cache) =>
+                [...contactRow(contact), ...fieldValues(names, composite), ...cache ? vector(cache) : []];
+            const { run, shared, constraints } = contactHandle(0, input(contact, composite, reactionCache));
+            return {
+                ...shared, ...constraints,
+                // Reset. With setCompiledQuirks(true) the rows keep the compliance of the last contact, as compiled.
+                reset(contact, composite, reactionCache) { run(1, input(contact, composite, reactionCache)); },
+                // The contact, its plane and coordinates, the force and torque in the plane, the friction coefficients,
+                // the cached reactions and the rows Nx, Tu, Tv and, when rolling, Rx, Ru, Rv.
+                state: () => nscContactState(run(0)),
+                contactForce: () => nscContactState(run(0)).force,
+                contactTorque: () => nscContactState(run(0)).torque,
+                setFriction(value) { run(20, [value], 0); },
+                setRollingFriction(value) { run(20, [value], 1); },
+                setSpinningFriction(value) { run(20, [value], 2); },
+                setMultipliers(lambda) { run(21, [lambda]); },
+            };
+        },
+        // ChContactSMC between two bodies of a world with setSmc, for a step size in s, an overlapping contact and a
+        // composite material (smcComposite fields).
+        createSmcContact(step, contact, composite) {
+            const names = CONTACT_MATERIAL_FIELDS.smcComposite;
+            const input = (step, contact, composite) => [step, ...contactRow(contact), ...fieldValues(names, composite)];
+            const { run, shared, penalty } = contactHandle(1, input(step, contact, composite));
+            return {
+                ...shared, ...penalty,
+                reset(step, contact, composite) { run(1, input(step, contact, composite)); },
+                // The contact, its plane and coordinates, the penetration, the force and torque in the plane and in world
+                // axes, and the row-major 12x12 jacobians K, R and KRM of a stiff contact, or null.
+                state: () => smcContactState(run(0)),
+                contactForce: () => smcContactState(run(0)).force,
+                contactTorque: () => smcContactState(run(0)).torque,
+                contactForceAbs: () => smcContactState(run(0)).forceAbs,
+                contactTorqueAbs: () => smcContactState(run(0)).torqueAbs,
+                contactPenetration: () => smcContactState(run(0)).penetration,
+                jacobianK: () => smcContactState(run(0)).jacobians?.K ?? null,
+                jacobianR: () => smcContactState(run(0)).jacobians?.R ?? null,
+                jacobianKRM: () => smcContactState(run(0)).jacobians?.KRM ?? null,
+                // CalculateForceTorque: the world force and torque on B for a signed distance, a normal and the speeds of
+                // the contact points.
+                calculateForceTorque(step, { depth, normal, velocityA, velocityB }) {
+                    const v = Array.from(run(30, [step, depth, ...vector(normal), ...vector(velocityA), ...vector(velocityB)]));
+                    return { force: v.slice(0, 3), torque: v.slice(3) };
+                },
+                // CalculateQ: the 12 generalized forces for the states x (7) and w (6) of A and B.
+                calculateQ: (step, [xA, wA], [xB, wB]) => {
+                    check(xA.length === 7 && wA.length === 6 && xB.length === 7 && wB.length === 6);
+                    return Array.from(run(31, [[step], xA, wA, xB, wB]));
+                },
+                // CalculateJacobians: K = -dQ/dx and R = -dQ/dw by differences, row-major 12x12.
+                calculateJacobians(step) {
+                    const v = Array.from(run(32, [step]));
+                    return { K: v.slice(0, 144), R: v.slice(144) };
+                },
+            };
+        },
+        // ChContactContainerNSC or ChContactContainerSMC, by the contact method of the world, separate from the contacts
+        // of its steps. At most 4096 contacts, and 8192 in all containers. The callback of registerAddContactCallback
+        // runs in addContact.
+        createContactContainer() {
+            const method = worldMethod();
+            const names = contactFields(method).composite;
+            const { run, shared, penalty, constraints } = contactHandle(2, []);
+            const state = d => method === "nsc" ? nscContactState(d) : smcContactState(d);
+            const counts = () => Array.from(run(0));
+            return {
+                ...shared, ...(method === "nsc" ? constraints : penalty), method,
+                // InjectKRMMatrices of stiff contacts: the two bodies and the row-major 12x12 matrix of each.
+                ...(method === "smc" ? {
+                    injectKrm() {
+                        const d = Array.from(run(48));
+                        return Array.from({ length: d.length / 146 }, (_, i) =>
+                            ({ bodies: d.slice(146 * i, 146 * i + 2), matrix: d.slice(146 * i + 2, 146 * i + 146) }));
+                    },
+                } : {}),
+                beginAddContact() { run(40); },
+                // AddContact with the materials of the bodies or `materials`. Returns false for a contact that the
+                // container leaves out: separated in SMC, or two bodies that are fixed or asleep.
+                addContact(contact, { step = 0.01, materials } = {}) {
+                    const row = contactRow(contact), surfaces = surfaceValues(method, materials);
+                    if (!onAddContact || materials) return run(43, [[step], row, surfaces])[0] === 1;
+                    writeVectors(wasm, wasm.mesh_values, row);
+                    const n = wasm.contact_composite();
+                    if (n === 0) return false;
+                    check(n === names.length);
+                    const material = contactMaterialObject(names, geometryResult(wasm, n));
+                    const composite = fieldValues(names, onAddContact(contact, material) ?? material);
+                    try {
+                        writeVectors(wasm, wasm.mesh_values, row, composite);
+                        check(wasm.contact_set_composites());
+                        return run(43, [[step], row])[0] === 1;
+                    } finally {
+                        wasm.contact_clear_callback();
+                    }
+                },
+                endAddContact() { run(41); },
+                removeAllContacts() { run(42); },
+                numContacts: () => counts()[0],
+                numConstraintsUnilateral: () => counts()[1],
+                contact: index => state(run(47, [], index)),
+                // ReportAllContacts: visit(contact) as in world.reportAllContacts. With setCompiledQuirks(true), a false
+                // result ends the sliding contacts only, as compiled, and the rolling ones follow.
+                reportAllContacts(visit) {
+                    check(typeof visit === "function");
+                    const stop = list => list.findIndex(contact => visit(contact) === false) + 1;
+                    const all = contactReportRows(run(44)), first = stop(all);
+                    if (first === 0) return all.length;
+                    // The container itself says which contacts follow a false result at the contact `first`.
+                    const rest = contactReportRows(run(44, [], first)).slice(first);
+                    return first + (stop(rest) || rest.length);
+                },
+                computeContactForces() { run(45); },
+                // GetContactableForce and GetContactableTorque of a body after computeContactForces, world axes.
+                contactableForce: body => Array.from(run(46, [], id(body))).slice(0, 3),
+                contactableTorque: body => Array.from(run(46, [], id(body))).slice(3),
+            };
+        },
         // Signed W and J into each body. Checkpoints retain integrated work
         // and clear all instantaneous power readings, including witness rows.
         setContactWorkEnabled(enabled = true) {
