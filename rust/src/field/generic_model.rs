@@ -559,7 +559,8 @@ impl<L: ElementLaw> GenericModel<L> {
 
     /// Setup: the fields and the point states take their offsets in the
     /// system vectors, and the free point states are counted. A fixed state
-    /// takes the offset of the next free one.
+    /// takes the offset of the next free one. Offsets stop at usize::MAX,
+    /// which no vector holds.
     pub fn setup(&mut self) {
         for f in &mut self.fields {
             f.setup();
@@ -567,8 +568,8 @@ impl<L: ElementLaw> GenericModel<L> {
         let (mut x, mut w) = (0, 0);
         for (_, data) in self.elements.iter_mut().flatten() {
             for d in data.matpoints_data.iter_mut().flatten() {
-                d.set_offset_pos_level(self.offset_x + x);
-                d.set_offset_vel_level(self.offset_w + w);
+                d.set_offset_pos_level(self.offset_x.saturating_add(x));
+                d.set_offset_vel_level(self.offset_w.saturating_add(w));
                 if !d.is_fixed() {
                     x += d.num_coords_pos_level();
                     w += d.num_coords_vel_level();

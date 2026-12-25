@@ -726,12 +726,13 @@ impl NodeField {
 
     /// Setup: the offset of each node and the coordinate counts. A fixed
     /// node gets the offset of the next free node and adds no coordinates.
+    /// Offsets stop at usize::MAX, which no vector holds.
     pub fn setup(&mut self) {
         let (mut n, mut w) = (0, 0);
         let (ox, ow) = (self.offset_x, self.offset_w);
         for (_, data) in &mut self.nodes {
-            data.set_offset_pos_level(ox + n);
-            data.set_offset_vel_level(ow + w);
+            data.set_offset_pos_level(ox.saturating_add(n));
+            data.set_offset_vel_level(ow.saturating_add(w));
             if !data.is_fixed() {
                 n += data.num_coords_pos_level();
                 w += data.num_coords_vel_level();

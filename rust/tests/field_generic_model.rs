@@ -479,3 +479,34 @@ fn quadrature_order_sizes_the_point_states() {
     }
     assert_eq!(m.add_element(&hexahedron), Err(Error::InvalidInput));
 }
+
+// Offsets at the end of the address range are refused by the calls that use
+// them, not wrapped to the start of the vectors.
+#[test]
+fn offsets_do_not_wrap() {
+    let mut m = GenericModel::new(
+        &[FieldKind::Scalar],
+        &[FieldKind::Scalar],
+        false,
+        Integrating(PointCoefficients(vec![[1., 0., 1.]])),
+    )
+    .unwrap();
+    for p in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [0., 0., 0.]] {
+        m.add_node(Vec3::new(p[0], p[1], p[2])).unwrap();
+    }
+    m.add_element(&[0, 1, 2, 3]).unwrap();
+    m.add_element(&[0, 1, 2, 3]).unwrap();
+    m.setup_initial();
+    let end = usize::MAX;
+    m.set_offsets(end, end, &[(end - 1, end - 1)]).unwrap();
+    m.setup();
+    let last = m.point_states().last().unwrap();
+    assert_eq!(last.offset_pos_level(), Some(end));
+    assert_eq!(last.offset_vel_level(), Some(end));
+    let node = m.node_field(0).unwrap().node_data(3).unwrap();
+    assert_eq!(node.offset_pos_level(), Some(end));
+    assert_eq!(node.offset_vel_level(), Some(end));
+    let mut r = [1.; 6];
+    assert_eq!(m.int_load_residual_f(4, &mut r, 1.), Err(Error::OutOfRange));
+    assert_eq!(r, [1.; 6]);
+}
