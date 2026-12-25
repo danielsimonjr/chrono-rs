@@ -27873,6 +27873,70 @@ export async function createLinkMate(source, options = {}) {
     return link;
 }
 
+const JOINT_TYPES = ["lock", "spherical", "revolute", "prismatic", "cylindrical", "universal", "point-line", "point-plane"];
+const BUSHING_DATA = ["kLin", "dLin", "kRot", "dRot", "kLinDof", "dLinDof", "kRotDof", "dRotDof"];
+
+// ChJoint between two bodies { position, rotation, velocity, angularVelocity }: `type` is "lock", "spherical", "revolute",
+// "prismatic", "cylindrical", "universal", "point-line" or "point-plane", `frame` the joint frame in world axes. With `bushing`
+// { kLin, dLin, kRot, dRot, kLinDof, dLinDof, kRotDof, dRotDof } (zero by default) it is a bushing that is stiff where the
+// joint would hold; the joints that slide have none.
+export async function createJoint(source, { type, body1, body2, frame, bushing, tag = -1, compiledQuirks = false }) {
+    const kind = JOINT_TYPES.indexOf(type);
+    check(kind >= 0 && typeof compiledQuirks === "boolean");
+    const values = [...lockBody(body1), ...lockBody(body2), ...lockFrame(frame)];
+    if (bushing !== undefined) {
+        check(bushing && typeof bushing === "object" && Object.keys(bushing).every(k => BUSHING_DATA.includes(k)));
+        const data = BUSHING_DATA.map(k => bushing[k] ?? 0);
+        check(data.every(Number.isFinite));
+        values.push(...data);
+    }
+    const wasm = await instantiate(source);
+    const put = values => writeVectors(wasm, wasm.mesh_values, values);
+    put(values);
+    check(wasm.link_joint_create(kind, bushing !== undefined));
+    const read = () => Array.from(geometryResult(wasm, wasm.link_joint_state()));
+    const element = on => { const n = wasm.link_joint_element(on); return n && Array.from(geometryResult(wasm, n)); };
+    const joint = {
+        getTypeString: () => JOINT_TYPES[read()[0]],
+        setTag(tag) { check(Number.isInteger(tag)); check(wasm.link_joint_set_tag(tag)); },
+        getTag: () => read()[1],
+        // The force in the axes of the joint frame, as compiled, or by default in those of body 2, as documented.
+        setCompiledQuirks(on) { check(typeof on === "boolean"); check(wasm.link_joint_quirks(on)); },
+        getCompiledQuirks: () => read()[3] === 1,
+        update(time, body1, body2) {
+            check(Number.isFinite(time));
+            put([...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_joint_update(time));
+        },
+        // The multipliers of a kinematic joint, one for each constraint violation, for getForce.
+        scatterReactions(l) {
+            check(Array.isArray(l) && l.length <= 6 && l.every(Number.isFinite));
+            put(l);
+            check(wasm.link_joint_scatter(l.length));
+        },
+        isKinematic: () => read()[2] === 1,
+        // The joint point in world axes.
+        getPos: () => read().slice(4, 7),
+        // The force on body 2.
+        getForce: () => read().slice(7, 10),
+        getConstraintViolation: () => read().slice(10),
+        // GetAsLink: the multiplier and the Jacobian of each row, or null for a bushing.
+        getAsLink() {
+            const v = element(false);
+            return v ? Array.from({ length: v.length / 13 }, (_, i) => v.slice(13 * i, 13 * i + 13))
+                .map(r => ({ multiplier: r[0], cq1: r.slice(1, 7), cq2: r.slice(7) })) : null;
+        },
+        // GetAsBushing: the diagonals of the stiffness and the damping, or null for a kinematic joint.
+        getAsBushing() {
+            const v = element(true);
+            return v ? { stiffness: v.slice(0, 6), damping: v.slice(6) } : null;
+        },
+    };
+    joint.setTag(tag);
+    joint.setCompiledQuirks(compiledQuirks);
+    return joint;
+}
+
 // ChLinkTSDA: a spring-damper-actuator between a point of body 1 and a point of body 2. A force functor and an ODE get a
 // sample { time, restLength, length, velocity, states, points }. An ODE is { initialConditions, rhs(sample),
 // jacobian(sample, rhs) }: the first an array or a function that returns one, the last optional (rows of df/dy).

@@ -573,6 +573,7 @@ link-lock.csv	link-lock		cpp.csv
 link-lock-law.csv	link-lock-law		cpp.csv
 link-direct.csv	link-direct		cpp.csv
 link-mate.csv	link-mate		cpp.csv
+link-joint.csv	link-joint		cpp.csv
 link-rsda.csv	link-rsda		cpp.csv
 link-tsda.csv	link-tsda		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv

@@ -1524,6 +1524,7 @@ mod screw;
 mod slide;
 mod universal;
 mod violation;
+pub(crate) mod wrapper;
 pub use bushing::{BushingType, LinkBushing};
 pub use direct::{DirectLink, DirectPoints, DirectType};
 pub use gear::{GearReport, GearSpec, GearState};
@@ -1539,6 +1540,7 @@ pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
 pub use motor_rotation::{motor_angle_wrapped, motor_num_turns, RotationSpeedLink};
 pub use violation::JointViolation;
+pub use wrapper::{KinematicLink, WrapperJoint};
 pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
