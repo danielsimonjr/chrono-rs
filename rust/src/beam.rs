@@ -13,7 +13,7 @@ pub mod cosserat;
 pub mod euler;
 mod inertia;
 pub mod timoshenko;
-pub use inertia::{SectionInertia, SupportLoad};
+pub use inertia::{InertiaOptions, SectionInertia, SupportLoad};
 
 use crate::{
     linear::{CsrMatrix, LinearError},
@@ -78,9 +78,31 @@ pub struct SectionMass {
     pub mass_center: [f64; 2],
     /// Optional Rayleigh beam moments `[Jyy, Jzz, Jyz]` in kg m, where the
     /// signed off-diagonal inertia is −Jyz. A physical planar cross section
-    /// has Jxx = Jyy + Jzz. None uses the Euler section's artificial diagonal
-    /// moments (mass per length times 1/500 m²) to regularize bending.
+    /// has Jxx = Jyy + Jzz. None is an Euler section without rotary inertia
+    /// about Y and Z.
     pub transverse_inertia_per_length: Option<[f64; 3]>,
+    /// `SetArtificialJyyJzzFactor` in m²: this factor times the mass per
+    /// length is added to Jyy and Jzz, but not to Jxx, so that the mass
+    /// matrix is not singular. Zero turns it off.
+    pub artificial_inertia: f64,
+    /// Whether the section has centrifugal and gyroscopic loads. False for
+    /// `ChBeamSectionEulerSimple`, whose `ComputeQuadraticTerms` is empty.
+    pub quadratic_terms: bool,
+}
+
+impl Default for SectionMass {
+    /// The mass of `ChBeamSectionEulerAdvancedGeneric()`: 1000 kg/m on the
+    /// nodal line, Jxx = 1 kg m and the artificial inertia 1/500 m².
+    fn default() -> Self {
+        Self {
+            mass_per_length: 1000.,
+            polar_inertia_per_length: 1.,
+            mass_center: [0.; 2],
+            transverse_inertia_per_length: None,
+            artificial_inertia: Self::ARTIFICIAL_INERTIA,
+            quadratic_terms: true,
+        }
+    }
 }
 
 /// Clamp load on the structure in world axes, about the node position.
@@ -255,18 +277,23 @@ impl SectionMass {
     fn sectional_mass(self, [x, y, z]: [Vec3; 3], weight: f64) -> Result<[[f64; 6]; 6], Error> {
         let mu = self.mass_per_length;
         let jxx = self.polar_inertia_per_length;
-        let [jyy, jzz, jyz] =
-            self.transverse_inertia_per_length
-                .unwrap_or([mu / 500., mu / 500., 0.]);
+        let artificial = self.artificial_inertia;
         let [my, mz] = self.mass_center;
-        if ![mu, jxx, jyy, jzz]
-            .into_iter()
-            .all(|v| v.is_finite() && v > 0.)
-            || ![my, mz, jyz].into_iter().all(f64::is_finite)
-            || jyz.abs() / jyy.sqrt() >= jzz.sqrt()
+        if ![mu, jxx].into_iter().all(|v| v.is_finite() && v > 0.)
+            || !(artificial.is_finite() && artificial >= 0.)
+            || ![my, mz].into_iter().all(f64::is_finite)
+            || self
+                .transverse_inertia_per_length
+                .is_some_and(|[yy, zz, yz]| {
+                    ![yy, zz].into_iter().all(|v| v.is_finite() && v > 0.)
+                        || !yz.is_finite()
+                        || yz.abs() / yy.sqrt() >= zz.sqrt()
+                })
         {
             return Err(Error::InvalidMassData);
         }
+        let [jyy, jzz, jyz] = self.transverse_inertia_per_length.unwrap_or_default();
+        let (jyy, jzz) = (jyy + artificial * mu, jzz + artificial * mu);
         let r = y * my + z * mz;
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let arms = axes.map(|axis| axis.cross(r));

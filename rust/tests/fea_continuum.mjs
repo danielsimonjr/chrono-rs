@@ -92,6 +92,49 @@ for (const row of rows) {
             }
             break;
         }
+        case 5: {
+            const m = [c.vonMises(), c.druckerPrager()][a[0] - 1];
+            o = [m.getDensity(), m.getYoungModulus(), m.getPoissonRatio(), m.getElasticYield(), ...(a[0] === 1
+                ? [m.getPlasticYield()] : [m.getInternalFriction(), m.getDilatancy(), m.getHardeningLimit(), m.getHardeningSpeed()]),
+                m.getPlasticFlowRate()];
+            assert.deepEqual(o, want);
+            break;
+        }
+        case 6: {
+            const e = c.elastic(200, 0.3, 7800);
+            const matrix = e.getStressStrainMatrix();
+            matrix[0][1] = 12.5;
+            e.setStressStrainMatrix(matrix);
+            o = e.getStressStrainMatrix().flat();
+            const stress = e.computeElasticStress([0.001, 0, 0, 0, 0, 0]);
+            e.setDensity(900);
+            o.push(...e.getStressStrainMatrix().flat());
+            matrix[2][3] = NaN;
+            assert.throws(() => e.setStressStrainMatrix(matrix));
+            assert.throws(() => e.setStressStrainMatrix(matrix.slice(1)));
+            assert.equal(e.getStressStrainMatrix()[0][1], 12.5);
+            e.setPoissonRatio(0.3);
+            o.push(...e.getStressStrainMatrix().flat(), ...stress);
+            break;
+        }
+        case 7: {
+            const m = c.base();
+            o = [m.getDensity()];
+            m.setDensity(1234.5);
+            o.push(m.getDensity());
+            const text = await readFile(new URL("fea-continuum-3.json", import.meta.url), "utf8");
+            const copy = c.base(1);
+            copy.readArchive(text);
+            assert.equal(copy.getDensity(), 1234.5);
+            assert.equal(copy.archiveJSON(), m.archiveJSON());
+            assert.throws(() => copy.readArchive(archives[0]));
+            assert.throws(() => copy.readArchive(text.replace("1234.5", "-1")));
+            assert.throws(() => copy.setDensity(-1));
+            assert.equal(copy.getDensity(), 1234.5);
+            assert.equal(copy.kind(), "base");
+            assert.throws(() => c.base(NaN));
+            break;
+        }
         default: assert.fail(`operation ${op}`);
     }
     assert.equal(o.length, want.length, `op ${op}`);
@@ -102,7 +145,7 @@ for (const row of rows) {
         assert.ok(error <= ULPS, `op ${op} [${i}]: ${x} vs ${want[i]}`);
     });
 }
-assert.equal(rows.length, 36);
+assert.equal(rows.length, 40);
 
 // The archives of the compiled classes read back to the same text as the own archive.
 for (const [k, m] of mats.entries()) {

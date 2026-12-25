@@ -26,6 +26,7 @@
 //!   ContactComputeQ writes the force on the second node at offset 3, where the
 //!   torque of the first node then replaces it (ChContactSurfaceSegmentSet.cpp:286-291).
 
+pub mod boundary;
 pub mod link;
 pub mod load;
 pub mod mesh_surface;

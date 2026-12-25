@@ -171,11 +171,16 @@ impl Writer {
     /// The `_type` and `_object_ID` of an object kept by pointer. Returns the ID. An
     /// unregistered class, with the empty name, has no `_type`.
     pub fn identity(&mut self, class: &str) -> u32 {
-        let id = self.next_id;
-        self.next_id += 1;
         if !class.is_empty() {
             self.text("_type", class);
         }
+        self.object_id()
+    }
+
+    /// The `_object_ID` of an object whose class C++ does not write. Returns the ID.
+    pub fn object_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
         self.raw("_object_ID", id);
         id
     }
@@ -214,6 +219,11 @@ impl Writer {
         let id = self.identity(class);
         self.shared.insert(address, id);
         fields(self, object)
+    }
+
+    /// Whether the text is still within the limit of a document.
+    pub fn fits(&self) -> bool {
+        self.out.len() <= MAX_BYTES
     }
 
     pub fn null(&mut self, key: &str) {
@@ -621,6 +631,20 @@ impl Reader {
     }
 
     fn coordsys_with(&mut self, node: &Node, key: &str, keep_null: bool) -> Option<Frame> {
+        let (position, rotation) = self.coordsys_rate(node, key)?;
+        let norm = rotation.norm();
+        if norm == 0. {
+            return Some(Frame {
+                position,
+                rotation: if keep_null { rotation } else { Quat::IDENTITY },
+            });
+        }
+        // Unit up to the digits that the C++ writer keeps.
+        ((norm - 1.).abs() < 1e-9).then_some(Frame { position, rotation })
+    }
+
+    /// A ChCoordsys that holds the derivative of a position and of a quaternion, which has any length.
+    pub fn coordsys_rate(&mut self, node: &Node, key: &str) -> Option<(Vec3, Quat)> {
         self.object(node, key, |r, n| {
             r.version(n, class::COORDSYS, 0)?;
             let position = r.vector(n, "pos")?;
@@ -628,15 +652,7 @@ impl Reader {
                 let [w, x, y, z] = r.quaternion(n)?;
                 Some(Quat::new(w, x, y, z))
             })?;
-            let norm = rotation.norm();
-            if norm == 0. {
-                return Some(Frame {
-                    position,
-                    rotation: if keep_null { rotation } else { Quat::IDENTITY },
-                });
-            }
-            // Unit up to the digits that the C++ writer keeps.
-            ((norm - 1.).abs() < 1e-9).then_some(Frame { position, rotation })
+            Some((position, rotation))
         })
     }
 

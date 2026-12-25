@@ -4,7 +4,9 @@
 use super::{GenericSection, Load, Motion, Quat, Vec3};
 
 /// Fields at one material station. Position and orientation use world
-/// coordinates. The other quantities use the corotating element axes.
+/// coordinates. The other quantities use the corotating element axes. Under an
+/// imposed rotation the displacements use the imposed axes, and force and torque
+/// those computed from the nodes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Station {
     pub displacement: Vec3,
@@ -76,8 +78,29 @@ impl Shape {
     }
 }
 
+/// Strains of a section at its elastic center, along the principal axes.
+pub(super) struct Deformation {
+    pub extension: f64,
+    twist: f64,
+    /// Curvatures about Y and Z; X is unused.
+    pub curvature: Vec3,
+    /// Derivative of the curvatures along the beam.
+    gradient: Vec3,
+}
+
 impl GenericSection {
-    fn wrench(&self, length: f64, eta: f64, [ua, ra, ub, rb]: [Vec3; 4]) -> (Vec3, Vec3) {
+    fn rotate(&self, v: Vec3, side: f64) -> Vec3 {
+        let (sin, cos) = self.placement.rotation.sin_cos();
+        let sin = side * sin;
+        Vec3::new(v.x, cos * v.y - sin * v.z, sin * v.y + cos * v.z)
+    }
+
+    pub(super) fn deformation(
+        &self,
+        length: f64,
+        eta: f64,
+        [ua, ra, ub, rb]: [Vec3; 4],
+    ) -> Deformation {
         // The recovery transform in EvaluateSectionForceTorque applies
         // both centroid and shear-center offsets to transverse translation.
         // This differs from Chrono's stiffness assembly.
@@ -85,31 +108,42 @@ impl GenericSection {
         let [sy, sz] = self.placement.shear_center;
         let c = Vec3::new(0., cy, cz);
         let s = Vec3::new(0., sy, sz);
-        let (sin, cos) = self.placement.rotation.sin_cos();
-        let rotate =
-            |v: Vec3, sin: f64| Vec3::new(v.x, cos * v.y - sin * v.z, sin * v.y + cos * v.z);
         let offset = |r: Vec3| r.cross(c) + r.x * Vec3::X.cross(s);
-        let du = rotate((ub + offset(rb)) - (ua + offset(ra)), -sin);
-        let a = rotate(ra, -sin);
-        let b = rotate(rb, -sin);
+        let du = self.rotate((ub + offset(rb)) - (ua + offset(ra)), -1.);
+        let a = self.rotate(ra, -1.);
+        let b = self.rotate(rb, -1.);
         let inv = length.recip();
         let curvature = inv * ((b - a) + 3. * eta * (a + b) - (6. * eta * inv) * Vec3::X.cross(du));
         let gradient = (6. * inv * inv) * (a + b - (2. * inv) * Vec3::X.cross(du));
-        let force = rotate(
+        Deformation {
+            extension: inv * du.x,
+            twist: inv * (b.x - a.x),
+            curvature,
+            gradient,
+        }
+    }
+
+    fn wrench(&self, length: f64, eta: f64, ends: [Vec3; 4]) -> (Vec3, Vec3) {
+        let d = self.deformation(length, eta, ends);
+        let [cy, cz] = self.placement.centroid;
+        let [sy, sz] = self.placement.shear_center;
+        let c = Vec3::new(0., cy, cz);
+        let s = Vec3::new(0., sy, sz);
+        let force = self.rotate(
             Vec3::new(
-                self.ea * inv * du.x,
-                -self.eiz * gradient.z,
-                self.eiy * gradient.y,
+                self.ea * d.extension,
+                -self.eiz * d.gradient.z,
+                self.eiy * d.gradient.y,
             ),
-            sin,
+            1.,
         );
-        let moment = rotate(
+        let moment = self.rotate(
             Vec3::new(
-                self.gj * inv * (b.x - a.x),
-                self.eiy * curvature.y,
-                self.eiz * curvature.z,
+                self.gj * d.twist,
+                self.eiy * d.curvature.y,
+                self.eiz * d.curvature.z,
             ),
-            sin,
+            1.,
         );
         (force, moment + c.cross(force) + Vec3::X * s.cross(force).x)
     }
@@ -131,6 +165,13 @@ impl Motion {
         let position = frame.rotate(displacement + (a.axial * e.rest[0] + b.axial * e.rest[1]));
         let rotation = frame * Quat::from_rotation_vector(rotation_vector)?;
         let (force, torque) = e.section.wrench(e.length, eta, response.displacement);
+        // From the axes with an imposed rotation to those of the nodes.
+        let (force, torque) = if e.imposed.is_some() {
+            let turn = response.nodal.conjugate() * frame;
+            (turn.rotate(force), turn.rotate(torque))
+        } else {
+            (force, torque)
+        };
         (rotation.is_finite()
             && [position, displacement, force, torque]
                 .into_iter()

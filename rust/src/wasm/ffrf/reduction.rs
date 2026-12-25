@@ -1,12 +1,16 @@
 //! ChFfrfReduction and ChFfrfReductionResult (ChFfrfReduction.h) at the Wasm boundary. One reduction result is held
 //! between calls; a rejected call leaves it and DATA as they were and keeps the message for
 //! [ffrf_reduction_error].
-use super::super::geometry::{index, pose, Input, INPUT};
+use super::super::{
+    beam::euler::read_section,
+    geometry::{index, pose, Input, INPUT},
+};
 use crate::{
     ffrf::reduction::{
-        RecoveredBeam, Reduction, ReductionError, ReductionResult, Tetrahedron, Triplets,
-        MAX_FULL_COORDINATES,
+        RecoveredBeam, Reduction, ReductionError, ReductionResult, SourceElement, SourceMesh,
+        SourceNode, Tetrahedron, Triplets, MAX_FULL_COORDINATES,
     },
+    hexa::Material,
     math::{Quat, Vec3, Wrench},
 };
 use std::cell::RefCell;
@@ -20,6 +24,8 @@ thread_local! {
 pub(crate) const MAX_ENTRIES: usize = MAX_FULL_COORDINATES * MAX_FULL_COORDINATES;
 /// Largest number of tetrahedra of one input.
 pub(crate) const MAX_TETRAHEDRA: usize = 1 << 16;
+/// Largest number of values of one input mesh, enough for the two matrices of an element with every coordinate.
+const MAX_MESH_VALUES: usize = 3 * MAX_ENTRIES;
 
 fn rejected(error: ReductionError) -> usize {
     ERROR.set(error.0);
@@ -121,6 +127,141 @@ pub extern "C" fn ffrf_reduction_build(
         gravity,
         &tets,
     ) {
+        Ok(result) => {
+            let nq = result.num_coordinates();
+            RESULT.set(Some(result));
+            nq
+        }
+        Err(e) => rejected(e),
+    }
+}
+
+/// Reads the numbers of DATA in order; `None` past their end.
+struct Reader<'a>(&'a [f64]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [f64]> {
+        self.0.split_off(..count)
+    }
+
+    fn array<const N: usize>(&mut self) -> Option<[f64; N]> {
+        self.take(N)?.try_into().ok()
+    }
+
+    fn vector(&mut self) -> Option<Vec3> {
+        self.array().map(|[x, y, z]| Vec3::new(x, y, z))
+    }
+
+    /// A count that the numbers left can hold.
+    fn count(&mut self) -> Option<usize> {
+        let [n] = self.array()?;
+        index(n).filter(|&n| n <= self.0.len())
+    }
+
+    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let n = self.count()?;
+        (0..n).map(|_| item(self)).collect()
+    }
+
+    fn id(&mut self) -> Option<u32> {
+        let [n] = self.array()?;
+        index(n).map(|n| n as u32)
+    }
+
+    fn node(&mut self) -> Option<SourceNode> {
+        let reference = pose(self.take(7)?.try_into().ok()?);
+        let present = pose(self.take(7)?.try_into().ok()?);
+        let [rotations, fixed, mass] = self.array()?;
+        let mut inertia = [[0.; 3]; 3];
+        inertia.as_flattened_mut().copy_from_slice(self.take(9)?);
+        Some(SourceNode {
+            reference,
+            pose: present,
+            rotations: rotations == 1.,
+            fixed: fixed == 1.,
+            mass,
+            inertia,
+            force: self.vector()?,
+            torque: self.vector()?,
+        })
+    }
+
+    fn element(&mut self) -> Option<SourceElement> {
+        let [kind] = self.array()?;
+        let nodes = self.list(Self::id)?;
+        match kind {
+            0. => {
+                let [young, poisson, density] = self.array()?;
+                let material = Material::new(young, poisson, density).ok()?;
+                Some(SourceElement::Solid { nodes, material })
+            }
+            1. => {
+                let n = 3 * nodes.len();
+                let square = n.checked_mul(n)?;
+                Some(SourceElement::Operators {
+                    nodes,
+                    stiffness: self.take(square)?.to_vec(),
+                    mass: self.take(square)?.to_vec(),
+                    force: self.take(n)?.to_vec(),
+                })
+            }
+            2. => {
+                let up = self.vector()?;
+                let (section, rest) = read_section(self.0, true)?;
+                self.0 = rest;
+                Some(SourceElement::Beam {
+                    nodes: nodes.try_into().ok()?,
+                    up,
+                    section,
+                    section_shape: self.list(|r| r.list(Self::array))?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn mesh(&mut self) -> Option<(SourceMesh, Vec<u32>)> {
+        let mesh = SourceMesh {
+            nodes: self.list(Self::node)?,
+            elements: self.list(Self::element)?,
+            loads: self.list(|r| r.list(Self::id))?,
+            contacts: self.list(|r| r.list(Self::id))?,
+            constraints: self.list(|r| r.list(|r| Some((r.id()?, u8::try_from(r.id()?).ok()?))))?,
+        };
+        let boundary = self.list(Self::id)?;
+        self.0.is_empty().then_some((mesh, boundary))
+    }
+}
+
+/// `ChFfrfReduction::Build`, or `BuildWithRotations` for `rotations`, on the mesh in DATA. Every list starts with its
+/// length. The lists are: the nodes (reference pose and present pose with wxyz, 1 with rotations, 1 when fixed, mass,
+/// inertia row-major, force, torque); the elements (kind, node list, then for 0 a solid Young's modulus, Poisson's
+/// ratio and density, for 1 operators the stiffness, mass and force, for 2 an Euler beam the up vector, the section as
+/// `euler_frame_init_offset` reads it and the list of section lines, each a list of points); the loads and the contact
+/// surfaces (node lists); the constraint rows (lists of node and coordinate); the boundary. Returns the number of
+/// reduced coordinates and keeps the result, or 0 with the previous result and DATA unchanged.
+#[no_mangle]
+pub extern "C" fn ffrf_reduction_mesh(
+    num_modes: u32,
+    gravity: bool,
+    rotations: bool,
+    compiled_quirks: bool,
+) -> usize {
+    let input = Input::take();
+    let parsed = if input.len() > MAX_MESH_VALUES {
+        None
+    } else {
+        Reader(&input).mesh()
+    };
+    let Some((mesh, boundary)) = parsed else {
+        return rejected(ReductionError("FFRF mesh input is invalid".into()));
+    };
+    let build = if rotations {
+        Reduction::build_with_rotations
+    } else {
+        Reduction::build
+    };
+    match build(&mesh, &boundary, num_modes, gravity, compiled_quirks) {
         Ok(result) => {
             let nq = result.num_coordinates();
             RESULT.set(Some(result));

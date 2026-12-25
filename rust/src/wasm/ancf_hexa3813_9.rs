@@ -214,10 +214,14 @@ pub extern "C" fn ancf_hexa9_shape(u: f64, v: f64, w: f64) -> usize {
     })
 }
 
-/// Output: the density.
+/// Output: the density and the element dimensions (3).
 #[no_mangle]
 pub extern "C" fn ancf_hexa9_properties() -> usize {
-    ELEMENT.with_borrow(|slot| slot.as_ref().map_or(0, |e| publish([e.density()])))
+    ELEMENT.with_borrow(|slot| {
+        slot.as_ref().map_or(0, |e| {
+            publish(std::iter::once(e.density()).chain(e.dimensions()))
+        })
+    })
 }
 
 /// Create an empty mesh with the given gravity; its nodes may have three or nine coordinates.

@@ -48,7 +48,7 @@ fn generic() -> GenericSection {
             mass_per_length: 1.125,
             polar_inertia_per_length: 0.00025,
             mass_center: [0.007, -0.004],
-            transverse_inertia_per_length: None,
+            ..SectionMass::default()
         },
         alpha: 0.5,
         beta: 0.004,
@@ -75,6 +75,7 @@ fn builder_cantilevers() {
             4..=8 => {
                 let mut rayleigh = generic();
                 rayleigh.mass.transverse_inertia_per_length = Some([0.0001, 0.00015, -0.00003]);
+                rayleigh.mass.artificial_inertia = 0.;
                 Motion::new_generic(Vec3::ZERO, end, up, 3, rayleigh, &[0])
             }
             _ => Motion::new(Vec3::ZERO, end, up, 3, section(trial == 1), &[0]),
@@ -88,6 +89,7 @@ fn builder_cantilevers() {
                     geometric_stiffness: mode != 6,
                     symmetric_stiffness: mode == 6,
                     numerical_tangent: mode == 7,
+                    ..MemberOptions::default()
                 };
                 assert_eq!(
                     motion.member_options(element),

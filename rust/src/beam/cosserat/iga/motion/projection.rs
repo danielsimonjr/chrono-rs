@@ -1,6 +1,6 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! ChBuilderBeamIGA curve setup and ChElementBeamIGA::ComputeNF.
-use super::{Basis, Frame, Load, Motion, Quat, Vec3};
+use super::{Basis, Frame, Load, Motion, Vec3};
 use crate::{basis::Basis3, line_spline::LineBSpline};
 
 /// Projection of a point wrench. The two Jacobians use the undeformed
@@ -39,30 +39,11 @@ impl Motion {
             .collect()
     }
 
-    /// Absolute section frame at a local coordinate in `[-1,1]`.
-    /// Chrono normalizes a weighted quaternion sum here, unlike its
-    /// angle-axis interpolation when computing section strains.
+    /// Absolute section frame at a local coordinate in `[-1,1]`
+    /// ([`Iga::section_frame`](super::Iga::section_frame)).
     pub fn frame(&self, index: usize, eta: f64) -> Option<Frame> {
-        if !(-1. ..=1.).contains(&eta) {
-            return None;
-        }
-        let basis = self.spans.get(index)?.basis();
-        let [a, b] = basis.domain();
-        let (_, weights) = basis.evaluate(a + 0.5 * (eta + 1.) * (b - a), 0)?;
-        let mut position = Vec3::ZERO;
-        let mut q = Quat::new(0., 0., 0., 0.);
-        for (node, &w) in self.nodes[index..].iter().zip(&weights[0]) {
-            position += node.frame.position * w;
-            let r = node.frame.rotation;
-            q.w += w * r.w;
-            q.x += w * r.x;
-            q.y += w * r.y;
-            q.z += w * r.z;
-        }
-        (position.is_finite() && q.is_finite()).then_some(Frame {
-            position,
-            rotation: q.normalized(),
-        })
+        let span = self.spans.get(index)?;
+        span.section_frame(self.nodes.get(index..=index + self.basis.degree())?, eta)
     }
 
     /// Map a point wrench to the control nodes of one span. Components
