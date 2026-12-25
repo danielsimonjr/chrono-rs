@@ -93,6 +93,8 @@ const HYDRODYNAMIC_TAG: [u8; 4] = *b"HL01";
 const CUSTOM_LOAD_TAG: [u8; 4] = *b"CL01";
 /// The feeders of the system.
 const FEEDER_TAG: [u8; 4] = *b"FD01";
+/// The flag of ChSystemSMC::SetContactStiff, without data: the section is there when the flag is set.
+const STIFF_CONTACTS_TAG: [u8; 4] = *b"KC01";
 // The ChTimestepper::Type value of a system whose type is not the default.
 const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
 // The settings, internal step size and counts of the implicit stepper, after the type.
@@ -2568,6 +2570,11 @@ impl System {
                 feeder.write(&mut w)?;
             }
         }
+        if self.contact_stiff() {
+            for byte in STIFF_CONTACTS_TAG {
+                w.u8(byte)?;
+            }
+        }
         if let Some(tree) = &self.proximity.tree {
             for byte in PROXIMITY_TAG {
                 w.u8(byte)?;
@@ -2772,6 +2779,7 @@ impl System {
             HYDRODYNAMIC_TAG,
             CUSTOM_LOAD_TAG,
             FEEDER_TAG,
+            STIFF_CONTACTS_TAG,
             PROXIMITY_TAG,
             TIMESTEPPER_TAG,
             IMPLICIT_TAG,
@@ -3282,6 +3290,7 @@ impl System {
                         system.read_feeder(&mut r)?;
                     }
                 }
+                STIFF_CONTACTS_TAG => system.set_contact_stiff(true),
                 TIMESTEPPER_TAG => {
                     let kind = crate::timestepper::Type::from_id(usize::from(r.u8()?))?;
                     // The default is encoded by omission; CUSTOM is never stored.
