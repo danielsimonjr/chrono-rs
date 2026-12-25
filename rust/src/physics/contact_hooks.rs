@@ -134,6 +134,11 @@ impl System {
         self.contact_hooks.stiff
     }
 
+    /// Whether the contacts have Jacobians: the flag acts on penalty contacts alone.
+    pub(super) fn has_stiff_contacts(&self) -> bool {
+        self.contact_stiff() && self.smc.is_some()
+    }
+
     /// `ChContactContainer::AddContact`: one more contact for the next step, after those of
     /// [Self::set_custom_contacts]. With `materials`, these surfaces of A and B give the composite material and the
     /// callback does not see it; without them the materials of the bodies do. False, with nothing added, under the
@@ -289,7 +294,7 @@ impl System {
         dt: f64,
         stiffness: &mut Stiffness,
     ) -> Option<()> {
-        if !self.contact_stiff() || self.smc.is_none() {
+        if !self.has_stiff_contacts() {
             return Some(());
         }
         for (index, hit) in self.hits.iter().enumerate() {

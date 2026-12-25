@@ -107,7 +107,7 @@ impl SmcContact {
         ];
         (next.force, next.torque) =
             next.calculate_force_torque(system, step, -c.depth, c.normal, speeds)?;
-        if system.contact_stiff() && !self.compiled_quirks {
+        if system.has_stiff_contacts() && !self.compiled_quirks {
             next.jacobian = Some(next.calculate_jacobians(system, step)?);
         }
         *self = next;

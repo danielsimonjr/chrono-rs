@@ -102,7 +102,7 @@ impl System {
     // that it holds are not stiff (ChLinkTSDA and ChLinkRSDA without IsStiff, ChLoadBodyForce), so ChSystem pastes the
     // mass pattern with a factor of zero. The bushings and link loads are stiff in C++ (ChLoadsBody.h:397, :544).
     fn zero_krm(&self) -> Result<SystemMatrix, Error> {
-        if !self.bushings.is_empty() || !self.link_loads.is_empty() || self.contact_stiff() {
+        if !self.bushings.is_empty() || !self.link_loads.is_empty() || self.has_stiff_contacts() {
             return Err(Error::ConstraintFailure);
         }
         self.mass_blocks(0.)
