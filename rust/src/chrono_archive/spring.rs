@@ -1,6 +1,6 @@
 //! Nonstiff ChLinkRSDA records. A spring adds a load, never a constraint row.
 use super::{body::frame, check_item, fields, Body, Link, Object, Quat, Vec3};
-use crate::math::Wrench;
+use crate::{links::rsda::angle, math::Wrench};
 use std::{
     collections::BTreeMap,
     f64::consts::{FRAC_PI_2, PI, TAU},
@@ -138,14 +138,7 @@ impl Spring {
         let x = b.rotate(Vec3::X);
         let s = a.rotate(Vec3::Y).dot(x);
         let c = a.rotate(Vec3::X).dot(x);
-        let angle = s.clamp(-1., 1.).asin();
-        let raw = if c >= 0. {
-            angle
-        } else if s >= 0. {
-            PI - angle
-        } else {
-            -PI - angle
-        };
+        let raw = angle(s, c);
         let speed = axis.dot(second.angular_velocity - first.angular_velocity);
         speed.is_finite().then_some((axis, raw, speed))
     }

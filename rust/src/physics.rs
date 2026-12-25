@@ -1275,6 +1275,7 @@ pub struct System {
     // The callback, the materials and the stiffness of the contacts of the next steps.
     contact_hooks: contact_hooks::ContactHooks,
     collision_engine: collision_system::Engine,
+    loaded_multipliers: Option<system_checkpoint::LoadedMultipliers>,
 }
 
 impl Default for System {
@@ -1365,6 +1366,7 @@ impl System {
             step_qddot: Vec::new(),
             contact_hooks: Default::default(),
             collision_engine: collision_system::Engine::default(),
+            loaded_multipliers: None,
         }
     }
 
@@ -1620,7 +1622,8 @@ impl System {
     }
 
     /// Row multipliers and body loads of a joint that appends its own
-    /// rows (ChLinkRevoluteTranslational and the classes that follow it).
+    /// rows (ChLinkRevoluteTranslational and the classes that follow it) or of a lock joint with markers
+    /// (ChLinkLockLock, ChLinkLockSpherical, ChLinkLockRevolute, in the order of their constraints).
     /// Available after a successful step, cleared on checkpoint restore.
     pub fn link_reaction(&self, id: usize) -> Option<&crate::joints::LinkReaction> {
         let slot = self
@@ -3329,6 +3332,7 @@ impl System {
 mod body_frame;
 mod checkpoint;
 mod shafts;
+mod system_checkpoint;
 pub use shafts::{ShaftItems, MAX_SHAFT_ITEMS};
 mod force;
 pub use force::{

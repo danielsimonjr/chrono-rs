@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeFEA	47	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Equal vertices, colors and indices in 23 cases.
 enum class DataType	50	rust/src/render/fea.rs DataType	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — All 29 types. Beam values come from the caller.
-enum class GlyphType	83	rust/src/glyphs.rs Glyphs	missing	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Glyph geometry exists. The caller selects the values.
+enum class GlyphType	83	rust/src/assets/record.rs FeaGlyph	feaGlyphTypes	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The glyphs of all eight types.
 void SetFEMdataType(	99	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option data.
-void SetFEMglyphType(	102	missing	missing	missing — The caller builds the glyphs.
+void SetFEMglyphType(	102	rust/src/assets/record.rs FeaShape::update_glyphs	createGlyphShape.updateFea	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Option glyphType.
 void SetDefaultMeshColor(	105	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option color.
-void SetDefaultSymbolsColor(	108	missing	missing	missing — The caller builds the glyphs.
+void SetDefaultSymbolsColor(	108	rust/src/assets/record.rs FeaShape::update_glyphs	createGlyphShape.updateFea	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Option color.
 void SetColormapRange(double min, double max)	111	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option range.
 void SetColormapRange(const ChVector2d& range)	114	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option range.
 void SetColormap(ChColormap::Type type)	118	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option colormap.
-void SetSymbolsScale(	121	missing	missing	missing — The caller builds the glyphs.
-void SetSymbolsThickness(	124	missing	missing	missing — The caller builds the glyphs.
+void SetSymbolsScale(	121	rust/src/assets/record.rs FeaShape::update_glyphs	createGlyphShape.updateFea	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Option scale.
+void SetSymbolsThickness(	124	rust/src/assets/record.rs FeaShape::update_glyphs	createGlyphShape.updateFea	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Option thickness, in m.
 void SetBeamResolution(int resolution)	127	rust/src/render/fea.rs Element::Beam	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The number of section frames.
 void SetBeamResolutionSection(	131	rust/src/render/fea.rs circular_section	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — The C++ stores this value without an effect.
 void SetShellResolution(	136	rust/src/render/fea.rs Element::Shell	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Resolution of the element.
@@ -19,8 +19,8 @@ void SetBackfaceCull(	143	rust/src/render/scene.rs Object	createRenderScene.obje
 void SetZbufferHide(	147	rust/src/render/scene.rs Object	createRenderScene.object	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option overlay of the object.
 void SetSmoothFaces(	151	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Solids keep their normals next to beams.
 void SetDrawInUndeformedReference(	154	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option undeformed.
-void SetWireframe(	157	rust/src/render/model.rs Scene::add_wireframe	createRenderScene.wireframe	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs (not named) — A line mesh of the edges.
+void SetWireframe(	157	rust/src/assets/record.rs FeaShape	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Member wireframe. createRenderScene.wireframe draws it.
 void Update(ChObj* updater	187	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Pass the mesh ID to update a mesh.
-virtual void ArchiveOut(	190	missing	missing	missing — Settings are plain values.
-virtual void ArchiveIn(	191	missing	missing	missing — Settings are plain values.
+virtual void ArchiveOut(	190	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — One key for each type; compiled_quirks writes the repeated key.
+virtual void ArchiveIn(	191	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — compiled_quirks reads the glyph type of C++.
 struct ChApi Settings	196	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Without the glyph fields.

@@ -43,6 +43,27 @@ pub struct DistanceArchive {
     pub mode: Mode,
 }
 
+/// `ChLinkDistance()`: a rod of length zero between points that are not set, on no body (id 0). The
+/// name is empty; the C++ constructor numbers its objects (`_obj_1`). [DistanceArchive::to_json]
+/// refuses it until it has two bodies and a length.
+impl Default for DistanceArchive {
+    fn default() -> Self {
+        Self {
+            object_id: None,
+            body_ids: [0; 2],
+            name: String::new(),
+            tag: -1,
+            time: 0.,
+            disabled: false,
+            valid: true,
+            broken: false,
+            local: [Vec3::ZERO; 2],
+            length: 0.,
+            mode: Mode::Rod,
+        }
+    }
+}
+
 impl DistanceArchive {
     fn supported(&self) -> bool {
         self.object_id.is_none_or(|id| (1..=MAX_ID).contains(&id))
