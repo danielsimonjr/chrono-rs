@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
-class Ch3DArrayOfItems	38	missing: Rust uses plain Vec storage	missing	missing: no port
-Ch3DArrayOfItems()	41	missing: Rust uses plain Vec storage	missing	missing: no port
-Ch3DArrayOfItems(size_t n_, size_t m_, size_t k_)	43	missing: Rust uses plain Vec storage	missing	missing: no port
-Resize(size_t n_, size_t m_, size_t k_)	46	missing: Rust uses plain Vec storage	missing	missing: no port
-at(size_t i, size_t j, size_t l)	54	missing: Rust uses plain Vec storage	missing	missing: no port
+class Ch3DArrayOfItems	38	rust/src/field/builder.rs Array3	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — Items in one row-major list, as the class.
+Ch3DArrayOfItems()	41	rust/src/field/builder.rs Array3::default	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — Empty, as the default array of the class.
+Ch3DArrayOfItems(size_t n_, size_t m_, size_t k_)	43	rust/src/field/builder.rs Array3::new	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — 2 × 3 × 4 default items.
+Resize(size_t n_, size_t m_, size_t k_)	46	rust/src/field/builder.rs Array3::resize	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — The list keeps its first items in flat order.
+at(size_t i, size_t j, size_t l)	54	rust/src/field/builder.rs Array3::at	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — i m k + j k + l (flat_index3); None out of range, where the class reads another item.
 list()	59	rust/src/field/builder.rs VolumeBox::nodes	createFieldHeat volumeBox nodes	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The flat lists keep the order of list().
-class Ch2DArrayOfItems	75	missing: Rust uses plain Vec storage	missing	missing: no port
-Ch2DArrayOfItems()	78	missing: Rust uses plain Vec storage	missing	missing: no port
-Ch2DArrayOfItems(size_t n_, size_t m_)	80	missing: Rust uses plain Vec storage	missing	missing: no port
-Resize(size_t n_, size_t m_)	83	missing: Rust uses plain Vec storage	missing	missing: no port
-at(size_t i, size_t j)	90	missing: Rust uses plain Vec storage	missing	missing: no port
-list()	95	missing: Rust uses plain Vec storage	missing	missing: no port
+class Ch2DArrayOfItems	75	rust/src/field/builder.rs Array2	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — Items in one row-major list.
+Ch2DArrayOfItems()	78	rust/src/field/builder.rs Array2::default	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — Empty.
+Ch2DArrayOfItems(size_t n_, size_t m_)	80	rust/src/field/builder.rs Array2::new	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — 3 × 4 default items.
+Resize(size_t n_, size_t m_)	83	rust/src/field/builder.rs Array2::resize	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — Keeps the first items in flat order.
+at(size_t i, size_t j)	90	rust/src/field/builder.rs Array2::at	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — i m + j; None out of range.
+list()	95	rust/src/field/builder.rs Array2::list	createFieldArray evaluate	rust/tests/field_arrays.rs + rust/tests/field_arrays.mjs — The items in flat order.
 class Ch3DArrayOfNodes	105	rust/src/field/builder.rs VolumeBox::nodes	createFieldHeat volumeBox nodes	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — A flat list in the order of list(): x index slowest, z fastest.
 class Ch3DArrayOfHexa8	107	rust/src/field/builder.rs VolumeBox::elements	createFieldHeat volumeBox elements	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — A flat list in the order of list().
 class ChApi ChBuilderVolumeBox	119	rust/src/field/builder.rs VolumeBox	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Cells::Hexahedra on a rotated box: nodes, connectivity and the six side lists.

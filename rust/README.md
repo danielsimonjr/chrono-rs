@@ -8978,6 +8978,149 @@ environment is hotter. The default follows the Boltzmann law that the class
 documents, −εσ(T⁴ − T_env⁴). The volumetric source keeps the signed Jacobian
 of the class, so a negatively oriented tetrahedron receives the opposite heat.
 
+### Getters of the field materials and heat loaders
+
+The getters of the multiphysics materials and loaders read the Rust values:
+`Elastic::young_modulus` and `Elastic::rayleigh` (St Venant and
+Neo-Hookean), `Viscous::volumetric` and `Viscous::deviatoric`,
+`StressMaterial::material_a` and `material_b` (ChMaterial3DStressParallel),
+the getters of `ThermalMaterial` and `ThermoelasticMaterial`
+(ChMaterial3DThermalStress), and on `HeatLoad` and `ElementLoad` the
+loader getters with the constructor defaults `HeatLoad::DEFAULT_FLUX`,
+`DEFAULT_CONVECTION` and `DEFAULT_RADIATION`. In JavaScript,
+`properties` of `createFieldStressMaterial` and `material().properties`,
+`loader` and `thermoelastic` of `createFieldHeat` return them after the
+setters. The [field-properties](PARITY.md) replay matches 34 rows of the
+compiled classes within 1e-15, natively and through WebAssembly; it also
+shows that the compiled St Venant and Neo-Hookean constructors drop their
+density argument (`compiledQuirks`).
+
+### Field data and node fields
+
+`field::node_field` holds the state of the multiphysics nodes. `FieldData`
+is ChFieldData: the generic data of N states (ChFieldDataScalar,
+ChFieldDataVector, ChFieldDataTemperature and ChFieldDataElectricPotential,
+whose temperature and potential are the velocity-level state) and
+ChFieldDataPos3D with its acceleration, node mass and collision position.
+`NodeField` is ChField: the nodes of one field with their data, `setup` of
+the system offsets (a fixed node takes an offset but no coordinates) and the
+gather, scatter, increment, residual, lumped mass and descriptor exchange of
+the system vectors, each refused with the field unchanged when a range falls
+outside its vector. `FieldNode` is ChNodeFEAfieldXYZ. The class keeps its
+nodes in an unordered map whose order changes between runs; `NodeField`
+keeps the insertion order, so a node keeps its state at other offsets. In
+JavaScript use `createNodeField`. The [field-nodes](PARITY.md) replay
+matches 265 rows of six field types exactly, natively and through
+WebAssembly, and shows that the compiled copy constructor of
+ChNodeFEAfieldXYZ drops the reference position (`FieldNode::compiled_copy`).
+
+### Visual data extractors
+
+`field::visual` holds the extractors of ChVisualDataExtractor. The node
+quantities are `NodeQuantity`: ExtractPos, ExtractPosDt, ExtractPosDt2,
+ExtractTemperature and ExtractElectricPotential, which read `FieldData`
+and give None for data of another type. The material-point tensors are
+the `PointTensor` extractors of the field models.
+`VisualExtractor::x`/`y`/`z`/`length` wrap a vector extractor into a
+component. `von_mises`, `i1`/`i2`/`i3` and `principal1`–`principal3` wrap
+a tensor extractor into a scalar. The eigenvalues come from the lower
+triangle, as the Eigen solver of the class reads it, and principal n is √
+of the n-th smallest eigenvalue (NaN when negative), as compiled.
+`is_data_at_node` of a wrapper answers where its extractor lives;
+`compiled_quirks` gives the compiled answer, the extractor's
+material-point flag. In JavaScript, `evaluate` of `createFieldVisual`.
+The [field-visual](PARITY.md) replay matches 9 rows within 1e-14.
+
+### Triangle mesh of the field models
+
+`field::drawer` builds the triangle mesh of ChVisualModelMesh::Update of
+ChDrawer.h: `ElementDrawer` is ChDrawerTetrahedron_4 and
+ChDrawerHexahedron_8 (`buffer_sizes`, `update_buffers`), `auto_compute_normals`
+is ChDrawer::AutoComputeNormals, `DrawerDispatcher` is
+ChElementDrawerDispatcher and `MeshModel::update` gives the vertices (the
+reference positions, or those of a position extractor), the shrinking,
+the index triples, the normals and the properties per vertex of node data.
+The colormap colors and the extrapolation of material-point properties
+are not ported, nor ChVisualModelGlyphs. The class takes the elements in
+the order of an unordered map; the port takes them in id order. In
+JavaScript, `build` of `createFieldDrawer`. The [field-drawer](PARITY.md)
+replay matches 28 rows within 1e-14.
+
+### Arrays of the volume builder
+
+`field::builder::Array3` and `Array2` are Ch3DArrayOfItems and
+Ch2DArrayOfItems: items in one row-major list, `at`, `resize` (which keeps
+the first items in flat order) and `list`. `flat_index3` is the layout,
+shared with the node and cell grids of `VolumeBox`. Unlike the class, `at`
+refuses an index beyond its dimension, which there reaches another item.
+In JavaScript, `evaluate` of `createFieldArray`. The
+[field-arrays](PARITY.md) replay matches 7 rows exactly.
+
+### Field elements, faces and loadables
+
+`field::deformation::FieldElement` answers the queries of
+ChFieldElementTetrahedron4 and ChFieldElementHexahedron8 (dimensions, node
+and face counts, integration flags, quadrature order), and `face` gives
+`FieldFace`, the ChFieldTetrahedron4Face or ChFieldHexahedron8Face of one
+face with its Jacobian, normal, shape values and nodes; the methods that
+the classes throw on return None. `field::face::line_jacobian` and
+`surface_jacobian` are the fallback ComputeJ of ChFieldElementLine and
+ChFieldElementSurface. `FieldLoadable` is ChFieldElementLoadableVolume and
+ChFieldElementLoadableSurface: an element or face with the field nodes of
+its nodes, which reads their state blocks and variables from a `NodeField`
+given to each query. In JavaScript, `element`, `lineJacobian` and
+`surfaceJacobian` of `createNodeField` and `loadable` of its fields. The
+[field-elements](PARITY.md) replay matches 24 rows of the compiled classes
+within 1e-15, natively and through WebAssembly. Two compiled results
+differ from the documented ones and come with `compiled_quirks`: the
+tetrahedron face 3 takes the tangents of face 2, and the surface fallback
+returns |J₀| instead of the area scale |J₀ × J₁| (ChFieldElement.cpp:39).
+
+### Bookkeeping of the field models
+
+`field::fe_model::FieldModel` is the interface of ChFEModel, implemented by
+`ThermalModel`, `DeformationModel` and `ThermoDeformationModel`:
+`remove_element` and `is_element_added`, the element iterator `elements`
+with `element_node_data` (get_data_per_node), `num_fields`, the per-node
+coordinate counts, `num_nodes` and `field`, which builds the ChField of one
+field from the node state of the model. A removed element keeps its id, so
+element loads keep theirs; it leaves the counts and the residual. The
+models also give `material` (GetMaterial) and `automatic_gravity`
+(GetAutomaticGravity). In JavaScript, `query` of `createFieldModel`. The
+[field-models](PARITY.md) replay matches 26 rows of the compiled classes
+exactly, natively and through WebAssembly. Three compiled results differ
+from the documentation: GetNumNodes counts a node shared by two elements
+twice (`num_nodes(true)` gives that count), GetNumNodes and the per-node
+counts read 0 until InitialDataSetup, and ElementData inserts an element
+the model does not hold.
+
+`point_tensors` of the deformation and thermo-deformation models gives the
+auxiliary data of each material point (F, the mechanical F_m and the second
+Piola–Kirchhoff stress), and `heat_flux_points` of the thermal and
+thermo-deformation models the heat flux, as the internal loads store them.
+`deformation::PointTensor` is the set of tensor extractors (F, C, B, E, e,
+S and σ). In JavaScript, `extract` of `createFieldModel`. The
+[field-extractors](PARITY.md) replay matches 27 rows within 1e-13 of each
+tensor's scale. The two stress extractors of the compiled
+thermo-deformation model read the data type of the deformation model and
+return nothing (ChFEModelThermoDeformation.h:505 and :515); with
+`compiled_quirks` they return None, by default the stress.
+
+### Field node joined to a body
+
+`field::frame_link::FieldFrameLink` is ChLinkFieldFrame: a node of a
+displacement `NodeField` joined to a body pose by three bilateral
+constraints along the axes of the attachment frame. The field and the body
+pose are arguments of each call. It gives the violation, the Jacobian
+blocks of the node and of the body translation and rotation, the residual
+c Cqᵀ L and the constraint term c C (clamped on request), the reactions,
+the descriptor exchange and the four attachment setters. In JavaScript,
+`evaluate` of `createFieldFrameLink`. The [field-frame-link](PARITY.md)
+replay matches 8 rows of the compiled class within 1e-15, natively and
+through WebAssembly. A test compares the three Jacobian blocks with
+central differences of the violation at a pose where the constraint does
+not hold.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

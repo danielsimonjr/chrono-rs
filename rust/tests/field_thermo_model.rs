@@ -21,8 +21,9 @@
 use chrono_rs::{
     constrained_hht::ImplicitSettings,
     field::{
-        conduction::heat_krm,
-        deformation::{krm_expanded, Expansion, FieldElement},
+        conduction::{heat_krm, heat_loads},
+        deformation::{internal_loads_expanded, krm_expanded, Expansion, FieldElement},
+        fe_model::FieldModel,
         heat::{ThermalMaterial, ThermoelasticMaterial},
         model::NewtonReport,
         stress::{Elastic, StressMaterial, Viscous},
@@ -429,4 +430,73 @@ fn rejections_keep_the_state() {
     assert!(t.set_load(99, 1.).is_err());
     assert!(t.set_quadrature_order(0, Some(11)).is_err());
     assert_eq!(format!("{t:?}"), before);
+}
+
+/// PointComputeInternalLoads of ChFEModelThermal and
+/// ChFEModelThermoDeformation: heat_loads and internal_loads_expanded of
+/// each element, scattered to the free nodes after the nodal loads, give
+/// the residuals of the replayed models exactly.
+#[test]
+fn element_loads_sum_to_the_model_residuals() {
+    // The tetrahedron (element 2) integrates at order 2.
+    let order = |id: usize| (id == 2).then_some(2);
+    let m = thermal_model();
+    let fixed: Vec<bool> = (0..m.node_count())
+        .map(|n| m.node_data(n, 0).unwrap().is_fixed())
+        .collect();
+    let mut r: Vec<f64> = (0..m.node_count())
+        .map(|n| {
+            if fixed[n] {
+                0.
+            } else {
+                m.node_data(n, 0).unwrap().load()[0]
+            }
+        })
+        .collect();
+    for (id, shape, nodes) in m.elements() {
+        let t: Vec<f64> = nodes.iter().map(|&n| m.temperatures()[n]).collect();
+        for (&n, q) in nodes
+            .iter()
+            .zip(heat_loads(shape, m.material(), &t, order(id)).unwrap())
+        {
+            if !fixed[n] {
+                r[n] += q;
+            }
+        }
+    }
+    assert_eq!(r, m.residual().unwrap());
+
+    let mut c = coupled_model(1);
+    c.set_automatic_gravity(None).unwrap();
+    let mech = c.mechanics();
+    let mut r: Vec<Vec3> = (0..mech.node_count())
+        .map(|n| {
+            let d = mech.node_data(n, 0).unwrap();
+            if d.is_fixed() {
+                Vec3::ZERO
+            } else {
+                d.load3().unwrap()
+            }
+        })
+        .collect();
+    let material = c.material();
+    for (id, shape, nodes) in mech.elements() {
+        let x: Vec<Vec3> = nodes.iter().map(|&n| mech.positions()[n]).collect();
+        let v: Vec<Vec3> = nodes.iter().map(|&n| mech.velocities()[n]).collect();
+        let t: Vec<f64> = nodes.iter().map(|&n| c.heat().temperatures()[n]).collect();
+        let expansion = Expansion {
+            temperatures: &t,
+            coefficient: material.expansion(),
+            rest: material.rest_temperature(),
+        };
+        let fi =
+            internal_loads_expanded(shape, &material.stress, &x, &v, Some(expansion), order(id))
+                .unwrap();
+        for (i, &n) in nodes.iter().enumerate() {
+            if !mech.node_data(n, 0).unwrap().is_fixed() {
+                r[n] += Vec3::new(fi[3 * i], fi[3 * i + 1], fi[3 * i + 2]) + Vec3::ZERO;
+            }
+        }
+    }
+    assert_eq!(r, c.residual().unwrap());
 }

@@ -8,22 +8,22 @@ PointUpdateEndStep(std::shared_ptr<ChFieldElement> melement	383	rust/src/field/t
 IntLoadResidual_F(const unsigned int off	404	rust/src/field/thermal_model.rs ThermoDeformationModel::residual	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — Heat and mechanical residuals at every state.
 LoadAutomaticGravity(ChVectorDynamic<>& R	420	rust/src/field/model.rs DeformationModel::residual	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — ChLoaderGravity with the density of the wrapper material.
 SetAutomaticGravity(bool mg, const ChVector3d G_acc = ChVector3d(0, -9.81, 0), int num_points = 1)	456	rust/src/field/thermal_model.rs ThermoDeformationModel::set_automatic_gravity	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — None turns it off; points 1–5.
-GetAutomaticGravity()	462	missing: automatic gravity is not ported	missing	missing: no port
-class ExtractDeformationGradientF	470	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	471	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractRightCauchyGreenC	477	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	478	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractLeftCauchyGreenB	484	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	485	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractGreenLagrangeStrain	491	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	492	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractEulerAlmansiStrain	498	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	499	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractStress2ndPiolaKirchhoff	505	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	506	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractStressCauchy	514	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	515	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractHeatFlux	523	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	524	missing: visual extractors are not ported	missing	missing: postprocessing
-GetMaterial()	532	missing: no polymorphic material accessor	missing	missing: no port
+GetAutomaticGravity()	462	rust/src/field/thermal_model.rs ThermoDeformationModel::automatic_gravity	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Off by default, on after SetAutomaticGravity.
+class ExtractDeformationGradientF	470	rust/src/field/deformation.rs PointTensor::DeformationGradientF	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — F from the total F of the thermo-deformation point data.
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	471	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — F.
+class ExtractRightCauchyGreenC	477	rust/src/field/deformation.rs PointTensor::RightCauchyGreenC	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — C = FᵀF from the total F of the thermo-deformation point data.
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	478	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — C = FᵀF.
+class ExtractLeftCauchyGreenB	484	rust/src/field/deformation.rs PointTensor::LeftCauchyGreenB	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — B = FFᵀ from the total F of the thermo-deformation point data.
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	485	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — B = FFᵀ.
+class ExtractGreenLagrangeStrain	491	rust/src/field/deformation.rs PointTensor::GreenLagrangeStrain	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — E = (C − I)/2 from the total F of the thermo-deformation point data.
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	492	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — E = (C − I)/2.
+class ExtractEulerAlmansiStrain	498	rust/src/field/deformation.rs PointTensor::EulerAlmansiStrain	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — e = (I − B⁻¹)/2 from the total F of the thermo-deformation point data.
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	499	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — e = (I − B⁻¹)/2.
+class ExtractStress2ndPiolaKirchhoff	505	rust/src/field/deformation.rs PointTensor::Stress2ndPiolaKirchhoff	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — S from the total F of the thermo-deformation point data. The compiled extractor reads the data type of ChFEModelDeformation and returns nothing (nan), which compiled_quirks gives; the default gives the stress.
+ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	506	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — S. The compiled extractor reads the data type of ChFEModelDeformation and returns nothing (nan), which compiled_quirks gives; the default gives the stress.
+class ExtractStressCauchy	514	rust/src/field/deformation.rs PointTensor::StressCauchy	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — σ = F S Fᵀ / det F from the total F of the thermo-deformation point data. The compiled extractor reads the data type of ChFEModelDeformation and returns nothing (nan), which compiled_quirks gives; the default gives the stress.
+ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	515	rust/src/field/deformation.rs PointTensor::extract	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — σ = F S Fᵀ / det F. The compiled extractor reads the data type of ChFEModelDeformation and returns nothing (nan), which compiled_quirks gives; the default gives the stress.
+class ExtractHeatFlux	523	rust/src/field/thermal_model.rs ThermoDeformationModel::heat_flux_points	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — q of each point.
+ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	524	rust/src/field/conduction.rs heat_flux_points	createFieldModel extract	rust/tests/field_extractors.rs + rust/tests/field_extractors.mjs — q = ComputeHeatFlux(∇T, T) of each point.
+GetMaterial()	532	rust/src/field/thermal_model.rs ThermoDeformationModel::material	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The default ChMaterial3DThermalStress of the class: expansion, rest temperature and density.
 ComputeB(ChMatrixRef B, ChMatrixConstRef dNdX, ChMatrixConstRef F, unsigned int n_nodes)	541	missing: unused in the class	missing	missing: unused upstream
