@@ -263,6 +263,11 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             }
             Some(())
         }
+        Response::Quadratic { linear, quadratic } => {
+            w.u8(6)?;
+            w.f64(*linear)?;
+            w.f64(*quadratic)
+        }
     }
 }
 
@@ -347,6 +352,10 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
                 expansion: r.f64()?,
             })
         }
+        6 => Some(Response::Quadratic {
+            linear: r.f64()?,
+            quadratic: r.f64()?,
+        }),
         _ => None,
     }
 }
@@ -3946,6 +3955,34 @@ mod tests {
     }
 
     #[test]
+    fn quadratic_springs_roundtrip_and_replay() {
+        let mut system = System::from_checkpoint(&legacy_springs(1., 0.).finish()).unwrap();
+        system.body_mut(1).unwrap().velocity = 0.3 * Vec3::X;
+        let spring = Response::Quadratic {
+            linear: 30.,
+            quadratic: 500.,
+        };
+        let law = ForceLaw {
+            rest_length: 0.9,
+            spring: spring.clone(),
+            damper: Response::Linear(0.),
+            stops: None,
+            preload: 0.,
+            stop_curves: None,
+        };
+        system.add_tsda(0, 1, Vec3::ZERO, Vec3::X, law).unwrap();
+        let bytes = system.checkpoint().unwrap();
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        assert_eq!(copy.springs[2].law.as_ref().unwrap().spring, spring);
+        for _ in 0..3 {
+            system.step(0.001).unwrap();
+            copy.step(0.001).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), system.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
     fn rejects_invalid_damper_laws_in_checked_records() {
         let record = |spring: Response, damper: Response, stops: bool| {
             let mut w = legacy_springs(0., 0.);
@@ -3985,6 +4022,22 @@ mod tests {
             record(zero.clone(), damper_map(), true),
             record(zero.clone(), duplicate, false),
             record(zero.clone(), descending, false),
+            record(
+                Response::Quadratic {
+                    linear: 1.,
+                    quadratic: -1.,
+                },
+                zero.clone(),
+                false,
+            ),
+            record(
+                zero.clone(),
+                Response::Quadratic {
+                    linear: 1.,
+                    quadratic: 1.,
+                },
+                false,
+            ),
             record(
                 zero,
                 Response::Degressive {
