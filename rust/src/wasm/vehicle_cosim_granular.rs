@@ -30,8 +30,8 @@ pub(super) fn publish(values: &[f64]) -> usize {
 /// Most particles and most contacts of a step of an OMP bed in Wasm, by
 /// contact method, for less than 96 MiB of memory: most of it holds the
 /// contact rows (NSC) or the contact history of the bodies (SMC).
-const SMC_LIMITS: [usize; 2] = [8000, 26_000];
-const NSC_LIMITS: [usize; 2] = [3840, 10_000];
+pub(super) const SMC_LIMITS: [usize; 2] = [8000, 26_000];
+pub(super) const NSC_LIMITS: [usize; 2] = [3840, 10_000];
 
 pub(super) fn contact_method(nsc: bool) -> ContactMethod {
     if nsc {

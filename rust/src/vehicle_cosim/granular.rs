@@ -84,6 +84,53 @@ impl SettleStats {
     }
 }
 
+/// The particle files `settling/settling_N` that `Settle` writes with
+/// `EnableSettlingOutput`.
+pub(crate) struct SettlingFiles {
+    // Steps between two files; none are kept for 0.
+    every: usize,
+    step: usize,
+    bytes: usize,
+    pub files: Vec<String>,
+}
+
+impl SettlingFiles {
+    /// Files at `fps` per second for the step `h`, or none.
+    pub fn new(output: bool, fps: f64, h: f64) -> Self {
+        // Above any step count when it overflows the `int` of the C++.
+        let every = (1. / (fps * h)).ceil().max(1.);
+        Self {
+            every: if output {
+                every.min(MAX_SETTLING_STEPS as f64 + 1.) as usize
+            } else {
+                0
+            },
+            step: 0,
+            bytes: 0,
+            files: Vec::new(),
+        }
+    }
+
+    /// Count a step and keep the file that `text` gives when one is due.
+    /// Refuses more than [MAX_SETTLING_OUTPUT_BYTES] together.
+    pub fn record(&mut self, text: impl FnOnce() -> Option<String>) -> Result<(), CosimError> {
+        let due = self.every > 0 && self.step.is_multiple_of(self.every);
+        self.step += 1;
+        if !due {
+            return Ok(());
+        }
+        let text = text().ok_or_else(spec_error)?;
+        self.bytes += text.len();
+        if self.bytes > MAX_SETTLING_OUTPUT_BYTES {
+            return Err(CosimError::Invalid(
+                "settling files above MAX_SETTLING_OUTPUT_BYTES",
+            ));
+        }
+        self.files.push(text);
+        Ok(())
+    }
+}
+
 pub(crate) fn spec_error() -> CosimError {
     CosimError::Invalid("invalid granular terrain specification")
 }

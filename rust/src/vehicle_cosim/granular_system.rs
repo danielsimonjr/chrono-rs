@@ -35,13 +35,15 @@ fn failed() -> CosimError {
 }
 
 impl GranularSystem {
-    /// The SMC system of the node with `smc` for the contact model. None for
-    /// settings that [SystemSmc] refuses.
+    /// The SMC system of the node with `smc` for the contact model and the
+    /// diagonal of the inverse inertia. None for settings that [SystemSmc]
+    /// refuses.
     pub(super) fn smc(collision: CollisionSystem, smc: SmcSettings) -> Option<Self> {
         let mut sys = SystemSmc::new();
         *sys.collision_mut() = collision;
         let mut solver = *sys.solver_settings();
         solver.smc = smc;
+        solver.use_full_inertia_tensor = false;
         let gravity = Vec3::new(0., 0., GRAVITY);
         (sys.set_solver_settings(solver) && sys.set_gravity(gravity))
             .then(|| Self::Smc(Box::new(sys)))
@@ -139,13 +141,21 @@ impl GranularSystem {
         }
     }
 
-    /// Move the triangle shape of body `index`: its vertices relative to the
-    /// body. False, unchanged, for a body without one triangle or vertices
-    /// that the collision system refuses.
-    pub(super) fn set_triangle(&mut self, index: usize, vertices: [Vec3; 3]) -> bool {
+    /// Move the triangle shapes of body `index`: their vertices relative to
+    /// the body. False, unchanged, for a body with another number of triangles
+    /// or vertices that the collision system refuses.
+    pub(super) fn set_triangles(&mut self, index: usize, triangles: &[[Vec3; 3]]) -> bool {
         match self {
-            Self::Smc(s) => s.set_body_triangles(index, &[vertices]),
-            Self::Nsc(n) => n.system.set_body_triangles(index, &[vertices]),
+            Self::Smc(s) => s.set_body_triangles(index, triangles),
+            Self::Nsc(n) => n.system.set_body_triangles(index, triangles),
+        }
+    }
+
+    /// `SetNumThreads(count)`: the count that the system keeps.
+    pub(super) fn set_num_threads(&mut self, count: i32) {
+        match self {
+            Self::Smc(s) => s.set_num_threads(count, 0, 0),
+            Self::Nsc(n) => n.system.set_num_threads(count, 0, 0),
         }
     }
 

@@ -34795,20 +34795,25 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
     };
 }
 
-// The rigid and the SCM terrain node of the vehicle co-simulation (ChVehicleCosimTerrainNodeRigid and
-// ChVehicleCosimTerrainNodeSCM), one per instance, from a terrain specification text such as
-// data/vehicle/cosim/terrain/rigid.json (at most 64 KiB; an SCM grid of at most 2^17 nodes). kind is "RIGID" or "SCM",
-// contactMethod "SMC" or "NSC" for a rigid node, stepSize the terrain step (s). compiledQuirks reproduces the compiled
+// The terrain nodes of the vehicle co-simulation (ChVehicleCosimTerrainNodeRigid, ChVehicleCosimTerrainNodeSCM,
+// ChVehicleCosimTerrainNodeGranularOMP and ChVehicleCosimTerrainNodeGranularDEM), one per instance, from a terrain
+// specification text such as data/vehicle/cosim/terrain/rigid.json (at most 64 KiB; an SCM grid of at most 2^17 nodes).
+// kind is "RIGID", "SCM", "GRANULAR_OMP" or "GRANULAR_DEM", contactMethod "SMC" or "NSC" for a rigid or an OMP node,
+// stepSize the terrain step (s). settle() or initialize() builds a granular bed (particles: at most 8000, 3840 with NSC
+// contact, 16,000 for DEM). compiledQuirks reproduces the compiled
 // C++: "PlainCoulomb" in a specification selects Hertz, and an SCM node reads mesh states in the order of the faces and
-// looks for mesh objects below the boxes of the obstacles only. addObstacle, setCheckpoint and setNumThreads come before initialize.
+// looks for mesh objects below the boxes of the obstacles only; an OMP node counts the obstacles in the height and the
+// energy of the bed and writes the faces of a mesh object over the triangles of the obstacles; a DEM node leaves the
+// obstacles at the origin and moves them in place of the objects. addObstacle, setCheckpoint and setNumThreads come before initialize.
 // States are { position, rotation: [e0, e1, e2, e3], velocity, angularVelocity } in m, m/s and rad/s, world axes.
 // A refused input throws a RangeError and leaves the node as it was.
 export async function createCosimTerrain(source, spec, { kind = "RIGID", contactMethod = "SMC", stepSize = 1e-4, compiledQuirks = false } = {}) {
-    check(kind === "RIGID" || kind === "SCM");
+    const first = { RIGID: 0, SCM: 2, GRANULAR_OMP: 3, GRANULAR_DEM: 5 }[kind];
     const nsc = isNsc(contactMethod);
-    check(Number.isFinite(stepSize) && typeof compiledQuirks === "boolean" && !(nsc && kind === "SCM"));
+    check(first !== undefined && !(nsc && (kind === "SCM" || kind === "GRANULAR_DEM")));
+    check(Number.isFinite(stepSize) && typeof compiledQuirks === "boolean");
     const wasm = await geometryInput(source, spec);
-    check(wasm.cosim_terrain_open(kind === "SCM" ? 2 : Number(nsc), stepSize, compiledQuirks));
+    check(wasm.cosim_terrain_open(first + Number(nsc), stepSize, compiledQuirks));
     const index = i => check(int32(i) && i >= 0);
     const flat = parts => {
         const v = parts.flatMap(p => Array.from(p));
@@ -34820,8 +34825,8 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
         check(v.length === 13 && s.position.length === 3 && s.rotation.length === 4 && s.velocity.length === 3);
         return v;
     };
-    const text = code => {
-        const n = wasm.cosim_terrain_text(code);
+    const text = (code, time = 0) => {
+        const n = wasm.cosim_terrain_text(code, 0, time);
         check(n !== 0);
         return pathString(wasm, n - 1);
     };
@@ -34849,15 +34854,39 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
             cosimInput(wasm, bytes);
             check(wasm.cosim_terrain_add_obstacle());
         },
-        /** SetInputFromCheckpoint of an SCM node, with the text of checkpoint(). */
+        /** SetInputFromCheckpoint of an SCM or a granular node, with the text of checkpoint(). */
         setCheckpoint(checkpoint) {
             check(typeof checkpoint === "string");
             cosimInput(wasm, new TextEncoder().encode(checkpoint));
             check(wasm.cosim_terrain_set_checkpoint());
         },
-        /** SetNumThreads of an SCM node: a count that the system keeps; the node runs on one thread. */
+        /** SetNumThreads of an SCM or a granular OMP node: a count that the system keeps; the node runs on one thread. */
         setNumThreads(count) {
             check(int32(count) && wasm.cosim_terrain_set_threads(count));
+        },
+        /** SetWallThickness (m) of a granular OMP node, before the bed is built. */
+        setWallThickness(thickness) {
+            check(typeof thickness === "number" && wasm.cosim_terrain_set_walls(thickness));
+        },
+        /** SetIntegratorType of a granular DEM node, before the bed is built: a name of demIntegrators. */
+        setIntegrator(name) {
+            check(wasm.cosim_terrain_set_integrator(demIntegrators.indexOf(name)));
+        },
+        /**
+         * Settle of a granular node before initialize: for `time` s (SetSettlingTime) or, with `energy` (J), until the
+         * kinetic energy is at most that after 0.1 s (SetSettlingKineticEneryThreshold); `outputFps` (1/s) keeps particle
+         * files (EnableSettlingOutput) for settlingFiles(). Returns the number of steps.
+         */
+        settle({ time = 0.4, energy, outputFps = 0 } = {}) {
+            check([time, outputFps, energy ?? 0].every(Number.isFinite));
+            const steps = wasm.cosim_terrain_settle(time, energy ?? NaN, outputFps);
+            check(steps >= 0);
+            return steps;
+        },
+        /** The granular bed: { particles, kineticEnergy (J), height (m, highest particle center), packingDensity, depth (m) }. */
+        bed() {
+            const v = geometryResult(wasm, wasm.cosim_terrain_bed());
+            return { particles: v[0], kineticEnergy: v[1], height: v[2], packingDensity: v[3], depth: v[4] };
         },
         /**
          * OnInitialize with the interface "BODY" or "MESH" for the objects [{ loadMass (kg), geometry }], the geometry as
@@ -34894,6 +34923,15 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
             cosimNumbers(wasm, flat([positions, velocities]));
             check(wasm.cosim_terrain_move(i));
         },
+        /** PrintMeshProxiesUpdateData of a granular OMP node: the lines for object i and the arrays given to moveMesh. */
+        meshReport(i, positions, velocities) {
+            index(i);
+            check(kinds[i] === "MESH" && positions.length === velocities.length);
+            cosimNumbers(wasm, flat([positions, velocities]));
+            const n = wasm.cosim_terrain_mesh_report(i);
+            check(n !== 0);
+            return pathString(wasm, n - 1);
+        },
         /** GetForceRigidProxy: { point, force (N), moment (N m) } on object i from the last terrain step. */
         bodyForce(i) {
             check(kinds[i] === "BODY");
@@ -34922,12 +34960,24 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
         /** time (s), dimensions [length, width] and initHeight (m), supportsMesh, contacts (GetNumContacts), objects, threads and type (GetType). */
         summary() {
             const v = geometryResult(wasm, wasm.cosim_terrain_summary());
-            return { time: v[0], dimensions: [v[1], v[2]], initHeight: v[3], supportsMesh: v[4] === 1, contacts: v[5], objects: v[6], threads: v[7], type: ["RIGID", "SCM"][v[8]] };
+            return { time: v[0], dimensions: [v[1], v[2]], initHeight: v[3], supportsMesh: v[4] === 1, contacts: v[5], objects: v[6], threads: v[7], type: ["RIGID", "SCM", "GRANULAR_OMP", "GRANULAR_DEM"][v[8]] };
         },
         /** The text of the file settings.info. */
         settingsInfo: () => text(0),
-        /** The text of WriteCheckpoint of an initialized SCM node. */
+        /** The text of WriteCheckpoint of an SCM node after initialize or of a granular bed. */
         checkpoint: () => text(1),
+        /** The file of OnOutputData of a granular bed: simulation/simulation_N.dat (OMP) or .csv (DEM). */
+        particleFile: () => text(2),
+        /** settling_stats.info of the last settle(), with the wall-clock time (s) that the caller measured. */
+        settlingInfo: (simulationTime = 0) => text(3, simulationTime),
+        /** The files settling/settling_N of the last settle(). */
+        settlingFiles() {
+            const files = [];
+            for (let n; (n = wasm.cosim_terrain_text(4, files.length, 0)) !== 0;) files.push(pathString(wasm, n - 1));
+            return files;
+        },
+        /** The particles of OutputVisualizationData of a DEM bed (visualization/vis_N.csv). */
+        visualizationParticles: () => text(5),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

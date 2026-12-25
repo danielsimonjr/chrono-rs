@@ -181,6 +181,24 @@ impl RigidObstacle {
     /// positive volume and for values out of range.
     pub(super) fn body(&self, radius: f64) -> Result<Body, CosimError> {
         let bad = || CosimError::Invalid("terrain obstacle");
+        let mut body = self.solid()?.principal_body().ok_or_else(bad)?;
+        body.reference_to_com = Frame::new(Vec3::ZERO, body.orientation.conjugate());
+        body.orientation = self.rotation * body.orientation;
+        body.position = self.position;
+        body.mesh = Some(CollisionMesh::new(self.mesh.clone()).ok_or_else(bad)?);
+        body.mesh_sweep_radius = radius;
+        super::rigid_terrain::tire_surface(&mut body, &self.material);
+        body.family = 2;
+        body.set_tag(TAG_OBSTACLES);
+        body.set_name("obstacle");
+        body.validate().map_err(|_| bad())?;
+        Ok(body)
+    }
+
+    /// Mass and inertia of [Self::body] in the axes of the mesh, with the
+    /// center of mass at its origin, after the checks of the other values.
+    pub(super) fn solid(&self) -> Result<MassProperties, CosimError> {
+        let bad = || CosimError::Invalid("terrain obstacle");
         let mass = self.mesh.mass_properties_unchecked(true, 1.);
         let mut solid = mass.ok_or_else(bad)?;
         if !(self.density.is_finite() && self.density > 0.)
@@ -204,24 +222,11 @@ impl RigidObstacle {
                 };
             }
         }
-        let mut body = MassProperties {
+        Ok(MassProperties {
             mass: solid.mass * self.density,
             com: Vec3::ZERO,
             inertia: *t,
-        }
-        .principal_body()
-        .ok_or_else(bad)?;
-        body.reference_to_com = Frame::new(Vec3::ZERO, body.orientation.conjugate());
-        body.orientation = self.rotation * body.orientation;
-        body.position = self.position;
-        body.mesh = Some(CollisionMesh::new(self.mesh.clone()).ok_or_else(bad)?);
-        body.mesh_sweep_radius = radius;
-        super::rigid_terrain::tire_surface(&mut body, &self.material);
-        body.family = 2;
-        body.set_tag(TAG_OBSTACLES);
-        body.set_name("obstacle");
-        body.validate().map_err(|_| bad())?;
-        Ok(body)
+        })
     }
 
     /// Pose of the mesh axes and velocities of obstacle body `id`.

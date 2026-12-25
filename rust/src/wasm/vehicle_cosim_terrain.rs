@@ -1,19 +1,21 @@
-//! Wasm exports of the rigid and the SCM terrain nodes of the vehicle
-//! co-simulation (`ChVehicleCosimTerrainNodeRigid`, [RigidTerrain], and
-//! `ChVehicleCosimTerrainNodeSCM`, [ScmTerrain]): one node per instance, built
+//! Wasm exports of the terrain nodes of the vehicle co-simulation
+//! (`ChVehicleCosimTerrainNodeRigid`, [RigidTerrain],
+//! `ChVehicleCosimTerrainNodeSCM`, [ScmTerrain],
+//! `ChVehicleCosimTerrainNodeGranularOMP`, [GranularOmpTerrain], and
+//! `ChVehicleCosimTerrainNodeGranularDEM`, [GranularDemTerrain]): one node per instance, built
 //! from a specification text, given its obstacles, checkpoint and objects,
 //! and exchanged state by state. Numbers come back in DATA
 //! (`output_buffer`), texts in INPUT.
 use super::geometry::INPUT;
-use super::vehicle_cosim_granular::{contact_method, publish, put_text};
+use super::vehicle_cosim_granular::{contact_method, publish, put_text, NSC_LIMITS, SMC_LIMITS};
 use super::vehicle_cosim_node::input_numbers;
 use crate::math::{Quat, Vec3};
 use crate::mbs_yaml::utils::ContactMaterial;
 use crate::solver::Apgd;
 use crate::surface::TriangleMesh;
 use crate::vehicle_cosim::{
-    BodyState, CosimError, CosimGeometry, InterfaceType, MeshState, RigidObstacle, RigidTerrain,
-    ScmTerrain, Terrain, TerrainSetup,
+    BodyState, CosimError, CosimGeometry, GranularDemTerrain, GranularOmpTerrain, InterfaceType,
+    MeshState, RigidObstacle, RigidTerrain, ScmTerrain, Terrain, TerrainSetup,
 };
 use std::cell::RefCell;
 
@@ -29,6 +31,8 @@ const MAX_ITERATIONS: usize = 100_000;
 enum Node {
     Rigid(Box<RigidTerrain>),
     Scm(Box<ScmTerrain>),
+    Omp(Box<GranularOmpTerrain>),
+    Dem(Box<GranularDemTerrain>),
 }
 
 struct Open {
@@ -48,6 +52,8 @@ impl Node {
         match self {
             Self::Rigid(t) => &mut **t,
             Self::Scm(t) => &mut **t,
+            Self::Omp(t) => &mut **t,
+            Self::Dem(t) => &mut **t,
         }
     }
 
@@ -55,6 +61,8 @@ impl Node {
         match self {
             Self::Rigid(t) => t.add_obstacle(o),
             Self::Scm(t) => t.add_obstacle(o),
+            Self::Omp(t) => t.add_obstacle(o),
+            Self::Dem(t) => t.add_obstacle(o),
         }
     }
 
@@ -62,6 +70,8 @@ impl Node {
         match self {
             Self::Rigid(t) => t.obstacle(k),
             Self::Scm(t) => t.obstacle(k),
+            Self::Omp(t) => t.obstacle(k),
+            Self::Dem(t) => t.obstacle(k),
         }
     }
 
@@ -69,6 +79,8 @@ impl Node {
         match self {
             Self::Rigid(t) => t.set_obstacle(k, s),
             Self::Scm(t) => t.set_obstacle(k, s),
+            Self::Omp(t) => t.set_obstacle(k, s),
+            Self::Dem(t) => t.set_obstacle(k, s),
         }
     }
 
@@ -76,6 +88,8 @@ impl Node {
         match self {
             Self::Rigid(t) => t.move_body(i, s),
             Self::Scm(t) => t.move_body(i, s),
+            Self::Omp(t) => t.move_body(i, s),
+            Self::Dem(t) => t.move_body(i, s),
         }
     }
 
@@ -83,6 +97,8 @@ impl Node {
         match self {
             Self::Rigid(t) => t.move_mesh(i, s),
             Self::Scm(t) => t.move_mesh(i, s),
+            Self::Omp(t) => t.move_mesh(i, s),
+            Self::Dem(_) => false,
         }
     }
 }
@@ -105,10 +121,23 @@ fn body_state(v: &[f64; 13]) -> BodyState {
     }
 }
 
+/// The positions, then the velocities of the vertices of a mesh.
+fn mesh_state(v: &[f64]) -> MeshState {
+    let (p, dp) = v.split_at(v.len() / 2);
+    let vectors = |v: &[f64]| v.as_chunks::<3>().0.iter().map(|v| vec3(v)).collect();
+    MeshState {
+        vpos: vectors(p),
+        vvel: vectors(dp),
+    }
+}
+
 /// Open the terrain node of the specification text in INPUT (at most 64 KiB):
-/// `kind` 0 rigid with SMC contact, 1 rigid with NSC contact, 2 SCM, with
-/// terrain step `step_size` (s). False, with the previous node kept, for an
-/// invalid text or value and for more than 2^17 nodes of an SCM grid.
+/// `kind` 0 rigid with SMC contact, 1 rigid with NSC contact, 2 SCM, 3 and 4
+/// granular OMP with SMC and NSC contact, 5 granular DEM, with terrain step
+/// `step_size` (s). False, with the previous node kept, for an invalid text or
+/// value and for more than 2^17 nodes of an SCM grid. A granular bed is built
+/// by [cosim_terrain_settle] or [cosim_terrain_initialize], which refuse more
+/// than 8000 particles (OMP with SMC; 3840 with NSC, 16,000 for DEM).
 #[no_mangle]
 pub extern "C" fn cosim_terrain_open(kind: u32, step_size: f64, compiled_quirks: bool) -> bool {
     if !(step_size.is_finite() && step_size > 0.) {
@@ -132,6 +161,20 @@ pub extern "C" fn cosim_terrain_open(kind: u32, step_size: f64, compiled_quirks:
                 t.step_size = step_size;
                 t.compiled_quirks = compiled_quirks;
                 Node::Scm(Box::new(t))
+            }
+            3 | 4 => {
+                let method = contact_method(kind == 4);
+                let mut t =
+                    GranularOmpTerrain::from_json_with(text, method, compiled_quirks).ok()?;
+                let [particles, contacts] = if kind == 4 { NSC_LIMITS } else { SMC_LIMITS };
+                t.set_limits(particles, contacts);
+                t.step_size = step_size;
+                Node::Omp(Box::new(t))
+            }
+            5 => {
+                let mut t = GranularDemTerrain::from_json(text, compiled_quirks).ok()?;
+                t.step_size = step_size;
+                Node::Dem(Box::new(t))
             }
             _ => return None,
         })
@@ -197,21 +240,24 @@ pub extern "C" fn cosim_terrain_add_obstacle() -> bool {
     })
 }
 
-/// `SetInputFromCheckpoint` of an SCM node with the text in INPUT, before
-/// [cosim_terrain_initialize]. False, with the node unchanged, for a rigid
-/// node or a text that is no checkpoint.
+/// `SetInputFromCheckpoint` of an SCM or a granular node with the text in
+/// INPUT, before the node is built. False, with the node unchanged, for a
+/// rigid node, an SCM text that is no checkpoint (a granular node reads it when
+/// it is built) and a text above 16 MiB.
 #[no_mangle]
 pub extern "C" fn cosim_terrain_set_checkpoint() -> bool {
     INPUT.with_borrow(|b| match std::str::from_utf8(b) {
         Ok(text) => with(false, |t| match &mut t.node {
             Node::Scm(s) => s.set_checkpoint(text),
+            Node::Omp(s) => s.system().is_none() && s.set_checkpoint(text),
+            Node::Dem(s) => s.dem().is_none() && s.set_checkpoint(text),
             Node::Rigid(_) => false,
         }),
         Err(_) => false,
     })
 }
 
-/// `SetNumThreads` of an SCM node before [cosim_terrain_initialize]: the
+/// `SetNumThreads` of an SCM or a granular OMP node before it is built: the
 /// count that its system keeps. False, unchanged, for another node.
 #[no_mangle]
 pub extern "C" fn cosim_terrain_set_threads(count: i32) -> bool {
@@ -220,8 +266,109 @@ pub extern "C" fn cosim_terrain_set_threads(count: i32) -> bool {
             s.num_threads = count;
             true
         }
+        Node::Omp(s) if s.system().is_none() => {
+            s.num_threads = count;
+            true
+        }
         _ => false,
     })
+}
+
+/// `SetWallThickness` (m) of a granular OMP node before it is built. False,
+/// unchanged, for another node and for a thickness that is negative or not
+/// finite.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_set_walls(thickness: f64) -> bool {
+    with(false, |t| match &mut t.node {
+        Node::Omp(s) if s.system().is_none() && thickness.is_finite() && thickness >= 0. => {
+            s.wall_thickness = thickness;
+            true
+        }
+        _ => false,
+    })
+}
+
+/// `SetIntegratorType` of a granular DEM node before it is built, with the
+/// codes of [crate::dem::Integrator]. False, unchanged, for another node or
+/// code.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_set_integrator(code: u32) -> bool {
+    let scheme = u8::try_from(code).ok().and_then(|c| c.try_into().ok());
+    with(false, |t| match (&mut t.node, scheme) {
+        (Node::Dem(s), Some(scheme)) if s.dem().is_none() => {
+            s.integrator = scheme;
+            true
+        }
+        _ => false,
+    })
+}
+
+/// `Settle` of a granular node, before [cosim_terrain_initialize]: for `time`
+/// s (`SetSettlingTime`), or with `energy` (J) other than NaN until the kinetic
+/// energy is at most that after 0.1 s (`SetSettlingKineticEneryThreshold`),
+/// with a particle file at `fps` per second (`EnableSettlingOutput`), none for
+/// 0. Returns the number of steps, or -1 with the node unchanged.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_settle(time: f64, energy: f64, fps: f64) -> i32 {
+    let output = fps != 0.;
+    let threshold = (!energy.is_nan()).then_some(energy);
+    // Every setting and the bed change together or not at all.
+    macro_rules! settle {
+        ($t:expr) => {{
+            let mut next = $t.clone();
+            next.settling_time = time;
+            next.settling_energy = threshold;
+            next.settling_output = output;
+            if output {
+                next.settling_fps = fps;
+            }
+            let steps = next.settle().ok().map(|s| s.steps);
+            if steps.is_some() {
+                *$t = next;
+            }
+            steps
+        }};
+    }
+    with(None, |t| {
+        if !t.objects.is_empty() {
+            return None;
+        }
+        match &mut t.node {
+            Node::Omp(s) => settle!(s),
+            Node::Dem(s) => settle!(s),
+            _ => None,
+        }
+    })
+    .and_then(|n| i32::try_from(n).ok())
+    .unwrap_or(-1)
+}
+
+/// The granular bed into DATA: particles, kinetic energy (J,
+/// `CalcTotalKineticEnergy`), highest particle center (m, `CalcCurrentHeight`),
+/// packing density and depth (m, `CalculatePackingDensity`). Returns the count
+/// (5), or 0 for another node or before the bed is built.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_bed() -> usize {
+    let bed = with(None, |t| {
+        let (n, ke, z, p) = match &t.node {
+            Node::Omp(s) => (
+                s.num_particles(),
+                s.kinetic_energy(),
+                s.current_height(),
+                s.packing_density(),
+            ),
+            Node::Dem(s) => (
+                s.num_particles(),
+                s.kinetic_energy(),
+                s.current_height(),
+                s.packing_density(),
+            ),
+            _ => return None,
+        };
+        let (density, depth) = p?;
+        Some([n as f64, ke?, z?, density, depth])
+    });
+    bed.map_or(0, |b| publish(&b))
 }
 
 /// The objects of the list in INPUT: for each one the load mass and the
@@ -312,17 +459,7 @@ pub extern "C" fn cosim_terrain_move(i: usize) -> bool {
         Some(None) => {
             <&[f64; 13]>::try_from(&v[..]).is_ok_and(|v| t.node.move_body(i, &body_state(v)))
         }
-        Some(Some(n)) if v.len() == 6 * n => {
-            let (p, dp) = v.split_at(3 * n);
-            let vectors = |v: &[f64]| v.as_chunks::<3>().0.iter().map(|v| vec3(v)).collect();
-            t.node.move_mesh(
-                i,
-                &MeshState {
-                    vpos: vectors(p),
-                    vvel: vectors(dp),
-                },
-            )
-        }
+        Some(Some(n)) if v.len() == 6 * n => t.node.move_mesh(i, &mesh_state(&v)),
         _ => false,
     })
 }
@@ -385,15 +522,42 @@ pub extern "C" fn cosim_terrain_set_obstacle(k: usize) -> bool {
 }
 
 /// A text of the node into INPUT: `kind` 0 the file `settings.info`, 1 the
-/// checkpoint of an initialized SCM node. Returns the length plus one, or 0
-/// for no such text.
+/// checkpoint of a built SCM or granular node; of a granular one also 2 the
+/// file of `OnOutputData`, 3 `settling_stats.info` with the wall-clock time
+/// `time` (s), 4 the settling file `k` (from 0) and 5 the particles of
+/// `OutputVisualizationData` (DEM). Returns the length plus one, or 0 for no
+/// such text.
 #[no_mangle]
-pub extern "C" fn cosim_terrain_text(kind: u32) -> usize {
-    put_text(with(None, |t| match (&t.node, kind) {
+pub extern "C" fn cosim_terrain_text(kind: u32, k: usize, time: f64) -> usize {
+    put_text(with(None, |t| match (&mut t.node, kind) {
         (Node::Rigid(r), 0) => Some(r.settings_info()),
         (Node::Scm(s), 0) => Some(s.settings_info()),
         (Node::Scm(s), 1) => s.write_checkpoint(),
+        (Node::Omp(s), 0) => s.settings_info(),
+        (Node::Omp(s), 1) => s.write_checkpoint(),
+        (Node::Omp(s), 2) => s.particle_file(),
+        (Node::Omp(s), 3) => s.settling_info(time),
+        (Node::Omp(s), 4) => s.settling_files().get(k).cloned(),
+        (Node::Dem(s), 0) => s.settings_info(),
+        (Node::Dem(s), 1) => s.write_checkpoint(),
+        (Node::Dem(s), 2) => s.particle_file(),
+        (Node::Dem(s), 3) => s.settling_info(time),
+        (Node::Dem(s), 4) => s.settling_files().get(k).cloned(),
+        (Node::Dem(s), 5) => s.visualization_file(),
         _ => None,
+    }))
+}
+
+/// `PrintMeshProxiesUpdateData` for mesh object `i` of a granular OMP node and
+/// the state in INPUT, as for [cosim_terrain_move], into INPUT. Returns the
+/// length plus one, or 0 for no such object or an invalid state.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_mesh_report(i: usize) -> usize {
+    let v = input_numbers();
+    put_text(with(None, |t| {
+        let v = v.filter(|v| t.objects.get(i) == Some(&Some(v.len() / 6)) && v.len() % 6 == 0)?;
+        let Node::Omp(s) = &t.node else { return None };
+        s.mesh_proxy_report(i, &mesh_state(&v))
     }))
 }
 
@@ -405,16 +569,22 @@ pub extern "C" fn cosim_terrain_text(kind: u32) -> usize {
 #[no_mangle]
 pub extern "C" fn cosim_terrain_summary() -> usize {
     with(0, |t| {
-        let (system, length, width, contacts) = match &t.node {
-            Node::Rigid(r) => (r.system(), r.length, r.width, r.num_contacts()),
-            Node::Scm(s) => (s.system(), s.length, s.width, 0),
+        let (length, width, contacts, kind) = match &t.node {
+            Node::Rigid(r) => (r.length, r.width, r.num_contacts(), r.terrain_type()),
+            Node::Scm(s) => (s.length, s.width, 0, s.terrain_type()),
+            Node::Omp(s) => (s.length, s.width, s.num_contacts(), s.terrain_type()),
+            Node::Dem(s) => (s.length, s.width, s.num_contacts(), s.terrain_type()),
         };
-        let kind = match &t.node {
-            Node::Rigid(r) => r.terrain_type(),
-            Node::Scm(s) => s.terrain_type(),
-        };
-        let time = system.map_or(0., |s| s.time());
-        let threads = system.map_or(0, |s| s.num_threads_chrono());
+        let clock = |s: &crate::physics::System| (s.time(), s.num_threads_chrono());
+        let (time, threads) = match &t.node {
+            Node::Rigid(r) => r.system().map(clock),
+            Node::Scm(s) => s.system().map(clock),
+            Node::Omp(s) => s
+                .system()
+                .map(|b| (b.time(), s.num_threads.max(0).unsigned_abs())),
+            Node::Dem(s) => s.dem().map(|d| (d.time(), 1)),
+        }
+        .unwrap_or((0., 0));
         let node = t.node.terrain();
         publish(&[
             time,
