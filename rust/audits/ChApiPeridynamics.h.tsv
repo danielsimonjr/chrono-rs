@@ -1,2 +1,2 @@
 name	line	rust	js	evidence
-ChApiPeridynamics ChApiEXPORT	26	missing — export macro only: Rust items are public by visibility and Wasm exports are declared one by one in rust/src/wasm	missing — no JavaScript counterpart for a DLL linkage macro	missing — no number to test; the macro changes only symbol linkage
+ChApiPeridynamics ChApiEXPORT	26	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility
