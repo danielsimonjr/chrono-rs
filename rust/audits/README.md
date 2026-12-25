@@ -96,7 +96,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/m113/track_shoe | 4 | 76 | 24 | 4 | 48 | 66.7% |
 | src/chrono_models/vehicle/man | 17 | 202 | 125 | 6 | 71 | 36.2% |
 | src/chrono_models/vehicle/man/powertrain | 8 | 28 | 0 | 0 | 28 | 100.0% |
-| src/chrono_models/vehicle/man/suspension | 5 | 119 | 114 | 5 | 0 | 0.0% |
+| src/chrono_models/vehicle/man/suspension | 5 | 119 | 0 | 5 | 114 | 100.0% |
 | src/chrono_models/vehicle/man/tire | 3 | 24 | 8 | 0 | 16 | 66.7% |
 | src/chrono_models/vehicle/marder | 14 | 168 | 11 | 22 | 135 | 92.5% |
 | src/chrono_models/vehicle/marder/powertrain | 6 | 33 | 0 | 5 | 28 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 3480 | 4320 | 23065 | 86.9% |
+| **All folders** | 1528 | 30865 | 3366 | 4320 | 23179 | 87.3% |
 
 ## Entries by header
 
@@ -1047,11 +1047,11 @@ item or a test that never names the item.
 | [MAN_7t_AutomaticTransmissionSimpleMap.h](MAN_7t_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [MAN_7t_EngineSimple.h](MAN_7t_EngineSimple.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [MAN_7t_EngineSimpleMap.h](MAN_7t_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [MAN_10t_Front1Axle.h](MAN_10t_Front1Axle.h.tsv) | 27 | 26 | 1 | 0 | 26 / 1 / 0 | 26 / 1 / 0 | 26 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [MAN_10t_Front2Axle.h](MAN_10t_Front2Axle.h.tsv) | 27 | 26 | 1 | 0 | 26 / 1 / 0 | 26 / 1 / 0 | 26 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [MAN_5t_BellcrankSolid3LinkAxle.h](MAN_5t_BellcrankSolid3LinkAxle.h.tsv) | 27 | 26 | 1 | 0 | 26 / 1 / 0 | 26 / 1 / 0 | 26 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [MAN_5t_Solid3LinkAxle.h](MAN_5t_Solid3LinkAxle.h.tsv) | 19 | 18 | 1 | 0 | 18 / 1 / 0 | 18 / 1 / 0 | 18 / 1 / 0 | 0.0% | 0.0% | 0.0% |
-| [MAN_7t_Solid3LinkAxle.h](MAN_7t_Solid3LinkAxle.h.tsv) | 19 | 18 | 1 | 0 | 18 / 1 / 0 | 18 / 1 / 0 | 18 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [MAN_10t_Front1Axle.h](MAN_10t_Front1Axle.h.tsv) | 27 | 0 | 1 | 26 | 0 / 1 / 26 | 0 / 1 / 26 | 0 / 1 / 26 | 100.0% | 100.0% | 100.0% |
+| [MAN_10t_Front2Axle.h](MAN_10t_Front2Axle.h.tsv) | 27 | 0 | 1 | 26 | 0 / 1 / 26 | 0 / 1 / 26 | 0 / 1 / 26 | 100.0% | 100.0% | 100.0% |
+| [MAN_5t_BellcrankSolid3LinkAxle.h](MAN_5t_BellcrankSolid3LinkAxle.h.tsv) | 27 | 0 | 1 | 26 | 0 / 1 / 26 | 0 / 1 / 26 | 0 / 1 / 26 | 100.0% | 100.0% | 100.0% |
+| [MAN_5t_Solid3LinkAxle.h](MAN_5t_Solid3LinkAxle.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
+| [MAN_7t_Solid3LinkAxle.h](MAN_7t_Solid3LinkAxle.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
 | [MAN_RigidTire.h](MAN_RigidTire.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [MAN_TMeasyTire.h](MAN_TMeasyTire.h.tsv) | 9 | 4 | 0 | 5 | 4 / 0 / 5 | 4 / 0 / 5 | 4 / 0 / 5 | 55.6% | 55.6% | 55.6% |
 | [MAN_TMsimpleTire.h](MAN_TMsimpleTire.h.tsv) | 9 | 4 | 0 | 5 | 4 / 0 / 5 | 4 / 0 / 5 | 4 / 0 / 5 | 55.6% | 55.6% | 55.6% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 3480 | 4320 | 23065 | 3035 / 4325 / 23505 | 3295 / 4349 / 23221 | 3293 / 4352 / 23220 | 88.6% | 87.6% | 87.6% |
+| **All reviewed declarations** | 30865 | 3366 | 4320 | 23179 | 2921 / 4325 / 23619 | 3181 / 4349 / 23335 | 3179 / 4352 / 23334 | 89.0% | 88.0% | 88.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

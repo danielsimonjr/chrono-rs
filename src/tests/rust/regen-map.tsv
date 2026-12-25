@@ -675,6 +675,8 @@ models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv
 models-leafsprings-sae.csv	models-leafsprings		leafsprings-sae.csv
 models-leafsprings-sae-torques.csv	models-leafsprings		leafsprings-sae-torques.csv
+models-man-suspensions.csv	models-man		man-suspensions.csv
+models-man-suspensions-forces.csv	models-man		man-suspensions-forces.csv
 degressive-damper.csv	degressive-damper		degressive-damper.csv
 models-multilink-forces.csv	models-multilink		multilink-forces.csv
 models-multilink.csv	models-multilink		multilink.csv
