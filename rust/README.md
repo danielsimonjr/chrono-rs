@@ -4221,6 +4221,10 @@ and leaves the history unchanged.
 - `createShockLogger(source, step)` collects seat accelerations.
   `se()` gives the equivalent static spine stress and `legacyAz()` the
   legacy vertical limit. `createSeatLogger` reports the ISO 2631-1 metrics.
+  With `{ plot: true }` it keeps up to 131072 samples, and
+  `generatePlotFile(testInfo)` returns the gnuplot script of the C++ class
+  as text (`SeatPlot` in Rust). A title with a quote or a line break is
+  rejected.
 
 In Rust, use the `filters`, `shock` and `vibration` modules. The C++
 classes divide 0 by 0 for the crest factor and severity when the start ramp
@@ -4233,10 +4237,80 @@ ChHCPSampler and ChPDSampler for boxes, spheres and cylinders along X, Y or Z,
 with sizes measured from the center. The grid adjusts the spacing on each
 axis to reach both faces. The acceptance test uses the C++ fuzz and
 formulas, so the grid and HCP points equal the C++ points exactly. The
-Poisson sampler uses a local seeded generator, so its points differ from
-the C++ global engine. In JavaScript use `samplePoints(source, { sampler,
-center, volume, separation, seed })`; one call accepts at most 2²⁰ grid or
-HCP sites and 2¹⁶ Poisson cells in the bounding box.
+Poisson sampler draws from `RandomEngine`, the `std::default_random_engine`
+of libstdc++, and gives the C++ points in the C++ order: equal in Rust, within
+3.2e-16 in Wasm (1.2e-7 in `float`), over 34 calls and 2609 points. The caller
+owns the engine; C++ shares one and seeds it with 0 in each ChPDSampler. In
+JavaScript use `samplePoints(source, { sampler, center, volume, separation,
+seed })`; one call accepts at most 2²⁰ grid or HCP sites and 2¹⁶ Poisson cells
+in the bounding box, in proportion fewer cells for more than 30 points per
+iteration.
+
+`sampling::Sampler` (`createSampler`) keeps a method, its separation and the
+engine for repeated calls, in `double` or `float`. `poisson_layers`
+(`samplePoissonLayers`) is ChPDLayerSamplerBox, `PdGrid` (`createPoissonGrid`)
+is ChPDGrid, and `NormalDistribution::sample_truncated`
+(`createRandomEngine(source, seed).sampleTruncated`) is sampleTruncatedDist.
+By default each call of a Poisson sampler starts with an empty grid, a thin Y
+cylinder is filled like the X and Z ones, and `separation` of a grid sampler
+follows `set_separation`. The compiled class keeps the points of earlier calls
+in its grid, fills only the axis of a Y cylinder thinner than the separation,
+and keeps the first separation of a grid sampler; `set_compiled_quirks`
+(`compiledQuirks`) selects that.
+
+```js
+const sampler = await createSampler(source, { sampler: "poisson", separation: 0.1 });
+const points = sampler.sample({ center: [0, 0, 1], volume: { cylinder: 0.5, halfHeight: 0.3, axis: "x" } });
+sampler.setSeparation(0.2);
+```
+
+### Bodies of a mixture
+
+`utils::benchmark` ports ChBenchmark.h. Implement `BenchmarkTest` for a model
+(`execute_step` and the times of its last step in s). `Benchmark::new(make,
+skip)` makes the model and takes the steps of a hot start; `simulate` sums the
+ten `PhaseTimers` over a batch, and `simulate_loop` and `simulate_once` do the
+work of CH_BM_SIMULATION_LOOP and CH_BM_SIMULATION_ONCE. They return the
+counters of the C++ report in ms, named by `PhaseTimers::COUNTERS`. The caller
+gives the number of iterations, which the Google benchmark library derives
+from the measured time. A `System` has no clock, so its phases stay zero
+unless the model measures them. In JavaScript `await createBenchmark(source,
+{ createTest, skip })` does the same and measures `executeStep()` itself when
+the model has no `getTimers()`. The replay utils-benchmark is equal to C++ to
+the bit.
+
+`utils::generators` ports ChGenerator and ChMixtureIngredient. A `Generator`
+holds ingredients (sphere, ellipsoid, box, cylinder, cone or capsule) with a
+share, and with constant properties or truncated normal distributions of the
+size, the density and the contact material. A call that draws too many values
+outside the ranges is refused. Its `create_objects_*` functions
+put one body at each point of a sampler in a box, a sphere or a cylinder. The
+draws come from the caller's `RandomEngine` in the order of the C++ class, so
+the 1781 bodies of the reference agree within 3.3e-16 (in Wasm 1.8e-7 for the
+material coefficients, which C++ draws in `float`). For SMC the separation
+rises to the diameter of the largest body, so that no two overlap at the start.
+
+Each call takes a `System` or none; `Generator::bodies` always has the full
+records with shapes and mass properties. A `System` holds no ellipsoids and
+cones, and needs `set_cohesion_step` for an NSC cohesion, which it stores as an
+impulse. A refused call changes nothing. One Wasm instance holds at most 2¹⁴
+generated bodies (83 MiB with all of them in the system).
+
+By default a grid keeps a separate spacing on each axis, and
+`total_num_bodies` counts bodies. The compiled class takes the X spacing on all
+axes and also counts the points that the callback refused;
+`set_compiled_quirks` (`compiledQuirks`) selects that.
+
+```js
+const system = await createSystem(source, [0, 0, -9.81]);
+system.setNsc();
+const generator = system.createGenerator({ sampler: { sampler: "poisson", separation: 0.25, seed: 7 } });
+const ball = generator.addMixtureIngredient("sphere", 0.7);
+ball.setDistributionSize({ mean: 0.1, stddev: 0.02, min: [0.05, 0.05, 0.05], max: [0.12, 0.12, 0.12] });
+ball.setDefaultDensity(2500);
+generator.addMixtureIngredient("box", 0.3).setDefaultSize([0.08, 0.06, 0.05]);
+const bodies = generator.createObjectsBox({ center: [0, 0, 1], halfDimensions: [1, 1, 0.5] });
+```
 
 ### Validating results against reference data
 
@@ -4251,6 +4325,47 @@ Eigen's SSE2 reduction order (`eigen_sum`), so the norms equal the C++ values
 bit for bit. Empty, ragged, non-finite or malformed tables are rejected. In
 JavaScript use `validateData(source, sim, reference)` with file text or
 column arrays.
+
+`createValidation(source)` keeps the tables of the last successful
+`process(sim, reference)`: `simHeaders`, `simData`, `referenceHeaders`,
+`referenceData`, `numRows`, `numColumns`, `norms(kind)`, `passes` and
+`normTypeName`. A rejected table returns `false` and keeps the earlier
+result. The reference data folder is the validation path of `DataPaths`
+(`setValidationDataPath` and `getValidationDataFile` of `createDataPaths`),
+`../data/` by default.
+
+### Body geometry, creators and containers
+
+The `utils` module ports `ChBodyGeometry.h` and `ChUtilsCreators.h`. In
+JavaScript use `createBodyShapes(source)`.
+
+- `BodyGeometry` holds the collision and visualization shapes of a body.
+  `create_visualization_assets` and `create_collision_shapes` add them to a
+  body, `calculate_aabb` bounds the collision shapes and `combine` merges
+  several geometries. `BodyGeometry::load` of the YAML reader fills one from
+  a model file. `TsdaGeometry` gives the shapes of a spring.
+- `BodyShapes` has the `add_` functions: a collision shape with its visual
+  form, a torus of capsules, box walls and convex decompositions.
+  `CreatedBody` makes the box and cylindrical containers and the bodies of a
+  split mesh. Mesh files are given as Wavefront text.
+
+The defaults follow the header comments. `compiled_quirks`
+(`compiledQuirks`) gives the results of the C++ library where they differ:
+
+| Function | C++ library | Default |
+| --- | --- | --- |
+| `CalculateAABB` | ignores that a turned box needs a larger box | box of the turned corners |
+| `CreateVisualizationAssets`, collision type | draws no hulls, and nothing without collision shapes | draws hulls; falls back to the model file or the primitives |
+| `HasVisualizationPrimitives` | ignores the meshes | counts them |
+| `Combine` | drops hulls, lines, colors, interior points and the materials of visual shapes; mesh radius 0.01 | keeps them |
+| `AddBiSphereGeometry` | does not turn the line between the spheres | turns it |
+| `AddTorusGeometry` | ignores the rotation, capsules along the torus axis, whole-degree steps | turned ring of tangent capsules, exactly `segments` |
+| `AddTriangleMeshConvexDecomposition`, `V2` | applies the frame twice to the hulls | once |
+| `AddTriangleMeshConvexDecompositionSplit` | volume as mass, no products of inertia, frame applied three times | bodies at the hull centers with their share of the mass |
+| `AddConvexCollisionModel` | leaves the original mesh at the origin | places it with the hulls |
+
+A mesh to decompose has at most 32768 triangles. One Wasm call takes up to
+2^20 numbers and 4 MiB of text.
 
 ### Steering controllers, speed controller and drivers
 
@@ -4932,7 +5047,7 @@ for (let i = 0; i < 1000; i++) { patch.synchronize(); patch.step(2e-4); }
 ```
 
 - The bottom, the walls and the fixed spheres have no collision shapes: `boundaryContacts()` lists their contacts with the particles, and `step` adds them as the custom collision callback of the C++ class does.
-- The Poisson disk points come from the sampler of the port, one seed per layer, and differ from those of the C++ standard library; `initialize({ ..., points })` and `synchronize(points)` take layers of `[x, y]` points instead. With the compiled points, 300 SMC steps match within 4.5e-16 m and 100 PSOR steps within 1.6e-14 m.
+- The Poisson disk points of every layer are those of ChPDSampler with libstdc++; `initialize({ ..., points })` and `synchronize(points)` take layers of `[x, y]` points instead. With the compiled points, 300 SMC steps match within 4.5e-16 m and 100 PSOR steps within 1.6e-14 m.
 - `getPoint` is the top of the highest particle, at `getHeight`, and the location on the bottom when no particle is above it. The compiled class returns the centre of the particle, and the origin with a height of one radius when there is none (GranularTerrain.cpp:491, 503). It also takes every body with a tag of 100 or more for a particle (GranularTerrain.cpp:160), and finds contacts with fixed spheres past the walls, where there are none (GranularTerrain.cpp:173). `setOptions({ compiledQuirks: true })` gives this behaviour.
 - `setContactMaterial` and the other settings are refused after `initialize`. The C++ class takes a later material for the boundary contacts only.
 - At most 4096 particles and 256 further bodies; 40 SMC steps of a full patch stay under 96 MiB of Wasm memory (24.9 MiB measured).
@@ -11776,6 +11891,19 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   the results of the C++ code. The particles are not wired into
   `particle::Emitter` or a `System`. The replay particle-factory checks
   them, with the number of draws.
+- `force_functors::ForceFunctor` holds the translational functors of
+  ChForceFunctors for a ChLinkTSDA (`linear_spring`, `nonlinear_spring`,
+  `linear_damper`, `nonlinear_damper`, `degressive_damper`,
+  `linear_spring_damper`, `nonlinear_spring_damper`, `map_spring_damper`)
+  with `evaluate(time, rest_length, length, vel)`, the C++ setters, the bump
+  stops, `export_json` in the text of the rapidjson Writer and `print_data`.
+  `law(rest_length)` gives the `ForceLaw` for `System::add_tsda`.
+  `await createForceFunctors(source)` creates them by C++ class name. Set
+  other stop curves after `enable_stops`, which adds its default points to
+  the curves and, as in C++, is refused where it would repeat one. As in C++,
+  the stops of a map appear in the JSON but do not act. The replay
+  utils-force-functors checks forces within 1.4e-15 and the texts byte for
+  byte.
 - `torque_functors::TorqueFunctor` holds the rotational functors of
   ChForceFunctors for a ChLinkRSDA (`linear_spring`, `nonlinear_spring`,
   `linear_damper`, `nonlinear_damper`, `linear_spring_damper`,

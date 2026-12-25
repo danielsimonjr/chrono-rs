@@ -24,10 +24,21 @@ impl<const A: u32> Lehmer<A> {
         Self((seed % MODULUS).max(1))
     }
 
+    /// The value that the stream output of `std::linear_congruential_engine` writes, and the seed that restores it.
+    pub fn state(&self) -> u32 {
+        self.0
+    }
+
     /// Next raw value in `[1, 2³¹ − 2]`.
     pub fn next_u32(&mut self) -> u32 {
         self.0 = (u64::from(self.0) * u64::from(A) % u64::from(MODULUS)) as u32;
         self.0
+    }
+
+    /// `generate_canonical<float, 24>`: one engine value makes one float in `[0, 1)`.
+    pub fn canonical_single(&mut self) -> f32 {
+        let value = (self.next_u32() - 1) as f32 / (MODULUS - 1) as f32;
+        value.min(1f32.next_down())
     }
 
     /// `generate_canonical<double, 53>`: two engine values make one double in `[0, 1)`.

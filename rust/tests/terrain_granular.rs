@@ -1,7 +1,8 @@
 //! Replays terrain-granular.csv and terrain-granular.txt (GranularTerrain.cpp,
 //! src/tests/rust/terrain-granular.sh). The points of the C++ standard library
 //! come from the table: they feed the samplers of the port, which checks the
-//! centre of every layer that it asks for.
+//! centre of every layer that it asks for. The sampler of the port draws the
+//! same points.
 use chrono_rs::joints::Solver;
 use chrono_rs::math::Vec3;
 use chrono_rs::physics::{Body, HertzMaterial, Nsc, Smc, System};
@@ -15,6 +16,9 @@ const TEXT: &str = include_str!("terrain-granular.txt");
 const CENTER: Vec3 = Vec3::new(1., 2., 0.5);
 const RADIUS: f64 = 0.03;
 const DENSITY: f64 = 2000.;
+// Points of the sampler of the port: equal with the C library of the table,
+// the last digits of a sine can differ with another one.
+const OWN_TOL: f64 = 1e-13;
 // Sums of a few terms near 2 m.
 const TOL: f64 = 1e-15;
 // Position (m), velocity (m/s), quaternion and angular velocity (rad/s) of the
@@ -218,6 +222,36 @@ fn put(s: &mut Scene, places: &[(usize, [f64; 3])]) {
 }
 
 #[test]
+fn own_layers_are_those_of_the_compiled_sampler() {
+    for (id, length, width, layers, least) in [
+        (0, 0.4, 0.3, 2, 90),
+        (1, 0.4, 0.3, 2, 0),
+        (3, 0.6, 0.5, 1, 0),
+    ] {
+        let (mut s, mut t) = plain();
+        assert!(t.set_min_particles(least));
+        assert!(t.initialize(
+            &mut s,
+            CENTER,
+            length,
+            width,
+            layers,
+            RADIUS,
+            DENSITY,
+            Vec3::ZERO
+        ));
+        let particles = rows(id, 1);
+        assert_eq!(t.particle_count(), particles.len());
+        for r in particles {
+            let b = s.body(r[0] as usize).unwrap();
+            close(&array(b.position), &r[2..5], OWN_TOL);
+        }
+    }
+    // The relocated particles; the steps before are those of the replay.
+    replay(2, 300, 2e-4, true);
+}
+
+#[test]
 fn boundary_contacts_match_the_compiled_callback() {
     let at = |z: f64| 0.5 + z;
     let mut s = scene(0, true);
@@ -283,7 +317,8 @@ fn boundary_contacts_match_the_compiled_callback() {
 }
 
 // Largest errors of the positions, velocities, rotations and angular velocities.
-fn replay(id: usize, steps: usize, dt: f64) -> [f64; 4] {
+// With `own` the sampler of the port draws the relocated points.
+fn replay(id: usize, steps: usize, dt: f64, own: bool) -> [f64; 4] {
     let mut s = scene(id, true);
     let (moves, places, states) = (rows(id, 5), rows(id, 6), rows(id, 7));
     let mut worst = [0_f64; 4];
@@ -293,10 +328,13 @@ fn replay(id: usize, steps: usize, dt: f64) -> [f64; 4] {
         let placed: Vec<_> = places.iter().filter(of_step).collect();
         let points = placed.iter().map(|r| vec3(&r[2..])).collect();
         let x = s.terrain.patch_front() + 0.075;
-        let moved = s
-            .terrain
-            .synchronize_with(&mut s.system, time, &mut layers(points, x))
-            .unwrap();
+        let moved = if own {
+            s.terrain.synchronize(&mut s.system, time)
+        } else {
+            s.terrain
+                .synchronize_with(&mut s.system, time, &mut layers(points, x))
+        }
+        .unwrap();
         assert_eq!(moved, s.terrain.patch_moved());
         assert_eq!(moved, !placed.is_empty());
         if let Some(r) = moves.iter().find(of_step) {
@@ -311,7 +349,7 @@ fn replay(id: usize, steps: usize, dt: f64) -> [f64; 4] {
         }
         for r in placed {
             let b = s.system.body(r[1] as usize).unwrap();
-            assert_eq!(array(b.position), r[2..5]);
+            close(&array(b.position), &r[2..5], if own { OWN_TOL } else { 0. });
             assert_eq!(array(b.velocity), r[5..8]);
         }
         s.terrain.step(&mut s.system, dt).unwrap();
@@ -341,14 +379,14 @@ fn moving_patch_follows_the_compiled_smc_steps() {
     // The spheres hit the bottom and each other, and spin.
     assert!(rows(2, 7).iter().any(|r| r[4] < 0.53 && r[7] > 0.));
     assert!(rows(2, 7).iter().any(|r| r[12].abs() > 10.));
-    let worst = replay(2, 300, 2e-4);
+    let worst = replay(2, 300, 2e-4, false);
     println!("SMC {worst:?}");
     assert!(worst.iter().zip(SMC_TOL).all(|(e, tol)| *e <= tol));
 }
 
 #[test]
 fn thrown_layer_follows_the_compiled_nsc_steps() {
-    let worst = replay(3, 100, 2e-3);
+    let worst = replay(3, 100, 2e-3, false);
     println!("NSC {worst:?}");
     assert!(worst.iter().zip(NSC_TOL).all(|(e, tol)| *e <= tol));
 }
