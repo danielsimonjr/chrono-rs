@@ -3969,14 +3969,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late;
         // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
         // imposeMarkerTransform; rotationRateAlong gives referenceFrame the point speed that ChFrameMoving computes
-        // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion.
+        // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion;
+        // inertContactStiffness keeps the flag of setContactStiff without an effect.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
                 revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
-                ...unknown } = options;
+                inertContactStiffness = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong];
+                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -5099,7 +5100,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.contact_add());
         },
         // ChSystemSMC::SetContactStiff: penalty contacts add their stiffness and damping to the implicit step.
-        // C++ stores the flag, but its contact code for it is disabled.
+        // C++ stores the flag, but its contact code for it is disabled: setCompiledQuirks({ inertContactStiffness }).
         setContactStiff(stiff) {
             check(typeof stiff === "boolean" && wasm.contact_set_stiff(+stiff));
         },

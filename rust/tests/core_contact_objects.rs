@@ -12,9 +12,9 @@ use chrono_rs::{
             CompositeNsc, CompositeSmc, ContactMaterial, ContactMaterialNsc, ContactMaterialSmc,
             SurfaceFriction,
         },
-        Body, Composite, ContactCompliance, ContactContainer, ContactResistance, HertzMaterial,
-        Hit, Nsc, NscContact, ReportedContact, Smc, SmcAdhesion, SmcContact, SmcMaterial, SmcModel,
-        System,
+        Body, CompiledQuirks, Composite, ContactCompliance, ContactContainer, ContactResistance,
+        HertzMaterial, Hit, Nsc, NscContact, ReportedContact, Smc, SmcAdhesion, SmcContact,
+        SmcMaterial, SmcModel, System,
     },
 };
 

@@ -1154,6 +1154,10 @@ pub struct CompiledQuirks {
     /// accelerations (:594). No setter documents the delay, so the default evaluates every load at the state at the
     /// start of the step. Only the EULER_IMPLICIT_LINEARIZED step reads this switch.
     pub cached_loads: bool,
+    /// Keep the flag of [System::set_contact_stiff] without an effect, as ChSystemSMC::SetContactStiff does: the code
+    /// of the contact Jacobians is in comments (ChContactSMC.cpp:313-388). ChSystemSMC.h documents a stiff contact, so
+    /// the default adds the Jacobians.
+    pub inert_contact_stiffness: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].

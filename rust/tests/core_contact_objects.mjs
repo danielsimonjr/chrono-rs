@@ -370,9 +370,10 @@ async function balls(method, material, places) {
     for (const row of table(9)) {
         const d = new Reader(row);
         const material = d.fields(surface.smc), step = d.one(), velocity = d.take(3), omega = d.take(3);
-        const run = async stiff => {
+        const run = async (stiff, inertContactStiffness = false) => {
             const world = await balls("smc", material, [[0, 0], [3, 0.2475], [6, 0.2475]]);
             world.setContactStiff(stiff);
+            world.setCompiledQuirks({ inertContactStiffness });
             for (const k of [1, 2]) {
                 world.setVelocity(k, velocity.map(v => v * k));
                 world.setAngularVelocity(k, omega);
@@ -385,7 +386,9 @@ async function balls(method, material, places) {
             });
         };
         check("stiff step", await run(true), d.rest(), 4e-11);
-        assert.ok(error(await run(false), d.rest()) > 1e-4);
+        const plain = await run(false);
+        assert.ok(error(plain, d.rest()) > 1e-4);
+        assert.deepEqual(await run(true, true), plain);
         count++;
     }
     assert.equal(count, 12);

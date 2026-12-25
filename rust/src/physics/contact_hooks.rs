@@ -124,7 +124,8 @@ impl System {
 
     /// `ChSystemSMC::SetContactStiff`: whether the steps put the Jacobians of the Hertz, Hooke, Flores or physical
     /// contact forces in the system matrix, as M + dt R + dt² K. The compiled class keeps the flag without an effect,
-    /// because the code of the Jacobians is commented out (ChContactSMC.cpp:313-388).
+    /// because the code of the Jacobians is commented out (ChContactSMC.cpp:313-388);
+    /// [super::CompiledQuirks::inert_contact_stiffness] does the same.
     pub fn set_contact_stiff(&mut self, stiff: bool) {
         self.contact_hooks.stiff = stiff;
     }
@@ -136,7 +137,7 @@ impl System {
 
     /// Whether the contacts have Jacobians: the flag acts on penalty contacts alone.
     pub(super) fn has_stiff_contacts(&self) -> bool {
-        self.contact_stiff() && self.smc.is_some()
+        self.contact_stiff() && self.smc.is_some() && !self.compiled_quirks.inert_contact_stiffness
     }
 
     /// `ChContactContainer::AddContact`: one more contact for the next step, after those of
