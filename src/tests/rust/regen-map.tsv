@@ -1159,6 +1159,12 @@ models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
 models-tire-output.csv	models-tire-output		visual.csv
 models-tire-plots.txt	models-tire-output		plots.txt
+models-truck-hardpoints.csv	models-truck-logs		hardpoints.csv
+models-truck-links.csv	models-truck-logs		links.csv
+models-truck-placement.csv	models-truck-logs		placement.csv
+models-truck-queries.csv	models-truck-logs		queries.csv
+models-truck-springs.txt	models-truck-logs		springs.txt
+models-truck-violations.csv	models-truck-logs		violations.csv
 models-trucks-configs.csv	models-trucks		configs.csv
 models-trucks-defaults.csv	models-trucks		defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv

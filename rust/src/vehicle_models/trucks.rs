@@ -8,7 +8,8 @@ use super::wrapper::{
     TireKind, TransmissionKind,
 };
 use crate::{
-    axle::{AxleGuidance, GuidanceSpec, TsdaQuery},
+    axle::{AxleGuidance, GuidanceSpec, TsdaQuery, VisualCylinder},
+    color::Color,
     coupled::Couplings,
     joints::Joint,
     math::{Frame, Quat, Vec3},
@@ -31,7 +32,7 @@ pub const ROD_INERTIA: Vec3 = Vec3::new(0.04, 0.04, 0.01);
 pub const ROD_HEIGHT: f64 = 0.2;
 
 /// The bodies and joints of the Duro roll stabilizer, IDs in the system.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RollStabilizer {
     /// Rocker arms, left then right.
     pub rockers: [usize; 2],
@@ -45,6 +46,9 @@ pub struct RollStabilizer {
     /// the rocker (left, then right), rear rods on the rear tube (left,
     /// right), then rear rods on the rockers (left, right).
     pub balls: [usize; 8],
+    /// Half of the hinge pin that the C++ draws on each rocker, 0.05 m along
+    /// the world Y axis at installation, in rocker axes (m).
+    pub pin: Vec3,
 }
 
 /// `ChDeDionAxle::GetConnectorLocation` and `GetConnectorBody` of an installed
@@ -148,7 +152,47 @@ impl RollStabilizer {
             rear_rods,
             pivots,
             balls,
+            pin: rotation.conjugate().rotate(Vec3::new(0., 0.05, 0.)),
         })
+    }
+
+    /// `Duro_Vehicle::AddVisualizationLink` for the parts of the stabilizer:
+    /// the cylinders in body axes and their colors, in the C++ order: arm and
+    /// hinge pin of the left and right rocker, then the front and rear rods,
+    /// left before right. The C++ draws the pin along the world Y axis
+    /// (Duro_Vehicle.cpp:150), so on a vehicle installed at a yaw angle it is
+    /// not along the hinge. None when the IDs no longer match `world`.
+    pub fn visualization_links(&self, world: &System) -> Option<[(VisualCylinder, Color); 8]> {
+        // The end of a rod or arm is the ball joint there, stored in body axes.
+        let end = |ball: usize, body: usize| match world.joints.get(ball)? {
+            Joint::Anchored { a, local_a, .. } if *a == body => Some(*local_a),
+            Joint::Anchored { b, local_b, .. } if *b == body => Some(*local_b),
+            _ => None,
+        };
+        let link = |body: usize, balls: [usize; 2], color: Color| {
+            let ends = [
+                end(self.balls[balls[0]], body)?,
+                end(self.balls[balls[1]], body)?,
+            ];
+            let radius = 0.03;
+            Some((VisualCylinder { body, ends, radius }, color))
+        };
+        let (red, yellow) = (Color::new(0.8, 0.2, 0.2), Color::new(0.8, 0.8, 0.2));
+        let pin = |body: usize| {
+            let (ends, radius) = ([self.pin, -self.pin], 0.02);
+            (VisualCylinder { body, ends, radius }, red)
+        };
+        let [[left, right], front, rear] = [self.rockers, self.front_rods, self.rear_rods];
+        Some([
+            link(left, [1, 6], red)?,
+            pin(left),
+            link(right, [3, 7], red)?,
+            pin(right),
+            link(front[0], [0, 1], yellow)?,
+            link(front[1], [2, 3], yellow)?,
+            link(rear[0], [6, 4], yellow)?,
+            link(rear[1], [7, 5], yellow)?,
+        ])
     }
 
     /// The six bodies in the order the C++ adds them to the system: rockers

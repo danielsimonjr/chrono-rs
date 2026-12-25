@@ -1,8 +1,8 @@
 //! WheeledVehicle manifests with steering links or articulated chassis.
 use super::{
     AxleSpec, BalancerSpec, BrakePart, DualWheels, MultiAxleDefinition, MultiAxleSpec,
-    ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition,
-    VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
+    ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, TorsionTruckSpec,
+    VehicleDefinition, VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
@@ -166,6 +166,8 @@ pub(super) enum Mount {
     ArticulatedFront,
     ArticulatedRear,
     WalkingRear(Option<Vec3>),
+    /// A leaf-spring axle on a rear chassis with a torsion connector.
+    TorsionRear,
 }
 
 /// Parse one axle entry. `absent` gives the brake of an axle without brake files, for a trailer without brakes.
@@ -179,7 +181,7 @@ pub(super) fn axle<B>(
     let (steering_index, chassis_index) = match mount {
         Mount::Main(link) => (link.map_or(-1., |i| i as f64), -1.),
         Mount::ArticulatedFront => (-1., -1.),
-        Mount::ArticulatedRear | Mount::WalkingRear(_) => (-1., 0.),
+        Mount::ArticulatedRear | Mount::WalkingRear(_) | Mount::TorsionRear => (-1., 0.),
     };
     let subchassis_index = if matches!(mount, Mount::WalkingRear(_)) {
         0.
@@ -695,6 +697,56 @@ impl WalkingBeamSpec {
             connector,
             balancer,
             location: beam.vector("Subchassis Location")?,
+        };
+        result.valid_layout().then_some(result)
+    }
+}
+
+impl TorsionTruckSpec {
+    /// Load the manifest of a two-axle truck whose rear axle lies on a rear
+    /// chassis with a torsion connector. `Wheelbase` defaults to the distance
+    /// of the axles.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        let (root, main) = vehicle(text, parts, false)?;
+        let [back] = root.objects("Rear Chassis")? else {
+            return None;
+        };
+        let [front, last] = root.objects("Axles")? else {
+            return None;
+        };
+        let [mount] = root.objects("Steering Subsystems")? else {
+            return None;
+        };
+        if !back.only_keys(&["Input File", "Connector Input File", "Chassis Index"])
+            || back.number("Chassis Index")? != -1.
+        {
+            return None;
+        }
+        let rear = chassis(back, parts, false)?;
+        let connector = ConnectorSpec::from_json(resolve(back, "Connector Input File", parts)?)?;
+        let drive = root.object("Driveline")?;
+        let (line, wheels) = shaft_line(resolve(drive, "Input File", parts)?)?;
+        let axles = vec![
+            axle(front, parts, Mount::Main(Some(0)), brake_part, None)?,
+            axle(last, parts, Mount::TorsionRear, brake_part, None)?,
+        ];
+        let spacing = axles[0].location.x - (main.rear.x - rear.front?.x + axles[1].location.x);
+        let (turning_radius, steering_angle) = steering_limits(&root)?;
+        let result = Self {
+            vehicle: MultiAxleSpec {
+                chassis: main,
+                steering: vec![steering(mount, parts)?],
+                steering_indices: vec![Some(0), None],
+                axles,
+                line,
+                driven: driven_axles(drive, wheels, 2)?,
+                tire: None,
+                wheelbase: root.number_or("Wheelbase", spacing)?,
+                turning_radius,
+                steering_angle,
+            },
+            rear,
+            connector,
         };
         result.valid_layout().then_some(result)
     }

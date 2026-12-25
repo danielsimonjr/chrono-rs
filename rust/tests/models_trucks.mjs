@@ -75,7 +75,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.throws(() => car.suspension(0, 2), RangeError);
     assert.throws(() => car.suspension(-1, 0), RangeError);
     const bodies = sim.world.massProperties().mass;
-    assert.throws(() => sim.addTruckVehicle("Kraz_tractor"), RangeError);
+    assert.throws(() => sim.addTruckVehicle("Kraz_trailer"), RangeError);
     assert.throws(() => sim.addTruckVehicle(model, { position: [0, 0, NaN] }), RangeError);
     assert.equal(sim.world.massProperties().mass, bodies);
 }

@@ -13656,28 +13656,61 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
-        // The truck vehicle classes of vehicle_models::trucks from their descriptions: model "Duro_Vehicle" (with
-        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer)
-        // or "MTV_Vehicle", options position, rotation, speed (m/s) and spin (front left, front right, then the
-        // speed of every rear left and rear right wheel, rad/s). Returns the chassis body, the stabilizer bodies
-        // (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer chassis of Kraz,
-        // the rear chassis of MTV, and suspension(axle, side), the spring and shock getters of the vehicle classes
-        // (m, m/s, N) of this vehicle; the axles of Kraz are the three of the tractor then the three of the trailer.
+        // The truck vehicle classes of vehicle_models::truck_vehicle from their descriptions: model "Duro_Vehicle" (with
+        // the roll stabilizer of Duro_Vehicle::Initialize), "U401_Vehicle", "Kraz" (Kraz_tractor with Kraz_trailer),
+        // "Kraz_tractor", "MTV_Vehicle", "LMTV_Vehicle", "UAZBUS_Vehicle", "UAZBUS_SAEVehicle" or "mrole_VehicleFull"
+        // (AWD), the four last but "UAZBUS_SAEVehicle", and "MTV_Vehicle", also with "_Shafts" for shaft brakes; options
+        // position, rotation, speed (m/s) and spin (front left, front right, then the speed of every rear left and rear
+        // right wheel, rad/s; both steered axles of the mrole take the front speeds). Returns the chassis body, the
+        // stabilizer bodies (rockers, front rods, rear rods, left then right) and its ten joints for Duro, the trailer
+        // chassis of Kraz, the rear chassis of MTV and LMTV, and of this vehicle: axle(axle), its { spindles, shafts }
+        // IDs left then right; suspension(axle, side), the spring and shock getters of the vehicle classes (m, m/s, N);
+        // debugLog({ springs, shocks, constraints }), DebugLog as data: the springs and shocks per axle as [left, right]
+        // and per axle and side, then per steering (side null), the joints [{ name, joint, position, rotation }] of
+        // suspensionViolations. The axles of Kraz are the three of the tractor then the three of the trailer.
         addTruckVehicle(model, options = {}) {
             check(typeof wasm.truck_vehicle_add === "function");
-            const code = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle"].indexOf(model);
+            const names = ["Duro_Vehicle", "U401_Vehicle", "Kraz", "MTV_Vehicle", "Kraz_tractor", "MTV_Vehicle_Shafts",
+                "LMTV_Vehicle", "LMTV_Vehicle_Shafts", "UAZBUS_Vehicle", "UAZBUS_Vehicle_Shafts", "UAZBUS_SAEVehicle",
+                "mrole_VehicleFull", "mrole_VehicleFull_Shafts"];
+            const code = names.indexOf(model);
             check(code >= 0);
             const size = wasm.truck_vehicle_add(code, ...vehicleMotion(options));
-            check(size === [19, 3, 4, 4][code]);
+            const duro = code === 0, kraz = code === 2, rear = /^L?MTV/.test(model);
+            check(size === (duro ? 19 : kraz || rear ? 4 : 3));
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];
             refreshTrain();
-            const truck = data[size - 1], axles = [2, 2, 6, 3][code];
+            const truck = data[size - 1];
+            const axles = kraz ? 6 : model.startsWith("mrole") ? 4 : /^(MTV|Kraz)/.test(model) ? 3 : 2;
+            const spring = d => ({ length: d[0], deformation: d[1], force: d[2] });
+            const shock = d => ({ length: d[0], velocity: d[1], force: d[2] });
             return {
                 chassis: data[1],
-                stabilizer: code === 0 ? { bodies: data.slice(2, 8), joints: data.slice(8, 18) } : null,
-                trailerChassis: code === 2 ? data[2] : null,
-                rearChassis: code === 3 ? data[2] : null,
+                stabilizer: duro ? {
+                    bodies: data.slice(2, 8),
+                    joints: data.slice(8, 18),
+                    // The cylinders of Duro_Vehicle::AddVisualizationLink: { body, ends: [p, q], radius, color } in body
+                    // axes (m), arm and pin of the left and right rocker, then the front and rear rods.
+                    links() {
+                        const n = wasm.truck_stabilizer_links(truck);
+                        check(n === 88);
+                        const d = Array.from(geometryResult(wasm, n));
+                        return Array.from({ length: 8 }, (_, i) => {
+                            const [body, ...v] = d.slice(11 * i, 11 * i + 11);
+                            return { body, ends: [v.slice(0, 3), v.slice(3, 6)], radius: v[6], color: v.slice(7) };
+                        });
+                    },
+                } : null,
+                trailerChassis: kraz ? data[2] : null,
+                rearChassis: rear ? data[2] : null,
+                axle(axle) {
+                    check(Number.isInteger(axle) && axle >= 0 && axle < axles);
+                    const n = wasm.truck_axle(truck, axle);
+                    check(n === 4);
+                    const d = Array.from(geometryResult(wasm, n));
+                    return { spindles: d.slice(0, 2), shafts: d.slice(2) };
+                },
                 suspension(axle, side) {
                     check(Number.isInteger(axle) && axle >= 0 && axle < axles && (side === 0 || side === 1));
                     const n = wasm.truck_suspension_query(truck, axle, side);
@@ -13686,6 +13719,27 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     return {
                         springLength: d[0], springDeformation: d[1], springForce: d[2],
                         shockLength: d[3], shockVelocity: d[4], shockForce: d[5],
+                    };
+                },
+                debugLog({ springs = true, shocks = true, constraints = true } = {}) {
+                    check([springs, shocks, constraints].every(b => typeof b === "boolean"));
+                    const n = wasm.truck_debug_log(truck, (springs ? 1 : 0) + (shocks ? 2 : 0) + (constraints ? 4 : 0));
+                    check(n >= 0);
+                    const labels = n > 0 ? pathString(wasm, n).split("\n") : [];
+                    const d = Array.from(geometryResult(wasm, geometryResult(wasm, 1)[0]));
+                    let at = 4, name = 0;
+                    const take = count => d.slice(at, at += count);
+                    const pairs = (count, read) => Array.from({ length: count }, () => [read(take(3)), read(take(3))]);
+                    return {
+                        springs: pairs(d[1], spring),
+                        shocks: pairs(d[2], shock),
+                        constraints: Array.from({ length: d[3] }, () => {
+                            const [index, side, count] = take(3);
+                            return { index, side: side === 2 ? null : side, joints: Array.from({ length: count }, () => {
+                                const [joint, position, rotation] = take(3);
+                                return { name: labels[name++], joint, position, rotation };
+                            }) };
+                        }),
                     };
                 },
             };
@@ -36972,6 +37026,26 @@ export async function createVehicleModels(source) {
             if (n < 0) throw new RangeError(`no tire plots: ${name}`);
             const [path, script] = pathString(wasm, n).split("\0");
             return { path, script };
+        },
+        // LogHardpointLocations of a truck vehicle class of addTruckVehicle (not "Kraz"): per logged axle its index and
+        // points { SPINDLE: [x, y, z], ... } of the left side in m (inches for mrole_VehicleFull and Kraz_tractor, as the
+        // C++ calls ask for). The compiled toe-bar templates print the tie rod and draglink points under the names of
+        // their neighbours; compiledQuirks returns those names.
+        truckHardpoints(name, { compiledQuirks = false } = {}) {
+            check(typeof wasm.truck_hardpoints === "function" && typeof compiledQuirks === "boolean");
+            check(typeof name === "string" && name.length > 0 && name.length <= 64);
+            writeBytes(wasm, encoder.encode(name));
+            const n = wasm.truck_hardpoints(compiledQuirks);
+            if (n < 0) throw new RangeError(`no hardpoint log: ${name}`);
+            const names = pathString(wasm, n).split("\n");
+            const d = Array.from(geometryResult(wasm, 1 + 4 * names.length));
+            const axles = [];
+            names.forEach((point, i) => {
+                const axle = d[1 + 4 * i];
+                if (axles.at(-1)?.axle !== axle) axles.push({ axle, points: {} });
+                axles.at(-1).points[point] = d.slice(2 + 4 * i, 5 + 4 * i);
+            });
+            return axles;
         },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
         // pressure in Pa, and the description with that file.
