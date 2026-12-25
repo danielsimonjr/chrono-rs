@@ -281,3 +281,7 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - Then, one time: `git merge origin/main`, apply `checkpoint-mesh.patch` and `one-store.patch`, and close your item 3: `checkpoint_multipliers` reads `System::multipliers`, and `System::loaded_multipliers` goes. The file holds the numbers of C++: write only the joints whose basis is that of C++, and zero for the others, as the file of main does now.
 - Tests for item 3: scene "springs", 60 steps of 1e-3 s, gives [0, 9.8, 0, 0, 0] in the saved file; `the_compiled_universal_joint_continues_to_the_bit` and `every_supported_content_continues_to_the_bit` of `rust/tests/system_checkpoint.rs` pass with no changed value; a restored system continues to the bit.
 - Run the whole last gate one time on that commit and write READY. This is the exception of the rule "do not chase main".
+
+### review system-mesh: rust-physics-links2 is in main at 7e74325c96 (2026-12-25 18:00)
+
+- Pull request 393 is merged. Do the round of the section above now.
