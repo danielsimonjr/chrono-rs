@@ -13,7 +13,10 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Quat, Vec3},
-    shell_reissner::{Elasticity, Element, Error, Layer, Material, Mesh, Node},
+    shell_reissner::{
+        Elasticity, Element, Error, InternalData, Layer, Material, Mesh, Node, Plasticity,
+        StressCap, RETURN_ITERATIONS, RETURN_TOLERANCE,
+    },
 };
 use std::cell::RefCell;
 
@@ -168,6 +171,72 @@ pub extern "C" fn reissner_material(kind: u32) -> usize {
     out.extend(flat(&m.stiffness(z_inf, z_sup, angle)));
     out.extend(m.damping_stress(&rate, z_inf, z_sup, angle));
     out.extend(flat(&m.damping_matrix(z_inf, z_sup, angle)));
+    publish(out)
+}
+
+/// `ChMaterialShellReissner` with the plasticity [StressCap] (`SetPlasticity`).
+/// Input: parameters `p` (8), density, damping, `z_inf`, `z_sup`, angle,
+/// yield norm, hardening, `has_data` (0 or 1), accumulated flow, strain (12),
+/// then the matrix for kind 3. Output: stress (12), `has_data`, the updated
+/// accumulated flow, the plastic flag of `ComputeStressWithReturnMapping`
+/// (0 without data), the tangent (144), then the accumulated flow of
+/// `CreatePlasticityData`, `nr_yeld_tolerance` and `nr_yeld_maxiters`.
+#[no_mangle]
+pub extern "C" fn reissner_plastic(kind: u32) -> usize {
+    let values = input();
+    let mut data = values.as_slice();
+    let (Some(head), Some(strain)) = (take(&mut data, 17), take(&mut data, 12)) else {
+        return 0;
+    };
+    let (p, rest) = head.split_at(8);
+    let has_data = match rest[7] {
+        0. => false,
+        1. => true,
+        _ => return 0,
+    };
+    let (Ok(m), Some(cap)) = (
+        material(f64::from(kind), p, rest[0], rest[1], &mut data),
+        StressCap::new(rest[5], rest[6]),
+    ) else {
+        return 0;
+    };
+    let Ok(strain) = <[f64; 12]>::try_from(strain) else {
+        return 0;
+    };
+    let (z_inf, z_sup, angle) = (rest[2], rest[3], rest[4]);
+    let point = InternalData {
+        accumulated: rest[8],
+    };
+    if !data.is_empty() || !point.accumulated.is_finite() {
+        return 0;
+    }
+    let state = has_data.then_some(&point);
+    let Ok((stress, updated)) = m.stress_with(Some(&cap), &strain, state, z_inf, z_sup, angle)
+    else {
+        return 0;
+    };
+    let plastic = match state {
+        Some(d) => match cap.return_mapping(m.elasticity(), &strain, d, z_inf, z_sup, angle) {
+            Ok((_, _, flag)) => flag,
+            Err(_) => return 0,
+        },
+        None => false,
+    };
+    let Ok(k) = m.stiffness_with(Some(&cap), &strain, state, z_inf, z_sup, angle) else {
+        return 0;
+    };
+    let mut out = stress.to_vec();
+    out.extend([
+        f64::from(u8::from(has_data)),
+        updated.map_or(0., |d| d.accumulated),
+        f64::from(u8::from(plastic)),
+    ]);
+    out.extend(flat(&k));
+    out.extend([
+        cap.create_data().accumulated,
+        RETURN_TOLERANCE,
+        RETURN_ITERATIONS as f64,
+    ]);
     publish(out)
 }
 

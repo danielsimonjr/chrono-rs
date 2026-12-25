@@ -95,6 +95,71 @@ pub fn finite_difference_tangent<P: Plasticity + ?Sized>(
     }
 }
 
+/// A stress cap: the elastic stress 12-vector is scaled back to the length
+/// `yield_norm (1 + hardening acc)` when it is longer, and the accumulated
+/// flow grows by the relative excess. Chrono derives no concrete model from
+/// `ChPlasticityReissner`; this is the model that the generator
+/// fea-reissner-plastic.sh derives, so that the plasticity dispatch can be
+/// replayed. Units: N/m for the membrane and N for the bending entries mixed
+/// in one norm, as in that model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StressCap {
+    yield_norm: f64,
+    hardening: f64,
+}
+
+impl StressCap {
+    /// `None` unless `yield_norm` is positive and `hardening` is not
+    /// negative, both finite.
+    pub fn new(yield_norm: f64, hardening: f64) -> Option<Self> {
+        let ok =
+            yield_norm.is_finite() && yield_norm > 0. && hardening.is_finite() && hardening >= 0.;
+        ok.then_some(Self {
+            yield_norm,
+            hardening,
+        })
+    }
+
+    /// The norm at which a layer with no accumulated flow yields.
+    pub fn yield_norm(&self) -> f64 {
+        self.yield_norm
+    }
+
+    /// The linear hardening of the limit per unit accumulated flow.
+    pub fn hardening(&self) -> f64 {
+        self.hardening
+    }
+}
+
+impl Plasticity for StressCap {
+    fn return_mapping(
+        &self,
+        elasticity: &Elasticity,
+        strain: &Strain12,
+        data: &InternalData,
+        z_inf: f64,
+        z_sup: f64,
+        angle: f64,
+    ) -> Result<(Strain12, InternalData, bool), Error> {
+        let s = elasticity.stress(strain, z_inf, z_sup, angle);
+        let length2 = |v: &[f64]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        let norm =
+            (length2(&s[0..3]) + length2(&s[3..6]) + length2(&s[6..9]) + length2(&s[9..12])).sqrt();
+        let limit = self.yield_norm * (1.0 + self.hardening * data.accumulated);
+        if !(norm.is_finite() && limit.is_finite()) {
+            return Err(Error::NumericalFailure);
+        }
+        if norm <= limit {
+            return Ok((s, *data, false));
+        }
+        let f = limit / norm;
+        let updated = InternalData {
+            accumulated: data.accumulated + (norm - limit) / norm,
+        };
+        Ok((s.map(|v| v * f), updated, true))
+    }
+}
+
 fn finite(values: &[f64]) -> bool {
     values.iter().all(|v| v.is_finite())
 }
