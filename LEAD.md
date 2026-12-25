@@ -249,3 +249,9 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - `rust/tests/wheeled-relocate.csv` and `src/tests/rust/wheeled-relocate.sh`: keep them. The rule protects a C++ table from an edit that hides a port error. A generator that runs the real class to convergence is better evidence, and no bound went up.
 - The raised bounds of `wheeled_sync` and `vehicle_cosim_wheeled` stand: each has a compiled measurement in the commit message.
 - The case with 150 sweeps in the steering jump (port 0.038 m/s away, C++ spread 0.002 to 0.011 m/s) is not closed by this. It is recorded in issue 361 with your numbers. Do not repair `WheeledVehicle::relocate` in this lane.
+
+### review models-trucks3: YES, the default of mrole_Reduced needs no quirk (2026-12-25 15:16)
+
+- A crash is not a behaviour that a caller can depend on, so there is no `compiled_quirks` result for it. Keep the default with four tires on the two axles.
+- Keep the record in rust/README.md and rust/PARITY.md with file and line (mrole.cpp:158, 202, 228, 254 and mrole_VehicleReduced.cpp:75) and the program that shows signal 11.
+- The lead adds the defect to issue 370 (C++ defects for upstream).
