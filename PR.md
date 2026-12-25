@@ -1,6 +1,6 @@
 # Port the remaining classes and shaders of Chrono::Sensor to Rust
 
-This change ports the open items of `src/chrono_sensor`. The audit had 151 open rows in this folder. Now it has none: 113 rows name a Rust item, a JavaScript item and a test, and 38 rows are "n/a" with a reason. Six more rows of `ChMetalRTScene.h` change from "n/a" to ported.
+This change ports the open items of `src/chrono_sensor`. The audit had 151 open rows in this folder. 113 of them now name a Rust item, a JavaScript item and a test, and 38 are "n/a" with a reason. In `ChMetalRTScene.h`, six more rows change from "n/a" to ported, and three rows change from "n/a" to open: the depth of field with a thin lens. The area stays partial for these three rows.
 
 ## Parts
 
@@ -52,6 +52,6 @@ The generators compile the C++, CUDA and Metal source text of the repository for
 - The network of the OptiX denoiser. The port has its own filter.
 - Two CUDA functions without a definition, and `m_num_keyframes`.
 - The Metal functions that have an OptiX function of the same purpose. The rows name both.
-- The thin lens of `ChMetalRTScene::SetDepthOfField`. The port has the blur filter of the physics-based camera.
+- The thin lens of `ChMetalRTScene::SetDepthOfField`. Its three rows are open. The port has only the blur filter of the physics-based camera.
 
 junior chain run: no. Independent review with a fresh context instead.
