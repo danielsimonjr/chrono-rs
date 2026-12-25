@@ -898,7 +898,8 @@ function rigidStateApi(wasm, counts) {
         // dampingMatrix = true, stiffnessMatrix = true }, { kind: "centerSpring", bodies: [b], rest, stiffness, cubic,
         // damping, rotationalStiffness, rotationalDamping } or { kind: "pairSpring", bodies: [a, b], rest, stiffness,
         // damping }. Returns Q, K, R, M, the residual, Mv, Md and the lumping error in a system of w.length
-        // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ.
+        // coordinates, the KRM block and the state incremented by dw, after ComputeJacobian and ComputeQ. compiledQuirks
+        // keeps the perturbed Q in qAfterJacobian and the force rows of an inertia load in body axes, as the compiled class.
         loadCustomHooks(load, { w, dw, factors = [1, 1, 1, 1, 1, 1], compiledQuirks = false }) {
             const record = loadRecord(load);
             check(Array.isArray(w) && Array.isArray(dw) && factors?.length === 6 && typeof compiledQuirks === "boolean");
@@ -918,7 +919,8 @@ function rigidStateApi(wasm, counts) {
         // ChLoadContainer::Add of a custom load on one or two bodies of this world (System::add_custom_load): kind
         // inertia (ChLoadBodyInertia), centerSpring or pairSpring with the parameters of loadCustomHooks. Each step
         // applies its Q and puts M + dt R + dt^2 K in the system matrix. compiledQuirks leaves Q at the last forward
-        // difference, as the compiled ChLoadCustom::ComputeJacobian.
+        // difference, as the compiled ChLoadCustom::ComputeJacobian, and loads the body-axes force of an inertia load as a
+        // world force, as the compiled ChLoadBodyInertia.
         addCustomLoad({ kind, bodies, ...p }, { compiledQuirks = false } = {}) {
             check(Array.isArray(bodies) && (bodies.length === 1 || bodies.length === 2) &&
                 typeof compiledQuirks === "boolean");

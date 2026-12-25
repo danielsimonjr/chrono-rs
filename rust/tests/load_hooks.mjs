@@ -38,7 +38,9 @@ const w = Array.from({ length: 12 }, (_, i) => 0.1 * i - 0.4);
 loads.forEach((load, id) => {
     const nw = 6 * load.bodies.length;
     const dw = Array.from({ length: nw }, (_, i) => 0.01 * (i + 1) * (i % 2 ? -1 : 1));
-    const h = world.loadCustomHooks(load, { w, dw, factors: [0.7, 0.3, 0.5, 0.9, -0.4, 1.3] });
+    // The table holds the body-axes force rows of the compiled inertia loads (ChLoadsBody.cpp:221-227).
+    const h = world.loadCustomHooks(load, { w, dw, factors: [0.7, 0.3, 0.5, 0.9, -0.4, 1.3],
+        compiledQuirks: load.kind === "inertia" });
     assert.deepEqual([h.numCoordsPosLevel, h.numCoordsVelLevel, h.numFieldCoords, +h.stiff], row(id, 0));
     close(h.x, row(id, 11), 0, `load ${id} x`);
     close(h.w, row(id, 12), 0, `load ${id} w`);
@@ -52,12 +54,29 @@ loads.forEach((load, id) => {
     close(h.krm, row(id, 8), TOL, `load ${id} KRM`);
     close(h.increment, row(id, 9), TOL, `load ${id} increment`);
 });
+const compiled = world.loadContainerHooks(loads, { w, factors: [0.7, 0.3, 0.5], compiledQuirks: true });
+close(compiled.residualF, row(9, 5), TOL, "container F");
+close(compiled.residualMv, row(9, 6), TOL, "container Mv");
+close([...compiled.lumpedMass, compiled.lumpingError], row(9, 7), TOL, "container Md");
+// The default inertia load turns its force rows to world axes: the Q of body 0 differs from the compiled one by the
+// rotation of the body, and its torque does not.
+{
+    const options = { w, dw: Array(6).fill(0) };
+    const [turned, plain] = [false, true].map(compiledQuirks => world.loadCustomHooks(loads[0], { ...options, compiledQuirks }).q);
+    const [q0, ...qv] = body(0).x.slice(3), cross = (a, b) => [0, 1, 2].map(i => {
+        const [j, k] = [(i + 1) % 3, (i + 2) % 3];
+        return a[j] * b[k] - a[k] * b[j];
+    });
+    const f = plain.slice(0, 3), t = cross(qv, f).map(v => 2 * v), u = cross(qv, t);
+    close(turned, [...f.map((v, i) => v + q0 * t[i] + u[i]), ...plain.slice(3)], 1e-14, "default inertia Q");
+    assert.ok(Math.max(...f.map((v, i) => Math.abs(v - turned[i]))) > 1e-3);
+}
 const c = world.loadContainerHooks(loads, { w, factors: [0.7, 0.3, 0.5] });
-close(c.residualF, row(9, 5), TOL, "container F");
-close(c.residualMv, row(9, 6), TOL, "container Mv");
-close(c.lumpedMass, row(9, 7).slice(0, 12), TOL, "container Md");
 // The sum of the lumping errors of the loads; the C++ container keeps the last one (0).
-assert.ok(Math.abs(c.lumpingError - [0, 1, 2, 3].reduce((s, id) => s + row(id, 7)[12], 0)) < 1e-15);
+const single = loads.map(load => world.loadCustomHooks(load, { w, dw: Array(6 * load.bodies.length).fill(0),
+    factors: [0.7, 0.3, 0.5, 0.9, -0.4, 1.3] }).lumpingError);
+assert.ok(single[0] !== 0 && single[1] !== 0);
+assert.ok(Math.abs(c.lumpingError - single.reduce((s, x) => s + x, 0)) < 1e-15);
 // C++ defects, ChLoad.cpp:238-277 and :338: compiledQuirks keeps the perturbed Q of the finite differences (hook 10)
 // and the lumping error of the last load.
 close(world.loadCustomHooks(loads[2], { w, dw: Array(6).fill(0), factors: [1, 1, 1, 1, 1, 1] }).qAfterJacobian, row(2, 1), TOL, "Q");

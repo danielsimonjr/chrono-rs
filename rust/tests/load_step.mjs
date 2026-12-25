@@ -29,7 +29,7 @@ function scene(variant, start) {
         for (const [k, b] of [b0, b1].entries()) setState(w, b, start.slice(3 + 19 * k, 22 + 19 * k));
         if (variant !== 2) {
             assert.equal(w.addCustomLoad({ kind: "inertia", bodies: [b0], offset: [0.05, -0.1, 0.2], mass: 0.7,
-                inertiaXX: [0.02, 0.03, 0.04], inertiaXY: [0.002, -0.001, 0.003] }), 0);
+                inertiaXX: [0.02, 0.03, 0.04], inertiaXY: [0.002, -0.001, 0.003] }, { compiledQuirks: true }), 0);
         }
         if (variant === 0) w.addCustomLoad({ kind: "inertia", bodies: [b2], offset: [0.1, 0, 0], mass: 3,
             inertiaXX: [1, 1, 1] });

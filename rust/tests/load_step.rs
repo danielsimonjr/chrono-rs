@@ -82,13 +82,15 @@ fn scene(variant: usize, start: &[f64]) -> System {
     world.add_body(b1);
     world.add_body(b2);
     if variant != 2 {
-        let inertia = BodyInertiaLoad::new(
+        // The compiled inertia load takes its body-axes terms as world ones.
+        let mut inertia = BodyInertiaLoad::new(
             Vec3::new(0.05, -0.1, 0.2),
             0.7,
             Vec3::new(0.02, 0.03, 0.04),
             Vec3::new(0.002, -0.001, 0.003),
         )
         .unwrap();
+        inertia.compiled_quirks = true;
         let load = custom(&world, &[0], Box::new(inertia), false);
         assert_eq!(world.add_custom_load(&[0], load), Some(0));
     }
@@ -238,4 +240,65 @@ fn custom_loads_are_refused_with_the_system_unchanged() {
     // A body that a custom load uses stays in the system, as for the other loads.
     assert!(!world.remove_body(0));
     assert!(world.body(0).is_some());
+}
+
+/// ChLoadBodyInertia on a body turned by `q`, in a scene turned with it, for a step of `dt` without gravity: the linear
+/// and angular acceleration over the step, turned back to the axes of the scene.
+fn turned(q: Quat, dt: f64, set: impl Fn(&mut BodyInertiaLoad)) -> [Vec3; 2] {
+    let mut world = System::new(Vec3::ZERO);
+    let mut body = Body::new(2., Vec3::ZERO).unwrap();
+    body.inertia = Vec3::new(0.1, 0.2, 0.3);
+    body.orientation = q * start();
+    (body.velocity, body.angular_velocity) = (q.rotate(V0), q.rotate(W0));
+    body.acceleration = q.rotate(Vec3::new(3., -1., 2.));
+    body.angular_acceleration = q.rotate(Vec3::new(-4., 5., 1.));
+    world.add_body(body);
+    let xx = Vec3::new(0.02, 0.03, 0.04);
+    let mut inertia = BodyInertiaLoad::new(OFFSET, 0.7, xx, Vec3::ZERO).unwrap();
+    set(&mut inertia);
+    let load = custom(&world, &[0], Box::new(inertia), false);
+    world.add_custom_load(&[0], load).unwrap();
+    world.step(dt).unwrap();
+    let b = &world.bodies()[0];
+    let back = |x: Vec3| q.conjugate().rotate(x);
+    [back(b.velocity) - V0, back(b.angular_velocity) - W0].map(|d| d / dt)
+}
+
+const V0: Vec3 = Vec3::new(0.4, -0.3, 0.2);
+const W0: Vec3 = Vec3::new(1.2, -0.7, 2.5);
+const OFFSET: Vec3 = Vec3::new(0.05, -0.1, 0.2);
+
+fn start() -> Quat {
+    Quat::from_axis_angle(Vec3::new(1., 2., -1.), 0.8)
+}
+
+/// The added mass moves with the body, so a rotation of the whole scene rotates its motion. The compiled class fails
+/// this, because it loads body-axes forces as world forces (ChLoadsBody.cpp:221-227).
+#[test]
+fn the_inertia_load_does_not_depend_on_the_world_axes() {
+    let q = Quat::from_axis_angle(Vec3::new(0.3, -1., 0.5), 1.1);
+    let gap = |quirks| {
+        let run = |q| turned(q, 0.01, |load| load.compiled_quirks = quirks);
+        let ([a, al], [b, bl]) = (run(Quat::IDENTITY), run(q));
+        (a - b).norm().max((al - bl).norm())
+    };
+    // Differences of velocities near 3 over 0.01 s: a rounding noise of 1e-13.
+    assert!(gap(false) < 1e-11, "{}", gap(false));
+    assert!(gap(true) > 0.1, "{}", gap(true));
+}
+
+/// Without gravity the center of mass of the body and of the offset mass has no acceleration. The damping matrix is
+/// off: the linearized step takes the terms of `R` at the new velocity beside the `Q` at the old one.
+#[test]
+fn the_offset_mass_keeps_the_linear_momentum() {
+    let sum = |quirks| {
+        let [a, al] = turned(Quat::IDENTITY, 1e-6, |load| {
+            (load.compiled_quirks, load.damping_matrix) = (quirks, false);
+        });
+        let c = start().rotate(OFFSET);
+        (a * 2. + (a + al.cross(c) + W0.cross(W0.cross(c))) * 0.7).norm()
+    };
+    // The step is of first order in 1e-6 s.
+    assert!(sum(false) < 1e-5, "{}", sum(false));
+    assert!(sum(true) > 0.1, "{}", sum(true));
 }
