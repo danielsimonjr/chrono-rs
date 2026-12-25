@@ -222,6 +222,10 @@ fn back_ends_differ_where_the_filters_do() {
     let first = |f: Formulas| reduce(f, &[0., 0.], [1, 1], 1, ReturnMode::First).unwrap();
     assert_eq!(first(Cuda), [1e10, 0.]);
     assert_eq!(first(Cpu), [0., 0.]);
+    // A return at the sensor itself is not a missing one.
+    let near = |mode| reduce(Cuda, &[0., 0.5], [1, 1], 1, mode).unwrap();
+    assert_eq!(near(ReturnMode::First), [0., 0.5]);
+    assert_eq!(near(ReturnMode::Dual), [0., 0.5, 0., 0.5]);
     // CUDA lets a negative range mirror the point; the other code does not.
     let noise = Noise {
         range: 10.,

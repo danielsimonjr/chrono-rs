@@ -73,6 +73,7 @@ assert.deepEqual(counts, [4, 9, 13, 13, 13, 13, 9, 3, 9, 27, 12, 12, 3, 3, 3, 3,
 const f32 = (...v) => Float32Array.from(v);
 assert.deepEqual(filters.reduceReturns(f32(0, 0), 1, 1, { mode: "first" }), f32(1e10, 0));
 assert.deepEqual(filters.reduceReturns(f32(0, 0), 1, 1, { mode: "first", formulas: "cpu" }), f32(0, 0));
+assert.deepEqual(filters.reduceReturns(f32(0, 0.5), 1, 1, { mode: "dual" }), f32(0, 0.5, 0, 0.5));
 const line = { hFov: 0, maxElevation: 0, minElevation: 0 };
 assert.deepEqual(filters.cloudFromReturns(f32(1, 0.5, 2, 0, 3, 1), 3, 1, line), f32(1, 0, 0, 0.5, 3, 0, 0, 1));
 assert.equal(filters.cloudFromReturns(f32(1, 0), 1, 1, line).length, 0);

@@ -187,8 +187,9 @@ impl Formulas {
     }
 }
 
+// A return at the range zero has an intensity and stays, as in the kernels.
 fn missing(hit: &mut Return, axis: Vec3) {
-    if hit.range == 0. {
+    if hit.range == 0. && hit.intensity == 0. {
         hit.range = FAR;
         hit.point = axis * FAR;
     }
