@@ -122,6 +122,7 @@ impl StrutSpec {
                 (self.tierod[0] - self.tierod[1]).norm(),
             ])
             && self.tierod_body.is_none_or(TierodSpec::valid_body)
+            && self.tierod_bushing.is_none_or(PivotSpec::valid)
             && self.lower.valid()
             && self.camber.is_finite()
             && self.toe.is_finite()

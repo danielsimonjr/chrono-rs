@@ -188,6 +188,12 @@ fn rejects_malformed_or_unsupported_links_without_side_effects() {
             "\"Tierod\":\n  {",
             "\"Tierod\":{\"Mass\":1,\"Radius\":0.01,\"Inertia\":[1,1,1],\"Bushing Data\":{},",
         ),
+        // Bushing coefficients are not negative, and an unknown key is refused.
+        GENERIC.replace(
+            "\"Tierod\":\n  {",
+            r#""Tierod":{"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1},"#,
+        ),
+        GENERIC.replace("\"Tierod\":\n  {", r#""Tierod":{"Spare":1,"#),
     ] {
         assert_ne!(bad, GENERIC);
         assert!(MultiLinkSpec::from_json(&bad).is_none());

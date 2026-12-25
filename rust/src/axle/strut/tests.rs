@@ -51,6 +51,12 @@ fn generic_strut_and_unsupported_variants() {
             "[-0.300, 0.520, -0.059]",
             r#"[0,0,0],"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{}"#,
         ),
+        // Bushing coefficients are not negative, and an unknown key is refused.
+        GENERIC.replace(
+            "[-0.300, 0.520, -0.059]",
+            r#"[0,0,0],"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1}"#,
+        ),
+        GENERIC.replace("[-0.300, 0.520, -0.059]", r#"[0,0,0],"Spare":1"#),
     ] {
         assert!(StrutSpec::from_json(&invalid).is_none(), "{invalid}");
     }

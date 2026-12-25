@@ -1,7 +1,7 @@
 //! MultiLink::Create, with diagonal centroidal inertias and tie rods that are distance constraints or bodies.
 use super::{MultiLinkRod, MultiLinkSpec};
 use crate::{
-    axle::{positive, ControlArm, Element, Spindle, TierodSpec, Upright},
+    axle::{positive, ControlArm, Element, PivotSpec, Spindle, TierodSpec, Upright},
     math::Vec3,
     tsda::ForceLaw,
     vehicle_json::Object,
@@ -109,6 +109,7 @@ impl MultiLinkSpec {
             && self.upper.bushing.is_none()
             && self.upper.valid()
             && self.tierod_body.is_none_or(TierodSpec::valid_body)
+            && self.tierod_bushing.is_none_or(PivotSpec::valid)
             && self.lateral.valid(self.trailing.upright)
             && self.trailing.valid(self.spring.arm)
             && self.spring.valid()

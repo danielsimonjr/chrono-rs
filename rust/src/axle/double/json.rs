@@ -159,6 +159,17 @@ impl TierodSpec {
     pub(in crate::axle) fn body_from_object(
         part: &Object,
     ) -> Option<(Option<Self>, Option<PivotSpec>)> {
+        if !part.only_keys(&[
+            "Mass",
+            "Radius",
+            "Inertia",
+            "Bushing Data",
+            "Location Chassis",
+            "Location Upright",
+            "Location Knuckle",
+        ]) {
+            return None;
+        }
         if !part.contains("Mass") {
             return Some((None, None));
         }
@@ -316,6 +327,7 @@ impl DoubleSpec {
             && self.upright.valid()
             && valid_tensor(self.upright.inertia, self.upright_products)
             && self.tierod_body.is_none_or(TierodSpec::valid_body)
+            && self.tierod_bushing.is_none_or(PivotSpec::valid)
             && self.upper.valid()
             && self.lower.valid()
             && self.spring.valid()
@@ -487,6 +499,10 @@ mod tests {
                 r#""Lower Control Arm": {"Bushing Data":{},"#,
             ),
             BUSHINGS.replace(r#""Tierod": {"#, r#""Tierod": {"Bushing Data":{},"#),
+            BUSHINGS.replace(
+                r#""Tierod": {"#,
+                r#""Tierod": {"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1},"#,
+            ),
             BUSHINGS.replace(r#""Upright": {"#, r#""Upright": {"Bushing Data":{},"#),
             BUSHINGS.replace(
                 r#""Bushing Data": {"#,

@@ -181,6 +181,12 @@ fn unsupported_parts_and_invalid_pivots_are_rejected_atomically() {
             r#""Tierod": {"#,
             r#""Tierod": {"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{},"#,
         ),
+        // Bushing coefficients are not negative, and an unknown key is refused.
+        FRONT.replace(
+            r#""Tierod": {"#,
+            r#""Tierod": {"Mass":1,"Radius":0.01,"Inertia":[1,1,1],"Bushing Data":{"Stiffness Linear":-1,"Damping Linear":1,"Stiffness Rotational":1,"Damping Rotational":1},"#,
+        ),
+        FRONT.replace(r#""Tierod": {"#, r#""Tierod": {"Spare":1,"#),
     ] {
         assert!(SingleSpec::from_json(&text).is_none(), "{text}");
     }
