@@ -66,8 +66,8 @@ pub use drive::{
 };
 pub use idler::{CarrierPose, Idler, Tensioner};
 pub use inertia::PartInertia;
-pub(crate) use materials::material_data;
 pub use materials::TrackMaterials;
+pub(crate) use materials::{material_data, set_body_material};
 pub use rig_dynamics::{RigDynamics, VEHICLE_BB_ITERATIONS};
 pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};

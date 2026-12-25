@@ -39244,7 +39244,8 @@ function trackedFields(wasm, name, options) {
     }
     if (chassisHulls !== undefined) {
         check(typeof chassisHulls === "string" && chassisHulls.length > 0 && chassisHulls.length <= 1 << 18);
-        fields.push(`${fields.pop()}\u0001${chassisHulls}`);
+        check(!/[\0\u0001]/.test(chassisHulls));
+        fields.push(`hulls=${chassisHulls}`);
     }
     return fields;
 }
@@ -39404,7 +39405,8 @@ export async function createVehicleModels(source) {
         // roller, trackShoe } each "none" (the default), "primitives", "mesh" or "collision". Returns
         // [{ side, kind, index, shape }] with the body codes of trackedModel and the shapes of trackedPartVisuals,
         // those of the chassis in its reference frame. "mesh" names a file that data/vehicle lacks for the double-pin
-        // shoe and the Marder shoe.
+        // shoe and the Marder shoe. "collision" shows the collision shapes of the chassis or else its mesh file; with
+        // compiledQuirks no hulls, and nothing for a chassis without collision shapes.
         trackedModelVisuals(name, options = {}, visualization = {}) {
             check(typeof wasm.vehicle_model_tracked_visuals === "function");
             check(visualization && typeof visualization === "object");

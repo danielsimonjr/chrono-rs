@@ -7,14 +7,17 @@
 //! quaternion components (copied parameters and a file of decimal numbers); materials, counts and masks exactly.
 use chrono_rs::{
     collision::ShapeGeometry,
-    driveline::track::DoublePinTopology,
+    driveline::track::{DoublePinTopology, VisualShape},
     geometry::Contact,
+    joints::Solver,
     math::Vec3,
+    mbs_yaml::utils::VisualizationType,
     physics::{
         contact_material::{ContactMaterial, ContactMaterialData, ContactMethod},
         Hit, System,
     },
     vehicle_models::{
+        tracked::ModelShape,
         tracked_model::{TrackShoeType, TrackedModel, TrackedModelError, MAX_HULLS_TEXT},
         wrapper::ChassisCollision,
     },
@@ -116,7 +119,7 @@ fn contact_setup_matches_the_compiled_wrappers() {
         assert!((x - y).abs() <= TOLERANCE, "{at}: {x} against {y}");
         worst = worst.max((x - y).abs());
     };
-    let mut seen = [0; 4];
+    let mut seen = [0; 5];
     for case in 0..8 {
         let m = model(case);
         let method = m.options().contact_method;
@@ -140,7 +143,15 @@ fn contact_setup_matches_the_compiled_wrappers() {
                 f64::from(m.family_mask()),
             ]
         });
-        assert_eq!(got, head[4..], "case {case}");
+        assert_eq!(got, head[4..8], "case {case}");
+        let bb = w.bb_contact_settings().max_iterations;
+        let solver = f64::from(w.joint_solver == Solver::ChronoBb);
+        let recovery = w.max_penetration_recovery_speed().unwrap();
+        assert_eq!(
+            [solver, bb as f64, w.gravity.z, recovery],
+            head[8..],
+            "case {case}"
+        );
         for r in of(2.) {
             let at = format!("case {case} shape {}", r[2]);
             let s = &chassis.unwrap().shape_instances()[r[2] as usize];
@@ -155,6 +166,7 @@ fn contact_setup_matches_the_compiled_wrappers() {
                 near(&at, x, *y);
             }
             assert_eq!(numbers(s.shape.material().unwrap()), r[14..], "{at}");
+            assert_eq!(body_numbers(w, v.chassis_body()), r[14..], "{at} body");
             seen[2] += 1;
         }
         for r in of(3.) {
@@ -201,12 +213,80 @@ fn contact_setup_matches_the_compiled_wrappers() {
             }
             seen[1] += 1;
         }
+        // SetChassisVisualizationType(COLLISION) of the compiled class.
+        let mut quirks = m.clone();
+        quirks.set_compiled_quirks(true);
+        let drawn = collision_visuals(&quirks);
+        let boxes: Vec<_> = of(4.).filter(|r| r[2] >= 0.).collect();
+        assert_eq!(drawn.len(), boxes.len(), "case {case}");
+        for (shape, r) in drawn.iter().zip(&boxes) {
+            let ModelShape::Primitive {
+                shape: VisualShape::Box { frame, size },
+                ..
+            } = shape
+            else {
+                panic!("{shape:?}");
+            };
+            let (p, q) = (frame.position, frame.rotation);
+            let got = [size.x, size.y, size.z, p.x, p.y, p.z, q.w, q.x, q.y, q.z];
+            for (x, y) in got.into_iter().zip(&r[3..]) {
+                near(&format!("case {case} visual"), x, *y);
+            }
+        }
+        seen[4] += of(4.).count();
         // Every shape of a shoe is in the file.
         let shapes = of(1.).filter(|r| r[2] == 0. && r[3] == 7.).count();
         assert_eq!(m.contact_materials(0).unwrap().shoe.len(), shapes);
     }
     assert_eq!(seen.iter().sum::<usize>(), rows.len());
     println!("rows {seen:?}, largest error {worst:e}");
+}
+
+/// The shapes of the chassis for the type COLLISION.
+fn collision_visuals(m: &TrackedModel) -> Vec<ModelShape> {
+    let mut v = m.initialize().unwrap();
+    let i = &mut v.installed;
+    i.set_chassis_visualization_type(VisualizationType::Collision);
+    let shapes = i.visual_shapes().unwrap();
+    shapes.into_iter().map(|(_, shape)| shape).collect()
+}
+
+/// ChBodyGeometry.h:164-168: COLLISION shows the collision shapes, the hulls included, or else the mesh file.
+#[test]
+fn collision_visuals_show_the_documented_shapes() {
+    let hull = collision_visuals(&model(5));
+    let [ModelShape::Primitive {
+        shape: VisualShape::Mesh { vertices, faces },
+        ..
+    }] = &hull[..]
+    else {
+        panic!("{hull:?}");
+    };
+    // The loader stores the vertices as `float`. A closed triangle surface through points of the hull.
+    assert_eq!(faces.len(), 2 * vertices.len() - 4);
+    let text = hulls("Marder");
+    let points: Vec<Vec<f64>> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("v "))
+        .map(|l| {
+            l.split_whitespace()
+                .map(|x| f64::from(x.parse::<f32>().unwrap()))
+                .collect()
+        })
+        .collect();
+    let known = |v: &Vec3| {
+        points
+            .iter()
+            .any(|p| (v.x - p[0]).abs() + (v.y - p[1]).abs() + (v.z - p[2]).abs() < 1e-12)
+    };
+    assert!(vertices.iter().all(known));
+    assert_eq!(collision_visuals(&model(3)).len(), 12);
+    let file = "M113/meshes/Chassis.obj".to_owned();
+    let name = "Chassis".to_owned();
+    assert_eq!(
+        collision_visuals(&model(0)),
+        [ModelShape::MeshFile { file, name }]
+    );
 }
 
 /// The force of a smooth contact between a shoe and the sprocket comes from the material that the shoe shows the
@@ -239,14 +319,13 @@ fn a_smooth_contact_takes_the_sprocket_material_of_the_shoe() {
         assert_eq!(reports.len(), 1);
         reports[0].force.norm()
     };
-    // Hertz with both bodies at rest: the force goes with 1 / (1/E_a + 1/E_b) for equal Poisson ratios.
+    // Bound 1e-7, measured 1.0e-8 (the materials are `float`). Hertz with both bodies at rest: the force goes with 1 / (1/E_a + 1/E_b) for equal Poisson ratios.
     let modulus = |a: f64, b: f64| 1. / (1. / a + 1. / b);
     let expected = modulus(1e9, 1e9) / modulus(1e7, 1e9);
     let ratio = force(true) / force(false);
-    assert!(
-        (ratio - expected).abs() <= 1e-5 * expected,
-        "{ratio} {expected}"
-    );
+    let error = (ratio / expected - 1.).abs();
+    println!("force ratio error {error:e}");
+    assert!(error <= 1e-7, "{ratio} {expected}");
 }
 
 #[test]

@@ -6,7 +6,8 @@ use super::{
 };
 use crate::{
     physics::{
-        contact_material::ContactMaterialData, HertzMaterial, Material, SmcMaterial, System,
+        contact_material::{ContactMaterialData, ContactMethod},
+        Body, HertzMaterial, Material, SmcMaterial, System,
     },
     vehicle_json::Object,
 };
@@ -114,6 +115,30 @@ impl TrackAssemblyDescription {
     }
 }
 
+/// Give `body` the values of the material that `ContactMaterialData::create_material` makes: NSC takes the friction and the
+/// restitution alone.
+pub(crate) fn set_body_material(body: &mut Body, m: &ContactMaterialData, method: ContactMethod) {
+    let f = f64::from;
+    body.material = Material {
+        friction: Some(f(m.mu)),
+        restitution: Some(f(m.cr)),
+        ..Material::default()
+    };
+    if method == ContactMethod::Smc {
+        body.hertz_material = HertzMaterial {
+            young: f(m.young),
+            poisson: f(m.poisson),
+        };
+        body.smc_material = SmcMaterial {
+            kn: f(m.kn),
+            kt: f(m.kt),
+            gn: f(m.gn),
+            gt: f(m.gt),
+            ..SmcMaterial::default()
+        };
+    }
+}
+
 impl TrackAssembly {
     /// The values of `ChContactMaterialSMC` on the bodies, with the choice of material of
     /// [TrackAssembly::set_materials]. A contact of a shoe with the sprocket takes
@@ -140,24 +165,7 @@ impl TrackAssembly {
             link,
         };
         self.each_material(&parts, |id, m| {
-            let body = world.body_mut(id)?;
-            let f = f64::from;
-            body.material = Material {
-                friction: Some(f(m.mu)),
-                restitution: Some(f(m.cr)),
-                ..Material::default()
-            };
-            body.hertz_material = HertzMaterial {
-                young: f(m.young),
-                poisson: f(m.poisson),
-            };
-            body.smc_material = SmcMaterial {
-                kn: f(m.kn),
-                kt: f(m.kt),
-                gn: f(m.gn),
-                gt: f(m.gt),
-                ..SmcMaterial::default()
-            };
+            set_body_material(world.body_mut(id)?, &m, ContactMethod::Smc);
             Some(())
         })
     }

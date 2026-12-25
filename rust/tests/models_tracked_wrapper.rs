@@ -596,6 +596,8 @@ fn visual_case(vehicle: usize, run: usize) -> TrackedVehicle {
         assert!(m.set_double_pin_track_shoe_type(DoublePinTopology::TwoConnectors));
         assert!(m.set_track_bushings(true));
     }
+    // The compiled class shows nothing for a chassis without collision shapes.
+    m.set_compiled_quirks(true);
     let mut v = m.initialize().unwrap();
     let types = [
         VisualizationType::None,

@@ -387,7 +387,8 @@ fn pick(numbers: &[f64], n: usize) -> Option<usize> {
 /// wrapper (`M113`, `Marder`) named in the NUL-separated INPUT with its
 /// options and `Initialize` it in a system of its own. INPUT: the name, then
 /// `key=value` options, each at most once: `contact` (0 NSC, 1 SMC), `fixed`
-/// (0, 1), `collision` (0 none, 1 primitives, 2 hulls, 3 mesh), `brake` (0
+/// (0, 1), `collision` (0 none, 1 primitives, 2 hulls, 3 mesh), `hulls` (the
+/// text of the Wavefront file of the chassis hulls), `brake` (0
 /// simple, 1 shafts), `shoe` (0 single pin, 1 double pin, 2 band bushing, 3
 /// band ANCF), `connectors` (0 one, 1 two double-pin connectors), `driveline`
 /// (0 BDS, 1 simple), `engine` (0 shafts, 1 simple map, 2 simple),
@@ -469,9 +470,7 @@ pub extern "C" fn vehicle_model_tracked_belt(side: u32) -> usize {
 
 /// The contact setup that `Initialize` of the tracked wrapper of INPUT makes
 /// ([crate::vehicle_models::tracked_model::TrackedModel::chassis_collision_model]
-/// and `contact_materials`), with the options of [vehicle_model_tracked] and
-/// behind them, after a byte 1, the text of the Wavefront file of the chassis
-/// hulls. DATA receives the contact method (0 NSC, 1 SMC) and the shape count,
+/// and `contact_materials`), with the options of [vehicle_model_tracked]. DATA receives the contact method (0 NSC, 1 SMC) and the shape count,
 /// the family (-1 without a model), the family group and the mask of the
 /// chassis; per shape its type (0 box, 1 convex hull), side lengths (m; 0 for a
 /// hull), position (m), rotation e0 e1 e2 e3, material, point count and
@@ -669,12 +668,17 @@ pub(super) fn read_tracked(
         "visRoller",
         "visTrackShoe",
     ];
-    // A Wavefront file with the hulls of the chassis can follow the options.
-    let (options, hulls) = match text.split_once('\u{1}') {
-        Some((options, hulls)) => (options, Some(hulls)),
-        None => (text, None),
-    };
-    let (name, fields) = read_options(options)?;
+    // The Wavefront file with the hulls of the chassis is a text option.
+    let (texts, options): (Vec<_>, Vec<_>) = text
+        .split('\0')
+        .take(64)
+        .partition(|field| field.starts_with("hulls="));
+    if texts.len() > 1 {
+        return None;
+    }
+    let hulls = texts.first().and_then(|field| field.strip_prefix("hulls="));
+    let options = options.join("\0");
+    let (name, fields) = read_options(&options)?;
     let mut model = TrackedModel::new(name)?;
     if hulls.is_some_and(|obj| !model.set_chassis_hulls(obj)) {
         return None;

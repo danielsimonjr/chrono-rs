@@ -43,12 +43,13 @@ use super::{
 pub use crate::driveline::track::{AncfElementType, MAX_ANCF_ELEMENTS};
 use crate::{
     chassis::Chassis,
-    collision::{CollisionModel, ModelDefaults},
+    collision::{CollisionModel, ModelDefaults, ShapeGeometry},
     coupled::Couplings,
     driveline::track::{
-        AncfBelt, AncfContact, BandWeb, DoublePinTopology, TrackAssembly, TrackAssemblyDescription,
-        TrackDriveline, TrackMaterials, TrackShoe, TrackedVehicleDescription, TrackedVehicleParts,
-        VisualSelection, VisualShape, VEHICLE_BB_ITERATIONS,
+        set_body_material, AncfBelt, AncfContact, BandWeb, DoublePinTopology, TrackAssembly,
+        TrackAssemblyDescription, TrackDriveline, TrackMaterials, TrackShoe,
+        TrackedVehicleDescription, TrackedVehicleParts, VisualSelection, VisualShape,
+        VEHICLE_BB_ITERATIONS,
     },
     joints::Solver,
     math::{Frame, Quat, Vec3},
@@ -58,6 +59,7 @@ use crate::{
         BbContactSettings, Nsc, Smc, System,
     },
     shaft::{checkpoint::Train, Shaft},
+    surface::HullPoints,
     utils::body_geometry::{BodyGeometry, BoxShape, ConvexHullsShape},
 };
 
@@ -771,6 +773,9 @@ impl TrackedModel {
             .ok_or(invalid)?;
         let body = w.body_mut(chassis.body).ok_or(invalid)?;
         body.velocity = o.init_position.rotation.rotate(o.init_fwd_vel * Vec3::X);
+        if chassis_collision.is_some() {
+            set_body_material(body, &ContactMaterialData::default(), method);
+        }
         // TrackAssembly::install places the parts in the frame of the chassis
         // body, its centre of mass: shift the locations of the reference frame
         // by the centre of mass, whose axes are those of the reference frame.
@@ -815,6 +820,7 @@ impl TrackedModel {
             vehicle,
             chassis,
             chassis_collision,
+            compiled_quirks: self.compiled_quirks,
             tracks: [left, right],
             gyration: o.gyration,
             aerodynamic_drag: o.aerodynamic_drag,
@@ -836,6 +842,8 @@ pub struct InstalledTracked {
     /// ([TrackedModel::chassis_collision_model]). As for the shoes and the
     /// wheels, the body itself has no shapes: the caller gives the contacts.
     pub chassis_collision: Option<CollisionModel>,
+    /// [TrackedModel::set_compiled_quirks].
+    pub compiled_quirks: bool,
     /// The left and right track assemblies.
     pub tracks: [TrackAssembly; 2],
     /// `SetGyrationMode` of the driveline.
@@ -933,6 +941,12 @@ impl InstalledTracked {
     /// the right: sprocket, idler carrier, idler wheel, suspension arms, road
     /// wheels, rollers, shoes. `None` when a part class has no shapes in the
     /// tables.
+    ///
+    /// `COLLISION` shows the collision shapes of the chassis if it has any and
+    /// otherwise its mesh file, as ChBodyGeometry.h:164-168 documents. The
+    /// compiled class shows no convex hull, and nothing for a chassis without
+    /// collision shapes (ChBodyGeometry.cpp:164-228);
+    /// [TrackedModel::set_compiled_quirks] does the same.
     pub fn visual_shapes(&self) -> Option<Vec<(usize, ModelShape)>> {
         use VisualizationType as V;
         let v = self.visualization;
@@ -951,7 +965,33 @@ impl InstalledTracked {
             Some(())
         };
         let chassis = &self.vehicle.description.chassis;
-        add(&mut out, &[self.chassis.body], chassis, v.chassis)?;
+        let body = self.chassis.body;
+        match (v.chassis, &self.chassis_collision) {
+            (V::Collision, Some(model)) => {
+                for s in model.shape_instances() {
+                    let shape = match s.shape.geometry() {
+                        ShapeGeometry::Box(Some(b)) => VisualShape::Box {
+                            frame: s.frame,
+                            size: b.lengths(),
+                        },
+                        ShapeGeometry::ConvexHull(_) if self.compiled_quirks => continue,
+                        ShapeGeometry::ConvexHull(points) => {
+                            let hull = HullPoints::new(points.clone())?.triangulate()?;
+                            VisualShape::Mesh {
+                                vertices: hull.mesh().vertices().to_vec(),
+                                faces: hull.mesh().faces().to_vec(),
+                            }
+                        }
+                        _ => return None,
+                    };
+                    let name = String::new();
+                    out.push((body, ModelShape::Primitive { shape, name }));
+                }
+            }
+            (V::Collision, None) if self.compiled_quirks => {}
+            (V::Collision, None) => add(&mut out, &[body], chassis, V::Mesh)?,
+            (vis, _) => add(&mut out, &[body], chassis, vis)?,
+        }
         for (a, p) in self.tracks.iter().zip(&self.vehicle.tracks) {
             let d = &p.description;
             add(&mut out, &[a.sprocket], &d.sprocket.file, v.sprocket)?;

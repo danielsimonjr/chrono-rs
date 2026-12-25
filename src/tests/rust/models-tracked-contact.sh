@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash models-tracked-contact.sh BUILD OUT
 # Builds the wrapper classes m113::M113 and marder::Marder with SetContactMethod and SetChassisCollisionType, calls
-# Initialize and writes OUT/contact.csv, rows of four kinds:
+# Initialize and writes OUT/contact.csv, rows of five kinds:
 #  - 0, case, contact method of the system (0 NSC, 1 SMC), and for the chassis body: collision enabled (0/1), number of
-#    collision shapes (0 without a model), family, family group and mask of its model (-1, 0 and 0 without a model);
+#    collision shapes (0 without a model), family, family group and mask of its model (-1, 0 and 0 without a model); then of the system: solver
+#    Barzilai-Borwein (0/1), its maximum iterations, gravity z [m/s^2] and maximum penetration recovery speed [m/s];
 #  - 1, case, side (0 left, 1 right), kind (1 sprocket, 3 idler wheel, 5 road wheel, 6 roller, 7 shoe, 8 the material with
 #    which a shoe meets the sprocket), index of the part, index of the collision shape, then the contact material:
 #    static friction, restitution, Young's modulus [Pa], Poisson ratio, kn, gn, kt, gt (-1 for the last six in an NSC
@@ -11,7 +12,9 @@
 #  - 2, case, shape k of the chassis: type (0 box, 1 convex hull, 2 other), side lengths of a box xyz (number of points, 0,
 #    0 for a hull) [m], position xyz [m] and rotation e0..e3 in the reference frame of the chassis, and the eight numbers
 #    of its material;
-#  - 3, case, shape k, point i of a hull, xyz [m].
+#  - 3, case, shape k, point i of a hull, xyz [m];
+#  - 4, case, shape k that SetChassisVisualizationType(COLLISION) adds to the chassis (-1 when it adds none), then for a
+#    box its side lengths xyz [m], position xyz [m] and rotation e0..e3 (zeros otherwise).
 # The cases (see rust/tests/models_tracked_contact.rs):
 #   0 M113 defaults; 1 M113 SMC, PRIMITIVES; 2 M113 double pin with two connectors, SMC, HULLS; 3 M113 double pin with one
 #   connector, NSC, HULLS; 4 M113 band bushing, SMC, MESH (which the chassis classes ignore); 5 Marder SMC, HULLS;
@@ -34,9 +37,11 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <memory>
 #include <stdexcept>
 
+#include "chrono/assets/ChVisualShapeBox.h"
 #include "chrono/collision/ChCollisionShapeBox.h"
 #include "chrono/collision/ChCollisionShapeConvexHull.h"
 #include "chrono/physics/ChContactMaterialSMC.h"
+#include "chrono/solver/ChIterativeSolver.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeBand.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeSegmented.h"
@@ -64,7 +69,10 @@ static void record(int c, ChTrackedVehicle& t) {
     csv << 0 << ',' << c << ',' << (t.GetSystem()->GetContactMethod() == ChContactMethod::SMC) << ','
         << chassis->IsCollisionEnabled() << ',' << (model ? model->GetNumShapes() : 0) << ','
         << (model ? model->GetFamily() : -1) << ',' << (model ? model->GetFamilyGroup() : 0) << ','
-        << (model ? model->GetFamilyMask() : 0) << '\n';
+        << (model ? model->GetFamilyMask() : 0) << ','
+        << (t.GetSystem()->GetSolver()->GetType() == ChSolver::Type::BARZILAIBORWEIN) << ','
+        << t.GetSystem()->GetSolver()->AsIterative()->GetMaxIterations() << ','
+        << t.GetSystem()->GetGravitationalAcceleration().z() << ',' << t.GetSystem()->max_penetration_recovery_speed << '\n';
     for (int k = 0; model && k < int(model->GetNumShapes()); k++) {
         const auto& s = model->GetShapeInstance(k);
         auto box = std::dynamic_pointer_cast<ChCollisionShapeBox>(s.shape);
@@ -110,6 +118,25 @@ static void record(int c, ChTrackedVehicle& t) {
     }
 }
 
+// The wrapper m after Initialize.
+template <class W>
+static void collision_visuals(int c, W& m) {
+    m.SetChassisVisualizationType(VisualizationType::COLLISION);
+    auto model = m.GetVehicle().GetChassisBody()->GetVisualModel();
+    const int n = model ? int(model->GetNumShapes()) : 0;
+    if (n == 0)
+        csv << 4 << ',' << c << ",-1,0,0,0,0,0,0,0,0,0,0\n";
+    for (int k = 0; k < n; k++) {
+        auto box = std::dynamic_pointer_cast<ChVisualShapeBox>(model->GetShape(k));
+        if (!box)
+            throw std::runtime_error("unexpected chassis shape");
+        const ChVector3d d = box->GetLengths(), p = model->GetShapeFrame(k).GetPos();
+        const ChQuaternion<> q = model->GetShapeFrame(k).GetRot();
+        csv << 4 << ',' << c << ',' << k << ',' << d.x() << ',' << d.y() << ',' << d.z() << ',' << p.x() << ',' << p.y() << ','
+            << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3() << '\n';
+    }
+}
+
 int main(int, char** argv) {
     SetChronoDataPath(std::string(argv[2]) + "/");
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
@@ -122,11 +149,13 @@ int main(int, char** argv) {
         m.SetChassisCollisionType(collision);
         m.Initialize();
         record(c, m.GetVehicle());
+        collision_visuals(c, m);
     };
     {
         m113::M113 m;
         m.Initialize();
         record(0, m.GetVehicle());
+        collision_visuals(0, m);
     }
     {
         m113::M113 m;

@@ -128,7 +128,8 @@ for (let vehicle = 0; vehicle < 5; vehicle++) {
         if (vehicle > 1 && visualization.trackShoe === "mesh") visualization.trackShoe = "none";
         const options = [{}, { trackShoe: "bandBushing" }, {}, { trackShoe: "doublePin" },
             { trackShoe: "doublePin", doublePinShoe: "twoConnectors", trackBushings: true }][vehicle];
-        const shapes = models.trackedModelVisuals(vehicle === 2 ? "Marder" : "M113", options, visualization);
+        const shapes = models.trackedModelVisuals(vehicle === 2 ? "Marder" : "M113",
+            { ...options, compiledQuirks: true }, visualization);
         const mine = visualRows.filter(r => r[0] === vehicle && r[1] === run);
         const seen = new Set();
         for (const r of mine) {

@@ -41,8 +41,9 @@ let seen = 0;
 for (const [c, options] of cases.entries()) {
     const name = c < 5 ? "M113" : "Marder";
     const got = models.trackedModelContact(name, options);
-    // The wrapper initializes with the same options.
-    assert.ok(models.trackedModel(name, options).bodies.length > 0);
+    // The wrapper initializes with the same options, and COLLISION shows the shapes of the compiled class.
+    const chassisMaterial = models.trackedModel(name, options).bodies[0].material;
+    const drawn = models.trackedModelVisuals(name, { ...options, compiledQuirks: true }, { chassis: "collision" });
     for (const r of rows.filter(row => row[1] === c)) {
         const at = `case ${c} row ${r.slice(0, 6)}`;
         seen++;
@@ -50,7 +51,7 @@ for (const [c, options] of cases.entries()) {
             assert.equal(got.contactMethod, r[2] === 1 ? "smc" : "nsc", at);
             assert.equal(got.chassis !== null, r[3] === 1, at);
             const m = got.chassis;
-            assert.deepEqual(m ? [m.shapes.length, m.family, m.familyGroup, m.familyMask] : [0, -1, 0, 0], r.slice(4), at);
+            assert.deepEqual(m ? [m.shapes.length, m.family, m.familyGroup, m.familyMask] : [0, -1, 0, 0], r.slice(4, 8), at);
         } else if (r[0] === 1) {
             const t = got.tracks[r[2]];
             const material = { 1: t.sprocket, 3: t.idlerWheel, 5: t.roadWheels[r[4]], 6: t.rollers[r[4]], 7: t.shoe[r[5]],
@@ -61,6 +62,10 @@ for (const [c, options] of cases.entries()) {
             assert.equal(s.type, ["box", "hull"][r[3]], at);
             near(at, [...(s.type === "hull" ? [s.points.length, 0, 0] : s.size), ...s.position, ...s.rotation], r.slice(4, 14));
             assert.deepEqual(numbers(s.material), r.slice(14), at);
+            assert.deepEqual([chassisMaterial.friction, chassisMaterial.restitution], r.slice(14, 16), at);
+        } else if (r[0] === 4) {
+            if (r[2] < 0) assert.equal(drawn.length, 0, at);
+            else near(at, [...drawn[r[2]].shape.size, ...drawn[r[2]].shape.position, ...drawn[r[2]].shape.rotation], r.slice(3));
         } else {
             near(at, got.chassis.shapes[r[2]].points[r[3]], r.slice(4));
         }
@@ -71,6 +76,13 @@ for (const [c, options] of cases.entries()) {
     assert.equal(all.reduce((a, b) => a + b), count(5) + count(6) + count(7), `case ${c}`);
 }
 assert.equal(seen, rows.length);
+
+// The documented shapes: the hulls as meshes, or the mesh file of a chassis without collision shapes.
+const shown = options => models.trackedModelVisuals("M113", options, { chassis: "collision" }).map(s => s.shape);
+const documented = shown({ chassisCollision: "hulls", chassisHulls: m113 });
+assert.equal(documented.length, 12);
+assert.ok(documented.every(s => s.type === "mesh"));
+assert.deepEqual(shown({}).map(s => s.file), ["M113/meshes/Chassis.obj"]);
 
 // Refused: hulls without their file, a file without faces, one above 2^18 bytes, unknown options.
 for (const options of [{ chassisCollision: "hulls" }, { chassisHulls: "v 0 0 0\n" }, { chassisHulls: "" },
@@ -91,11 +103,11 @@ const face = "g\nf 1 2 3\n";
 const vertices = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
 const full = vertices + face.repeat(Math.floor((2 ** 18 - vertices.length) / face.length));
 const largest = full + "#".repeat(2 ** 18 - full.length);
-const accepted = contact(`M113\0collision=2\u0001${largest}`);
+const accepted = contact(`M113\0collision=2\0hulls=${largest}`);
 assert.ok(accepted > 100000);
 const values = () => new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, accepted).slice();
 const before = values();
-assert.equal(contact(`M113\0collision=2\u0001${largest}#`), 0);
+assert.equal(contact(`M113\0collision=2\0hulls=${largest}#`), 0);
 assert.equal(contact("M113\0collision=2"), 0);
 assert.deepEqual(values(), before);
 const memory = raw.memory.buffer.byteLength / 2 ** 20;
