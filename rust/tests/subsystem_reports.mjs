@@ -161,8 +161,13 @@ assert.deepEqual(seen, { shapes: 43, violations: 20 });
     assert.equal(k, rows.length);
 }
 {
-    const { system, ids } = await stand(0);
+    const { system, world, ids, report } = await stand(0);
     const json = cases[0][1];
+    // A steered rack that has not moved is its whole travel away from the target.
+    world.setSteering(ids.actuator, 0.5);
+    const { target } = world.steeringState(ids.actuator);
+    const { position: violation } = report().violations.find(v => v.name === "Actuator");
+    assert.ok(Math.abs(target) > 1e-3 && Math.abs(violation - Math.abs(target)) < 1e-14);
     assert.throws(() => system.subsystemReport("wheel", json, ids));
     assert.throws(() => system.subsystemReport("rack", "{}", ids));
     assert.throws(() => system.subsystemReport("rack", json, { ...ids, link: 99 }));

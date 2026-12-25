@@ -15,8 +15,8 @@ use chrono_rs::{
     physics::{Body, System},
     shaft::checkpoint::Train,
     steering::{
-        ColumnSpec, PitmanArm, PitmanColumn, PitmanSpec, Rack, RackSpec, RotaryArm, RotarySpec,
-        Subsystem,
+        set_steering, ColumnSpec, PitmanArm, PitmanColumn, PitmanSpec, Rack, RackSpec, RotaryArm,
+        RotarySpec, Subsystem,
     },
     vehicle_models,
     wheeled::{Balancer, BalancerSpec, SuspensionSpec},
@@ -469,6 +469,27 @@ fn a_balancer_on_compliant_pins_swings_as_chrono() {
         "largest errors: pose {:.2e}, speed {:.2e}",
         largest[0], largest[1]
     );
+}
+
+/// The actuator holds a steered rack at its target, which is on the negative Y side of the mount for a positive input
+/// (ChRackPinion::Synchronize), and reports the distance of a rack from there.
+#[test]
+fn a_steered_rack_has_the_violation_of_its_distance_from_the_target() {
+    let mut s = stand(0);
+    let Part::Rack(spec, rack) = s.part else {
+        panic!("case 0 is a rack")
+    };
+    let axis = s.world.body(rack.link).unwrap().orientation.rotate(Vec3::Y);
+    let start = s.world.body(rack.link).unwrap().position;
+    assert!(set_steering(&mut s.world, rack.actuator, 0.5));
+    let travel = 0.5 * spec.pinion_radius * spec.max_angle;
+    for (offset, expected) in [(-travel, 0.), (-travel + 3e-3, 3e-3), (0., travel)] {
+        s.world.body_mut(rack.link).unwrap().position = start + offset * axis;
+        let rows = Subsystem::Rack(&spec, &rack).constraint_violations(&s.world);
+        let rows = rows.unwrap();
+        let actuator = rows.iter().find(|v| v.name == "Actuator").unwrap();
+        assert!((actuator.violation.position - expected).abs() < 1e-14);
+    }
 }
 
 #[test]
