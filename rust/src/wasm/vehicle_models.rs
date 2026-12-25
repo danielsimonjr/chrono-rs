@@ -254,7 +254,7 @@ pub extern "C" fn vehicle_model_plot(compiled_quirks: bool) -> i32 {
 /// mesh, 2 Fiala, 3 TMeasy, 4 TMsimple, 5 Pac89, 6 Pac02, 7 ANCF, 8 ANCF
 /// lumped, 9 Reissner), `pressure` (Pa), `tireStep` (s), `position` (x, y,
 /// z m), `rotation` (unit quaternion), `speed` (m/s), `wheelSpeeds` (four
-/// rad/s), `drag` (cd, area m², air density kg/m³) and `brakeLocking` (0,
+/// rad/s), `drag` (cd, area m², air density kg/m³), `brakeLocking` (0, 1) and `tierodBodies` (0,
 /// 1); lists are comma-separated. DATA receives the values of
 /// `wheeled_sync_add`. Returns their number, or 0 with the system unchanged
 /// for an unknown name or option, a value that the setter refuses, an option
@@ -391,6 +391,7 @@ fn read_model(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleModel
                 model.enable_brake_locking(pick(2)? == 1);
                 true
             }
+            "tierodBodies" => model.use_tierod_bodies(pick(2)? == 1),
             _ => false,
         };
         if !ok {

@@ -13,7 +13,8 @@ const CLOSED = 3e-15, RELATIVE = 3e-13;
 const VARIANTS = ["Sedan_Vehicle", "Sedan_Vehicle_Shafts", "BMW_E90_Vehicle", "ARTcar_Vehicle", "G500_Vehicle",
     "G500_Vehicle_Shafts", "Gator_Vehicle", "Gator_Vehicle_Shafts", "Gator_Vehicle_RWD", "Gator_Vehicle_RWD_Shafts",
     "CityBus_Vehicle", "CityBus_Vehicle_Shafts", "Cherokee_Vehicle", "HMMWV_VehicleFull",
-    "HMMWV_VehicleFull_RWD_Shafts_RackPinion"];
+    "HMMWV_VehicleFull_RWD_Shafts_RackPinion", "HMMWV_VehicleFull_Tierods",
+    "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods"];
 const models = await createVehicleModels(module);
 const worst = { length: 0, ratio: 0, compared: 0 };
 const near = (a, b, what) => {

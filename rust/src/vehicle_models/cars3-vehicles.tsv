@@ -279,3 +279,159 @@ citybus	CityBus_Vehicle_Shafts	Minimum Turning Radius	n	13.1
 citybus	CityBus_Vehicle_Shafts	Maximum Steering Angle (deg)	n	27
 citybus	CityBus_Vehicle_Shafts	Driveline|Input File	s	CityBus_Driveline2WD
 citybus	CityBus_Vehicle_Shafts	Driveline|Suspension Indexes	v	1
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Name	s	HMMWV_DoubleWishboneFront_Tierods
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Type	s	Suspension
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Template	s	DoubleWishbone
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Vehicle-Frame Inertia	b	false
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Camber Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Toe Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spindle|Mass	n	14.705
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spindle|COM	v	-0.040385999999999998,0.90970099999999987,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spindle|Radius	n	0.10000000000000001
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spindle|Width	n	0.059999999999999998
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upright|Mass	n	19.449999999999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upright|COM	v	-0.040385999999999998,0.75101449999999992,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upright|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upright|Radius	n	0.040000000000000001
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Mass	n	5.8129999999999997
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|COM	v	-0.10553700000000001,0.58867039999999993,0.21780499999999997
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Location Chassis Front	v	-0.047914560000000002,0.44596049999999998,0.24462232
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Location Chassis Back	v	-0.26821383999999998,0.47773589999999994,0.19555967999999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Upper Control Arm|Location Upright	v	-0.053035199999999998,0.71551799999999999,0.21549359999999998
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Mass	n	23.965
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|COM	v	0,0.54681119999999994,-0.059055000000000003
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Radius	n	0.029999999999999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Lower Control Arm|Location Upright	v	-0.035559999999999994,0.78651099999999996,-0.11811000000000001
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Tierod|Mass	n	6
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Tierod|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Tierod|Inertia	v	0.050000000000000003,0.050000000000000003,0.5
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Tierod|Location Chassis	v	-0.25031700000000001,0.44843700000000003,0.054228999999999992
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Tierod|Location Upright	v	-0.1758188,0.82110579999999989,-0.016332199999999998
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Location Chassis	v	0.10401299999999999,0.50977799999999995,0.19748499999999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Location Arm	v	0.097205799999999995,0.54317899999999997,-0.046608999999999998
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Free Length	n	0.33900000000000002
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Spring Curve Data	t	-0.20000000000000001,-322095.53600000002,-0.17999999999999999,-240521.166,-0.16,-174535.68599999999,-0.14000000000000001,-122406.996,-0.12,-82402.997000000003,-0.10000000000000001,-52791.591999999997,-0.080000000000000002,-31840.681,-0.059999999999999998,-17818.165000000001,-0.040000000000000001,-8991.9449999999997,-0.02,-3629.9229999999998,0,0,0.02,3629.9229999999998,0.040000000000000001,8991.9449999999997,0.059999999999999998,17818.165000000001,0.080000000000000002,31840.681,0.10000000000000001,52791.591999999997,0.12,82402.997000000003,0.14000000000000001,122406.996,0.16,174535.68599999999,0.17999999999999999,240521.166,0.20000000000000001,322095.53600000002
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Preload	n	0
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Minimum Length	n	0.14999999999999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Spring|Maximum Length	n	0.29999999999999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Location Chassis	v	0.10401299999999999,0.49778919999999993,0.32313879999999995
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Location Arm	v	0.097205799999999995,0.54317899999999997,-0.046608999999999998
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Midstroke Compression Coefficient	n	12521.564054999999
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Midstroke Rebound Coefficient	n	22460.0082525
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Bumpstop Compression Coefficient	n	5896.5183459
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Bumpstop Rebound Coefficient	n	60068.482109999997
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Bumpstop Minimum Length	n	0.324104
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Shock|Bumpstop Maximum Length	n	0.41859200000000002
+hmmwv	HMMWV_DoubleWishboneFront_Tierods	Axle|Inertia	n	0.40000000000000002
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Name	s	HMMWV_DoubleWishboneRear_Tierods
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Type	s	Suspension
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Template	s	DoubleWishbone
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Vehicle-Frame Inertia	b	false
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Camber Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Toe Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spindle|Mass	n	14.705
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spindle|COM	v	0.035559999999999994,0.90970099999999987,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spindle|Radius	n	0.10000000000000001
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spindle|Width	n	0.059999999999999998
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upright|Mass	n	19.449999999999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upright|COM	v	0.035559999999999994,0.75101449999999992,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upright|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upright|Radius	n	0.040000000000000001
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Mass	n	5.8129999999999997
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|COM	v	0.12433299999999999,0.58884819999999993,0.2207768
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Location Chassis Front	v	0.34911029999999998,0.46225714000000001,0.22759415999999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Location Chassis Back	v	0.077101699999999995,0.46204885999999995,0.22376383999999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Upper Control Arm|Location Upright	v	0.035559999999999994,0.71551799999999999,0.21589999999999998
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Mass	n	23.965
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|COM	v	0,0.54678579999999999,-0.059055000000000003
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Radius	n	0.029999999999999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Lower Control Arm|Location Upright	v	0.035559999999999994,0.78651099999999996,-0.11811000000000001
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Tierod|Mass	n	6
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Tierod|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Tierod|Inertia	v	0.050000000000000003,0.050000000000000003,0.5
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Tierod|Location Chassis	v	0.22326599999999996,0.41605199999999998,0.058673999999999997
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Tierod|Location Upright	v	0.17028159999999998,0.82110579999999989,-0.0092709999999999997
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Location Chassis	v	-0.10401299999999999,0.50157379999999996,0.25648920000000003
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Location Arm	v	-0.097205799999999995,0.54317899999999997,-0.046608999999999998
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Free Length	n	0.38200000000000001
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Spring Curve Data	t	-0.20000000000000001,-711719.272,-0.17999999999999999,-531468.245,-0.16,-385663.25,-0.14000000000000001,-270476.94900000002,-0.12,-182082.00599999999,-0.10000000000000001,-116651.084,-0.080000000000000002,-70356.846000000005,-0.059999999999999998,-39371.955999999998,-0.040000000000000001,-19869.076000000001,-0.02,-8020.8689999999997,0,0,0.02,8020.8689999999997,0.040000000000000001,19869.076000000001,0.059999999999999998,39371.955999999998,0.080000000000000002,70356.846000000005,0.10000000000000001,116651.084,0.12,182082.00599999999,0.14000000000000001,270476.94900000002,0.16,385663.25,0.17999999999999999,531468.245,0.20000000000000001,711719.272
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Preload	n	0
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Minimum Length	n	0.14999999999999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Spring|Maximum Length	n	0.34999999999999998
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Location Chassis	v	-0.10401299999999999,0.49778919999999993,0.32313879999999995
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Location Arm	v	-0.097205799999999995,0.54394100000000001,-0.038379399999999994
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Midstroke Compression Coefficient	n	14535.521909999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Midstroke Rebound Coefficient	n	35025.353999999999
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Bumpstop Compression Coefficient	n	8537.4300375000003
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Bumpstop Rebound Coefficient	n	63921.271049999996
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Bumpstop Minimum Length	n	0.324104
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Shock|Bumpstop Maximum Length	n	0.41859200000000002
+hmmwv	HMMWV_DoubleWishboneRear_Tierods	Axle|Inertia	n	0.40000000000000002
+hmmwv	HMMWV_VehicleFull_Tierods	Name	s	HMMWV_VehicleFull_Tierods
+hmmwv	HMMWV_VehicleFull_Tierods	Type	s	Vehicle
+hmmwv	HMMWV_VehicleFull_Tierods	Template	s	WheeledVehicle
+hmmwv	HMMWV_VehicleFull_Tierods	Chassis|Input File	s	HMMWV_Chassis
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Suspension Input File	s	HMMWV_DoubleWishboneFront_Tierods
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Suspension Location	v	1.688965,0,0
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Steering Index	n	0
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Left Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[0]|Right Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[1]|Suspension Input File	s	HMMWV_DoubleWishboneRear_Tierods
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[1]|Suspension Location	v	-1.688965,0,0
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[1]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[1]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[1]|Left Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull_Tierods	Axles[1]|Right Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull_Tierods	Steering Subsystems[0]|Input File	s	HMMWV_PitmanArm
+hmmwv	HMMWV_VehicleFull_Tierods	Steering Subsystems[0]|Location	v	1.24498,0,0.101322
+hmmwv	HMMWV_VehicleFull_Tierods	Steering Subsystems[0]|Orientation	v	0.98699636656023193,0,0.1607425656038261,0
+hmmwv	HMMWV_VehicleFull_Tierods	Wheelbase	n	3.3780000000000001
+hmmwv	HMMWV_VehicleFull_Tierods	Minimum Turning Radius	n	7.6200000000000001
+hmmwv	HMMWV_VehicleFull_Tierods	Maximum Steering Angle (deg)	n	30.230000000000004
+hmmwv	HMMWV_VehicleFull_Tierods	Driveline|Input File	s	HMMWV_Driveline4WD
+hmmwv	HMMWV_VehicleFull_Tierods	Driveline|Suspension Indexes	v	0,1
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Name	s	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Type	s	Vehicle
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Template	s	WheeledVehicle
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Chassis|Input File	s	HMMWV_Chassis
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Suspension Input File	s	HMMWV_DoubleWishboneFront_Tierods
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Suspension Location	v	1.688965,0,0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Steering Index	n	0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Left Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[0]|Right Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[1]|Suspension Input File	s	HMMWV_DoubleWishboneRear_Tierods
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[1]|Suspension Location	v	-1.688965,0,0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[1]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[1]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[1]|Left Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Axles[1]|Right Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Steering Subsystems[0]|Input File	s	HMMWV_RackPinion
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Steering Subsystems[0]|Location	v	1.24498,0,0.101322
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Steering Subsystems[0]|Orientation	v	0.98699636656023193,0,0.1607425656038261,0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Wheelbase	n	3.3780000000000001
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Minimum Turning Radius	n	7.6200000000000001
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Maximum Steering Angle (deg)	n	30.230000000000004
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Driveline|Input File	s	HMMWV_Driveline2WD
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods	Driveline|Suspension Indexes	v	1

@@ -18,7 +18,7 @@ const RELATIVE: f64 = 3e-13;
 // Inertia tensors, relative to their largest moment.
 const INERTIA: f64 = 1e-14;
 
-const VARIANTS: [&str; 15] = [
+const VARIANTS: [&str; 17] = [
     "Sedan_Vehicle",
     "Sedan_Vehicle_Shafts",
     "BMW_E90_Vehicle",
@@ -34,6 +34,8 @@ const VARIANTS: [&str; 15] = [
     "Cherokee_Vehicle",
     "HMMWV_VehicleFull",
     "HMMWV_VehicleFull_RWD_Shafts_RackPinion",
+    "HMMWV_VehicleFull_Tierods",
+    "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods",
 ];
 
 fn rows(variant: usize, kind: usize) -> Vec<Vec<&'static str>> {
@@ -144,7 +146,7 @@ fn assembly_matches_chrono() {
             wheels += 1;
         }
     }
-    assert_eq!(wheels, 64);
+    assert_eq!(wheels, 72);
     eprintln!("{:.1e} m, mass {:.1e}", length.0, mass.0);
 }
 
@@ -247,7 +249,7 @@ fn springs_and_shocks_match_chrono() {
             assert_eq!(s.car.shock_query(&s.world, axle, side), None);
         }
     }
-    assert_eq!(read, 96);
+    assert_eq!(read, 112);
     eprintln!("{:.1e} m or m/s, force {:.1e}", length.0, force.0);
 }
 
@@ -289,7 +291,7 @@ fn hardpoints_match_chrono() {
         assert!(expected.next().is_none(), "{name}");
         assert_eq!(ours[1].is_none(), name.starts_with("Gator"));
     }
-    assert_eq!(count, 334);
+    assert_eq!(count, 398);
     for name in [
         "",
         "Sedan",
@@ -349,7 +351,7 @@ fn constraint_logs_match_chrono() {
             .constraint_violations(&System::new(Vec3::ZERO))
             .is_none());
     }
-    assert_eq!(count, 288);
+    assert_eq!(count, 348);
     eprintln!("{count} joints, {:.1e} m", largest.0);
 }
 

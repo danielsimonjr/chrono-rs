@@ -15175,7 +15175,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // "shafts"), steering ("pitmanArm", "pitmanArmShafts", "rackPinion", "rotaryArm"), chassisCollision ("none",
         // "primitives", "hulls", "mesh"), contactMethod ("nsc", "smc"), chassisFixed, tirePressure (Pa), tireStepSize
         // (s), position, rotation, speed (m/s), wheelSpeeds (rad/s, FL FR RL RR), aerodynamicDrag [cd, area m^2, air
-        // density kg/m^3] and brakeLocking. The tires are fitted; options that the port does not build yet throw.
+        // density kg/m^3], brakeLocking and, for HMMWV_Full alone, tierodBodies (UseTierodBodies: tie rods as bodies with
+        // joints in place of distance constraints). The tires are fitted; options that the port does not build yet throw.
         addVehicleModel(name, options = {}) {
             check(typeof wasm.vehicle_model_add === "function" && typeof name === "string" && name.length > 0);
             check(name.length <= 64 && !name.includes("\0") && options && typeof options === "object");
@@ -15194,7 +15195,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const numbers = { tirePressure: ["pressure", 1], tireStepSize: ["tireStep", 1], position: ["position", 3],
                 rotation: ["rotation", 4], speed: ["speed", 1], wheelSpeeds: ["wheelSpeeds", 4],
                 aerodynamicDrag: ["drag", 3] };
-            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking" };
+            const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies" };
             const fields = [name];
             for (const [key, value] of Object.entries(options)) {
                 if (Object.hasOwn(choices, key)) {
@@ -39001,7 +39002,6 @@ export async function createVehicleModels(source) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
         },
-        // LogHardpointLocations of a two-axle vehicle class ("Sedan_Vehicle"): [front, rear], each { NAME: [x, y, z] } of
         // The description of a class as artcar::ARTcar builds it: SetMaxMotorVoltageRatio and SetStallTorque (N m) change
         // ARTcar_EngineSimpleMap, SetTireRollingResistance changes ARTcar_TMeasyTire; the defaults are those of the
         // wrapper, not of the two classes. Other classes are returned as json() gives them.
@@ -39012,6 +39012,7 @@ export async function createVehicleModels(source) {
             check(n >= 0);
             return pathString(wasm, n);
         },
+        // LogHardpointLocations of a two-axle vehicle class ("Sedan_Vehicle"): [front, rear], each { NAME: [x, y, z] } of
         // the left side in the suspension frame (m; HMMWV_VehicleFull: inches from the points of its class), or null for
         // a suspension class without the method.
         hardpoints(className) {

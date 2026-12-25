@@ -367,6 +367,7 @@ pub enum ModelError {
 pub struct VehicleModel {
     classes: &'static ModelClasses,
     options: ModelOptions,
+    tierod_bodies: bool,
 }
 
 impl VehicleModel {
@@ -377,6 +378,7 @@ impl VehicleModel {
         Some(Self {
             classes,
             options: classes.defaults,
+            tierod_bodies: false,
         })
     }
 
@@ -502,6 +504,17 @@ impl VehicleModel {
         self.options.brake_locking = lock;
     }
 
+    /// `HMMWV_Full::UseTierodBodies`: tie rods as bodies with joints in place
+    /// of distance constraints (the default). False, unchanged, for the other
+    /// wrappers, which have no such option.
+    pub fn use_tierod_bodies(&mut self, bodies: bool) -> bool {
+        let ok = self.name() == "HMMWV_Full";
+        if ok {
+            self.tierod_bodies = bodies;
+        }
+        ok
+    }
+
     /// The vehicle, engine, transmission and tire classes that `Initialize`
     /// builds with these options; the engine and transmission are None where
     /// the model does not provide the type.
@@ -514,6 +527,13 @@ impl VehicleModel {
             .find(|(key, _)| *key == (o.drive, o.brake, o.steering))
             .ok_or(ModelError::NoVehicleClass)?
             .1;
+        let vehicle = match vehicle {
+            "HMMWV_VehicleFull" if self.tierod_bodies => "HMMWV_VehicleFull_Tierods",
+            "HMMWV_VehicleFull_RWD_Shafts_RackPinion" if self.tierod_bodies => {
+                "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods"
+            }
+            _ => vehicle,
+        };
         let find = |list: &[(TireKind, &'static str)]| {
             list.iter().find(|(k, _)| *k == o.tire).map(|(_, n)| *n)
         };
@@ -655,6 +675,8 @@ impl VehicleModel {
     fn tire_model(&self, class: &str) -> Result<Tire, ModelError> {
         let text = if class == "FEDA_Pac02Tire" {
             super::feda::pac02_json(self.options.tire_pressure)
+        } else if self.name() == "ARTcar" {
+            super::car_wrappers::ArtcarOptions::default().json(class)
         } else {
             super::json(class)
         }
@@ -680,8 +702,6 @@ impl VehicleModel {
     }
 }
 
-        } else if self.name() == "ARTcar" {
-            super::car_wrappers::ArtcarOptions::default().json(class)
 /// The `Template` of a class description.
 fn template(text: &str) -> Result<String, ModelError> {
     let json = crate::json::Value::parse(text).ok_or(ModelError::Invalid)?;
@@ -700,6 +720,7 @@ pub struct ModelParts {
     pub vehicle: &'static str,
     pub engine: Option<&'static str>,
     pub transmission: Option<&'static str>,
+    /// The tire class of the front axle; [super::car_wrappers::rear_tire] gives that of the rear axle.
     pub tire: &'static str,
 }
 
@@ -725,7 +746,6 @@ impl ModelVehicle {
     pub fn synchronize(&mut self, driver: &DriverCommands) -> Option<()> {
         self.vehicle
             .synchronize(&mut self.world, &mut self.train, driver)
-    /// The tire class of the front axle; [super::car_wrappers::rear_tire] gives that of the rear axle.
     }
 
     /// `Advance(step)`: one coupled step of the bodies and the shafts.

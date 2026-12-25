@@ -34,8 +34,9 @@
 # Variants (names in the tables): 0 Sedan_Vehicle, 1 Sedan_Vehicle_Shafts, 2 BMW_E90_Vehicle, 3 ARTcar_Vehicle,
 # 4 G500_Vehicle, 5 G500_Vehicle_Shafts, 6 Gator_Vehicle (DrivelineTypeWV::SIMPLE), 7 Gator_Vehicle_Shafts,
 # 8 Gator_Vehicle_RWD, 9 Gator_Vehicle_RWD_Shafts, 10 CityBus_Vehicle, 11 CityBus_Vehicle_Shafts, 12 Cherokee_Vehicle,
-# 13 HMMWV_VehicleFull, 14 HMMWV_VehicleFull_RWD_Shafts_RackPinion. A suffix names constructor arguments (shaft brakes,
-# rear wheel drive), not another class. BMW_E90_Vehicle, ARTcar_Vehicle and Cherokee_Vehicle build shaft brakes for every
+# 13 HMMWV_VehicleFull, 14 HMMWV_VehicleFull_RWD_Shafts_RackPinion, 15 and 16 these two with tierod bodies (_Tierods).
+# A suffix names constructor arguments (shaft brakes, rear wheel drive), not another class. The suspensions of 15 and 16
+# are the rows of wishbones.tsv with the tierod body of the class. BMW_E90_Vehicle, ARTcar_Vehicle and Cherokee_Vehicle build shaft brakes for every
 # brake type.
 # The build needs Chrono_vehicle. The vehicles come from its ChronoModels_vehicle library if it has one; else the model
 # sources are compiled here. The program reads members without access control.
@@ -63,6 +64,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <typeinfo>
 
 #include "models-doc.h"
+#include "suspension-unit-axes.h"
 
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeShafts.h"
@@ -81,6 +83,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/gator/Gator_Vehicle.h"
 #include "chrono_models/vehicle/gclass/G500_Vehicle.h"
 #include "chrono_models/vehicle/hmmwv/HMMWV_VehicleFull.h"
+#include "chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishbone.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Vehicle.h"
 #include "chrono_models/vehicle/sedan/Sedan_BrakeShafts.h"
 #include "chrono_models/vehicle/sedan/Sedan_Vehicle.h"
@@ -144,6 +147,40 @@ static bool steered(ChSystem& sys, const ChSteering& steering, const std::string
     return false;
 }
 
+// Whether HMMWV_VehicleFull was constructed with tierod bodies.
+static bool tierods(const std::string& model, ChSuspension& s) {
+    auto* w = dynamic_cast<ChDoubleWishbone*>(&s);
+    return model == "hmmwv" && w && w->UseTierodBodies();
+}
+
+// The description of a HMMWV suspension with tierod bodies: the rows of `source` (wishbones.tsv) for its class, and
+// the body before the points of the tierod.
+static void with_tierods(const std::string& source, const std::string& name, ChDoubleWishbone& w) {
+    const std::string from = "hmmwv\t" + name + "\t";
+    std::ifstream in(source);
+    int bodies = 0;
+    for (std::string line; std::getline(in, line);) {
+        if (line.rfind(from, 0) != 0)
+            continue;
+        std::string rest = line.substr(from.size());
+        if (rest.rfind("Name\t", 0) == 0)
+            rest += "_Tierods";
+        if (rest.rfind("Tierod|Location Chassis", 0) == 0) {
+            Doc d;
+            d.vehicle = "hmmwv";
+            d.name = name + "_Tierods";
+            d.n("Tierod|Mass", w.getTierodMass());
+            d.n("Tierod|Radius", w.getTierodRadius());
+            d.v3("Tierod|Inertia", w.getTierodInertia());
+            d.tsv(table);
+            bodies++;
+        }
+        table << "hmmwv\t" << name << "_Tierods\t" << rest << '\n';
+    }
+    if (bodies != 1)
+        throw std::runtime_error("no rows of " + name);
+}
+
 static void describe(const std::string& model, const std::string& name, ChWheeledVehicle& v) {
     Doc d;
     modeldoc::header(d, model, name, "Vehicle", "WheeledVehicle");
@@ -152,7 +189,7 @@ static void describe(const std::string& model, const std::string& name, ChWheele
     for (size_t i = 0; i < axles.size(); i++) {
         const auto& a = *axles[i];
         const std::string k = "Axles[" + std::to_string(i) + "]|";
-        d.s(k + "Suspension Input File", cls(a.m_suspension));
+        d.s(k + "Suspension Input File", cls(a.m_suspension) + (tierods(model, *a.m_suspension) ? "_Tierods" : ""));
         d.v3(k + "Suspension Location", a.m_suspension->GetRelPosition());
         if (steered(*v.GetSystem(), *v.GetSteering(0), a.m_suspension->GetName()))
             d.n(k + "Steering Index", 0);
@@ -285,33 +322,6 @@ static void hardpoints(int variant, int axle, ChSuspension& s, bool cast, ChVect
         points<ChToeBarLeafspringAxle>(variant, axle, s, toe_leaf, cast, ref, inches) ||
         points<ChRigidPanhardAxle>(variant, axle, s, panhard, cast, ref, inches) ||
         points<ChToeBarRigidPanhardAxle>(variant, axle, s, toe_panhard, cast, ref, inches);
-}
-
-// Gives the arms of a single wishbone unit axes and attaches the arm joints and the shock at their hardpoints again.
-// `frame` is the pose of the suspension with the axes of the world.
-static void unit_arms(ChSuspension& susp, ChChassis& chassis, const ChVector3d& frame) {
-    auto* s = dynamic_cast<ChSingleWishbone*>(&susp);
-    if (!s)
-        return;
-    using P = ChSingleWishbone::PointId;
-    for (int side = 0; side < 2; side++) {
-        auto point = [&](P id) {
-            auto p = s->getLocation(id);
-            return frame + ChVector3d(p.x(), side == LEFT ? p.y() : -p.y(), p.z());
-        };
-        const auto v = (point(ChSingleWishbone::CA_U) - point(ChSingleWishbone::CA_C)).GetNormalized();
-        const auto u = Vcross(v, ChVector3d(0, 0, 1)).GetNormalized();
-        ChMatrix33<> rot;
-        rot.SetFromDirectionAxes(u, v, Vcross(u, v));
-        auto arm = s->m_control_arm[side];
-        arm->SetRot(rot.GetQuaternion());
-        auto joint = [&](ChJoint& j, std::shared_ptr<ChBody> a, std::shared_ptr<ChBody> b, const ChFrame<>& f) {
-            std::dynamic_pointer_cast<ChLinkLock>(j.GetAsLink())->Initialize(a, b, f);
-        };
-        joint(*s->m_revoluteCA[side], chassis.GetBody(), arm, ChFrame<>(point(ChSingleWishbone::CA_C), QuatFromAngleY(CH_PI_2)));
-        joint(*s->m_revoluteUA[side], arm, s->m_upright[side], ChFrame<>(point(ChSingleWishbone::CA_U), QUNIT));
-        s->m_shock[side]->Initialize(chassis.GetBody(), arm, false, point(ChSingleWishbone::STRUT_C), point(ChSingleWishbone::STRUT_A));
-    }
 }
 
 // Whether the vehicle has GetSpringForce and its companions (Gator_Vehicle does not).
@@ -465,6 +475,20 @@ int main(int, char** argv) {
         return std::make_unique<hmmwv::HMMWV_VehicleFull>(false, DrivelineTypeWV::RWD, BrakeType::SHAFTS, SteeringTypeWV::RACK_PINION, false,
                                                           false, nsc, none);
     });
+    {
+        hmmwv::HMMWV_DoubleWishboneFront front("front", true);
+        hmmwv::HMMWV_DoubleWishboneRear rear("rear", true);
+        with_tierods(argv[2], "HMMWV_DoubleWishboneFront", front);
+        with_tierods(argv[2], "HMMWV_DoubleWishboneRear", rear);
+    }
+    record<hmmwv::HMMWV_VehicleFull>(k++, "hmmwv", "HMMWV_VehicleFull_Tierods", true, {true, true}, [&] {
+        return std::make_unique<hmmwv::HMMWV_VehicleFull>(false, DrivelineTypeWV::AWD, BrakeType::SIMPLE, SteeringTypeWV::PITMAN_ARM, true,
+                                                          false, nsc, none);
+    });
+    record<hmmwv::HMMWV_VehicleFull>(k++, "hmmwv", "HMMWV_VehicleFull_RWD_Shafts_RackPinion_Tierods", true, {true, true}, [&] {
+        return std::make_unique<hmmwv::HMMWV_VehicleFull>(false, DrivelineTypeWV::RWD, BrakeType::SHAFTS, SteeringTypeWV::RACK_PINION, true,
+                                                          false, nsc, none);
+    });
     if (!table || !csv)
         throw std::runtime_error("failed to write the outputs");
 }
@@ -485,4 +509,4 @@ printf '%s\n' "${sources[@]}" |
     xargs -P 4 -I{} sh -c 'out=$1/$(basename "$2" .cpp).o; shift 2; exec "$@" -o "$out"' _ "$tmp" {} \
         "${CXX:-$compiler}" "${flags[@]}" -c {}
 "${CXX:-$compiler}" "$tmp"/*.o -L"$build/lib" -Wl,-rpath,"$build/lib" "${libraries[@]}" -o "$tmp/reference"
-"$tmp/reference" "$out" > "$tmp/log"
+"$tmp/reference" "$out" "$here/../../../rust/src/vehicle_models/wishbones.tsv" > "$tmp/log"
