@@ -49,6 +49,8 @@ assert.throws(() => train.freewheelQuery(gear), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { teeth: 0 }), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { teeth: 2 ** 32 }), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { compiledQuirks: 1 }), RangeError);
+// The largest count is accepted.
+assert.equal(train.freewheelQuery(train.addFreewheel(a, b, { teeth: 2 ** 32 - 1 })).ratchetingStep, 2 * Math.PI / (2 ** 32 - 1));
 // The default keeps a tooth at 0.3 rad that the compiled floor loses.
 {
     const t = await createShaftSystem(module);

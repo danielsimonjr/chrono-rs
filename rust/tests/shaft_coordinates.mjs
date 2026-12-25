@@ -10,5 +10,6 @@ const train = await createShaftSystem(module);
 const c = train.shaftCoordinates(), late = train.shaftCoordinates(3);
 assert.deepEqual([c.numCoordsPosLevel, c.loadableNumCoordsPosLevel, c.loadableNumCoordsVelLevel, c.numFieldCoords,
     c.numSubBlocks, c.subBlockSize, late.subBlockSize], row);
+assert.equal(train.shaftCoordinates(2 ** 32 - 1).subBlockSize, 1);
 for (const bad of [-1, 0.5, 2 ** 32, NaN]) assert.throws(() => train.shaftCoordinates(bad), RangeError);
 console.log("shaft coordinates: exact");

@@ -197,6 +197,12 @@ fn settings_read_back_as_the_compiled_getters() {
             for bad in [0., -row[4], f64::NAN, f64::INFINITY] {
                 assert!(ElasticGear::of_link(link, bad).is_none());
             }
+            // The class has no phase on shaft B, so a compliant gear with one is not an elastic gear.
+            let mut phased = link;
+            if let Link::CompliantGear { phase_b, .. } = &mut phased {
+                *phase_b = 0.1;
+            }
+            assert!(ElasticGear::of_link(phased, row[4]).is_none());
             gears += 1;
         }
     }
