@@ -3,7 +3,7 @@ Generic_Pac02Tire(const std::string& name, unsigned int pressure_level = 2)	38	r
 ~Generic_Pac02Tire()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-GetVisualizationWidth()	44	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	44	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the width of the class against the compiled class, exact
 SetMFParams()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	48	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	48	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the side mesh of the class for MESH, else the cylinder, on both sides with two wheel offsets, against the compiled class, exact
+RemoveVisualizationAssets()	49	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the shapes left on the spindle after the call are those of the compiled class

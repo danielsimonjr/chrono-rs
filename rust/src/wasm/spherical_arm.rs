@@ -1,6 +1,6 @@
-//! One immutable spherical arm per Wasm instance.
-use super::geometry::{fields, pose, DATA};
-use crate::spherical_arm::SphericalArm;
+//! One spherical arm per Wasm instance.
+use super::geometry::{fields, pose, Input, DATA};
+use crate::{industrial_kinematics::IndustrialKinematics, spherical_arm::SphericalArm};
 use std::cell::RefCell;
 
 thread_local! {
@@ -82,6 +82,74 @@ pub extern "C" fn spherical_arm_inverse() -> usize {
         let q = arm.inverse(pose(data.as_slice().try_into().ok()?))?;
         data.clear();
         data.extend(q);
+        Some(())
+    })
+}
+
+/// `IndustrialKinematics6dofSpherical()`: an arm without joints.
+#[no_mangle]
+pub extern "C" fn spherical_arm_default() {
+    ARM.with(|slot| slot.replace(Some(SphericalArm::default())));
+}
+
+fn edit(run: impl FnOnce(&mut SphericalArm) -> bool) -> bool {
+    ARM.with_borrow_mut(|slot| slot.as_mut().is_some_and(run))
+}
+
+/// Seven absolute poses.
+#[no_mangle]
+pub extern "C" fn spherical_arm_coords() -> bool {
+    let input = Input::take();
+    let (poses, []) = input.as_chunks::<7>() else {
+        return false;
+    };
+    let Ok(poses) = <[[f64; 7]; 7]>::try_from(poses) else {
+        return false;
+    };
+    edit(|arm| arm.setup_coords(poses.map(pose)))
+}
+
+/// Two vertical angles and four lengths.
+#[no_mangle]
+pub extern "C" fn spherical_arm_geometry(
+    a: f64,
+    b: f64,
+    h: f64,
+    l1: f64,
+    l2: f64,
+    l3: f64,
+) -> bool {
+    edit(|arm| arm.setup_geometry([a, b], [h, l1, l2, l3]))
+}
+
+#[no_mangle]
+pub extern "C" fn spherical_arm_flags(verbose: bool, compiled_quirks: bool) -> bool {
+    edit(|arm| {
+        arm.set_verbose(verbose);
+        arm.set_compiled_quirks(compiled_quirks);
+        true
+    })
+}
+
+/// Joint count, verbosity flag, two vertical angles and four lengths.
+#[no_mangle]
+pub extern "C" fn spherical_arm_state() -> usize {
+    query(|arm, data| {
+        data.clear();
+        data.extend([arm.num_joints() as f64, f64::from(arm.verbose())]);
+        data.extend(arm.vertical_angles());
+        data.extend(arm.lengths());
+        Some(())
+    })
+}
+
+/// Six motor angles to the tool pose; the base of an arm without joints.
+#[no_mangle]
+pub extern "C" fn spherical_arm_forward() -> usize {
+    query(|arm, data| {
+        let frame = arm.forward(data.as_slice().try_into().ok()?)?;
+        data.clear();
+        data.extend(fields(frame));
         Some(())
     })
 }

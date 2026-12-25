@@ -93,7 +93,7 @@ assert.equal(samples, 166 + 1840);
 // (steps 100 to 159) and at the rate jump from Hold to Start (step 301) a second-order term of the motor rows that
 // is not isolated leaves up to 7.0e-10 (see robot_robosimian.rs).
 const STEP_TOLERANCE = 1e-11;
-const SWING_TOLERANCE = 1e-9;
+const SWING_TOLERANCE = 5e-11;
 for (const [variant, driven, steps] of [[6, false, 400], [4, true, 400]]) {
     const robot = await createRoboSimian(module, { position: [0.5, -0.25, 1.5], rotation: mul(turn([0, 0, 1], 0.5), turn([0, 1, 0], 0.1)) });
     if (driven) await robot.setDriver({ start, cycle, stop, pose: 0.25, hold: 0.05 });

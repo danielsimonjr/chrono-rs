@@ -44,11 +44,20 @@ fn check(actual: Frame, expected: Frame) {
     assert!((actual.rotation.w - expected.rotation.w).abs() < 1e-12);
 }
 
+/// The same pose; the quaternion may have the other sign.
+fn same(actual: Frame, expected: Frame) {
+    assert!((actual.position - expected.position).norm() < 1e-12);
+    let turn = expected.rotation.conjugate() * actual.rotation;
+    assert!(turn.vector().norm() < 1e-12, "{actual:?} vs {expected:?}");
+}
+
 #[test]
 fn matches_chrono_for_both_elbows_and_tool_frames() {
     let mut rows = include_str!("robot-scara.csv").lines();
     for setup in 0..3 {
-        let robot = Scara::new(frames(setup), LENGTHS).unwrap();
+        let right = Scara::new(frames(setup), LENGTHS).unwrap();
+        let mut robot = right.clone();
+        robot.set_compiled_quirks(true);
         for trial in 0..6 {
             let r: Vec<f64> = rows
                 .next()
@@ -63,16 +72,19 @@ fn matches_chrono_for_both_elbows_and_tool_frames() {
                 pose(&r[5..12]),
             );
             let target = pose(&r[12..19]);
-            for (right, ref_q) in [(true, &r[19..23]), (false, &r[23..27])] {
-                let q = robot.inverse(target, right).unwrap();
+            for (right_elbow, ref_q) in [(true, &r[19..23]), (false, &r[23..27])] {
+                let q = robot.inverse(target, right_elbow).unwrap();
                 for (actual, &expected) in q.into_iter().zip(ref_q) {
                     assert!(
                         (actual - expected).abs() < 1e-12,
                         "setup {setup}, trial {trial}: {actual} vs {expected}"
                     );
                 }
-                if setup == 0 && trial != 2 && trial != 5 {
-                    check(robot.forward(q).unwrap(), target);
+                // The compiled result loses the sign of the tool turn (IndustrialKinematicsSCARA.cpp:81) and
+                // the travel of a home tool that is turned about x (:98). The default does not.
+                if trial != 5 {
+                    let q = right.inverse(target, right_elbow).unwrap();
+                    same(right.forward(q).unwrap(), target);
                 }
                 if trial == 5 {
                     assert_eq!(q[1], 0.);

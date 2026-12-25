@@ -28,6 +28,13 @@ const arms = [
         frames: initial(1), verticalAngles: [0.125, Math.PI / 2 - 0.25], lengths: new Float64Array(lengths),
     }),
 ];
+const right = [];
+for (const arm of arms) {
+    right.push(await createSphericalArm(module, {
+        frames: arm.absoluteFrames(), verticalAngles: right.length ? [0.125, Math.PI / 2 - 0.25] : verticalAngles,
+        lengths: arm.lengths() }));
+    arm.setCompiledQuirks(true);
+}
 for (const [i, row] of rows.entries()) {
     const [setup, id] = row;
     assert.deepEqual([setup, id, row.length], [Math.floor(i / 9), i % 9, 77]);
@@ -44,6 +51,12 @@ for (const [i, row] of rows.entries()) {
     if (id === 5) { // Chrono's negative wrist lock branch changes orientation.
         assert.deepEqual(inverse.slice(4), [-Math.PI / 2, 0]);
         assert.ok(reconstructed.slice(3).some((x, k) => Math.abs(x - row[60 + k]) > 0.5));
+        // The default keeps it (IndustrialKinematics6dofSpherical.cpp:146).
+        const q5 = right[setup].inverse(pose(row, 57));
+        assert.deepEqual(q5.slice(4), [-Math.PI / 2, 0]);
+        const reached = fields(right[setup].forward(q5));
+        const sign = Math.sign(reached.slice(3).reduce((sum, x, k) => sum + x * row[60 + k], 0));
+        near([...reached.slice(0, 3), ...reached.slice(3).map(x => sign * x)], row.slice(57, 64), 1e-11);
     } else if (id === 6) {
         assert.deepEqual(inverse.slice(4), [Math.PI / 2, 0]);
     } else if (id === 8) {

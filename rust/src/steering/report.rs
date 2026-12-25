@@ -13,6 +13,9 @@ use crate::{
     wheeled::{part_inertia, Balancer, BalancerSpec},
 };
 
+// `offset` of ChRackPinion::Construct in m.
+const MARKER: f64 = 2.;
+
 /// An installed subsystem with the description it came from.
 #[derive(Clone, Copy, Debug)]
 pub enum Subsystem<'a> {
@@ -115,7 +118,9 @@ impl Subsystem<'_> {
     }
 
     /// LogConstraintViolations at the current poses: every joint of [Self::components]. The position of the rack
-    /// actuator is its travel minus the target. The C++ log has no line for a steering motor or a balancer pin. None for
+    /// actuator is the distance of its markers (ChLinkLockLinActuator) minus the offset and the target: the moving marker
+    /// is 2 m from the center of the rack on the negative Y side (ChRackPinion.cpp:86-94), so the distance falls as the
+    /// rack moves along Y. The C++ log has no line for a steering motor or a balancer pin. None for
     /// a joint outside `world`.
     pub fn constraint_violations(&self, world: &System) -> Option<Vec<NamedViolation>> {
         let joints = match self {
@@ -126,6 +131,14 @@ impl Subsystem<'_> {
             .into_iter()
             .map(|(name, joint)| {
                 let violation = match world.joints.get(joint)? {
+                    Joint::Drive(drive) if matches!(self, Self::Rack(..)) => {
+                        let distance = drive.rack_distance(world.bodies(), -MARKER * Vec3::Y)?;
+                        let target = steering_state(world, joint)?.target;
+                        JointViolation {
+                            position: (distance - MARKER + target).abs(),
+                            rotation: 0.,
+                        }
+                    }
                     Joint::Drive(_) => {
                         let s = steering_state(world, joint)?;
                         JointViolation {
