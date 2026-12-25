@@ -1630,6 +1630,51 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const acceleration = i => query(i, 7, zero);
     const angularAcceleration = i => query(i, 8, zero);
     const readFrame = (body, kind, other = 0) => frameResult(wasm, wasm.moving_frame?.(id(body), kind, other));
+    // The values of a shaft of the system (ChSystem::AddShaft).
+    function readSystemShaft(shaft) {
+        check(wasm.system_shaft_read(index(shaft, 2 ** 31)) === 5);
+        const [inertia, angle, speed, torque, fixed] = geometryResult(wasm, 5);
+        return { inertia, angle, speed, torque, fixed: fixed === 1 };
+    }
+    // A ChMarker moving frame of marker_read, 19 values from `at`.
+    function markerMotion(d, at) {
+        const v = k => Array.from(d.subarray(at + k, at + k + 3));
+        return { position: v(0), orientation: Array.from(d.subarray(at + 3, at + 7)), velocity: v(7),
+            angularVelocity: v(10), acceleration: v(13), angularAcceleration: v(16) };
+    }
+    function readMarker(marker) {
+        check(wasm.marker_read(index(marker, 2 ** 31)) === 71);
+        const d = geometryResult(wasm, 71);
+        return { body: d[0], motionType: MARKER_MOTION_TYPES[d[1]], local: markerMotion(d, 2),
+            absolute: markerMotion(d, 21), rest: { position: Array.from(d.subarray(40, 43)),
+                orientation: Array.from(d.subarray(43, 47)) }, axis: Array.from(d.subarray(47, 50)), identifier: d[50],
+            laws: [51, 56, 61, 66].map(k => modulationObject(d.subarray(k, k + 5))) };
+    }
+    function readForce(force) {
+        check(wasm.force_read(index(force, 2 ** 31)) === 77);
+        const d = geometryResult(wasm, 77);
+        const v = k => Array.from(d.subarray(k, k + 3));
+        return { body: d[0], mode: d[1] ? "torque" : "force", frame: d[2] ? "world" : "body",
+            alignment: d[3] ? "world" : "body", magnitude: d[4], rest: v(5), direction: v(8), pointAbs: v(11),
+            pointRel: v(14), dirAbs: v(17), dirRel: v(20), totalAbs: v(23), totalRel: v(26), bodyForce: v(29),
+            bodyTorque: v(32), qf: Array.from(d.subarray(35, 42)),
+            laws: [42, 47, 52, 57, 62, 67, 72].map(k => modulationObject(d.subarray(k, k + 5))) };
+    }
+    function nameBytes(name) {
+        check(typeof name === "string");
+        writeBytes(wasm, new TextEncoder().encode(name));
+    }
+    // A bare pose as [position, orientation] for bodyMotion.
+    function posePair(frame) {
+        const { p, q, rest } = poseFields(frame);
+        check(Object.keys(rest).length === 0);
+        return [p, q];
+    }
+    function bodyMotion(body, kind, vectors) {
+        check(vectors.every(v => v?.length >= 3 && v.length <= 4));
+        writeVectors(wasm, wasm.mesh_values, ...vectors.map(v => Array.from(v)));
+        check(wasm.set_body_motion(id(body), kind));
+    }
     function setReference(body, kind, frame) {
         const { p, q, rest } = poseFields(frame);
         check(Object.keys(rest).length === 0 && wasm.set_body_reference?.(id(body), kind, ...p, ...q));
@@ -3206,12 +3251,203 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [bodies, active, sleeping, fixed, links] = data;
             return { bodies, active, sleeping, fixed, links };
         },
-        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: the rigid world holds no
-        // shaft, so all are 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
+        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal of the shafts of
+        // addShaft; shafts do not sleep, so the sleeping count is 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
         shaftCounts() {
             const [shafts, sleeping, fixed, total] = geometryResult(wasm, wasm.system_shaft_counts());
             return { shafts, sleeping, fixed, total };
         },
+        // ChSystem::AddShaft: inertia in kg m², angle in rad, speed in rad/s, applied torque in N m. The shafts step
+        // with the bodies in one solve; this train is apart from the standalone shaft train of createSystem.
+        addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false, ...rest } = {}) {
+            check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
+            const i = wasm.system_shaft_add(inertia, angle, speed, torque, fixed);
+            check(i >= 0);
+            return i;
+        },
+        systemShaft: shaft => readSystemShaft(shaft),
+        setSystemShaft(shaft, values) {
+            check(values && typeof values === "object");
+            const { inertia, angle, speed, torque, fixed, ...rest } = { ...readSystemShaft(shaft), ...values };
+            check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
+            check(wasm.system_shaft_set(index(shaft, 2 ** 31), inertia, angle, speed, torque, fixed));
+        },
+        // A ChShaftsGear (ratio = speed b / speed a) and the ChShaftBodyRotation and ChShaftBodyTranslation of a
+        // shaft and a body, with the axis (and the point) in body coordinates.
+        addShaftGear(a, b, ratio) {
+            const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
+            check(i >= 0);
+            return i;
+        },
+        addShaftBodyRotation(shaft, body, axis) {
+            const i = wasm.system_shaft_coupling(0, index(shaft, 2 ** 31), id(body), ...vector(axis), 0, 0, 0);
+            check(i >= 0);
+            return i;
+        },
+        addShaftBodyTranslation(shaft, body, axis, point) {
+            const i = wasm.system_shaft_coupling(1, index(shaft, 2 ** 31), id(body), ...vector(axis), ...vector(point));
+            check(i >= 0);
+            return i;
+        },
+        // ChSystem::RemoveShaft (refused while a shaft item uses the shaft), RemoveAllShafts (with the shaft items)
+        // and GetShafts (the indices of the shafts that were not removed).
+        removeShaft(shaft) {
+            check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
+        },
+        removeAllShafts: () => wasm.system_shafts_remove_all(),
+        shaftIds() {
+            const n = wasm.system_shaft_ids();
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setShaftName(shaft, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_shaft_set_name(index(shaft, 2 ** 31)));
+        },
+        searchShaft(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.system_shaft_search();
+            return i < 0 ? null : i;
+        },
+        // ChBody::AddMarker: a ChMarker at the center of mass of `body`; laws are modulations ({ kind: "constant" |
+        // "ramp" | "sine" | "sineStep", ... }) of x, y, z (m) and the angle (rad) about `axis` (body axes). The marker
+        // moves with the step; marker(m) reads its laws and its frames, relative to the body and absolute.
+        addMarker(body, { name, axis = [0, 0, 1], laws = [], ...rest } = {}) {
+            check(Object.keys(rest).length === 0 && Array.isArray(laws) && laws.length <= 4);
+            const b = id(body);
+            const values = [0, 1, 2, 3].map(k => modulationArguments(laws[k] ?? { kind: "constant", value: 0 }));
+            if (name !== undefined) nameBytes(name);
+            writeVectors(wasm, wasm.mesh_values, vector(axis), ...values);
+            const m = wasm.marker_add(b, name !== undefined);
+            check(m >= 0);
+            return m;
+        },
+        // ChMarker::SetMotionX (0), Y (1), Z (2), SetMotionAngle (3).
+        setMarkerLaw(marker, law, modulation) {
+            check(wasm.marker_set_law(index(marker, 2 ** 31), index(law, 4), ...modulationArguments(modulation)));
+        },
+        setMarkerAxis(marker, axis) {
+            check(wasm.marker_set_axis(index(marker, 2 ** 31), ...vector(axis)));
+        },
+        // ChMarker::SetMotionType: "functions", "keyframed" or "external".
+        setMarkerMotionType(marker, type) {
+            check(wasm.marker_set_motion_type(index(marker, 2 ** 31), index(MARKER_MOTION_TYPES.indexOf(type), 3)));
+        },
+        // ChMarker::ImposeRelativeTransform, or ImposeAbsoluteTransform with { absolute: true }: the rest frame
+        // follows so that the laws at the current time put the marker at `frame`.
+        imposeMarkerTransform(marker, frame, { absolute = false } = {}) {
+            check(typeof absolute === "boolean");
+            writeVectors(wasm, wasm.mesh_values, ...posePair(frame));
+            check(wasm.marker_impose(index(marker, 2 ** 31), absolute));
+        },
+        // ChMarker::UpdatedExternalTime(prevtime, time): a frame changed from outside since the last call, with laws
+        // constant zero, gets finite-difference rates and the motion type "keyframed".
+        markerUpdatedExternalTime(marker, prevtime, time) {
+            check(Number.isFinite(prevtime) && Number.isFinite(time));
+            check(wasm.marker_external_time(index(marker, 2 ** 31), prevtime, time));
+        },
+        // ChMarker::SetAbsCoordsys, SetAbsCoordsysDt and SetAbsCoordsysDt2: the absolute frame (world axes) until the
+        // next update.
+        setMarkerAbsFrame(marker, frame) {
+            const { velocity = [0, 0, 0], angularVelocity = [0, 0, 0], acceleration = [0, 0, 0],
+                angularAcceleration = [0, 0, 0], ...pose } = frame ?? {};
+            writeVectors(wasm, wasm.mesh_values, ...posePair(pose), ...[velocity, angularVelocity, acceleration,
+                angularAcceleration].map(vector));
+            check(wasm.marker_set_abs_frame(index(marker, 2 ** 31)));
+        },
+        setMarkerBody(marker, body) {
+            check(wasm.marker_set_body(index(marker, 2 ** 31), id(body)));
+        },
+        marker: readMarker,
+        removeMarker(marker) {
+            check(wasm.marker_remove(index(marker, 2 ** 31)));
+        },
+        removeAllMarkers: body => wasm.markers_remove_all(id(body)),
+        markerIds(body) {
+            const n = wasm.marker_ids(id(body));
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setMarkerName(marker, name) {
+            nameBytes(name);
+            check(wasm.marker_set_name(index(marker, 2 ** 31)));
+        },
+        // ChBody::SearchMarker on `body`, or ChSystem::SearchMarker over every body without it.
+        searchMarker(name, body) {
+            nameBytes(name);
+            const i = wasm.marker_search(body === undefined ? -1 : id(body));
+            return i < 0 ? null : i;
+        },
+        // SearchMarker(int id) of ChBody on `body`, or of ChSystem without it: the marker with the identifier of
+        // marker(m).identifier.
+        searchMarkerId(identifier, body) {
+            check(Number.isInteger(identifier) && identifier >= 0 && identifier < 2 ** 32);
+            const i = wasm.marker_search_id(identifier, body === undefined ? -1 : id(body));
+            return i < 0 ? null : i;
+        },
+        // ChBody::AddForce: a ChForce ("force", N, or "torque", N m) on `body`, its direction and component laws
+        // fixed in the body ("body") or world ("world") axes. The forces act in each step at its start;
+        // setCompiledQuirks({ cachedWeight }) applies the sums of the last update, as the compiled ChBody.
+        addForce(body, { mode = "force", alignment = "body", name, ...rest } = {}) {
+            check(Object.keys(rest).length === 0);
+            const values = [id(body), index(FORCE_MODES.indexOf(mode), 2), index(FORCE_FRAMES.indexOf(alignment), 2)];
+            if (name !== undefined) nameBytes(name);
+            const f = wasm.force_add(...values, name !== undefined);
+            check(f >= 0);
+            return f;
+        },
+        // ChForce::SetApplicationPointModulationX (0), Y (1), Z (2), SetForceModulationX (3), Y (4), Z (5),
+        // SetMagnitudeModulation (6).
+        setForceLaw(force, law, modulation) {
+            check(wasm.force_set_law(index(force, 2 ** 31), index(law, 7), ...modulationArguments(modulation)));
+        },
+        // ChForce::SetApplicationPointAbs ({ world: true }) or SetApplicationPointRel, in m.
+        setForcePoint(force, point, { world = false } = {}) {
+            check(typeof world === "boolean" && wasm.force_set_point(index(force, 2 ** 31), ...vector(point), world));
+        },
+        // ChForce::SetDirAbs ({ world: true }) or SetDirRel; the direction is normalized.
+        setForceDirection(force, direction, { world = false } = {}) {
+            check(typeof world === "boolean" && wasm.force_set_direction(index(force, 2 ** 31), ...vector(direction), world));
+        },
+        setForceMagnitude(force, magnitude) {
+            check(Number.isFinite(magnitude) && wasm.force_set_magnitude(index(force, 2 ** 31), magnitude));
+        },
+        // ChForce::SetMode ("force", "torque"), SetFrame ("body", "world") and SetAlignment ("body", "world").
+        setForceOptions(force, options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { mode, frame, alignment, ...unknown } = options;
+            check(Object.keys(unknown).length === 0);
+            const f = index(force, 2 ** 31);
+            // Every value is checked before the first one is set.
+            const settings = [[FORCE_MODES, mode], [FORCE_FRAMES, frame], [FORCE_FRAMES, alignment]]
+                .map(([names, value]) => (value === undefined ? null : index(names.indexOf(value), 2)));
+            settings.forEach((value, k) => value === null || check(wasm.force_set_option(f, k, value)));
+        },
+        setForceBody(force, body) {
+            check(wasm.force_set_body(index(force, 2 ** 31), id(body)));
+        },
+        // The setup with its seven laws and the state of the last update: points, directions, total force, body force (world axes)
+        // and torque (body axes), and GetQf.
+        force: readForce,
+        removeForce(force) {
+            check(wasm.force_remove(index(force, 2 ** 31)));
+        },
+        removeAllForces: body => wasm.forces_remove_all(id(body)),
+        forceIds(body) {
+            const n = wasm.force_ids(id(body));
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setForceName(force, name) {
+            nameBytes(name);
+            check(wasm.force_set_name(index(force, 2 ** 31)));
+        },
+        searchForce(body, name) {
+            nameBytes(name);
+            const i = wasm.force_search(id(body));
+            return i < 0 ? null : i;
+        },
+        // ChAssembly::ForceToRest: every body and every shaft of the system at rest at the same pose.
+        forceToRestAll() { wasm.system_force_to_rest(); },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {
             check(wasm.body_force_to_rest?.(id(body)));
@@ -3243,13 +3479,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
         // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
         // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical;
-        // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late.
+        // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late;
+        // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
+        // imposeMarkerTransform; rotationRateAlong gives referenceFrame the point speed that ChFrameMoving computes
+        // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                revoluteSphericalJacobian = false, cachedLoads = false, ...unknown } = options;
+                revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
+                ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, cachedLoads];
+                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -3828,6 +4068,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const size = wasm.model_bounds(id(body), local);
             return size === 0 ? null : readBounds(size);
         },
+        // ChPhysicsItem::GetCenter: the midpoint of the world bounds of modelBounds, or null without them.
+        modelCenter(body) {
+            const b = this.modelBounds(body);
+            return b && b.min.map((v, k) => (v + b.max[k]) / 2);
+        },
         collisionBounds() {
             return readBounds(wasm.collision_bounds());
         },
@@ -4309,6 +4554,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setReferenceToCom: (i, pose) => setReference(i, 0, pose),
         setComToReference: (i, pose) => setReference(i, 1, pose),
         setReferenceToWorld: (i, pose) => setReference(i, 2, pose),
+        // ChBodyFrame::operator= with a ChFrameMoving (all fields of movingFrame()) or a ChFrame (a pose: the angular
+        // velocity and acceleration become zero, the linear ones stay).
+        setMovingFrame(i, f) {
+            check(f && typeof f === "object");
+            const { position, orientation, velocity, angularVelocity, acceleration, angularAcceleration, ...rest } = f;
+            check(Object.keys(rest).length === 0);
+            bodyMotion(i, 0, [position, orientation, velocity, angularVelocity, acceleration, angularAcceleration]);
+        },
+        assignFrame: (i, pose) => bodyMotion(i, 1, posePair(pose)),
+        // ChBodyAuxRef::SetCoordsys and SetFrameCOMToAbs: the center-of-mass pose; the quaternion derivatives stay.
+        setCoordsys: (i, pose) => bodyMotion(i, 2, posePair(pose)),
+        setFrameComToAbs: (i, pose) => bodyMotion(i, 2, posePair(pose)),
+        // ChBodyAuxRef::SetRot(ChMatrix33): three rows of a rotation matrix whose columns are the body axes.
+        setRotationMatrix(i, rows) {
+            check(rows?.length === 3);
+            bodyMotion(i, 3, Array.from(rows));
+        },
+        setRotDt: (i, qdt) => bodyMotion(i, 4, [qdt]),
+        setAngularVelocityLocal: (i, w) => bodyMotion(i, 5, [w]),
+        setCoordsysDt: (i, velocity, qdt) => bodyMotion(i, 6, [velocity, qdt]),
+        // ChBodyAuxRef::GetFrameCOMToRef: the center-of-mass frame in the reference frame (the inverse of referenceToCom).
+        frameComToReference: i => frameResult(wasm, wasm.body_reference?.(id(i), 2), false),
         linearMomentum: i => query(i, 5, zero),
         angularMomentum: i => query(i, 6, zero),
         kineticEnergy: i => wasm.kinetic_energy(id(i)),
@@ -8335,6 +8602,18 @@ export async function createModalEigen(source) {
                 modes: columns(v.slice(start + count * n), n),
             };
         },
+        // ChModalAnalysis(freq_spans, scaleCq): the spans [count, frequency in Hz] with GetNumRequestedModes and the
+        // position clipping that the C++ starts with (SetClipPositionCoords; positionsOnly of the solves).
+        analysis(spans, { scaleConstraints = true } = {}) {
+            check(Array.isArray(spans) && spans.length > 0 && spans.length <= 1024 && typeof scaleConstraints === "boolean");
+            check(spans.every(s => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite)));
+            writeVectors(wasm, wasm.mesh_values, ...spans);
+            const count = wasm.modal_analysis_spans(spans.length, scaleConstraints);
+            check(count === 2 + 2 * spans.length);
+            const d = geometryResult(wasm, count);
+            return { numRequestedModes: d[0], clipPositionCoords: d[1] === 1, scaleConstraints,
+                frequencySpans: spans.map((_, k) => [d[2 + 2 * k], d[3 + 2 * k]]) };
+        },
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
         // request [count, frequency], the base frequency in Hz as ChModalAnalysis::ChFreqSpan; the module turns it
         // into the angular frequency 2 pi frequency of the C++ eigensolvers, as GetRequests does. Eigenvalues and vectors are [re, im] pairs; a vector holds
@@ -8824,26 +9103,94 @@ function packObstacles(obstacles) {
     return data;
 }
 
+// Moduli in Pa and Poisson's ratio from { young, poisson }, { young, shear }, { bulk, shear } or, for the bond-based
+// materials with a ratio of 1/4, { bulk } alone.
+function periModuli(wasm, { young, poisson, bulk, shear }) {
+    const given = [young, poisson, bulk, shear].map(x => x !== undefined);
+    const kind = ["0010", "1100", "1001", "0011"].indexOf(given.map(Number).join(""));
+    const [a, b = 0] = [[bulk], [young, poisson], [young, shear], [bulk, shear]][kind] ?? [];
+    check(kind >= 0 && Number.isFinite(a) && Number.isFinite(b));
+    check(wasm.peri_moduli(kind, a, b) === 4);
+    const [e, nu, k, g] = geometryResult(wasm, 4);
+    return { young: e, poisson: nu, bulk: k, shear: g };
+}
+
+// The damping { bulkDamping } in Pa s/m and the stretch limit { maxStretch } of a linear elastic law
+// (System::set_linear_limits), or undefined without either. compiledQuirks ignores both, as the compiled class.
+function periLimits({ bulkDamping, maxStretch, compiledQuirks = false }) {
+    check(typeof compiledQuirks === "boolean");
+    if (bulkDamping === undefined && maxStretch === undefined) return undefined;
+    const limits = [bulkDamping ?? 0, maxStretch ?? 1e30];
+    check(limits.every(x => Number.isFinite(x) && x >= 0));
+    return [...limits, Number(compiledQuirks)];
+}
+
+// The constructor values of the ChNodePeri and ChMatterPeri classes and their scalar functions, without a network.
+export async function createPeridynamicsMaterials(source) {
+    const wasm = await instantiate(source);
+    const size = wasm.peri_defaults();
+    check(size === 22);
+    const d = Array.from(geometryResult(wasm, size));
+    const bonded = { ...periModuli(wasm, { young: d[9], poisson: 0.25 }), damping: d[10], maxStretch: d[11] };
+    const springs = { stiffness: d[19], damping: d[20] };
+    const length = value => {
+        check(!Number.isNaN(value));
+        return value;
+    };
+    return {
+        // Node lengths in m, volume in m³ and mass in kg; moduli in Pa. The options of createPeridynamics take the
+        // same names.
+        defaults: {
+            node: { volume: d[0], horizon: d[1], collisionRadius: d[2], volumeSize: d[3], mass: d[4],
+                requiringBonds: d[5] !== 0, boundary: d[6] !== 0, fluid: d[7] !== 0, colliding: d[8] !== 0 },
+            brittle: bonded,
+            implicit: { ...bonded, breakStretch: d[11] },
+            linearElastic: { ...periModuli(wasm, { young: d[12], poisson: d[13] }), bulkDamping: d[14],
+                maxStretch: d[15] },
+            liquid: { density: d[16], viscosity: d[17], pressureStiffness: d[18] },
+            springs,
+            breakableSprings: { ...springs, maxStretch: d[21] },
+        },
+        // { young, poisson, bulk, shear } from two of them, or from bulk alone at Poisson's ratio 1/4
+        // (SetYoungModulus, SetYoungModulusPoisson, SetYoungModulusShearModulus and their inverses).
+        moduli: values => periModuli(wasm, values ?? {}),
+        // VolumeCorrection of a neighbor at `distance`: 1 inside horizon - volumeSize, then linear to 0 (m).
+        volumeCorrection(distance, horizon, volumeSize) {
+            check([distance, horizon, volumeSize].every(Number.isFinite));
+            return length(wasm.peri_volume_correction(distance, horizon, volumeSize));
+        },
+        // InfluenceFunction of a bond of reference length `rest`: horizon / rest, 0 beyond the horizon (m).
+        influence(rest, horizon) {
+            check([rest, horizon].every(Number.isFinite));
+            return length(wasm.peri_influence(rest, horizon));
+        },
+    };
+}
+
 // Several matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is a ChMatterPeriBB
-// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
+// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s (0.001), an optional horizon of its
 // nodes in m (the cloud horizon by default) and the indices of its nodes, or carries one of linearElastic, springs,
 // liquid and implicit instead of young (see createPeridynamics). With an implicit part (ChMatterPeriBBimplicit) each
 // step is linearly implicit and `implicit` may set its PSOR { tolerance, maxIterations }. A `horizon` (m) on every
 // node, with no cloud or part horizon, gives each node its own (System::new_composite_with_horizons): a pair bonds
-// within the horizon of its lower-index node and its per-axis broadphase boxes; each
+// within the mean of its two horizons, or with `compiledHorizons` as ChMatterPeri::AddProximity does; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
-export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit } = {}) {
+export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit,
+    compiledHorizons } = {}) {
     // Without a cloud horizon every node carries its own.
     check(Array.isArray(parts));
-    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit });
+    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit, compiledHorizons });
 }
 
 // Solid or liquid peridynamics. Loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
-export async function createPeridynamics(source, { nodes, young, density, horizon,
+// Give the bond-based stiffness as `young` or as the bulk modulus `bulk` (Pa), and the linear elastic one as `young`
+// with linearElastic.poisson or linearElastic.shear, or as linearElastic.bulk and shear. linearElastic also takes
+// bulkDamping (Pa s/m) and maxStretch, which the C++ class documents and never reads (compiledQuirks: true).
+export async function createPeridynamics(source, { nodes, young, bulk, density, horizon,
     damping, maxStretch, gravity = [0, 0, 0], normalization = "intact",
-    implicit, contact, obstacles, linearElastic, springs, liquid, parts } = {}) {
+    implicit, contact, obstacles, linearElastic, springs, liquid, parts, compiledHorizons } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     const composite = parts !== undefined;
@@ -8853,10 +9200,15 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         (Number.isFinite(horizon) && horizon > 0));
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
-    // Fracture flags and pending breaks are read for implicit bonds.
-    let extended = useImplicit && !composite;
     let perNode = false;
     let withRadii = false;
+    const wasm = await instantiate(source);
+    // The law of each part with limits: [part, bulk damping, stretch limit, compiled].
+    const limited = [];
+    const limit = (part, law) => {
+        const values = periLimits(law);
+        if (values) limited.push([part, ...values]);
+    };
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
     const partData = [];
@@ -8864,24 +9216,28 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         check(Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && density === undefined);
         // At most 1,000,000 node indices in all parts together.
         check(parts.every(p => Array.isArray(p?.nodes)) && parts.reduce((s, p) => s + p.nodes.length, 0) <= 1000000);
-        check([young, damping, maxStretch, linearElastic, springs, liquid].every(v => v === undefined));
+        check([young, bulk, damping, maxStretch, linearElastic, springs, liquid].every(v => v === undefined));
         check(normalization === "intact");
         // `implicit` holds the PSOR settings { tolerance, maxIterations } of a composite with an implicit part.
         check(!useImplicit || parts.some(p => p?.implicit !== undefined));
     } else if (springs !== undefined || fluid) {
         check(!linear && !useImplicit && normalization === "intact");
-        check(young === undefined && damping === undefined && maxStretch === undefined);
-    } else {
+        check([young, bulk, damping, maxStretch].every(v => v === undefined));
+    } else if (!linear) {
+        if (bulk !== undefined) {
+            check(young === undefined);
+            young = periModuli(wasm, { bulk }).young;
+        }
         check(Number.isFinite(young) && young > 0);
     }
     if (composite) {
-        for (const part of parts) {
+        for (const [k, part] of parts.entries()) {
             check(part && typeof part === "object" && Array.isArray(part.nodes) && part.nodes.length <= nodes.length);
             // The horizon of the part's nodes in m; the cloud horizon by default.
             const { horizon: reach } = part;
             check(reach === undefined || (Number.isFinite(reach) && reach > 0));
             check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
-            // A ChMatterPeriBB part by default, or one of linearElastic { young, poisson }, springs { stiffness,
+            // A ChMatterPeriBB part by default, or one of linearElastic { young, poisson, ... }, springs { stiffness,
             // damping, maxStretch } (breakable with a stretch limit), liquid { density, viscosity,
             // pressureStiffness, compiledQuirks } and implicit { young, damping, maxStretch, breakStretch,
             // compiledQuirks } (ChMatterPeriBBimplicit, with the fracture and break stretches).
@@ -8889,20 +9245,22 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             check(kinds.length <= 1);
             let head;
             if (kinds[0] === "linearElastic") {
-                const { young: e, poisson } = part.linearElastic;
-                check(Number.isFinite(e) && e > 0 && Number.isFinite(poisson) && poisson > -1 && poisson < 0.5);
+                check(part.linearElastic && typeof part.linearElastic === "object");
+                const { young: e, poisson } = periModuli(wasm, part.linearElastic);
+                check(part.linearElastic.bulk === undefined || part.linearElastic.shear !== undefined);
+                limit(k, part.linearElastic);
                 head = [1, e, poisson, 0, 0];
             } else if (kinds[0] === "springs") {
-                const { stiffness = 100, damping: r = 10, maxStretch: limit, compiledQuirks = false } = part.springs;
+                const { stiffness = 100, damping: r = 10, maxStretch: end, compiledQuirks = false } = part.springs;
                 check(Number.isFinite(stiffness) && stiffness > 0 && Number.isFinite(r) && r >= 0);
-                check(limit === undefined || (Number.isFinite(limit) && limit >= 0));
+                check(end === undefined || (Number.isFinite(end) && end >= 0));
                 // The compiled ChMatterPeriSpringsBreakable applies to every breakable part alike.
-                check(typeof compiledQuirks === "boolean" && (!compiledQuirks || limit !== undefined));
-                if (limit !== undefined) {
+                check(typeof compiledQuirks === "boolean" && (!compiledQuirks || end !== undefined));
+                if (end !== undefined) {
                     check(quirks === undefined || quirks === Number(compiledQuirks));
                     quirks = Number(compiledQuirks);
                 }
-                head = [2, stiffness, r, limit ?? -1, 0];
+                head = [2, stiffness, r, end ?? -1, 0];
             } else if (kinds[0] === "liquid") {
                 const { density: rho = 1000, viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } =
                     part.liquid;
@@ -8910,8 +9268,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 check(typeof compiledQuirks === "boolean");
                 head = [3, rho, viscosity, pressureStiffness, Number(compiledQuirks)];
             } else if (kinds[0] === "implicit") {
-                const { young: e, damping: c = 0.001, maxStretch: fracture = 1e30, breakStretch = fracture,
+                const { bulk: k0, young: e = k0 === undefined ? k0 : periModuli(wasm, { bulk: k0 }).young,
+                    damping: c = 0.001, maxStretch: fracture = 1e30, breakStretch = fracture,
                     compiledQuirks } = part.implicit;
+                check(k0 === undefined || part.implicit.young === undefined);
                 check([e, c, fracture, breakStretch].every(Number.isFinite) && e > 0 && c >= 0 && fracture >= 0);
                 check(breakStretch >= fracture);
                 // The compiled breaking step (System::set_compiled_quirks) is one switch with the compiled
@@ -8921,18 +9281,21 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                     check(quirks === undefined || quirks === Number(compiledQuirks));
                     quirks = Number(compiledQuirks);
                 }
-                extended = true;
                 head = [4, e, c, fracture, breakStretch];
             } else {
-                const { young: e, damping: c = 0, maxStretch: limit = 1e30 } = part;
-                check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
-                head = [0, e, c, limit, 0];
+                const { bulk: k0, young: e = k0 === undefined ? k0 : periModuli(wasm, { bulk: k0 }).young,
+                    damping: c = 0.001, maxStretch: end = 1e30 } = part;
+                check(k0 === undefined || part.young === undefined);
+                check([e, c, end].every(Number.isFinite) && e > 0 && c >= 0 && end >= 0);
+                head = [0, e, c, end, 0];
             }
             partData.push(...head, reach ?? 0, part.nodes.length, ...part.nodes);
         }
-        // A horizon on every node (ChNodePeri::SetHorizonRadius) replaces the part horizons. With it, a
-        // collision radius on every node (ChNodePeri::SetCollisionRadius, m) widens the broadphase box of a
-        // node to max(collisionRadius, horizon / 2) for the bond search.
+        // A horizon on every node (ChNodePeri::SetHorizonRadius) replaces the part horizons. A pair is bonded
+        // within the mean of its two horizons. compiledHorizons: true takes the horizon of the node with the
+        // lower index, as ChMatterPeri::AddProximity that of the lower address, within the broadphase boxes
+        // of half size max(collisionRadius, horizon / 2); collisionRadius (ChNodePeri::SetCollisionRadius, m)
+        // is given on every node or on none.
         perNode = nodes.some(node => node?.horizon !== undefined);
         withRadii = nodes.some(node => node?.collisionRadius !== undefined);
         if (perNode) {
@@ -8945,6 +9308,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         constructor = withRadii ? "peri_new_composite_radii"
             : perNode ? "peri_new_composite_horizons" : "peri_new_composite";
         properties = perNode ? [nodes.length] : [nodes.length, horizon];
+        check(compiledHorizons === undefined || (perNode && typeof compiledHorizons === "boolean"));
     } else if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
@@ -8955,22 +9319,25 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         properties = [density, horizon, viscosity, pressureStiffness];
     } else if (springs !== undefined) {
         check(springs && typeof springs === "object" && !Array.isArray(springs));
-        const { stiffness = 100, damping: viscous = 10, maxStretch: limit, compiledQuirks = false } = springs;
+        const { stiffness = 100, damping: viscous = 10, maxStretch: end, compiledQuirks = false } = springs;
         check(Number.isFinite(stiffness) && stiffness > 0 && Number.isFinite(viscous) && viscous >= 0);
-        check(limit === undefined || (Number.isFinite(limit) && limit >= 0));
+        check(end === undefined || (Number.isFinite(end) && end >= 0));
         // The compiled ChMatterPeriSpringsBreakable needs a stretch limit.
-        check(typeof compiledQuirks === "boolean" && (!compiledQuirks || limit !== undefined));
+        check(typeof compiledQuirks === "boolean" && (!compiledQuirks || end !== undefined));
         quirks = compiledQuirks ? 1 : 0;
         constructor = "peri_new_springs";
-        properties = [density, horizon, stiffness, viscous, limit ?? -1];
+        properties = [density, horizon, stiffness, viscous, end ?? -1];
     } else if (linear) {
         check(linearElastic && typeof linearElastic === "object" && !Array.isArray(linearElastic));
         check(!useImplicit && normalization === "intact" && maxStretch === undefined);
         check(damping === undefined || damping === 0);
-        const { poisson } = linearElastic;
-        check(Number.isFinite(poisson) && poisson > -1 && poisson < 0.5);
+        check(bulk === undefined && linearElastic.young === undefined);
+        const { poisson, shear, bulk: k0 } = linearElastic;
+        const law = periModuli(wasm, { young, poisson, shear, bulk: k0 });
+        check(k0 === undefined || shear !== undefined);
+        limit(0, linearElastic);
         constructor = "peri_new_linear";
-        properties = [young, density, horizon, poisson];
+        properties = [law.young, density, horizon, law.poisson];
     } else {
         if (damping === undefined) damping = 0.001;
         if (maxStretch === undefined) maxStretch = 1e30;
@@ -8978,7 +9345,9 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         constructor = useImplicit ? "peri_new_implicit" : "peri_new";
         properties = [young, density, horizon, damping, maxStretch];
     }
+    check(composite || compiledHorizons === undefined);
     properties.push(...vector(gravity));
+    if (perNode) properties.push(Number(compiledHorizons ?? false));
     if (fluid || springs !== undefined) properties.push(quirks);
     if (useImplicit && !composite) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
@@ -9015,11 +9384,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         if (withRadii) input[10 * n + i] = node.collisionRadius;
     }
     if (composite) input.set(partData, columns * n);
-    const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
-    const bonds = wasm[constructor](...properties);
-    check(bonds >= 0);
+    check(wasm[constructor](...properties) >= 0);
     if ((composite || useImplicit) && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
     if (composite && useImplicit) {
         check(typeof implicit === "object" && !Array.isArray(implicit));
@@ -9029,6 +9395,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         check(wasm.peri_solver(tolerance, maxIterations) === 0);
     }
     if (normalization === "reference") check(wasm.peri_normalization(1) === 0);
+    for (const values of limited) check(wasm.peri_linear_limits(...values) === 0);
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
@@ -9072,10 +9439,57 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             check(wasm.peri_obstacles() === obstacleCount);
         }
     }
+    return peridynamicsHandle(source, wasm);
+}
+
+// Continue a peridynamic system from the bytes of its checkpoint(), bit for bit (System::from_checkpoint).
+export async function resumePeridynamics(source, bytes) {
+    const wasm = await instantiate(source);
+    loadCheckpoint(wasm, 5, bytes);
+    return peridynamicsHandle(source, wasm);
+}
+
+// The checkpoint of the peridynamic system that `wasm` holds, read in pages of 4 MiB until a shorter one.
+function peridynamicsBytes(wasm) {
+    const pages = [];
+    let size = 0, count;
+    do {
+        count = wasm.peri_checkpoint(size);
+        check(count >= 0);
+        if (count) pages.push(readBytes(wasm, count));
+        size += count;
+    } while (count === 4 * 2 ** 20);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const page of pages) {
+        bytes.set(page, at);
+        at += page.length;
+    }
+    return bytes;
+}
+
+// The methods of a peridynamic system that `wasm` holds.
+function peridynamicsHandle(source, wasm) {
+    check(wasm.peri_info() === 7);
+    const info = Array.from(geometryResult(wasm, 7));
+    const [n, , parts, obstacleCount] = info;
+    let bonds = info[1];
+    const composite = parts > 0;
+    // Fracture flags and pending breaks are read for implicit bonds.
+    const [extended, linear, fluid] = info.slice(4).map(x => x !== 0);
+    const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
     const header = extended ? 4 : 3;
     const stride = extended ? 5 : 4;
     const bondStart = header + 10 * n;
     return {
+        // The whole state as bytes for resumePeridynamics(), broken bonds included.
+        checkpoint() {
+            return peridynamicsBytes(wasm);
+        },
+        // An independent copy in a new Wasm instance. The C++ copies share their nodes and matters.
+        async clone() {
+            return resumePeridynamics(source, peridynamicsBytes(wasm));
+        },
         step(dt, loads = []) {
             check(Number.isFinite(dt) && dt > 0 && (loads?.length === 0 || loads?.length === 3 * n));
             writeVectors(wasm, wasm.mesh_values, loads);
@@ -9083,6 +9497,141 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        // Point glyphs of the nodes of one part, for createGlyphs().irrlicht (ChVisualPeriBB,
+        // ChVisualPeriBBimplicit, ChVisualPeriLinearElastic, ChVisualPeriLiquid and
+        // ChVisualPeriSpringsBreakable). `attach` lists { field, name, min, max } with the fields velocity (m/s),
+        // acceleration (m/s²), dilation (linear elastic parts) and density (kg/m³, liquid parts), each once; the
+        // name and the range default to those of the Attach functions of C++. compiledQuirks gives the compiled
+        // accelerations, liquid color and density range (NodeVisual::compiled_quirks).
+        nodeGlyphs({ part = 0, color, attach = [], drawColliding = true, drawNoncolliding = true,
+            compiledQuirks = false } = {}) {
+            const fields = ["velocity", "acceleration", "dilation", "density"];
+            check(Number.isInteger(part) && part >= 0 && part < 64 && Array.isArray(attach) && attach.length <= 4);
+            check([drawColliding, drawNoncolliding, compiledQuirks].every(x => typeof x === "boolean"));
+            const input = [], names = [], widths = [];
+            for (const item of attach) {
+                const code = fields.indexOf(item?.field);
+                check(code >= 0);
+                const { name = item.field[0].toUpperCase() + item.field.slice(1), min = 0,
+                    max = code === 3 ? 1000 : 1 } = item;
+                check(typeof name === "string" && Number.isFinite(min) && Number.isFinite(max));
+                input.push(code, min, max);
+                names.push(name);
+                widths.push(code < 2 ? 3 : 1);
+            }
+            const rgb = color === undefined ? [0, 0, 0] : vector(color);
+            writeVectors(wasm, wasm.mesh_values, input);
+            const flags = Number(drawColliding) + 2 * Number(drawNoncolliding) + 4 * Number(compiledQuirks) +
+                8 * Number(color !== undefined);
+            const size = wasm.peri_node_glyphs(part, flags, ...rgb);
+            const width = 7 + widths.reduce((s, w) => s + w, 0), header = 3 * names.length;
+            const count = (size - header) / width;
+            check(size >= 0 && Number.isInteger(count));
+            const data = size ? geometryResult(wasm, size) : [];
+            const properties = names.map((_, i) => ({ name: names[data[3 * i]] ?? "", min: data[3 * i + 1],
+                max: data[3 * i + 2], data: [] }));
+            const nodes = [], items = [];
+            for (let k = header; k < size; k += width) {
+                nodes.push(data[k]);
+                items.push({ position: Array.from(data.subarray(k + 1, k + 4)),
+                    color: Array.from(data.subarray(k + 4, k + 7)) });
+                let at = k + 7;
+                widths.forEach((w, i) => {
+                    properties[i].data.push(w === 1 ? data[at] : Array.from(data.subarray(at, at + 3)));
+                    at += w;
+                });
+            }
+            return { mode: "point", items, nodes, properties };
+        },
+        // Vector glyphs of the bonds of one part from node a to node b (the classes with the suffix Bonds): red
+        // broken bonds, blue unbroken ones, and for an implicit part cyan active (drawUnbroken) and orange
+        // fractured ones. Only the bonds broken by the last step are drawn, as C++ erases the others, unless
+        // keepBroken is set.
+        bondGlyphs({ part = 0, drawBroken = true, drawUnbroken = false, drawFractured = false,
+            keepBroken = false } = {}) {
+            const switches = [drawBroken, drawUnbroken, drawFractured, keepBroken];
+            check(Number.isInteger(part) && part >= 0 && part < 64 && switches.every(x => typeof x === "boolean"));
+            const flags = switches.reduce((s, x, i) => s + (Number(x) << i), 0);
+            const page = 100000, list = [], items = [];
+            for (let start = 0; start === 0 || start < bonds; start += page) {
+                const size = wasm.peri_bond_glyphs(part, flags, start, page);
+                check(size >= 0 && size % 10 === 0);
+                const data = size ? geometryResult(wasm, size) : [];
+                for (let k = 0; k < size; k += 10) {
+                    list.push(data[k]);
+                    items.push({ position: Array.from(data.subarray(k + 1, k + 4)),
+                        vector: Array.from(data.subarray(k + 4, k + 7)),
+                        color: Array.from(data.subarray(k + 7, k + 10)) });
+                }
+            }
+            return { mode: "vector", items, bonds: list };
+        },
+        // Force density (N/m⁶) of each bond: its axial force over the product of the two node volumes, positive
+        // in tension. With compiledQuirks implicit and linear elastic bonds report 0, as the C++ members.
+        forceDensities({ compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const size = wasm.peri_force_densities(Number(compiledQuirks));
+            check(size === bonds);
+            return size ? Array.from(geometryResult(wasm, size)) : [];
+        },
+        // The members of ChNodePeri beside state() per node; requiringCollision is IsRequiringCollision().
+        nodeAttributes() {
+            const size = wasm.peri_node_attributes();
+            check(size === 12 * n);
+            const data = geometryResult(wasm, size);
+            return Array.from({ length: n }, (_, i) => {
+                const [horizon, collisionRadius, volumeSize, volume, mass, bonding, edge, moving, active, ...a] =
+                    data.subarray(12 * i, 12 * i + 12);
+                return { horizon, collisionRadius, volumeSize, volume, mass, requiringBonds: bonding !== 0,
+                    boundary: edge !== 0, fluid: moving !== 0, colliding: active !== 0,
+                    requiringCollision: edge !== 0 || moving !== 0 || bonding !== 0, acceleration: a };
+            });
+        },
+        // The sizes that ChPeridynamics reports: GetNnodes, GetNumCoordsPosLevel, GetNumConstraints, unbroken bonds
+        // and GetNproximities, null for more pairs than one search takes.
+        counts() {
+            check(wasm.peri_counts() === 5);
+            const [nodes, coordinates, constraints, unbroken, proximities] = geometryResult(wasm, 5);
+            return { nodes, coordinates, constraints, bonds: unbroken,
+                proximities: proximities < 0 ? null : proximities };
+        },
+        // The node pairs [a, b] with overlapping boxes in the last search (System::proximities).
+        proximities() {
+            const page = 100000, pairs = [];
+            for (let start = 0; start === pairs.length; start += page) {
+                const size = wasm.peri_proximities(start, page);
+                check(size >= 0 && size % 2 === 0);
+                const data = size ? geometryResult(wasm, size) : [];
+                for (let k = 0; k < size; k += 2) pairs.push([data[k], data[k + 1]]);
+            }
+            return pairs;
+        },
+        // ChMatterPeri::RemoveNode: take a node out of a part of a composite with its bonds there, which
+        // renumbers the later bonds. compiledQuirks leaves its bonds and lets its force add up, as compiled
+        // (System::remove_node).
+        removeNode(node, { part = 0, compiledQuirks = false } = {}) {
+            check(composite && Number.isInteger(node) && node >= 0 && node < n);
+            check(Number.isInteger(part) && part >= 0 && part < 64 && typeof compiledQuirks === "boolean");
+            const left = wasm.peri_remove_node(part, node, Number(compiledQuirks));
+            check(left >= 0);
+            bonds = left;
+        },
+        // The contact surface of each part (ChMatterPeri::GetContactMaterial), empty without contact.surfaces.
+        surfaces() {
+            const size = wasm.peri_surface_state();
+            check(size >= 0 && size % 6 === 0);
+            const data = size ? geometryResult(wasm, size) : [];
+            return Array.from({ length: size / 6 }, (_, i) => {
+                const [friction, restitution, cohesion, damping, compliance, complianceT] =
+                    data.subarray(6 * i, 6 * i + 6);
+                return { friction, restitution, cohesion, damping, compliance, complianceT };
+            });
+        },
+        // ChNodePeri::SetVolumeSize of one node in m, read by nodeAttributes() alone.
+        setVolumeSize(node, size) {
+            check(Number.isInteger(node) && node >= 0 && node < n && Number.isFinite(size));
+            check(wasm.peri_set_volume_size(node, size) === 0);
         },
         // ChPeridynamics::ForceToRest: stop every node in place.
         forceToRest() {
@@ -11322,7 +11871,9 @@ function shaftApi(wasm, coupled) {
             check(Number.isFinite(phase) && Number.isFinite(rate) &&
                 wasm.shaft_drive_reference_set(index(id, counts.links), phase, rate));
         },
-        drivenMotorState(id) {
+        // wrapped lies in [-pi, pi] as ChShaftsMotor documents it; compiledQuirks gives the compiled fmod(angle, 2 pi).
+        drivenMotorState(id, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
             const size = wasm.shaft_drive_state(index(id, counts.links));
             check(size === 24);
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
@@ -11334,7 +11885,8 @@ function shaftApi(wasm, coupled) {
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
                 avoidDrift: !!avoid, command: [value, derivative], angle, speed, acceleration: tracked ? acceleration : null,
-                turns, wrapped, load, reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
+                turns, wrapped: compiledQuirks ? wasm.motor_angle_wrapped(angle, true) : wrapped, load,
+                reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
             };
         },
         // ChShaftsTorsionSpring, sampled before solving like a torque motor.
@@ -11373,6 +11925,19 @@ function shaftApi(wasm, coupled) {
         torsionState(id) {
             const [twist, rate, torque, energy, lossPower] = sample(wasm.shaft_torsion_read, 5, index(id, counts.links));
             return { twist, rate, torque, energy, lossPower };
+        },
+        // The ChShaft counts: one coordinate per shaft, in one loadable block. block is the index of GetSubBlockSize.
+        shaftCoordinates(block = 0) {
+            check(Number.isInteger(block) && block >= 0 && block <= 0xffffffff);
+            const [numCoordsPosLevel, loadableNumCoordsPosLevel, loadableNumCoordsVelLevel, numFieldCoords, numSubBlocks,
+                subBlockSize] = [0, 1, 2, 3, 4, 5].map(query => wasm.shaft_coordinates(query, block));
+            return { numCoordsPosLevel, loadableNumCoordsPosLevel, loadableNumCoordsVelLevel, numFieldCoords, numSubBlocks,
+                subBlockSize };
+        },
+        // GetShaft1, GetShaft2, GetTorsionalStiffness, GetTorsionalDamping and GetRestPhase of a torsion link.
+        torsionSettings(id) {
+            const [a, b, stiffness, damping, rest] = sample(wasm.shaft_torsion_settings, 5, index(id, counts.links));
+            return { shafts: [a, b], stiffness, damping, rest };
         },
         addGear(a, b, ratio) {
             endpoints(a, b);
@@ -11558,6 +12123,21 @@ function shaftApi(wasm, coupled) {
             check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest, compiledQuirks));
             return counts.links++;
         },
+        // GetTeethStiffness, GetTeethDamping, GetRestPhase, GetTransmissionRatio, GetGearRadius1 and GetGearRadius2 of an
+        // elastic gear, given its radius A (the link keeps the torsional coefficients).
+        elasticGearSettings(id, radiusA) {
+            check(Number.isFinite(radiusA) && radiusA > 0);
+            const [stiffness, damping, rest, ratio, radius1, radius2] =
+                sample(wasm.shaft_elastic_gear_settings, 6, index(id, counts.links), radiusA);
+            return { stiffness, damping, rest, ratio, radius1, radius2 };
+        },
+        // ChShaftsElasticGear::SetTransmissionRatioFromRadii: the ratio of addElasticGear for radii ra and rb.
+        elasticGearRatio(ra, rb, internal = false) {
+            check([ra, rb].every(Number.isFinite) && typeof internal === "boolean");
+            const ratio = wasm.shaft_elastic_gear_ratio(ra, rb, internal);
+            check(Number.isFinite(ratio));
+            return ratio;
+        },
         // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
         elasticGearState(id, radiusA) {
             check(Number.isFinite(radiusA));
@@ -11581,22 +12161,33 @@ function shaftApi(wasm, coupled) {
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
         // backlash up to the last tooth, with pitch and phase in radians. As in
         // the ChShaftsFreewheel constructor, the default is 24 teeth (pitch 2π/24).
+        // compiledQuirks finds the last tooth with the rounded floor of the C++ class, which can lose a tooth.
         addFreewheel(a, b, options = {}) {
             endpoints(a, b);
             check(options && typeof options === "object" && !Array.isArray(options));
-            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0 } = options;
-            check(typeof forward === "boolean" && Number.isFinite(phase));
+            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0, compiledQuirks = false } = options;
+            check(typeof forward === "boolean" && typeof compiledQuirks === "boolean" && Number.isFinite(phase));
             check(Number.isFinite(pitch) && pitch >= 0);
             if (teeth !== undefined) {
                 check(options.pitch === undefined && Number.isSafeInteger(teeth) && teeth > 0);
             }
-            const spacing = teeth === undefined ? pitch : 2 * Math.PI / teeth;
-            check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === counts.links);
+            check(teeth === undefined || teeth <= 0xffffffff);
+            const spacing = teeth === undefined ? pitch : wasm.shaft_freewheel_teeth_step(teeth);
+            check(wasm.shaft_freewheel(a, b, forward, spacing, phase, compiledQuirks) === counts.links);
             return counts.links++;
         },
         freewheelState(id) {
             const [record, gap] = sample(wasm.shaft_freewheel_read, 2, index(id, counts.links));
             return { record, gap };
+        },
+        // The ChShaftsFreewheel getters. reactions is [GetReaction1, GetReaction2] of the last step. engaged and free are
+        // false: the train solves the freewheel as a one-sided row, where C++ has no engaged state.
+        freewheelQuery(id) {
+            const q = sample(wasm.shaft_freewheel_query, 13, index(id, counts.links));
+            const [ratchetingStep, , , , phase, maxReached, violation, teethVane] = q;
+            return { ratchetingStep, jamming: q[1] === 1, ratcheting: q[2] === 1, freeForward: q[3] === 1, phase,
+                maxReached, violation, teethVane, engaged: q[8] === 1, free: q[9] === 1, reactions: [q[10], q[11]],
+                bilateralConstraints: q[12] };
         },
         setTorque(id, torque) {
             check(Number.isFinite(torque) && wasm.shaft_torque(index(id, counts.shafts), torque));
@@ -11740,6 +12331,16 @@ export async function swingBalancer(source, chassisJson, balancerJson,
     }));
 }
 
+// GetMotorNumTurns and GetMotorAngleWrapped of a rotation motor whose multi-turn angle (GetMotorAngle) is angle, in rad.
+// wrapped lies in [-pi, pi] as the C++ documentation states; compiledQuirks gives the compiled fmod(angle, 2 pi).
+export async function motorAngleParts(source, angle, { compiledQuirks = false } = {}) {
+    check(Number.isFinite(angle) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const turns = wasm.motor_angle_turns(angle), wrapped = wasm.motor_angle_wrapped(angle, compiledQuirks);
+    check(Number.isFinite(turns) && Number.isFinite(wrapped));
+    return { turns, wrapped };
+}
+
 // Both the coupling axis and the translation anchor are body-local.
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
@@ -11772,7 +12373,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(coupling >= 0);
         refreshTrain();
         const range = start => Array.from({ length: n }, (_, i) => start + i);
-        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling) };
+        // GetNumCoordsPosLevel and GetNumConstraints (every row is bilateral).
+        const numConstraints = wasm.driveline_constraints(linear, hold);
+        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling),
+            numCoordsPosLevel: n, numConstraints };
     }
     function refreshTrain() {
         counts.shafts = wasm.shaft_count();
@@ -13097,6 +13701,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const hold = ["free", "prismatic", "spherical"].indexOf(guide);
             check(inertia?.length === 3 && Object.keys(other).length === 0);
             return drivelineMotor(1, a, b, frameA, frameB, hold, direction, inertia);
+        },
+        // ChLinkMotorLinearDriveline::GetInnerShaft2RotDirection of the motor that holds the coupling, as it was given.
+        innerShaft2RotDirection(coupling) {
+            const id = index(coupling, 2 ** 31);
+            const direction = [0, 1, 2].map(axis => wasm.driveline_direction(id, axis));
+            check(direction.every(Number.isFinite));
+            return direction;
         },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
@@ -27246,6 +27857,9 @@ export async function createRectangularBatch(source, {
 }
 
 const MODULATION_KINDS = ["constant", "ramp", "sine", "sineStep"];
+const MARKER_MOTION_TYPES = ["functions", "keyframed", "external"];
+const FORCE_MODES = ["force", "torque"];
+const FORCE_FRAMES = ["body", "world"];
 
 // A modulation is { kind: "constant", value } | { kind: "ramp", intercept, slope } |
 // { kind: "sine", amplitude, frequencyHz, phase, shift } | { kind: "sineStep", start, end, from, to }.
@@ -27266,6 +27880,26 @@ function modulationObject([kind, a, b, c, d]) {
     return [{ kind: "constant", value: a }, { kind: "ramp", intercept: a, slope: b },
         { kind: "sine", amplitude: a, frequencyHz: b, phase: c, shift: d },
         { kind: "sineStep", start: a, end: b, from: c, to: d }][kind];
+}
+
+// ChBodyEasyClusterOfSpheres: mass (kg), barycenter (m), inertia about it (kg m², rows) and the sphere centers
+// relative to the barycenter, for spheres { position, radius } of one density (kg/m³). Overlaps count twice, as in
+// the C++. Pass mass, inertia diagonal and inertiaXY to addBody for the body.
+export async function clusterOfSpheres(source, spheres, density) {
+    check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 65536 && Number.isFinite(density));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...spheres.map(({ position, radius, ...rest }) => {
+        check(Object.keys(rest).length === 0 && Number.isFinite(radius));
+        return [...vector(position), radius];
+    }));
+    const n = wasm.cluster_of_spheres(spheres.length, density);
+    check(n === 13 + 3 * spheres.length);
+    const d = geometryResult(wasm, n);
+    const inertia = [0, 3, 6].map(r => Array.from(d.slice(4 + r, 7 + r)));
+    return { mass: d[0], barycenter: Array.from(d.slice(1, 4)), inertia,
+        inertiaDiagonal: [inertia[0][0], inertia[1][1], inertia[2][2]],
+        inertiaXY: [inertia[0][1], inertia[0][2], inertia[1][2]],
+        offsets: spheres.map((_, k) => Array.from(d.slice(13 + 3 * k, 16 + 3 * k))) };
 }
 
 // ChLinkForce: actuator, spring and damper terms of one link coordinate.

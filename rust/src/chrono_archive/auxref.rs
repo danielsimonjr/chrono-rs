@@ -68,31 +68,8 @@ impl CachedAcceleration {
     }
 
     fn rigid(old: &Body, new: &Body, local: super::Frame) -> Option<Self> {
-        let second = old.moving_frame().quaternion_rate()?.dt2();
-        let rate = new.moving_frame().quaternion_rate()?.dt();
-        let arm = Quat::from_scalar_vector(0., local.position);
-        let cache = Self {
-            linear: old.acceleration
-                + 2. * (second * arm * new.orientation.conjugate()).vector()
-                + 2. * (rate * arm * rate.conjugate()).vector(),
-            second: second * local.rotation,
-        };
-        Some(cache)
-    }
-
-    // A moving marker also needs the relative and Coriolis accelerations.
-    pub(super) fn scatter(old: &Body, new: &Body, local: MovingFrame) -> Option<MovingFrame> {
-        let cache = Self::rigid(old, new, local.frame)?;
-        let mut world = new.moving_frame().to_world(local);
-        let rotate = |v| new.orientation.rotate(v);
-        world.acceleration = cache.linear
-            + rotate(local.acceleration)
-            + 2. * new.angular_velocity.cross(rotate(local.velocity));
-        world.angular_acceleration = 2.
-            * (cache.second * world.frame.rotation.conjugate()).vector()
-            + rotate(local.angular_acceleration)
-            + new.angular_velocity.cross(rotate(local.angular_velocity));
-        world.is_finite().then_some(world)
+        let (linear, second) = crate::physics::stale_acceleration(old, new, local)?;
+        Some(Self { linear, second })
     }
 
     pub(super) fn save(self, record: &mut Object, body: &Body) -> Option<()> {

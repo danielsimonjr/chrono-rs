@@ -28,8 +28,9 @@ pub(super) fn append(
     let mut ids = Vec::new();
     let mut positions = Vec::new();
     let mut spheres = Vec::new();
+    let exposed = model.exposed();
     for (id, node) in model.nodes.iter().enumerate() {
-        if !node.boundary {
+        if !exposed[id] {
             continue;
         }
         if let Some(sphere) = model.sphere(id, node_envelope.unwrap_or(0.)) {

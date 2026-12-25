@@ -121,3 +121,44 @@ fn layer_input_is_validated() {
     );
     assert!(f.layered_box(LENGTHS, 0., 0, &[3.], false).is_ok());
 }
+
+/// 3 * 0.1 is above 0.3 in f64 and 0.1 + 0.7 is below 0.8: cells that only
+/// touch the end of a layer stay whole.
+#[test]
+fn rounded_layer_ends_share_no_cell() {
+    let cells = |thicknesses: &[f64]| -> Vec<(usize, Option<usize>)> {
+        let lengths = Vec3::new(1.05, 0.1, 0.1);
+        let cloud = Fill::new(0.1)
+            .layered_box(lengths, 0., 0, thicknesses, false)
+            .unwrap();
+        let volume = lengths.x * lengths.y * lengths.z / 10.;
+        for (node, (_, shared)) in cloud.cloud.nodes.iter().zip(&cloud.layers) {
+            let expected = if shared.is_some() {
+                volume / 2.
+            } else {
+                volume
+            };
+            assert_eq!(node.volume, expected);
+        }
+        cloud.layers
+    };
+    for ends in [
+        vec![3, 6, 10],
+        vec![6, 7, 8, 10],
+        vec![1, 8, 10],
+        (1..=10).collect(),
+    ] {
+        let mut start = 0;
+        let mut thicknesses = Vec::new();
+        let mut expected = Vec::new();
+        for (layer, &end) in ends.iter().enumerate() {
+            thicknesses.push((end - start) as f64 / 10.);
+            expected.extend(vec![(layer, None); end - start]);
+            start = end;
+        }
+        assert_eq!(cells(&thicknesses), expected, "{thicknesses:?}");
+    }
+    // A real overlap, however small against the cell, is still shared.
+    assert_eq!(cells(&[0.3 - 1e-6, 0.8])[2], (0, Some(1)));
+    assert_eq!(cells(&[0.3 + 1e-6, 0.8])[3], (0, Some(1)));
+}

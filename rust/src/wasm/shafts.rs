@@ -1,5 +1,6 @@
 use crate::shaft::{
-    self, automatic::Automatic, converter::Converter, engine::Engine, Link, MotorMode, Shaft,
+    self, automatic::Automatic, converter::Converter, engine::Engine, ElasticGear, Link, MotorMode,
+    Shaft,
 };
 use std::cell::RefCell;
 
@@ -184,6 +185,73 @@ pub extern "C" fn shaft_torsion_read(id: usize, field: usize) -> f64 {
     })
 }
 
+/// ChShaft counts: 0 GetNumCoordsPosLevel, 1 GetLoadableNumCoordsPosLevel, 2 GetLoadableNumCoordsVelLevel,
+/// 3 GetNumFieldCoords, 4 GetNumSubBlocks, 5 GetSubBlockSize(block); -1 for another query.
+#[no_mangle]
+pub extern "C" fn shaft_coordinates(query: u32, block: u32) -> i32 {
+    let n = match query {
+        0..=3 => Shaft::COORDINATES,
+        4 => Shaft::SUB_BLOCKS,
+        5 => Shaft::sub_block_size(block as usize),
+        _ => return -1,
+    };
+    i32::try_from(n).unwrap_or(-1)
+}
+
+/// Field of ChShaftsTorsionSpringDamper settings: shaft A, shaft B, GetTorsionalStiffness, GetTorsionalDamping,
+/// GetRestPhase. NaN for another link or field.
+#[no_mangle]
+pub extern "C" fn shaft_torsion_settings(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(s) = train.links.get(id).and_then(|link| link.torsion_settings()) else {
+            return f64::NAN;
+        };
+        [
+            s.shafts[0] as f64,
+            s.shafts[1] as f64,
+            s.stiffness,
+            s.damping,
+            s.rest,
+        ]
+        .get(field)
+        .copied()
+        .unwrap_or(f64::NAN)
+    })
+}
+
+/// Field of the ChShaftsElasticGear behind a compliant gear, given GetGearRadius1 `radius_a`: GetTeethStiffness,
+/// GetTeethDamping, GetRestPhase, GetTransmissionRatio, GetGearRadius1, GetGearRadius2. NaN when undefined.
+#[no_mangle]
+pub extern "C" fn shaft_elastic_gear_settings(id: usize, radius_a: f64, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(g) = train
+            .links
+            .get(id)
+            .and_then(|&link| ElasticGear::of_link(link, radius_a))
+        else {
+            return f64::NAN;
+        };
+        [
+            g.stiffness,
+            g.damping,
+            g.rest,
+            g.ratio,
+            g.radius_a,
+            g.radius_b(),
+        ]
+        .get(field)
+        .copied()
+        .unwrap_or(f64::NAN)
+    })
+}
+
+/// ChShaftsElasticGear::SetTransmissionRatioFromRadii: the ratio for radii `ra` and `rb`, negative for an internal gear,
+/// or NaN for a radius that is zero or not finite.
+#[no_mangle]
+pub extern "C" fn shaft_elastic_gear_ratio(ra: f64, rb: f64, internal: bool) -> f64 {
+    ElasticGear::ratio_from_radii(ra, rb, internal).unwrap_or(f64::NAN)
+}
+
 #[no_mangle]
 pub extern "C" fn shaft_freewheel(
     a: usize,
@@ -191,12 +259,18 @@ pub extern "C" fn shaft_freewheel(
     forward: bool,
     pitch: f64,
     phase: f64,
+    compiled_quirks: bool,
 ) -> i32 {
     if !TRAIN.with_borrow(has_room) {
         return -1;
     }
+    let add = if compiled_quirks {
+        Link::freewheel_compiled
+    } else {
+        Link::freewheel
+    };
     TRAIN.with_borrow_mut(|train| {
-        let Some(link) = Link::freewheel(a, b, forward, pitch, phase, &train.shafts) else {
+        let Some(link) = add(a, b, forward, pitch, phase, &train.shafts) else {
             return -1;
         };
         append_id(&mut train.links, link)
@@ -220,6 +294,50 @@ pub extern "C" fn shaft_freewheel_read(id: usize, field: usize) -> f64 {
             _ => f64::NAN,
         }
     })
+}
+
+/// Field of the ChShaftsFreewheel queries: GetRatchetingStep, IsModeJamming, IsModeRatcheting, IsFreeForward, GetPhase,
+/// GetMaxReachedRelativeRotation, GetConstraintViolation, GetCurrentTeethVane, IsEngaged, IsFree, GetReaction1,
+/// GetReaction2 (from the last solved reaction, 0 before the first step) and GetNumConstraintsBilateral. NaN for
+/// another link or field.
+#[no_mangle]
+pub extern "C" fn shaft_freewheel_query(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(q) = train
+            .links
+            .get(id)
+            .and_then(|link| link.freewheel_query(&train.shafts))
+        else {
+            return f64::NAN;
+        };
+        let reaction = train.reactions.get(id).copied().unwrap_or(0.);
+        let [r1, r2] = shaft::FreewheelState::reactions(reaction);
+        let flag = |b: bool| f64::from(u8::from(b));
+        [
+            q.ratcheting_step,
+            flag(q.jamming),
+            flag(q.ratcheting),
+            flag(q.free_forward),
+            q.phase,
+            q.max_reached,
+            q.violation,
+            q.teeth_vane,
+            flag(q.engaged),
+            flag(q.free),
+            r1,
+            r2,
+            shaft::FreewheelState::BILATERAL_CONSTRAINTS as f64,
+        ]
+        .get(field)
+        .copied()
+        .unwrap_or(f64::NAN)
+    })
+}
+
+/// ChShaftsFreewheel::SetRatchetingModeTeeth: the step 2 pi / teeth, or NaN for zero teeth.
+#[no_mangle]
+pub extern "C" fn shaft_freewheel_teeth_step(teeth: u32) -> f64 {
+    shaft::ratcheting_step(teeth).unwrap_or(f64::NAN)
 }
 
 #[no_mangle]

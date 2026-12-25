@@ -8,55 +8,132 @@ const VERSION: u32 = 1;
 
 /// CRC-32 of ISO-HDLC, as zlib and PNG chunks use it.
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
+    !crc32_more(u32::MAX, bytes)
+}
+
+/// The register of [crc32] after more bytes.
+fn crc32_more(mut crc: u32, bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {
             crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
         }
     }
-    !crc
+    crc
 }
 
-pub(crate) struct Writer(Vec<u8>);
+pub(crate) struct Writer {
+    bytes: Vec<u8>,
+    page: Option<Page>,
+}
+
+/// The part of a file that a [Writer] keeps.
+struct Page {
+    start: usize,
+    end: usize,
+    /// Bytes written so far, kept or not.
+    at: usize,
+    /// The register of [crc32], or `None` when the page ends before it.
+    crc: Option<u32>,
+}
 
 impl Writer {
     pub(crate) fn new(kind: [u8; 4]) -> Self {
-        let mut bytes = Vec::from(*MAGIC);
-        bytes.extend(VERSION.to_le_bytes());
-        bytes.extend(kind);
-        Self(bytes)
+        Self::with_page(kind, None)
+    }
+    /// The bytes `start` to `start + len` of the file that `write` makes, or
+    /// fewer at its end, in the memory of these bytes alone.
+    pub(crate) fn page(
+        kind: [u8; 4],
+        start: usize,
+        len: usize,
+        write: impl Fn(&mut Self) -> Option<()>,
+    ) -> Option<Vec<u8>> {
+        let end = start.checked_add(len)?;
+        let run = |crc| {
+            let mut w = Self::with_page(
+                kind,
+                Some(Page {
+                    start,
+                    end,
+                    at: 0,
+                    crc,
+                }),
+            );
+            write(&mut w)?;
+            Some(w)
+        };
+        let w = run(None)?;
+        if w.page.as_ref().is_some_and(|p| p.at >= end) {
+            return Some(w.bytes);
+        }
+        // The page reaches the checksum, which reads the whole file.
+        drop(w);
+        Some(run(Some(u32::MAX))?.finish())
+    }
+    fn with_page(kind: [u8; 4], page: Option<Page>) -> Self {
+        let mut w = Self {
+            bytes: Vec::new(),
+            page,
+        };
+        w.put(MAGIC);
+        w.put(&VERSION.to_le_bytes());
+        w.put(&kind);
+        w
+    }
+    fn put(&mut self, bytes: &[u8]) {
+        let Some(page) = &mut self.page else {
+            self.bytes.extend_from_slice(bytes);
+            return;
+        };
+        if let Some(crc) = &mut page.crc {
+            *crc = crc32_more(*crc, bytes);
+        }
+        let from = page.start.saturating_sub(page.at).min(bytes.len());
+        let to = page.end.saturating_sub(page.at).min(bytes.len());
+        if from < to {
+            self.bytes.extend_from_slice(&bytes[from..to]);
+        }
+        page.at += bytes.len();
+    }
+    /// Room for `bytes` more, so that a large file is not copied as it grows.
+    pub(crate) fn reserve(&mut self, bytes: usize) -> Option<()> {
+        self.bytes.try_reserve_exact(bytes).ok()
     }
     pub(crate) fn finish(mut self) -> Vec<u8> {
-        self.0.extend(crc32(&self.0).to_le_bytes());
-        self.0
+        let crc = match &self.page {
+            Some(page) => !page.crc.unwrap_or(u32::MAX),
+            None => crc32(&self.bytes),
+        };
+        self.put(&crc.to_le_bytes());
+        self.bytes
     }
     pub(crate) fn u8(&mut self, v: u8) -> Option<()> {
-        self.0.push(v);
+        self.put(&[v]);
         Some(())
     }
     pub(crate) fn bool(&mut self, v: bool) -> Option<()> {
         self.u8(v.into())
     }
     pub(crate) fn usize(&mut self, v: usize) -> Option<()> {
-        self.0.extend(u32::try_from(v).ok()?.to_le_bytes());
+        self.put(&u32::try_from(v).ok()?.to_le_bytes());
         Some(())
     }
     pub(crate) fn bytes(&mut self, bytes: &[u8]) -> Option<()> {
-        self.0.try_reserve(bytes.len().checked_add(4)?).ok()?;
+        self.bytes.try_reserve(bytes.len().checked_add(4)?).ok()?;
         self.usize(bytes.len())?;
-        self.0.extend_from_slice(bytes);
+        self.put(bytes);
         Some(())
     }
     pub(crate) fn i64(&mut self, v: i64) -> Option<()> {
-        self.0.extend(v.to_le_bytes());
+        self.put(&v.to_le_bytes());
         Some(())
     }
     pub(crate) fn f64(&mut self, v: f64) -> Option<()> {
         if !v.is_finite() {
             return None;
         }
-        self.0.extend(v.to_le_bytes());
+        self.put(&v.to_le_bytes());
         Some(())
     }
     pub(crate) fn vec3(&mut self, v: Vec3) -> Option<()> {
@@ -89,6 +166,10 @@ impl<'a> Reader<'a> {
         let v = self.0.get(..N)?.try_into().ok()?;
         self.0 = &self.0[N..];
         Some(v)
+    }
+    /// Whether at least `bytes` are left.
+    pub(crate) fn holds(&self, bytes: usize) -> bool {
+        bytes <= self.0.len()
     }
     pub(crate) fn done(&self) -> bool {
         self.0.is_empty()
