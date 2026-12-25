@@ -50,9 +50,9 @@ item or a test that never names the item.
 | src/chrono_fmi/fmi2 | 2 | 49 | 1 | 2 | 46 | 97.9% |
 | src/chrono_fmi/fmi3 | 2 | 25 | 0 | 1 | 24 | 100.0% |
 | src/chrono_fsi | 6 | 130 | 0 | 1 | 129 | 100.0% |
-| src/chrono_fsi/sph | 9 | 368 | 12 | 9 | 347 | 96.7% |
+| src/chrono_fsi/sph | 9 | 368 | 9 | 9 | 350 | 97.5% |
 | src/chrono_fsi/sph/math | 4 | 23 | 0 | 0 | 23 | 100.0% |
-| src/chrono_fsi/sph/physics | 7 | 138 | 1 | 13 | 124 | 99.2% |
+| src/chrono_fsi/sph/physics | 7 | 138 | 0 | 13 | 125 | 100.0% |
 | src/chrono_fsi/sph/utils | 2 | 36 | 26 | 0 | 10 | 27.8% |
 | src/chrono_fsi/tdpf | 4 | 52 | 0 | 3 | 49 | 100.0% |
 | src/chrono_fsi/tdpf/impl | 1 | 6 | 0 | 1 | 5 | 100.0% |
@@ -196,7 +196,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1531 | 31085 | 4511 | 4268 | 22306 | 83.2% |
+| **All folders** | 1531 | 31085 | 4507 | 4268 | 22310 | 83.2% |
 
 ## Entries by header
 
@@ -735,11 +735,11 @@ item or a test that never names the item.
 | [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 0 | 0 | 44 | 0 / 0 / 44 | 0 / 0 / 44 | 0 / 0 / 44 | 100.0% | 100.0% | 100.0% |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 151 | 6 | 6 | 139 | 6 / 6 / 139 | 6 / 6 / 139 | 6 / 6 / 139 | 95.9% | 95.9% | 95.9% |
+| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 151 | 5 | 6 | 140 | 5 / 6 / 140 | 5 / 6 / 140 | 5 / 6 / 140 | 96.6% | 96.6% | 96.6% |
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 0 | 0 | 60 | 0 / 0 / 60 | 0 / 0 / 60 | 0 / 0 / 60 | 100.0% | 100.0% | 100.0% |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
-| [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 91 | 6 | 1 | 84 | 4 / 1 / 86 | 4 / 1 / 86 | 6 / 1 / 84 | 95.6% | 95.6% | 93.3% |
+| [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 91 | 4 | 1 | 86 | 4 / 1 / 86 | 4 / 1 / 86 | 4 / 1 / 86 | 95.6% | 95.6% | 95.6% |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 0 | 2 | 11 | 0 / 2 / 11 | 0 / 2 / 11 | 0 / 2 / 11 | 100.0% | 100.0% | 100.0% |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
@@ -752,7 +752,7 @@ item or a test that never names the item.
 | [SphForceISPH.cu](SphForceISPH.cu.tsv) | 16 | 0 | 2 | 14 | 0 / 2 / 14 | 0 / 2 / 14 | 0 / 2 / 14 | 100.0% | 100.0% | 100.0% |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 0 | 0 | 21 | 0 / 0 / 21 | 0 / 0 / 21 | 0 / 0 / 21 | 100.0% | 100.0% | 100.0% |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 0 | 11 | 44 | 0 / 11 / 44 | 0 / 11 / 44 | 0 / 11 / 44 | 100.0% | 100.0% | 100.0% |
-| [SphParticleRelocator.cuh](SphParticleRelocator.cuh.tsv) | 5 | 1 | 0 | 4 | 0 / 0 / 5 | 0 / 0 / 5 | 1 / 0 / 4 | 100.0% | 100.0% | 80.0% |
+| [SphParticleRelocator.cuh](SphParticleRelocator.cuh.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [SphUtilsLogging.cuh](SphUtilsLogging.cuh.tsv) | 26 | 26 | 0 | 0 | 26 / 0 / 0 | 26 / 0 / 0 | 26 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [SphUtilsPrint.cuh](SphUtilsPrint.cuh.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 0 | 2 | 28 | 0 / 2 / 28 | 0 / 2 / 28 | 0 / 2 / 28 | 100.0% | 100.0% | 100.0% |
@@ -1733,7 +1733,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 31085 | 4511 | 4268 | 22306 | 3662 / 4273 / 23150 | 4054 / 4297 / 22734 | 4205 / 4315 / 22565 | 86.3% | 84.9% | 84.3% |
+| **All reviewed declarations** | 31085 | 4507 | 4268 | 22310 | 3661 / 4273 / 23151 | 4053 / 4297 / 22735 | 4201 / 4315 / 22569 | 86.3% | 84.9% | 84.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

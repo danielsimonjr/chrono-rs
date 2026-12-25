@@ -205,6 +205,11 @@ pub struct Config {
     /// step (Adami is the default of `ChFsiFluidSystemSPH`). The implicit step reads no method, as
     /// `SphForceISPH`.
     pub boundary_method: Method,
+    /// `SetConsistentDerivativeDiscretization`: the corrected gradient and Laplacian. The explicit
+    /// step of a fluid takes them with both set, for a particle with a full neighborhood
+    /// (SphForceWCSPH.cu:1553); no other step reads them.
+    pub consistent_gradient: bool,
+    pub consistent_laplacian: bool,
 }
 
 /// A marker state in the layout of the C++ marker arrays.
@@ -563,8 +568,8 @@ impl Config {
             kernel: self.kernel,
             viscosity: self.viscosity,
             use_delta_sph: self.use_delta_sph,
-            consistent_gradient: false,
-            consistent_laplacian: false,
+            consistent_gradient: self.consistent_gradient,
+            consistent_laplacian: self.consistent_laplacian,
             h: self.h,
             h_multiplier: h_multiplier(self.kernel),
             marker_mass: mass,
@@ -857,7 +862,7 @@ impl System {
         if !at.all(|&p| (p + shift).is_finite()) {
             return false;
         }
-        for i in walls {
+        for i in range {
             self.state.position[i] += shift;
             self.reset_marker(i, compiled_quirks);
         }
@@ -1022,6 +1027,17 @@ impl System {
             return false;
         }
         self.config.boundary_method = method;
+        true
+    }
+
+    /// `ChFsiFluidSystemSPH::SetConsistentDerivativeDiscretization`. Returns false once a step has
+    /// run (unchanged), as [Self::set_boundary_method].
+    pub fn set_consistent_discretization(&mut self, gradient: bool, laplacian: bool) -> bool {
+        if self.frame != 0 {
+            return false;
+        }
+        self.config.consistent_gradient = gradient;
+        self.config.consistent_laplacian = laplacian;
         true
     }
 
@@ -1939,8 +1955,8 @@ impl Config {
     /// of a CRM problem and the gravity of the description, with the density, viscosity, sound
     /// speed and base pressure of `props` ([Problem::from_description]). The computational
     /// domain is left empty for [System::from_problem]. A setting that this driver does not
-    /// honour is refused: the VERLET scheme (`DoStepDynamics` has no case for it) and the consistent discretizations. A `num_proximity_search_steps` below 1 is
-    /// invalid.
+    /// honour is refused: the VERLET scheme (`DoStepDynamics` has no case for it). A
+    /// `num_proximity_search_steps` below 1 is invalid.
     ///
     /// [Problem::from_description]: super::problem::Problem::from_description
     pub fn from_description(
@@ -1962,10 +1978,6 @@ impl Config {
             }),
             _ => return Err(problem::Error::Unsupported),
         };
-        if sph.use_consistent_gradient_discretization || sph.use_consistent_laplacian_discretization
-        {
-            return Err(problem::Error::Unsupported);
-        }
         let density_reinit_steps =
             u32::try_from(sph.density_reinit_steps).map_err(|_| problem::Error::InvalidInput)?;
         let soil = &d.soil_props;
@@ -2026,6 +2038,8 @@ impl Config {
                 .ok_or(problem::Error::InvalidInput)?,
             variable_time_step: sph.use_variable_time_step,
             boundary_method: sph.boundary_method,
+            consistent_gradient: sph.use_consistent_gradient_discretization,
+            consistent_laplacian: sph.use_consistent_laplacian_discretization,
         };
         if !config.valid() {
             return Err(problem::Error::InvalidInput);
@@ -2126,6 +2140,8 @@ mod tests {
             proximity_search_steps: 1,
             variable_time_step: false,
             boundary_method: Method::Adami,
+            consistent_gradient: false,
+            consistent_laplacian: false,
         }
     }
 
@@ -2516,17 +2532,21 @@ mod tests {
         e.sph.boundary_method = Method::Holmes;
         let holmes = Config::from_description(&e, &props()).unwrap();
         assert_eq!(holmes.boundary_method, Method::Holmes);
-        let refused: [fn(&mut SphDescription); 3] = [
-            |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
-            |d| d.sph.use_consistent_gradient_discretization = true,
-            |d| d.sph.use_consistent_laplacian_discretization = true,
-        ];
-        for f in refused {
+        let mut e = d.clone();
+        e.sph.integration_scheme = IntegrationScheme::Verlet;
+        assert_eq!(
+            Config::from_description(&e, &props()),
+            Err(problem::Error::Unsupported)
+        );
+        assert!(!c.consistent_gradient && !c.consistent_laplacian);
+        for (gradient, laplacian) in [(true, false), (false, true), (true, true)] {
             let mut e = d.clone();
-            f(&mut e);
+            e.sph.use_consistent_gradient_discretization = gradient;
+            e.sph.use_consistent_laplacian_discretization = laplacian;
+            let k = Config::from_description(&e, &props()).unwrap();
             assert_eq!(
-                Config::from_description(&e, &props()),
-                Err(problem::Error::Unsupported)
+                (k.consistent_gradient, k.consistent_laplacian),
+                (gradient, laplacian)
             );
         }
         // IMPLICIT_SPH takes the Jacobi defaults and the shifting settings of the file.

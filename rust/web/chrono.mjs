@@ -7516,16 +7516,19 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 // periodic: [x, y, z] } is SetComputationalDomain with BCType::PERIODIC on the flagged axes (default: the box of all
 // markers grown by the boundary layers); densityReinitSteps is density_reinit_steps (the density re-initialization of
 // SphForceWCSPH after that many force evaluations; the compiled quirks keep its no-op at a non-zero counter).
+// consistentGradient and consistentLaplacian are SetConsistentDerivativeDiscretization: with both, the explicit step of a
+// fluid corrects its gradients and Laplacians where a particle has a full neighborhood.
 export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
     basePressure = 0, viscosityMethod = problem === "crm" ? "artificialUnilateral" : "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 2.4, shifting = null, granular = {},
     integrator = "rk2", implicit = {}, proximitySearchSteps = 1, densityReinitSteps = 2147483647, layers = 3, zeroHeight = null,
     velocity = [0, 0, 0], box, domain = null, bodies = [], patch = null, compiledQuirks = false,
-    boundaryMethod = "adami", meshes = [],
+    boundaryMethod = "adami", meshes = [], consistentGradient = false, consistentLaplacian = false,
 }) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
+    check(typeof consistentGradient === "boolean" && typeof consistentLaplacian === "boolean");
     check(implicit && typeof implicit === "object");
     const im = { absTol: 0, relTol: 0, maxIter: 1000, beta: 1, densityProjection: false, solver: "JACOBI", ...implicit };
     const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
@@ -7577,6 +7580,7 @@ export async function createSphRun(source, {
     const markers = wasm.sph_run_create();
     check(markers > 0);
     check(wasm.sph_run_boundary_method(boundary) === 1);
+    check(wasm.sph_run_consistent(consistentGradient, consistentLaplacian) === 1);
     return sphRunHandle(wasm, markers);
 }
 

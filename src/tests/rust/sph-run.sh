@@ -105,7 +105,9 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   ChFsiSystem::AdvanceCFD. Case 19 is the tank of case 18 with the implicit step, use_density_based_projection and
 #   shifting_beta_implicit 0.5. Cases 20 to 23 run RK2 with BoundaryMethod::HOLMES (calcKernelSupport_D, then
 #   CfdHolmesBC_D or CrmHolmesBC_D in place of the Adami kernel): the held sphere of case 7, the moving wheel of case 13,
-#   the granular block of case 3 and the moving wheel of case 5 at twice its spacing.
+#   the granular block of case 3 and the moving wheel of case 5 at twice its spacing. Case 28 is the tank of case 7 with
+#   RK2 and SetConsistentDerivativeDiscretization(true, true): CfdCalcRHS_D takes the corrected operators where the
+#   particle has a full neighborhood.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -131,6 +133,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 21 0 0 1 0.04 4 1e-4 20 0.24 0.24 0.3 0.15 0.06 0.3 0 2
 22 1 0 1 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 0 1
 23 1 0 1 0.02 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
+28 0 0 1 0.04 4 1e-4 20 0.24 0.24 0.3 0.15 0.08 0.3 0 1
 24 0 0 1 0.04 3 1e-4 10 0.32 0.32 0.32 0.26 0.04 0.32 2 1
 25 0 0 3 0.04 3 1e-4 3 0.32 0.32 0.32 0 0 0.32 2 1
 26 0 0 0 0.04 3 1e-4 10 0.4 0.4 0.5 0 0 0.5 2 4
@@ -224,7 +227,7 @@ int main(int, char** argv) {
         ChFsiFluidSystemSPH sys;
         sys.m_paramsH->d0 = d0;
         sys.m_paramsH->num_bce_layers = layers;
-        if (id >= 24) write_meshes(sys, id, fea);
+        if (id >= 24 && id < 28) write_meshes(sys, id, fea);
         if (radius <= 0) continue;
         // CreateRigidBodyBce: CreatePointsCylinderInterior(radius, length, true) for a cylinder shape.
         const auto points = (detail == 2 || detail == 3) ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
@@ -628,8 +631,8 @@ int main(int, char** argv) {
         paramsD.gravity = mR3(0, 0, crm ? -9.81 : -9.8);
         paramsD.bodyForce3 = mR3(0);
         paramsD.free_surface_threshold = 2.4;
-        paramsD.use_consistent_gradient_discretization = false;
-        paramsD.use_consistent_laplacian_discretization = false;
+        paramsD.use_consistent_gradient_discretization = k.id == 28;
+        paramsD.use_consistent_laplacian_discretization = k.id == 28;
         paramsD.base_pressure = 0;
         paramsD.eos_type = EosType::TAIT;
         if (!crm) {
@@ -736,7 +739,7 @@ cat <<'CPP'
         };
         if (nm > 0) {
             int mesh_index[2] = {0, 0};
-            const bool boxes = k.id >= 26;
+            const bool boxes = k.id == 26 || k.id == 27;
             for (const auto& def : fea_meshes()) {
                 const int d = def.dim - 1;
                 const uint first = (uint)ref[d].size();
@@ -1212,7 +1215,7 @@ cat <<'CPP'
                                     step * k.dt);
                 });
             }
-            if (k.id >= 26) {
+            if (k.id == 26 || k.id == 27) {
                 std::vector<ActiveDomain> ad[2] = {node_box[0], node_box[1]};
                 for (int d = 0; d < 2; d++)
                     for (size_t j = 0; j < ad[d].size(); j++)

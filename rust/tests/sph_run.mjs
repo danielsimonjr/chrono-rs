@@ -53,6 +53,8 @@ function options(r, shape, first, patch = false) {
         densityDelta: crm ? null : 0.1, epsMinDistance: 0.01, gravity: [0, 0, crm ? -9.81 : -9.8], freeSurfaceThreshold: 2.4,
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
         granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7, mccVLambda: 1.8 },
+        // Case 28 takes the consistent gradient and Laplacian.
+        consistentGradient: r[1] === 28, consistentLaplacian: r[1] === 28,
         integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
         // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
         // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.
@@ -168,10 +170,10 @@ async function replayCase(id) {
     const mine = all.filter(r => r[1] === id);
     const head = mine.find(r => r[0] === 1);
     const crm = head[2] === 1;
-    pressureStep = id >= 24 && !crm ? head[15] ** 2 * 2 ** -43 : 0;
+    pressureStep = id >= 24 && id < 28 && !crm ? head[15] ** 2 * 2 ** -43 : 0;
     const motion = mine.filter(r => r[0] === 15);
     const moves = mine.filter(r => r[0] === 17);
-    const fea = id >= 24 ? feaMeshes(mine, head[9]) : null;
+    const fea = id >= 24 && id < 28 ? feaMeshes(mine, head[9]) : null;
     const run = id === 18 ? await yamlTank(head) : await createSphRun(module, { ...options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0),
         meshes: fea?.surfaces ?? [] });
     let checked = 1;
@@ -338,7 +340,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 // An unknown boundary method is refused.

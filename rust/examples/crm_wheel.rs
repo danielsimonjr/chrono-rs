@@ -82,6 +82,8 @@ fn main() {
         proximity_search_steps: 1,
         variable_time_step: false,
         boundary_method: chrono_rs::sph::boundary::Method::Adami,
+        consistent_gradient: false,
+        consistent_laplacian: false,
     };
     let props = ParticleProperties {
         density: rho0,

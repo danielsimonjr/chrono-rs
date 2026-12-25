@@ -155,6 +155,8 @@ fn config(v: &[f64]) -> Option<Config> {
         proximity_search_steps: u32::try_from(index(v[45])?).ok().filter(|&n| n >= 1)?,
         variable_time_step: false,
         boundary_method: crate::sph::boundary::Method::Adami,
+        consistent_gradient: false,
+        consistent_laplacian: false,
     })
 }
 
@@ -1331,6 +1333,16 @@ pub extern "C" fn sph_run_terrain_query(x: f64, y: f64, z: f64) -> i32 {
         Some(v) => publish(v) as i32,
         None => -1,
     }
+}
+
+/// `ChFsiFluidSystemSPH::SetConsistentDerivativeDiscretization` of the system. Returns 1, or -1
+/// without a system or after the first step (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_consistent(gradient: bool, laplacian: bool) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) if s.set_consistent_discretization(gradient, laplacian) => 1,
+        _ => -1,
+    })
 }
 
 /// `ChFsiFluidSystemSPH::SetBoundaryType` of the system: 0 Adami, 1 Holmes. Returns 1, or -1 without

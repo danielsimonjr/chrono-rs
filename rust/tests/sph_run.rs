@@ -202,6 +202,9 @@ fn config(r: &[f64]) -> Config {
         } else {
             Boundary::Adami
         },
+        // Case 28 takes the consistent gradient and Laplacian.
+        consistent_gradient: r[1] == 28.,
+        consistent_laplacian: r[1] == 28.,
     }
 }
 
@@ -1295,6 +1298,27 @@ fn holmes_boundary_of_the_fluid_and_the_granular_step() {
     s.step(head[9]).unwrap();
     assert!(!s.set_boundary_method(Boundary::Adami));
     assert_eq!(s.config().boundary_method, Boundary::Holmes);
+}
+
+#[test]
+fn consistent_operators_of_the_fluid_step() {
+    let all = rows();
+    let n = replay_case(&all, 28., usize::MAX);
+    println!("case 28: {n} rows, largest relative error {:e}", largest());
+    // The operators change the rates of particles, and act with both flags set only.
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 28.).unwrap();
+    let body = |t: f64| all.iter().find(|r| r[0] == t && r[1] == 28.);
+    let after = |gradient: bool, laplacian: bool| {
+        let (mut s, _) = build(head, body(16.), body(15.), None, &[]);
+        assert!(s.set_consistent_discretization(gradient, laplacian));
+        s.step(head[9]).unwrap();
+        assert!(!s.set_consistent_discretization(false, false));
+        assert_eq!(s.config().consistent_gradient, gradient);
+        s.state().clone()
+    };
+    let plain = after(false, false);
+    assert!(plain == after(true, false) && plain == after(false, true));
+    assert!(plain != after(true, true));
 }
 
 #[test]
