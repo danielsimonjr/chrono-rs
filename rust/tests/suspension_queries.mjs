@@ -76,7 +76,9 @@ async function stand(file) {
     world.setJointSolver("bb");
     const chassis = world.addBody({ mass: 2000, position, fixed: true });
     world.setOrientation(chassis, orientation);
-    const suspension = system.addSuspension(chassis, await json(file), LOCATION, [4, -6]);
+    const suspension = system.addSuspension(chassis, await json(file), LOCATION, [4, -6], undefined,
+        // The lateral axes of the multi-link are rounded in the 7th digit, which the compiled universal joint keeps.
+        { compiledQuirks: file === "variant:univ-unit" });
     return { system, world, suspension };
 }
 
@@ -186,8 +188,7 @@ function compareLogs(i, { system, world, suspension }) {
                 prismatic: planar ? 1 : 2 }[kind];
             check("violation position", Math.abs(v.position - norm(c.slice(0, split))), 1e-9);
             const partial = kind === "point-plane" || (kind === "prismatic" && !planar);
-            // The Lateral-Chassis universal joint of case 22 (MultiLink): see suspension_queries.rs.
-            if (!partial) check("violation rotation", Math.abs(v.rotation - norm(c.slice(split))), i === 22 ? 3e-7 : 1e-9);
+            if (!partial) check("violation rotation", Math.abs(v.rotation - norm(c.slice(split))), 1e-9);
             seen.violations++;
         }
     }

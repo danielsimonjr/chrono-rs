@@ -14296,7 +14296,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
         // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
         // per world. subchassis: the left and right beams of addBalancer, for a GenericWheeledSuspension that names it.
-        // `compiledQuirks` installs the spec as the compiled C++ reader stores it (the SAE leaf spring bushing data).
+        // `compiledQuirks` installs the spec as the compiled C++ reads and installs it (the SAE leaf spring bushing data, the
+        // universal joints of a multi-link on the axes of the file as they are).
         addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis, compiledQuirks = false } = {}) {
             index(chassis, counts.bodies);
             const point = vector(location);
