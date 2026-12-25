@@ -178,7 +178,7 @@ impl Fill {
     /// [Shape::Box] (same order, jitter and boundary flags), split along local
     /// x into layers of the given thicknesses (m), measured from the negative
     /// x face. A node whose cell [x0, x0 + spacing) overlaps the end of its
-    /// layer belongs to the next layer too and keeps half the node volume
+    /// layer by more than 1e-9 of the spacing belongs to the next layer too and keeps half the node volume
     /// (the C++ halves the volume and the volume size and keeps the full mass;
     /// [super::System] derives mass from volume). A node past the last layer
     /// belongs to the last layer.
@@ -225,6 +225,8 @@ impl Fill {
         };
         let s = self.spacing;
         let [nx, ny, nz] = [lengths.x, lengths.y, lengths.z].map(|d| (d / s) as usize);
+        // The rounding of the layer ends moves no cell across them.
+        let slack = if compiled_quirks { 0. } else { 1e-9 * s };
         let last = ends.len() - 1;
         let mut layers = Vec::with_capacity(cloud.nodes.len());
         let mut first = 0;
@@ -234,13 +236,13 @@ impl Fill {
             let mut start = 0.;
             let mut found = false;
             for (i, &end) in ends.iter().enumerate() {
-                if xmin >= start && xmin < end {
+                if xmin >= start - slack && xmin < end - slack {
                     first = i;
                     found = true;
                     let overlaps = if compiled_quirks {
                         xmax >= end
                     } else {
-                        xmax > end
+                        xmax > end + slack
                     };
                     if overlaps {
                         if i < last {

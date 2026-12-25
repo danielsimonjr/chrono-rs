@@ -128,19 +128,13 @@ pub extern "C" fn driveline_motor(
                 let bodies = [a, b];
                 let motor = match (linear, hold) {
                     (0, 0..=3) => {
-                        let spindle = [
-                            Spindle::Free,
-                            Spindle::Revolute,
-                            Spindle::Cylindrical,
-                            Spindle::Oldham,
-                        ][hold as usize];
+                        let spindle = Spindle::ALL[hold as usize];
                         let inertia = [i0, i1];
                         couplings
                             .add_rotation_driveline(bodies, frames, spindle, inertia, world, train)
                     }
                     (1, 0..=2) => {
-                        let guide =
-                            [Guide::Free, Guide::Prismatic, Guide::Spherical][hold as usize];
+                        let guide = Guide::ALL[hold as usize];
                         let axis = Vec3::new(dx, dy, dz);
                         let inertia = [i0, i1, i2];
                         couplings.add_linear_driveline(
@@ -154,6 +148,33 @@ pub extern "C" fn driveline_motor(
                     .unwrap_or(-1)
             })
         })
+    })
+}
+
+/// GetNumConstraints of a ChLinkMotorRotationDriveline (`linear` 0) or ChLinkMotorLinearDriveline (`linear` 1) with the
+/// holding rows `hold` of driveline_motor, or -1 for an unknown code.
+#[no_mangle]
+pub extern "C" fn driveline_constraints(linear: u32, hold: u32) -> i32 {
+    let count = match linear {
+        0 => Spindle::ALL
+            .get(hold as usize)
+            .map(|s| s.driveline_constraints()),
+        1 => Guide::ALL
+            .get(hold as usize)
+            .map(|g| g.driveline_constraints()),
+        _ => None,
+    };
+    count.and_then(|n| i32::try_from(n).ok()).unwrap_or(-1)
+}
+
+/// Component `axis` (0 to 2) of GetInnerShaft2RotDirection of the linear driveline motor that holds `coupling`, or NaN.
+#[no_mangle]
+pub extern "C" fn driveline_direction(coupling: usize, axis: usize) -> f64 {
+    COUPLINGS.with_borrow(|couplings| {
+        couplings
+            .inner_shaft2_rot_direction(coupling)
+            .and_then(|d| [d.x, d.y, d.z].get(axis).copied())
+            .unwrap_or(f64::NAN)
     })
 }
 

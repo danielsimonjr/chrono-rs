@@ -1,10 +1,14 @@
 //! ChShaftsMotorSpeed, Position and Load. See src/tests/rust/shaft-drive.sh.
-use chrono_rs::shaft::{
-    checkpoint::{load, save_train, Train},
-    MotorFunction as Law,
-    MotorMode::{Position, Speed, Torque},
-    Shaft,
+use chrono_rs::{
+    joints::motor_angle_wrapped,
+    shaft::{
+        checkpoint::{load, save_train, Train},
+        MotorFunction as Law,
+        MotorMode::{Position, Speed, Torque},
+        Shaft,
+    },
 };
+use std::f64::consts::{PI, TAU};
 const DT: f64 = 1. / 128.;
 fn scene() -> Train {
     let rotor = |inertia, angle, speed| Shaft {
@@ -21,6 +25,7 @@ fn scene() -> Train {
 #[test]
 fn sampled_commands_reversals_and_phase_match_chrono() {
     let mut rows = include_str!("shaft-drive.csv").lines();
+    let mut beyond_pi = 0;
     for (case, mode) in [Speed, Position, Torque].into_iter().enumerate() {
         let mut t = scene();
         for i in 0..2 {
@@ -96,7 +101,7 @@ fn sampled_commands_reversals_and_phase_match_chrono() {
                 m.speed,
                 m.acceleration.unwrap(),
                 m.turns as f64,
-                m.wrapped,
+                motor_angle_wrapped(m.angle, true).unwrap(),
                 m.load,
                 m.reactions[0],
                 m.reactions[1],
@@ -112,6 +117,11 @@ fn sampled_commands_reversals_and_phase_match_chrono() {
                 .map(|x| x.parse().unwrap())
                 .collect();
             assert_eq!(actual.len(), row.len());
+            // ChShaftsMotor.h:44 documents [-pi, pi], which the compiled fmod of column 15 leaves.
+            assert!((-PI..=PI).contains(&m.wrapped), "{mode:?} step {n}");
+            let turns = (m.angle - m.wrapped) / TAU;
+            assert!((turns - turns.round()).abs() < 1e-12);
+            beyond_pi += usize::from(row[15].abs() > PI);
             for (i, (got, want)) in actual.into_iter().zip(row).enumerate() {
                 assert!(
                     (got - want).abs() < 1e-9,
@@ -124,6 +134,7 @@ fn sampled_commands_reversals_and_phase_match_chrono() {
         }
     }
     assert!(rows.next().is_none());
+    assert_eq!(beyond_pi, 148);
 }
 #[test]
 fn invalid_edits_and_overflow_leave_command_and_clock_intact() {

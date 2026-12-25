@@ -233,7 +233,8 @@ pub struct DrivenMotorState {
     pub acceleration: Option<f64>,
     /// Signed whole turns truncated towards zero, following ChShaftsMotor.
     pub turns: i32,
-    /// Signed remainder in radians.
+    /// GetMotorAngleWrapped in the documented range [-pi, pi] (rad). The compiled `fmod` leaves that range:
+    /// [crate::joints::motor_angle_wrapped] with `compiled_quirks` gives it for `angle`.
     pub wrapped: f64,
     /// Torque on A. The load motor reports its current command, while
     /// Train::reactions stores the torque applied at step start.
@@ -487,7 +488,7 @@ impl Train {
             speed,
             acceleration,
             turns: turns as i32,
-            wrapped: angle % TAU,
+            wrapped: crate::joints::motor_angle_wrapped(angle, false)?,
             load,
             reactions: [load, -load],
             violation,

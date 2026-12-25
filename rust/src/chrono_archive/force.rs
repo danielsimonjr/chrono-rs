@@ -1,8 +1,12 @@
-//! ChForce::UpdateState and GetBodyForceTorque for attached non-contact loads.
+//! ChForce::UpdateState and GetBodyForceTorque for attached non-contact loads, computed by
+//! [crate::physics::ForceSetup], the implementation the forces of a [crate::physics::System] use.
 use super::{
     body::save_vector, check_item, fields, functions::Functions, vector, Body, Object, Vec3,
 };
-use crate::math::Wrench;
+use crate::{
+    math::Wrench,
+    physics::{AlignmentFrame, ForceSetup, ForceType, ReferenceFrame},
+};
 
 // C++ ArchiveIn order determines the first occurrence of class versions and
 // shared function definitions. Lexical JSON member order is different.
@@ -12,12 +16,7 @@ const CACHE: [&str; 4] = ["app_point_rel", "app_point_abs", "vreldir", "vdir"];
 #[derive(Clone, Debug)]
 struct Force {
     body: usize,
-    torque: bool,
-    world_point: bool,
-    world_dir: bool,
-    rest: Vec3,
-    direction: Vec3,
-    magnitude: f64,
+    setup: ForceSetup,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,12 +143,26 @@ impl Loads {
             }
             self.items.push(Force {
                 body,
-                torque,
-                world_point,
-                world_dir,
-                rest: vector(force.object("restpos")?)?,
-                direction,
-                magnitude: force.number("force_magnitude")?,
+                setup: ForceSetup {
+                    mode: if torque {
+                        ForceType::Torque
+                    } else {
+                        ForceType::Force
+                    },
+                    frame: if world_point {
+                        ReferenceFrame::World
+                    } else {
+                        ReferenceFrame::Body
+                    },
+                    align: if world_dir {
+                        AlignmentFrame::WorldDir
+                    } else {
+                        AlignmentFrame::BodyDir
+                    },
+                    rest: vector(force.object("restpos")?)?,
+                    direction,
+                    magnitude: force.number("force_magnitude")?,
+                },
             });
         }
         Some(())
@@ -167,40 +180,18 @@ impl Loads {
     ) -> Option<Vec<Applied>> {
         let mut states = vec![Applied::default(); bodies.len()];
         let samples = functions.commands(&self.functions, time)?;
-        for (f, &[mx, my, mz, x, y, z, scale]) in self.items.iter().zip(samples.as_chunks::<7>().0)
-        {
+        for (f, &laws) in self.items.iter().zip(samples.as_chunks::<7>().0) {
             let b = bodies.get(f.body)?;
-            let q = b.orientation;
-            let inv = q.conjugate();
-            let point = f.rest + Vec3::new(mx, my, mz);
-            let (local, world) = if f.world_point {
-                (inv.rotate(point - b.position), point)
-            } else {
-                (point, b.position + q.rotate(point))
-            };
-            let components = Vec3::new(x, y, z);
-            let (rel, dir, extra) = if f.world_dir {
-                (inv.rotate(f.direction), f.direction, components)
-            } else {
-                (f.direction, q.rotate(f.direction), q.rotate(components))
-            };
-            let force = dir * (f.magnitude * scale) + extra;
-            let relative = inv.rotate(force);
+            let s = f.setup.evaluate(b.position, b.orientation, laws)?;
             let state = &mut states[f.body];
-            if f.torque {
-                state.load.torque += relative;
-            } else {
-                state.load.force += force;
-                state.load.torque += local.cross(relative);
-            }
-            if !local.is_finite()
-                || !world.is_finite()
-                || !state.load.force.is_finite()
-                || !state.load.torque.is_finite()
-            {
+            state.load.force += s.body_force;
+            state.load.torque += s.body_torque;
+            if !state.load.force.is_finite() || !state.load.torque.is_finite() {
                 return None;
             }
-            state.caches.push([local, world, rel, dir]);
+            state
+                .caches
+                .push([s.point_rel, s.point_abs, s.dir_rel, s.dir_abs]);
         }
         Some(states)
     }

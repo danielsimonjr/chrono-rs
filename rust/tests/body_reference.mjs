@@ -133,7 +133,9 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     const id = wasm.add_body(1, 0, 0, 0, false, 0);
     assert.equal(wasm.body_reference(id, 0), 7);
     assert.equal(wasm.body_reference(id, 1), 19);
-    assert.equal(wasm.body_reference(id, 2), 0);
+    // Kind 2 is GetFrameCOMToRef; the first kind past the last one is refused.
+    assert.equal(wasm.body_reference(id, 2), 7);
+    assert.equal(wasm.body_reference(id, 3), 0);
     assert.equal(wasm.body_reference(id + 1, 0), 0);
     assert.equal(wasm.set_body_reference(id, 3, 1, 2, 3, 1, 0, 0, 0), 0);
     for (const kind of [0, 1, 2]) {

@@ -44,6 +44,10 @@ for (const [kind, mode] of ["speed", "position", "torque"].entries()) {
         assert.deepEqual(m.law, law);
         assert.equal(m.avoidDrift, position || (speed && (n < 9 || n >= 25)));
         assert.equal(m.integrated, speed ? phase : null);
+        // The documented range by default, the compiled fmod of column 15 with compiledQuirks.
+        const compiled = t.drivenMotorState(id, { compiledQuirks: true }).wrapped;
+        const turns = (m.angle - m.wrapped) / (2 * Math.PI);
+        assert.ok(Math.abs(m.wrapped) <= Math.PI && Math.abs(turns - Math.round(turns)) < 1e-12);
         const applied = mode === "torque" ? input : m.load;
         assert.equal(t.reaction(id), applied);
         const a = t.shaftMotion(0), b = t.shaftMotion(1);
@@ -52,7 +56,7 @@ for (const [kind, mode] of ["speed", "position", "torque"].entries()) {
             assert.ok(Math.abs(shaft.inertia * (shaft.speed - prior[i]) - expected) < 1e-10);
         }
         const values = [kind, n, m.time, a.torque, b.torque, a.angle, a.speed, a.acceleration, b.angle, b.speed,
-            b.acceleration, m.angle, m.speed, m.acceleration, m.turns, m.wrapped, m.load, ...m.reactions, m.offset,
+            b.acceleration, m.angle, m.speed, m.acceleration, m.turns, compiled, m.load, ...m.reactions, m.offset,
             ...m.command, m.violation ?? 0];
         const reference = rows[row++];
         assert.equal(values.length, reference.length);

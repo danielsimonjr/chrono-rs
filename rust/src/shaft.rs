@@ -31,6 +31,17 @@ impl Default for Shaft {
 }
 
 impl Shaft {
+    /// ChShaft::GetNumCoordsPosLevel, GetLoadableNumCoordsPosLevel, GetLoadableNumCoordsVelLevel and GetNumFieldCoords: the
+    /// one scalar coordinate of a shaft (its angle in rad, its speed in rad/s at the velocity level).
+    pub const COORDINATES: usize = 1;
+    /// ChShaft::GetNumSubBlocks: the loadable has one block.
+    pub const SUB_BLOCKS: usize = 1;
+
+    /// ChShaft::GetSubBlockSize: one coordinate, for any block index as compiled (the class does not check the index).
+    pub fn sub_block_size(_block: usize) -> usize {
+        Self::COORDINATES
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.inertia.is_finite()
             && self.inertia > 0.
@@ -109,6 +120,9 @@ pub enum Link {
         phase: f64,
         /// Highest (lowest when backward) relative angle reached, in radians.
         record: Option<f64>,
+        /// Find the last tooth with the rounded floor of the compiled ChShaftsFreewheel::GetLastTooth, which loses a tooth
+        /// when a record on a tooth rounds below it (see [Link::freewheel_compiled]).
+        compiled_quirks: bool,
     },
     /// Clutch with optional asymmetric limits and linear-solver history.
     /// `capacity` is the unmodulated forward limit. Install with
@@ -200,7 +214,30 @@ impl Link {
             pitch,
             phase,
             record: Some(shafts.get(a)?.angle - shafts.get(b)?.angle),
+            compiled_quirks: false,
         };
+        link.freewheel_state(shafts)?;
+        Some(link)
+    }
+
+    /// [Link::freewheel] with the last tooth of the compiled `ChShaftsFreewheel::GetLastTooth`
+    /// (ChShaftsFreewheel.cpp:123): `phase + step floor((record - phase) / step)` without a tolerance. A pitch and a phase
+    /// of 0.1 rad and a record of 0.3 rad give the tooth at 0.2 rad there, although the third tooth has been reached.
+    pub fn freewheel_compiled(
+        a: usize,
+        b: usize,
+        forward: bool,
+        pitch: f64,
+        phase: f64,
+        shafts: &[Shaft],
+    ) -> Option<Self> {
+        let mut link = Self::freewheel(a, b, forward, pitch, phase, shafts)?;
+        if let Self::Freewheel {
+            compiled_quirks, ..
+        } = &mut link
+        {
+            *compiled_quirks = true;
+        }
         link.freewheel_state(shafts)?;
         Some(link)
     }
@@ -585,6 +622,13 @@ fn solve(
                 if !bias.is_finite() {
                     return Err(Error::Overflow);
                 }
+                // A penetrated tooth is recovered at 0.6 rad/s at most (ChShaftsFreewheel::IntLoadConstraint_C with the
+                // default recovery speed of ChSystem). The free side of the gap is not limited.
+                let bias = if forward {
+                    bias.max(-0.6)
+                } else {
+                    bias.min(0.6)
+                };
                 let jacobian = vec![(a, 1.), (b, -1.)];
                 let row = if forward {
                     Constraint::unilateral(jacobian, bias)
@@ -919,6 +963,7 @@ pub mod checkpoint;
 pub mod converter;
 pub mod engine;
 mod freewheel;
+pub use freewheel::{ratcheting_step, FreewheelState};
 mod gear_network;
 pub use gear_network::{GearNetwork, NetworkReport};
 mod gear_chain;
@@ -933,7 +978,7 @@ mod phase;
 pub use phase::{GearMode, PhasedGear, PhasedGearState, PhasedPlanetary, PhasedPlanetaryState};
 mod planetary;
 mod torsion;
-pub use torsion::{TorqueState, TorsionState};
+pub use torsion::{TorqueState, TorsionSettings, TorsionState};
 
 #[cfg(test)]
 mod tests {
