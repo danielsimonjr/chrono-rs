@@ -9,11 +9,13 @@ use crate::{
 mod denoise;
 mod lens;
 mod physical;
+mod post;
 mod rgb;
 pub use denoise::{despeckle, Denoiser, Pass, MAX_PASSES, TAPS};
 pub(crate) use lens::{inverse_radial, Projection};
 pub use lens::{sensor_fov, Lens};
 pub use physical::{PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel, PhysNoise};
+pub use post::ScenePost;
 pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.

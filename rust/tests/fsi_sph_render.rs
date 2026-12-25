@@ -207,6 +207,9 @@ fn attached_markers_appear_in_the_scene() {
     m.reconstruct_scenes(&system, Vec::new()).unwrap();
     assert_eq!(m.scene().unwrap().objects().len(), 1);
     assert_eq!(m.num_reconstructions(), 3);
+    m.attach_fsi_sph_system(markers.clone(), 0.01, options.clone())
+        .unwrap();
+    assert_eq!(m.fsi_sph_sources().len(), 2);
     m.clear_fsi_sph_systems();
     assert!(m.fsi_sph_sources().is_empty());
     // Rejections keep the sources.

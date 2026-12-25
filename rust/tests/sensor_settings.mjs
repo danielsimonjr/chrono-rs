@@ -100,6 +100,29 @@ for (const line of csv.trim().split("\n")) {
 }
 assert.equal(rows, 100);
 
+// The body, the rate and the offset pose of each class.
+for (const c of [5, 6, 7, 8, 9, 10, 11]) {
+    const sensor = sm.raySensor({ ...cases[c][c === 6 ? 0 : 1], parent: 7, rate: 25 });
+    const pose = { position: [1, -2, 0.5], rotation: [0.6, 0, 0, 0.8] };
+    assert.ok(sensor.setOffsetPose(pose));
+    const { parent, rate, offset } = sensor.describe();
+    assert.deepEqual({ parent, rate, offset }, { parent: 7, rate: 25, offset: pose });
+}
+// A physics-based camera keeps the radial coefficients of its options for every lens, as setRadial does.
+for (const lens of ["pinhole", "fov", "radial"]) {
+    const radial = [0.08, -0.02, 0.004];
+    const sensor = sm.raySensor({ kind: "physCamera", rate: 10, width: 8, height: 6, lens, radial });
+    assert.deepEqual(sensor.settings().radial, radial.map(Math.fround), lens);
+    assert.equal(sensor.settings().lens, lens);
+}
+// The largest image and lidar, and one row above.
+for (const [height, valid] of [[1024, true], [1025, false]]) {
+    for (const c of [5, 10]) {
+        const make = () => sm.raySensor({ ...cases[c][0], width: 2048, height, ...(c === 10 ? { sampleRadius: 1 } : { factor: 1 }) });
+        if (valid) make(); else assert.throws(make, RangeError);
+    }
+}
+
 // Refused options and setters leave the sensor as it is.
 const camera = sm.raySensor(cases[5][1]);
 const before = camera.settings();

@@ -3,8 +3,8 @@
 use chrono_rs::{
     camera::{Lens, PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel, PhysNoise},
     image::physical::Curve,
-    lidar::{Beam, BeamShape, Lidar, ReturnMode},
-    math::{Frame, Vec3},
+    lidar::{Beam, BeamShape, Lidar, ReturnMode, MAX_RAYS},
+    math::{Frame, Quat, Vec3},
     physics::Body,
     radar::Radar,
     rays::Integrator,
@@ -505,6 +505,10 @@ fn settings_match_the_sensor_classes() {
             assert!(step(s, row.class, row.step), "{},{}", row.class, row.step);
         }
         compare(s, row, &bodies);
+        // The rays of a physics-based camera take the lens of its settings.
+        if let Some(RaySettings::PhysCamera(c)) = s.settings() {
+            assert_eq!(c.camera().lens(), c.lens().lens());
+        }
     }
     assert!(build(11, 0).parent_velocities(&[]).is_none());
 }
@@ -564,12 +568,44 @@ fn refused_settings_leave_the_sensor_unchanged() {
         };
         assert!(make(RaySettings::Lidar(lidar, beam)).is_none());
     }
+    // The largest image, the largest lidar, and one row above.
+    for (rows, valid) in [(1 << 10, true), ((1 << 10) + 1, false)] {
+        let image = camera(1 << 11, rows, 1., pinhole, Rendering::CAMERA);
+        assert_eq!(make(image).is_some(), valid);
+        let lidar = Lidar::new(1 << 11, rows as usize, 1., 0., 0., 0., 1.);
+        assert_eq!(lidar.is_some(), valid);
+    }
+    let rows = MAX_RAYS / 9;
+    for (rows, valid) in [(rows, true), (rows + 1, false)] {
+        let lidar = Lidar::new(1, rows, 1., 0., 0., 0., 1.).unwrap();
+        let beam = Beam {
+            sample_radius: 2,
+            ..Beam::default()
+        };
+        assert_eq!(make(RaySettings::Lidar(lidar, beam)).is_some(), valid);
+    }
     let bad_rate =
         RenderedSensor::with_settings(0, 0., Frame::IDENTITY, 0., *s.settings().unwrap());
     assert!(bad_rate.is_none());
     // A sensor of the plain constructor has no settings to set.
     let mut plain = RenderedSensor::new(SensorClass::Camera, s.base().clone()).unwrap();
     assert!(plain.settings().is_none() && !plain.set(Setting::Gamma(1.)));
+}
+
+// The body and the offset pose of the constructors.
+#[test]
+fn constructors_keep_the_body_and_the_offset() {
+    let offset = Frame {
+        position: Vec3::new(1., -2., 0.5),
+        rotation: Quat::from_axis_angle(Vec3::new(0., 0., 1.), 0.3),
+    };
+    for class in 5..12 {
+        let settings = *build(class, usize::from(class != 6)).settings().unwrap();
+        let s = RenderedSensor::with_settings(7, 25., offset, 0.5, settings).unwrap();
+        assert_eq!(s.base().parent(), 7);
+        assert_eq!(s.base().offset_pose(), offset);
+        assert_eq!(s.base().update_rate(), 25.);
+    }
 }
 
 // The filters of the constructors make a valid graph in the manager, and the

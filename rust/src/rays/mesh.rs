@@ -102,6 +102,29 @@ impl Mesh {
         })
     }
 
+    /// This surface with other vertices, in metres of the local frame, and
+    /// other vertex normals, as `ChOptixPipeline::UpdateDeformableMeshes`
+    /// copies them. Without normals the old ones stay. Returns `None` for a
+    /// changed count or a value that is not finite.
+    pub fn deformed(&self, vertices: Vec<Vec3>, normals: Vec<Vec3>) -> Option<Self> {
+        let mut channels = self.channels.clone();
+        if vertices.len() != self.vertices.len()
+            || !(normals.is_empty() || normals.len() == channels.normals.len())
+            || !vertices.iter().chain(&normals).all(|v| v.is_finite())
+        {
+            return None;
+        }
+        if !normals.is_empty() {
+            channels.normals = normals;
+        }
+        Self::build(
+            vertices,
+            self.faces.clone(),
+            channels,
+            self.materials.clone(),
+        )
+    }
+
     pub fn vertices(&self) -> &[Vec3] {
         &self.vertices
     }
