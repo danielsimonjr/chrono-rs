@@ -424,7 +424,7 @@ impl SuspensionSpec {
                     for (i, side) in SIDES.into_iter().enumerate() {
                         let m = |p| mirror(p, side);
                         // A side lists the knuckle, torque rod and lower beam, then the tie rod body if any.
-                        let stride = (a.bodies.len() - 2) / 2;
+                        let stride = a.bodies.len().checked_sub(2)? / 2;
                         let first = 2 + stride * i;
                         let &[knuckle, rod, lower] = a.bodies.get(first..first + 3)? else {
                             return None;
