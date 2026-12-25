@@ -249,6 +249,7 @@ fn jacobians_are_the_derivatives_of_the_violations() {
             let start = bodies(row);
             link.update(start).unwrap();
             let jac = link.jacobians();
+            assert_eq!(jac.len(), link.num_constraints_bilateral());
             for i in 0..12 {
                 let c = [h, -h].map(|h| {
                     let mut moved = start;

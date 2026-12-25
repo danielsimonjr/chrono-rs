@@ -403,6 +403,7 @@ fn a_phase_error_of_either_sign_takes_the_short_way() {
         g.update(0., &b1, &b2, true).unwrap();
         // Equal pitch circles touch halfway.
         assert!((g.contact_point() - Vec3::X).norm() < 1e-14);
+        assert!(g.radii().iter().all(|r| (r - 1.).abs() < 1e-14));
         g.link().marker_frames()[0].position.y
     };
     let sine = FRAC_PI_4.sin();

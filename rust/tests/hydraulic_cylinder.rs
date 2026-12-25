@@ -33,6 +33,18 @@ fn the_cylinder_follows_the_compiled_class() {
     }
     assert_eq!(text.lines().count(), 9);
     eprintln!("largest relative error {worst:.3e}");
+    // A closed chamber, a rod as thick as the piston and numbers that are not finite are refused.
+    let cylinder = Cylinder::default();
+    for stroke in [-0.15, 0.15, 0.2, f64::NAN] {
+        assert!(cylinder.chamber_lengths(stroke).is_err() && cylinder.volumes(stroke).is_err());
+    }
+    for rod_diameter in [-0.01, 0.08, f64::NAN] {
+        let bad = Cylinder {
+            rod_diameter,
+            ..cylinder
+        };
+        assert!(bad.areas().is_err() && bad.force([0.; 2], 0., 0.).is_err());
+    }
     // A new circuit starts from the pressures of the cylinder and none behind the throttle.
     let state = State::default();
     assert_eq!(state.pressure, [3.3e6, 4.4e6, 0.]);
