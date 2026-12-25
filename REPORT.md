@@ -1,12 +1,12 @@
-IN PROGRESS: ChLinkLockRevolute multipliers and the merge of the new main
+READY: 7281ee9e2
 
 # Report: physics-links2
 
-Branch `rust-physics-links2`, last pushed commit `48a0a3a0d`, with `origin/main` merged in `3a69b41bf`.
+Branch `rust-physics-links2`, last pushed commit `7281ee9e2`, with `origin/main` `6e79da44f` merged in it.
 
 ## Audit rows
 
-The link, joint, motor, shaft and hydraulic headers of `src/chrono/physics` had 292 open rows at the start. They have 0 now. The area "physics, shafts and hydraulics" of PARITY.md reads Complete P1. All areas together: 3609 open, 4325 not applicable, 22931 closed (86.4 % of the applicable).
+The link, joint, motor, shaft and hydraulic headers of `src/chrono/physics` had 292 open rows at the start. They have 0 now. The area "physics, shafts and hydraulics" of PARITY.md reads Complete P1. All areas together: 2908 open, 4385 not applicable, 23572 closed (89.0 % of the applicable).
 
 | Header | Open before | Open after |
 | --- | ---: | ---: |
@@ -59,6 +59,7 @@ Errors are relative above one, except those of ChLinkTSDA, which are absolute.
 | ChJoint | link-joint | 84 | 7.1e-14 | 7.02e-14 |
 | Six ChLinkMotor classes | link-motor | 160 | 7.2e-14 | 7.11e-14 |
 | ChShaftsLoad, freewheel in a linear solver, coupling counts | shaft-couplings | 122 | 0 | 0 |
+| ChLinkLockRevolute in `System`: multipliers and reactions after a step | joint-lock-multipliers | 300 | 5.53e-10 | 5.53e-10 |
 | ChHydraulicCylinder areas, lengths, volumes | hydraulic-cylinder | 9 | 0 | 0 |
 
 The Jacobians of the two spring links are differences over 1e-8, which multiplies the rounding of the forces by 1e8. Peak Wasm memory is 2.4 MiB for the replays that measure it, 2.9 MiB for link-tsda. The shaft and cylinder replays do not measure memory, because no input has a length of its own.
@@ -96,9 +97,30 @@ Wrong results:
 
 Documentation only: `ChJoint.h:96` says that the force is in the frame of body 2; it is in the axes of link frame 2.
 
+## Items from the lead notes
+
+**Multipliers of ChLinkLockRevolute** (`53b6f9712`). `System::link_reaction`, `linkMultipliers` and `linkReactions` return them after a step: rows X, Y, Z, E1, E2. The error in the table is the rounding of the solved impulses divided by the step of 1 ms. I did not replay the scene "springs" of the branch rust-assets-io2, which is not in main; its test that asserts the gap must fail when both branches are in main, and then needs the new value.
+
+**Shared lock rows: tried and reverted, condition 1 fails.** `78228ef8a` routed `lock_rows` through `lock_jacobians` and `cqw_row`. The replays of the joints alone stayed as they were (weld-turning 6.39e-13 before and after). The whole suite gave 5 failures, in replays of whole vehicles that amplify the last bits:
+
+| Test | Error | Bound |
+| --- | ---: | ---: |
+| `vehicle_cosim_wheeled` the_node_runs_as_the_compiled_node_through_its_messages, case 2 | 2.93e-5 | 2.2e-5 |
+| `wheeled_chassis_loads` external_loads_turn_with_the_chassis, speed | 4.0e-4 | 1.83e-4 |
+| `wheeled_sync` the_full_throttle_window_needs_the_powertrain_lag | 1.94e-9 | 1.3e-9 |
+| `wheeled_sync` restarts_from_each_compiled_state_match_the_next_row, step 1660 | 2.680128 against 2.680052 | the bound of the row |
+| `wheeled_sync` converged_restarts_match_the_rows_to_2_6_s, step 2460 | 0.008149974236 against 0.008149974988 | the bound of the row |
+
+No bound may be raised, so `782341096` restores the old order of operations and the old record. With it the five tests pass. The rows of `lock_rows` and of `lock_jacobians` are equal except for rounding.
+
 ## What remains
 
-- **Item 5 is in part done.** The archive (`chrono_archive/anchor.rs`, lock branch of `append`) and `multicore_contact/links.rs rows` use the shared `lock_jacobians` and `cqw_row`; both already did on main. `joints.rs:506 lock_rows` keeps its own code: the shared code changes recorded bits, so a checkpoint test fails, and I reverted the change. QUESTION.md asks for the decision and lists the other separate row code with the reason for each.
+- Row code that stays separate, with the reason:
+  - `rust/src/joints.rs lock_rows`: see above. One implementation needs a decision about the bounds of the vehicle replays.
+  - `rust/src/chrono_archive/anchor.rs:105 check_orbit`: a check of archived velocities with its own rule for the axial row (no recovery clamp). `check_rows` would also test the rotation rows and could refuse archives that load now.
+  - `rust/src/chrono_archive/anchor.rs:405` to the end of `append`: rows of ChLinkMateGeneric, ChLinkRevolute and the motors, not of ChLinkLock.
+  - `rust/src/joints.rs angular_rows` (its branches other than the lock joints), `rust/src/joints/slide.rs:123 append`, `rust/src/joints/marker.rs append`: rows of the world with two hinge axes and world perpendiculars, which no ChLinkLock mask has.
+  - `rust/src/loads/link.rs:57`: reads the guide of a prismatic joint for a motor force; it builds no row.
 - The standalone joints and motors give rows, loads and residuals to a solver of the caller. `physics::System` does not step them; it keeps its own joints.
 - Markers with their own motion are not ported in the lock joints.
 - The shaft train solves the freewheel as a one-sided row. The row for a linear solver is in `SystemFreewheel`, outside the train.
@@ -108,22 +130,19 @@ Documentation only: `ChJoint.h:96` says that the force is in the frame of body 2
 
 - Reused: `joints::lock`, `mbd_matrix`, `motion_functions`, the shaft and hydraulic modules, the buffer and factory pattern of the Wasm layer.
 - Removed: no existing item. The merge kept the `stop_force` helper of main in `tsda.rs`.
-- New: `joints/wrapper.rs`, `joints/motor.rs`, the standalone mate, direct, lock-law and spring links, `shaft/system_freewheel.rs`, `shaft/custom_load.rs`, their Wasm exports and JavaScript factories, 9 fixtures with generators in `src/tests/rust`.
+- New: `joints/wrapper.rs`, `joints/motor.rs`, the standalone mate, direct, lock-law and spring links, `shaft/system_freewheel.rs`, `shaft/custom_load.rs`, their Wasm exports and JavaScript factories, 10 fixtures with generators in `src/tests/rust`.
 
 ## Gates
 
-Run in a separate clone. Every gate passes; none was skipped.
+Run in a separate clone at `7281ee9e2`, which is the last pushed commit. None was skipped.
 
-| Gate | Tree | Result |
-| --- | --- | --- |
-| 1 `cargo fmt --check` | 48a0a3a0d | exit 0 |
-| 2 `cargo doc` with `-D warnings` | 48a0a3a0d | exit 0 |
-| 3 `cargo clippy --all-targets` | 48a0a3a0d | exit 0 |
-| 4 `cargo test --locked --no-fail-fast` | 3a69b41bf | exit 0: 6842 passed, 0 failed, 1 ignored |
-| 4 again, `shaft_couplings` and `shaft_drive` | 48a0a3a0d | exit 0 |
-| 5 `cargo clippy` for wasm32 | 48a0a3a0d | exit 0 |
-| 6 `package.sh --runtime`, `check-wasm.sh dist-runtime` | 48a0a3a0d | exit 0 |
-| 7 "Prepare standalone package", after the checkpoint exchange step | 48a0a3a0d | exit 0, the final `cmp` is equal |
-| 8 `check-portable.sh` | 48a0a3a0d | exit 0 |
-
-The whole suite of gate 4 ran before the last two commits. They change only PARITY.md, audit rows, one generator, its fixture and tests: `git diff 3a69b41bf 48a0a3a0d -- rust/src rust/web` is empty.
+| Gate | Result |
+| --- | --- |
+| 1 `cargo fmt --check` | exit 0 |
+| 2 `cargo doc` with `-D warnings` | exit 0 |
+| 3 `cargo clippy --all-targets` | exit 0 |
+| 4 `cargo test --locked --no-fail-fast` | exit 0: 6992 passed, 0 failed, 1 ignored |
+| 5 `cargo clippy` for wasm32 | exit 0 |
+| 6 `package.sh --runtime`, `check-wasm.sh dist-runtime` | exit 0 |
+| 7 "Prepare standalone package", after the checkpoint exchange step | exit 0, the final `cmp` is equal |
+| 8 `check-portable.sh` | exit 0 |
