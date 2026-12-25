@@ -10980,6 +10980,15 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   shape of each kind (`properties`, `modelFile`, `line`, `path`, `mesh`,
   `camera`)
   with the C++ method names. The replay assets-data-shapes checks them.
+- `assets::point_point` holds ChVisualShapePointPoint as `PointPointShape`
+  (`segment()` for ChVisualShapeSegment, `spring(radius, resolution, turns)`
+  for ChVisualShapeSpring) and ChVisualShapeRotSpring as `RotSpringShape`.
+  `update` takes the absolute end points and the model frame (the RSDA angle
+  for the rotational spring), where C++ reads them from the link, and keeps
+  the line as segments in the frame of the shape; a spring with
+  `set_geometry_updates_disabled(true)` keeps its line. `createAssetShapes`
+  exposes them as `pointPoint`. The replay assets-point-point checks 61
+  updates against the compiled shapes.
 - `rays::Material` carries the appearance values of ChVisualMaterial
   with its setters (`set_ambient_color`, `set_fresnel_exp` and the
   others): a value the C++ setter ignores is refused with the material

@@ -26393,8 +26393,54 @@ export async function createAssetShapes(source) {
         isOrthographic: () => cam()[12] === 1,
         update() {},
     };
+    // ChVisualShapeSegment, ChVisualShapeSpring and ChVisualShapeRotSpring: one shape at a
+    // time. update takes the absolute end points and the frame of the model, or for the
+    // rotational spring the RSDA angle; segments are in the frame of the shape.
+    const pointPointState = () => {
+        const v = Array.from(geometryResult(wasm, wasm.asset_point_point_get()));
+        const segments = [];
+        for (let i = 0; i < v[11]; ++i) segments.push([v.slice(12 + 6 * i, 15 + 6 * i), v.slice(15 + 6 * i, 18 + 6 * i)]);
+        return { v, segments };
+    };
+    const MAX_POINT_POINT_RESOLUTION = 1 << 18;
+    const resolutionOk = n => Number.isInteger(n) && n >= 0 && n <= MAX_POINT_POINT_RESOLUTION;
+    const pointPointShape = () => ({
+        update(p1, p2, frame = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
+            check(Array.isArray(p1) && p1.length === 3 && Array.isArray(p2) && p2.length === 3);
+            check(Array.isArray(frame.position) && frame.position.length === 3 && Array.isArray(frame.rotation) && frame.rotation.length === 4);
+            ok(wasm.asset_point_point_update(...[...p1, ...p2, ...frame.position, ...frame.rotation].map(number)));
+        },
+        getPoint1Abs: () => pointPointState().v.slice(0, 3),
+        getPoint2Abs: () => pointPointState().v.slice(3, 6),
+        isMutable: () => pointPointState().v[10] === 1,
+        segments: () => pointPointState().segments,
+    });
+    const pointPoint = {
+        createSegment() { ok(wasm.asset_point_point_new(0, 0, 0, 0)); return pointPointShape(); },
+        createSpring(radius = 0.05, resolution = 65, turns = 5) {
+            check(resolutionOk(resolution));
+            ok(wasm.asset_point_point_new(1, number(radius), resolution, number(turns)));
+            return {
+                ...pointPointShape(),
+                getRadius: () => pointPointState().v[6],
+                getResolution: () => pointPointState().v[7],
+                getTurns: () => pointPointState().v[8],
+                setGeometryUpdatesDisabled: on => ok(wasm.asset_point_point_disable(Boolean(on))),
+            };
+        },
+        createRotSpring(radius, resolution = 65) {
+            check(resolutionOk(resolution));
+            ok(wasm.asset_point_point_new(2, number(radius), resolution, 0));
+            return {
+                update: angle => ok(wasm.asset_rot_spring_update(number(angle))),
+                getRadius: () => pointPointState().v[6],
+                getResolution: () => pointPointState().v[7],
+                segments: () => pointPointState().segments,
+            };
+        },
+    };
     return {
-        properties, modelFile, line, path, mesh, camera,
+        properties, modelFile, line, path, mesh, camera, pointPoint,
         reset: () => wasm.asset_shape_reset(),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

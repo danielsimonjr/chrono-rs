@@ -220,6 +220,7 @@ pub use blender::{
 };
 
 mod mutable;
+pub mod point_point;
 pub mod shape;
 pub use mutable::MeshBuffers;
 

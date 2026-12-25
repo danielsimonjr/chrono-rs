@@ -1,6 +1,6 @@
 //! Shared visual mesh and material identity, independent of physics geometry.
 use chrono_rs::{
-    assets::{Material, VisualModel},
+    assets::{Material, Placement, VisualModel},
     color::Color,
     geometry::Aabb,
     math::{Frame, Quat, Vec3},
@@ -63,6 +63,8 @@ fn shared_triangle_instances_match_chrono() {
         let snapshot = model.snapshot(root).unwrap();
         assert_eq!(snapshot.instances.len(), if stage == 0 { 3 } else { 4 });
         for (id, instance) in snapshot.instances.iter().enumerate() {
+            // One ChVisualShapeInstance: shape, material, frame and wireframe flag.
+            let instance: &Placement = instance;
             let Color { r, g, b } = instance.appearance.diffuse;
             let q = instance.frame.rotation;
             let mut actual = vec![
