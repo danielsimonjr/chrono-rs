@@ -131,9 +131,9 @@ item or a test that never names the item.
 | src/chrono_ros/handlers/sensor | 8 | 49 | 0 | 0 | 49 | 100.0% |
 | src/chrono_ros/handlers/vehicle | 1 | 5 | 0 | 0 | 5 | 100.0% |
 | src/chrono_ros/node | 1 | 1 | 0 | 0 | 1 | 100.0% |
-| src/chrono_sensor | 5 | 136 | 2 | 14 | 120 | 98.4% |
+| src/chrono_sensor | 5 | 136 | 1 | 14 | 121 | 99.2% |
 | src/chrono_sensor/cuda | 13 | 42 | 0 | 6 | 36 | 100.0% |
-| src/chrono_sensor/filters | 28 | 406 | 34 | 129 | 243 | 87.7% |
+| src/chrono_sensor/filters | 28 | 406 | 0 | 132 | 274 | 100.0% |
 | src/chrono_sensor/metal | 13 | 115 | 5 | 86 | 24 | 82.8% |
 | src/chrono_sensor/metal/shaders | 2 | 23 | 17 | 5 | 1 | 5.6% |
 | src/chrono_sensor/optix | 9 | 196 | 42 | 123 | 31 | 42.5% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5958 | 3800 | 21107 | 78.0% |
+| **All folders** | 1528 | 30865 | 5923 | 3803 | 21139 | 78.1% |
 
 ## Entries by header
 
@@ -1279,7 +1279,7 @@ item or a test that never names the item.
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [ChSensorManager.h](ChSensorManager.h.tsv) | 74 | 2 | 3 | 69 | 2 / 3 / 69 | 2 / 3 / 69 | 2 / 3 / 69 | 97.2% | 97.2% | 97.2% |
+| [ChSensorManager.h](ChSensorManager.h.tsv) | 74 | 1 | 3 | 70 | 1 / 3 / 70 | 1 / 3 / 70 | 1 / 3 / 70 | 98.6% | 98.6% | 98.6% |
 | [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 46 | 0 | 8 | 38 | 0 / 8 / 38 | 0 / 8 / 38 | 0 / 8 / 38 | 100.0% | 100.0% | 100.0% |
 | [camera_noise.cuh](camera_noise.cuh.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [cuda_utils.cuh](cuda_utils.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
@@ -1296,32 +1296,32 @@ item or a test that never names the item.
 | [radarprocess.cuh](radarprocess.cuh.tsv) | 3 | 0 | 2 | 1 | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 0 | 2 | 10 | 0 / 2 / 10 | 0 / 2 / 10 | 0 / 2 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 40 | 0 | 1 | 39 | 0 / 1 / 39 | 0 / 1 / 39 | 0 / 1 / 39 | 100.0% | 100.0% | 100.0% |
-| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 1 | 2 | 14 | 1 / 2 / 14 | 1 / 2 / 14 | 1 / 2 / 14 | 93.3% | 93.3% | 93.3% |
-| [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 2 | 10 | 18 | 2 / 10 / 18 | 2 / 10 / 18 | 2 / 10 / 18 | 90.0% | 90.0% | 90.0% |
+| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 0 | 2 | 15 | 0 / 2 / 15 | 0 / 2 / 15 | 0 / 2 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 0 | 11 | 19 | 0 / 11 / 19 | 0 / 11 / 19 | 0 / 11 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChFilterGPSUpdate.h](ChFilterGPSUpdate.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFilterGrayscale.h](ChFilterGrayscale.h.tsv) | 9 | 0 | 5 | 4 | 0 / 5 / 4 | 0 / 5 / 4 | 0 / 5 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFilterIMUUpdate.h](ChFilterIMUUpdate.h.tsv) | 20 | 0 | 5 | 15 | 0 / 5 / 15 | 0 / 5 / 15 | 0 / 5 / 15 | 100.0% | 100.0% | 100.0% |
 | [ChFilterImageOps.h](ChFilterImageOps.h.tsv) | 70 | 0 | 35 | 35 | 0 / 35 / 35 | 0 / 35 / 35 | 0 / 35 / 35 | 100.0% | 100.0% | 100.0% |
-| [ChFilterLidarIntensityClip.h](ChFilterLidarIntensityClip.h.tsv) | 9 | 1 | 3 | 5 | 1 / 3 / 5 | 1 / 3 / 5 | 1 / 3 / 5 | 83.3% | 83.3% | 83.3% |
-| [ChFilterLidarNoise.h](ChFilterLidarNoise.h.tsv) | 15 | 2 | 3 | 10 | 2 / 3 / 10 | 2 / 3 / 10 | 2 / 3 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChFilterLidarIntensityClip.h](ChFilterLidarIntensityClip.h.tsv) | 9 | 0 | 3 | 6 | 0 / 3 / 6 | 0 / 3 / 6 | 0 / 3 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChFilterLidarNoise.h](ChFilterLidarNoise.h.tsv) | 15 | 0 | 3 | 12 | 0 / 3 / 12 | 0 / 3 / 12 | 0 / 3 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChFilterLidarReduce.h](ChFilterLidarReduce.h.tsv) | 8 | 0 | 4 | 4 | 0 / 4 / 4 | 0 / 4 / 4 | 0 / 4 / 4 | 100.0% | 100.0% | 100.0% |
-| [ChFilterPCfromDepth.h](ChFilterPCfromDepth.h.tsv) | 11 | 3 | 4 | 4 | 3 / 4 / 4 | 3 / 4 / 4 | 3 / 4 / 4 | 57.1% | 57.1% | 57.1% |
-| [ChFilterPhysCameraAggregator.h](ChFilterPhysCameraAggregator.h.tsv) | 16 | 1 | 3 | 12 | 1 / 3 / 12 | 1 / 3 / 12 | 1 / 3 / 12 | 92.3% | 92.3% | 92.3% |
-| [ChFilterPhysCameraDefocusBlur.h](ChFilterPhysCameraDefocusBlur.h.tsv) | 17 | 1 | 4 | 12 | 1 / 4 / 12 | 1 / 4 / 12 | 1 / 4 / 12 | 92.3% | 92.3% | 92.3% |
+| [ChFilterPCfromDepth.h](ChFilterPCfromDepth.h.tsv) | 11 | 0 | 4 | 7 | 0 / 4 / 7 | 0 / 4 / 7 | 0 / 4 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChFilterPhysCameraAggregator.h](ChFilterPhysCameraAggregator.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChFilterPhysCameraDefocusBlur.h](ChFilterPhysCameraDefocusBlur.h.tsv) | 17 | 0 | 4 | 13 | 0 / 4 / 13 | 0 / 4 / 13 | 0 / 4 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChFilterPhysCameraExpsrToDV.h](ChFilterPhysCameraExpsrToDV.h.tsv) | 16 | 0 | 4 | 12 | 0 / 4 / 12 | 0 / 4 / 12 | 0 / 4 / 12 | 100.0% | 100.0% | 100.0% |
-| [ChFilterPhysCameraNoise.h](ChFilterPhysCameraNoise.h.tsv) | 17 | 3 | 4 | 10 | 1 / 4 / 12 | 3 / 4 / 10 | 3 / 4 / 10 | 92.3% | 76.9% | 76.9% |
-| [ChFilterPhysCameraVignetting.h](ChFilterPhysCameraVignetting.h.tsv) | 13 | 1 | 3 | 9 | 1 / 3 / 9 | 1 / 3 / 9 | 1 / 3 / 9 | 90.0% | 90.0% | 90.0% |
-| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 4 | 3 | 5 | 4 / 3 / 5 | 4 / 3 / 5 | 4 / 3 / 5 | 55.6% | 55.6% | 55.6% |
-| [ChFilterRadarSavePC.h](ChFilterRadarSavePC.h.tsv) | 7 | 1 | 3 | 3 | 0 / 3 / 4 | 1 / 3 / 3 | 0 / 3 / 4 | 100.0% | 75.0% | 100.0% |
-| [ChFilterRadarVisualizeCluster.h](ChFilterRadarVisualizeCluster.h.tsv) | 4 | 2 | 1 | 1 | 2 / 1 / 1 | 2 / 1 / 1 | 2 / 1 / 1 | 33.3% | 33.3% | 33.3% |
-| [ChFilterRadarXYZReturn.h](ChFilterRadarXYZReturn.h.tsv) | 11 | 5 | 4 | 2 | 3 / 4 / 4 | 5 / 4 / 2 | 3 / 4 / 4 | 57.1% | 28.6% | 57.1% |
-| [ChFilterRadarXYZVisualize.h](ChFilterRadarXYZVisualize.h.tsv) | 4 | 2 | 1 | 1 | 2 / 1 / 1 | 2 / 1 / 1 | 2 / 1 / 1 | 33.3% | 33.3% | 33.3% |
-| [ChFilterSave.h](ChFilterSave.h.tsv) | 7 | 2 | 2 | 3 | 0 / 2 / 5 | 2 / 2 / 3 | 0 / 2 / 5 | 100.0% | 60.0% | 100.0% |
-| [ChFilterSavePtCloud.h](ChFilterSavePtCloud.h.tsv) | 7 | 1 | 3 | 3 | 0 / 3 / 4 | 1 / 3 / 3 | 0 / 3 / 4 | 100.0% | 75.0% | 100.0% |
+| [ChFilterPhysCameraNoise.h](ChFilterPhysCameraNoise.h.tsv) | 17 | 0 | 4 | 13 | 0 / 4 / 13 | 0 / 4 / 13 | 0 / 4 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChFilterPhysCameraVignetting.h](ChFilterPhysCameraVignetting.h.tsv) | 13 | 0 | 3 | 10 | 0 / 3 / 10 | 0 / 3 / 10 | 0 / 3 / 10 | 100.0% | 100.0% | 100.0% |
+| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 0 | 4 | 8 | 0 / 4 / 8 | 0 / 4 / 8 | 0 / 4 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChFilterRadarSavePC.h](ChFilterRadarSavePC.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
+| [ChFilterRadarVisualizeCluster.h](ChFilterRadarVisualizeCluster.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
+| [ChFilterRadarXYZReturn.h](ChFilterRadarXYZReturn.h.tsv) | 11 | 0 | 5 | 6 | 0 / 5 / 6 | 0 / 5 / 6 | 0 / 5 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChFilterRadarXYZVisualize.h](ChFilterRadarXYZVisualize.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
+| [ChFilterSave.h](ChFilterSave.h.tsv) | 7 | 0 | 2 | 5 | 0 / 2 / 5 | 0 / 2 / 5 | 0 / 2 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChFilterSavePtCloud.h](ChFilterSavePtCloud.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFilterTachometerUpdate.h](ChFilterTachometerUpdate.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFilterVisualize.h](ChFilterVisualize.h.tsv) | 9 | 0 | 6 | 3 | 0 / 6 / 3 | 0 / 6 / 3 | 0 / 6 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChFilterVisualizeGuards.h](ChFilterVisualizeGuards.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
-| [ChFilterVisualizePointCloud.h](ChFilterVisualizePointCloud.h.tsv) | 4 | 2 | 1 | 1 | 2 / 1 / 1 | 2 / 1 / 1 | 2 / 1 / 1 | 33.3% | 33.3% | 33.3% |
+| [ChFilterVisualizePointCloud.h](ChFilterVisualizePointCloud.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChFilterMetalRTRender.h](ChFilterMetalRTRender.h.tsv) | 5 | 0 | 4 | 1 | 0 / 4 / 1 | 0 / 4 / 1 | 0 / 4 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChFilterMetalVisualize.h](ChFilterMetalVisualize.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
 | [ChFilterMetalVisualizePointCloud.h](ChFilterMetalVisualizePointCloud.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5958 | 3800 | 21107 | 4725 / 3805 / 22335 | 5316 / 3829 / 21720 | 5567 / 3846 / 21452 | 82.5% | 80.3% | 79.4% |
+| **All reviewed declarations** | 30865 | 5923 | 3803 | 21139 | 4698 / 3808 / 22359 | 5281 / 3832 / 21752 | 5538 / 3849 / 21478 | 82.6% | 80.5% | 79.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -146,6 +146,7 @@ impl Formulas {
         }
         image::pixels(rgba.len(), 4)?;
         let (mean, stdev, by_pixel) = match noise {
+            CameraNoise::None => return Some(()),
             CameraNoise::Gaussian { mean, stdev } => (mean, stdev, false),
             CameraNoise::PixelDependent { slope, intercept } => (intercept, slope, true),
         };

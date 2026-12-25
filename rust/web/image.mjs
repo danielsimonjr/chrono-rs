@@ -83,6 +83,22 @@ export async function createImageFilters(source) {
         check(count >= 0);
         return new Float32Array(wasm.memory.buffer, wasm.image_output(true) >>> 0, count).slice();
     }
+    // The windows for point clouds: kind "lidar" on PixelXYZI, "radar" and "clusters" on RadarXYZReturn.
+    function cloud(op, points, kind, { zoom = 1, hFov = 1, vFov = 1, near = 0.1, far = 100, clusters = 0 }, w = 0, h = 0) {
+        const code = ["lidar", "radar", "clusters"].indexOf(kind);
+        const view = code === 0 ? [zoom, 0, 0, 0] : [hFov, vFov, near, far];
+        check(code >= 0 && view.every(Number.isFinite) && Number.isInteger(clusters) && clusters >= 0 && clusters < 2 ** 32);
+        if (points) {
+            check(points instanceof Float32Array && points.length > 0 && points.length <= (code ? 4 : 2) * limit);
+            const addr = wasm.image_input(true, points.length) >>> 0;
+            check(addr);
+            new Float32Array(wasm.memory.buffer, addr, points.length).set(points);
+        }
+        const count = wasm.image_cloud(op, code, clusters, w, h, ...view);
+        check(count >= 0);
+        const [Output, floats] = op === 2 ? [Uint8Array, false] : [Float32Array, true];
+        return new Output(wasm.memory.buffer, wasm.image_output(floats) >>> 0, count).slice();
+    }
     const convert = (op, values, Output, options, quirks = false) =>
         run(values, Float32Array, Output, wasm.image_convert, op, cpu(options), quirks);
     const sampled = (pixels, width, height, channels, a, b) => {
@@ -219,12 +235,33 @@ export async function createImageFilters(source) {
         },
         // `compact` keeps the points with a positive amplitude, as ChFilterRadarXYZReturn does.
         radarPoints: (returns, { compact = true } = {}) => scan(returns, 9, { compact }),
+        // ChFilterVisualizePointCloud, ChFilterRadarXYZVisualize and ChFilterRadarVisualizeCluster. The points of
+        // cloudFromReturns or radarPoints as x, y, z, r, g, b of the OpenGL vertices; clusters is the number of clusters.
+        cloudVertices: (points, kind, { clusters = 0 } = {}) => cloud(0, points ?? [], kind, { clusters }),
+        // The projection by rows and the size in pixels, null for a lidar. A lidar window takes the zoom, a radar window
+        // the fields of view in radians and the near and far distance in metres.
+        cloudWindow(kind, view) {
+            const v = Array.from(cloud(1, null, kind, view));
+            return { matrix: v.slice(0, 16), size: v[16] ? { width: v[16], height: v[17] } : null };
+        },
+        // The image of the window for drawSensorImage; the size is the one of cloudWindow for a radar.
+        drawCloud(points, kind, { width, height, ...view }) {
+            if (kind !== "lidar" && width === undefined && height === undefined) ({ width, height } = this.cloudWindow(kind, view).size);
+            check(size(width) && size(height));
+            return cloud(2, points ?? [], kind, view, width, height);
+        },
         downsampleFloat: (values, w, h, channels, factor) => sample(values, 2, w, h, channels, factor),
         // compiledQuirks gives the blur of the CUDA kernels, which write to their own input, truncate and do not normalize
         // their weights.
         gaussianRgba(rgba, w, h, factor, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             return sample(rgba, compiledQuirks ? 4 : 1, w, h, 4, factor);
+        },
+        // CameraNoiseModelType by name: "none", "constNormal" (mean, stdev) or "pixelDependent" (slope, intercept).
+        cameraNoise(rgba, model, { mean = 0, stdev = 0, slope = 0, intercept = 0, seed = 0, ...options } = {}) {
+            const mode = ["constNormal", "pixelDependent", "none"].indexOf(model);
+            check(mode >= 0);
+            return noise(rgba, mode, ...[[mean, stdev], [slope, intercept], [0, 0]][mode], seed, options);
         },
         gaussianNoise: (rgba, mean, stdev, seed, options) => noise(rgba, 0, mean, stdev, seed, options),
         pixelNoise: (rgba, slope, intercept, seed, options) =>

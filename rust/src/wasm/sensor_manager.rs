@@ -908,6 +908,19 @@ fn rng_code(e: &RngError) -> i32 {
     }
 }
 
+/// The name that the constructor of the filter `code` of [sensor_push] gives
+/// without a name argument, in INPUT. Returns its length (0 for
+/// ChFilterPCfromDepth) or -1 for an unknown code.
+#[no_mangle]
+pub extern "C" fn sensor_default_name(code: u32) -> i32 {
+    let Some(kind) = filter_kind(code) else {
+        return -1;
+    };
+    let name = kind.default_name();
+    INPUT.set(name.as_bytes().to_vec());
+    name.len() as i32
+}
+
 /// The `...AsString` functions of ChSensorUtils: `kind` 0 to 4 in the order
 /// of [crate::sensor::utils::NAME_FUNCTIONS], then the ordinal of the C++
 /// enum value. Returns the byte length of the text in INPUT, or -1 for a bad

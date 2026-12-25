@@ -13375,6 +13375,38 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
     return readBytes(wasm, size);
 }
 
+// The file names of a save filter: the frames of a ChFilterSave go into the directory `path`; with { prefix: true } the
+// names start with `path`, as the ones of ChFilterSavePtCloud and ChFilterRadarSavePC. next("png" | "bin" | "csv")
+// counts the frames. C++ adds no separator to the path of ChangeDataPath; compiledQuirks keeps that.
+export async function createFrameFiles(source, path = "", { prefix = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof prefix === "boolean");
+    const extensions = ["png", "bin", "csv"];
+    const name = (path, directory, number, extension) => {
+        const code = extensions.indexOf(extension);
+        check(code >= 0 && typeof path === "string");
+        writeBytes(wasm, new TextEncoder().encode(path));
+        const length = wasm.sensor_frame_name(number, code, directory);
+        check(length > 0);
+        return new TextDecoder().decode(readBytes(wasm, length));
+    };
+    let state = { path, directory: !prefix }, number = 0;
+    name(path, !prefix, 0, "png");
+    return {
+        changeDataPath(path, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const next = { path, directory: !prefix && !compiledQuirks };
+            name(next.path, next.directory, 0, "png");
+            state = next;
+        },
+        next(extension) {
+            const result = name(state.path, state.directory, number, extension);
+            number = (number + 1) >>> 0;
+            return result;
+        },
+    };
+}
+
 // Filters of a sensor file, in the order of the indices of sensor_json_read.
 const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
     "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
@@ -13971,6 +14003,12 @@ export async function createSensorManager(source) {
             return `ChFilter${buffer}Access`;
         },
         buffers, filters, usages,
+        // The name of a filter whose constructor gets none.
+        defaultName(filter) {
+            const n = wasm.sensor_default_name(filterCode(filter));
+            check(n >= 0);
+            return n ? new TextDecoder().decode(readBytes(wasm, n)) : "";
+        },
         // The ...AsString functions of ChSensorUtils, by enum name and the ordinal of the C++ value.
         enumName(type, ordinal) {
             const kind = ["CameraLensModelType", "CameraNoiseModelType", "LightType", "LidarReturnMode",

@@ -8,7 +8,7 @@ use crate::{
     lidar::{Noise, ReturnMode, MAX_RAYS},
     sensor::{
         convert::{self, View},
-        scan, BufferKind, Formulas, FrameMeta, SensorFrame,
+        scan, BufferKind, CloudKind, CloudWindow, Formulas, FrameMeta, SensorFrame,
     },
 };
 use std::cell::RefCell;
@@ -124,6 +124,7 @@ pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32, cpu: bool) 
             slope: a,
             intercept: b,
         },
+        2 => CameraNoise::None,
         _ => return 0,
     };
     BYTES.with_borrow_mut(|v| {
@@ -272,6 +273,75 @@ pub extern "C" fn image_sample(
         ),
         _ => 0,
     }
+}
+
+/// The windows of [crate::sensor::window] for the f32 buffer of a lidar
+/// (kind 0), a radar (1) or a radar with `clusters` clusters (2). The window
+/// has the zoom `a`, or the fields of view, the near and the far plane
+/// `a, b, c, d`. Operation 0 gives six values for each vertex and 1 the matrix,
+/// the width and the height (0 for a lidar) in the f32 buffer; 2 draws an RGBA
+/// image of `width * height` pixels in the byte buffer. Returns the
+/// number of values or -1, with the input in place. At most [MAX_RAYS] / 2
+/// points.
+#[unsafe(no_mangle)]
+pub extern "C" fn image_cloud(
+    op: u32,
+    kind: u32,
+    clusters: u32,
+    width: usize,
+    height: usize,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+) -> i32 {
+    let run = || {
+        let kind = match kind {
+            0 => CloudKind::Lidar,
+            1 => CloudKind::Radar,
+            2 => CloudKind::Clusters(clusters),
+            _ => return None,
+        };
+        let window = || match kind {
+            CloudKind::Lidar => CloudWindow::lidar(a),
+            _ => CloudWindow::radar(a, b, c, d),
+        };
+        if op == 1 {
+            let window = window()?;
+            let size = window.size().unwrap_or_default();
+            let matrix = window.matrix().iter().flatten().map(|&v| v as f32);
+            let values: Vec<f32> = matrix.chain(size.map(|v| v as f32)).collect();
+            let count = values.len();
+            FLOATS.set(values);
+            return Some(count);
+        }
+        if FLOATS.with_borrow(Vec::len) / kind.stride() > MAX_RAYS / 2 {
+            return None;
+        }
+        match op {
+            0 => {
+                let values = FLOATS.with_borrow(|v| {
+                    let vertices = kind.vertices(v)?;
+                    let mut out = Vec::new();
+                    out.try_reserve_exact(v.len() / kind.stride() * 6).ok()?;
+                    vertices.for_each(|v| out.extend_from_slice(v.as_flattened()));
+                    Some(out)
+                })?;
+                let count = values.len();
+                FLOATS.set(values);
+                Some(count)
+            }
+            2 => {
+                let window = window()?;
+                let image = FLOATS.with_borrow(|v| window.draw(kind, v, [width, height]))?;
+                let count = image.len();
+                BYTES.set(image);
+                Some(count)
+            }
+            _ => None,
+        }
+    };
+    run().map_or(-1, |count| count as i32)
 }
 
 /// The lidar and radar filters of [scan] on the raw buffer in the float input:

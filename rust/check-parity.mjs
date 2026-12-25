@@ -422,6 +422,17 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (list === "" || list.split(";").every(f => /^[A-Za-z0-9]+:[A-Za-z0-9() ]*$/.test(f))), "Invalid sensor state row");
             continue;
         }
+        if (name === "sensor-defaults") {
+            // Filter code and default name; the image operations of the CUDA build have no name.
+            assert.ok(/^\d+$/.test(fields[0]) && /^[A-Za-z0-9 ]*$/.test(fields[1]), "Invalid default name row");
+            continue;
+        }
+        if (name === "sensor-save-paths") {
+            // Filter, path, changed path or "-", then the three files.
+            assert.ok(/^[01]$/.test(fields[0]) && fields.slice(1, 3).every(x => /^[a-z_/-]*$/.test(x)) &&
+                fields.slice(3).every(x => /^([a-z_]+\/)*[a-z_]*frame_[012]\.(png|csv)$/.test(x)), "Invalid save path row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;

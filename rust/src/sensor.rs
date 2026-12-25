@@ -18,6 +18,7 @@ pub mod ray;
 pub mod save;
 pub mod scan;
 pub mod utils;
+pub mod window;
 
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
@@ -31,6 +32,7 @@ pub use graph::{GraphError, SensorClass};
 pub use manager::{AddError, ManagedSensor, RenderedSensor, RngUsage, SensorManager};
 pub use noise_model::{Minstd, NoiseModel};
 pub use ray::{RaySettings, Setting};
+pub use window::{CloudKind, CloudWindow};
 
 /// CH_RAD_S_TO_RPM.
 pub(crate) const RAD_S_TO_RPM: f64 = 60. / std::f64::consts::TAU;

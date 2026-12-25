@@ -809,6 +809,7 @@ gps-utils.csv	gps-utils		gps-utils.csv
 sensor-access.csv	sensor-graph		access.csv
 sensor-cuda.csv	sensor-cuda		cpp.csv
 sensor-dynamics.csv	sensor-dynamics		cpp.csv
+sensor-defaults.csv	sensor-graph		defaults.csv
 sensor-graph.csv	sensor-graph		cpp.csv
 fsi-sph-render.csv	fsi-sph-render		cpp.csv
 sensor-image-compare.csv	sensor-image-compare		cpp.csv
@@ -818,7 +819,9 @@ sensor-kdtree.csv	sensor-kdtree		cpp.csv
 sensor-manager.csv	sensor-manager		cpp.csv
 sensor-names.csv	sensor-graph		names.csv
 sensor-settings.csv	sensor-graph		settings.csv
+sensor-save-paths.csv	sensor-save		paths.csv
 sensor-save.csv	sensor-save		cpp.csv
+sensor-window.csv	sensor-graph		window.csv
 sequence-edit.csv	sequence-edit		cpp.csv
 sequence-fillet.csv	sequence-edit		fillet.csv
 sequence-motion.csv	sequence-motion		cpp.csv

@@ -101,3 +101,24 @@ fn enum_names_match_sensor_utils() {
         "Unknown noise model"
     );
 }
+
+/// The default names of the filter constructors, from sensor-defaults.csv (the
+/// same generator): filter code, name.
+#[test]
+fn default_names_match_the_constructors() {
+    let mut rows = 0;
+    for line in include_str!("sensor-defaults.csv").lines() {
+        let (code, name) = line.split_once(',').unwrap();
+        let code = code.parse().unwrap();
+        let given = kind(code).default_name();
+        // The image operations of the CUDA build have no name; the port has the
+        // names that the other builds give.
+        if matches!(code, 5 | 9..=16) {
+            assert!(name.is_empty() && !given.is_empty(), "{line}");
+        } else {
+            assert_eq!(given, name, "{line}");
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 51);
+}
