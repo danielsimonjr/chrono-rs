@@ -1,4 +1,4 @@
-OPEN: May a later lane port the compiled negative core of ChCollisionModelBullet, and is the changed memory check of the granular bed accepted?
+ANSWERED: May a later lane port the compiled negative core of ChCollisionModelBullet, and is the changed memory check of the granular bed accepted?
 
 # 1. The negative core (ChCollisionModelBullet.cpp:106 and :136-151)
 
