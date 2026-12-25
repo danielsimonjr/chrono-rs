@@ -25725,7 +25725,8 @@ function convexRecord(s, points) {
     const record = [convexCodes[s.type], ...vec(s.position ?? [0, 0, 0]), ...rotation, ...vec(dims), s.sweep ?? 0,
         ...tri.flatMap(vec)];
     if (!points) return record;
-    const extra = s.type === "hull" ? s.points : s.type === "tetrahedron" ? s.nodes : [];
+    const extra = s.type === "hull" ? s.points : s.type !== "tetrahedron" ? []
+        : s.indices ? s.indices.map(i => s.nodes[i]) : s.nodes;
     check(Array.isArray(extra) && extra.length <= 4096);
     return [...record, extra.length, ...extra.flatMap(vec)];
 }
@@ -26193,7 +26194,9 @@ export async function collidePrimitives(source, pairs, {compiledQuirks = false} 
 // ChNarrowphase::MPRCollision (Minkowski portal refinement) on convex pairs
 // {a, b, envelope = 0}. Shapes as in collidePrimitives, plus "ellipsoid"
 // with semiAxes, "cone" with radius and halfHeight, "hull" with local points
-// and "tetrahedron" with four global nodes. Returns per pair null or
+// and "tetrahedron" with four global nodes, or with a node list and the four
+// indices into it. The position and rotation of a triangle or tetrahedron
+// are ignored. Returns per pair null or
 // {normal, pointA, pointB, depth}. compiledQuirks puts the capsule axis on
 // local X as Chrono's support function does; the default is local Z.
 export async function collideConvex(source, pairs, {compiledQuirks = false} = {}) {
@@ -26222,15 +26225,72 @@ export async function collideConvex(source, pairs, {compiledQuirks = false} = {}
     return results;
 }
 
-// Uniform-grid broadphase of the multicore collision system (ChBroadphase).
-// grid is {bins: [x, y, z]}, {binSize: [x, y, z]} or {density: k}; bodies are
-// {active, collide}; shapes are {body (null when inactive), family, mask,
-// min, max} with family and mask as 16-bit signed integers. Returns the grid
-// and the candidate shape pairs [lower, higher] in broadphase order.
-export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQuirks = false} = {}) {
+// Support functions of one convex shape {type, position, rotation, ...} as
+// in collideConvex: local is the point of the shape farthest along
+// direction, which enters as given (GetSupportPoint_*); vertex the global
+// point for the global direction, normalized, with the envelope swept around
+// the shape (TransformSupportVert); center the global interior point where
+// MPR starts (GetCenter_*). compiledQuirks as in collideConvex.
+export async function convexSupport(source, shape, direction, {envelope = 0, compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
+    check(Array.isArray(direction) && direction.length === 3 && typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [envelope, ...direction, ...convexRecord(shape, true)]);
+    const size = wasm.collision_support(compiledQuirks);
+    check(size === 9);
+    const out = geometryResult(wasm, size);
+    return {local: [...out.subarray(0, 3)], vertex: [...out.subarray(3, 6)], center: [...out.subarray(6, 9)]};
+}
+
+// The small functions of ChCollisionUtils.h. Each method throws a RangeError
+// for invalid input. compiledQuirks gives the weights of a point inside the
+// face of a triangle in the C++ order (v, w, u) and rejects the axis of a
+// disk, where C++ returns NaN; the default answers with a point of the rim.
+//   hashDecode(index, [nx, ny, nz]): the bin coordinates of a bin index.
+//   flatSupport(shape, direction): {point, center} of {type: "plane", half},
+//     {type: "disk", radius} in X Y or {type: "rectangle", half} in X Z.
+//   snapToTriangle([a, b, c], p): {onEdge, point, barycentric}, the closest
+//     point with its weights of a, b and c.
+//   findTriIndex(p, indices, nodes): {face, barycentric} of the closest face
+//     of a tetrahedron; face k leaves out the k-th node.
+//   faceNormal(point, code): outward normal of the box face of the point,
+//     code 1, 2 or 4 for the X, Y or Z face.
+//   closestCorner(half, direction): box corner farthest along direction.
+export async function createCollisionUtils(source, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    const call = (kind, ...parts) => {
+        const values = parts.flat(2);
+        check(values.length <= 3 * 4096 + 7);
+        writeVectors(wasm, wasm.mesh_values, values);
+        const size = wasm.collision_utility(kind, compiledQuirks);
+        check(size >= 0);
+        return Array.from(geometryResult(wasm, size));
+    };
+    const flat = {plane: 1, disk: 2, rectangle: 3};
+    return {
+        hashDecode: (index, bins) => call(0, index, bins),
+        flatSupport(shape, direction) {
+            check(shape && Object.hasOwn(flat, shape.type));
+            const out = call(flat[shape.type], shape.type === "disk" ? [shape.radius, 0, 0] : shape.half, direction);
+            return {point: out.slice(0, 3), center: out.slice(3)};
+        },
+        snapToTriangle(triangle, p) {
+            const out = call(4, triangle, p);
+            return {onEdge: out[0] === 1, point: out.slice(1, 4), barycentric: out.slice(4)};
+        },
+        findTriIndex(p, indices, nodes) {
+            check(indices?.length === 4);
+            const out = call(5, p, indices, nodes);
+            return {face: out[0], barycentric: out.slice(1)};
+        },
+        faceNormal: (point, code) => call(6, point, code),
+        closestCorner: (half, direction) => call(7, half, direction),
+    };
+}
+
+function gridRecord({grid, bodies, shapes}) {
     check(grid && typeof grid === "object" && Array.isArray(bodies) && Array.isArray(shapes));
-    check(bodies.length <= 1 << 16 && shapes.length <= 1 << 16 && typeof compiledQuirks === "boolean");
+    check(bodies.length <= 1 << 16 && shapes.length <= 1 << 16);
     const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
     check(head.length === 4);
     const values = [...head, bodies.length];
@@ -26242,13 +26302,40 @@ export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQu
         check(s && typeof s === "object" && s.min?.length === 3 && s.max?.length === 3);
         values.push(s.body ?? -1, s.family ?? 1, s.mask ?? 0x7fff, ...s.min, ...s.max);
     }
-    writeVectors(wasm, wasm.mesh_values, values);
+    return values;
+}
+
+// Uniform-grid broadphase of the multicore collision system (ChBroadphase).
+// grid is {bins: [x, y, z]}, {binSize: [x, y, z]} or {density: k}; bodies are
+// {active, collide}; shapes are {body (null when inactive), family, mask,
+// min, max} with family and mask as 16-bit signed integers. Returns the grid
+// and the candidate shape pairs [lower, higher] in broadphase order.
+export async function gridBroadphase(source, scene, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, gridRecord(scene));
     const size = wasm.collision_grid(compiledQuirks);
     check(size >= 0);
     const out = geometryResult(wasm, size);
     const pairs = [];
     for (let i = 10; i < out.length; i += 2) pairs.push([out[i], out[i + 1]]);
     return {binsPerAxis: [...out.subarray(0, 3)], binSize: [...out.subarray(3, 6)], origin: [...out.subarray(6, 9)], pairs};
+}
+
+// Second level of a two-level grid over the scene of gridBroadphase (the
+// f_TL functions of ChCollisionUtilsBroadphase.cpp): every bin that holds
+// shapes splits into leaves so that density of its shapes fall on one.
+// Returns per such bin the number of leaves and of shape-leaf intersections,
+// and the intersections as [leaf number through all bins, shape].
+export async function gridLeaves(source, scene, density, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [density, ...gridRecord(scene)]);
+    const size = wasm.collision_leaves(compiledQuirks);
+    check(size >= 0);
+    const out = geometryResult(wasm, size), bins = out[0], entries = [];
+    for (let i = 1 + 2 * bins; i < out.length; i += 2) entries.push([out[i], out[i + 1]]);
+    return {leaves: [...out.subarray(1, 1 + bins)], intersections: [...out.subarray(1 + bins, 1 + 2 * bins)], entries};
 }
 
 // The multicore collision system (ChCollisionSystemMulticore with its

@@ -168,6 +168,64 @@ pub extern "C" fn collision_mpr(quirks: bool) -> i32 {
     })
 }
 
+type GridScene = (
+    crate::collision::broadphase::GridType,
+    Vec<crate::collision::broadphase::GridBody>,
+    Vec<crate::collision::broadphase::GridShape>,
+);
+
+// The input record of `collision_grid`.
+fn grid_scene(data: &[f64]) -> Option<GridScene> {
+    use crate::collision::broadphase::{
+        GridBody, GridShape, GridType, MAX_GRID_BODIES, MAX_GRID_SHAPES,
+    };
+    let integer = |x: f64, lo: f64, hi: f64| x.fract() == 0. && (lo..=hi).contains(&x);
+    let head = data.get(..5)?;
+    if !integer(head[4], 0., MAX_GRID_BODIES as f64) {
+        return None;
+    }
+    let nb = head[4] as usize;
+    let flags = data.get(5..5 + 2 * nb)?;
+    let rest = &data[5 + 2 * nb..];
+    if !rest.len().is_multiple_of(9) || rest.len() / 9 > MAX_GRID_SHAPES {
+        return None;
+    }
+    let grid = match head[0] {
+        0. if head[1..4].iter().all(|&x| integer(x, 1., u32::MAX as f64)) => {
+            GridType::FixedResolution([head[1] as u32, head[2] as u32, head[3] as u32])
+        }
+        1. => GridType::FixedBinSize(v(&head[1..4])),
+        2. => GridType::FixedDensity(head[1]),
+        _ => return None,
+    };
+    let bodies = flags
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|f| GridBody {
+            active: f[0] != 0.,
+            collide: f[1] != 0.,
+        })
+        .collect();
+    let mut shapes = Vec::with_capacity(rest.len() / 9);
+    for r in rest.as_chunks::<9>().0 {
+        if !integer(r[0], -1., MAX_GRID_BODIES as f64)
+            || !integer(r[1], -32768., 32767.)
+            || !integer(r[2], -32768., 32767.)
+        {
+            return None;
+        }
+        shapes.push(GridShape {
+            aabb_min: v(&r[3..6]),
+            aabb_max: v(&r[6..9]),
+            body: (r[0] >= 0.).then_some(r[0] as usize),
+            family: r[1] as i16,
+            mask: r[2] as i16,
+        });
+    }
+    Some((grid, bodies, shapes))
+}
+
 /// Grid broadphase input: grid type (0 fixed resolution, 1 fixed bin size,
 /// 2 fixed density), three parameters, body count, then per body the active
 /// and collide flags, then per shape 9 values: body (-1 inactive), family,
@@ -177,72 +235,150 @@ pub extern "C" fn collision_mpr(quirks: bool) -> i32 {
 /// boundary, as Chrono does.
 #[no_mangle]
 pub extern "C" fn collision_grid(quirks: bool) -> i32 {
-    use crate::collision::broadphase::{
-        grid_broadphase, GridBody, GridShape, GridType, MAX_GRID_BODIES, MAX_GRID_SHAPES,
-    };
+    use crate::collision::broadphase::grid_broadphase;
     DATA.with_borrow_mut(|data| {
-        let Some(head) = data.get(..5) else { return -1 };
-        let count = head[4];
-        if count.fract() != 0. || !(0. ..=MAX_GRID_BODIES as f64).contains(&count) {
-            return -1;
-        }
-        let nb = count as usize;
-        let Some(flags) = data.get(5..5 + 2 * nb) else {
-            return -1;
-        };
-        let rest = &data[5 + 2 * nb..];
-        if rest.len() % 9 != 0 || rest.len() / 9 > MAX_GRID_SHAPES {
-            return -1;
-        }
-        let integer = |x: f64, lo: f64, hi: f64| x.fract() == 0. && (lo..=hi).contains(&x);
-        let grid = match head[0] {
-            0. if head[1..4].iter().all(|&x| integer(x, 1., u32::MAX as f64)) => {
-                GridType::FixedResolution([head[1] as u32, head[2] as u32, head[3] as u32])
-            }
-            1. => GridType::FixedBinSize(v(&head[1..4])),
-            2. => GridType::FixedDensity(head[1]),
-            _ => return -1,
-        };
-        let bodies: Vec<GridBody> = flags
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|f| GridBody {
-                active: f[0] != 0.,
-                collide: f[1] != 0.,
-            })
-            .collect();
-        let mut shapes = Vec::with_capacity(rest.len() / 9);
-        for r in rest.as_chunks::<9>().0 {
-            if !integer(r[0], -1., MAX_GRID_BODIES as f64)
-                || !integer(r[1], -32768., 32767.)
-                || !integer(r[2], -32768., 32767.)
-            {
-                return -1;
-            }
-            shapes.push(GridShape {
-                aabb_min: v(&r[3..6]),
-                aabb_max: v(&r[6..9]),
-                body: (r[0] >= 0.).then_some(r[0] as usize),
-                family: r[1] as i16,
-                mask: r[2] as i16,
-            });
-        }
-        let Some(g) = grid_broadphase(&shapes, &bodies, grid, quirks) else {
+        let Some(g) = grid_scene(data)
+            .and_then(|(grid, bodies, shapes)| grid_broadphase(&shapes, &bodies, grid, quirks))
+        else {
             return -1;
         };
         let mut out = Vec::with_capacity(10 + 2 * g.pairs.len());
         out.extend(g.bins_per_axis.map(f64::from));
-        out.extend([
-            g.bin_size.x,
-            g.bin_size.y,
-            g.bin_size.z,
-            g.origin.x,
-            g.origin.y,
-            g.origin.z,
-        ]);
+        out.extend([g.bin_size, g.origin].iter().flat_map(|p| [p.x, p.y, p.z]));
         out.push(g.pairs.len() as f64);
         out.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+        *data = out;
+        data.len() as i32
+    })
+}
+
+/// Second level of the grid: the density of shapes per leaf, then the input
+/// of `collision_grid`. Output: the active bin count, the leaves of each
+/// active bin, the shape-leaf intersections of each, then per intersection
+/// the leaf number and the shape. Returns the output length, or -1 with DATA
+/// unchanged for a malformed or rejected input.
+#[no_mangle]
+pub extern "C" fn collision_leaves(quirks: bool) -> i32 {
+    use crate::collision::broadphase::{grid_broadphase, leaf_grid};
+    DATA.with_borrow_mut(|data| {
+        let run = || {
+            let (&density, rest) = data.split_first()?;
+            let (grid, bodies, shapes) = grid_scene(rest)?;
+            let g = grid_broadphase(&shapes, &bodies, grid, quirks)?;
+            leaf_grid(&shapes, &g, density, quirks)
+        };
+        let Some(l) = run() else { return -1 };
+        let mut out = Vec::with_capacity(1 + 2 * l.leaves.len() + 2 * l.entries.len());
+        out.push(l.leaves.len() as f64);
+        out.extend(l.leaves.iter().chain(&l.intersections).map(|&x| x as f64));
+        out.extend(l.entries.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+        *data = out;
+        data.len() as i32
+    })
+}
+
+/// Support of one convex shape. Input: envelope, direction and an MPR shape
+/// record. Output: the local support point for the direction as given, the
+/// global support vertex with the envelope and the center (9 values).
+/// Returns 9, or -1 with DATA unchanged for a malformed or rejected input.
+#[no_mangle]
+pub extern "C" fn collision_support(quirks: bool) -> i32 {
+    use crate::collision::mpr::{shape_center, support_point, support_vertex};
+    DATA.with_borrow_mut(|data| {
+        let run = || {
+            let head = data.get(..4)?;
+            let mut at = 4;
+            let b = mpr_body(data, &mut at).filter(|_| at == data.len())?;
+            let d = v(&head[1..4]);
+            Some([
+                support_point(&b.shape, d, quirks)?,
+                support_vertex(&b, d, head[0], quirks)?,
+                shape_center(&b)?,
+            ])
+        };
+        let Some(out) = run() else { return -1 };
+        *data = out.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+        data.len() as i32
+    })
+}
+
+/// The small functions of ChCollisionUtils.h. `kind` selects one; DATA holds
+/// its input and receives its output:
+/// 0 `Hash_Decode`: index, bins per axis; the bin coordinates.
+/// 1 plane, 2 disk, 3 rectangle: sizes (3), direction; support and center.
+/// 4 `snap_to_triangle_bary`: A, B, C, P; edge flag, point, barycentric.
+/// 5 `FindTriIndex`: P, four node indices, the nodes; face, barycentric.
+/// 6 `get_face_normal`: point, code; the normal.
+/// 7 `box_closest_corner`: half-dimensions, direction; the corner.
+/// Returns the output length, or -1 with DATA unchanged for another kind, a
+/// wrong length or a rejected input.
+#[no_mangle]
+pub extern "C" fn collision_utility(kind: u32, quirks: bool) -> i32 {
+    use crate::collision::{broadphase::hash_decode, mpr::FlatShape, prims};
+    let int =
+        |x: f64| (x.fract() == 0. && (0. ..=u32::MAX as f64).contains(&x)).then_some(x as u32);
+    let list = |p: &[Vec3]| p.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>();
+    DATA.with_borrow_mut(|data| {
+        let run = || -> Option<Vec<f64>> {
+            let sized = |n: usize| (data.len() == n).then_some(&data[..]);
+            Some(match kind {
+                0 => {
+                    let r = sized(4)?;
+                    let bins = [int(r[1])?, int(r[2])?, int(r[3])?];
+                    hash_decode(u64::from(int(r[0])?), bins)?
+                        .map(|x| x as f64)
+                        .to_vec()
+                }
+                1..=3 => {
+                    let r = sized(6)?;
+                    let half = v(r);
+                    let shape = match kind {
+                        1 => FlatShape::Plane { half },
+                        2 => FlatShape::Disk { radius: half.x },
+                        _ => FlatShape::Rectangle { half },
+                    };
+                    list(&[shape.support(v(&r[3..]), quirks)?, shape.center()])
+                }
+                4 => {
+                    let r = sized(12)?;
+                    let t = [v(r), v(&r[3..]), v(&r[6..])];
+                    let s = prims::snap_to_triangle_bary(t, v(&r[9..]), quirks)?;
+                    let mut out = vec![f64::from(u8::from(s.on_edge))];
+                    out.extend(list(&[s.point, s.barycentric]));
+                    out
+                }
+                5 => {
+                    let (r, nodes) = data.split_at_checked(7)?;
+                    let (nodes, []) = nodes.as_chunks::<3>() else {
+                        return None;
+                    };
+                    if nodes.len() > prims::MAX_HULL_POINTS {
+                        return None;
+                    }
+                    let nodes: Vec<Vec3> = nodes.iter().map(|n| v(n)).collect();
+                    let i = [int(r[3])?, int(r[4])?, int(r[5])?, int(r[6])?].map(|i| i as usize);
+                    let ConvexShape::Tetrahedron(t) = ConvexShape::tetrahedron(i, &nodes)? else {
+                        return None;
+                    };
+                    let (face, b) = prims::find_tri_index(v(r), t, quirks)?;
+                    vec![face as f64, b.x, b.y, b.z]
+                }
+                6 => {
+                    let r = sized(4)?;
+                    let point = Some(v(r)).filter(|p| p.is_finite())?;
+                    list(&[prims::get_face_normal(point, int(r[3])?)?])
+                }
+                7 => {
+                    let r = sized(6)?;
+                    if r.iter().any(|x| !x.is_finite()) || r[..3].iter().any(|&x| x < 0.) {
+                        return None;
+                    }
+                    list(&[prims::box_closest_corner(v(r), v(&r[3..]))])
+                }
+                _ => return None,
+            })
+        };
+        let Some(out) = run() else { return -1 };
         *data = out;
         data.len() as i32
     })

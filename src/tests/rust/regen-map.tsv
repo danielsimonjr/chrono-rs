@@ -94,6 +94,7 @@ convex-decomposition-hacd.obj	convex-decomposition-hacd		convex-decomposition-ha
 collision-mpr.csv	collision-prims		collision-mpr.csv
 collision-prims.csv	collision-prims		collision-prims.csv
 collision-system.csv	collision-system		collision-system.csv
+collision-utils.csv	collision-utils		collision-utils.csv
 collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv

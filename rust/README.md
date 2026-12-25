@@ -2889,6 +2889,30 @@ its pairs, as in Chrono; the default bins it where it lies (unit test in
 2^20 shape–bin intersections, 2^26 shape pairs sharing a bin and 2^20
 reported pairs.
 
+The functions behind these routines are available one by one.
+`convexSupport(module, shape, direction, {envelope, compiledQuirks})`,
+natively `collision::mpr::support_point`, `support_vertex` and
+`shape_center`, gives the point of a shape farthest along a direction,
+locally and in the global frame, and its center. A tetrahedron may name its
+nodes by four indices into a list. `createCollisionUtils(module)` returns an
+object with the rest: `flatSupport` for a plane patch, a disk and a
+rectangle, `snapToTriangle` and `findTriIndex` for the closest point on a
+triangle and the closest face of a tetrahedron with barycentric weights,
+`faceNormal` and `closestCorner` of a box, and `hashDecode` for the
+coordinates of a bin. `gridLeaves(module, scene, density)`, natively
+`collision::broadphase::leaf_grid`, splits the bins of `gridBroadphase` into
+the leaves of a two-level grid and files the shapes under them. Chrono keeps
+that code in a comment, and its broadphase has one level.
+
+The [C++ comparison](tests/collision_utils.rs) replays 729 rows: every shape
+over 22 directions, among them the axes and the limits at which the cylinder
+and the cone change branch, and six two-level grids compiled from the
+commented text. Two results differ from Chrono unless `compiledQuirks` is
+set. Inside the face of a triangle Chrono returns the weights in the order
+`(v, w, u)`, against its own comment and its other branches; the default
+order is that of the vertices. Along the axis of a disk Chrono divides by
+zero; the default answers with a point of the rim.
+
 ### Multicore collision system and ray test
 
 `collisionSystem(module, {algorithm, envelope, grid, activeBox, bodies,
