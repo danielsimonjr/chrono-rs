@@ -231,5 +231,11 @@ for (const [index, [options, nb, windows, locked]] of cases.entries()) {
     for (let i = 0; i < 100; i++) round();
     assert.equal(raw.memory.buffer.byteLength, start);
     assert.ok(start <= 8 * 2 ** 20, `${start} bytes`);
+    // A new world drops the truck of the earlier one.
+    assert.ok(raw.reset(0, 0, 0));
+    assert.equal(raw.truck_debug_log(0, 7), -1);
+    assert.deepEqual([raw.truck_axle(0, 0), raw.truck_suspension_query(0, 0, 0), raw.truck_stabilizer_links(0)], [0, 0, 0]);
+    assert.ok(raw.truck_vehicle_add(TRUCK_FULL, 0, 0, 0.5, 1, 0, 0, 0, 0, 0, 0, 0, 0) > 0);
+    assert.ok(raw.truck_debug_log(0, 7) > 500);
     console.log(`models truck wrappers: ${start} bytes after ${101 * calls.length} raw calls`);
 }
