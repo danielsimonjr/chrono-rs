@@ -3,8 +3,8 @@
 //! shape and a model. The records are those of `collision_system`.
 use super::any_geometry::output;
 use super::collision::{
-    system_bodies, system_count, system_family, system_hit, system_models, system_outcome,
-    system_rays, system_settings, MAX_SYSTEM_VALUES,
+    result_bytes, system_bodies, system_count, system_family, system_hit, system_models,
+    system_outcome, system_rays, system_settings, MAX_SYSTEM_VALUES,
 };
 use super::geometry::{DATA, INPUT};
 use crate::collision::query::CollisionSystemType;
@@ -15,15 +15,9 @@ use crate::collision::ConvexShape;
 use crate::math::Vec3;
 use std::cell::RefCell;
 
-/// Most memory of the result of a run with its output record, bytes. The
-/// shapes, contacts, pairs and shape-bin entries reach their own limits only
-/// one at a time in the 96 MiB of a page.
+/// Most memory of a result, bytes. It stays below that of `collision_system`,
+/// as the object also keeps the bodies and the last result.
 const MAX_RESULT_BYTES: usize = 52 << 20;
-
-// Whether a run stays below that memory.
-fn fits(shapes: usize, entries: usize, pairs: usize, contacts: usize) -> bool {
-    300 * shapes + 16 * entries + 24 * pairs + 256 * contacts <= MAX_RESULT_BYTES
-}
 
 // What gives the result of a run once more.
 struct Replay {
@@ -143,19 +137,14 @@ pub extern "C" fn multicore_collision_run(stage: u32) -> bool {
                 })?;
                 (e.stage, e.outcome) = (None, None);
                 let stage = e.system.run_broadphase(&bodies, None)?;
-                let used = stage.grid.as_ref();
-                let (entries, pairs) = used.map_or((0, 0), |g| (g.entries.len(), g.pairs.len()));
-                fits(e.system.shapes().len(), entries, pairs, 0).then_some(())?;
+                (result_bytes(&e.system, &stage) <= MAX_RESULT_BYTES).then_some(())?;
                 e.stage = Some(stage);
                 e.bodies = bodies;
             }
             1 => {
                 let stage = e.stage.take()?;
                 let out = e.system.run_narrowphase(&e.bodies, stage)?;
-                let used = out.grid.as_ref();
-                let (entries, pairs) = used.map_or((0, 0), |g| (g.entries.len(), g.pairs.len()));
-                let shapes = e.system.shapes().len();
-                fits(shapes, entries, pairs, out.contacts.len()).then_some(())?;
+                (result_bytes(&e.system, &out) <= MAX_RESULT_BYTES).then_some(())?;
                 e.outcome = Some(out);
                 e.last = Some(Replay {
                     bodies: std::mem::take(&mut e.bodies),

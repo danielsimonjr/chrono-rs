@@ -3026,7 +3026,8 @@ capsule caps and gives unit normals. A segment of zero length misses
 (Chrono never ends). Unit tests cover each case. Requests take at most
 65536 shapes and bodies, 2^18 hull points, 2^17 contacts, 65536 rays,
 2^26 ray bin steps, 2^28 ray shape tests (rays times shape–bin entries)
-and, in Wasm, 2^20 input values.
+and, in Wasm, 2^20 input values and 58 MiB for a result with its record: 300
+bytes for a shape, 16 for a shape in a bin, 24 for a pair and 256 for a contact.
 
 ### Models, debug lines and timers of the multicore collision system
 

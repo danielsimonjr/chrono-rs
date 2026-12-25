@@ -505,6 +505,8 @@ pub(super) fn system_family(x: f64) -> Option<i16> {
 pub(super) fn system_models(sys: &mut CollisionSystem, data: &[f64], at: &mut usize) -> Option<()> {
     let count = system_count(*data.get(*at)?, MAX_SYSTEM_VALUES)?;
     *at += 1;
+    // A model of one shape takes at least 13 values.
+    sys.reserve(data.len().saturating_sub(*at) / 13);
     for _ in 0..count {
         let h = data.get(*at..*at + 4)?;
         let body = system_count(h[0], MAX_GRID_BODIES)?;
@@ -535,6 +537,19 @@ pub(super) fn system_rays(data: &[f64], at: usize) -> Option<Vec<(Vec3, Vec3)>> 
 
 /// The output of `collision_system` up to the active flags, with room for
 /// `more` values.
+/// Memory of the result of a run, or of its first stage, with its output
+/// record, bytes: 300 for a shape, 16 for a shape in a bin, 24 for a pair and
+/// 256 for a contact. The four reach their own limits only one at a time in
+/// the 96 MiB of a page.
+pub(super) fn result_bytes(sys: &CollisionSystem, out: &CollisionOutcome) -> usize {
+    let grid = out.grid.as_ref();
+    let (entries, pairs) = grid.map_or((0, 0), |g| (g.entries.len(), g.pairs.len()));
+    300 * sys.shapes().len() + 16 * entries + 24 * pairs + 256 * out.contacts.len()
+}
+
+/// Most [`result_bytes`] of `collision_system`.
+const MAX_SYSTEM_BYTES: usize = 58 << 20;
+
 pub(super) fn system_outcome(out: &CollisionOutcome, more: usize) -> Vec<f64> {
     let pairs = out.grid.as_ref().map_or(0, |g| g.pairs.len());
     let mut o = Vec::with_capacity(
@@ -603,7 +618,7 @@ pub(super) fn system_hit(hit: Option<RayHit>) -> [f64; 11] {
 #[no_mangle]
 pub extern "C" fn collision_system(quirks: bool) -> i32 {
     DATA.with_borrow_mut(|data| {
-        let run = || -> Option<Vec<f64>> {
+        let run = || {
             if data.len() > MAX_SYSTEM_VALUES {
                 return None;
             }
@@ -612,18 +627,24 @@ pub extern "C" fn collision_system(quirks: bool) -> i32 {
             let bodies = system_bodies(data, &mut at)?;
             system_models(&mut sys, data, &mut at)?;
             let rays = system_rays(data, at)?;
-            let out = sys.run(&bodies)?;
+            let out = sys
+                .run(&bodies)
+                .filter(|out| result_bytes(&sys, out) <= MAX_SYSTEM_BYTES)?;
             let hits = ray_hits(&sys, &out, &rays, quirks)?;
-            let mut o = system_outcome(&out, 11 * hits.len());
-            o.extend(hits.into_iter().flat_map(system_hit));
-            Some(o)
+            Some((out, hits))
         };
-        match run() {
-            Some(o) => {
-                *data = o;
-                data.len() as i32
-            }
-            None => -1,
+        let Some((mut out, hits)) = run() else {
+            return -1;
+        };
+        // Nothing fails from here on: the input and the bin entries, which the
+        // record does not hold, make room for it.
+        *data = Vec::new();
+        if let Some(grid) = &mut out.grid {
+            grid.entries = Vec::new();
         }
+        let mut o = system_outcome(&out, 11 * hits.len());
+        o.extend(hits.into_iter().flat_map(system_hit));
+        *data = o;
+        data.len() as i32
     })
 }

@@ -706,6 +706,12 @@ impl CollisionSystem {
         self.run_narrowphase(bodies, stage)
     }
 
+    /// Make room for `more` shapes, so that adding them does not copy a
+    /// growing list.
+    pub fn reserve(&mut self, more: usize) {
+        self.shapes.reserve_exact(more.min(MAX_GRID_SHAPES));
+    }
+
     /// The family bit and mask of every shape, which [`Self::set_families`]
     /// takes back.
     pub fn families(&self) -> Vec<(i16, i16)> {
