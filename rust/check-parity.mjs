@@ -2241,10 +2241,7 @@ const pendingAudits = new Set([
     "src/chrono/fea/ChMesh.h",
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
-    "src/chrono/physics/ChContactForcePhysicalSMC.h",
-    "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
-    "src/chrono/physics/ChSystemSMC.h",
 ]);
 let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>

@@ -57,9 +57,12 @@ impl Applied {
         }
         // Evaluate force laws at the scattered state, independently of
         // the integration residual and without advancing plastic history.
-        for load in &system.loads {
-            load.apply(&mut bodies, system.time)?;
-        }
+        crate::loads::apply_body_loads(
+            &system.loads,
+            &system.load_functions,
+            &mut bodies,
+            system.time,
+        )?;
         for mount in &system.hydraulics {
             mount.apply_residual(&mut bodies)?;
         }

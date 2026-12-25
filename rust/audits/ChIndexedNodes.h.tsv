@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 class ChApi ChIndexedNodes	26	rust/src/fea.rs Mesh	createMesh	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Nodes addressed by index in one mesh.
 ChIndexedNodes()	28	rust/src/fea.rs Mesh::new	createMesh	rust/tests/fea_relax.rs — Empty mesh.
-ChIndexedNodes(const ChIndexedNodes& other)	29	missing — No mesh copy test.	missing	missing — No test.
-~ChIndexedNodes()	30	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-GetNumNodes() const	33	missing — No node count accessor; add_node returns consecutive indices.	missing	missing — No accessor.
+ChIndexedNodes(const ChIndexedNodes& other)	29	missing — n/a: copy of a value type; the meshes of rust/src/fea.rs are Clone	missing — n/a: copy of a value type; the meshes of rust/src/fea.rs are Clone	missing — n/a: copy of a value type; the meshes of rust/src/fea.rs are Clone
+~ChIndexedNodes()	30	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetNumNodes() const	33	rust/src/fea/contact/surface.rs ContactSurface::nodes	createFeaContactSurface mesh.nodeCount	rust/tests/fea_contactables.rs + rust/tests/fea_contactables.mjs — The node table of a mesh, up to its limit.
 GetNode(unsigned int n) const	36	rust/src/fea.rs Mesh::node	createMesh().node	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Unknown index returns None or throws.
-ArchiveOut(ChArchiveOut& archive_out)	50	missing — Meshes are not archived.	missing	missing — Not archived.
-ArchiveIn(ChArchiveIn& archive_in)	53	missing — Meshes are not archived.	missing	missing — Not archived.
+ArchiveOut(ChArchiveOut& archive_out)	50	rust/src/physics/item_archive.rs ItemRecord::to_indexed_nodes_archive	createSystem world.indexedNodesArchive	rust/tests/core_contact_archives.rs + rust/tests/core_contact_archives.mjs — The item alone; a name that needs an escape or is longer than 4096 bytes is refused.
+ArchiveIn(ChArchiveIn& archive_in)	53	rust/src/physics/item_archive.rs ItemRecord::from_indexed_nodes_archive	createSystem world.indexedNodesFromArchive	rust/tests/core_contact_archives.rs + rust/tests/core_contact_archives.mjs — The text of ChIndexedParticles is refused.
