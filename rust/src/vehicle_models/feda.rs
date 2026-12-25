@@ -18,7 +18,7 @@ use super::{
     cars::{brake_class, CarSpec},
     BrakeType,
 };
-use crate::{axle::DoubleSpec, math::Vec3, wheeled::SuspensionSpec};
+use crate::math::Vec3;
 
 /// The TIR files of `FEDA_Pac02Tire` by `data/vehicle` path, for 40, 60, 70
 /// and 95 psi.
@@ -201,36 +201,14 @@ impl FedaVehicle {
 
     /// `LogHardpointLocations`: the left hardpoints in m of the front, then of the rear suspension by their
     /// `ChDoubleWishbone::PointId` names, in the frame of the suspension. None as [Self::spec].
-    pub fn hardpoint_locations(&self) -> Option<[[(&'static str, Vec3); 16]; 2]> {
+    pub fn hardpoint_locations(&self) -> Option<[Vec<(&'static str, Vec3)>; 2]> {
         let spec = self.spec()?;
-        let points = |axle| match spec.suspension(axle)? {
-            SuspensionSpec::Double(s) => Some(hardpoints(s)),
-            _ => None,
+        let points = |axle| {
+            spec.suspension(axle)?
+                .hardpoint_locations(Vec3::ZERO, false)
         };
         Some([points(0)?, points(1)?])
     }
-}
-
-fn hardpoints(s: &DoubleSpec) -> [(&'static str, Vec3); 16] {
-    let (upper, lower) = (&s.upper, &s.lower);
-    [
-        ("SPINDLE", s.spindle.com),
-        ("UPRIGHT", s.upright.com),
-        ("UCA_F", upper.points.front),
-        ("UCA_B", upper.points.back),
-        ("UCA_U", upper.points.upright),
-        ("UCA_CM", upper.com),
-        ("LCA_F", lower.points.front),
-        ("LCA_B", lower.points.back),
-        ("LCA_U", lower.points.upright),
-        ("LCA_CM", lower.com),
-        ("SHOCK_C", s.shock.chassis),
-        ("SHOCK_A", s.shock.arm),
-        ("SPRING_C", s.spring.chassis),
-        ("SPRING_A", s.spring.arm),
-        ("TIEROD_C", s.tierod[0]),
-        ("TIEROD_U", s.tierod[1]),
-    ]
 }
 
 #[cfg(test)]

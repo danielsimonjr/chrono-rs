@@ -376,7 +376,7 @@ pub extern "C" fn model_car_feda_hardpoints(damper_mode: i32) -> i32 {
             row.extend([p.x, p.y, p.z].map(Value::Float));
             Value::Array(row)
         };
-        let axles = axles.map(|points| Value::Array(points.map(point).to_vec()));
+        let axles = axles.map(|points| Value::Array(points.into_iter().map(point).collect()));
         let mut text = String::new();
         Value::Array(axles.to_vec()).write(&mut text);
         text

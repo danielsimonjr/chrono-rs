@@ -257,7 +257,7 @@ for (const [i, file] of FILES.entries()) {
     assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
 console.log("suspension queries", Object.entries(worst).map(([k, v]) => `${k} ${v.toExponential(2)}`).join(", "));
-assert.deepEqual(seen, { violations: 194, hardpoints: 120, antiroll: 16, cylinders: 312, links: 120 });
+assert.deepEqual(seen, { violations: 194, hardpoints: 184, antiroll: 16, cylinders: 312, links: 120 });
 {
     const { system, suspension: { handle } } = await stand(FILES[18]);
     assert.throws(() => system.suspensionViolations(handle, 2));

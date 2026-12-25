@@ -14451,7 +14451,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return names.map((name, i) => ({ name, joint: d[3 * i], position: d[3 * i + 1], rotation: d[3 * i + 2] }));
         },
         // LogHardpointLocations: { SPINDLE: [x, y, z], ... } of the left side in m or inches, added to the offset (in
-        // the output unit). Null for a template without the method.
+        // the output unit). Null for the templates other than the double and single wishbone, the leaf spring axle, the
+        // multi-link, the semi-trailing arm and the three-link suspension.
         suspensionHardpoints(handle, { offset = [0, 0, 0], inches = false } = {}) {
             check(typeof inches === "boolean");
             const size = wasm.suspension_hardpoints(index(handle, 64), ...vector(offset), inches);
