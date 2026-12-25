@@ -2623,6 +2623,40 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 negative: { center: d.slice(57, 59), start: d[59], end: d[60] } } : null;
             return { beltWidth: d[0], shoeHeight: d[1], pitch: d[48], guidePin: d.slice(49, 52), arcs, numbers: d };
         },
+        // ChSprocket::CreateVisualizationMesh for a sprocket file: the two gears as rings of thickness width between the
+        // tooth outline and the circle radius, with points at most delta of arc length apart (at most 4096 points on the
+        // outline), all in m. { mesh, normals, normalIndices } as importWavefront.
+        trackGearMesh(json, { radius, width, delta }) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const { asset: { mesh, normals, normalIndices } } = importedAsset(
+                geometryResult(wasm, wasm.track_gear_mesh(Number(radius), Number(width), Number(delta))));
+            return { mesh, normals, normalIndices };
+        },
+        // A Chrono TrackShoeBandBushing file as ChTrackShoeBandBushing builds it: mass in kg (tread and web), the contact
+        // box { center, size } of a web segment (AddWebContact), the color of shoe index (GetColor), and the tread as the
+        // text of the files of WriteTreadVisualizationMesh (wavefront) and ExportTreadVisualizationMeshPovray (povray).
+        // meshName is GetTreadVisualizationMeshName, by default the name of the shoe; povray is null when it is not an
+        // identifier, because PovRay cannot read the file that C++ writes then.
+        trackBandTread(json, { meshName, index = 0 } = {}) {
+            check(typeof json === "string" && json.length > 0);
+            if (meshName === undefined) {
+                writeText(wasm, json);
+                meshName = pathString(wasm, wasm.track_band_name());
+            }
+            check(typeof meshName === "string" && !/[\r\n]/.test(meshName));
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.track_band_web()));
+            const color = Array.from(geometryResult(wasm, wasm.track_band_color(index)));
+            const text = povray => {
+                writeText(wasm, `${meshName}\n${json}`);
+                const size = wasm.track_band_tread(povray);
+                return size ? pathString(wasm, size) : null;
+            };
+            return { mass: d[0], web: { center: d.slice(1, 4), size: d.slice(4) }, color, meshName,
+                wavefront: text(false), povray: text(true) };
+        },
         // Outline of a Chrono SprocketBand file: four pieces per tooth in the format of
         // doublePinSprocketProfile.
         trackBandProfile(json) {
@@ -2849,6 +2883,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [header, ...lines] = log.split(/(?<=\n)/);
             return { header, lines };
         },
+        // ChTrackTestRigRoadDriver::GetInfoMessage.
+        trackRigRoadMessage() { return pathString(wasm, wasm.track_rig_road_message()); },
+        // SetPlotOutput(step in s) and PlotOutput of ChTrackTestRig: the text of the plot file. steps holds, after each
+        // step of the rig, { time, started (of the driver), sprocket, idler, roadWheels } with the positions of the gear,
+        // of the idler wheel and of each road wheel in m; a row is written at the output times. At most 2^20 numbers.
+        trackRigPlot(step, steps) {
+            check(Number.isFinite(step) && Array.isArray(steps));
+            const wheels = steps[0]?.roadWheels.length ?? 0;
+            check(steps.every(s => typeof s.started === "boolean" && s.roadWheels.length === wheels));
+            check(2 + steps.length * (8 + 3 * wheels) <= 2 ** 20);
+            writeVectors(wasm, wasm.mesh_values, [step, wheels], steps.flatMap(s => [s.time, s.started ? 1 : 0,
+                ...vector(s.sprocket), ...vector(s.idler), ...s.roadWheels.flatMap(p => vector(p))]));
+            const n = wasm.track_rig_plot();
+            check(n > 0);
+            return n === 1 ? "" : pathString(wasm, n - 1);
+        },
         // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
         // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase
         // throttle, 5 decrease throttle, 6 synchronize at time arg in s, 7 set the displacement
@@ -2976,20 +3026,30 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Run a ChTrackContactManager over steps of reported contacts. setup holds mode
         // ("vehicle", "rigLeft" or "rigRight"), compiledQuirks (the sprocket torque of the C++
-        // code, which adds the forces on body B where the sprocket is body A), shoeIndex
-        // [left, right], collect, frames (one
+        // code, which adds the forces on body B where the sprocket is body A, and its segments,
+        // whose force components in the plane axes are taken as world components), shoeIndex
+        // [left, right], collect, renderNormals (true or false), renderForces (a scale in m/N or
+        // null), frames (one
         // { position, rotation [e0, e1, e2, e3] } per body) and parts { chassis, sprocket [l, r],
         // idler [l, r], shoes [[...], [...]] } with null for a missing part. Each step is
         // { add, time, contacts } with contacts { a, b, pointA, pointB, plane [X, Y, Z axes],
         // distance, force, torque }, force and torque in the plane axes. Each result holds the
         // flags, inContact for NONE, the 11 part flags and ALL, the sprocket resistive torque of
-        // each side (null without a sprocket), the 7 list counts and the row written, or null.
+        // each side (null without a sprocket), the 7 list counts, the row written, or null, and the
+        // segments { ends, color } that show the normals and the forces on the parts in the world.
         trackContactManager(setup, steps) {
-            const { mode = "vehicle", compiledQuirks = false, shoeIndex = [0, 0], collect = false, frames,
-                parts } = setup;
+            return this._trackContacts(setup, steps).out;
+        },
+        // ChTrackContactManager::WriteContacts after the steps of trackContactManager: the text of the collected rows,
+        // or null without collection or without a flag.
+        trackContactsText(setup, steps) { return this._trackContacts(setup, steps).text; },
+        _trackContacts(setup, steps) {
+            const { mode = "vehicle", compiledQuirks = false, shoeIndex = [0, 0], collect = false, renderNormals = false,
+                renderForces = null, frames, parts } = setup;
+            check(typeof renderNormals === "boolean");
             const id = v => v ?? -1;
             const head = [["vehicle", "rigLeft", "rigRight"].indexOf(mode), compiledQuirks ? 1 : 0, ...shoeIndex,
-                collect ? 1 : 0,
+                collect ? 1 : 0, renderNormals ? 1 : 0, renderForces === null ? 0 : 1, renderForces ?? 1e-3,
                 frames.length, ...frames.flatMap(f => [...f.position, ...f.rotation]), parts.chassis,
                 ...parts.sprocket.map(id), ...parts.idler.map(id), parts.shoes[0].length, parts.shoes[1].length,
                 ...parts.shoes[0], ...parts.shoes[1]];
@@ -2998,7 +3058,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     ...c.force, ...c.torque])]);
             writeVectors(wasm, wasm.mesh_values, head, body);
             const d = Array.from(geometryResult(wasm, wasm.track_contact_manager()));
-            check(d.length > 0 || steps.length === 0);
+            check(d.length > 0);
+            const size = d.pop();
+            const text = size > 1 ? pathString(wasm, size - 1) : size === 1 ? "" : null;
             const out = [];
             let k = 0;
             for (let s = 0; s < steps.length; s++) {
@@ -3009,11 +3071,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 const length = d[k + 27];
                 out.push({ flags: d[k], inContact: d.slice(k + 1, k + 14).map(v => v === 1),
                     sprocketTorque: [torque(0), torque(1)], counts: d.slice(k + 20, k + 27),
-                    row: length > 0 ? d.slice(k + 28, k + 28 + length) : null });
+                    row: length > 0 ? d.slice(k + 28, k + 28 + length) : null, segments: [] });
                 k += 28 + length;
+                for (let n = d[k++]; n > 0; n--, k += 9)
+                    out[s].segments.push({ ends: [d.slice(k, k + 3), d.slice(k + 3, k + 6)], color: d.slice(k + 6, k + 9) });
             }
             check(k === d.length);
-            return out;
+            return { out, text };
         },
         // Run a ChTrackCollisionManager with a custom contact. kinds { idler, wheel, ground }
         // selects the replaced contacts; bodies holds { tag, fixed, rotation [e0, e1, e2, e3] }.
@@ -3021,7 +3085,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // reset. forceOf(kind, collision) returns the force [x, y, z] in N on the shoe, body B,
         // for a kept collision, kind "idler", "wheel" or "ground". Each result holds keep (true
         // where the container makes the contact), the kept collisions of each kind, the shoe as
-        // body B, and the loads { body, force, point } in the order of ApplyForces.
+        // body B, the loads { body, force, point } in the order of ApplyForces, and supportsCheckpoint
+        // of the contact.
         trackCollisionManager(kinds, bodies, rounds, forceOf) {
             const flags = ["idler", "wheel", "ground"].map(k => (kinds[k] ? 1 : 0));
             check(flags.some(f => f === 1));
@@ -3051,10 +3116,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     ...counts, ...kept.idler.flatMap(collision), ...kept.wheel.flatMap(collision),
                     ...kept.ground.flatMap(collision)], forces);
                 const l = Array.from(geometryResult(wasm, wasm.track_custom_contact_forces()));
-                check(l.length > 0 && l.length === 1 + 7 * l[0]);
+                check(l.length > 0 && l.length === 2 + 7 * l[0]);
                 const loads = Array.from({ length: l[0] }, (_, n) => ({
                     body: l[7 * n + 1], force: l.slice(7 * n + 2, 7 * n + 5), point: l.slice(7 * n + 5, 7 * n + 8) }));
-                results.push({ keep, kept, loads });
+                results.push({ keep, kept, loads, supportsCheckpoint: l.at(-1) === 1 });
             }
             check(k === d.length);
             return results;
@@ -36639,12 +36704,8 @@ export async function createArchiveRegistry(source) {
     });
 }
 
-async function importConnected(source, asset, stl, loadNormals, loadUV, emitted = false) {
-    check(typeof loadNormals === "boolean" && typeof loadUV === "boolean");
-    const wasm = await instantiate(source);
-    writeSurface(wasm, asset);
-    const out = geometryResult(wasm, emitted ? wasm.surface_chrono_obj(loadNormals,loadUV) :
-        wasm.surface_import(stl,loadNormals,loadUV));
+// The asset of surface_import and of the exports with its layout, and a reader of the numbers after it.
+function importedAsset(out) {
     let start = 5 + 6*out[0] + 3*out[1];
     const nn = out[start++], nt = out[start++];
     const take = n => {
@@ -36652,13 +36713,23 @@ async function importConnected(source, asset, stl, loadNormals, loadUV, emitted 
         start += n;
         return values;
     };
-    const result = {
+    const asset = {
         mesh: surfaceData(out),
         normals: take(3*nn), normalIndices: Int32Array.from(take(nn ? 3*out[1] : 0)),
         uv: take(2*nt), uvIndices: Int32Array.from(take(nt ? 3*out[1] : 0)),
     };
+    return { asset, take };
+}
+
+async function importConnected(source, asset, stl, loadNormals, loadUV, emitted = false) {
+    check(typeof loadNormals === "boolean" && typeof loadUV === "boolean");
+    const wasm = await instantiate(source);
+    writeSurface(wasm, asset);
+    const out = geometryResult(wasm, emitted ? wasm.surface_chrono_obj(loadNormals,loadUV) :
+        wasm.surface_import(stl,loadNormals,loadUV));
+    const { asset: result, take } = importedAsset(out);
     if (emitted) {
-        const ids = () => Uint32Array.from(take(out[start++]));
+        const ids = () => Uint32Array.from(take(take(1)[0]));
         result.sourceFaces = ids();
         result.degenerateFaces = ids();
         result.crossingLines = ids();

@@ -3,8 +3,8 @@ ChTrackShoeBand(	41	rust/src/driveline/track/record.rs TrackAssembly::record	cre
 ~ChTrackShoeBand()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetPitch()	48	rust/src/driveline/track/band.rs BandShoe::pitch	trackBandShoe().pitch	rust/tests/track_band.rs + rust/tests/track_band.mjs — Tread length plus web length, from the real shoe.
 Construct(	56	rust/src/driveline/track/assembly.rs TrackAssembly::install	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The tread bodies: mass, inertia and pose. The tooth arcs are BandShoe::tooth_arcs. No collision shapes.
-WriteTreadVisualizationMesh(	62	missing	missing	missing — Visualisation has no Rust counterpart.
-ExportTreadVisualizationMeshPovray(	65	missing	missing	missing — Visualisation has no Rust counterpart.
+WriteTreadVisualizationMesh(	62	rust/src/driveline/track/band.rs BandShoe::tread_wavefront	createSystem().trackBandTread	rust/tests/track_outputs.rs + rust/tests/track_outputs.mjs — The text of the file of the real shoe.
+ExportTreadVisualizationMeshPovray(	65	rust/src/driveline/track/band.rs BandShoe::tread_povray	createSystem().trackBandTread	rust/tests/track_outputs.rs + rust/tests/track_outputs.mjs — The text of the file; a name with spaces, as that of the JSON shoe, is refused because PovRay cannot read it.
 GetTreadMass()	69	rust/src/driveline/track/band.rs BandShoe::tread_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetWebMass()	73	rust/src/driveline/track/band.rs BandShoe::web_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadInertia()	76	rust/src/driveline/track/band.rs BandShoe::tread_inertia	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
@@ -22,10 +22,10 @@ GetWebLength()	108	rust/src/driveline/track/band.rs BandShoe::web_length	trackBa
 GetWebThickness()	110	rust/src/driveline/track/band.rs BandShoe::web_thickness	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadLength()	113	rust/src/driveline/track/band.rs BandShoe::tread_length	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadThickness()	115	rust/src/driveline/track/band.rs BandShoe::tread_thickness	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadVisualizationMeshName()	118	missing	missing	missing — Visualisation has no Rust counterpart.
+GetTreadVisualizationMeshName()	118	rust/src/vehicle_models/tracked.rs tread_mesh_name	createSystem().trackBandTread	rust/tests/track_outputs.rs + rust/tests/track_outputs.mjs — The names of the M113 class and of the JSON shoe.
 AddShoeContact(	123	rust/src/driveline/track/band.rs BandShoe::contact_boxes	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — The three contact boxes of the tread, guide and web, read back from a real body. The material objects are not built.
 AddShoeVisualization()	127	rust/src/driveline/track/visual.rs BandShoe::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — The three boxes, the hinge and the two teeth.
-GetColor(	130	missing	missing	missing — Visualisation has no Rust counterpart.
+GetColor(	130	rust/src/driveline/track/band.rs BandShoe::color	createSystem().trackBandTread	rust/tests/track_outputs.rs + rust/tests/track_outputs.mjs — Five shoe indices.
 m_tooth_matinfo	133	rust/src/driveline/track/band.rs BandShoe::tooth_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 m_body_matinfo	134	rust/src/driveline/track/band.rs BandShoe::body_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 m_pad_matinfo	135	rust/src/driveline/track/band.rs BandShoe::pad_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.

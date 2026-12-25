@@ -193,6 +193,13 @@ fn collision_switches() {
         car.set_chassis_collide(false);
         assert!(!car.chassis.collide);
     }
+    // The family mask of the compiled chassis after SetChassisVehicleCollide.
+    let mut car = vehicle(0);
+    for state in [true, false] {
+        car.chassis_vehicle_collide = state;
+        let name = format!("ChassisShoe{}", u8::from(state));
+        assert_eq!(car.chassis_vehicle_collide.to_string(), query(0, &name));
+    }
     assert_eq!(compared, 378);
 }
 

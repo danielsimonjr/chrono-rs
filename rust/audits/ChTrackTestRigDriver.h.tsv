@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChTrackTestRigDriver()	38	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+ChTrackTestRigDriver()	38	rust/src/driveline/track/test_rig.rs TestRigDataDriver::from_text	createSystem().trackRigData	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — A new driver has throttle and post displacements of zero until its delay has passed.
 ~ChTrackTestRigDriver()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetDisplacement(	43	rust/src/driveline/track/test_rig.rs RigInputs::displacement	trackRigData().displacement	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — One value for each post after each call of Synchronize.
 GetDisplacementSpeed(	46	rust/src/driveline/track/test_rig.rs RigInputs::speed	trackRigData().speed	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — One value for each post after each call of Synchronize.

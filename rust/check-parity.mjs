@@ -434,6 +434,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
             continue;
         }
+        if (name === "track-outputs") {
+            // A row kind; kinds 6, 7, 8, 10 and 11 hold lines of text, the others numbers.
+            const [kind, ...values] = fields;
+            assert.ok(/^(6|7|8|10|11)$/.test(kind) ? values.length > 0 : /^\d$/.test(kind) &&
+                values.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid track output row");
+            continue;
+        }
         if (name === "sensor-image-ops") {
             // Images with values that are not finite.
             assert.ok(fields.every(x => x.trim() && (/^-?(nan|inf)$/.test(x) || Number.isFinite(Number(x)))), "Invalid image row");

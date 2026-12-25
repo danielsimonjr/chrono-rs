@@ -41,6 +41,8 @@
 //!   the order of the two bodies in each contact;
 //!   [TrackContactManager::compiled_quirks] keeps that sum.
 
+use super::Rgb;
+use crate::cxx_text::stream;
 use crate::math::{Frame, Vec3};
 use crate::physics::{Body, Error, System};
 
@@ -126,6 +128,17 @@ pub struct PartContact {
 }
 
 impl PartContact {
+    /// Contact plane components in world axes, with the sign of the part: the container
+    /// reports forces and torques on body B. `compiled_quirks` keeps the sign of body B.
+    fn on_part(&self, v: Vec3, compiled_quirks: bool) -> Vec3 {
+        let sign = if self.body_a && !compiled_quirks {
+            -1.
+        } else {
+            1.
+        };
+        (self.plane[0] * v.x + self.plane[1] * v.y + self.plane[2] * v.z) * sign
+    }
+
     fn new(point: Vec3, body_a: bool, c: &ReportedContact) -> Self {
         Self {
             point,
@@ -156,6 +169,14 @@ struct Captured {
     sprocket: [Option<usize>; 2],
     idler: [Option<usize>; 2],
     shoe: [Option<usize>; 2],
+}
+
+/// A segment that shows a contact normal or force, in the world frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactSegment {
+    /// The contact point and the end of the normal or force, in m.
+    pub ends: [Vec3; 2],
+    pub color: Rgb,
 }
 
 /// `ChTrackContactManager`.
@@ -220,13 +241,13 @@ impl TrackContactManager {
         Some(())
     }
 
-    /// `SetRenderNormals`. Kept for a visual system.
+    /// `SetRenderNormals`: [Self::render_segments] draws the contact normals.
     pub fn set_render_normals(&mut self, render: bool) {
         self.render_normals = render;
     }
 
-    /// `SetRenderForces`: render forces scaled by `scale` in m/N. A non-finite scale
-    /// is rejected.
+    /// `SetRenderForces`: [Self::render_segments] draws the forces scaled by `scale` in
+    /// m/N. A non-finite scale is rejected.
     pub fn set_render_forces(&mut self, render: bool, scale: f64) -> Option<()> {
         scale.is_finite().then(|| {
             self.render_forces = render;
@@ -467,15 +488,9 @@ impl TrackContactManager {
     pub fn sprocket_resistive_torque(&self, side: usize, center: Vec3) -> Option<Vec3> {
         self.parts.as_ref()?.sprocket.get(side).copied().flatten()?;
         let list = &self.lists[1 + side];
-        let axes = |plane: &[Vec3; 3], v: Vec3| plane[0] * v.x + plane[1] * v.y + plane[2] * v.z;
         Some(list.iter().fold(Vec3::ZERO, |torque, c| {
-            let sign = if c.body_a && !self.compiled_quirks {
-                -1.
-            } else {
-                1.
-            };
-            let force = axes(&c.plane, c.force) * sign;
-            torque + (c.point - center).cross(force) + axes(&c.plane, c.torque) * sign
+            let force = c.on_part(c.force, self.compiled_quirks);
+            torque + (c.point - center).cross(force) + c.on_part(c.torque, self.compiled_quirks)
         }))
     }
 
@@ -486,14 +501,78 @@ impl TrackContactManager {
         &self.rows
     }
 
-    /// `WriteContacts`: the text of the collected rows, each number followed by a
-    /// comma, or `None` when collection is off or no flag is set. Numbers use the
-    /// shortest text that reads back to the same value.
+    /// The segments that a visual system draws after the last `process` call
+    /// (`ChTrackedVehicleVisualSystemIrrlicht::renderOtherGraphics`): per contact its
+    /// normal, 0.4 m long, and its force, as [Self::set_render_normals] and
+    /// [Self::set_render_forces] ask. The lists come in the order sprockets, shoes,
+    /// idlers and chassis, left before right. Contacts of a sprocket are drawn on its
+    /// outer gear only: on the side of the gear centre away from the chassis, along the
+    /// axle of the gear pose in `frames`. The force is that on the part, in world axes.
+    /// With [Self::compiled_quirks] the drawing is that of the C++ code: the components of
+    /// the force in the contact plane are taken as world components, the side of a sprocket
+    /// is that along the world Y axis, whatever the heading, and the forces of the right
+    /// sprocket are those of its inner gear (ChTrackedVehicleVisualSystemIrrlicht.cpp:149).
+    /// `None` when a sprocket with contacts has no frame.
+    pub fn render_segments(&self, frames: &[Frame]) -> Option<Vec<ContactSegment>> {
+        const NORMAL_LENGTH: f64 = 0.4;
+        const DARK: Rgb = [0.31, 0., 0.];
+        const FORCE: Rgb = [0.71, 0., 0.];
+        let mut out = Vec::new();
+        for part in [
+            MonitoredPart::SprocketLeft,
+            MonitoredPart::SprocketRight,
+            MonitoredPart::ShoeLeft,
+            MonitoredPart::ShoeRight,
+            MonitoredPart::IdlerLeft,
+            MonitoredPart::IdlerRight,
+            MonitoredPart::Chassis,
+        ] {
+            let side = match part {
+                MonitoredPart::SprocketLeft => Some(0),
+                MonitoredPart::SprocketRight => Some(1),
+                _ => None,
+            };
+            for c in self.contacts(part) {
+                let (mut normal, mut force) = (self.render_normals, self.render_forces);
+                if let Some(side) = side {
+                    let gear = *frames.get(self.parts.as_ref()?.sprocket[side]?)?;
+                    let y = if self.compiled_quirks {
+                        c.point.y - gear.position.y
+                    } else {
+                        gear.inverse_transform_point(c.point).y
+                    };
+                    let outer = if side == 0 { y > 0. } else { y < 0. };
+                    normal &= outer;
+                    force &= if self.compiled_quirks { y > 0. } else { outer };
+                }
+                let mut draw = |along: Vec3, color: Rgb| {
+                    let ends = [c.point, c.point + along];
+                    out.push(ContactSegment { ends, color });
+                };
+                if normal {
+                    draw(c.plane[0] * NORMAL_LENGTH, DARK);
+                }
+                if force {
+                    let color = if side.is_some() { DARK } else { FORCE };
+                    let along = if self.compiled_quirks {
+                        c.force
+                    } else {
+                        c.on_part(c.force, false)
+                    };
+                    draw(along * self.scale_forces, color);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// `WriteContacts`: the text of the collected rows, each number with six digits and
+    /// followed by a comma, or `None` when collection is off or no flag is set.
     pub fn write_contacts(&self) -> Option<String> {
         (self.collect && self.flags != 0).then(|| {
             self.rows
                 .iter()
-                .map(|row| row.iter().map(|v| format!("{v},")).collect::<String>() + "\n")
+                .map(|row| row.iter().map(|&v| stream(v) + ",").collect::<String>() + "\n")
                 .collect()
         })
     }
@@ -703,6 +782,11 @@ impl ContactBody {
 /// world axes. `bodies` holds the states of bodies A and B of the collision. A force
 /// method that is not provided returns `None`, where Chrono throws.
 pub trait TrackCustomContact {
+    /// `SupportsCheckpoint`: true for a contact that carries no state between steps, or
+    /// saves it.
+    fn supports_checkpoint(&self) -> bool {
+        false
+    }
     fn overrides_idler_contact(&self) -> bool {
         false
     }

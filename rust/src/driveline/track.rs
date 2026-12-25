@@ -25,6 +25,7 @@ mod shoe;
 mod simple;
 mod single_pin;
 mod sprocket;
+mod sprocket_mesh;
 mod test_rig;
 mod visual;
 mod wheel;
@@ -38,8 +39,8 @@ pub use components::{
 };
 pub use contact::{
     custom_contact_forces, flag, part_tag, step_with_custom_contact, BodyForce, Collision,
-    ContactBody, MonitoredPart, PartContact, ReportedContact, TrackCollisionManager,
-    TrackContactManager, TrackCustomContact, TrackParts,
+    ContactBody, ContactSegment, MonitoredPart, PartContact, ReportedContact,
+    TrackCollisionManager, TrackContactManager, TrackCustomContact, TrackParts,
 };
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock, SuspensionForce};
 pub use description::{
@@ -67,9 +68,10 @@ pub use single_pin::{
     SprocketTooth,
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
+pub use sprocket_mesh::MAX_GEAR_POINTS;
 pub use test_rig::{
     RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
-    TrackTestRig, MAX_TABLE_NUMBERS,
+    TrackRigPlot, TrackTestRig, MAX_TABLE_NUMBERS,
 };
 pub use visual::{Rgb, TrackVisuals, VisualLink, VisualPart, VisualSelection, VisualShape};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};

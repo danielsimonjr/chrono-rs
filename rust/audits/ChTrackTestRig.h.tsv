@@ -18,4 +18,4 @@ GetMass()	158	rust/src/driveline/track/rig_dynamics.rs RigDynamics::mass	trackRi
 GetTrackAssembly()	161	rust/src/driveline/track/rig_dynamics.rs RigDynamics::assembly (a TrackAssembly)	createSystem().trackRigStep	rust/tests/track_rig_dynamics.rs + rust/tests/track_rig_dynamics.mjs — The bodies and elements of the installed single-pin assembly, compared body by body with the real rig after Initialize.
 GetRideHeight()	165	rust/src/driveline/track/test_rig.rs TrackTestRig::ride_height	trackTestRig().rideHeight	rust/tests/track_test_rig.rs + rust/tests/track_test_rig.mjs — Minus the height of post 0 at the start; the moving posts are not ported.
 LogDriverInputs()	168	rust/src/driveline/track/test_rig.rs RigInputs::log_line	trackRigLog().lines	rust/tests/track_rig_log.rs + rust/tests/track_rig_log.mjs — The lines of Log of the compiled data driver, byte for byte.
-SetPlotOutput(	175	missing	missing	missing — Plot output has no Rust counterpart.
+SetPlotOutput(	175	rust/src/driveline/track/test_rig.rs TrackRigPlot::new	createSystem().trackRigPlot	rust/tests/track_outputs.rs + rust/tests/track_outputs.mjs — The text of the plot file of the real rig over 60 rows.

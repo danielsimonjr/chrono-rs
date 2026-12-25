@@ -281,6 +281,15 @@ impl BandShoe {
         ]
     }
 
+    /// The contact box that `ChTrackShoeBandBushing::AddWebContact` adds to a web segment.
+    pub fn web_contact_box(&self) -> BandBox {
+        let (_, _, length) = self.web_segment();
+        BandBox {
+            center: Vec3::ZERO,
+            size: Vec3::new(length, self.belt_width, self.web_thickness),
+        }
+    }
+
     /// The parameters and the derived geometry as numbers: belt width, shoe
     /// height, tread mass, inertia (3), length, thickness, tooth tip length, base
     /// length, width, height and arc radius, web segments, mass, inertia (3),

@@ -6348,6 +6348,17 @@ In JavaScript call `world.trackShoe(json)`, `world.trackSprocket(json)`,
 assembly names, and each file that those files name in turn, to its text. The
 visualisation sections and the `Output` flags are checked and dropped.
 
+`TrackSprocket::profile` gives the closed tooth outline of any sprocket and
+`visualization_mesh(radius, width, delta)` its two gears as one mesh with normals,
+at most 4096 outline points. `BandShoe` gives the tread files of a band shoe
+(`tread_wavefront`, and `tread_povray(name)` for a name that PovRay can read), its
+`color(index)` and its `web_contact_box`. `TrackRigPlot` collects the plot rows of
+a track test rig in the text of its C++ file. In JavaScript call
+`world.trackGearMesh(json, { radius, width, delta })`,
+`world.trackBandTread(json, { meshName, index })`, `world.trackRigPlot(step, steps)`
+and `world.trackRigRoadMessage()`. `src/tests/rust/track-outputs.sh` writes the
+compiled meshes and files.
+
 
 ### Band track parts
 
@@ -6674,6 +6685,16 @@ In JavaScript call `world.trackContactManager(setup, steps)` and
 vehicle of its JSON file and on three real `ChTrackTestRig` assemblies. Pass
 `compiledQuirks: true` in the setup for the sprocket torque of the C++ code. The
 system step has no JavaScript function.
+
+`TrackContactManager::render_segments` gives the lines that show the contacts:
+0.4 m along the normal and the force on the part times the scale of
+`set_render_forces`, in world axes. A sprocket shows the contacts of its outer
+gear only. Pass `renderNormals: true` and `renderForces: scale` in the setup of
+`trackContactManager` and read `segments` of each step. The C++ window takes the
+force components in the contact plane as world components and finds the outer gear
+along the world Y axis; `compiledQuirks: true` draws the same. `write_contacts`,
+in JavaScript `trackContactsText(setup, steps)`, gives the text of the
+`WriteContacts` file.
 
 ### Wheel and track hub brakes
 

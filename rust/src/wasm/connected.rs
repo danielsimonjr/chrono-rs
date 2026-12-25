@@ -357,7 +357,7 @@ pub extern "C" fn surface_import(stl: bool, load_normals: bool, load_uv: bool) -
     output_asset(asset)
 }
 
-fn output_asset(asset: crate::surface::ConnectedAsset) -> usize {
+pub(super) fn output_asset(asset: crate::surface::ConnectedAsset) -> usize {
     if asset.mesh.vertices().len() > LIMIT || asset.mesh.faces().len() > LIMIT {
         return 0;
     }

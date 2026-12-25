@@ -2,7 +2,7 @@
 //! `ChTrackCollisionManager` and the loads of `ChTrackCustomContact`. Each export
 //! reads its numbers and returns numbers; zero numbers mean that the input was
 //! rejected.
-use super::geometry::Input;
+use super::geometry::{Input, INPUT};
 use super::track_parts::MAX_OUTPUT;
 use crate::driveline::track;
 use crate::math::{Frame, Quat, Vec3};
@@ -71,7 +71,8 @@ fn push_collision(out: &mut Vec<f64>, c: &track::Collision) {
 /// the mode (0 vehicle, 1 rig with the left track, 2 rig with the right track),
 /// 1 for the sprocket torque of the C++ code
 /// ([track::TrackContactManager::compiled_quirks]) or 0, the left and right
-/// monitored shoe indices, 1 to collect rows or 0, the body
+/// monitored shoe indices, 1 to collect rows or 0, 1 to render the normals or 0, 1 to render
+/// the forces or 0 and their scale in m/N, the body
 /// count and the frame of each body (position xyz and rotation e0 e1 e2 e3), the
 /// chassis, left and right sprocket gears and left and right idler wheels (-1
 /// for none), the left and right shoe counts and the shoe bodies, and then per
@@ -82,7 +83,11 @@ fn push_collision(out: &mut Vec<f64>, c: &track::Collision) {
 /// Returns per step: the flags, `in_contact` for NONE, the 11 flags and ALL, the
 /// sprocket resistive torque of the left and right sides (NaN for a side without
 /// a sprocket), the counts of the 7 lists, the length of the row written at the
-/// step (0 for none) and the row.
+/// step (0 for none), the row, the count of segments of
+/// [track::TrackContactManager::render_segments] and per segment its two ends and
+/// its color. The last number is 1 plus the length in bytes of the text of
+/// [track::TrackContactManager::write_contacts] after the steps, which is left in
+/// the input buffer, or 0 without a text.
 #[no_mangle]
 pub extern "C" fn track_contact_manager() -> usize {
     let input = Input::take();
@@ -124,6 +129,9 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
         manager.set_track_shoe_index(side, r.count(1 << 30)?)?;
     }
     manager.set_contact_collection(r.count(1)? == 1);
+    manager.set_render_normals(r.count(1)? == 1);
+    let forces = r.count(1)? == 1;
+    manager.set_render_forces(forces, r.number()?)?;
     let bodies = r.count(1 << 20)?;
     let frames = (0..bodies)
         .map(|_| {
@@ -193,11 +201,24 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
             }
             None => out.push(0.),
         }
-        // A step of three numbers writes at least 28: bound the output as it grows.
+        let segments = manager.render_segments(&frames)?;
+        out.push(segments.len() as f64);
+        for s in segments {
+            out.extend(s.ends.iter().flat_map(|p| [p.x, p.y, p.z]));
+            out.extend(s.color.map(f64::from));
+        }
+        // A step of three numbers writes at least 29: bound the output as it grows.
         if out.len() > MAX_OUTPUT {
             return None;
         }
     }
+    // The text of the rows goes to the input buffer, and its length plus 1 (0 for no text) ends the output.
+    let text = manager.write_contacts();
+    out.push(text.as_ref().map_or(0., |t| 1. + t.len() as f64));
+    if out.len() > MAX_OUTPUT {
+        return None;
+    }
+    INPUT.set(text.unwrap_or_default().into_bytes());
     Some(out)
 }
 
@@ -300,7 +321,8 @@ impl track::TrackCustomContact for Given {
 /// of kept idler, road wheel and ground collisions, each collision in the format
 /// of [track_collision_manager], and then the force xyz on the shoe of each
 /// collision of an enabled kind, in the same order. Returns the load count and
-/// per load the body, the force xyz and the point xyz.
+/// per load the body, the force xyz and the point xyz, and then 1 or 0 for
+/// [track::TrackCustomContact::supports_checkpoint].
 #[no_mangle]
 pub extern "C" fn track_custom_contact_forces() -> usize {
     let input = Input::take();
@@ -360,5 +382,8 @@ fn run_custom_forces(input: &[f64]) -> Option<Vec<f64>> {
             l.point.z,
         ]
     }));
+    out.push(f64::from(track::TrackCustomContact::supports_checkpoint(
+        &contact,
+    )));
     Some(out)
 }
