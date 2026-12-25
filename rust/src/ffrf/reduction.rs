@@ -1209,3 +1209,22 @@ impl ReductionResult {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `same_group` of ChFfrfReduction.cpp:781: a tolerance relative to the larger eigenvalue, of either sign.
+    #[test]
+    fn a_mode_group_ends_at_its_relative_tolerance() {
+        for scale in [1e-3, 1., 1e9] {
+            for (step, same) in [(0., true), (0.99e-6, true), (1.01e-6, false)] {
+                let (a, b) = (scale, scale * (1. + step));
+                assert_eq!([same_group(a, b), same_group(b, a)], [same; 2], "{step}");
+                assert_eq!(same_group(-a, -b), same);
+            }
+            assert!(!same_group(scale, -scale) && !same_group(scale, f64::NAN));
+        }
+        assert!(same_group(0., 0.));
+    }
+}
