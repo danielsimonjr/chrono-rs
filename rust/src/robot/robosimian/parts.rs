@@ -163,9 +163,15 @@ pub enum MeshShapeType {
 
 impl MeshShapeType {
     /// The collision shapes of mesh `file` at `frame` in the part, as `AddCollisionShapes`
-    /// makes them. `vertices` are those of the file. The spheres of a node cloud stay at
-    /// the vertices whatever `frame` is, as compiled (`RoboSimian.cpp:780`).
-    pub fn forms(self, file: &str, vertices: &[Vec3], frame: Frame) -> Vec<(ShapeForm, Frame)> {
+    /// makes them. `vertices` are those of the file. With `compiled_quirks` the spheres
+    /// of a node cloud stay at the vertices whatever `frame` is, as compiled (`RoboSimian.cpp:780`).
+    pub fn forms(
+        self,
+        file: &str,
+        vertices: &[Vec3],
+        frame: Frame,
+        compiled_quirks: bool,
+    ) -> Vec<(ShapeForm, Frame)> {
         let file = file.to_string();
         match self {
             MeshShapeType::ConvexHull => vec![(ShapeForm::Hull { file }, frame)],
@@ -176,10 +182,12 @@ impl MeshShapeType {
             MeshShapeType::NodeCloud => vertices
                 .iter()
                 .map(|&at| {
-                    (
-                        ShapeForm::Sphere(MESH_RADIUS),
-                        Frame::new(at, Quat::IDENTITY),
-                    )
+                    let place = if compiled_quirks {
+                        Frame::new(at, Quat::IDENTITY)
+                    } else {
+                        Frame::new(frame.transform_point(at), frame.rotation)
+                    };
+                    (ShapeForm::Sphere(MESH_RADIUS), place)
                 })
                 .collect(),
         }
@@ -276,7 +284,7 @@ impl Role {
             Role::Base => Vec::new(),
             Role::Sled => {
                 let file = "robot/robosimian/obj/robosim_sled_coll.obj";
-                MeshShapeType::ConvexHull.forms(file, &[], Frame::IDENTITY)
+                MeshShapeType::ConvexHull.forms(file, &[], Frame::IDENTITY, false)
             }
             Role::DirectDrive => vec![cylinder([0.; 3], along_y, 0.074, 0.038)],
             Role::Link(limb, link) => match link {

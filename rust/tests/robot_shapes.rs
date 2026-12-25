@@ -284,13 +284,18 @@ fn robosimian_shapes_and_filters() {
         |s| matches!(&s.form, ShapeForm::Mesh { file, .. } if file.ends_with("robosim_wheel.obj")),
     );
     assert_eq!(wheels.count(), 4);
-    // The mesh types that no part uses, against AddCollisionShapes: the frame does not move a node cloud.
+    // The mesh types that no part uses, against AddCollisionShapes. As compiled the frame does not move a node cloud
+    // (RoboSimian.cpp:780); the default moves it.
     use robosimian::MeshShapeType;
     let at = Frame::new(Vec3::X, Quat::IDENTITY);
-    let forms = |kind: MeshShapeType| kind.forms("m.obj", &[Vec3::Y, Vec3::Z], at);
+    let place = |kind: MeshShapeType, quirks| kind.forms("m.obj", &[Vec3::Y, Vec3::Z], at, quirks);
+    let forms = |kind: MeshShapeType| place(kind, true);
     let cloud =
         [Vec3::Y, Vec3::Z].map(|p| (ShapeForm::Sphere(0.002), Frame::new(p, Quat::IDENTITY)));
     assert_eq!(forms(MeshShapeType::NodeCloud), cloud);
+    let moved = [Vec3::new(1., 1., 0.), Vec3::new(1., 0., 1.)]
+        .map(|p| (ShapeForm::Sphere(0.002), Frame::new(p, Quat::IDENTITY)));
+    assert_eq!(place(MeshShapeType::NodeCloud, false), moved);
     let (file, sweep_radius) = ("m.obj".to_string(), 0.002);
     assert_eq!(
         forms(MeshShapeType::ConvexHull),
