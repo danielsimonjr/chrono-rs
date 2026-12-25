@@ -224,7 +224,9 @@ impl LinkLockGear {
         if visual_assets {
             next.state.reaction = next.link.react_force.x;
             let frame = |b: &LockBodyState| Frame::new(b.position, b.rotation);
-            let markers = next.state.place(frame(body1), frame(body2))?;
+            let markers =
+                next.state
+                    .place(frame(body1), frame(body2), next.link.compiled_quirks)?;
             next.contact = frame(body2).transform_point(markers[1].position);
             [next.link.marker1, next.link.marker2] = markers;
         }

@@ -3,12 +3,11 @@ use super::{LinkLock, LockBodyState, LockCoords, LockType};
 use crate::{
     archive::{Reader, Writer},
     joints::{
-        gear::unwrap,
+        gear::{phase_correction, unwrap},
         marker::{belt, Belt},
     },
     math::{Frame, Quat, Vec3},
 };
-use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
 /// Count of values of [LinkLockPulley::save_internal_state].
 const INTERNAL: usize = 32;
@@ -209,11 +208,8 @@ impl LinkLockPulley {
         let mut correction = 0.;
         if self.enforce_phase {
             let [a1, a2] = self.rotations;
-            let mut delta = a1 - self.phase - a2 / self.transmission_ratio();
-            if delta > PI {
-                delta -= TAU;
-            }
-            correction = delta.clamp(-FRAC_PI_4, FRAC_PI_4) * self.radii[0];
+            let error = a1 - self.phase - a2 / self.transmission_ratio();
+            correction = phase_correction(error, self.link.compiled_quirks) * self.radii[0];
         }
         let z1 = s1.rotation.rotate(Vec3::Z);
         let Belt {

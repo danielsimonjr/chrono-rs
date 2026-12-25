@@ -95,15 +95,21 @@ impl GearState {
     fn update(&mut self, a: usize, b: usize, bodies: &[Body]) -> Option<(Vec3, Vec3)> {
         let (first, second) = pair(a, b, bodies)?;
         let mut next = *self;
-        let [m1, m2] = next.place(first.frame(), second.frame())?;
+        let [m1, m2] = next.place(first.frame(), second.frame(), false)?;
         next.axis_b = m2.rotation.rotate(Vec3::X).normalized();
         *self = next;
         Some((m1.position, m2.position))
     }
 
     /// `ChLinkLockGear::Update` with VISUAL_ASSETS at the body frames `frame_a` and `frame_b`: marker 1 in the axes of
-    /// A and marker 2 in the axes of B. Updates the rotations, radii, phase and shaft 1.
-    pub(super) fn place(&mut self, frame_a: Frame, frame_b: Frame) -> Option<[Frame; 2]> {
+    /// A and marker 2 in the axes of B. Updates the rotations, radii, phase and shaft 1. `compiled` as in
+    /// [phase_correction].
+    pub(super) fn place(
+        &mut self,
+        frame_a: Frame,
+        frame_b: Frame,
+        compiled: bool,
+    ) -> Option<[Frame; 2]> {
         let shaft1 = Frame::new(
             frame_a.transform_point(self.shaft_a.position),
             frame_a.rotation * self.shaft_a.rotation,
@@ -184,11 +190,7 @@ impl GearState {
                 self.spec.phase = -(a2 / real_tau) - a1;
                 self.spec.automatic_phase = false;
             }
-            let mut delta = -(a2 / real_tau) - a1 - self.spec.phase;
-            if delta > PI {
-                delta -= TAU;
-            }
-            delta = delta.clamp(-FRAC_PI_4, FRAC_PI_4);
+            let delta = phase_correction(-(a2 / real_tau) - a1 - self.spec.phase, compiled);
             // `SetFromCardanAnglesXYZ(0, 0, -delta)` is the rotation by +delta about the shaft.
             let local = shaft1.rotation.conjugate().rotate(mark1 - pos1);
             mark1 = shaft1
@@ -230,6 +232,15 @@ pub(super) fn unwrap(old: f64, md: Vec3) -> f64 {
     } else {
         middle
     }
+}
+
+/// The rotation of pulley or gear 1 (rad) that corrects the phase error `error`: the way that is shorter, within an eighth of
+/// a turn. The compiled ChLinkLockGear::Update and ChLinkLockPulley::Update mean the same range of half a turn to each
+/// side, but take a turn off an error above π only, so an error below -π turns the wheel the long way.
+pub(super) fn phase_correction(error: f64, compiled: bool) -> f64 {
+    let turns = (error / TAU - 0.5).ceil();
+    let turns = if compiled { turns.clamp(0., 1.) } else { turns };
+    (error - turns * TAU).clamp(-FRAC_PI_4, FRAC_PI_4)
 }
 
 /// What a gear reports after an update: `GetRotation1/2`, `GetRadius1/2`, the world positions of the two markers, the

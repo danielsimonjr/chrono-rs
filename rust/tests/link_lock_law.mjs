@@ -170,6 +170,23 @@ for (const [c, { input, rows }] of cases.entries()) {
     }
 }
 
+// A phase error of either sign is corrected the short way; the compiled classes turn an error below -PI the long way.
+for (const [phase, compiled, way] of [[4, false, 1], [-4, false, -1], [4 + TAU, false, 1], [4, true, -1], [-4, true, -1]]) {
+    const p = await createLinkLockPulley(source, { radius1: 0.4, radius2: 0.4, phase, enforcePhase: true });
+    const g = await createLinkLockGear(source, { phase, enforcePhase: true });
+    for (const link of [p, g]) {
+        link.setCompiledQuirks(compiled);
+        link.setBodies(at([0, 0, 0]), at([2, 0, 0]));
+        link.initialize(identity);
+        link.update(0);
+    }
+    // The compiled pulley clears the imposed position before its row; an update that keeps the markers imposes it.
+    p.setCompiledQuirks(false);
+    p.update(0, { visualAssets: false });
+    assert.ok(Math.abs(-2 - p.saveInternalState()[15] - way * 0.1 * Math.PI) < 1e-14);
+    assert.ok(Math.abs(g.saveInternalState()[20] - way * Math.SQRT1_2) < 1e-14);
+}
+
 // Friction against the sliding of a pin on the wall: none in the compiled class, whose X row is free.
 for (const compiled of [false, true]) {
     const c = await createLinkLockClearance(source, { friction: 0.3, diameter: 0.4 });

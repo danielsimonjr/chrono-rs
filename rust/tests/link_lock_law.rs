@@ -372,6 +372,49 @@ fn the_phase_correction_takes_the_short_way() {
     }
 }
 
+/// The phase correction of the pulley and of the gear does not depend on full turns in the phase. The compiled classes take
+/// a full turn off a phase error above half a turn only, so an error below minus half a turn is corrected the long way.
+#[test]
+fn a_phase_error_of_either_sign_takes_the_short_way() {
+    let [b1, mut b2] = [Frame::IDENTITY; 2].map(LockBodyState::at_rest);
+    b2.position = Vec3::X * 2.;
+    let pulley = |phase: f64, compiled: bool| {
+        let mut p = LinkLockPulley::new();
+        assert!(p.set_radius1(0.4) && p.set_radius2(0.4) && p.set_phase(phase));
+        p.set_enforce_phase(true);
+        assert!(p.link_mut().initialize(&b1, &b2, Frame::IDENTITY));
+        p.link_mut().set_compiled_quirks(compiled);
+        p.update(0., &b1, &b2, true).unwrap();
+        // The compiled joint clears the imposed position before its row; an update that keeps the markers imposes it.
+        p.link_mut().set_compiled_quirks(false);
+        p.update(0., &b1, &b2, false).unwrap();
+        // The imposed X position after the belt length of 2 m.
+        -2. - p.save_internal_state()[15]
+    };
+    let gear = |phase: f64, compiled: bool| {
+        let mut g = LinkLockGear::new();
+        let spec = GearSpec {
+            enforce_phase: true,
+            phase,
+            ..GearSpec::default()
+        };
+        assert!(g.set_spec(spec) && g.link_mut().initialize(&b1, &b2, Frame::IDENTITY));
+        g.link_mut().set_compiled_quirks(compiled);
+        g.update(0., &b1, &b2, true).unwrap();
+        g.link().marker_frames()[0].position.y
+    };
+    let sine = FRAC_PI_4.sin();
+    // The phase error is minus the phase: -4 rad is 2.28 rad the short way.
+    for (phase, want) in [(4., 1.), (-4., -1.), (4. - TAU, 1.), (4. + TAU, 1.)] {
+        assert!((pulley(phase, false) - want * FRAC_PI_4 * 0.4).abs() < 1e-14);
+        assert!((gear(phase, false) - want * sine).abs() < 1e-14, "{phase}");
+    }
+    assert!((gear(4., true) + sine).abs() < 1e-14 && (gear(-4., true) + sine).abs() < 1e-14);
+    for phase in [4., -4.] {
+        assert!((pulley(phase, true) + FRAC_PI_4 * 0.4).abs() < 1e-14);
+    }
+}
+
 #[test]
 fn setters_and_getters_of_the_laws_agree() {
     let mut p = LinkLockPulley::default();
