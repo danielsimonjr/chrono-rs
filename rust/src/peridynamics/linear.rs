@@ -219,7 +219,6 @@ mod tests {
             bulk: 8.,
             shear: 4.,
             horizon: 1.5,
-            weighted_volume: vec![1.5, 3., 1.5, 0.],
         };
         (model, law)
     }
@@ -264,12 +263,11 @@ mod tests {
 
     #[test]
     fn heterogeneous_bonds_follow_negative_energy_gradient() {
-        let (mut model, mut law) = chain();
+        let (mut model, law) = chain();
         model.nodes[0].volume = 3.;
         model.nodes[1].volume = 2.;
         model.nodes[1].position.y = 0.2;
         model.bonds[1].rest = 1.25;
-        law.weighted_volume = vec![3., 1.5 * (3. + 1.25), 3.75, 0.];
         let force = evaluate(&model, &law).unwrap().forces[1];
         let mut energy = |y| {
             model.nodes[1].position.y = y;

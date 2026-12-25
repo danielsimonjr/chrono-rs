@@ -420,7 +420,6 @@ struct LinearLaw {
     bulk: f64,
     shear: f64,
     horizon: f64,
-    weighted_volume: Vec<f64>,
 }
 
 /// One state-based node. Isolated nodes have zero weight and response.
@@ -803,7 +802,6 @@ impl System {
             bulk,
             shear,
             horizon,
-            weighted_volume: vec![0.; nodes.len()],
         };
         Self::build(nodes, Law::Linear(linear), horizon, gravity, None, None)
     }
@@ -975,7 +973,7 @@ impl System {
 
     fn build(
         mut nodes: Vec<Node>,
-        mut law: Law,
+        law: Law,
         horizon: f64,
         gravity: Vec3,
         implicit: Option<Implicit>,
@@ -1009,7 +1007,7 @@ impl System {
         let bonds = if matches!(law, Law::Liquid(..)) {
             Vec::new()
         } else {
-            Self::reference_bonds(&nodes, &mut law, horizon, horizons.as_ref())?
+            Self::reference_bonds(&nodes, &law, horizon, horizons.as_ref())?
         };
         let rows = match &law {
             _ if implicit.is_none() => 0,
@@ -1084,7 +1082,7 @@ impl System {
 
     fn reference_bonds(
         nodes: &[Node],
-        law: &mut Law,
+        law: &Law,
         horizon: f64,
         horizons: Option<&NodeReach>,
     ) -> Result<Vec<Bond>, Error> {
@@ -1105,18 +1103,18 @@ impl System {
             return Self::composite_bonds(&positions, pairs, parts, horizon, horizons);
         }
         let mut bonds = Vec::with_capacity(pairs.len());
+        let mut weighted_volume = vec![0.; nodes.len()];
         for &(a, b) in pairs {
             let rest = (positions[b] - positions[a]).norm();
             if rest == 0. {
                 return Err(Error::InvalidInput);
             }
-            if let Law::Linear(law) = law {
+            if let Law::Linear(_) = law {
                 // The influence horizon/rest cancels one factor of rest.
-                // Reference weights stay constant for this undamaged law.
                 for (i, j) in [(a, b), (b, a)] {
                     let weight = linear::weight(horizon, rest, nodes[j].volume);
-                    law.weighted_volume[i] += weight;
-                    if weight <= 0. || !law.weighted_volume[i].is_finite() {
+                    weighted_volume[i] += weight;
+                    if weight <= 0. || !weighted_volume[i].is_finite() {
                         return Err(Error::NumericalFailure);
                     }
                 }

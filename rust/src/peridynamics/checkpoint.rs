@@ -189,8 +189,7 @@ fn put_law(w: &mut Writer, law: &Law) -> Option<()> {
             w.u8(1)?;
             [m.density, m.bulk, m.shear]
                 .into_iter()
-                .try_for_each(|v| w.f64(v))?;
-            m.weighted_volume.iter().try_for_each(|&v| w.f64(v))
+                .try_for_each(|v| w.f64(v))
         }
         Law::Springs(m) => {
             w.u8(2)?;
@@ -223,16 +222,11 @@ fn get_law(r: &mut Reader<'_>, n: usize, horizon: f64) -> Option<Law> {
             if bulk <= 0. || shear <= 0. {
                 return None;
             }
-            let weighted_volume = values(r, n, false)?;
-            if weighted_volume.iter().any(|v| *v < 0.) {
-                return None;
-            }
             Law::Linear(LinearLaw {
                 density,
                 bulk,
                 shear,
                 horizon,
-                weighted_volume,
             })
         }
         2 => Law::Springs(get_springs(r).filter(valid_springs)?),
@@ -394,9 +388,9 @@ fn get_bonds(r: &mut Reader<'_>, law: &Law, n: usize, leaks: &[Leak]) -> Option<
         .then_some(bonds)
 }
 
-/// Most bytes per node: the node, five optional values, the volume size, two
+/// Most bytes per node: the node, four optional values, the volume size, two
 /// vectors and a flag.
-const PER_NODE: usize = NODE_BYTES + 6 * 8 + 2 * 24 + 1;
+const PER_NODE: usize = NODE_BYTES + 5 * 8 + 2 * 24 + 1;
 /// More than the settings, 64 parts with their surfaces and 256 obstacles.
 const SETTINGS: usize = 40_000;
 
