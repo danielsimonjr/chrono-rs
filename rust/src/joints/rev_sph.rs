@@ -1,7 +1,11 @@
 //! Two scalar constraints of ChLinkRevoluteSpherical: the connector length
 //! and its orthogonality to the revolute axis attached to body A.
-use super::{components, pair, Joint};
-use crate::{math::Vec3, physics::Body, solver::Constraint};
+use super::{components, direct::Row, pair, Joint};
+use crate::{
+    math::{Frame, Vec3},
+    physics::Body,
+    solver::Constraint,
+};
 
 impl Joint {
     /// Constrain the ball on B to a circle about a pivot and axis fixed
@@ -48,7 +52,7 @@ impl Joint {
 /// the rotation of body A in the plane row takes the compiled `Vcross(m_dir1, m_pos1) - Vcross(u12_loc1, m_pos1)`
 /// (ChLinkRevoluteSpherical.cpp:225) in place of the derivative of the documented constraint
 /// `dot(dir1_abs, pos2_abs - pos1_abs)`, `Vcross(m_dir1, d12_loc1 + m_pos1)`.
-fn rows(joint: Joint, bodies: &[Body], compiled: bool) -> Option<[[f64; 13]; 2]> {
+fn rows(joint: Joint, bodies: &[Body], compiled: bool) -> Option<[Row; 2]> {
     let Joint::RevoluteSpherical {
         a,
         b,
@@ -68,8 +72,24 @@ fn rows(joint: Joint, bodies: &[Body], compiled: bool) -> Option<[[f64; 13]; 2]>
     {
         return None;
     }
-    let qa = first.frame().rotation;
-    let qb = second.frame().rotation;
+    connector_rows(
+        [local_a, local_b],
+        axis_a,
+        length,
+        [first.frame(), second.frame()],
+        compiled,
+    )
+}
+
+/// The rows of `rows` for the points on both bodies, the axis on body A (any length) and the frames of the bodies.
+pub(super) fn connector_rows(
+    [local_a, local_b]: [Vec3; 2],
+    axis_a: Vec3,
+    length: f64,
+    [first, second]: [Frame; 2],
+    compiled: bool,
+) -> Option<[Row; 2]> {
+    let (qa, qb) = (first.rotation, second.rotation);
     let ra = qa.rotate(local_a);
     let rb = qb.rotate(local_b);
     let span = second.position - first.position;

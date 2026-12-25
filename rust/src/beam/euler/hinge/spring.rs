@@ -49,15 +49,7 @@ impl Spring {
         let reference = b.axes()?[0];
         let s = y.dot(reference);
         let c = x.dot(reference);
-        let angle = s.clamp(-1., 1.).asin();
-        let raw = if c >= 0. {
-            angle
-        } else if s >= 0. {
-            PI - angle
-        } else {
-            -PI - angle
-        };
-        Some(raw)
+        Some(crate::links::rsda::angle(s, c))
     }
     pub(super) fn track(&mut self, a: Quat, b: Quat) -> Option<()> {
         let raw = Self::raw_angle(a, b)?;

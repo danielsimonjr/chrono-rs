@@ -12,6 +12,10 @@ fn unit(v: Vec3) -> Option<Vec3> {
     (v.is_finite() && v.norm() >= f64::MIN_POSITIVE).then(|| v.normalized())
 }
 
+/// A row: the violation, the direction of the translation of B (that of A is its opposite), and the rotations of A and B
+/// in their own axes.
+type SliderRow = (f64, Option<Vec3>, Vec3, Vec3);
+
 impl Joint {
     /// ChLinkRevoluteTranslational from one world frame. Frame Z is the
     /// revolute axis on A, frame X is the connector and frame Y completes
@@ -102,6 +106,55 @@ impl Joint {
     }
 }
 
+/// The rows par1, par2, dot and dist of `Update` for the points on both bodies, the directions Z1 on A and X2 and Y2 on
+/// B, and the frames of the bodies.
+pub(super) fn slider_rows(
+    [p1, p2]: [Vec3; 2],
+    [z1, x2, y2]: [Vec3; 3],
+    distance: f64,
+    [first, second]: [Frame; 2],
+) -> [SliderRow; 4] {
+    let (qa, qb) = (first.rotation, second.rotation);
+    let p1_abs = first.position + qa.rotate(p1);
+    let p2_abs = second.position + qb.rotate(p2);
+    let z1_abs = qa.rotate(z1);
+    let x2_abs = qb.rotate(x2);
+    let y2_abs = qb.rotate(y2);
+    let d12 = p2_abs - p1_abs;
+    let z1_in_b = qb.conjugate().rotate(z1_abs);
+    let x2_in_a = qa.conjugate().rotate(x2_abs);
+    let y2_in_a = qa.conjugate().rotate(y2_abs);
+    let d12_in_a = qa.conjugate().rotate(d12);
+    let d12_in_b = qb.conjugate().rotate(d12);
+    // (violation, translation direction on B, rotation on A, rotation on B)
+    [
+        (
+            z1_abs.dot(x2_abs),
+            None,
+            z1.cross(x2_in_a),
+            x2.cross(z1_in_b),
+        ),
+        (
+            z1_abs.dot(y2_abs),
+            None,
+            z1.cross(y2_in_a),
+            y2.cross(z1_in_b),
+        ),
+        (
+            d12.dot(z1_abs),
+            Some(z1_abs),
+            z1.cross(d12_in_a) - p1.cross(z1),
+            p2.cross(z1_in_b),
+        ),
+        (
+            d12.dot(x2_abs) - distance,
+            Some(x2_abs),
+            -p1.cross(x2_in_a),
+            x2.cross(d12_in_b) + p2.cross(x2),
+        ),
+    ]
+}
+
 /// The four rows in the order of the C++ constraints: par1, par2, dot, dist.
 /// `speed` is the largest correction rate in m/s (or rad/s) of each row.
 pub(super) fn append(
@@ -128,45 +181,12 @@ pub(super) fn append(
         return Err(());
     }
     let (first, second) = pair(a, b, previous).ok_or(())?;
-    let (qa, qb) = (first.frame().rotation, second.frame().rotation);
-    let p1_abs = first.position + qa.rotate(p1);
-    let p2_abs = second.position + qb.rotate(p2);
-    let z1_abs = qa.rotate(z1);
-    let x2_abs = qb.rotate(x2);
-    let y2_abs = qb.rotate(y2);
-    let d12 = p2_abs - p1_abs;
-    let z1_in_b = qb.conjugate().rotate(z1_abs);
-    let x2_in_a = qa.conjugate().rotate(x2_abs);
-    let y2_in_a = qa.conjugate().rotate(y2_abs);
-    let d12_in_a = qa.conjugate().rotate(d12);
-    let d12_in_b = qb.conjugate().rotate(d12);
-    // (violation, translation direction on B, rotation on A, rotation on B)
-    let rows = [
-        (
-            z1_abs.dot(x2_abs),
-            None,
-            z1.cross(x2_in_a),
-            x2.cross(z1_in_b),
-        ),
-        (
-            z1_abs.dot(y2_abs),
-            None,
-            z1.cross(y2_in_a),
-            y2.cross(z1_in_b),
-        ),
-        (
-            d12.dot(z1_abs),
-            Some(z1_abs),
-            z1.cross(d12_in_a) - p1.cross(z1),
-            p2.cross(z1_in_b),
-        ),
-        (
-            d12.dot(x2_abs) - distance,
-            Some(x2_abs),
-            -p1.cross(x2_in_a),
-            x2.cross(d12_in_b) + p2.cross(x2),
-        ),
-    ];
+    let rows = slider_rows(
+        [p1, p2],
+        [z1, x2, y2],
+        distance,
+        [first.frame(), second.frame()],
+    );
     for (violation, direction, angular_a, angular_b) in rows {
         let mut jac = Vec::with_capacity(12);
         if let Some(n) = direction {

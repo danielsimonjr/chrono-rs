@@ -611,6 +611,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+joint-lock-multipliers.csv	joint-lock-multipliers		cpp.csv
 rev-sph-jacobian.csv	rev-sph-jacobian		rows.csv
 joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
@@ -628,6 +629,15 @@ link-bushing.csv	link-bushing		cpp.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
 link-lock.csv	link-lock		cpp.csv
+link-lock-law.csv	link-lock-law		cpp.csv
+link-direct.csv	link-direct		cpp.csv
+link-mate.csv	link-mate		cpp.csv
+link-joint.csv	link-joint		cpp.csv
+link-motor.csv	link-motor		cpp.csv
+shaft-couplings.csv	shaft-couplings		cpp.csv
+hydraulic-cylinder.csv	hydraulic-cylinder		cpp.csv
+link-rsda.csv	link-rsda		cpp.csv
+link-tsda.csv	link-tsda		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv
 lumped-psor.csv	lumped		lumped-psor.csv
 lumped-scalar.csv	lumped		lumped-scalar.csv

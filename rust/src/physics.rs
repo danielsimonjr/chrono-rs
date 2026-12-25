@@ -1622,7 +1622,8 @@ impl System {
     }
 
     /// Row multipliers and body loads of a joint that appends its own
-    /// rows (ChLinkRevoluteTranslational and the classes that follow it).
+    /// rows (ChLinkRevoluteTranslational and the classes that follow it) or of a lock joint with markers
+    /// (ChLinkLockLock, ChLinkLockSpherical, ChLinkLockRevolute, in the order of their constraints).
     /// Available after a successful step, cleared on checkpoint restore.
     pub fn link_reaction(&self, id: usize) -> Option<&crate::joints::LinkReaction> {
         let slot = self
