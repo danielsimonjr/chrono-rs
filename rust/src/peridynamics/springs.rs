@@ -1,7 +1,11 @@
 //! Axial springs and dashpots following ChMatterPeriSprings.
 use super::*;
 
-pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error> {
+pub(super) fn evaluate(
+    model: &System,
+    law: &Springs,
+    record: &mut impl FnMut(usize, f64),
+) -> Result<Response, Error> {
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut breaks = Vec::new();
     let mut elastic_energy = 0.;
@@ -13,6 +17,7 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
         &mut forces,
         &mut breaks,
         &mut elastic_energy,
+        record,
     )?;
     if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
         return Err(Error::NumericalFailure);
@@ -30,6 +35,7 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
 /// The springs of one matter on its bonds, whose global indices start at
 /// `start`: forces add to `forces`, and a spring beyond its stretch limit
 /// is listed in `breaks`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn group(
     model: &System,
     law: &Springs,
@@ -38,6 +44,7 @@ pub(super) fn group(
     forces: &mut [Vec3],
     breaks: &mut Vec<usize>,
     elastic_energy: &mut f64,
+    record: &mut impl FnMut(usize, f64),
 ) -> Result<(), Error> {
     for (offset, bond) in bonds.iter().enumerate() {
         let index = start + offset;
@@ -68,6 +75,7 @@ pub(super) fn group(
                 forces[bond.b] = Vec3::ZERO;
                 breaks.push(index);
             } else {
+                record(index, tension);
                 *elastic_energy += 0.5 * law.stiffness * extension * extension;
             }
             continue;
@@ -86,6 +94,7 @@ pub(super) fn group(
         let direction = delta / length;
         let speed = direction.dot(b.velocity - a.velocity);
         let tension = law.stiffness * extension + law.damping * speed;
+        record(index, tension);
         // Response stores nodal forces in newtons, including for breakable springs.
         let force = direction * tension;
         forces[bond.a] += force;
@@ -98,6 +107,10 @@ pub(super) fn group(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evaluate(model: &System, law: &Springs) -> Result<Response, Error> {
+        super::evaluate(model, law, &mut |_, _| {})
+    }
 
     fn chain(max_stretch: Option<f64>) -> (System, Springs) {
         let nodes = (0..3)

@@ -9,6 +9,9 @@ use crate::{
     physics::contact_material::{CompositeNsc, ContactMaterialNsc, DefaultComposition},
 };
 
+mod attributes;
+use attributes::MatterKind;
+pub use attributes::NodeAttributes;
 mod contact;
 mod energy;
 mod fill;
@@ -19,8 +22,12 @@ mod linear;
 mod liquid;
 mod obstacle;
 pub use obstacle::Obstacle;
+mod materials;
+pub use materials::{influence, volume_correction, LinearLimits};
 mod springs;
 mod step;
+mod visual;
+pub use visual::{BondGlyphs, BondVisual, Field, NodeGlyphs, NodeVisual, Property, Range, Values};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -459,6 +466,18 @@ pub struct System {
     surfaces: Option<Surfaces>,
     /// One horizon per node; see [System::new_composite_with_horizons].
     horizons: Option<Vec<f64>>,
+    /// The limits of each linear elastic part, or none for the defaults.
+    linear_limits: Vec<LinearLimits>,
+    /// Collision radius of each node in m given with the horizons.
+    collision_radii: Option<Vec<f64>>,
+    /// [NodeAttributes::volume_size] of each node in m.
+    volume_sizes: Vec<f64>,
+    /// Velocity change over the last step per second, in m/s².
+    accelerations: Vec<Vec3>,
+    /// The nodes with a collision model in the last search.
+    colliding: Vec<bool>,
+    /// The bonds broken by the last step, in increasing order.
+    fresh_breaks: Vec<usize>,
 }
 
 /// The contact surface of each matter (`ChMatterPeri::SetContactMaterial`)
@@ -669,14 +688,16 @@ impl System {
             .zip(&radii)
             .map(|(h, r)| r.max(0.5 * h))
             .collect();
-        Self::composite(
+        let mut model = Self::composite(
             nodes,
             masses,
             parts,
             horizon,
             gravity,
             Some((horizons, half)),
-        )
+        )?;
+        model.collision_radii = Some(radii);
+        Ok(model)
     }
 
     /// The tolerance (m/s, the absolute projected velocity residual) and the
@@ -982,11 +1003,18 @@ impl System {
             horizon,
             surfaces: None,
             horizons: horizons.map(|(h, _)| h),
+            linear_limits: Vec::new(),
+            collision_radii: None,
+            volume_sizes: vec![NodeAttributes::default().volume_size; nodes.len()],
+            accelerations: vec![Vec3::ZERO; nodes.len()],
+            colliding: Vec::new(),
+            fresh_breaks: Vec::new(),
             nodes,
             bonds,
             gravity,
             time: 0.,
         };
+        model.colliding = model.initial_colliding();
         model.response = forces::evaluate(&model)?;
         Ok(model)
     }
@@ -1230,12 +1258,7 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        let mut first = vec![(self.parts().is_empty()).then_some(0); self.nodes.len()];
-        for (k, part) in self.parts().iter().enumerate() {
-            for &i in &part.nodes {
-                first[i].get_or_insert(k);
-            }
-        }
+        let first = self.first_parts();
         let previous = self.surfaces.replace(Surfaces {
             materials,
             radii,
@@ -1259,16 +1282,19 @@ impl System {
             Some(s) => {
                 let k = s.first[i]?;
                 let r = s.radii[i];
-                let h = match &self.horizons {
-                    Some(h) => h[i],
-                    None => self
-                        .parts()
-                        .get(k)
-                        .and_then(|part| part.horizon)
-                        .unwrap_or(self.horizon),
-                };
+                let h = self.node_horizon(i, Some(k));
                 Some((r, (0.5 * h - r).max(0.)))
             }
+        }
+    }
+
+    /// Horizon of node `i` in m, whose first part is `first`.
+    fn node_horizon(&self, i: usize, first: Option<usize>) -> f64 {
+        match &self.horizons {
+            Some(h) => h[i],
+            None => first
+                .and_then(|k| self.parts().get(k)?.horizon)
+                .unwrap_or(self.horizon),
         }
     }
 

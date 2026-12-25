@@ -9383,6 +9383,8 @@ const { weightedVolume, dilatation, elasticEnergy } = solid.linearState()[0];
 - The influence of a neighbor is the horizon divided by its rest distance. Weighted volume sums the influence times squared rest distance and neighbor volume (m⁵). Dilatation is dimensionless. Isolated nodes have zero weight and zero elastic response.
 - Chrono averages force densities from both endpoints. The reported nodal energy in joules follows that convention, including a volumetric contribution of `V K θ² / 4` for volume V, bulk modulus K and dilatation θ. The nodal energies sum to the system's elastic energy.
 - This model uses explicit steps and fixed neighborhoods. It supports contact and obstacles. Omit `implicit`, `maxStretch`, nonzero damping and reference normalization. The C++ force routine does not apply viscous damping or initiate fracture.
+- `linearElastic.maxStretch` breaks a bond stretched beyond this fraction of its rest length: it transmits its force once more, then leaves the family of both nodes. `linearElastic.bulkDamping` r (Pa s/m) adds the force density 9 r v / (π horizon⁴) for a separation speed v. `ChMatterPeriLinearElastic` documents both and reads neither; `compiledQuirks: true` ignores them. In Rust, call `System::set_linear_limits(part, LinearLimits { bulk_damping, max_stretch, compiled_quirks })`.
+- `createPeridynamicsMaterials(source)` gives the C++ constructor values (`defaults`), converts moduli with `moduli({ bulk, shear })`, and evaluates `volumeCorrection` and `influence`. `createPeridynamics` takes `bulk` in place of `young`, and `linearElastic` takes `{ bulk, shear }`.
 - Rust callers use `System::new_linear(nodes, material, horizon, gravity)` with `LinearElastic { young, density, poisson }` or `LinearElastic::from_shear(young, density, shear)`. Read `response().fields` for the nodal results.
 
 #### Generating particle clouds
@@ -9486,6 +9488,22 @@ Run `node striker.mjs --compare > bond-energy.csv` to repeat the same lightly da
 Both start at 7.49 J. The default law can raise a surviving bond's stored energy even at unchanged extension when neighboring bonds break. Reference normalization removes that source of energy gain. It changes the constitutive response and can change which bonds fail. Neither option guarantees monotonic energy under time integration or contact correction.
 
 In Rust, call `system.set_normalization(Normalization::Reference)` before stepping. This setting applies to explicit forces and implicit constraints. Both Rust and JavaScript expose `energy()` with `translation`, `rotation`, `potential`, `elastic` and `total` in joules. Gravitational potential is zero at the world origin and includes fixed nodes. The total includes moving spheres and excludes accumulated external work and dissipated energy.
+
+#### Glyphs of nodes and bonds
+
+`nodeGlyphs()` and `bondGlyphs()` return the glyphs of the Chrono classes `ChVisualPeriBB`, `ChVisualPeriBBimplicit`, `ChVisualPeriLinearElastic`, `ChVisualPeriLiquid` and `ChVisualPeriSpringsBreakable` and of their `Bonds` counterparts, as `items` for `createGlyphs().irrlicht`.
+
+```js
+const points = network.nodeGlyphs({ color: [0.2, 0.4, 0.6],
+    attach: [{ field: "velocity", max: 5 }, { field: "acceleration" }] });
+const cracks = network.bondGlyphs({ drawUnbroken: true });
+```
+
+- `attach` adds `velocity` (m/s), `acceleration` (m/s², over the last step), `dilation` (linear elastic parts) or `density` (kg/m³, liquid parts) with a name and a color range. `part` selects one matter of a composite system.
+- Bonds point from node `a` to node `b`: broken red, unbroken blue, and in implicit parts active cyan and fractured orange. Chrono erases a broken bond in the step after the break; `keepBroken: true` shows all of them.
+- `forceDensities()` returns the axial force of each bond over the product of its two node volumes (N/m⁶). `nodeAttributes()` returns horizon, collision radius, volume size, mass, flags and acceleration of each node.
+- `compiledQuirks: true` returns what the C++ classes show as compiled: zero accelerations on free nodes, a red liquid with the density range on the acceleration, and zero force densities for implicit and linear elastic bonds.
+- In Rust, use `peridynamics::NodeVisual` and `BondVisual`, `System::force_densities` and `System::attributes`.
 
 ### Granular particles
 

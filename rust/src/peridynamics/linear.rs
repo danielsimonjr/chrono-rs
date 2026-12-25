@@ -1,22 +1,32 @@
 //! Ordinary state-based elasticity from ChMatterPeriLinearElastic::ComputeForces.
 use super::*;
+use std::f64::consts::PI;
 
-pub(super) fn evaluate(model: &System, law: &LinearLaw) -> Result<Response, Error> {
+pub(super) fn evaluate(
+    model: &System,
+    law: &LinearLaw,
+    record: &mut impl FnMut(usize, f64),
+) -> Result<Response, Error> {
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut fields = vec![LinearState::default(); model.nodes.len()];
+    let mut breaks = Vec::new();
     let elastic_energy = group(
         model,
         [law.bulk, law.shear],
         law.horizon,
+        model.linear_limits(0).unwrap_or_default(),
         &model.bonds,
+        0,
         &mut forces,
         &mut fields,
+        &mut breaks,
+        record,
     )?;
     Ok(Response {
         liquid: Vec::new(),
         forces,
-        fractures: Vec::new(),
-        breaks: Vec::new(),
+        fractures: breaks.clone(),
+        breaks,
         elastic_energy,
         fields,
     })
@@ -32,14 +42,21 @@ pub(super) fn weight(horizon: f64, rest: f64, volume: f64) -> f64 {
 /// ChMatterPeriLinearElastic::ComputeForces of one matter with bulk and
 /// shear moduli (Pa) and horizon (m) on its bonds: the weighted volume and
 /// dilatation of each node of `fields` (zero on entry) come from these bonds
-/// alone, forces add to `forces`, and the elastic energy (J) is returned.
+/// alone, whose global indices start at `start`, forces add to `forces`, and
+/// the elastic energy (J) is returned. A bond beyond the stretch limit still
+/// counts and is listed in `breaks`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn group(
     model: &System,
     [bulk, shear]: [f64; 2],
     horizon: f64,
+    limits: LinearLimits,
     bonds: &[Bond],
+    start: usize,
     forces: &mut [Vec3],
     fields: &mut [LinearState],
+    breaks: &mut Vec<usize>,
+    record: &mut impl FnMut(usize, f64),
 ) -> Result<f64, Error> {
     let nodes = &model.nodes;
     // The horizon of node A, the lower index, with node horizons.
@@ -50,7 +67,7 @@ pub(super) fn group(
             .map_or(horizon, |h| h[bond.a.min(bond.b)])
     };
     let mut members = vec![false; nodes.len()];
-    for bond in bonds {
+    for bond in bonds.iter().filter(|b| !b.broken) {
         for (i, j) in [(bond.a, bond.b), (bond.b, bond.a)] {
             fields[i].weighted_volume += weight(reach(bond), bond.rest, nodes[j].volume);
             members[i] = true;
@@ -58,7 +75,7 @@ pub(super) fn group(
     }
     // The influence function is horizon/rest inside the reference family.
     // Consequently omega * rest is constant across all bonds.
-    for bond in bonds {
+    for bond in bonds.iter().filter(|b| !b.broken) {
         let a = &nodes[bond.a];
         let b = &nodes[bond.b];
         let length = (b.position - a.position).norm();
@@ -75,7 +92,7 @@ pub(super) fn group(
         }
         field.elastic_energy = 0.25 * bulk * field.dilatation * field.dilatation;
     }
-    for bond in bonds {
+    for (offset, bond) in bonds.iter().enumerate().filter(|(_, b)| !b.broken) {
         let a = &nodes[bond.a];
         let b = &nodes[bond.b];
         let delta = b.position - a.position;
@@ -94,7 +111,20 @@ pub(super) fn group(
         };
         let ta = traction(&mut fields[bond.a], b.volume);
         let tb = traction(&mut fields[bond.b], a.volume);
-        let force = (delta / length) * ((0.5 * ta + 0.5 * tb) * a.volume * b.volume);
+        let mut density = 0.5 * ta + 0.5 * tb;
+        if !limits.compiled_quirks {
+            if limits.bulk_damping > 0. {
+                let speed = (delta / length).dot(b.velocity - a.velocity);
+                let h2 = horizon * horizon;
+                density += 0.5 * (18. * limits.bulk_damping / (PI * h2 * h2)) * speed;
+            }
+            if extension / bond.rest > limits.max_stretch {
+                breaks.push(start + offset);
+            }
+        }
+        let tension = density * a.volume * b.volume;
+        record(start + offset, tension);
+        let force = (delta / length) * tension;
         forces[bond.a] += force;
         forces[bond.b] -= force;
     }
@@ -114,9 +144,60 @@ pub(super) fn group(
     Ok(elastic_energy)
 }
 
+/// [group] of part `k` of a composite system, with its fields per node.
+pub(super) fn part(
+    model: &System,
+    k: usize,
+    forces: &mut [Vec3],
+    breaks: &mut Vec<usize>,
+    record: &mut impl FnMut(usize, f64),
+) -> Result<(f64, Vec<LinearState>), Error> {
+    let part = model.parts().get(k).ok_or(Error::InvalidInput)?;
+    let Matter::Linear(law) = part.matter else {
+        return Err(Error::InvalidInput);
+    };
+    let (bulk, shear) = LinearElastic { density: 1., ..law }.moduli()?;
+    let start = model.bonds.partition_point(|b| b.material < k);
+    let end = model.bonds.partition_point(|b| b.material <= k);
+    let mut fields = vec![LinearState::default(); model.nodes.len()];
+    let energy = group(
+        model,
+        [bulk, shear],
+        part.horizon.unwrap_or(model.horizon),
+        model.linear_limits(k).unwrap_or_default(),
+        &model.bonds[start..end],
+        start,
+        forces,
+        &mut fields,
+        breaks,
+        record,
+    )?;
+    Ok((energy, fields))
+}
+
+impl System {
+    /// Weighted volume, dilatation and energy of each node in the linear
+    /// elastic part `part` (0 for a system of one law), zero for a node
+    /// without a bond of the part. Rejected for another kind of part.
+    pub fn linear_states(&self, part: usize) -> Result<Vec<LinearState>, Error> {
+        match &self.law {
+            Law::Linear(_) if part == 0 => Ok(self.response.fields.clone()),
+            Law::Composite(..) => {
+                let mut unused = vec![Vec3::ZERO; self.nodes.len()];
+                Ok(self::part(self, part, &mut unused, &mut Vec::new(), &mut |_, _| {})?.1)
+            }
+            _ => Err(Error::InvalidInput),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evaluate(model: &System, law: &LinearLaw) -> Result<Response, Error> {
+        super::evaluate(model, law, &mut |_, _| {})
+    }
 
     fn chain() -> (System, LinearLaw) {
         let nodes = [0., 1., 2., 5.]

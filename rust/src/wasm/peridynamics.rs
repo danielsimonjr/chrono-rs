@@ -1,6 +1,8 @@
 //! One bond network per Wasm instance. All particle and bond data cross the
 //! ABI in the shared f64 buffer. Negative results indicate failure.
 mod fill;
+mod materials;
+mod view;
 use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
