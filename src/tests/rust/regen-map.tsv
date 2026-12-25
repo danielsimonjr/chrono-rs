@@ -1110,6 +1110,7 @@ subsystem-reports.csv	subsystem-reports		subsystem-reports.csv
 suspension-rig-drivers.csv	suspension-rig-drivers		cpp.csv
 suspension-rig-dynamics.csv	suspension-rig-dynamics		cpp.csv
 suspension-rig-outputs.csv	suspension-rig-outputs		outputs.csv
+suspension-rig-model.csv	suspension-rig-model		cpp.csv
 suspension-test-rig.csv	suspension-test-rig		cpp.csv
 track-single-pin.csv	track-single-pin		cpp.csv
 track-sprocket.csv	track-sprocket		cpp.csv

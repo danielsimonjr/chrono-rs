@@ -49,6 +49,17 @@ impl System {
         }))
     }
 
+    /// `ChTire::GetRadius` in m: the unloaded radius of a Fiala or rigid tire
+    /// and the effective rolling radius of the last step of the others. None
+    /// for a bare rim and an invalid handle.
+    pub fn tire_radius(&self, id: usize) -> Option<f64> {
+        Some(match self.wheels.get(id)?.tire.as_ref()? {
+            Tire::Fiala(tire) => tire.radius,
+            Tire::Rigid(tire) => tire.radius,
+            Tire::TMeasy(_, state) | Tire::Handling(_, state) => state.radius,
+        })
+    }
+
     /// `ChTire::SetStepsize`: the interval in s over which the bristle states
     /// advance in each system step. None, the default here, takes the step
     /// of the system; ChTire starts with 1 ms whatever the system step is,

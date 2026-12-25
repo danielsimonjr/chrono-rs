@@ -187,7 +187,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 0 | 7 | 154 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1244 | 0 | 30 | 1214 | 100.0% |
-| src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 27 | 20 | 90 | 76.9% |
+| src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 23 | 20 | 94 | 80.3% |
 | src/chrono_vehicle/wheeled_vehicle/tire | 21 | 399 | 5 | 26 | 368 | 98.7% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 0 | 2 | 12 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 0 | 1 | 12 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 3067 | 4347 | 23451 | 88.4% |
+| **All folders** | 1528 | 30865 | 3063 | 4347 | 23455 | 88.4% |
 
 ## Entries by header
 
@@ -1678,7 +1678,7 @@ item or a test that never names the item.
 | [ToeBarLeafspringAxle.h](ToeBarLeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [ToeBarPushPipeAxle.h](ToeBarPushPipeAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [ToeBarRigidPanhardAxle.h](ToeBarRigidPanhardAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [ChSuspensionTestRig.h](ChSuspensionTestRig.h.tsv) | 41 | 4 | 3 | 34 | 4 / 3 / 34 | 4 / 3 / 34 | 4 / 3 / 34 | 89.5% | 89.5% | 89.5% |
+| [ChSuspensionTestRig.h](ChSuspensionTestRig.h.tsv) | 41 | 0 | 3 | 38 | 0 / 3 / 38 | 0 / 3 / 38 | 0 / 3 / 38 | 100.0% | 100.0% | 100.0% |
 | [ChSuspensionTestRigDataDriver.h](ChSuspensionTestRigDataDriver.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChSuspensionTestRigDriver.h](ChSuspensionTestRigDriver.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChSuspensionTestRigInteractiveDriver.h](ChSuspensionTestRigInteractiveDriver.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 3067 | 4347 | 23451 | 2713 / 4352 / 23800 | 2904 / 4379 / 23582 | 2930 / 4379 / 23556 | 89.8% | 89.0% | 88.9% |
+| **All reviewed declarations** | 30865 | 3063 | 4347 | 23455 | 2709 / 4352 / 23804 | 2900 / 4379 / 23586 | 2926 / 4379 / 23560 | 89.8% | 89.1% | 89.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

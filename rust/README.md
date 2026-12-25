@@ -6761,8 +6761,7 @@ motors also move the post or spindle down for a positive setpoint, against the c
 of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride height of
 0.5 m), and the C++ pushrod offset is the tire radius less the ride height, a height
 and not a displacement; `compiled_quirks` keeps both.
-`SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
-rig, its dynamics and the actuator forces are not part of it (see below). In JavaScript call
+`SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. In JavaScript call
 `world.suspensionTestRig(kind, axles, steps, options)`, `world.suspensionRigSpec(json)` for a rig
 file and `world.suspensionRigLog(time, steering, left, right)` for the line of
 `ChSuspensionTestRigDriver::Log`, which matches the text of the compiled class;
@@ -6772,21 +6771,26 @@ parts and enables their output. `RigPlot` (`createSuspensionRigPlot`) gives the 
 the rig and `terrain_sample` its terrain, whose point lies on the post (at Z = 0 with
 `compiled_quirks`, as in C++). `tests/suspension-rig-outputs.csv` compares them.
 `src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
-and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
-builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman
-arm on a fixed chassis, a `Drive::linear_position` from the chassis to each spindle,
-the data driver and this input stage) and compares 200 steps with the compiled rig of
-`src/tests/rust/suspension-rig-dynamics.sh`. Chrono's linearized implicit Euler stepper
-corrects each motor toward the setpoint of the previous step (the residual of the last
-update), so the test gives the drive the last setpoint with the new rate. The compiled
-rig has a ground it does not document: `TestRigTerrain` overrides `GetHeight` (-1000 for the
-pushrod rig) but not `ChTerrain::GetPoint`, so the single-point disc collision finds the plane
-z = 0 and the TMeasy tires push each spindle up with about 3.3e5 N, which `GetActuatorForce`
-holds. The table carries that tire load and the replay applies it; then the actuator force
-(0.8 N of 3e5 N), the wheel spin (5e-9 rad), the spindle pose and velocity, the camber and
-the spring and shock forces match with and without steering. Without the load (the documented
-rig) the motion is the same and the actuator force agrees until the tires touch. The platform
-rig with tire contact is not built.
+and the input stage matches every number exactly.
+
+`wheeled::SuspensionRigModel` is the whole rig on a `WheeledVehicle`. `install` fixes the
+chassis, disconnects the driveline and adds a post of 100 kg on a vertical guide under each
+spindle (platform) or a linear motor on each spindle (pushrod). `advance` runs the input
+stage, `Synchronize` and `Advance` of the vehicle, commands the motors and moves the road of
+the tested tires with the posts. `actuator_force`, `wheel_travel` and `ride_height` are
+`GetActuatorForce`, `GetWheelTravel` and `GetRideHeight`. The tested wheels need tires with a
+force law; a rigid tire is refused. In JavaScript call `car.suspensionRig(options)` on the
+vehicle of `addSyncedWheeledVehicle`, then `rig.advance(step, inputs)` and `rig.state()`.
+
+`tests/suspension-rig-model.csv` holds four compiled rigs with the HMMWV front axle and
+steering: the pushrod, the platform with and without a ride height, and the platform with a
+terrain whose `GetPoint` lies on the post. Over 630 rows the spindles agree within 6.9e-9 m
+and 5.4e-6 m/s, the pushrod force within 4.9e-2 N of 5e5 N and the platform force within
+1.3e-8 N, native and Wasm. The compiled `TestRigTerrain` overrides `GetHeight` but not
+`ChTerrain::GetPoint`, so the disc collision finds the plane z = 0 and the TMeasy tires push
+each spindle up with about 3.3e5 N; `compiled_quirks` keeps that plane.
+`tests/suspension_rig_dynamics.rs` replays the pushrod rig with the tire loads of its table
+in place of a tire, which also covers the wheel spin and the camber.
 
 ### Tracked vehicle files
 

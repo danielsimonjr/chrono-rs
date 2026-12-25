@@ -772,6 +772,19 @@ impl System {
         true
     }
 
+    /// Give one tire a terrain of its own in place of the shared one, until
+    /// [Self::use_wheel_terrain]. False, unchanged, without a tire.
+    pub fn set_wheel_terrain(&mut self, id: usize, terrain: Terrain) -> bool {
+        let Some(wheel) = self.wheels.get_mut(id) else {
+            return false;
+        };
+        let fitted = wheel.tire.is_some();
+        if fitted {
+            wheel.road = Some(terrain);
+        }
+        fitted
+    }
+
     /// Clear the road override for a fitted tire.
     pub fn use_wheel_terrain(&mut self, id: usize) -> bool {
         let Some(wheel) = self.wheels.get_mut(id) else {

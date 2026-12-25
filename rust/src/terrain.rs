@@ -326,9 +326,23 @@ impl Terrain {
         )
     }
 
+    /// Put the points of the surface outside all patches at Z = `z` m while
+    /// their height stays: a ChTerrain class that overrides `GetHeight` and
+    /// not `GetPoint`, whose base returns Z = 0. A disc then has no contact
+    /// below the height and measures its penetration from the point. A
+    /// checkpoint does not keep it. False, unchanged, for a value that is
+    /// not finite.
+    pub fn set_point_height(&mut self, z: f64) -> bool {
+        if z.is_finite() {
+            self.setup.point_height = Some(z);
+        }
+        z.is_finite()
+    }
+
     fn fallback(&self, x: f64, y: f64) -> Sample {
+        let z = self.setup.point_height.unwrap_or(self.height);
         Sample {
-            point: Vec3::new(x, y, self.height),
+            point: Vec3::new(x, y, z),
             height: self.height,
             normal: Vec3::Z,
             friction: self.friction,
@@ -380,6 +394,23 @@ mod tests {
         assert_eq!(off.height, 2.0);
         assert_eq!(off.normal, Vec3::Z);
         assert_eq!(off.friction, 0.9);
+    }
+
+    #[test]
+    fn a_disc_measures_from_the_point_height() {
+        let mut terrain = Terrain::flat(-1.0, 0.8).unwrap();
+        assert!(!terrain.set_point_height(f64::NAN));
+        assert_eq!(terrain.sample(1.0, 2.0).unwrap().point.z, -1.0);
+        assert!(terrain.set_point_height(0.0));
+        let sample = terrain.sample(1.0, 2.0).unwrap();
+        assert_eq!((sample.height, sample.point.z), (-1.0, 0.0));
+        let contact = |z| {
+            let method = DiscMethod::Single;
+            terrain.disc_contact(Vec3::Z * z, Vec3::Y, 0.5, 0.2, method)
+        };
+        // Below the point and above the height: the depth is r - |z|.
+        assert!((contact(-0.1).unwrap().unwrap().depth - 0.4).abs() < 1e-15);
+        assert_eq!(contact(-1.0), Ok(None));
     }
 
     #[test]

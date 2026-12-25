@@ -13896,6 +13896,53 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             disconnectDriveline() {
                 check(wasm.wheeled_sync_disconnect());
             },
+            // ChSuspensionTestRigPlatform (kind "platform") or ChSuspensionTestRigPushrod ("pushrod") on this vehicle,
+            // placed at the origin before its first step: fixes the chassis, disconnects the driveline and adds the posts
+            // and actuators of the tested axles (0 front, 1 rear), whose wheels need fitted tires. limit and rideHeight are
+            // in m (no ride height unless positive). compiledQuirks keeps the C++ code: a positive input moves the post
+            // or spindle down, the tires press on the plane z = 0 and the travel counts from the design height. One rig per
+            // vehicle; restore() ends it. Returns delay (s), offsets (m), motors and bodies [left, right] of each axle,
+            // advance(step, { steering, left, right, leftSpeed, rightSpeed }) with the driver inputs before its
+            // synchronization (one value per tested axle, a row of suspensionRigData or suspensionRigInteractive), which
+            // returns { steering, setpoint, setpointSpeed } of the step per axle [left, right], and state(): per axle
+            // { rideHeight, force, travel } with GetActuatorForce (N) and GetWheelTravel (m) [left, right].
+            suspensionRig({ kind = "platform", axles = [0], limit = 0, rideHeight = -1, compiledQuirks = false } = {}) {
+                check((kind === "platform" || kind === "pushrod") && Array.isArray(axles) && axles.length > 0 &&
+                    axles.every(Number.isInteger) && typeof compiledQuirks === "boolean");
+                writeVectors(wasm, wasm.mesh_values, axles);
+                const size = wasm.wheeled_sync_rig_add(kind === "pushrod" ? 1 : 0, limit, rideHeight,
+                    compiledQuirks ? 1 : 0);
+                check(size === 2 + 5 * axles.length);
+                const d = Array.from(geometryResult(wasm, size));
+                counts.bodies = d[0];
+                refreshTrain();
+                const rows = (values, width) => axles.map((_, i) => values.slice(width * i, width * (i + 1)));
+                const layout = rows(d.slice(2), 5);
+                return {
+                    delay: d[1],
+                    offsets: layout.map(r => r[0]),
+                    motors: layout.map(r => r.slice(1, 3)),
+                    bodies: layout.map(r => r.slice(3, 5)),
+                    advance(step, { steering = 0, left, right, leftSpeed = axles.map(() => 0),
+                        rightSpeed = axles.map(() => 0) }) {
+                        const lists = [left, right, leftSpeed, rightSpeed];
+                        check(Number.isFinite(step) && step > 0 &&
+                            lists.every(v => Array.isArray(v) && v.length === axles.length));
+                        writeVectors(wasm, wasm.mesh_values, [steering], ...axles.map((_, i) => lists.map(v => v[i])));
+                        const n = wasm.wheeled_sync_rig_advance(step);
+                        check(n === 1 + 4 * axles.length);
+                        const r = Array.from(geometryResult(wasm, n)), values = rows(r.slice(1), 4);
+                        return { steering: r[0], setpoint: values.map(v => v.slice(0, 2)),
+                            setpointSpeed: values.map(v => v.slice(2)) };
+                    },
+                    state() {
+                        const n = wasm.wheeled_sync_rig_state();
+                        check(n === 5 * axles.length);
+                        return rows(Array.from(geometryResult(wasm, n)), 5).map(v =>
+                            ({ rideHeight: v[0], force: v.slice(1, 3), travel: v.slice(3) }));
+                    },
+                };
+            },
             // ChAutomaticTransmission::GetDriveMode: "forward", "neutral" or "reverse".
             driveMode() {
                 const flags = wasm.wheeled_sync_flags();

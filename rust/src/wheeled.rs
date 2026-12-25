@@ -37,9 +37,9 @@ pub use json::ManifestFiles;
 pub use restart::{BodyMotion, TireHistory, VehicleState, MAX_RESTART_ITEMS};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
 pub use test_rig::{
-    RigCylinder, RigPlot, RigPlotSample, RigVisualization, SuspensionRigAxle,
+    RigActuator, RigCylinder, RigPlot, RigPlotSample, RigVisualization, SuspensionRigAxle,
     SuspensionRigDataDriver, SuspensionRigInputs, SuspensionRigInteractiveDriver,
-    SuspensionRigKind, SuspensionRigSpec, SuspensionRigStep, SuspensionTestRig,
+    SuspensionRigKind, SuspensionRigModel, SuspensionRigSpec, SuspensionRigStep, SuspensionTestRig,
 };
 
 /// `ChWheeledVehicle::GetMaxSteeringAngle`, `asin(wheelbase / (radius -
