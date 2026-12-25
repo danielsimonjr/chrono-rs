@@ -13,11 +13,17 @@ pub use crate::diffusion::CapacityMode;
 pub mod builder;
 pub mod conduction;
 pub mod deformation;
+pub mod drawer;
 mod electrodes;
+pub mod face;
+pub mod fe_model;
+pub mod frame_link;
 pub mod heat;
 pub mod model;
+pub mod node_field;
 pub mod stress;
 pub mod thermal_model;
+pub mod visual;
 pub use electrodes::{electrostatics, ElectrostaticSolution};
 
 #[derive(Clone, Debug)]

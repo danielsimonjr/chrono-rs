@@ -1,86 +1,86 @@
 name	line	rust	js	evidence
-class ChVisualDataExtractor	35	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	37	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	38	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	40	missing: visual extractors are not ported	missing	missing: postprocessing
-~ChVisualDataExtractor()	41	missing: automatic cleanup	missing	missing: no state
-class ChVisualDataExtractorScalarBase	47	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	49	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorVectorBase	55	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	57	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorMatrix33Base	63	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	65	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorQuaternionBase	71	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	73	missing: visual extractors are not ported	missing	missing: postprocessing
-struct DataAtMaterialpoint	76	missing: visual extractors are not ported	missing	missing: postprocessing
-struct DataAtNode	81	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorScalar	87	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	89	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const T_field_data* fdata)	101	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	103	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	104	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	106	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorVectorToScalar	112	missing: visual extractors are not ported	missing	missing: postprocessing
-enum eVectorConversion	114	missing: visual extractors are not ported	missing	missing: postprocessing
-X	115	missing: visual extractors are not ported	missing	missing: postprocessing
-Y	116	missing: visual extractors are not ported	missing	missing: postprocessing
-Z	117	missing: visual extractors are not ported	missing	missing: postprocessing
-LENGTH	118	missing: visual extractors are not ported	missing	missing: postprocessing
-ChVisualDataExtractorVectorToScalar(std::shared_ptr<ChVisualDataExtractorVectorBase> mvector_extractor, eVectorConversion n_component)	121	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	126	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	148	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	149	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	151	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorVector	162	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	164	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const T_field_data* fdata)	176	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	178	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	179	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	181	missing: visual extractors are not ported	missing	missing: postprocessing
-X()	189	missing: visual extractors are not ported	missing	missing: postprocessing
-Y()	192	missing: visual extractors are not ported	missing	missing: postprocessing
-Z()	195	missing: visual extractors are not ported	missing	missing: postprocessing
-Length()	198	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorTensorToScalar	205	missing: visual extractors are not ported	missing	missing: postprocessing
-enum eTensorConversion	207	missing: visual extractors are not ported	missing	missing: postprocessing
-VON_MISES	208	missing: visual extractors are not ported	missing	missing: postprocessing
-PRINCIPAL_1	209	missing: visual extractors are not ported	missing	missing: postprocessing
-PRINCIPAL_2	210	missing: visual extractors are not ported	missing	missing: postprocessing
-PRINCIPAL_3	211	missing: visual extractors are not ported	missing	missing: postprocessing
-INVARIANT_1	212	missing: visual extractors are not ported	missing	missing: postprocessing
-INVARIANT_2	213	missing: visual extractors are not ported	missing	missing: postprocessing
-INVARIANT_3	214	missing: visual extractors are not ported	missing	missing: postprocessing
-ChVisualDataExtractorTensorToScalar(std::shared_ptr<ChVisualDataExtractorMatrix33Base> mtensor_extractor, eTensorConversion which_conversion)	217	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	221	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	268	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	269	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	271	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorMatrix33	282	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	284	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const T_field_data* fdata)	296	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	298	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	299	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	301	missing: visual extractors are not ported	missing	missing: postprocessing
-VonMises()	309	missing: visual extractors are not ported	missing	missing: postprocessing
-I1()	312	missing: visual extractors are not ported	missing	missing: postprocessing
-I2()	315	missing: visual extractors are not ported	missing	missing: postprocessing
-I3()	318	missing: visual extractors are not ported	missing	missing: postprocessing
-Principal1()	321	missing: visual extractors are not ported	missing	missing: postprocessing
-Principal2()	324	missing: visual extractors are not ported	missing	missing: postprocessing
-Principal3()	327	missing: visual extractors are not ported	missing	missing: postprocessing
-class ChVisualDataExtractorQuaternion	334	missing: visual extractors are not ported	missing	missing: postprocessing
-Extract(ChFieldData* data)	336	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const T_field_data* fdata)	348	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtMaterialpoint()	350	missing: visual extractors are not ported	missing	missing: postprocessing
-IsDataAtNode()	351	missing: visual extractors are not ported	missing	missing: postprocessing
-clone()	353	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractPos	379	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataPos3D* fdata)	384	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractPosDt	389	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataPos3D* fdata)	390	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractPosDt2	395	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataPos3D* fdata)	396	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractTemperature	401	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataTemperature* fdata)	402	missing: visual extractors are not ported	missing	missing: postprocessing
-class ExtractElectricPotential	413	missing: visual extractors are not ported	missing	missing: postprocessing
-ExtractImpl(const ChFieldDataElectricPotential* fdata)	414	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractor	35	rust/src/field/visual.rs VisualExtractor	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtMaterialpoint()	37	rust/src/field/visual.rs VisualExtractor::is_data_at_materialpoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtNode()	38	rust/src/field/visual.rs VisualExtractor::is_data_at_node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+clone()	40	rust/src/field/visual.rs VisualExtractor::clone	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+~ChVisualDataExtractor()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+class ChVisualDataExtractorScalarBase	47	rust/src/field/visual.rs VisualValue::Scalar	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	49	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorVectorBase	55	rust/src/field/visual.rs VisualValue::Vector	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	57	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorMatrix33Base	63	rust/src/field/visual.rs VisualValue::Tensor	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	65	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorQuaternionBase	71	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+Extract(ChFieldData* data)	73	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+struct DataAtMaterialpoint	76	rust/src/field/visual.rs DataLocation::MaterialPoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+struct DataAtNode	81	rust/src/field/visual.rs DataLocation::Node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorScalar	87	rust/src/field/visual.rs VisualExtractor::Node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	89	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const T_field_data* fdata)	101	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtMaterialpoint()	103	rust/src/field/visual.rs VisualExtractor::is_data_at_materialpoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtNode()	104	rust/src/field/visual.rs VisualExtractor::is_data_at_node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+clone()	106	rust/src/field/visual.rs VisualExtractor::clone	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorVectorToScalar	112	rust/src/field/visual.rs VisualExtractor::VectorToScalar	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+enum eVectorConversion	114	rust/src/field/visual.rs VectorComponent	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+X	115	rust/src/field/visual.rs VectorComponent::X	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Y	116	rust/src/field/visual.rs VectorComponent::Y	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Z	117	rust/src/field/visual.rs VectorComponent::Z	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+LENGTH	118	rust/src/field/visual.rs VectorComponent::Length	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ChVisualDataExtractorVectorToScalar(std::shared_ptr<ChVisualDataExtractorVectorBase> mvector_extractor, eVectorConversion n_component)	121	rust/src/field/visual.rs VisualExtractor::vector_to_scalar	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	126	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtMaterialpoint()	148	rust/src/field/visual.rs VisualExtractor::is_data_at_materialpoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtNode()	149	rust/src/field/visual.rs VisualExtractor::is_data_at_node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — IsDataAtNode answers the material-point flag of the vector extractor in the compiled class (compiled_quirks); the default answers its node flag.
+clone()	151	rust/src/field/visual.rs VisualExtractor::clone	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorVector	162	rust/src/field/visual.rs VisualExtractor::Node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	164	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const T_field_data* fdata)	176	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtMaterialpoint()	178	rust/src/field/visual.rs VisualExtractor::is_data_at_materialpoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtNode()	179	rust/src/field/visual.rs VisualExtractor::is_data_at_node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+clone()	181	rust/src/field/visual.rs VisualExtractor::clone	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+X()	189	rust/src/field/visual.rs VisualExtractor::x	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Y()	192	rust/src/field/visual.rs VisualExtractor::y	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Z()	195	rust/src/field/visual.rs VisualExtractor::z	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Length()	198	rust/src/field/visual.rs VisualExtractor::length	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorTensorToScalar	205	rust/src/field/visual.rs VisualExtractor::TensorToScalar	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+enum eTensorConversion	207	rust/src/field/visual.rs TensorScalar	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+VON_MISES	208	rust/src/field/visual.rs TensorScalar::VonMises	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+PRINCIPAL_1	209	rust/src/field/visual.rs TensorScalar::Principal1	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+PRINCIPAL_2	210	rust/src/field/visual.rs TensorScalar::Principal2	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+PRINCIPAL_3	211	rust/src/field/visual.rs TensorScalar::Principal3	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+INVARIANT_1	212	rust/src/field/visual.rs TensorScalar::Invariant1	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+INVARIANT_2	213	rust/src/field/visual.rs TensorScalar::Invariant2	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+INVARIANT_3	214	rust/src/field/visual.rs TensorScalar::Invariant3	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ChVisualDataExtractorTensorToScalar(std::shared_ptr<ChVisualDataExtractorMatrix33Base> mtensor_extractor, eTensorConversion which_conversion)	217	rust/src/field/visual.rs VisualExtractor::tensor_to_scalar	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	221	rust/src/field/visual.rs TensorScalar::apply	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Eigenvalues of the lower triangle, as the Eigen solver; the principal values are √ of the ascending eigenvalues, NaN when negative, as compiled.
+IsDataAtMaterialpoint()	268	rust/src/field/visual.rs VisualExtractor::is_data_at_materialpoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtNode()	269	rust/src/field/visual.rs VisualExtractor::is_data_at_node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — IsDataAtNode answers the material-point flag of the tensor extractor in the compiled class (compiled_quirks); the default answers its node flag.
+clone()	271	rust/src/field/visual.rs VisualExtractor::clone	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorMatrix33	282	rust/src/field/visual.rs VisualExtractor::Point	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Extract(ChFieldData* data)	284	rust/src/field/visual.rs VisualExtractor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const T_field_data* fdata)	296	rust/src/field/deformation.rs PointTensor::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtMaterialpoint()	298	rust/src/field/visual.rs VisualExtractor::is_data_at_materialpoint	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+IsDataAtNode()	299	rust/src/field/visual.rs VisualExtractor::is_data_at_node	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+clone()	301	rust/src/field/visual.rs VisualExtractor::clone	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+VonMises()	309	rust/src/field/visual.rs VisualExtractor::von_mises	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+I1()	312	rust/src/field/visual.rs VisualExtractor::i1	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+I2()	315	rust/src/field/visual.rs VisualExtractor::i2	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+I3()	318	rust/src/field/visual.rs VisualExtractor::i3	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Principal1()	321	rust/src/field/visual.rs VisualExtractor::principal1	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Principal2()	324	rust/src/field/visual.rs VisualExtractor::principal2	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+Principal3()	327	rust/src/field/visual.rs VisualExtractor::principal3	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ChVisualDataExtractorQuaternion	334	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+Extract(ChFieldData* data)	336	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+ExtractImpl(const T_field_data* fdata)	348	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+IsDataAtMaterialpoint()	350	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+IsDataAtNode()	351	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+clone()	353	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion	missing: no data type of the multiphysics module gives a quaternion
+class ExtractPos	379	rust/src/field/visual.rs NodeQuantity::Pos	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const ChFieldDataPos3D* fdata)	384	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ExtractPosDt	389	rust/src/field/visual.rs NodeQuantity::PosDt	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const ChFieldDataPos3D* fdata)	390	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ExtractPosDt2	395	rust/src/field/visual.rs NodeQuantity::PosDt2	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const ChFieldDataPos3D* fdata)	396	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ExtractTemperature	401	rust/src/field/visual.rs NodeQuantity::Temperature	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const ChFieldDataTemperature* fdata)	402	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+class ExtractElectricPotential	413	rust/src/field/visual.rs NodeQuantity::ElectricPotential	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.
+ExtractImpl(const ChFieldDataElectricPotential* fdata)	414	rust/src/field/visual.rs NodeQuantity::extract	createFieldVisual evaluate	rust/tests/field_visual.rs + rust/tests/field_visual.mjs — Replayed against the compiled extractors.

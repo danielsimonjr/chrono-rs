@@ -109,8 +109,8 @@ impl VolumeBox {
             return Err(Error::InvalidInput);
         }
         let [nx, ny, nz] = layers;
-        let node = |i: usize, j: usize, k: usize| (i * (ny + 1) + j) * (nz + 1) + k;
-        let cell = |i: usize, j: usize, k: usize| (i * ny + j) * nz + k;
+        let node = |i: usize, j: usize, k: usize| flat_index3(ny + 1, nz + 1, i, j, k);
+        let cell = |i: usize, j: usize, k: usize| flat_index3(ny, nz, i, j, k);
         let mut out = Self {
             nodes: vec![Vec3::ZERO; nodes.unwrap_or(0)],
             elements: vec![Vec::new(); elements.unwrap_or(0)],
@@ -341,3 +341,104 @@ pub fn faces_from_boundary<M: VolumeModel>(model: &M, compiled_quirks: bool) -> 
 
 #[cfg(test)]
 mod tests;
+
+/// The flat index of item (i, j, l) of an n × m × k array, row-major: i m k +
+/// j k + l, as Ch3DArrayOfItems::at and the node and cell grids of
+/// [VolumeBox].
+pub fn flat_index3(m: usize, k: usize, i: usize, j: usize, l: usize) -> usize {
+    (i * m + j) * k + l
+}
+
+/// Most items of an [Array3] or [Array2]; a larger size is refused before
+/// any allocation.
+pub const MAX_ARRAY_ITEMS: usize = 1 << 20;
+
+/// The item count of the dimensions, None above [MAX_ARRAY_ITEMS].
+fn array_len(dims: &[usize]) -> Option<usize> {
+    dims.iter()
+        .try_fold(1usize, |a, &d| a.checked_mul(d))
+        .filter(|&n| n <= MAX_ARRAY_ITEMS)
+}
+
+/// Ch3DArrayOfItems: an n × m × k array of items in one row-major list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Array3<T> {
+    data: Vec<T>,
+    dims: [usize; 3],
+}
+
+impl<T: Clone + Default> Array3<T> {
+    /// An n × m × k array of default items, None above [MAX_ARRAY_ITEMS]
+    /// items; the default array is empty.
+    pub fn new(n: usize, m: usize, k: usize) -> Option<Self> {
+        let len = array_len(&[n, m, k])?;
+        Some(Self {
+            data: vec![T::default(); len],
+            dims: [n, m, k],
+        })
+    }
+
+    /// Resize: the new dimensions, None (unchanged) above
+    /// [MAX_ARRAY_ITEMS] items; the list keeps its first items in flat
+    /// order and pads with default items, as the class.
+    pub fn resize(&mut self, n: usize, m: usize, k: usize) -> Option<()> {
+        let len = array_len(&[n, m, k])?;
+        self.data.resize(len, T::default());
+        self.dims = [n, m, k];
+        Some(())
+    }
+
+    /// at: item (i, j, l); None out of range. The class indexes the list
+    /// without a check, so a j or l beyond its dimension reaches another
+    /// item there.
+    pub fn at(&mut self, i: usize, j: usize, l: usize) -> Option<&mut T> {
+        let [n, m, k] = self.dims;
+        if i >= n || j >= m || l >= k {
+            return None;
+        }
+        self.data.get_mut(flat_index3(m, k, i, j, l))
+    }
+
+    /// list: the items in flat order.
+    pub fn list(&self) -> &[T] {
+        &self.data
+    }
+}
+
+/// Ch2DArrayOfItems: an n × m array of items in one row-major list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Array2<T> {
+    data: Vec<T>,
+    dims: [usize; 2],
+}
+
+impl<T: Clone + Default> Array2<T> {
+    /// An n × m array of default items; the default array is empty.
+    pub fn new(n: usize, m: usize) -> Option<Self> {
+        Some(Self {
+            data: vec![T::default(); array_len(&[n, m])?],
+            dims: [n, m],
+        })
+    }
+
+    /// Resize, keeping the first items in flat order as the class.
+    pub fn resize(&mut self, n: usize, m: usize) -> Option<()> {
+        self.data.resize(array_len(&[n, m])?, T::default());
+        self.dims = [n, m];
+        Some(())
+    }
+
+    /// at: item (i, j) at i m + j; None out of range.
+    pub fn at(&mut self, i: usize, j: usize) -> Option<&mut T> {
+        let [n, m] = self.dims;
+        if i >= n || j >= m {
+            return None;
+        }
+        self.data.get_mut(flat_index3(1, m, 0, i, j))
+    }
+
+    /// list: the items in flat order.
+    pub fn list(&self) -> &[T] {
+        &self.data
+    }
+}

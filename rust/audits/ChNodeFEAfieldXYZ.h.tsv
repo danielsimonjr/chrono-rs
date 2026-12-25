@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-class ChNodeFEAfieldXYZ	35	rust/src/field/deformation.rs FieldElement::nodes	missing: given by the caller	rust/src/field/deformation/tests.rs — Reference positions are plain vectors returned by nodes().
-ChNodeFEAfieldXYZ(ChVector3d reference_pos = VNULL)	37	missing: nodes are plain position vectors	missing	missing: no node object
-ChNodeFEAfieldXYZ(const ChNodeFEAfieldXYZ& other)	38	missing: Vec3 is copied by value; no explicit item	missing	missing: no test copies a node
-~ChNodeFEAfieldXYZ()	39	missing: automatic cleanup	missing	missing: no state
-SetReferencePos(const ChVector3d ref_pos)	43	missing: nodes are plain position vectors; no setter	missing	missing: no node object
-GetReferencePos()	44	rust/src/field/deformation.rs FieldElement::nodes	missing: given by the caller	rust/src/field/deformation/tests.rs — Array index.
-Relax()	50	missing: empty upstream	missing	missing: empty upstream
-ForceToRest()	51	missing: empty upstream	missing	missing: empty upstream
-SetFixed(bool fixed)	52	missing: no-op in the class; fixing belongs to the field data	missing	missing: no-op upstream
-IsFixed()	53	missing: always false in the class	missing	missing: constant
-GetNumCoordsPosLevel()	54	missing: always zero in the class	missing	missing: constant
-SupportsCheckpoint()	57	missing: no checkpoint	missing	missing: no checkpoint
+class ChNodeFEAfieldXYZ	35	rust/src/field/node_field.rs FieldNode	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The node holds only its reference position.
+ChNodeFEAfieldXYZ(ChVector3d reference_pos = VNULL)	37	rust/src/field/node_field.rs FieldNode::new	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — At (1, 2, 3); fields add it with NodeField::add_field_node.
+ChNodeFEAfieldXYZ(const ChNodeFEAfieldXYZ& other)	38	rust/src/field/node_field.rs FieldNode::compiled_copy	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — The compiled copy constructor leaves the position at zero (a defect); Clone copies it.
+~ChNodeFEAfieldXYZ()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetReferencePos(const ChVector3d ref_pos)	43	rust/src/field/node_field.rs FieldNode::set_reference_pos	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — (−4, 5.5, 6).
+GetReferencePos()	44	rust/src/field/node_field.rs FieldNode::reference_pos	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Read back after the setter.
+Relax()	50	rust/src/field/node_field.rs FieldNode::relax	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Does nothing.
+ForceToRest()	51	rust/src/field/node_field.rs FieldNode::force_to_rest	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Does nothing.
+SetFixed(bool fixed)	52	rust/src/field/node_field.rs FieldNode::set_fixed	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Does nothing: IsFixed stays false.
+IsFixed()	53	rust/src/field/node_field.rs FieldNode::is_fixed	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Always false.
+GetNumCoordsPosLevel()	54	rust/src/field/node_field.rs FieldNode::num_coords_pos_level	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — Always zero.
+SupportsCheckpoint()	57	rust/src/field/node_field.rs FieldNode::supports_checkpoint	createNodeField fieldNode	rust/tests/field_nodes.rs + rust/tests/field_nodes.mjs — True.
