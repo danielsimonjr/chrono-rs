@@ -400,4 +400,17 @@ fn leaf_grid_limits_and_flat_boxes() {
     assert_eq!((l.leaves[0], l.entries), (8, vec![(4, 0)]));
     let l = leaf_grid(&flat, &unit, 2.5f64.powi(3), true).unwrap();
     assert_eq!((l.intersections[0], l.entries.len()), (0, 0));
+
+    // A box that ends on the lower corner of the bin: the C++ text clamps
+    // both limits to the leaves (ChCollisionUtilsBroadphase.cpp:273), so the
+    // first leaf holds it.
+    let below = [GridShape {
+        aabb_min: Vec3::new(-0.25, -0.25, -0.25),
+        aabb_max: Vec3::ZERO,
+        ..s.shapes[0]
+    }];
+    for quirks in [false, true] {
+        let l = leaf_grid(&below, &unit, 2.5f64.powi(3), quirks).unwrap();
+        assert_eq!((l.intersections[0], l.entries), (1, vec![(0, 0)]));
+    }
 }

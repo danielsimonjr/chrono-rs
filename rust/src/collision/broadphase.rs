@@ -143,7 +143,7 @@ fn bin_range(
     let mut gmax = hash_max(b, inv);
     for i in 0..3 {
         gmin[i] = gmin[i].clamp(0, last[i]);
-        gmax[i] = gmax[i].min(last[i]);
+        gmax[i] = gmax[i].clamp(0, last[i]);
         if !quirks {
             gmax[i] = gmax[i].max(gmin[i]);
         }
