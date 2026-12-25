@@ -207,8 +207,11 @@ impl System {
     }
 
     /// `ChFsiSystemSPH::AddRigidBody` with explicit markers: `points` are given in `frame`, which is
-    /// relative to the body frame (m). The C++ takes `check_embedded` here too, but it removes no
-    /// particles, because the body has no geometry. Returns the body index of [Self::add_body]; None,
+    /// relative to the frame of `state` at the center of mass (m). The C++ takes it relative to the
+    /// reference frame for the first positions, but its later updates start from the center of mass
+    /// (ChFsiSystemSPH.cpp:66-68): for an offset center the caller includes the offset in `frame`.
+    /// The C++ takes `check_embedded` here too, but it removes no particles, because the body has
+    /// no geometry. Returns the body index of [Self::add_body]; None,
     /// unchanged, after the first step or for refused input.
     pub fn add_rigid_body(
         &mut self,
