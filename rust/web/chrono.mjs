@@ -36949,6 +36949,28 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n)).map(s => ({ ...s, kind: kinds[s.kind] }));
         },
         tir(file) { return get(2, file); },
+        // GenerateCharacteristicPlots(directory) of the TMeasy and TMsimple tire classes of the Generic vehicle and the
+        // FEDA, for a part named `part`: the path of the Gnuplot file and its text { path, script }. compiledQuirks
+        // gives the path without the separator and the unusable text that the compiled classes write.
+        tirePlots(name, { directory = ".", part = "", compiledQuirks = false } = {}) {
+            const fields = [name, directory, part];
+            check(fields.every(t => typeof t === "string" && t.length <= 1024 && !t.includes("\0")));
+            check(name.length > 0 && typeof compiledQuirks === "boolean");
+            writeText(wasm, fields.join("\0"));
+            const n = wasm.vehicle_model_tire_plots(compiledQuirks);
+            if (n < 0) throw new RangeError(`no characteristic plots of ${name}`);
+            const text = pathString(wasm, n), end = text.indexOf("\0");
+            return { path: text.slice(0, end), script: text.slice(end + 1) };
+        },
+        // FEDA_DoubleWishboneFront or FEDA_DoubleWishboneRear for the constructor arguments: rideHeight (clamped to 0 low,
+        // 1 on road, 2 obstacle crossing) sets the air spring, damperMode the passive shock: 2 low and 3 high damping. Mode
+        // 1, the default of the front class, is refused: its shock has internal states that no spring of a system has yet.
+        fedaSuspensionJson(axle, { rideHeight = 2, damperMode = 2 } = {}) {
+            check((axle === "front" || axle === "rear") && [rideHeight, damperMode].every(v => (v | 0) === v));
+            const n = wasm.vehicle_model_feda_suspension_json(axle === "rear", rideHeight, damperMode);
+            check(n > 0);
+            return pathString(wasm, n);
+        },
         // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
         // pressure in Pa, and the description with that file.
         fedaPac02File(pressure) {

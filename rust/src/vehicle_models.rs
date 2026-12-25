@@ -179,6 +179,7 @@ const TIR: [(&str, &str); 9] = [
 ];
 
 pub mod feda;
+pub mod plots;
 pub mod wrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

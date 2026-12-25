@@ -1,0 +1,166 @@
+generic	Generic_RigidSuspension	Name	s	Generic_RigidSuspension
+generic	Generic_RigidSuspension	Type	s	Suspension
+generic	Generic_RigidSuspension	Template	s	RigidSuspension
+generic	Generic_RigidSuspension	Spindle|Mass	n	1.103
+generic	Generic_RigidSuspension	Spindle|COM	v	0,1.1000000000000001,0
+generic	Generic_RigidSuspension	Spindle|Inertia	v	0.00047800000000000002,0.00049600000000000002,0.00047800000000000002
+generic	Generic_RigidSuspension	Spindle|Radius	n	0.14999999999999999
+generic	Generic_RigidSuspension	Spindle|Width	n	0.059999999999999998
+generic	Generic_RigidSuspension	Axle|Inertia	n	0.40000000000000002
+generic	Generic_RigidPinnedAxle	Name	s	Generic_RigidPinnedAxle
+generic	Generic_RigidPinnedAxle	Type	s	Suspension
+generic	Generic_RigidPinnedAxle	Template	s	RigidPinnedAxle
+generic	Generic_RigidPinnedAxle	Spindle|Mass	n	1.103
+generic	Generic_RigidPinnedAxle	Spindle|COM	v	0,1.1000000000000001,0
+generic	Generic_RigidPinnedAxle	Spindle|Inertia	v	0.00047800000000000002,0.00049600000000000002,0.00047800000000000002
+generic	Generic_RigidPinnedAxle	Spindle|Radius	n	0.14999999999999999
+generic	Generic_RigidPinnedAxle	Spindle|Width	n	0.059999999999999998
+generic	Generic_RigidPinnedAxle	Tube|Mass	n	10
+generic	Generic_RigidPinnedAxle	Tube|COM	v	0,0,0
+generic	Generic_RigidPinnedAxle	Tube|Inertia	v	0.0060000000000000001,0.0030000000000000001,0.0060000000000000001
+generic	Generic_RigidPinnedAxle	Tube|Radius	n	0.050000000000000003
+generic	Generic_RigidPinnedAxle	Tube|Pin Location	v	0,0,0.14999999999999999
+generic	Generic_RigidPinnedAxle	Axle|Inertia	n	0.40000000000000002
+generic	Generic_MacPhersonStrut	Name	s	Generic_MacPhersonStrut
+generic	Generic_MacPhersonStrut	Type	s	Suspension
+generic	Generic_MacPhersonStrut	Template	s	MacPhersonStrut
+generic	Generic_MacPhersonStrut	Camber Angle (deg)	n	0
+generic	Generic_MacPhersonStrut	Toe Angle (deg)	n	0
+generic	Generic_MacPhersonStrut	Spindle|Mass	n	1.103
+generic	Generic_MacPhersonStrut	Spindle|COM	v	-0.040004030000000003,1.09999965,-0.026025070000000001
+generic	Generic_MacPhersonStrut	Spindle|Inertia	v	0.00047800000000000002,0.00047899999999999999,0.00049600000000000002
+generic	Generic_MacPhersonStrut	Spindle|Radius	n	0.14999999999999999
+generic	Generic_MacPhersonStrut	Spindle|Width	n	0.059999999999999998
+generic	Generic_MacPhersonStrut	Upright|Mass	n	20
+generic	Generic_MacPhersonStrut	Upright|COM	v	-0.040000149999999998,0.90999965000000005,-0.026026799999999999
+generic	Generic_MacPhersonStrut	Upright|Inertia	v	0.0138,0.0146,0.0028300000000000001
+generic	Generic_MacPhersonStrut	Upright|Radius	n	0.025000000000000001
+generic	Generic_MacPhersonStrut	Control Arm|Mass	n	5.0910000000000002
+generic	Generic_MacPhersonStrut	Control Arm|COM	v	-0.031,0.64600000000000002,-0.156
+generic	Generic_MacPhersonStrut	Control Arm|Inertia	v	0.0269,0.060580000000000002,0.033770000000000001
+generic	Generic_MacPhersonStrut	Control Arm|Radius	n	0.02
+generic	Generic_MacPhersonStrut	Control Arm|Location Chassis Front	v	0.22,0.52000000000000002,-0.156
+generic	Generic_MacPhersonStrut	Control Arm|Location Chassis Back	v	-0.29999999999999999,0.50700000000000001,-0.13700000000000001
+generic	Generic_MacPhersonStrut	Control Arm|Location Upright	v	-0.02165371,0.94057703000000004,-0.17402825999999999
+generic	Generic_MacPhersonStrut	Strut|Mass	n	5
+generic	Generic_MacPhersonStrut	Strut|Inertia	v	0.01,0.01,0.0050000000000000001
+generic	Generic_MacPhersonStrut	Strut|Radius	n	0.02
+generic	Generic_MacPhersonStrut	Tierod|Location Chassis	v	-0.29999999999999999,0.52000000000000002,-0.058999999999999997
+generic	Generic_MacPhersonStrut	Tierod|Location Upright	v	-0.23737559999999999,0.89495044999999995,-0.016054180000000001
+generic	Generic_MacPhersonStrut	Spring|Location Chassis	v	-0.115,0.78500000000000003,0.57899999999999996
+generic	Generic_MacPhersonStrut	Spring|Location Upright	v	-0.074025069999999998,0.85329149999999998,0.2484536
+generic	Generic_MacPhersonStrut	Spring|Free Length	n	0.30599999999999999
+generic	Generic_MacPhersonStrut	Spring|Spring Coefficient	n	369149
+generic	Generic_MacPhersonStrut	Spring|Preload	n	0
+generic	Generic_MacPhersonStrut	Shock|Location Chassis	v	-0.115,0.78500000000000003,0.57899999999999996
+generic	Generic_MacPhersonStrut	Shock|Location Upright	v	-0.074025069999999998,0.85329149999999998,0.2484536
+generic	Generic_MacPhersonStrut	Shock|Damping Coefficient	n	22459
+generic	Generic_MacPhersonStrut	Axle|Inertia	n	0.40000000000000002
+generic	Generic_SolidAxle	Name	s	Generic_SolidAxle
+generic	Generic_SolidAxle	Type	s	Suspension
+generic	Generic_SolidAxle	Template	s	SolidAxle
+generic	Generic_SolidAxle	Camber Angle (deg)	n	0
+generic	Generic_SolidAxle	Toe Angle (deg)	n	0
+generic	Generic_SolidAxle	Spindle|Mass	n	0.248
+generic	Generic_SolidAxle	Spindle|COM	v	0,0.91000000000000003,0
+generic	Generic_SolidAxle	Spindle|Inertia	v	5.5800000000000001e-05,2.7900000000000001e-05,5.5800000000000001e-05
+generic	Generic_SolidAxle	Spindle|Radius	n	0.059999999999999998
+generic	Generic_SolidAxle	Spindle|Width	n	0.040000000000000001
+generic	Generic_SolidAxle	Axle Tube|Mass	n	44.957999999999998
+generic	Generic_SolidAxle	Axle Tube|COM	v	0,0,0
+generic	Generic_SolidAxle	Axle Tube|Inertia	v	7.7439999999999998,0.044999999999999998,7.7439999999999998
+generic	Generic_SolidAxle	Axle Tube|Radius	n	0.029999999999999999
+generic	Generic_SolidAxle	Knuckle|Mass	n	1.3560000000000001
+generic	Generic_SolidAxle	Knuckle|COM	v	0,0.69999999999999996,0
+generic	Generic_SolidAxle	Knuckle|Inertia	v	0.0025500000000000002,0.00134,0.0019599999999999999
+generic	Generic_SolidAxle	Knuckle|Radius	n	0.01
+generic	Generic_SolidAxle	Knuckle|Location Lower	v	0.0050000000000000001,0.69999999999999996,-0.050000000000000003
+generic	Generic_SolidAxle	Knuckle|Location Upper	v	-0.014999999999999999,0.67500000000000004,0.074999999999999997
+generic	Generic_SolidAxle	Upper Link|Mass	n	1.446
+generic	Generic_SolidAxle	Upper Link|COM	v	0.14999999999999999,0.48749999999999999,0.14999999999999999
+generic	Generic_SolidAxle	Upper Link|Inertia	v	0.010999999999999999,0.010999999999999999,0.00014200000000000001
+generic	Generic_SolidAxle	Upper Link|Radius	n	0.02
+generic	Generic_SolidAxle	Upper Link|Location Chassis	v	0.35499999999999998,0.5,0.14999999999999999
+generic	Generic_SolidAxle	Upper Link|Location Axle	v	-0.055,0.47499999999999998,0.14999999999999999
+generic	Generic_SolidAxle	Lower Link|Mass	n	2.8919999999999999
+generic	Generic_SolidAxle	Lower Link|COM	v	0.23000000000000001,0.47499999999999998,-0.059999999999999998
+generic	Generic_SolidAxle	Lower Link|Inertia	v	0.051400000000000001,0.051400000000000001,0.00036999999999999999
+generic	Generic_SolidAxle	Lower Link|Radius	n	0.02
+generic	Generic_SolidAxle	Lower Link|Location Chassis	v	0.45000000000000001,0.34999999999999998,-0.044999999999999998
+generic	Generic_SolidAxle	Lower Link|Location Axle	v	0.01,0.59999999999999998,-0.074999999999999997
+generic	Generic_SolidAxle	Trackbar|Mass	n	2
+generic	Generic_SolidAxle	Trackbar|Inertia	v	0.10000000000000001,0.01,0.10000000000000001
+generic	Generic_SolidAxle	Trackbar|Radius	n	0.0060000000000000001
+generic	Generic_SolidAxle	Trackbar|Location Axle	v	-0.10000000000000001,0.60999999999999999,-0.02
+generic	Generic_SolidAxle	Trackbar|Location Chassis	v	-0.10000000000000001,-0.60999999999999999,0.02
+generic	Generic_SolidAxle	Tierod|Mass	n	1.633
+generic	Generic_SolidAxle	Tierod|Inertia	v	0.252,0.001,0.252
+generic	Generic_SolidAxle	Tierod|Radius	n	0.0070000000000000001
+generic	Generic_SolidAxle	Tierod|Location Knuckle	v	-0.074999999999999997,0.68000000000000005,-0.065000000000000002
+generic	Generic_SolidAxle	Draglink|Mass	n	0.46400000000000002
+generic	Generic_SolidAxle	Draglink|Inertia	v	0.0050000000000000001,0.0050000000000000001,0.001
+generic	Generic_SolidAxle	Draglink|Radius	n	0.0070000000000000001
+generic	Generic_SolidAxle	Draglink|Location Chassis	v	0.38500000000000001,0.45000000000000001,-0.02
+generic	Generic_SolidAxle	Draglink|Location Bell Crank	v	0,0.42499999999999999,-0.050000000000000003
+generic	Generic_SolidAxle	Bell Crank|Mass	n	0.218
+generic	Generic_SolidAxle	Bell Crank|Inertia	v	0.001,0.001,0.001
+generic	Generic_SolidAxle	Bell Crank|Radius	n	0.0070000000000000001
+generic	Generic_SolidAxle	Bell Crank|Location Tierod	v	-0.074999999999999997,0.32500000000000001,-0.065000000000000002
+generic	Generic_SolidAxle	Bell Crank|Location Axle	v	0,0.32500000000000001,-0.050000000000000003
+generic	Generic_SolidAxle	Spring|Location Chassis	v	-0.080000000000000002,0.56000000000000005,0.29999999999999999
+generic	Generic_SolidAxle	Spring|Location Axle	v	-0.065000000000000002,0.57499999999999996,-0.025000000000000001
+generic	Generic_SolidAxle	Spring|Free Length	n	0.39479999999999998
+generic	Generic_SolidAxle	Spring|Spring Coefficient	n	26706.200000000001
+generic	Generic_SolidAxle	Spring|Preload	n	0
+generic	Generic_SolidAxle	Shock|Location Chassis	v	-0.080000000000000002,0.56000000000000005,0.29999999999999999
+generic	Generic_SolidAxle	Shock|Location Axle	v	-0.065000000000000002,0.57499999999999996,-0.025000000000000001
+generic	Generic_SolidAxle	Shock|Damping Coefficient	n	22459
+generic	Generic_SolidAxle	Axle|Inertia	n	0.40000000000000002
+generic	Generic_HendricksonPRIMAXX	Name	s	Generic_HendricksonPRIMAXX
+generic	Generic_HendricksonPRIMAXX	Type	s	Suspension
+generic	Generic_HendricksonPRIMAXX	Template	s	HendricksonPRIMAXX
+generic	Generic_HendricksonPRIMAXX	Spindle|Mass	n	1.103
+generic	Generic_HendricksonPRIMAXX	Spindle|COM	v	0,0.91000000000000003,0
+generic	Generic_HendricksonPRIMAXX	Spindle|Inertia	v	5.5800000000000001e-05,2.7900000000000001e-05,5.5800000000000001e-05
+generic	Generic_HendricksonPRIMAXX	Spindle|Radius	n	0.080000000000000002
+generic	Generic_HendricksonPRIMAXX	Spindle|Width	n	0.040000000000000001
+generic	Generic_HendricksonPRIMAXX	Axle Housing|Mass	n	44.957999999999998
+generic	Generic_HendricksonPRIMAXX	Axle Housing|COM	v	0,0,0
+generic	Generic_HendricksonPRIMAXX	Axle Housing|Inertia	v	0.74399999999999999,0.044999999999999998,0.74399999999999999
+generic	Generic_HendricksonPRIMAXX	Axle Housing|Radius	n	0.029999999999999999
+generic	Generic_HendricksonPRIMAXX	Transverse Beam|Mass	n	1
+generic	Generic_HendricksonPRIMAXX	Transverse Beam|COM	v	-0.376,0,-0.19700000000000001
+generic	Generic_HendricksonPRIMAXX	Transverse Beam|Inertia	v	0.5,0.20000000000000001,0.5
+generic	Generic_HendricksonPRIMAXX	Transverse Beam|Radius	n	0.02
+generic	Generic_HendricksonPRIMAXX	Lower Beam|Mass	n	2.8919999999999999
+generic	Generic_HendricksonPRIMAXX	Lower Beam|COM	v	0,0.65000000000000002,0
+generic	Generic_HendricksonPRIMAXX	Lower Beam|Inertia	v	0.051400000000000001,0.051400000000000001,0.00036999999999999999
+generic	Generic_HendricksonPRIMAXX	Lower Beam|Radius	n	0.029999999999999999
+generic	Generic_HendricksonPRIMAXX	Lower Beam|Chassis Attachment Point	v	0.629,0.65000000000000002,-0
+generic	Generic_HendricksonPRIMAXX	Lower Beam|Axle Housing Attachment Point	v	-0,0.65000000000000002,-0.19700000000000001
+generic	Generic_HendricksonPRIMAXX	Lower Beam|Transverse Beam Attachment Point	v	-0.376,0.65000000000000002,-0.19700000000000001
+generic	Generic_HendricksonPRIMAXX	Torque Rod|Mass	n	1.446
+generic	Generic_HendricksonPRIMAXX	Torque Rod|COM	v	0,0.65000000000000002,0
+generic	Generic_HendricksonPRIMAXX	Torque Rod|Inertia	v	0.010999999999999999,0.010999999999999999,0.00014200000000000001
+generic	Generic_HendricksonPRIMAXX	Torque Rod|Radius	n	0.02
+generic	Generic_HendricksonPRIMAXX	Torque Rod|Chassis Attachment Point	v	0.629,0.65000000000000002,0.10000000000000001
+generic	Generic_HendricksonPRIMAXX	Torque Rod|Axle Housing Attachment Point	v	-0,0.65000000000000002,0.10000000000000001
+generic	Generic_HendricksonPRIMAXX	Knuckle|Mass	n	1.3560000000000001
+generic	Generic_HendricksonPRIMAXX	Knuckle|COM	v	-0.0060000000000000001,0.83399999999999996,0.014999999999999999
+generic	Generic_HendricksonPRIMAXX	Knuckle|Inertia	v	0.0025500000000000002,0.00134,0.0019599999999999999
+generic	Generic_HendricksonPRIMAXX	Knuckle|Radius	n	0.02
+generic	Generic_HendricksonPRIMAXX	Knuckle|Lower Attachment Point	v	0.0060000000000000001,0.84899999999999998,-0.060999999999999999
+generic	Generic_HendricksonPRIMAXX	Knuckle|Upper Attachment Point	v	-0.017999999999999999,0.81899999999999995,0.090999999999999998
+generic	Generic_HendricksonPRIMAXX	Tierod|Location Chassis	v	-0.090999999999999998,0.40000000000000002,-0.079000000000000001
+generic	Generic_HendricksonPRIMAXX	Tierod|Location Knuckle	v	-0.090999999999999998,0.82499999999999996,-0.079000000000000001
+generic	Generic_HendricksonPRIMAXX	Shock Axle Housing|Location Chassis	v	-0.10000000000000001,0.65000000000000002,0.14999999999999999
+generic	Generic_HendricksonPRIMAXX	Shock Axle Housing|Location Axle Housing	v	-0.10000000000000001,0.65000000000000002,-0.10000000000000001
+generic	Generic_HendricksonPRIMAXX	Shock Axle Housing|Free Length	n	0.39479999999999998
+generic	Generic_HendricksonPRIMAXX	Shock Axle Housing|Spring Coefficient	n	0
+generic	Generic_HendricksonPRIMAXX	Shock Axle Housing|Damping Coefficient	n	22459
+generic	Generic_HendricksonPRIMAXX	Shock Lower Beam|Location Chassis	v	-0.376,0.65000000000000002,0.14999999999999999
+generic	Generic_HendricksonPRIMAXX	Shock Lower Beam|Location Lower Beam	v	-0.376,0.65000000000000002,-0.19700000000000001
+generic	Generic_HendricksonPRIMAXX	Shock Lower Beam|Free Length	n	0.39479999999999998
+generic	Generic_HendricksonPRIMAXX	Shock Lower Beam|Spring Coefficient	n	267062
+generic	Generic_HendricksonPRIMAXX	Shock Lower Beam|Damping Coefficient	n	0
+generic	Generic_HendricksonPRIMAXX	Axle|Inertia	n	0.40000000000000002
