@@ -24,20 +24,20 @@ pub fn motor_num_turns(angle: f64) -> Option<i32> {
         .then_some(turns as i32)
 }
 
-/// ChLinkMotorRotation::GetMotorAngleWrapped of the multi-turn motor angle `angle` (rad). The C++ documentation gives the
-/// range [-pi, pi], which is the default here: `angle` less the nearest whole number of turns. The compiled
-/// `fmod(mrot, CH_2PI)` (ChLinkMotorRotation.h:53) lies in (-2 pi, 2 pi) with the sign of the angle (4.48 rad stays
+/// GetMotorAngleWrapped of ChLinkMotorRotation and of ChShaftsMotor for the multi-turn motor angle `angle` (rad). Both
+/// C++ classes document the range [-pi, pi], which is the default here: `angle` less the nearest whole number of turns,
+/// without rounding (an angle inside the range is returned as it is). The compiled `fmod(angle, CH_2PI)`
+/// (ChLinkMotorRotation.h:53, ChShaftsMotor.h:46) lies in (-2 pi, 2 pi) with the sign of the angle (4.48 rad stays
 /// 4.48); `compiled_quirks` returns it. None for an angle that is not finite.
 pub fn motor_angle_wrapped(angle: f64, compiled_quirks: bool) -> Option<f64> {
-    use std::f64::consts::{PI, TAU};
-    if !angle.is_finite() {
-        return None;
-    }
-    if compiled_quirks {
-        return Some(angle % TAU);
-    }
-    let wrapped = angle.rem_euclid(TAU);
-    Some(if wrapped > PI { wrapped - TAU } else { wrapped })
+    use std::f64::consts::TAU;
+    angle.is_finite().then(|| {
+        if compiled_quirks {
+            angle % TAU
+        } else {
+            crate::robot::motor::libm_remainder(angle, TAU)
+        }
+    })
 }
 
 /// The mate of the motor (its three position rows) and the state of the hidden angle variable.

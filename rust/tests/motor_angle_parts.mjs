@@ -16,6 +16,12 @@ for (const [, angle, turns, compiled] of rows) {
     const whole = (compiled - wrapped) / (2 * Math.PI);
     assert.ok(Math.abs(whole - Math.round(whole)) < 1e-12);
 }
+// An angle inside the range keeps every bit; the turn counts end with the C++ int.
+for (const angle of [-Math.PI, -1e-9, 0.3, Math.PI]) assert.equal((await motorAngleParts(module, angle)).wrapped, angle);
+for (const turns of [2 ** 31 - 1, -(2 ** 31)]) {
+    assert.equal((await motorAngleParts(module, (turns + 0.5) * 2 * Math.PI)).turns, turns);
+    await assert.rejects(motorAngleParts(module, (turns + Math.sign(turns) + 0.5) * 2 * Math.PI), RangeError);
+}
 for (const bad of [NaN, Infinity]) await assert.rejects(motorAngleParts(module, bad), RangeError);
 await assert.rejects(motorAngleParts(module, 2 * Math.PI * 3e9), RangeError);
 await assert.rejects(motorAngleParts(module, 1, { compiledQuirks: 1 }), RangeError);

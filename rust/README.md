@@ -12716,7 +12716,8 @@ angle over a turn) and `GetMotorAngleWrapped` (`joints::motor_angle_wrapped`) of
 angle is `angle`. The C++ documentation gives [-π, π] for the wrapped angle, but the compiled `fmod(mrot, 2π)` keeps the
 sign of the angle and reaches ±2π (4.48 rad stays 4.48). The default is the documented range; `compiledQuirks` gives the
 compiled value. `motor-angle-parts.sh` turns a ChLinkMotorRotationAngle through -9 to 9 rad and the
-[replay](tests/motor_angle_parts.rs) matches both getters exactly. `Spindle::type_string` and `Guide::type_string` are
+[replay](tests/motor_angle_parts.rs) matches both getters exactly. `drivenMotorState(id, {compiledQuirks})` gives the same
+two ranges for `ChShaftsMotor::GetMotorAngleWrapped`. `Spindle::type_string` and `Guide::type_string` are
 `GetSpindleTypeString` and `GetGuideTypeString`.
 
 ### Pulley link

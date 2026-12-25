@@ -10898,7 +10898,9 @@ function shaftApi(wasm, coupled) {
             check(Number.isFinite(phase) && Number.isFinite(rate) &&
                 wasm.shaft_drive_reference_set(index(id, counts.links), phase, rate));
         },
-        drivenMotorState(id) {
+        // wrapped lies in [-pi, pi] as ChShaftsMotor documents it; compiledQuirks gives the compiled fmod(angle, 2 pi).
+        drivenMotorState(id, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
             const size = wasm.shaft_drive_state(index(id, counts.links));
             check(size === 24);
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
@@ -10910,7 +10912,8 @@ function shaftApi(wasm, coupled) {
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
                 avoidDrift: !!avoid, command: [value, derivative], angle, speed, acceleration: tracked ? acceleration : null,
-                turns, wrapped, load, reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
+                turns, wrapped: compiledQuirks ? wasm.motor_angle_wrapped(angle, true) : wrapped, load,
+                reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
             };
         },
         // ChShaftsTorsionSpring, sampled before solving like a torque motor.
