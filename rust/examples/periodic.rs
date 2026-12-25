@@ -40,7 +40,7 @@ fn channel() -> System {
         eps_min_dis: 0.01,
         gravity: Vec3::ZERO,
         body_force: Vec3::new(2., 0., 0.),
-        free_surface_threshold: 0.8,
+        free_surface_threshold: 2.4,
         shifting: None,
         integrator: Integrator::Rk2,
         ..Config::from_description(&d, &props).unwrap()
