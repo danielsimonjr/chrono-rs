@@ -1,0 +1,28 @@
+0.29999999999999999,0.69999999999999996,1.8999999999999999
+{ 
+	"shape"	: 
+	{
+		"_version_N6chrono6sensor11ChNVDBShapeE"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gbox"	: 
+		{
+			"_version_ChBox"	: 0,
+			"_version_N6chrono8ChVolumeE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "BOX",
+			"lengths"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0.3,
+				"y"	: 0.7,
+				"z"	: 1.9
+			}
+		}
+	}
+}

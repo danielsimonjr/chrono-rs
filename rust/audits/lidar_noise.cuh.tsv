@@ -1,2 +1,2 @@
 name	line	rust	js	evidence
-cuda_lidar_noise_normal()	33	rust/src/lidar/noise.rs Noise	pointCloud noise	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_cloud.rs: portable draws replace cuRAND
+cuda_lidar_noise_normal()	33	rust/src/sensor/scan.rs lidar_noise	createImageFilters cloudNoise	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled lidar_noise.cu on 27 clouds with the portable normal numbers in place of cuRAND, within 1e-6 of the largest value plus the rounding of the arc cosine of the kernel.

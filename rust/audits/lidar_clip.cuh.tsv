@@ -1,2 +1,2 @@
 name	line	rust	js	evidence
-cuda_lidar_clip()	31	rust/src/lidar/cloud.rs	pointCloud clip	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_cloud.rs: intensity clip of ChFilterLidarIntensityClip
+cuda_lidar_clip()	31	rust/src/sensor/scan.rs clip	createImageFilters clipReturns	rust/tests/sensor_cuda.rs + rust/tests/sensor_cuda.mjs — The compiled lidar_clip.cu on 9 scans, one intensity at the threshold; every value is equal.

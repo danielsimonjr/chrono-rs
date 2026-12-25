@@ -3,7 +3,7 @@
 mod studio;
 #[path = "common/rays.rs"]
 mod table;
-use chrono_rs::rays::ColorPixel;
+use chrono_rs::rays::{schlick_phase, ColorPixel, Lighting, Reflectance};
 use studio::{camera, studios, studios_of, Studio};
 use table::turned;
 
@@ -47,6 +47,71 @@ fn undispatched_integrators_match_the_shaders() {
         .filter(|(a, b)| b.distance > 0. && a.color.norm() > 0.)
         .count();
     assert!(dark > 100 && shown == dark, "{dark} {shown}");
+}
+
+// SetSceneEpsilon(2.5): rays skip surfaces nearer than 2.5 m, so shadows and
+// reflections of near surfaces are missing.
+#[test]
+fn the_scene_epsilon_matches_the_shaders() {
+    let mut worlds = studios_of(include_str!("optix-epsilon.csv"));
+    assert_eq!(worlds[0].world.runs.len(), 2);
+    assert_eq!(replay(&worlds), 0);
+    assert_eq!(worlds[0].lighting.epsilon, 2.5);
+    // The default gives images outside the bound.
+    worlds[0].lighting.epsilon = Lighting::default().epsilon;
+    assert!(replay(&worlds) > 0);
+}
+
+// CameraVolumetricShader is empty without NanoVDB. A material of VDBVOL ends
+// the ray for every integrator, below a mirror and transparent too.
+#[test]
+fn materials_of_volumes_match_the_shaders() {
+    let worlds = studios_of(include_str!("optix-volume.csv"));
+    assert_eq!(worlds.iter().map(|s| s.world.runs.len()).sum::<usize>(), 5);
+    let materials = |s: &Studio| {
+        let all = s.world.scene.materials().iter();
+        all.filter(|m| m.reflectance == Reflectance::VdbVol).count()
+    };
+    assert_eq!(worlds.iter().map(materials).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(replay(&worlds), 0);
+    // The rays that end at a volume are dark, and their pixels keep the range.
+    let Studio { world, lighting } = &worlds[1];
+    let run = &world.runs[1];
+    let image = camera(run, 1).render(&world.scene, &run.shot, lighting, 1);
+    let dark = (image.unwrap().iter())
+        .filter(|p| p.distance > 0. && p.color.norm() + p.albedo.norm() + p.normal.norm() == 0.)
+        .count();
+    assert!(dark > 20, "{dark}");
+}
+
+// SchlickPhase in f32. The bound is the rounding of its operations.
+#[test]
+fn the_phase_function_matches_the_shader() {
+    let rows: Vec<[f64; 3]> = (include_str!("optix-phase.csv").lines())
+        .map(|line| {
+            let mut cells = line.split(',').map(|v| v.parse::<f32>().unwrap() as f64);
+            std::array::from_fn(|_| cells.next().unwrap())
+        })
+        .collect();
+    assert_eq!(rows.len(), 25);
+    let mut worst = 0_f64;
+    for [cosine, k, expected] in rows {
+        let (square, product) = (k * k, k * cosine);
+        let roundings = 5. + square / (1. - square) + 2. * product.abs() / (1. - product);
+        let error = (schlick_phase(cosine, k) / expected - 1.).abs();
+        assert!(
+            error <= 1.01 * roundings * 2_f64.powi(-24),
+            "{cosine} {k} {error:e}"
+        );
+        worst = worst.max(error);
+    }
+    println!("largest relative error {worst:.2e}");
+    // The part of all directions is one.
+    let n = 20000;
+    let sum: f64 = (0..n)
+        .map(|i| schlick_phase((2 * i + 1) as f64 / n as f64 - 1., 0.6))
+        .sum();
+    assert!((sum * 4. * std::f64::consts::PI / n as f64 - 1.).abs() < 1e-6);
 }
 
 // The largest error of each run, in units of the limit, and the rays that miss it.
