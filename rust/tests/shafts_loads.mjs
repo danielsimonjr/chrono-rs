@@ -35,6 +35,10 @@ for (const r of rows) {
         // The C++ getters return the values that were set: exact.
         assert.deepEqual(train.torsionSettings(id), { shafts: [a, b], stiffness: r[1], damping: r[2], rest: r[3] });
         assert.throws(() => train.elasticGearSettings(id, 1));
+        if (r[1] > 0) {
+            const quirk = train.addTorsion(a, b, r[1], r[2], r[3], { compiledQuirks: true });
+            assert.deepEqual(train.torsionSettings(quirk), train.torsionSettings(id));
+        }
         close(torque, r[10]);
         close(torque, r[11]);
         close(-torque, r[12]);

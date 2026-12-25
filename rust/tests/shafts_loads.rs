@@ -170,6 +170,11 @@ fn settings_read_back_as_the_compiled_getters() {
                 (s.shafts, s.stiffness, s.damping, s.rest),
                 ([0, 1], row[1], row[2], row[3])
             );
+            if let Some(compiled) =
+                Link::torsion_damper_compiled(0, 1, row[1], row[2], row[3], &shafts)
+            {
+                assert_eq!(compiled.torsion_settings(), Some(s));
+            }
             assert!(
                 link.compliant_gear_state(&shafts).is_none()
                     && ElasticGear::of_link(link, 1.).is_none()

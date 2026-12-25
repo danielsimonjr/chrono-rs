@@ -88,7 +88,7 @@ impl Link {
     }
 
     /// Evaluate the instantaneous loads at the supplied shaft state.
-    /// The shafts and coefficients of a torsion link; None for another link.
+    /// The shafts and coefficients of a torsion link, the compiled spring damper included; None for another link.
     pub fn torsion_settings(self) -> Option<TorsionSettings> {
         let (shafts, stiffness, damping, rest) = match self {
             Self::Torsion {
@@ -104,6 +104,17 @@ impl Link {
                 stiffness,
                 damping,
             } => ([a, b], stiffness, damping, 0.),
+            // The compiled spring damper of [Link::torsion_damper_compiled]: an elastic gear of ratio 1 and radius 1 m.
+            Self::CompliantGear {
+                a,
+                b,
+                ratio,
+                stiffness,
+                damping,
+                phase_a,
+                phase_b,
+                compiled_quirks: true,
+            } if ratio == 1. && phase_b == 0. => ([a, b], stiffness, damping, phase_a),
             _ => return None,
         };
         Some(TorsionSettings {
