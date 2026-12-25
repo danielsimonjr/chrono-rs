@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 
 const CSV: &str = include_str!("peri-defaults.csv");
 /// Relative tolerance of moduli, which take a few roundings.
-const TOL: f64 = 1e-11;
+const TOL: f64 = 1e-15;
 
 fn close(x: f64, y: f64) {
     assert!((x - y).abs() <= TOL * y.abs().max(1.), "{x} for {y}");

@@ -8,7 +8,7 @@ const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(process.argv[3] ?? new URL("peri-container.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = 1e-11;  // absolute, in m and m/s, as in peri_container.rs
+const TOLERANCE = 1e-13;  // absolute, in m and m/s, as in peri_container.rs
 assert.equal(rows.length, 2175);
 const select = (scene, step, kind) => rows.filter(r => r[0] === scene && r[1] === step && r[2] === kind)
     .map(r => r.slice(3));

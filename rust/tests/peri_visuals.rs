@@ -13,10 +13,10 @@ use chrono_rs::{
 const CSV: &str = include_str!("peri-visuals.csv");
 const DT: f64 = 1. / 256.;
 /// Absolute tolerance of positions (m), velocities (m/s) and colors.
-const TOL: f64 = 1e-11;
+const TOL: f64 = 2e-13;
 /// Relative tolerance of accelerations, forces and densities, which carry
 /// the scale 1e7 of a force over two volumes of 1e-3 m³.
-const RELATIVE: f64 = 1e-11;
+const RELATIVE: f64 = 1e-13;
 
 fn close(x: f64, y: f64, scale: f64, what: &str) {
     assert!((x - y).abs() <= RELATIVE * scale, "{what}: {x} for {y}");

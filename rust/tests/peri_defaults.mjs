@@ -9,7 +9,7 @@ const wasm = await WebAssembly.compile(await readFile(
 const csv = await readFile(process.argv[3] ?? new URL("peri-defaults.csv", import.meta.url), "utf8");
 const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(table.length, 68);
-const TOLERANCE = 1e-11;  // relative, as in peri_defaults.rs
+const TOLERANCE = 1e-15;  // relative, as in peri_defaults.rs
 let worst = 0;
 const near = (x, y) => {
     const error = Math.abs(x - y) / Math.max(Math.abs(y), 1);

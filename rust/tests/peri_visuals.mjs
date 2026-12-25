@@ -9,8 +9,8 @@ const wasm = await WebAssembly.compile(await readFile(
 const csv = await readFile(process.argv[3] ?? new URL("peri-visuals.csv", import.meta.url), "utf8");
 const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(table.length, 4328);
-const TOLERANCE = 1e-11;  // absolute for positions (m) and velocities (m/s), as in peri_visuals.rs
-const RELATIVE = 1e-11;  // relative to the scale of accelerations (1e3), densities (1e3) and force densities (1e7)
+const TOLERANCE = 2e-13;  // absolute for positions (m) and velocities (m/s), as in peri_visuals.rs
+const RELATIVE = 1e-13;  // relative to the scale of accelerations (1e3), densities (1e3) and force densities (1e7)
 const dt = 1 / 256;
 const index = new Map();
 for (const row of table) {

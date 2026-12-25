@@ -9,8 +9,10 @@ use chrono_rs::{
 
 const CSV: &str = include_str!("peri-container.csv");
 const DT: f64 = 1. / 256.;
-/// Absolute tolerance of positions (m), velocities (m/s) and forces (N).
-const TOL: f64 = 1e-11;
+/// Absolute tolerance of positions (m) and velocities (m/s).
+const TOL: f64 = 1e-13;
+/// Absolute tolerance of forces (N), which reach 150 N.
+const FORCE: f64 = 1e-11;
 
 fn rows() -> Vec<[f64; 11]> {
     CSV.lines()
@@ -108,7 +110,7 @@ fn system(scene: usize) -> System {
 fn counts_and_motion_match_the_compiled_container() {
     let rows = rows();
     assert_eq!(rows.len(), 2175);
-    let mut worst = 0f64;
+    let (mut worst, mut push) = (0f64, 0f64);
     for scene in 0..9 {
         let mut model = system(scene);
         // A liquid part keeps no bonds: its neighbors are the proximities
@@ -132,6 +134,13 @@ fn counts_and_motion_match_the_compiled_container() {
                 model.remove_node(0, 7, true).unwrap();
             }
             let mut broken = 0;
+            // F_peridyn after a step is the force at its start, without the
+            // bonds of an implicit matter, which are constraints.
+            let forces = match scene {
+                1 | 7 => vec![Vec3::ZERO; 18],
+                _ if step == 0 => vec![Vec3::ZERO; 18],
+                _ => model.response().forces.clone(),
+            };
             if step > 0 {
                 broken = model.step(DT, &[]).unwrap();
             }
@@ -165,10 +174,17 @@ fn counts_and_motion_match_the_compiled_container() {
                         "scene {scene} step {step} node {i}: {x} for {y}"
                     );
                 }
+                push = push.max((forces[i].x - row[7]).abs());
+                assert!(
+                    (forces[i].x - row[7]).abs() <= FORCE,
+                    "scene {scene} step {step} node {i}: force {} for {}",
+                    forces[i].x,
+                    row[7]
+                );
             }
         }
     }
-    println!("largest error {worst:e}");
+    println!("largest errors {worst:e} and {push:e} N");
 }
 
 #[test]
