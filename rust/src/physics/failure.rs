@@ -16,6 +16,8 @@ pub enum StepFailure {
     Mesh(usize),
     /// The system matrix with the implicit terms of the stiff loads is singular.
     SingularSystem,
+    /// The linear system of the finite element meshes and the bodies has more entries than a step may store.
+    StorageLimit,
     /// The selected solver needs a symmetric matrix, and stiff loads act beside limits or contacts.
     UnsupportedSolver,
     /// The solver refused its input. A row index counts the rows that the solver received.
@@ -39,6 +41,9 @@ impl std::fmt::Display for StepFailure {
             Self::Mesh(id) => write!(f, "finite element mesh {id} has no valid step"),
             Self::SingularSystem => {
                 f.write_str("the system matrix with the stiff loads is singular")
+            }
+            Self::StorageLimit => {
+                f.write_str("the linear system of the meshes and bodies is too large")
             }
             Self::UnsupportedSolver => f.write_str(
                 "the selected solver does not support limits or contacts beside stiff loads",

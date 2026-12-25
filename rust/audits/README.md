@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 101 | 2 | 111 | 52.4% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 710 | 559 | 2324 | 76.6% |
+| src/chrono/physics | 110 | 3593 | 698 | 559 | 2336 | 77.0% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 4799 | 4191 | 21875 | 82.0% |
+| **All folders** | 1528 | 30865 | 4787 | 4191 | 21887 | 82.1% |
 
 ## Entries by header
 
@@ -504,7 +504,7 @@ item or a test that never names the item.
 | [ChRandomParticlePosition.h](ChRandomParticlePosition.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 0 | 1 | 56 | 0 / 1 / 56 | 0 / 1 / 56 | 0 / 1 / 56 | 100.0% | 100.0% | 100.0% |
-| [ChAssembly.h](ChAssembly.h.tsv) | 110 | 37 | 24 | 49 | 35 / 24 / 51 | 35 / 24 / 51 | 37 / 24 / 49 | 59.3% | 59.3% | 57.0% |
+| [ChAssembly.h](ChAssembly.h.tsv) | 110 | 31 | 24 | 55 | 29 / 24 / 57 | 29 / 24 / 57 | 31 / 24 / 55 | 66.3% | 66.3% | 64.0% |
 | [ChBody.h](ChBody.h.tsv) | 92 | 1 | 12 | 79 | 1 / 12 / 79 | 1 / 14 / 77 | 1 / 14 / 77 | 98.8% | 98.7% | 98.7% |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 0 | 1 | 24 | 0 / 1 / 24 | 0 / 2 / 23 | 0 / 2 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 21 | 0 | 23 | 16 / 0 / 28 | 21 / 0 / 23 | 21 / 0 / 23 | 63.6% | 52.3% | 52.3% |
@@ -610,7 +610,7 @@ item or a test that never names the item.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 0 | 3 | 9 | 0 / 3 / 9 | 0 / 3 / 9 | 0 / 3 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 1 | 3 | 22 | 0 / 3 / 23 | 0 / 3 / 23 | 1 / 3 / 22 | 100.0% | 100.0% | 95.7% |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChSystem.h](ChSystem.h.tsv) | 194 | 71 | 22 | 101 | 62 / 22 / 110 | 66 / 22 / 106 | 70 / 22 / 102 | 64.0% | 61.6% | 59.3% |
+| [ChSystem.h](ChSystem.h.tsv) | 194 | 65 | 22 | 107 | 56 / 22 / 116 | 60 / 22 / 112 | 64 / 22 / 108 | 67.4% | 65.1% | 62.8% |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 3 | 2 | 5 | 0 / 2 / 8 | 3 / 4 / 3 | 3 / 4 / 3 | 100.0% | 50.0% | 50.0% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 3 | 5 | 18 | 2 / 5 / 19 | 2 / 5 / 19 | 3 / 5 / 18 | 90.5% | 90.5% | 85.7% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 4799 | 4191 | 21875 | 3881 / 4196 / 22788 | 4308 / 4220 / 22337 | 4467 / 4238 / 22160 | 85.4% | 83.8% | 83.2% |
+| **All reviewed declarations** | 30865 | 4787 | 4191 | 21887 | 3869 / 4196 / 22800 | 4296 / 4220 / 22349 | 4455 / 4238 / 22172 | 85.5% | 83.9% | 83.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

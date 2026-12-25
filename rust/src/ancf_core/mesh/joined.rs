@@ -2,9 +2,10 @@
 //! system descriptor that also holds the bodies, the shafts and their links. The mesh hands its part of that system
 //! to the step of the world and takes its part of the solution. The part is the system of
 //! [`Mesh::step_chrono_implicit`], so a mesh alone and a mesh in a world share one implementation.
-use super::{matrix, unit_quaternion, Element, Error, Link, Mesh, MeshNode, Pending, System};
+use super::{matrix, unit_quaternion, Element, Error, Link, Mesh, MeshNode, Pending};
 use crate::{
     basis::Basis3,
+    linear::CsrMatrix,
     math::{Quat, Vec3},
 };
 
@@ -40,8 +41,6 @@ pub(crate) struct JoinedStep {
     size: usize,
     dt: f64,
     pending: Pending,
-    /// Entries (row, column, value) of the matrix of the part.
-    pub entries: Vec<(usize, usize, f64)>,
     pub rhs: Vec<f64>,
 }
 
@@ -71,32 +70,24 @@ impl<E: Element> Mesh<E> {
         self.gravity = gravity;
     }
 
-    /// The part of this mesh in the step `dt` of a world with the recovery speed `recovery` (m/s) of the links.
-    pub(crate) fn begin_joined(&mut self, dt: f64, recovery: f64) -> Result<JoinedStep, Error> {
+    /// The part of this mesh and its matrix in the step `dt` of a world with the recovery speed `recovery` (m/s) of the links.
+    /// `SolveFailed` is a matrix above [`MAX_MATRIX_ENTRIES`](super::MAX_MATRIX_ENTRIES).
+    pub(crate) fn begin_joined(
+        &mut self,
+        dt: f64,
+        recovery: f64,
+    ) -> Result<(JoinedStep, CsrMatrix), Error> {
         let (offsets, size) = self.offsets();
         let step = self.prepare_implicit(&offsets, size, dt, true, recovery)?;
-        let System::Sparse {
-            offsets: starts,
-            columns,
-            values,
-            missed: false,
-        } = step.h
-        else {
-            return Err(Error::NumericalFailure);
-        };
-        let row = |i: usize| (starts[i]..starts[i + 1]).map(move |k| (i, k));
-        let entries = (0..step.rhs.len())
-            .flat_map(row)
-            .map(|(i, k)| (i, columns[k], values[k]))
-            .collect();
-        Ok(JoinedStep {
+        let matrix = step.h.into_csr().map_err(|_| Error::NumericalFailure)?;
+        let part = JoinedStep {
             offsets,
             size,
             dt,
             pending: step.pending,
-            entries,
             rhs: step.rhs,
-        })
+        };
+        Ok((part, matrix))
     }
 
     /// Move the mesh to the end of the step with its part `v` of the solution.

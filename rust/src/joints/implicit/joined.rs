@@ -8,7 +8,8 @@
 //! through its response `J_i K⁻¹ J_jᵀ`; one more solution with their impulses gives all velocities and multipliers.
 use super::{Stiffness, RESIDUAL};
 use crate::{
-    linear::{CsrMatrix, SparseLu},
+    linear::{CsrMatrix, LinearError, SparseLu},
+    physics::StepFailure,
     solver::Constraint,
 };
 use std::collections::BTreeSet;
@@ -19,6 +20,8 @@ const MAX_FACTOR_ENTRIES: usize = if cfg!(target_arch = "wasm32") {
 } else {
     1 << 27
 };
+/// Most stored entries of the system itself, those of the meshes and of the rows together.
+const MAX_MATRIX_ENTRIES: usize = crate::ancf_core::MAX_MATRIX_ENTRIES;
 /// Most stored entries of the responses of the rows that stay for the solver of the world.
 const MAX_RESPONSE_ENTRIES: usize = if cfg!(target_arch = "wasm32") {
     1 << 20
@@ -45,8 +48,8 @@ pub(crate) struct WorldRow {
 /// The unknowns of the meshes in the system of the step.
 #[derive(Default)]
 pub(crate) struct Block {
-    /// Entries (row, column, value) between the unknowns of the block.
-    pub entries: Vec<(usize, usize, f64)>,
+    /// The matrix of each mesh with its first unknown, in order: together they cover all unknowns.
+    pub matrices: Vec<(usize, CsrMatrix)>,
     pub rhs: Vec<f64>,
     pub rows: Vec<WorldRow>,
 }
@@ -107,19 +110,23 @@ fn largest(v: &[f64]) -> f64 {
 }
 
 impl Factored {
+    /// Factor `shifted`, which is `matrix` with the compliance of the redundant rows, or `matrix` itself. A failure
+    /// returns the matrix.
     fn new(
-        size: usize,
+        matrix: CsrMatrix,
+        shifted: Option<CsrMatrix>,
         first_row: usize,
-        entries: &[(usize, usize, f64)],
         compliance: Vec<f64>,
-    ) -> Option<Self> {
-        let matrix = CsrMatrix::from_triplets(size, entries.iter().copied()).ok()?;
-        let soft = (0..).zip(&compliance).filter(|(_, &c)| c != 0.);
-        let shifted = soft.map(|(i, &c)| (first_row + i, first_row + i, -c));
-        let factors = CsrMatrix::from_triplets(size, entries.iter().copied().chain(shifted))
-            .and_then(|m| m.factor_lu_ordered(MAX_FACTOR_ENTRIES))
-            .ok()?;
-        Some(Self {
+    ) -> Result<Self, (LinearError, CsrMatrix)> {
+        let factors = shifted
+            .as_ref()
+            .unwrap_or(&matrix)
+            .factor_lu_ordered(MAX_FACTOR_ENTRIES);
+        let factors = match factors {
+            Ok(factors) => factors,
+            Err(error) => return Err((error, matrix)),
+        };
+        Ok(Self {
             matrix,
             factors,
             first_row,
@@ -184,7 +191,12 @@ impl Joined {
         (inverse, free): (&[f64], &mut [f64]),
         constraints: &[Constraint],
         scalar: usize,
-    ) -> Option<Self> {
+    ) -> Result<Self, StepFailure> {
+        const SINGULAR: StepFailure = StepFailure::SingularSystem;
+        let failure = |e: LinearError| match e {
+            LinearError::StorageLimit => StepFailure::StorageLimit,
+            _ => SINGULAR,
+        };
         let mut slot = vec![NONE; free.len()];
         let mut size = 0;
         for (i, s) in slot.iter_mut().enumerate() {
@@ -213,28 +225,9 @@ impl Joined {
         for (&i, &v) in stiffness.momentum.iter().filter(|(&i, _)| slot[i] != NONE) {
             rhs[slot[i]] += v;
         }
-        let at = |i: usize| slot[first + i];
-        entries.extend(block.entries.iter().map(|&(i, j, v)| (at(i), at(j), v)));
-        for (i, v) in block.rhs.iter().enumerate() {
-            rhs[at(i)] = *v;
-        }
-        let mut mobility = Vec::with_capacity(removed.len());
-        let diagonal: Vec<f64> = {
-            let mut d = vec![0.; size];
-            for &(i, j, v) in entries.iter().filter(|e| e.0 == e.1) {
-                debug_assert_eq!(i, j);
-                d[i] += v;
-            }
-            d
-        };
-        let moved = |row: &Constraint| -> f64 {
-            let live = row.jacobian().iter().filter(|e| slot[e.0] != NONE);
-            live.map(|&(i, x)| match diagonal[slot[i]].abs() {
-                0. => 0.,
-                d => x * x / d,
-            })
-            .sum()
-        };
+        // The unknowns of the meshes are all free, so they stay together after those of the world.
+        let base = size - block.rhs.len();
+        rhs[base..size].copy_from_slice(&block.rhs);
         for (k, &i) in removed.iter().enumerate() {
             let row = &constraints[i];
             for &(j, x) in row.jacobian() {
@@ -247,19 +240,45 @@ impl Joined {
                 entries.push((size + k, size + k, -row.compliance));
             }
             rhs[size + k] = -row.bias;
-            mobility.push(moved(row));
         }
         let total = rhs.len();
-        let direct = Factored::new(total, size, &entries, vec![0.; removed.len()])
-            .and_then(|f| f.solve(&rhs).map(|x| (f, x)));
+        let blocks: Vec<(usize, &CsrMatrix)> =
+            block.matrices.iter().map(|(i, m)| (base + i, m)).collect();
+        let matrix = CsrMatrix::bordered(total, &blocks, entries.clone(), MAX_MATRIX_ENTRIES)
+            .map_err(failure)?;
+        let diagonal = matrix.diagonal(size);
+        let moved = |row: &Constraint| -> f64 {
+            let live = row.jacobian().iter().filter(|e| slot[e.0] != NONE);
+            live.map(|&(i, x)| match diagonal[slot[i]].abs() {
+                0. => 0.,
+                d => x * x / d,
+            })
+            .sum()
+        };
+        let none = vec![0.; removed.len()];
+        let direct = Factored::new(matrix, None, size, none).map_err(|(e, m)| (failure(e), m));
+        let direct = match direct {
+            Ok(f) => match f.solve(&rhs) {
+                Some(x) => Ok((f, x)),
+                None => Err(f.matrix),
+            },
+            Err((StepFailure::StorageLimit, _)) => return Err(StepFailure::StorageLimit),
+            Err((_, matrix)) => Err(matrix),
+        };
         let (system, solution) = match direct {
-            Some(found) => found,
+            Ok(found) => found,
             // Rows that repeat each other, such as those of a closed loop of hinges, have a velocity but no unique
             // multipliers. Rows that contradict each other have no solution.
-            None => {
-                let soft = mobility.iter().map(|m| PROXIMAL * m.max(f64::MIN_POSITIVE));
-                let f = Factored::new(total, size, &entries, soft.collect())?;
-                let x = f.solve(&rhs)?;
+            Err(matrix) => {
+                let soft: Vec<f64> = removed
+                    .iter()
+                    .map(|&i| PROXIMAL * moved(&constraints[i]).max(f64::MIN_POSITIVE))
+                    .collect();
+                entries.extend((size..).zip(&soft).map(|(i, &c)| (i, i, -c)));
+                let shifted = CsrMatrix::bordered(total, &blocks, entries, MAX_MATRIX_ENTRIES);
+                let f = Factored::new(matrix, Some(shifted.map_err(failure)?), size, soft)
+                    .map_err(|(e, _)| failure(e))?;
+                let x = f.solve(&rhs).ok_or(SINGULAR)?;
                 (f, x)
             }
         };
@@ -267,9 +286,9 @@ impl Joined {
             *v = solution[s];
         }
         for (k, &i) in removed.iter().enumerate() {
-            let residual = constraints[i].residual(free, -solution[size + k]).ok()?;
-            if residual.abs() > RESIDUAL {
-                return None;
+            let residual = constraints[i].residual(free, -solution[size + k]);
+            if residual.map_err(|_| SINGULAR)?.abs() > RESIDUAL {
+                return Err(SINGULAR);
             }
         }
         // The solver of the world needs the velocity of the degrees of freedom of its rows only.
@@ -280,7 +299,7 @@ impl Joined {
             .filter(|&i| slot[i] != NONE)
             .collect();
         if used.len().saturating_mul(kept.len()) > MAX_RESPONSE_ENTRIES {
-            return None;
+            return Err(StepFailure::StorageLimit);
         }
         let mut rows = Vec::with_capacity(kept.len());
         for &i in &kept {
@@ -292,7 +311,7 @@ impl Joined {
             let response = if largest(&load) == 0. {
                 load.clone()
             } else {
-                system.solve(&load)?
+                system.solve(&load).ok_or(SINGULAR)?
             };
             let schur: f64 = load.iter().zip(&response).map(|(j, x)| j * x).sum();
             let mut next = row.clone();
@@ -301,15 +320,14 @@ impl Joined {
                 let column = used.iter().map(|&j| (j, response[slot[j]]));
                 next.set_response(column.filter(|e| e.1 != 0.).collect(), schur);
             } else {
-                next = row.held(
-                    row.residual(free, 0.).ok()?,
-                    moved(row).max(1e-300),
-                    RESIDUAL,
-                )?;
+                let residual = row.residual(free, 0.).map_err(|_| SINGULAR)?;
+                next = row
+                    .held(residual, moved(row).max(1e-300), RESIDUAL)
+                    .ok_or(SINGULAR)?;
             }
             rows.push(next);
         }
-        Some(Self {
+        Ok(Self {
             rows,
             scalar: kept.iter().filter(|&&i| i < scalar).count(),
             kept,

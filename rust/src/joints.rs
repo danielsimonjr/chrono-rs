@@ -1185,17 +1185,14 @@ pub(crate) fn project_stiff(
     // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. The solver of the world then
     // finds the impulses of the limits and contacts only.
     let mut joined = match (stiffness, block) {
-        (Some(stiffness), Some(block)) => Some(
-            implicit::Joined::new(
-                stiffness,
-                block,
-                shaft_end.0,
-                (&inv, &mut free),
-                &constraints,
-                contact_start,
-            )
-            .ok_or(StepFailure::SingularSystem)?,
-        ),
+        (Some(stiffness), Some(block)) => Some(implicit::Joined::new(
+            stiffness,
+            block,
+            shaft_end.0,
+            (&inv, &mut free),
+            &constraints,
+            contact_start,
+        )?),
         _ => None,
     };
     let mut reduced = match stiffness.filter(|_| block.is_none()) {

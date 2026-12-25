@@ -8,7 +8,7 @@ Clear()	55	rust/src/physics/remove.rs System::clear	clear	rust/tests/core_remove
 AddBody()	62	rust/src/physics.rs System::add_body	createSystem world.addBody	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Returns the index.
 AddShaft()	65	rust/src/physics/shafts.rs System::add_shaft	addShaft	rust/tests/core_system_shafts.rs + rust/tests/core_system_shafts.mjs — Four shafts against the compiled ChSystemNSC.
 AddLink()	68	rust/src/physics.rs System::add_link	createSystem world.addRevolute	rust/tests/body_applied.rs + rust/tests/lock_revolute.mjs — One JS function per joint type.
-AddMesh()	72	missing	missing	missing
+AddMesh()	72	rust/src/physics/fea_mesh.rs System::add_mesh	addMesh	rust/tests/system_mesh.rs + rust/tests/system_mesh.mjs — The tables fea-mixed-step and fea-mixed-mate with their body in the system, 11720 samples each; system_mesh_beam.rs restarts 60 steps of beams on bodies. The mesh is moved into the system; one above the limits is refused.
 AddOtherPhysicsItem()	76	missing	missing	missing
 Add()	83	missing	missing	missing
 AddBatch()	88	missing	missing	missing
@@ -16,24 +16,24 @@ FlushBatch()	92	missing	missing	missing
 RemoveBody()	100	rust/src/physics/remove.rs System::remove_body	removeBody	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The index stays reserved; a body that an item of the system uses is refused.
 RemoveShaft()	102	rust/src/physics/shafts.rs System::remove_shaft	removeShaft	rust/tests/core_system_shafts.rs + rust/tests/core_system_shafts.mjs — Step 17 against the compiled system; a shaft that a shaft item uses is refused.
 RemoveLink()	104	rust/src/physics/remove.rs System::remove_joint, remove_spring, remove_torsion	removeJoint, removeSpring, removeTorsion	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — One function per kind of link.
-RemoveMesh()	107	missing	missing	missing
+RemoveMesh()	107	rust/src/physics/fea_mesh.rs System::remove_mesh	removeMesh	rust/tests/system_mesh.rs + rust/tests/system_mesh.mjs — The index stays reserved; a mesh that a link uses is refused, as the C++ would leave the link with a node outside the system.
 RemoveOtherPhysicsItem()	110	missing	missing	missing
 Remove()	112	missing	missing	missing
 RemoveAllBodies()	115	rust/src/physics/remove.rs System::remove_all_bodies	removeAllBodies	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a link uses a body.
 RemoveAllShafts()	117	rust/src/physics/shafts.rs System::remove_all_shafts	removeAllShafts	rust/tests/core_system_shafts.rs + rust/tests/core_system_shafts.mjs — Step 33 against the compiled system, with the shaft items.
 RemoveAllLinks()	119	rust/src/physics/remove.rs System::remove_all_links	removeAllLinks	rust/tests/core_remove_all.rs + rust/tests/core_remove_all.mjs — Counts and states against the compiled ChSystemNSC; refused while a load reads a joint.
-RemoveAllMeshes()	122	missing	missing	missing
+RemoveAllMeshes()	122	rust/src/physics/fea_mesh.rs System::remove_all_meshes	removeAllMeshes	rust/tests/system_mesh.rs + rust/tests/system_mesh.mjs — Every mesh goes, with the links to its nodes; the system steps on.
 RemoveAllOtherPhysicsItems()	125	missing	missing	missing
 GetBodies()	128	rust/src/physics/remove.rs System::body_list, rust/src/physics.rs System::bodies	bodyList	rust/tests/core_remove_index.rs + rust/tests/core_remove_index.mjs — The indices of the bodies in the order of the C++ list; System::bodies keeps a placeholder for a removed body.
 GetShafts()	130	rust/src/physics/shafts.rs System::shaft_ids	shaftIds	rust/tests/core_system_shafts.rs + rust/tests/core_system_shafts.mjs — The indices of the shafts that were not removed.
 GetLinks()	132	missing	missing	missing
-GetMeshes()	135	missing	missing	missing
+GetMeshes()	135	rust/src/physics/fea_mesh.rs System::mesh_ids	meshIds	rust/tests/system_mesh.rs + rust/tests/system_mesh.mjs — The indices of the meshes that were not removed, in the order of addition.
 GetOtherPhysicsItems()	138	missing	missing	missing
 SearchBody()	141	rust/src/physics.rs System::search_body	searchBody	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs
 SearchBodyID()	143	rust/src/physics.rs System::search_body_id	searchBodyId	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs
 SearchShaft()	145	rust/src/physics/shafts.rs System::search_shaft	searchShaft	rust/tests/core_system_shafts.rs + rust/tests/core_system_shafts.mjs — Shafts found by name before and after the removals.
 SearchLink()	147	missing	missing	missing
-SearchMesh()	150	missing	missing	missing
+SearchMesh()	150	rust/src/physics/fea_mesh.rs System::search_mesh	searchMesh	rust/tests/system_mesh.rs + rust/tests/system_mesh.mjs — The first mesh with the name; none for an unknown name.
 SearchOtherPhysicsItem()	153	missing	missing	missing
 SearchMarker()	155	rust/src/physics/marker.rs System::search_marker	world.searchMarker	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — ChAssembly::SearchMarker(name) over the markers of every body.
 SearchMarker()	157	rust/src/physics/marker.rs System::search_marker_id	world.searchMarkerId	rust/tests/core_marker_force.rs + rust/tests/core_marker_force.mjs — ChAssembly::SearchMarker(id) by ChObj identifier.
@@ -48,7 +48,7 @@ GetNumShaftsFixed()	182	rust/src/physics/remove.rs System::shaft_counts ShaftCou
 GetNumShaftsTotal()	185	rust/src/physics/remove.rs System::shaft_counts ShaftCounts::total	shaftCounts	rust/tests/core_system_shafts.rs + rust/tests/core_system_shafts.mjs + rust/tests/core_system_settings.rs — 3, 2 and 0 active shafts and 1 fixed shaft against the compiled system; 0 without shafts, also under the quirk (core_system_settings).
 GetNumLinks()	188	rust/src/physics/remove.rs System::link_count	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — Joints, springs and torsion links.
 GetNumLinksActive()	191	missing	missing	missing
-GetNumMeshes()	194	missing	missing	missing
+GetNumMeshes()	194	rust/src/physics/fea_mesh.rs System::mesh_count	meshIds	rust/tests/system_mesh.rs + rust/tests/system_mesh.mjs — The number of meshes that were not removed; in JavaScript the length of meshIds.
 GetNumOtherPhysicsItems()	197	missing	missing	missing
 GetNumOtherPhysicsItemsActive()	200	missing	missing	missing
 GetNumCoordsPosLevel()	205	rust/src/timestepper/state.rs StateLayout::position_size	createStateLayout().positionSize	rust/tests/core_state.rs + rust/tests/core_state.mjs — Explicit coordinate widths for additive and rigid-body blocks.

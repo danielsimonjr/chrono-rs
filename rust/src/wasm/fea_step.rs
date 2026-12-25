@@ -13,12 +13,20 @@
 //! velocity, angular velocity in the node frame: 7 + 6), 4 xyzDDD (12 + 12). An ANCF layer is thickness, angle,
 //! density, Young's modulus, Poisson's ratio (5 values); a Reissner layer adds the shear factor, the torque factor
 //! and the Rayleigh damping `beta` (8 values). The shells of one mesh hold at most 1024 layers together.
-use super::geometry::{DATA, INPUT};
+use super::{
+    geometry::{DATA, INPUT},
+    WORLD,
+};
 use crate::{
     ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
+    beam::{
+        ancf::CableSection,
+        euler::{EulerBeam, MemberSection, Section, Shape},
+        Section as Placement,
+    },
     beam_ancf, beam_ancf_3243, beam_ancf_3333,
-    fea::step::{AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
-    math::{Quat, Vec3},
+    fea::step::{AncfCable, AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
+    math::{Frame, Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
     shell_ancf, shell_ancf_3833, shell_reissner,
     tetra::Rayleigh,
@@ -37,14 +45,42 @@ thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
     static LAYERS: Cell<usize> = const { Cell::new(0) };
     static TABLE_POINTS: Cell<usize> = const { Cell::new(0) };
+    /// The mesh of the system that the calls for a finished mesh read and load; `None` for the mesh of `fea_step_new`.
+    static TARGET: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Index, layers and table points of each mesh that `system_mesh_add` moved to the system.
+    static MOVED: RefCell<Vec<(usize, usize, usize)>> = const { RefCell::new(Vec::new()) };
     /// The table points of each `ChLoadNodeXYZBodyBushing` by load id, for the budget of its copies.
     static LOAD_POINTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Layers and table points of the meshes that the system holds.
+fn moved() -> (usize, usize) {
+    WORLD.with_borrow(|world| {
+        MOVED.with_borrow(|list| {
+            let held = list.iter().filter(|m| world.mesh(m.0).is_some());
+            held.fold((0, 0), |(l, p), m| (l + m.1, p + m.2))
+        })
+    })
+}
+
+/// Move the mesh of `fea_step_new` to the system of the instance: its index there. The mesh stays here when the
+/// system refuses it.
+pub(super) fn move_to_system() -> Option<usize> {
+    let mesh = MESH.with_borrow(|slot| slot.clone())?;
+    let id = WORLD.with_borrow_mut(|world| world.add_mesh(mesh))?;
+    MESH.with_borrow_mut(|slot| *slot = None);
+    MOVED.with_borrow_mut(|list| {
+        list.retain(|m| m.0 != id);
+        list.push((id, LAYERS.take(), TABLE_POINTS.take()));
+    });
+    LOAD_POINTS.with_borrow_mut(Vec::clear);
+    Some(id)
 }
 
 /// Add the element built by `add` if its `count` layers fit in the budget of the mesh.
 fn add_layered(count: usize, add: impl FnOnce() -> Result<usize, i32>) -> Result<usize, i32> {
     let used = LAYERS.get();
-    if used + count > MAX_TOTAL_LAYERS {
+    if used + moved().0 + count > MAX_TOTAL_LAYERS {
         return Err(-code(Error::InvalidInput));
     }
     let id = add()?;
@@ -91,6 +127,32 @@ fn with_mesh<T>(f: impl FnOnce(&mut Mesh) -> Result<T, Error>) -> Result<T, i32>
     })
 }
 
+/// [`with_mesh`] on the mesh that `fea_step_select` names.
+fn with_target<T>(f: impl FnOnce(&mut Mesh) -> Result<T, Error>) -> Result<T, i32> {
+    match TARGET.get() {
+        None => with_mesh(f),
+        Some(id) => WORLD.with_borrow_mut(|world| match world.mesh_mut(id) {
+            Some(mesh) => f(mesh).map_err(|e| -code(e)),
+            None => Err(-code(Error::InvalidInput)),
+        }),
+    }
+}
+
+/// Choose the mesh of the calls that read a finished mesh or set its state and loads: the mesh `mesh` of the system, or
+/// the mesh of `fea_step_new` for -1. False, with the choice unchanged, for a mesh that the system does not hold.
+#[no_mangle]
+pub extern "C" fn fea_step_select(mesh: i32) -> bool {
+    let target = usize::try_from(mesh).ok();
+    let known = match target {
+        None => mesh == -1,
+        Some(id) => WORLD.with_borrow(|world| world.mesh(id).is_some()),
+    };
+    if known {
+        TARGET.set(target);
+    }
+    known
+}
+
 fn id_result(r: Result<usize, i32>) -> i32 {
     match r {
         Ok(id) => i32::try_from(id).unwrap_or(-code(Error::InvalidInput)),
@@ -133,6 +195,7 @@ pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
     match Mesh::new_mixed([gx, gy, gz]) {
         Ok(mesh) => {
             MESH.with_borrow_mut(|slot| *slot = Some(mesh));
+            TARGET.set(None);
             LAYERS.set(0);
             TABLE_POINTS.set(0);
             LOAD_POINTS.with_borrow_mut(Vec::clear);
@@ -198,7 +261,7 @@ pub extern "C" fn fea_step_load(
     ty: f64,
     tz: f64,
 ) -> bool {
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         let id = index(node);
         let rotates = mesh.node(id).ok_or(Error::InvalidInput)?.0.len() == 7;
         let finite = [fx, fy, fz, tx, ty, tz].iter().all(|a| a.is_finite());
@@ -261,6 +324,111 @@ pub extern "C" fn fea_step_bar(
         let bar = AxialBar::new(reference, area, density, young, damping)?;
         mesh.add_element(&ids, Element::Bar(Box::new(bar)))
     }))
+}
+
+/// A `ChElementCableANCF` of a round section (diameter m, density kg/m³, Young's modulus Pa) between two xyzD nodes at
+/// their current state; `alpha` is the strain-rate damping of `SetAlphaDamp` (s).
+#[no_mangle]
+pub extern "C" fn fea_step_cable(
+    a: u32,
+    b: u32,
+    diameter: f64,
+    density: f64,
+    young: f64,
+    alpha: f64,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        let ids = [a, b].map(index);
+        let x = mesh.gather(&ids)?;
+        if x.len() != 12 || !(diameter > 0. && diameter.is_finite() && alpha.is_finite()) {
+            return Err(Error::InvalidInput);
+        }
+        let q = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
+        let section = CableSection {
+            density,
+            young,
+            alpha,
+            ..CableSection::with_diameter(diameter)
+        };
+        let cable = AncfCable::new(&section, q)?;
+        mesh.add_element(&ids, Element::Cable(Box::new(cable)))
+    }))
+}
+
+/// A `ChElementBeamEuler` between two xyzrot nodes at their current state, as `ChBuilderBeamEuler` sets it up with the
+/// section direction `up`. The section is a `ChBeamSectionEulerSimple`: round with the diameter `width_y` when `width_z`
+/// is zero, else a rectangle (m), with density (kg/m³), Young's and shear moduli (Pa) and Rayleigh damping.
+#[no_mangle]
+pub extern "C" fn fea_step_euler_beam(
+    a: u32,
+    b: u32,
+    ux: f64,
+    uy: f64,
+    uz: f64,
+    width_y: f64,
+    width_z: f64,
+    density: f64,
+    young: f64,
+    shear: f64,
+    alpha: f64,
+    beta: f64,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        let ids = [a, b].map(index);
+        let x = mesh.gather(&ids)?;
+        if x.len() != 14 {
+            return Err(Error::InvalidInput);
+        }
+        let frame = |x: &[f64]| {
+            Frame::new(
+                Vec3::new(x[0], x[1], x[2]),
+                Quat::new(x[3], x[4], x[5], x[6]),
+            )
+        };
+        let section = Section {
+            shape: if width_z == 0. {
+                Shape::Circular { diameter: width_y }
+            } else {
+                Shape::Rectangular { width_y, width_z }
+            },
+            density,
+            young,
+            shear,
+            alpha,
+            beta,
+        };
+        let section = MemberSection::Homogeneous(section, Placement::default());
+        let nodes = [frame(&x), frame(&x[7..])];
+        let beam = EulerBeam::new(nodes, Vec3::new(ux, uy, uz), section)?;
+        mesh.add_element(&ids, Element::Euler(Box::new(beam)))
+    }))
+}
+
+/// Set the position-level, velocity-level and acceleration-level coordinates of a node from the input
+/// (`NodeIntStateScatter` and `NodeIntStateScatterAcceleration`).
+#[no_mangle]
+pub extern "C" fn fea_step_set_state(node: u32) -> bool {
+    let values = input();
+    with_target(|mesh| {
+        let (x, v) = mesh.node(index(node)).ok_or(Error::InvalidInput)?;
+        let (np, nv) = (x.len(), v.len());
+        if values.len() != np + 2 * nv {
+            return Err(Error::InvalidInput);
+        }
+        let (x, rest) = values.split_at(np);
+        mesh.set_node_state(index(node), x, &rest[..nv], &rest[nv..])
+    })
+    .is_ok()
+}
+
+/// The accelerations of a node in the last step, in velocity coordinates.
+#[no_mangle]
+pub extern "C" fn fea_step_acceleration(node: u32) -> usize {
+    with_target(|mesh| {
+        let a = mesh.node_acceleration(index(node));
+        Ok(publish(a.ok_or(Error::InvalidInput)?))
+    })
+    .unwrap_or(0)
 }
 
 /// A `ChElementShellANCF_3423` on four xyzD nodes, with `layer_count` ANCF layers in the input.
@@ -509,7 +677,6 @@ const MAX_TOTAL_TABLE_POINTS: usize = 1 << 18;
 #[no_mangle]
 pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) -> i32 {
     use crate::functions::Interpolator;
-    use crate::math::{Frame, Quat, Vec3};
     let v = input();
     id_result(with_mesh(|mesh| {
         let bad = Error::InvalidInput;
@@ -552,7 +719,7 @@ pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) ->
             }
         }
         let points = (v.len() - at_points) / 2;
-        if at != v.len() || TABLE_POINTS.get() + points > MAX_TOTAL_TABLE_POINTS {
+        if at != v.len() || TABLE_POINTS.get() + moved().1 + points > MAX_TOTAL_TABLE_POINTS {
             return Err(bad);
         }
         let id = mesh.add_node_xyz_body_bushing(
@@ -610,7 +777,7 @@ pub extern "C" fn fea_step_body_bushing(node: u32, body: u32, kind: u32) -> i32 
 /// `GetForce` and `GetTorque` of a node-to-body load at the start of the last step (six values).
 #[no_mangle]
 pub extern "C" fn fea_step_body_load_output(load: u32) -> usize {
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         let (f, t) = mesh
             .body_load_output(index(load))
             .ok_or(Error::InvalidInput)?;
@@ -654,7 +821,7 @@ pub extern "C" fn fea_step_copy_body_load(load: u32) -> i32 {
             .map_or(0, |&(_, p)| p)
     });
     id_result(with_mesh(|mesh| {
-        if TABLE_POINTS.get() + points > MAX_TOTAL_TABLE_POINTS {
+        if TABLE_POINTS.get() + moved().1 + points > MAX_TOTAL_TABLE_POINTS {
             return Err(Error::InvalidInput);
         }
         let id = mesh.copy_body_load(source)?;
@@ -732,7 +899,7 @@ pub extern "C" fn fea_step_node_cloud(radius: f64) -> i32 {
 /// normal from the surface to the box, the distance, the effective radius and the force on the box.
 #[no_mangle]
 pub extern "C" fn fea_step_contacts() -> usize {
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         Ok(publish(mesh.contacts().iter().flat_map(|c| {
             [c.cloud as f64, c.node as f64, c.contact_box as f64]
                 .into_iter()
@@ -749,7 +916,7 @@ pub extern "C" fn fea_step_contacts() -> usize {
 /// The contact force and torque of a rotation node after the last step (six values, world axes).
 #[no_mangle]
 pub extern "C" fn fea_step_contact_force(node: u32) -> usize {
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         let (f, t) = mesh.contact_force(index(node)).ok_or(Error::InvalidInput)?;
         Ok(publish(f.into_iter().chain(t)))
     })
@@ -822,7 +989,7 @@ pub extern "C" fn fea_step_compiled_quirks(on: u32) -> bool {
     if on > 1 {
         return false;
     }
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         mesh.set_compiled_quirks(on == 1);
         Ok(true)
     })
@@ -838,7 +1005,7 @@ pub extern "C" fn fea_step_step(dt: f64) -> bool {
 /// The time, then the position-level and velocity-level coordinates of a node.
 #[no_mangle]
 pub extern "C" fn fea_step_state(node: u32) -> usize {
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         let (x, v) = mesh.node(index(node)).ok_or(Error::InvalidInput)?;
         Ok(publish(
             std::iter::once(mesh.time())
@@ -852,14 +1019,14 @@ pub extern "C" fn fea_step_state(node: u32) -> usize {
 /// The generalized forces of the free coordinates at the current state (`Mesh::residual_forces`), node after node.
 #[no_mangle]
 pub extern "C" fn fea_step_residual() -> usize {
-    with_mesh(|mesh| Ok(publish(mesh.residual_forces()?))).unwrap_or(0)
+    with_target(|mesh| Ok(publish(mesh.residual_forces()?))).unwrap_or(0)
 }
 
 /// `GetReactionOnNode` of a link after the last step (three values): the force in the link frame of a frame link,
 /// the torque of a slope link.
 #[no_mangle]
 pub extern "C" fn fea_step_reaction(link: u32) -> usize {
-    with_mesh(|mesh| {
+    with_target(|mesh| {
         let r = mesh
             .reaction_on_node(index(link))
             .ok_or(Error::InvalidInput)?;

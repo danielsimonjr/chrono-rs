@@ -8,7 +8,7 @@
 //! body does; an index never names another mesh. Units: m, kg, s, N.
 use super::{object::ObjectInfo, Body, Error, StepFailure, System};
 use crate::{
-    ancf_core::{BodyPose, JoinedStep, Link, MAX_UNKNOWNS},
+    ancf_core::{BodyPose, JoinedStep, Link, MAX_ELEMENTS, MAX_MATRIX_ENTRIES, MAX_UNKNOWNS},
     fea::step::Mesh,
     joints::implicit::{Block, BlockSolution, WorldRow},
     math::Vec3,
@@ -91,19 +91,16 @@ impl System {
     /// `ChSystem::AddMesh`: add a mesh and return its index. The mesh takes the time of the system, its name is the
     /// default `_obj_<identifier>` of a new `ChObj`, and the gravity of the system acts on it
     /// ([Self::set_mesh_automatic_gravity]). None, with the system unchanged, for a system that holds [MAX_MESHES]
-    /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns together.
+    /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns or [MAX_ELEMENTS] elements together.
     pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
         let held = self.meshes.as_deref();
-        let used: usize = held.map_or(0, |items| {
-            items
-                .meshes
-                .iter()
-                .flatten()
-                .map(|m| unknowns(&m.mesh))
-                .sum()
-        });
+        let total = |count: fn(&Mesh) -> usize| {
+            let held = held.iter().flat_map(|items| items.meshes.iter().flatten());
+            count(&mesh) + held.map(|m| count(&m.mesh)).sum::<usize>()
+        };
         if held.is_some_and(|items| items.meshes.len() >= MAX_MESHES)
-            || used + unknowns(&mesh) > MAX_UNKNOWNS
+            || total(unknowns) > MAX_UNKNOWNS
+            || total(Mesh::element_count) > MAX_ELEMENTS
         {
             return None;
         }
@@ -301,8 +298,9 @@ impl System {
         let gravity = self.gravity;
         let mut block = Block::default();
         let mut parts: Vec<(usize, usize, JoinedStep)> = Vec::new();
-        let mut fail = |id: usize| {
-            self.step_failure = Some(StepFailure::Mesh(id));
+        let mut stored = 0;
+        let mut fail = |id: Option<usize>| {
+            self.step_failure = Some(id.map_or(StepFailure::StorageLimit, StepFailure::Mesh));
             Error::ConstraintFailure
         };
         for (id, item) in items.meshes.iter_mut().enumerate() {
@@ -314,13 +312,16 @@ impl System {
                 [0.; 3]
             });
             let first = block.rhs.len();
-            let mut part = item.mesh.begin_joined(dt, recovery).map_err(|_| fail(id))?;
-            let entries = std::mem::take(&mut part.entries);
-            block.entries.extend(
-                entries
-                    .into_iter()
-                    .map(|(i, j, v)| (first + i, first + j, v)),
-            );
+            let (mut part, matrix) = match item.mesh.begin_joined(dt, recovery) {
+                Ok(found) => found,
+                Err(crate::ancf_core::Error::SolveFailed) => return Err(fail(None)),
+                Err(_) => return Err(fail(Some(id))),
+            };
+            stored += matrix.stored_values();
+            if stored > MAX_MATRIX_ENTRIES {
+                return Err(fail(None));
+            }
+            block.matrices.push((first, matrix));
             block.rhs.append(&mut part.rhs);
             parts.push((id, first, part));
         }
@@ -328,9 +329,9 @@ impl System {
         for link in &items.links {
             let (node, body) = link.link.ends();
             let item = items.meshes[link.mesh].as_ref();
-            let mesh = item.map(|m| &m.mesh).ok_or_else(|| fail(link.mesh))?;
+            let mesh = item.map(|m| &m.mesh).ok_or_else(|| fail(Some(link.mesh)))?;
             if !mesh.joined_link_valid(&link.link) {
-                return Err(fail(link.mesh));
+                return Err(fail(Some(link.mesh)));
             }
             let inactive = self.next[body].fixed;
             if inactive && mesh.node_fixed(node) == Some(true) {
@@ -338,7 +339,7 @@ impl System {
                 continue;
             }
             let part = parts.iter().find(|p| p.0 == link.mesh);
-            let (_, first, part) = part.ok_or_else(|| fail(link.mesh))?;
+            let (_, first, part) = part.ok_or_else(|| fail(Some(link.mesh)))?;
             let rows = mesh.joined_rows(link.link, &pose(&self.bodies[body]));
             link_rows.push(rows.len());
             for row in rows {

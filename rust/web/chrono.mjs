@@ -3310,6 +3310,68 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const i = wasm.system_shaft_search();
             return i < 0 ? null : i;
         },
+        // ChSystem::AddMesh: `build` receives the empty mesh with the calls of createMixedMesh and adds nodes, elements and
+        // loads; the system then steps it with the bodies in one linear system. Returns the index of the mesh. The other
+        // calls: mesh (reads it and sets node states and loads), addMeshLink, meshLinkReaction, meshIds, removeMesh (refused
+        // while a link uses the mesh), removeAllMeshes (with the links), setMeshName, searchMesh, setMeshAutomaticGravity.
+        addMesh(build) {
+            check(typeof build === "function" && wasm.fea_step_new(0, 0, 0));
+            build(mixedMeshMethods(wasm));
+            const i = wasm.system_mesh_add();
+            check(i >= 0);
+            return i;
+        },
+        mesh(mesh) {
+            const i = index(mesh, 2 ** 31);
+            check(wasm.fea_step_select(i));
+            const methods = mixedMeshMethods(wasm);
+            return Object.fromEntries(["node", "setNodeState", "nodeAcceleration", "setLoad", "reaction", "residual", "contacts",
+                "contactForce", "bodyLoadOutput", "setCompiledQuirks"].map(name => [name, (...values) => {
+                check(wasm.fea_step_select(i));
+                return methods[name](...values);
+            }]));
+        },
+        // A link of a mesh node to a body at their current state: "frame" (ChLinkNodeFrame, with an optional world point),
+        // "slope" (ChLinkNodeSlopeFrame, with an optional world direction) or "mate" (ChLinkMateFix of an xyzrot node).
+        addMeshLink(kind, mesh, node, body, at) {
+            const k = index(["frame", "slope", "mate"].indexOf(kind), 3);
+            check(at === undefined || k < 2);
+            const i = wasm.system_mesh_link(k, index(mesh, 2 ** 31), index(node, 2 ** 31), id(body), at !== undefined,
+                ...vector(at ?? [0, 0, 0]));
+            check(i >= 0);
+            return i;
+        },
+        // The multipliers of a mesh link in the last step: for "frame" the force on the node in the frame of the link (N).
+        meshLinkReaction: link => Array.from(geometryResult(wasm, wasm.system_mesh_link_reaction(index(link, 2 ** 31)))),
+        meshIds() {
+            const n = wasm.system_mesh_ids();
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        removeMesh(mesh) {
+            check(wasm.system_mesh_remove(index(mesh, 2 ** 31)));
+        },
+        removeAllMeshes: () => wasm.system_meshes_remove_all(),
+        // Size of the WebAssembly memory in bytes; it never shrinks.
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        setMeshName(mesh, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_mesh_set_name(index(mesh, 2 ** 31)));
+        },
+        searchMesh(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.system_mesh_search();
+            return i < 0 ? null : i;
+        },
+        setMeshAutomaticGravity(mesh, on) {
+            check(typeof on === "boolean" && wasm.system_mesh_set_automatic_gravity(index(mesh, 2 ** 31), on));
+        },
+        meshAutomaticGravity(mesh) {
+            const on = wasm.system_mesh_automatic_gravity(index(mesh, 2 ** 31));
+            check(on >= 0);
+            return on === 1;
+        },
         // ChBody::AddMarker: a ChMarker at the center of mass of `body`; laws are modulations ({ kind: "constant" |
         // "ramp" | "sine" | "sineStep", ... }) of x, y, z (m) and the angle (rad) about `axis` (body axes). The marker
         // moves with the step; marker(m) reads its laws and its frames, relative to the body and absolute.
@@ -19622,8 +19684,15 @@ export async function createFeaLinks(source) {
 // { x, v }: the position-level and velocity-level coordinates (an xyzrot node: position and quaternion w x y z,
 // velocity and angular velocity in the node frame). An ANCF layer is { thickness, angle, density, young, poisson };
 // a Reissner layer adds shearFactor (1), torqueFactor (0.1) and damping (Rayleigh beta, 0).
+// addCable adds a ChElementCableANCF and addEulerBeam a ChElementBeamEuler; a system takes the same mesh by its addMesh.
 export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
     const wasm = await instantiate(source);
+    check(wasm.fea_step_new(...vector(gravity)));
+    return mixedMeshMethods(wasm);
+}
+
+// The calls of the mixed mesh that the instance `wasm` builds, or that fea_step_select names.
+function mixedMeshMethods(wasm) {
     const write = values => {
         const data = Float64Array.from(values);
         check(data.every(Number.isFinite));
@@ -19636,7 +19705,6 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
     const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3, xyzDDD: 4 };
     const ancfLayers = layers => (check(Array.isArray(layers) && layers.length > 0),
         layers.flatMap(({ thickness, angle = 0, density, young, poisson }) => [thickness, angle, density, young, poisson]));
-    check(wasm.fea_step_new(...triple(gravity)));
     return {
         addNode(kind, { x, v }, fixed = false) {
             check(Object.hasOwn(kinds, kind) && x?.length > 0 && v?.length > 0);
@@ -19658,6 +19726,20 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         // ChElementBar between two xyz nodes: area m², density kg/m³, young Pa, damping (ratio to the stiffness) s.
         addBar(nodes, { area, density, young, damping = 0 }) {
             return id(wasm.fea_step_bar(...ids(nodes, 2), area, density, young, damping));
+        },
+        // ChElementCableANCF of a round section between two xyzD nodes: diameter m, density kg/m³, young Pa, alpha s
+        // (SetAlphaDamp).
+        addCable(nodes, { diameter, density, young, alpha = 0 }) {
+            return id(wasm.fea_step_cable(...ids(nodes, 2), diameter, density, young, alpha));
+        },
+        // ChElementBeamEuler between two xyzrot nodes with a ChBeamSectionEulerSimple, set up as ChBuilderBeamEuler does
+        // with the section Y direction `up`: a diameter, or widthY and widthZ (m), density kg/m³, young and shear Pa,
+        // Rayleigh damping alpha (1/s) and beta (s).
+        addEulerBeam(nodes, { up = [0, 1, 0], diameter, widthY, widthZ, density, young, shear, alpha = 0, beta = 0 }) {
+            const round = diameter !== undefined;
+            check(round ? widthY === undefined && widthZ === undefined : widthZ > 0);
+            return id(wasm.fea_step_euler_beam(...ids(nodes, 2), ...triple(up), round ? diameter : widthY, round ? 0 : widthZ,
+                density, young, shear, alpha, beta));
         },
         addShellAncf(nodes, { lengthX, lengthY, alpha = 0, layers }) {
             write(ancfLayers(layers));
@@ -19839,6 +19921,17 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             const d = read(wasm.fea_step_state(node));
             const np = [3, 6, 9, 7, 12][kinds[kind]];
             return { time: d[0], x: d.slice(1, 1 + np), v: d.slice(1 + np) };
+        },
+        // NodeIntStateScatter and NodeIntStateScatterAcceleration: coordinates, velocities and accelerations of a node.
+        setNodeState(node, { x, v, a }) {
+            check(Number.isInteger(node) && node >= 0 && [x, v, a].every(values => values?.length > 0));
+            write([...x, ...v, ...a]);
+            check(wasm.fea_step_set_state(node));
+        },
+        // The accelerations of a node in the last step, in velocity coordinates.
+        nodeAcceleration(node) {
+            check(Number.isInteger(node) && node >= 0);
+            return read(wasm.fea_step_acceleration(node));
         },
         // GetReactionOnNode of a link: the force in the link frame of a frame link, the torque of a slope link.
         reaction(link) {
