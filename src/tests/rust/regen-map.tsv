@@ -782,6 +782,7 @@ robot-arm.csv	robot-arm		cpp.csv
 robot-copter.csv	robot-copter		cpp.csv
 robot-curiosity.csv	robot-curiosity		cpp.csv
 robot-gravity.csv	robot-gravity	?	-
+robot-industrial.csv	robot-industrial		cpp.csv
 robot-joints.csv	robot-joints		cpp.csv
 robot-numerical.csv	robot-numerical		cpp.csv
 robot-pose.csv	robot-pose		cpp.csv

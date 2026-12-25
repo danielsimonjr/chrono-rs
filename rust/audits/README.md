@@ -61,7 +61,7 @@ item or a test that never names the item.
 | src/chrono_models/robot | 1 | 21 | 0 | 3 | 18 | 100.0% |
 | src/chrono_models/robot/copters | 2 | 46 | 0 | 1 | 45 | 100.0% |
 | src/chrono_models/robot/curiosity | 1 | 89 | 0 | 0 | 89 | 100.0% |
-| src/chrono_models/robot/industrial | 10 | 170 | 60 | 10 | 100 | 62.5% |
+| src/chrono_models/robot/industrial | 10 | 170 | 0 | 10 | 160 | 100.0% |
 | src/chrono_models/robot/robosimian | 1 | 97 | 0 | 0 | 97 | 100.0% |
 | src/chrono_models/robot/turtlebot | 1 | 77 | 0 | 9 | 68 | 100.0% |
 | src/chrono_models/robot/viper | 1 | 109 | 0 | 12 | 97 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 5820 | 3829 | 21216 | 78.5% |
+| **All folders** | 1528 | 30865 | 5760 | 3829 | 21276 | 78.7% |
 
 ## Entries by header
 
@@ -780,11 +780,11 @@ item or a test that never names the item.
 | [IndustrialKinematics6dofSpherical.h](IndustrialKinematics6dofSpherical.h.tsv) | 13 | 0 | 2 | 11 | 0 / 2 / 11 | 0 / 2 / 11 | 0 / 2 / 11 | 100.0% | 100.0% | 100.0% |
 | [IndustrialKinematicsNdofNumerical.h](IndustrialKinematicsNdofNumerical.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [IndustrialKinematicsSCARA.h](IndustrialKinematicsSCARA.h.tsv) | 9 | 0 | 2 | 7 | 0 / 2 / 7 | 0 / 2 / 7 | 0 / 2 / 7 | 100.0% | 100.0% | 100.0% |
-| [IndustrialRobot.h](IndustrialRobot.h.tsv) | 34 | 25 | 1 | 8 | 25 / 1 / 8 | 25 / 1 / 8 | 25 / 1 / 8 | 24.2% | 24.2% | 24.2% |
-| [IndustrialRobot6dof.h](IndustrialRobot6dof.h.tsv) | 30 | 11 | 0 | 19 | 10 / 0 / 20 | 11 / 0 / 19 | 10 / 0 / 20 | 66.7% | 63.3% | 66.7% |
-| [IndustrialRobot6dofCAD.h](IndustrialRobot6dofCAD.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [IndustrialRobotSCARA.h](IndustrialRobotSCARA.h.tsv) | 24 | 12 | 0 | 12 | 12 / 0 / 12 | 11 / 0 / 13 | 11 / 0 / 13 | 50.0% | 54.2% | 54.2% |
-| [IndustrialRobotSCARA_CAD.h](IndustrialRobotSCARA_CAD.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [IndustrialRobot.h](IndustrialRobot.h.tsv) | 34 | 0 | 1 | 33 | 0 / 1 / 33 | 0 / 1 / 33 | 0 / 1 / 33 | 100.0% | 100.0% | 100.0% |
+| [IndustrialRobot6dof.h](IndustrialRobot6dof.h.tsv) | 30 | 0 | 0 | 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 100.0% | 100.0% | 100.0% |
+| [IndustrialRobot6dofCAD.h](IndustrialRobot6dofCAD.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [IndustrialRobotSCARA.h](IndustrialRobotSCARA.h.tsv) | 24 | 0 | 0 | 24 | 0 / 0 / 24 | 0 / 0 / 24 | 0 / 0 / 24 | 100.0% | 100.0% | 100.0% |
+| [IndustrialRobotSCARA_CAD.h](IndustrialRobotSCARA_CAD.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 0 | 3 | 31 | 0 / 3 / 31 | 0 / 3 / 31 | 0 / 3 / 31 | 100.0% | 100.0% | 100.0% |
 | [RoboSimian.h](RoboSimian.h.tsv) | 97 | 0 | 0 | 97 | 0 / 0 / 97 | 0 / 0 / 97 | 0 / 0 / 97 | 100.0% | 100.0% | 100.0% |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 0 | 9 | 68 | 0 / 9 / 68 | 0 / 9 / 68 | 0 / 9 / 68 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 5820 | 3829 | 21216 | 4588 / 3834 / 22443 | 5157 / 3860 / 21848 | 5450 / 3875 / 21540 | 83.0% | 80.9% | 79.8% |
+| **All reviewed declarations** | 30865 | 5760 | 3829 | 21276 | 4529 / 3834 / 22502 | 5098 / 3860 / 21907 | 5392 / 3875 / 21598 | 83.2% | 81.1% | 80.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

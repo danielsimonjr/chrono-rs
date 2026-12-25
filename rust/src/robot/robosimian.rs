@@ -43,15 +43,14 @@
 //! [`RoboSimian::mass`] adds the sled only when it exists.
 
 use super::actuation::{Phase, RobotActuation};
-use super::motor::MotorGauge;
+use super::motor::{AngleDrive, MotorGauge, MOTOR_TRAVEL};
 use super::part::{self, PartState};
 use crate::drive::Drive;
 use crate::joints::{Joint as SystemJoint, Solver};
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::Matrix33;
-use crate::physics::{Body, Nsc, System};
+use crate::physics::{Nsc, System};
 use crate::setpoint::Setpoint;
-use std::f64::consts::{PI, TAU};
 use std::fmt;
 
 mod parts;
@@ -123,6 +122,15 @@ pub struct Joint {
     pub second: usize,
     /// World frame of the joint; Z is the joint axis.
     pub frame: Frame,
+}
+
+/// The row of a motor at assembly.
+#[derive(Clone, Debug)]
+enum MotorRow {
+    /// `ChLinkMotorRotationAngle`.
+    Angle(Box<AngleDrive>),
+    /// `ChLinkMotorRotationSpeed`.
+    Speed(Box<Drive>),
 }
 
 /// Reason the robot cannot be built.
@@ -414,9 +422,8 @@ pub struct RoboSimian {
     system: System,
     // Index of the drive row of each motor in the system joints.
     drives: [[usize; 8]; 4],
-    // Each drive as assembled, before any setpoint history, for an even and
-    // an odd number of whole turns of the setpoint.
-    assembled: Vec<[Drive; 2]>,
+    // The motor rows in limb order.
+    assembled: Vec<MotorRow>,
     // Name, visualization type and role of each part.
     items: Vec<Item>,
     // Collision shapes of the parts and the floor.
@@ -498,7 +505,6 @@ struct Actuated {
 
 // Travel of the drive of an angle motor in rad. A drive takes targets below one turn;
 // `RoboSimian::step` takes whole turns off a setpoint first.
-const MOTOR_TRAVEL: f64 = 1.75 * PI;
 /// Standard gravity of the `RoboSimian` system, along -Z in m/s^2.
 pub const GRAVITY: f64 = 9.81;
 
@@ -617,29 +623,24 @@ impl RoboSimian {
             rows.push(
                 SystemJoint::lock_revolute(a, b, frame, bodies).ok_or(RoboSimianError::Assembly)?,
             );
-            let drive = |bodies: &[Body]| {
-                if joint.kind == JointKind::AngleMotor {
-                    Drive::angular_steering(a, b, axis, MOTOR_TRAVEL, bodies)
-                } else {
-                    Drive::rotation(a, b, axis, 0., None, bodies)
-                }
-                .ok_or(RoboSimianError::Assembly)
-            };
-            // The residual of ChLinkMotorRotationAngle is half the turn read from a
-            // quaternion, which has a period of two turns. The negated quaternion of
-            // the child shifts the neutral angle by one turn.
-            let mut turned = bodies.to_vec();
-            let q = turned[b].orientation;
-            turned[b].orientation = Quat::new(-q.w, -q.x, -q.y, -q.z);
-            let pair = [drive(bodies)?, drive(&turned)?];
+            let drive = if joint.kind == JointKind::AngleMotor {
+                AngleDrive::new(a, b, axis, bodies).map(|d| MotorRow::Angle(Box::new(d)))
+            } else {
+                Drive::rotation(a, b, axis, 0., None, bodies).map(|d| MotorRow::Speed(Box::new(d)))
+            }
+            .ok_or(RoboSimianError::Assembly)?;
             let (Some(limb), Some(motor)) = (joint.limb, motor_index(joint.name)) else {
                 return Err(RoboSimianError::Assembly);
             };
             drives[limb as usize][motor] = rows.len();
             motor_gauges[limb as usize][motor] =
                 MotorGauge::new(a, b, frame, bodies).ok_or(RoboSimianError::Assembly)?;
-            assembled.push(pair);
-            rows.push(SystemJoint::Drive(pair[0]));
+            let row = match &drive {
+                MotorRow::Angle(drive) => drive.command(0., 0., 0.),
+                MotorRow::Speed(drive) => Some(**drive),
+            };
+            assembled.push(drive);
+            rows.push(SystemJoint::Drive(row.ok_or(RoboSimianError::Assembly)?));
         }
         system.joints = rows;
         let mut robot = RoboSimian {
@@ -747,38 +748,27 @@ impl RoboSimian {
         for (limb, drives) in self.drives.iter().enumerate() {
             for (motor, &index) in drives.iter().enumerate() {
                 let [value, rate, _] = setpoints[limb][motor].sample(0.).unwrap_or_default();
-                let pair = &self.assembled[8 * limb + motor];
-                let mut drive = pair[0];
-                let accepted = if motor == 7 && self.wheel_mode == ActuationMode::Speed {
+                let drive = match &self.assembled[8 * limb + motor] {
                     // The speed motor turns frame 2 at f about frame 1 Z in the
                     // opposite sense of the drive, as the angle motor does.
-                    drive.set_speed(-value)
-                } else {
-                    // ChLinkMotorRotationAngle turns frame 1 by -f about Z, so the
-                    // joint angle is the negated motor function. The drive corrects
-                    // toward the input of its last step, as the residual of the last
-                    // Update holds the setpoint of that time (the first step updates
-                    // afresh), and its rate is the backward difference of the input.
-                    // The drive is rebuilt every step, so give it that history: the
-                    // held input one step back, then the input that has the rate of
-                    // the current setpoint.
-                    let held = if self.stepped && !contacted && !self.contacted {
-                        self.applied[limb][motor]
-                    } else {
-                        value
-                    };
-                    let turns = (held / TAU).round();
-                    drive = pair[usize::from(turns.rem_euclid(2.) == 1.)];
-                    let input = -(held - turns * TAU) / MOTOR_TRAVEL;
-                    let after = input - rate * step / MOTOR_TRAVEL;
-                    drive.set_stale_residual(true) && drive.set_steering(input) && {
-                        drive.advance_target(step);
-                        drive.set_steering(after)
+                    MotorRow::Speed(drive) => {
+                        let mut drive = **drive;
+                        drive.set_speed(-value).then_some(drive)
                     }
-                };
-                if !accepted {
-                    return Err(RoboSimianError::Actuation);
+                    // The drive corrects toward the input of its last step, as the
+                    // residual of the last Update holds the setpoint of that time (the
+                    // first step updates afresh), and its rate is the backward
+                    // difference of the input.
+                    MotorRow::Angle(drive) => {
+                        let held = if self.stepped && !contacted && !self.contacted {
+                            self.applied[limb][motor]
+                        } else {
+                            value
+                        };
+                        drive.command(held, rate, self.time())
+                    }
                 }
+                .ok_or(RoboSimianError::Actuation)?;
                 system.joints[index] = SystemJoint::Drive(drive);
             }
         }

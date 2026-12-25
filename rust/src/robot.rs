@@ -3,6 +3,8 @@ pub mod actuation;
 pub mod contact;
 pub mod copter;
 pub mod curiosity;
+pub mod industrial;
+pub(crate) mod mate;
 pub(crate) mod motor;
 pub mod part;
 pub mod robosimian;

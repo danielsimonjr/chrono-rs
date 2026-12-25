@@ -522,6 +522,7 @@ mod hydraulic;
 mod image;
 mod independent;
 mod industrial_arm;
+mod industrial_robot;
 mod integral;
 mod joint_links;
 mod joint_trajectory;

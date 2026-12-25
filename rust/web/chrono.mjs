@@ -23725,6 +23725,195 @@ export async function createIndustrialArm(source, {
     };
 }
 
+// AssemblyAnalysis::ExitFlag of setPoseTCP, by the code of the Wasm export.
+const ROBOT_ASSEMBLY = [undefined, "notConverged", "success", "absTolResidual", "absTolUpdate"];
+
+// IndustrialRobot on a rigid-body system: IndustrialRobot6dof (kind "sixAxis", lengths H, L1, L2, L3) or IndustrialRobotSCARA
+// (kind "scara", lengths H, L1, L2, D, L3), with ChLinkMotorRotationAngle and ChLinkMotorLinearPosition motors that follow
+// their setpoints. With `markers` the robot is IndustrialRobot6dofCAD or IndustrialRobotSCARA_CAD on the imported `bodies`:
+// each marker is { name, position, rotation } in world axes, and bodyNames and id are the arguments of the C++ constructor.
+// A body is { name, mass, inertia, position, rotation, fixed }. Units are m, kg, s and rad. Without lengths and markers the
+// robot is the empty one of the C++ default constructors, whose getters return null.
+export async function createIndustrialRobot(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { kind = "sixAxis", lengths, base = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, gravity = [0, -9.81, 0], bodies = [],
+        markers, id = 0, bodyNames, compiledQuirks = false, ...unknown } = options;
+    const cad = markers !== undefined, scara = kind === "scara", empty = !cad && lengths === undefined;
+    const name = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+    check(!Object.keys(unknown).length && (scara || kind === "sixAxis") && Array.isArray(bodies) && typeof compiledQuirks === "boolean" &&
+        Number.isInteger(id) && id >= 0 && id <= 0xffffffff);
+    check(cad ? Array.isArray(markers) && lengths === undefined && (bodyNames === undefined || (Array.isArray(bodyNames) && bodyNames.every(name)))
+        : (empty || lengths?.length === (scara ? 5 : 4)) && bodyNames === undefined && !(empty && bodies.length));
+    const start = packArmPose(base);
+    const wasm = await instantiate(source);
+    check(wasm.industrial_rig_begin(...vector(gravity)));
+    const addBody = ({ name: label, mass, inertia = [1, 1, 1], position = [0, 0, 0], rotation = [1, 0, 0, 0], fixed = false, ...extra }) => {
+        check(!Object.keys(extra).length && name(label) && typeof fixed === "boolean");
+        writeVectors(wasm, wasm.mesh_values, [mass], vector(inertia), packArmPose({ position, rotation }));
+        writeText(wasm, label);
+        const index = wasm.industrial_rig_add_body(fixed);
+        check(index >= 0);
+        return index;
+    };
+    bodies.forEach(addBody);
+    if (cad) {
+        for (const { name: label, ...frame } of markers) {
+            check(name(label));
+            writeVectors(wasm, wasm.mesh_values, packArmPose(frame));
+            writeText(wasm, label);
+            check(wasm.industrial_rig_marker());
+        }
+        writeText(wasm, (bodyNames ?? (scara ? ["base", "biceps", "forearm", "screw", "end_effector"]
+            : ["base", "shoulder", "biceps", "elbow", "forearm", "wrist", "end_effector"])).join("\0"));
+    }
+    if (empty) {
+        check(wasm.industrial_rig_empty(scara));
+    } else {
+        writeVectors(wasm, wasm.mesh_values, cad ? [] : Array.from(lengths), start);
+        check(wasm.industrial_rig_new(scara, cad, id));
+    }
+    check(wasm.industrial_rig_quirks(compiledQuirks));
+    const parts = () => JSON.parse(readText(wasm, wasm.industrial_rig_text()));
+    const { bodyRoles, markerRoles, motorRoles } = parts();
+    const count = parts().motors.length;
+    const index = value => {
+        check(Number.isInteger(value) && value >= 0 && value <= 0xffffffff);
+        return value;
+    };
+    const color = value => {
+        const [r, g, b] = vector(value);
+        return [r, g, b];
+    };
+    const role = (roles, value) => {
+        check(roles.includes(value));
+        return roles.indexOf(value);
+    };
+    const state = () => {
+        const row = Array.from(geometryResult(wasm, wasm.industrial_rig_state()));
+        const group = k => row.slice(2 + k * count, 2 + (k + 1) * count);
+        const poses = 2 + 8 * count;
+        return {
+            time: row[0], mass: row[1], position: group(0), velocity: group(1), acceleration: group(2), force: group(3),
+            encoder: group(4), wrapped: group(5), setpoints: group(6), setpointRates: group(7), tool: empty ? null : armPose(row, poses),
+            baseFrame: armPose(row, poses + 7), markers: empty ? [] : markerRoles.map((_, i) => armPose(row, poses + 14 + 7 * i)),
+        };
+    };
+    return {
+        // Architecture tables: roles of the bodies, markers and motors in the order of GetBodies, GetMarkers and GetMotors.
+        bodyRoles, markerRoles, motorRoles,
+        // GetBodies as indices of systemBodies(), with the CAD ground of a six-axis robot first.
+        bodies: () => parts().bodies,
+        // Index of a body by role: GetShoulder, GetBiceps, GetElbow, GetForearm, GetWrist, GetScrew.
+        body: value => parts().roleBodies[role(bodyRoles, value)],
+        getBase: () => parts().base,
+        getEndEffector: () => parts().endEffector,
+        // GetGround of a CAD robot, else null.
+        getGround: () => parts().ground,
+        bodyName: i => {
+            const { names } = parts();
+            check(index(i) < names.length);
+            return names[i];
+        },
+        // Mass, pose and velocities of every body of the system, in world axes.
+        systemBodies() {
+            if (!parts().names.length) return [];
+            const row = Array.from(geometryResult(wasm, wasm.industrial_rig_bodies()));
+            return Array.from({ length: row.length / 15 }, (_, i) => ({ mass: row[15 * i], ...armPose(row, 15 * i + 1),
+                velocity: row.slice(15 * i + 8, 15 * i + 11), angularVelocity: row.slice(15 * i + 11, 15 * i + 14), fixed: row[15 * i + 14] === 1 }));
+        },
+        // GetMarkers: name, body index and world frame.
+        markers() {
+            const frames = state().markers;
+            return parts().markers.map((m, i) => ({ ...m, ...frames[i] }));
+        },
+        // World frame of a marker by role, as GetMarkerBaseShoulder returns the marker.
+        marker: value => state().markers[role(markerRoles, value)] ?? null,
+        getMarkerTCP: () => state().tool,
+        // GetMotors: outer and inner body and whether the motor travels.
+        motors: () => parts().motors,
+        // Place of a motor by role in the arrays of state(), as GetMotorBaseShoulder and GetLinkBaseBiceps return the motor.
+        motor: value => role(motorRoles, value),
+        // GetMotionFunctions: value and rate of each ChFunctionSetpoint.
+        motionFunctions() {
+            const { setpoints, setpointRates } = state();
+            return setpoints.map((value, i) => ({ value, rate: setpointRates[i] }));
+        },
+        getLengths: () => parts().lengths,
+        getMass: () => state().mass,
+        // GetMotorsPos: rad counted over turns, or in [-pi, pi] when wrapped, and m.
+        getMotorsPos(wrapAngles = false) {
+            check(typeof wrapAngles === "boolean");
+            const now = state();
+            return wrapAngles ? now.wrapped : now.position;
+        },
+        // Time, positions, velocities, accelerations, forces (N m, N), encoder and frames.
+        state,
+        addBody,
+        setMassProperties(i, mass, inertia) {
+            check(Number.isFinite(mass) && wasm.industrial_rig_mass(index(i), mass, ...vector(inertia)));
+        },
+        setGravity(value) {
+            check(wasm.industrial_rig_gravity(...vector(value)));
+        },
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.industrial_rig_quirks(on));
+        },
+        setMotorsDisabled(disable) {
+            check(typeof disable === "boolean" && wasm.industrial_rig_disable(disable));
+        },
+        getMotorsDisabled: () => parts().disabled,
+        // SetSetpoints: one value for each motor, or one number for all, at the time t in s.
+        setSetpoints(values, t) {
+            check(Number.isFinite(t));
+            if (typeof values === "number") {
+                check(Number.isFinite(values) && wasm.industrial_rig_all_setpoints(values, t));
+                return;
+            }
+            check(values?.length === count && count > 0);
+            writeVectors(wasm, wasm.mesh_values, Array.from(values));
+            check(wasm.industrial_rig_setpoints(t));
+        },
+        // SetPoseTCP: returns "notConverged", "success", "absTolResidual" or "absTolUpdate".
+        setPoseTCP(target, maxIterations = 10) {
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 256);
+            const flag = ROBOT_ASSEMBLY[wasm.industrial_rig_pose_tcp(...packArmPose(target), maxIterations)];
+            check(flag);
+            return flag;
+        },
+        setBaseFrame(frame) {
+            check(wasm.industrial_rig_base_frame(...packArmPose(frame)));
+        },
+        attachBody(i, robotBody, frame) {
+            check(wasm.industrial_rig_attach(index(i), index(robotBody), ...packArmPose(frame)));
+        },
+        detachBody(i, setFixed = false) {
+            check(typeof setFixed === "boolean" && wasm.industrial_rig_detach(index(i), setFixed));
+        },
+        isBodyAttached: () => parts().attached,
+        updateEncoder() {
+            check(wasm.industrial_rig_encoder());
+        },
+        getEncoderReading: () => state().encoder,
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0 && wasm.industrial_rig_step(dt));
+        },
+        // Lines and volumes of the arms. A CAD robot has its meshes, so both do nothing there.
+        add1dShapes(value = [0, 0, 0]) {
+            check(wasm.industrial_rig_add_shapes(false, 0, ...color(value)) === 1);
+        },
+        add3dShapes(radius, value = [0.2, 0.2, 0.2]) {
+            check(Number.isFinite(radius) && wasm.industrial_rig_add_shapes(true, radius, ...color(value)) === 1);
+        },
+        setColor(value) {
+            check(wasm.industrial_rig_color(...color(value)));
+        },
+        clearShapes() {
+            check(wasm.industrial_rig_clear_shapes());
+        },
+        visualShapes: () => JSON.parse(readText(wasm, wasm.industrial_rig_shapes())),
+    };
+}
+
 // The two flags of an IndustrialKinematics object. setVerbose is SetVerbose; compiled quirks keep the joint count
 // (and the SCARA tool reference) in setupCoords, as compiled.
 function kinematicsFlags(apply) {

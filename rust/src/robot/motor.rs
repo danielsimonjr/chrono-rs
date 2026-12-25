@@ -8,8 +8,59 @@
 //! relative to body 2 in the axes of the frame on body 1. Angles are in
 //! radians and rates in rad/s.
 
+use crate::drive::Drive;
+use crate::kinematics::MovingFrame;
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::Body;
+use crate::shaft::SetpointState;
+use std::f64::consts::{PI, TAU};
+
+/// Reach of one angle drive in rad. Whole turns are taken off the setpoint, so
+/// this only has to exceed half a turn and stay below a whole one.
+pub(crate) const MOTOR_TRAVEL: f64 = 1.75 * PI;
+
+/// The motor row of a `ChLinkMotorRotationAngle` for any number of turns.
+///
+/// The residual of the C++ motor is half the turn read from a quaternion, which
+/// has a period of two turns, while one [`Drive`] covers less than one turn. The
+/// negated quaternion of body 2 shifts the neutral angle of a drive by one turn,
+/// so a pair of drives covers the even and the odd turns.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AngleDrive([Drive; 2]);
+
+impl AngleDrive {
+    /// Motor of C++ body 1 and body 2 about the world axis `axis`, at zero.
+    pub fn new(a: usize, b: usize, axis: Vec3, bodies: &[Body]) -> Option<AngleDrive> {
+        let drive = |bodies: &[Body]| Drive::angular_steering(a, b, axis, MOTOR_TRAVEL, bodies);
+        let mut turned = bodies.to_vec();
+        let q = turned.get(b)?.orientation;
+        turned[b].orientation = Quat::new(-q.w, -q.x, -q.y, -q.z);
+        Some(AngleDrive([drive(bodies)?, drive(&turned)?]))
+    }
+
+    /// The drive of one step that corrects toward the setpoint `held` in rad with
+    /// the rate `rate` in rad/s, at the simulation time `time`. `None` for a value
+    /// that is not finite.
+    pub fn command(&self, held: f64, rate: f64, time: f64) -> Option<Drive> {
+        let turns = (held / TAU).round();
+        let mut drive = self.0[usize::from(turns.rem_euclid(2.) == 1.)];
+        // The motor turns frame 1 back by the setpoint about Z, so the turn of body 2
+        // relative to body 1 is the negated setpoint.
+        let state = held_setpoint(turns * TAU - held, -rate, time);
+        drive.set_setpoint(state).then_some(drive)
+    }
+}
+
+/// State of a `ChFunctionSetpoint` that holds `value` with the rate `rate` at `time`.
+pub(crate) fn held_setpoint(value: f64, rate: f64, time: f64) -> SetpointState {
+    SetpointState {
+        value,
+        rate,
+        clock: time,
+        last_x: time,
+        updated: Some(value),
+    }
+}
 
 /// Bodies and joint frames of one rotation motor, with the angle that the
 /// last update counted.
@@ -23,6 +74,8 @@ pub(crate) struct MotorGauge {
     pub second: Frame,
     /// Angle of the last update in rad, counted over whole turns.
     pub angle: f64,
+    /// True for a motor that travels along the axis instead of turning.
+    pub travel: bool,
 }
 
 impl Default for MotorGauge {
@@ -32,6 +85,7 @@ impl Default for MotorGauge {
             first: Frame::IDENTITY,
             second: Frame::IDENTITY,
             angle: 0.,
+            travel: false,
         }
     }
 }
@@ -46,25 +100,62 @@ impl MotorGauge {
             first: bodies.get(a)?.frame().inverse() * frame,
             second: bodies.get(b)?.frame().inverse() * frame,
             angle: 0.,
+            travel: false,
         })
     }
 
     /// Rotation of the frame on body 1 relative to the frame on body 2.
     pub fn relative(&self, bodies: &[Body]) -> Option<Quat> {
-        let q1 = bodies.get(self.bodies.0)?.frame().rotation * self.first.rotation;
-        let q2 = bodies.get(self.bodies.1)?.frame().rotation * self.second.rotation;
-        let q = q2.conjugate() * q1;
+        let [a, b] = [self.bodies.0, self.bodies.1].map(|i| bodies.get(i).map(Body::frame));
+        self.relative_turn(a?, b?)
+    }
+
+    fn relative_turn(&self, a: Frame, b: Frame) -> Option<Quat> {
+        let q =
+            (b.rotation * self.second.rotation).conjugate() * (a.rotation * self.first.rotation);
         q.is_finite().then_some(q)
+    }
+
+    /// [`Self::counted`] at the center of mass frames `poses` of all bodies.
+    pub fn turn(&self, poses: &[Frame]) -> Option<f64> {
+        let (a, b) = (poses.get(self.bodies.0)?, poses.get(self.bodies.1)?);
+        let rotation = self.relative_turn(*a, *b)?;
+        Some(self.count(rotation))
+    }
+
+    fn count(&self, rotation: Quat) -> f64 {
+        unwrap_turns(self.angle, rotation.rotation_vector().map_or(0., |r| r.z))
     }
 
     /// The angle that `Update` counts at the current poses, from the angle
     /// of the last update. `None` when a pose is not finite.
     pub fn counted(&self, bodies: &[Body]) -> Option<f64> {
-        let rotation = self.relative(bodies)?;
-        Some(unwrap_turns(
-            self.angle,
-            rotation.rotation_vector().map_or(0., |r| r.z),
-        ))
+        Some(self.count(self.relative(bodies)?))
+    }
+
+    /// Motion of the frame on body 1 in the frame on body 2 (`aframe12`), with the
+    /// velocities and accelerations of the last step. A fixed body does not move.
+    pub fn relative_motion(&self, bodies: &[Body]) -> Option<MovingFrame> {
+        let frame = |i: usize, local: Frame| {
+            let body = bodies.get(i)?;
+            let motion = if body.fixed {
+                body.frame().into()
+            } else {
+                body.moving_frame()
+            };
+            Some(motion.to_world(local.into()))
+        };
+        let first = frame(self.bodies.0, self.first)?;
+        let motion = frame(self.bodies.1, self.second)?.to_local(first);
+        motion.is_finite().then_some(motion)
+    }
+
+    /// `GetMotorAngleDt2`: the angular acceleration of the relative motion about the Z
+    /// axis of the frame on body 1, in rad/s^2.
+    pub fn angular_acceleration(&self, bodies: &[Body]) -> Option<f64> {
+        let motion = self.relative_motion(bodies)?;
+        let to_local = motion.frame.rotation.conjugate();
+        Some(to_local.rotate(motion.angular_acceleration).z)
     }
 
     /// `GetMotorAngleDt` at the current state: the angular velocity of body
@@ -93,7 +184,6 @@ impl MotorGauge {
 /// (-pi, pi] placed on the turn of the last angle, or on the neighbouring
 /// turn when that is closer.
 pub(crate) fn unwrap_turns(last: f64, rotation: f64) -> f64 {
-    use std::f64::consts::TAU;
     let last_rot = libm_remainder(last, TAU);
     let turns = last - last_rot;
     let new_rot = libm_remainder(rotation, TAU);
@@ -126,7 +216,6 @@ pub(crate) fn libm_remainder(x: f64, y: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{PI, TAU};
 
     #[test]
     fn remainder_rounds_to_even_and_turns_are_counted() {

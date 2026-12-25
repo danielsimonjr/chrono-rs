@@ -1803,6 +1803,16 @@ to `createIndustrialArm`. Use a positive mass in kg and give the center of
 mass and diagonal central inertia in tool axes (m and kg·m²). Omitting
 inertia in JS gives a point payload.
 
+- `createIndustrialRobot(source, { lengths, base })` steps the arm on a
+  rigid-body system with angle motors that follow `setSetpoints(q, t)`;
+  `kind: "scara"` takes the five SCARA lengths and adds the travel motor.
+  Pass `bodies` and `markers` in place of `lengths` for an imported CAD
+  assembly. `step(dt)` advances, and `state()` returns the positions,
+  rates, accelerations and efforts of the motors and the tool frame.
+  `setPoseTCP(target)` moves the arm to a tool frame and holds it there,
+  `attachBody(body, robotBody, frame)` grips a body until `detachBody`, and
+  `setMotorsDisabled(true)` lets the arm swing. `compiledQuirks: true`
+  welds the screw of the SCARA, as the compiled links do.
 - `createScaraModel(source, { lengths, base, masses })` takes dimensions
   `[H, L1, L2, D, L3]`. It rotates the optional base from Z-up to Y-up.
   The five optional masses include the fixed base. Pass three angles and

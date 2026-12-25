@@ -6,7 +6,7 @@
 #     name, body index, layer (0 visual, 1 collision), kind (box, sphere, cylinder, polyline, mesh, hull), three dimensions,
 #     frame position xyz, frame rotation wxyz, color flag, red, green, blue, mesh file relative to the data directory.
 #     Dimensions: side lengths of a box; radius of a sphere; radius and height of a cylinder; sweep radius of a collision
-#     mesh; unused values are 0.
+#     mesh; the first point of a line, whose frame position is its last point; unused values are 0.
 #   One row per body with a collision model: name, body index, 2, family, family mask, collision enabled.
 #   One row per rover part: name, body index, 3, part name (GetName).
 set -euo pipefail
@@ -23,10 +23,12 @@ cat > "$out/shapes.h" <<'CPP'
 #include <iostream>
 #include "chrono/assets/ChVisualShapeBox.h"
 #include "chrono/assets/ChVisualShapeCylinder.h"
+#include "chrono/assets/ChVisualShapeLine.h"
 #include "chrono/assets/ChVisualShapeSphere.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
 #include "chrono/collision/ChCollisionShapes.h"
 #include "chrono/core/ChDataPath.h"
+#include "chrono/geometry/ChLineSegment.h"
 #include "chrono/physics/ChSystemNSC.h"
 
 using namespace chrono;
@@ -59,6 +61,9 @@ inline void Dump(const std::string& name, int index, const std::shared_ptr<ChBod
             } else if (auto mesh = std::dynamic_pointer_cast<ChVisualShapeTriangleMesh>(item.shape)) {
                 Row(name, index, 0, "mesh", VNULL, turn ? *turn * item.frame : item.frame);
                 file = DataName(mesh->GetMesh()->GetFileName());
+            } else if (auto line = std::dynamic_pointer_cast<ChVisualShapeLine>(item.shape)) {
+                auto segment = std::dynamic_pointer_cast<ChLineSegment>(line->GetLineGeometry());
+                Row(name, index, 0, "polyline", segment->pA, ChFrame<>(segment->pB));
             } else {
                 throw std::runtime_error("unknown visual shape");
             }
@@ -262,6 +267,37 @@ int main() {
         Run(variant);
 }
 CPP
+cat > "$out/industrial.cpp" <<'CPP'
+#include "chrono_models/robot/industrial/IndustrialRobot6dof.h"
+#include "chrono_models/robot/industrial/IndustrialRobotSCARA.h"
+#include "shapes.h"
+
+using namespace chrono::industrial;
+
+// Cases: 0 the lines and volumes at the world frame, 1 the same on a tilted base with a color for all shapes afterwards.
+template <class Robot, size_t N>
+void Run(const std::string& name, const std::array<double, N>& lengths, int variant) {
+    ChSystemNSC sys;
+    Robot robot(&sys, lengths, variant ? ChFramed({0.125, -0.5, 1.25}, QuatFromAngleX(0.5) * QuatFromAngleY(-0.375)) : ChFramed());
+    if (variant) {
+        robot.Add3dShapes(0.0375, ChColor(0.25f, 0.5f, 0.75f));
+        robot.Add1dShapes(ChColor(0.5f, 0.25f, 1.0f));
+        robot.SetColor(ChColor(0.125f, 0.875f, 0.375f));
+    } else {
+        robot.Add1dShapes();
+        robot.Add3dShapes(0.05);
+    }
+    for (size_t i = 0; i < sys.GetBodies().size(); ++i)
+        Dump(name + "-" + std::to_string(variant), int(i), sys.GetBodies()[i]);
+}
+
+int main() {
+    for (int variant = 0; variant < 2; ++variant) {
+        Run<IndustrialRobot6dof, 4>("sixaxis", {0.18, 0.25, 0.317, 0.258}, variant);
+        Run<IndustrialRobotSCARA, 5>("scara", {0.5, 0.375, 0.25, 0.125, 0.0625}, variant);
+    }
+}
+CPP
 robot=$root/src/chrono_models/robot
 program() {
     local name=$1
@@ -274,7 +310,9 @@ program copter "$robot/copters/Little_Hexy.cpp"
 program turtlebot "$robot/turtlebot/Turtlebot.cpp"
 program robosimian "$robot/robosimian/RoboSimian.cpp" "$robot/ChRobotActuation.cpp"
 program rovers "$robot/viper/Viper.cpp" "$robot/curiosity/Curiosity.cpp"
+program industrial "$robot"/industrial/IndustrialRobot{,6dof,SCARA}.cpp
 "$out/copter" > "$out/cpp.csv"
 "$out/turtlebot" >> "$out/cpp.csv"
 "$out/rovers" >> "$out/cpp.csv"
 "$out/robosimian" >> "$out/cpp.csv"
+"$out/industrial" >> "$out/cpp.csv"

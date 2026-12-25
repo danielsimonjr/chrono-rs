@@ -9,6 +9,7 @@ use chrono_rs::{
     robot::{
         copter::Copter,
         curiosity::{self, Chassis, Curiosity},
+        industrial::IndustrialRobot,
         robosimian::{self, ActuationMode, CollisionFlags, Limb, RoboSimian},
         rover_parts::{RoverModel, WheelType},
         shapes::{PartShape, ShapeForm},
@@ -26,7 +27,9 @@ fn dimensions(form: &ShapeForm) -> [f64; 3] {
         ShapeForm::Sphere(r) => [*r, 0., 0.],
         ShapeForm::Cylinder { radius, height } => [*radius, *height, 0.],
         ShapeForm::Mesh { sweep_radius, .. } => [*sweep_radius, 0., 0.],
-        ShapeForm::Polyline(_) | ShapeForm::Hull { .. } => [0.; 3],
+        // The row holds the first point here and the last one as the position.
+        ShapeForm::Polyline(p) => [p[0].x, p[0].y, p[0].z],
+        ShapeForm::Hull { .. } => [0.; 3],
     }
 }
 
@@ -49,7 +52,11 @@ fn compare(name: &str, layer: &str, shapes: &[PartShape]) -> (usize, f64) {
             "{v:?}"
         );
         let number = |i: usize| v[i].parse::<f64>().unwrap();
-        let (d, p, q) = (dimensions(&s.form), s.frame.position, s.frame.rotation);
+        let (d, mut p, q) = (dimensions(&s.form), s.frame.position, s.frame.rotation);
+        if let ShapeForm::Polyline(points) = &s.form {
+            assert_eq!((points.len(), p), (2, Vec3::ZERO));
+            p = points[1];
+        }
         let dot = q.w * number(10) + q.x * number(11) + q.y * number(12) + q.z * number(13);
         let sign = if dot < 0. { -1. } else { 1. };
         let actual = [
@@ -304,4 +311,57 @@ fn robosimian_shapes_and_filters() {
         Family::WheelDd,
     ];
     assert_eq!(families.map(|f| f as u8), [1, 2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn industrial_shapes() {
+    use chrono_rs::{color::Color, physics::System};
+    let turn = Quat::from_axis_angle(Vec3::X, 0.5) * Quat::from_axis_angle(Vec3::Y, -0.375);
+    let tilted = Frame::new(Vec3::new(0.125, -0.5, 1.25), turn);
+    for (variant, base) in [Frame::IDENTITY, tilted].into_iter().enumerate() {
+        let system = || System::new(Vec3::ZERO);
+        let lengths = [0.18, 0.25, 0.317, 0.258];
+        let arm = IndustrialRobot::six_axis(system(), lengths, base).unwrap();
+        let lengths = [0.5, 0.375, 0.25, 0.125, 0.0625];
+        let scara = IndustrialRobot::scara(system(), lengths, base).unwrap();
+        for (name, mut robot) in [("sixaxis", arm), ("scara", scara)] {
+            let mut plain = robot.clone();
+            assert!(robot.set_compiled_quirks(true));
+            for robot in [&mut robot, &mut plain] {
+                if variant == 0 {
+                    robot.add_1d_shapes(Color::BLACK);
+                    assert!(robot.add_3d_shapes(0.05, Color::new(0.2, 0.2, 0.2)));
+                } else {
+                    assert!(robot.add_3d_shapes(0.0375, Color::new(0.25, 0.5, 0.75)));
+                    robot.add_1d_shapes(Color::new(0.5, 0.25, 1.));
+                    robot.set_color(Color::new(0.125, 0.875, 0.375));
+                }
+            }
+            compare(&format!("{name}-{variant}"), "0", robot.visual_shapes());
+            // Without the quirks the shapes turn with the base, so they are those of the robot at the world frame.
+            let mut level = plain.clone();
+            level.set_base_frame(Frame::IDENTITY).unwrap();
+            level.clear_shapes();
+            assert!(level.visual_shapes().is_empty());
+            level.add_3d_shapes(0.0375, Color::BLACK);
+            if variant == 1 {
+                let volumes = &plain.visual_shapes()[..level.visual_shapes().len()];
+                for (a, b) in volumes.iter().zip(level.visual_shapes()) {
+                    assert_eq!((a.body, &a.form), (b.body, &b.form));
+                    assert!((a.frame.position - b.frame.position).norm() < 1e-14);
+                }
+                assert_ne!(
+                    plain.visual_shapes()[1].frame,
+                    robot.visual_shapes()[1].frame
+                );
+            } else {
+                compare(&format!("{name}-{variant}"), "0", plain.visual_shapes());
+            }
+            let count = robot.visual_shapes().len();
+            for radius in [-0.1, f64::NAN, f64::INFINITY] {
+                assert!(!robot.add_3d_shapes(radius, Color::BLACK));
+            }
+            assert_eq!(robot.visual_shapes().len(), count);
+        }
+    }
 }
