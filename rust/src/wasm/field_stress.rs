@@ -172,6 +172,106 @@ pub extern "C" fn field_elastic_moduli(
     })
 }
 
+// The getters of one material and its parts, in preorder.
+fn properties(m: &StressMaterial, out: &mut Vec<f64>) {
+    let code = match m {
+        StressMaterial::StVenant(_) => 1.,
+        StressMaterial::NeoHookean(_) => 2.,
+        StressMaterial::Ogden(_) => 3.,
+        StressMaterial::ViscoLinear(_) => 4.,
+        StressMaterial::ViscoNewton(_) => 5.,
+        StressMaterial::Parallel(..) => 6.,
+        StressMaterial::Plastic(_) => 7.,
+    };
+    let nan = f64::NAN;
+    let (young, poisson, shear, alpha, beta) = m.elastic().map_or((nan, nan, nan, nan, nan), |e| {
+        let (alpha, beta) = e.rayleigh();
+        (
+            e.young_modulus(),
+            e.poisson_ratio(),
+            e.shear_modulus(),
+            alpha,
+            beta,
+        )
+    });
+    let (volumetric, deviatoric) = m
+        .viscous()
+        .map_or((nan, nan), |v| (v.volumetric, v.deviatoric));
+    out.extend([
+        code,
+        young,
+        poisson,
+        shear,
+        m.density(),
+        alpha,
+        beta,
+        volumetric,
+        deviatoric,
+    ]);
+    if let (Some(a), Some(b)) = (m.material_a(), m.material_b()) {
+        properties(a, out);
+        properties(b, out);
+    }
+}
+
+/// The getters of a material (as above) after its setters, in this order:
+/// `young` calls SetYoungModulus, `shear` SetShearModulus, `alpha` and
+/// `beta` SetRayleighDampingAlpha and SetRayleighDampingBeta and `density`
+/// SetDensity on the material itself; NaN skips a setter.
+/// Output, 9 values per material in preorder (a parallel
+/// material, then its A and its B): the kind code, E, ν, G (Pa), the
+/// density (kg/m³), α (1/s), β (s), the volumetric and the deviatoric
+/// damping (Pa s), NaN where the class has no such getter. Zero means
+/// rejected: a bad material, an elastic setter on a material without an
+/// elastic part, or a rejected value.
+#[no_mangle]
+pub extern "C" fn field_stress_properties(
+    young: f64,
+    shear: f64,
+    alpha: f64,
+    beta: f64,
+    density: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_VALUES {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let mut cursor = values.as_slice();
+        let mut material = parse(&mut cursor, 0, compiled_quirks)?;
+        if !cursor.is_empty() {
+            return None;
+        }
+        if !young.is_nan() {
+            material.elastic_mut()?.set_young_modulus(young).ok()?;
+        }
+        if !shear.is_nan() {
+            material.elastic_mut()?.set_shear_modulus(shear).ok()?;
+        }
+        if !alpha.is_nan() || !beta.is_nan() {
+            let e = material.elastic_mut()?;
+            let (a0, b0) = e.rayleigh();
+            let pick = |v: f64, old: f64| if v.is_nan() { old } else { v };
+            e.set_rayleigh(pick(alpha, a0), pick(beta, b0)).ok()?;
+        }
+        if !density.is_nan() {
+            material.set_density(density).ok()?;
+        }
+        let mut out = Vec::new();
+        properties(&material, &mut out);
+        Some(out)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
+
 /// SetAsEquivalentNeoHookean: μ₀, μ₁, α₀, α₁ and κ. Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_ogden_equivalent(young: f64, poisson: f64) -> usize {

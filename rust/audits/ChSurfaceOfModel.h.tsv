@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-class ChFEModel	28	missing: forward declaration	missing	missing: forward declaration
+class ChFEModel	28	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/fe_model.rs FieldModel ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/fe_model.rs FieldModel ports	missing — n/a: header guard/export macro: a forward declaration of the class that rust/src/field/fe_model.rs FieldModel ports
 class ChApi ChSurfaceOfModel	35	rust/src/field/builder.rs faces_from_boundary	createFieldHeat surfaceFaces	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — A surface is a list of (element, face) pairs of a model.
 ChSurfaceOfModel(ChFEModel* parentmodel = nullptr)	37	missing: model surfaces are not ported	missing	missing: no port
-~ChSurfaceOfModel()	38	missing: automatic cleanup	missing	missing: no state
+~ChSurfaceOfModel()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Getmodel()	41	missing: model surfaces are not ported	missing	missing: no port
 Setmodel(ChFEModel* mm)	44	missing: model surfaces are not ported	missing	missing: no port
 GetFaces()	47	rust/src/field/builder.rs Face	createFieldHeat surfaceFaces	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The searches return the faces as (element, face) pairs.

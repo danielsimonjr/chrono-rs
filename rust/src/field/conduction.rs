@@ -40,17 +40,46 @@ pub fn heat_loads(
     temperatures: &[f64],
     order: Option<usize>,
 ) -> Result<Vec<f64>, Error> {
-    check(element, temperatures)?;
-    let points = element.points(order.unwrap_or(element.default_order()))?;
     let mut fi = vec![0.; temperatures.len()];
-    for p in &points {
-        let (t, gradient) = sample(&p.n, &p.dndx, temperatures);
-        let q = material.heat_flux(gradient, t)?;
+    for_each_flux(element, material, temperatures, order, |p, q| {
         for (value, d) in fi.iter_mut().zip(&p.dndx) {
             *value += (d[0] * q.x + d[1] * q.y + d[2] * q.z) * p.s;
         }
-    }
+    })?;
     Ok(fi)
+}
+
+// The pass of PointComputeInternalLoads of ChFEModelThermal: the heat flux
+// q = ComputeHeatFlux(∇T, T) at each point.
+fn for_each_flux(
+    element: &FieldElement,
+    material: &ThermalMaterial,
+    temperatures: &[f64],
+    order: Option<usize>,
+    mut visit: impl FnMut(&super::deformation::Point, Vec3),
+) -> Result<(), Error> {
+    check(element, temperatures)?;
+    let points = element.points(order.unwrap_or(element.default_order()))?;
+    for p in &points {
+        let (t, gradient) = sample(&p.n, &p.dndx, temperatures);
+        visit(p, material.heat_flux(gradient, t)?);
+    }
+    Ok(())
+}
+
+/// The heat flux q in W/m² at each material point of one element, in
+/// quadrature order: the q_flux of ChFieldDataAuxiliaryThermal (and of
+/// ChFieldDataAuxiliaryThermoDeformation) that ExtractHeatFlux reads after
+/// the internal loads.
+pub fn heat_flux_points(
+    element: &FieldElement,
+    material: &ThermalMaterial,
+    temperatures: &[f64],
+    order: Option<usize>,
+) -> Result<Vec<Vec3>, Error> {
+    let mut out = Vec::new();
+    for_each_flux(element, material, temperatures, order, |_, q| out.push(q))?;
+    Ok(out)
 }
 
 /// ElementComputeKRMmatrices of ChFEModelThermal: r R + m M, n² values
