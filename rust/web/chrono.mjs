@@ -26507,6 +26507,61 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
     };
 }
 
+const outputFormats = ["ascii", "hdf5", "none"], outputModes = ["frames", "series"];
+
+// ChOutput::GetFormatAsString of a format of createOutput or "none", and GetModeAsString of a mode.
+export async function outputFormatAsString(source, format) {
+    return outputName(source, 0, outputFormats.indexOf(format));
+}
+export async function outputModeAsString(source, mode) {
+    return outputName(source, 1, outputModes.indexOf(mode));
+}
+async function outputName(source, kind, value) {
+    check(value >= 0);
+    const wasm = await instantiate(source);
+    check(typeof wasm.output_name === "function");
+    return readText(wasm, wasm.output_name(kind, value));
+}
+
+// ChOutput::Settings with its defaults, and the text of PrintInfo: { format, mode, fps, info }.
+export async function outputSettings(source, settings = {}) {
+    check(settings && typeof settings === "object" && Object.keys(settings).every(k => ["format", "mode", "fps"].includes(k)));
+    const wasm = await instantiate(source);
+    check(typeof wasm.output_settings_default === "function");
+    const defaults = geometryResult(wasm, wasm.output_settings_default());
+    const { format = outputFormats[defaults[0]], mode = outputModes[defaults[1]], fps = defaults[2] } = settings;
+    check(outputFormats.includes(format) && outputModes.includes(mode) && Number.isFinite(fps));
+    const info = readText(wasm, wasm.output_settings_info(outputFormats.indexOf(format), outputModes.indexOf(mode), fps));
+    return { format, mode, fps, info };
+}
+
+// ChOutput::GetMeshNodeState of a node of createFeaNodes as an entry { id, values, rot, slope } of meshNodes of
+// createOutput. null for a type that C++ does not support, "xyzP" and "curv".
+export async function outputNodeState(source, id, node) {
+    const kinds = ["xyz", "xyzD", "xyzDD", "xyzDDD", "xyzP", "curv"];
+    check(Number.isInteger(id) && id >= 0 && id < 2 ** 32 && [node?.value, node?.angVelLocal].some(f => typeof f === "function"));
+    const wasm = await instantiate(source);
+    check(typeof wasm.output_node_state === "function");
+    let numbers;
+    if (node.kind === undefined) {
+        numbers = [6, ...node.pos(), ...node.rot(), ...node.posDt(), ...node.angVelLocal()];
+    } else {
+        const kind = kinds.indexOf(node.kind);
+        check(kind >= 0);
+        const blocks = kind < 4 ? kind + 1 : 0;
+        numbers = [kind, ...Array.from({ length: blocks }, (_, k) => [...node.value(k), ...node.rate(k)]).flat()];
+    }
+    writeVectors(wasm, wasm.mesh_values, numbers);
+    const count = wasm.output_node_state();
+    check(count >= 0);
+    if (count === 0) return null;
+    const [hasRotation, hasSlope, ...values] = geometryResult(wasm, count);
+    const state = { id, values: values.slice(0, 6) };
+    if (hasRotation) state.rot = values.slice(6);
+    if (hasSlope) state.slope = values.slice(6);
+    return state;
+}
+
 // Build the script of ChGnuPlot. An operation is [name, ...arguments], for example
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.
@@ -26749,6 +26804,111 @@ export async function writeCsv(source, { delimiter = ",", precision = 6, format 
     const wasm = await geometryInput(source, text);
     check(typeof wasm.exchange_csv === "function");
     return exchangeText(wasm, wasm.exchange_csv());
+}
+
+// The bodies of a DEM checkpoint for writeBodyShapesCheckpoint, from readBodyShapesCheckpoint: { tag, fixed, collision,
+// familyGroup, familyMask, mass, inertia, position, rotation, velocity, rotationRate, shapes }. A shape is
+// { position, rotation, material, type, values }: the eleven float fields of the material by name, and the values in m:
+// sphere [radius], ellipsoid [semi-axes], box [half-lengths], roundedBox [half-lengths, sweep radius], cylinder, capsule
+// and cone [radius, height], roundedCylinder [radius, height, sweep radius].
+const checkpointShapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
+const checkpointMaterials = {
+    NSC: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution", "cohesion", "dampingF",
+        "compliance", "complianceT", "complianceRolling", "complianceSpinning"],
+    SMC: ["youngModulus", "poissonRatio", "staticFriction", "slidingFriction", "restitution", "adhesion", "adhesionMultDMT",
+        "kn", "gn", "kt", "gt"],
+};
+const roundShapes = [4, 5, 6, 14];
+
+// The file text of utils::WriteBodyShapesCheckpoint. C++ prints six significant digits, which loses precision; 17
+// keep every bit. A call takes at most 2^20 numbers, 24 for a body and 23 for a shape.
+export async function writeBodyShapesCheckpoint(source, bodies, { contactMethod = "NSC", precision = 6 } = {}) {
+    const fields = checkpointMaterials[contactMethod];
+    check(fields && Array.isArray(bodies) && Number.isInteger(precision) && precision >= 0 && precision <= 17);
+    const count = bodies.reduce((n, b) => n + 24 + 23 * (Array.isArray(b?.shapes) ? b.shapes.length : NaN), 0);
+    check(count <= 1 << 20);
+    const numbers = new Float64Array(count);
+    let at = 0;
+    const put = (...values) => {
+        for (const v of values) {
+            check(typeof v === "number" && Number.isFinite(v));
+            numbers[at++] = v;
+        }
+    };
+    const flag = v => {
+        check(typeof v === "boolean");
+        return Number(v);
+    };
+    for (const b of bodies) {
+        put(b.tag, flag(b.fixed), flag(b.collision), b.familyGroup, b.familyMask, b.mass, ...vector(b.inertia),
+            ...vector(b.position));
+        check([b.rotation, b.rotationRate].every(q => Array.isArray(q) && q.length === 4));
+        put(...b.rotation, ...vector(b.velocity), ...b.rotationRate, b.shapes.length);
+        for (const s of b.shapes) {
+            const kind = checkpointShapes[s.type];
+            const sizes = { 0: 1, 3: 4, 5: 3 }[kind] ?? (roundShapes.includes(kind) ? 2 : 3);
+            check(kind !== undefined && Array.isArray(s.values) && s.values.length === sizes);
+            check(Array.isArray(s.rotation) && s.rotation.length === 4);
+            put(...vector(s.position), ...s.rotation, ...fields.map(k => s.material?.[k]), kind);
+            const values = roundShapes.includes(kind) ? [s.values[0], ...s.values] : s.values;
+            put(...values, ...Array(4 - values.length).fill(0));
+        }
+    }
+    const wasm = await instantiate(source);
+    check(typeof wasm.exchange_body_shapes_write === "function");
+    writeVectors(wasm, wasm.mesh_values, numbers);
+    return exchangeText(wasm, wasm.exchange_body_shapes_write(contactMethod === "NSC" ? 0 : 1, precision));
+}
+
+// The bodies of a file of WriteBodyShapesCheckpoint, at most 32 MiB and 2^20 numbers. utils::ReadBodyShapesCheckpoint reads the height of a
+// cylinder, capsule, cone or rounded cylinder from the column of the second radius; here the height is right.
+export async function readBodyShapesCheckpoint(source, text, { contactMethod = "NSC" } = {}) {
+    const fields = checkpointMaterials[contactMethod];
+    check(fields && typeof text === "string" && text.length <= 32 << 20);
+    const wasm = await geometryInput(source, text);
+    check(typeof wasm.exchange_body_shapes_read === "function");
+    const count = wasm.exchange_body_shapes_read(contactMethod === "NSC" ? 0 : 1);
+    check(count >= 0);
+    const data = count === 0 ? [] : geometryResult(wasm, count);
+    let at = 0;
+    const take = n => Array.from(data.subarray(at, at += n));
+    const bodies = [];
+    while (at < count) {
+        const [tag, fixed, collision, familyGroup, familyMask, mass] = take(6);
+        const body = {
+            tag, fixed: fixed === 1, collision: collision === 1, familyGroup, familyMask, mass, inertia: take(3),
+            position: take(3), rotation: take(4), velocity: take(3), rotationRate: take(4),
+        };
+        body.shapes = Array.from({ length: take(1)[0] }, () => {
+            const [position, rotation, material, [kind], sizes] = [take(3), take(4), take(11), take(1), take(4)];
+            const type = Object.keys(checkpointShapes).find(k => checkpointShapes[k] === kind);
+            const values = roundShapes.includes(kind) ? [sizes[0], ...sizes.slice(2, kind === 5 ? 4 : 3)]
+                : sizes.slice(0, { 0: 1, 3: 4 }[kind] ?? 3);
+            return { position, rotation, material: Object.fromEntries(fields.map((k, i) => [k, material[i]])), type, values };
+        });
+        bodies.push(body);
+    }
+    return bodies;
+}
+
+// The file text of utils::WriteVisualizationAssets for an offline renderer. bodies: { id, active, position, rotation, shapes }
+// with the pose of the reference frame and shapes { position, rotation, color, type, values or name }: sphere [radius],
+// ellipsoid [semi-axes], box [half-lengths], capsule, cylinder and cone [radius, height], roundedBox [half-lengths, sphere
+// radius], roundedCylinder [radius, height, sphere radius], mesh and bezier { name }. links, in the absolute frame:
+// revolute, spherical, prismatic, cylindrical { position, rotation }, universal also { rotation2 }, distance,
+// revoluteSpherical and tsda { point1, point2 }, tsda also { visuals: ["segment", "coil"] }. select(body) chooses the
+// bodies, as the function argument of the C++ overload. A call takes at most 8 MiB of JSON.
+export async function writeVisualizationAssets(source, { bodies, links = [] }, { select, bodyInfo = true, delimiter = "," } = {}) {
+    check(Array.isArray(bodies) && Array.isArray(links) && typeof bodyInfo === "boolean");
+    check(typeof delimiter === "string" && !delimiter.includes("\n") && (select === undefined || typeof select === "function"));
+    // JSON.stringify drops the sign of -0 and writes a number that is not finite as null, which the module refuses.
+    const number = (_, v) => Object.is(v, -0) ? "\0-0" : v;
+    const json = JSON.stringify({ bodies: select ? bodies.filter(b => select(b)) : bodies, links }, number)
+        .replaceAll('"\\u0000-0"', "-0.0");
+    check(json.length <= 8 << 20);
+    const wasm = await geometryInput(source, `${delimiter}\n${json}`);
+    check(typeof wasm.exchange_visualization_assets === "function");
+    return exchangeText(wasm, wasm.exchange_visualization_assets(bodyInfo));
 }
 
 // The PovRay include file of WriteCurvePovray for a Bezier curve in the ChBezierCurve text format.

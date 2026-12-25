@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4612 | 4245 | 22008 | 82.7% |
-| Rust items | 3731 | 4250 | 22884 | 86.0% |
-| JavaScript items | 4135 | 4274 | 22456 | 84.4% |
-| Tests | 4289 | 4292 | 22284 | 83.9% |
+| Entries | 4603 | 4245 | 22017 | 82.7% |
+| Rust items | 3727 | 4250 | 22888 | 86.0% |
+| JavaScript items | 4126 | 4274 | 22465 | 84.5% |
+| Tests | 4286 | 4292 | 22287 | 83.9% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -585,7 +585,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [archive-binary](tests/archive-binary.csv) | 12 × 35 | The same twelve values in ChArchiveOutBinary, decoded and re-encoded byte for byte | [Rust](tests/archive_binary.rs) · [Wasm](tests/archive_binary.mjs) | [Generator](../src/tests/rust/archive-binary.sh) |
 | [gnuplot-script](tests/gnuplot-script.csv) | 232 × 2 | Every ChGnuPlot command, script lines byte for byte, with the Matlab colour sequence quirk and the data block names that collide across subplots ($x111 in subplots 1 and 11) under compiled_quirks | [Rust](tests/gnuplot_script.rs) · [Wasm](tests/gnuplot_script.mjs) | [Generator](../src/tests/rust/gnuplot-script.sh) |
 | [gnuplot-run](tests/gnuplot-run.csv) | 44 × 4 | The destructor of ChGnuPlot compiled with CHRONO_HAS_GNUPLOT and run with a stand-in gnuplot: the script file name, the arguments of gnuplot (-persist of SetPersist) and the script, for the default file with FlushPlots between two plots, a named file without persistence and an empty plot | [Rust](tests/gnuplot_script.rs) · [Wasm](tests/gnuplot_script.mjs) | [Generator](../src/tests/rust/gnuplot-run.sh) |
-| [exchange-path-samples](tests/exchange-path-samples.csv) | 42 × 5 | Bezier curve samples behind the PovRay sphere sweep. The same scene compares the ChWriterCSV, mesh, curve and body checkpoint text byte for byte | [Rust](tests/exchange_text.rs) · [Wasm](tests/exchange_text.mjs) | [Generator](../src/tests/rust/exchange-text.sh) |
+| [exchange-path-samples](tests/exchange-path-samples.csv) | 42 × 5 | Bezier curve samples behind the PovRay sphere sweep. The same scene compares the ChWriterCSV, mesh, curve and body checkpoint text byte for byte. WriteVisualizationAssets, the names, settings text and node states of ChOutput are in [exchange-assets.json](tests/exchange-assets.json) and [exchange-assets-output.txt](tests/exchange-assets-output.txt): [native replay](tests/exchange_assets.rs) · [Wasm replay](tests/exchange_assets.mjs) · [generator](../src/tests/rust/exchange-assets.sh) | [Rust](tests/exchange_text.rs) · [Wasm](tests/exchange_text.mjs) | [Generator](../src/tests/rust/exchange-text.sh) |
 | [exchange-povray-program](tests/exchange-povray-program.csv) | 147 × 1/2/3/4/5/7/9/10/11/12/13/14/16/19/20/27 | The scene that ChPovRay reads: spheres, an ellipsoid shared by two bodies, a rotated cylinder, boxes, a colored mesh, materials with transparency and a texture, custom commands, a body camera, a particle cloud, a link with frames and resting contacts. The script, ini, asset and two frames of files are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray.sh) |
 | [exchange-povray-names-program](tests/exchange-povray-names-program.csv) | 70 × 1/3/4/11/19 | ChPovRay with a base path, script, picture and data names, start frame 7, a wireframe thickness and custom texts, for a body with a colored wireframe tetrahedron and an uncolored wireframe strip (a degenerate face, an edge of three faces); script, two frames, the script again (base path with a second '/') and a third frame, then a scene with the default names. Every file, its path and the getters are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray-names.sh) |
 | [exchange-output-program](tests/exchange-output-program.csv) | 75 × 1/3/4/6/7/9/10/12/16/20/41 | The state that ChOutputASCII reads from bodies, shafts, joints, a gear couple, a bushing, springs, motors and FEA nodes in three frames, replayed through `chrono_io::output_ascii`. The FRAMES and SERIES text is compared byte for byte | [Rust](tests/exchange_output.rs) · [Wasm](tests/exchange_output.mjs) | [Generator](../src/tests/rust/exchange-output.sh) |

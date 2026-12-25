@@ -1557,12 +1557,19 @@ class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
 `readMathArchiveBinary`.
 
 `chrono_io::csv::CsvWriter` follows ChWriterCSV and `chrono_io::utils` writes the
-ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
-`WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
+ChUtilsInputOutput text: body checkpoints, visualization assets, `WriteMeshPovray`
+and `WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
 script. These types return text and never write files or start processes.
 `cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
-JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
-`writeGnuPlot`.
+JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray`,
+`writeBodyShapesCheckpoint`, `readBodyShapesCheckpoint`,
+`writeVisualizationAssets` and `writeGnuPlot`. A body checkpoint keeps every bit
+with `{ precision: 17 }`; the C++ writer has six digits.
+
+`outputSettings` gives the defaults of `ChOutput::Settings` and the text of
+`PrintInfo`, `outputFormatAsString` and `outputModeAsString` the names, and
+`outputNodeState` turns a node of `createFeaNodes` into an entry for
+`createOutput`.
 
 Every ChGnuPlot command matches the compiled class byte for byte
 (`gnuplot_script.rs`). The compiled `SetColorSequence(2)` sets linetype 6
