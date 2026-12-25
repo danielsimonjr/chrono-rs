@@ -321,10 +321,8 @@ fn mass_properties_and_violations_match_chrono() {
                 v.position - norm(&c[..split]),
                 v.rotation - norm(&c[split..]),
             ];
-            // The actuator of the rack measures along the axis of the chassis, Chrono between two marker points.
-            let bound = if name == "Actuator" { 1e-7 } else { TOLERANCE };
             assert!(
-                errors.iter().all(|e| e.abs() <= bound),
+                errors.iter().all(|e| e.abs() <= TOLERANCE),
                 "{} {name}: {v:?} against {c:?}",
                 file
             );
