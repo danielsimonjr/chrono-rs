@@ -436,6 +436,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 values.every(x => x.trim() && (Number.isFinite(Number(x)) || (kind === "G" && x === "-nan"))), "Invalid suspension row");
             continue;
         }
+        if (name === "models-two-axle") {
+            // Variant and row kind; rows of classes, hardpoints, joints, elements, tires and powertrains hold names.
+            const [variant, kind, ...values] = fields;
+            assert.ok(/^[0-9]+$/.test(variant) && /^[OKQCBWSFVHTPR]$/.test(kind) && values.length > 0 && values.every(x => x.trim() &&
+                (Number.isFinite(Number(x)) || (/[KVHFTPR]/.test(kind) && /^[A-Za-z][\w ().,/-]*$/.test(x) && !/^(nan|inf)$/i.test(x)))),
+                "Invalid two-axle vehicle row");
+            continue;
+        }
         if (name === "models-tire-plots") {
             // Tire index, then the path of the file or a line of it.
             assert.ok(/^[0-9]$/.test(fields[0]) && !fields.some(x => /nan|inf/.test(x)), "Invalid plot row");

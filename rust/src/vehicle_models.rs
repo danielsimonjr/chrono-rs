@@ -185,7 +185,9 @@ const TIR: [(&str, &str); 9] = [
     ),
 ];
 
+pub mod cars;
 pub mod feda;
+pub mod generic;
 pub mod plots;
 pub mod wrapper;
 
@@ -365,6 +367,18 @@ pub fn json(class: &str) -> Option<String> {
 // set. Compiled rows (upper case kind) are not keys of their own; one without
 // a plain row of the same key makes the table invalid.
 fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
+    render_adding(class, compiled, edit, "", &[])
+}
+
+// [render] with the keys `added` (path and JSON text) after the row of the key `after`. None when keys are given and
+// the class has no such row.
+fn render_adding(
+    class: &str,
+    compiled: bool,
+    edit: impl Fn(&Row) -> Option<String>,
+    after: &str,
+    added: &[(&str, String)],
+) -> Option<String> {
     let all: Vec<Row> = rows().filter(|r| r.class == class).collect();
     let (quirks, plain): (Vec<Row>, Vec<Row>) =
         all.into_iter().partition(|r| r.kind.is_ascii_uppercase());
@@ -374,7 +388,7 @@ fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) ->
     {
         return None;
     }
-    let rows: Vec<(Vec<&str>, String)> = plain
+    let mut rows: Vec<(Vec<&str>, String)> = plain
         .iter()
         .map(|r| {
             let quirk = quirks.iter().find(|q| compiled && q.path == r.path);
@@ -391,6 +405,13 @@ fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) ->
         .collect::<Option<_>>()?;
     if rows.is_empty() {
         return None;
+    }
+    if !added.is_empty() {
+        let at = plain.iter().position(|r| r.path == after)? + 1;
+        let keys = added
+            .iter()
+            .map(|(path, text)| (path.split('|').collect(), text.clone()));
+        rows.splice(at..at, keys);
     }
     object(&rows, 0)
 }
@@ -411,6 +432,12 @@ pub fn input_files(class: &str) -> Option<std::collections::BTreeMap<&'static st
         }
     }
     found.then_some(files)
+}
+
+// [input_files] with owned names, for a description whose parts are chosen.
+fn owned_files(class: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let files = input_files(class)?;
+    Some(files.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 /// The steering column of a Pitman arm with shafts (`hmmwv::HMMWV_PitmanArmShafts`,

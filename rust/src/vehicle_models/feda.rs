@@ -12,6 +12,13 @@
 //!
 //! `FEDA_DoubleWishboneFront` and `FEDA_DoubleWishboneRear` take the ride height, which sets the pressure of the air
 //! spring, and the damper mode: [suspension_json].
+//!
+//! [FedaVehicle] is `FEDA_Vehicle`.
+use super::{
+    cars::{brake_class, CarSpec},
+    BrakeType,
+};
+use crate::{axle::DoubleSpec, math::Vec3, wheeled::SuspensionSpec};
 
 /// The TIR files of `FEDA_Pac02Tire` by `data/vehicle` path, for 40, 60, 70
 /// and 95 psi.
@@ -120,6 +127,110 @@ pub fn suspension_json(axle: Axle, ride_height: i32, damper_mode: i32) -> Option
         };
         Some(format!("{value:?}"))
     })
+}
+
+/// `FEDA_Vehicle`: the FED-alpha with double wishbones on both axles, a Pitman arm steering, an anti-roll bar in front and
+/// a 4WD shaft driveline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FedaVehicle {
+    /// `brake_type`.
+    pub brake: BrakeType,
+    /// `damperMode`: 2 or 3, see [suspension_json].
+    pub damper_mode: i32,
+    /// `fixed`: the chassis is fixed to the ground.
+    pub fixed: bool,
+    /// Keep the ride height of the constructor after [Self::set_ride_height]. `FEDA_Vehicle::SetRideHeight`
+    /// (FEDA_Vehicle.h:79) stores a value that only the constructor reads (FEDA_Vehicle.cpp:73-76), so the compiled
+    /// setter has no effect.
+    pub compiled_quirks: bool,
+    built: i32,
+    ride_height: i32,
+}
+
+impl Default for FedaVehicle {
+    /// The default arguments of the constructor: simple brakes, ride height 1, damper mode 2.
+    fn default() -> Self {
+        Self::new(BrakeType::Simple, 1, 2)
+    }
+}
+
+impl FedaVehicle {
+    /// The constructor: `ride_height` is clamped to 0 (low), 1 (on road) or 2 (obstacle crossing).
+    pub fn new(brake: BrakeType, ride_height: i32, damper_mode: i32) -> Self {
+        let ride_height = ride_height.clamp(0, 2);
+        Self {
+            brake,
+            damper_mode,
+            fixed: false,
+            compiled_quirks: false,
+            built: ride_height,
+            ride_height,
+        }
+    }
+
+    /// `SetRideHeight`, clamped to 0 to 2, for the next [Self::spec].
+    pub fn set_ride_height(&mut self, ride_height: i32) {
+        self.ride_height = ride_height.clamp(0, 2);
+    }
+
+    /// The ride height that [Self::spec] builds.
+    pub fn ride_height(&self) -> i32 {
+        if self.compiled_quirks {
+            self.built
+        } else {
+            self.ride_height
+        }
+    }
+
+    /// The vehicle with its parts. None for a damper mode that [suspension_json] refuses.
+    pub fn spec(&self) -> Option<CarSpec> {
+        let brake = brake_class("FEDA", self.brake);
+        let manifest = super::render("FEDA_Vehicle", false, |r| {
+            r.path
+                .ends_with("Brake Input File")
+                .then(|| format!("\"{brake}\""))
+        })?;
+        let mut files = super::owned_files("FEDA_Vehicle")?;
+        files.insert(brake.clone(), super::json(&brake)?);
+        for axle in [Axle::Front, Axle::Rear] {
+            let text = suspension_json(axle, self.ride_height(), self.damper_mode)?;
+            files.insert(axle.class().to_owned(), text);
+        }
+        CarSpec::new(manifest, files, self.fixed)
+    }
+
+    /// `LogHardpointLocations`: the left hardpoints in m of the front, then of the rear suspension by their
+    /// `ChDoubleWishbone::PointId` names, in the frame of the suspension. None as [Self::spec].
+    pub fn hardpoint_locations(&self) -> Option<[[(&'static str, Vec3); 16]; 2]> {
+        let spec = self.spec()?;
+        let points = |axle| match spec.suspension(axle)? {
+            SuspensionSpec::Double(s) => Some(hardpoints(s)),
+            _ => None,
+        };
+        Some([points(0)?, points(1)?])
+    }
+}
+
+fn hardpoints(s: &DoubleSpec) -> [(&'static str, Vec3); 16] {
+    let (upper, lower) = (&s.upper, &s.lower);
+    [
+        ("SPINDLE", s.spindle.com),
+        ("UPRIGHT", s.upright.com),
+        ("UCA_F", upper.points.front),
+        ("UCA_B", upper.points.back),
+        ("UCA_U", upper.points.upright),
+        ("UCA_CM", upper.com),
+        ("LCA_F", lower.points.front),
+        ("LCA_B", lower.points.back),
+        ("LCA_U", lower.points.upright),
+        ("LCA_CM", lower.com),
+        ("SHOCK_C", s.shock.chassis),
+        ("SHOCK_A", s.shock.arm),
+        ("SPRING_C", s.spring.chassis),
+        ("SPRING_A", s.spring.arm),
+        ("TIEROD_C", s.tierod[0]),
+        ("TIEROD_U", s.tierod[1]),
+    ]
 }
 
 #[cfg(test)]

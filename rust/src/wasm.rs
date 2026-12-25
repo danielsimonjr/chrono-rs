@@ -950,6 +950,7 @@ mod driveline;
 mod drivers;
 mod driving;
 mod exchange;
+mod model_cars;
 mod profiler;
 mod scm;
 mod sensor_kdtree;
