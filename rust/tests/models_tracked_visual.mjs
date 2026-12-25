@@ -100,7 +100,10 @@ assert.deepEqual(none, { side: null, mesh: null, guidePin: null, treadMeshName: 
 
 // Rejections: unknown names, classes without shapes, an unknown visualization type.
 assert.throws(() => models.trackedPart("no such class"), RangeError);
-assert.throws(() => models.trackedPartVisuals("M113_Chassis", "mesh"), RangeError);
+assert.throws(() => models.trackedPartVisuals("M113_SimpleDriveline", "mesh"), RangeError);
+// The chassis: its mesh file, and two boxes.
+assert.equal(models.trackedPartVisuals("M113_Chassis", "mesh").flat()[0].file, "M113/meshes/Chassis.obj");
+assert.equal(models.trackedPartVisuals("M113_Chassis", "primitives").flat().length, 2);
 assert.throws(() => models.trackedPartVisuals("M113_IdlerWheelLeft", "solid"));
 assert.throws(() => models.trackedPart("x".repeat(1025)));
 console.log(`models_tracked_visual.mjs: ${checked} shapes, ${meshes} mesh files, ${gearMeshes} gear meshes`);
