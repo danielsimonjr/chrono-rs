@@ -15,8 +15,8 @@
 //! Tolerances, declared before the comparison: parameters 1e-12 relative;
 //! the algebraic simple classes 1e-12 relative to max(1, |value|) (closed
 //! form; measured 2.3e-16); the shaft
-//! classes 1e-8 relative to max(1, |value|) (one sparse solve per step on
-//! each side; measured 3.4e-9), gears exact. The shaft pairs step with
+//! classes 5e-11 relative to max(1, |value|) (SPARSE_QR in C++, ChSolverPSOR
+//! here; measured 6.8e-12), gears exact. The shaft pairs step with
 //! [ShaftPowertrainAssembly::advance], which applies the engine and
 //! converter torques of the last step as the compiled ChSystem does, and
 //! the clutch takes the decisions of a linear solver (SPARSE_QR).
@@ -58,7 +58,7 @@ const PAIRS: [(&str, &str); 4] = [
 const DT: f64 = 0.01;
 const PARAMETER: f64 = 1e-12;
 const SIMPLE: f64 = 1e-12;
-const SHAFTS: f64 = 1e-8;
+const SHAFTS: f64 = 5e-11;
 
 fn rows(kind: &str) -> Vec<Vec<String>> {
     include_str!("powertrain-queries.csv")
@@ -221,6 +221,9 @@ struct Shafts {
 impl Shafts {
     fn new(pair: usize) -> Self {
         let mut world = System::new(Vec3::ZERO);
+        // The generator solves with SPARSE_QR, which has no Rust counterpart; the
+        // ChSolverPSOR of a ChSystemNSC comes closest (Psor: 3.3e-9).
+        world.joint_solver = chrono_rs::joints::Solver::ChronoPsor;
         let mut body = Body::new(1., Vec3::ZERO).unwrap();
         body.fixed = true;
         world.add_body(body);
