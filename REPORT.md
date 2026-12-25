@@ -6,7 +6,7 @@ This report and its gates describe 21775d0471. The branch has later commits of t
 writing), which this lane did not write or gate. They already settle two entries of "Defects for other lanes": the
 compiled universal joints of the multi-link and the hardpoints of the double wishbone.
 
-Branch `rust-models-feda`, merged with `origin/main` at 07405b6b2c.
+Branch `rust-models-feda`, merged with `origin/main` at 9b06b90289.
 
 ## Open audit rows
 
