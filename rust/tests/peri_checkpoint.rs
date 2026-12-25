@@ -464,6 +464,26 @@ fn forged(bytes: &[u8], at: usize, value: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A node that was removed as compiled is in no part and left only once.
+#[test]
+fn a_checkpoint_with_a_removed_member_is_rejected() {
+    let mut model = composite(whole(Matter::Brittle(brittle(0.02))), true, 0.1);
+    model.step(DT, &[]).unwrap();
+    let force = model.response().forces[7];
+    model.step(DT, &[]).unwrap();
+    model.remove_node(0, 7, true).unwrap();
+    let bytes = model.checkpoint().unwrap();
+    // One leak: the count, the part, the node and the last applied force.
+    let mut leak = vec![1, 0, 0, 0, 0, 7, 0, 0, 0];
+    leak.extend(force.x.to_le_bytes());
+    let at = bytes.windows(17).position(|w| w == leak).unwrap();
+    assert!(System::from_checkpoint(&forged(&bytes, at + 5, &[7])).is_some());
+    for (offset, value) in [(5, 8), (5, 18), (4, 1)] {
+        let bad = forged(&bytes, at + offset, &[value]);
+        assert!(System::from_checkpoint(&bad).is_none(), "{offset} {value}");
+    }
+}
+
 #[test]
 fn damaged_checkpoints_are_rejected() {
     let model = System::new(cloud(true, 0.1), brittle(0.004), 1.5, G).unwrap();

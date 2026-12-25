@@ -435,6 +435,8 @@ fn broken_bonds_stay_visible_on_request() {
     let half = v.glyphs_in(&model, 0..30).unwrap().bonds;
     let rest = v.glyphs_in(&model, 30..usize::MAX).unwrap().bonds;
     assert_eq!([half, rest].concat(), all);
+    v.draw_broken = false;
+    assert_eq!(v.glyphs(&model).unwrap().bonds, []);
 }
 
 #[test]

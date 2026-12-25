@@ -228,6 +228,17 @@ fn stretched_linear_bonds_break_after_one_last_force() {
         assert_eq!(model.linear_states(0).unwrap()[0].weighted_volume, 0.);
         assert_eq!(model.step(0.01, &[]), Ok(0));
 
+        // The extension 0.1 m counts against the rest length of 1 m, not
+        // against the length.
+        for (max_stretch, breaks) in [(0.095, 1), (0.105, 0)] {
+            let near = LinearLimits {
+                max_stretch,
+                ..limits
+            };
+            let model = pair(0.1, 0.2, near, composite);
+            assert_eq!(model.response().breaks.len(), breaks);
+        }
+
         // The compiled class never breaks a bond, and a limit is not
         // reached at exactly its value.
         let quirks = LinearLimits {
