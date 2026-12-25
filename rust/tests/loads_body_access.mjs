@@ -32,7 +32,6 @@ const rowsOf = m => Array.from({ length: 6 }, (_, i) => m.slice(6 * i, 6 * i + 6
 const half = a => [Math.cos(a / 2), Math.sin(a / 2)];
 
 const world = await createSystem(module, [0, 0, -9.81]);
-const memory = world.memory?.buffer?.byteLength;
 const start = steps[0];
 const bodies = [];
 for (const [k, mass, inertia] of [[0, 2, [0.1, 0.2, 0.3]], [1, 1, [1, 1, 1]], [2, 1.5, [0.05, 0.06, 0.07]]]) {
@@ -116,7 +115,7 @@ for (const row of steps) {
     const f0 = world.bodyLoad(l0);
     // The compiled scale is 1 before the first update of the system.
     const scale = step === 0 ? 1 / (1.5 * Math.sin(0.2)) : 1;
-    close(`L0 GetForce ${step}`, f0.value.map(x => x * scale), row.slice(3, 6), STEPPED, "exact");
+    close(`L0 GetForce ${step}`, f0.value.map(x => x * scale), row.slice(3, 6), EXACT, "exact");
     close("L0 GetApplicationPoint", f0.point, row.slice(6, 9), 0, "exact");
     close("L1 GetForce", world.bodyLoad(l1).value, row.slice(9, 12), EXACT, "exact");
     close("L2 GetTorque", world.bodyLoad(l2).value, row.slice(12, 15), 2 * EXACT, "exact");
@@ -162,5 +161,56 @@ assert.throws(() => world.bushingFrames(9), RangeError);
 assert.deepEqual([world.bodyLoad(l0), world.bodyLoad(l2)], loadBefore);
 assert.deepEqual(world.bushingParameters(bushings[0]), framesBefore);
 assert.equal(world.bodyLoad(l2).torque.length, 3);
-if (memory !== undefined) assert.equal(world.memory.buffer.byteLength, memory, "fixed buffer, no growth");
+// The raw exports, past the checks of JavaScript: each refuses a malformed buffer, an unknown index and an unknown kind
+// or part, with the load and the bushing unchanged, and all of them share one buffer of 104 values.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    assert.ok(raw.reset(0, 0, 0));
+    for (let i = 0; i < 2; i++) assert.equal(raw.add_body(1, i, 0, 0, false, 0), i);
+    const buffer = () => new Float64Array(raw.memory.buffer, raw.load_buffer() >>> 0, 104);
+    const put = values => buffer().fill(0).set(values);
+    const force = [0, 1, 2, 3, 0, 0, 0.1, 0.2, 0.3, 1, -1, 0, 1, 0, 0, 0, 0];
+    put(force);
+    assert.equal(raw.load_add(), 0);
+    put(force.with(5, 1));
+    assert.equal(raw.load_add(), 1, "a torque");
+    const unit = [0.1, 0.2, 0.3, 1, 0, 0, 0], eye = Array.from({ length: 36 }, (_, i) => (i % 7 ? 0 : 5));
+    put([0, 1, ...unit, ...eye, ...eye, 0, 0, 0, 1, 0, 0, 0]);
+    assert.equal(raw.bushing_add(), 0);
+    const snapshot = () => [() => raw.load_query(0), () => raw.load_query(1), () => raw.bushing_parameters(0, 0),
+        () => raw.bushing_parameters(0, 1), () => raw.bushing_parameters(0, 2), () => raw.bushing_frames(0)].map(query => {
+        put([]);
+        assert.ok(query());
+        return Array.from(buffer());
+    });
+    const before = snapshot(), memory = raw.memory.buffer.byteLength, last = 0xffffffff;
+    for (let round = 0; round < 200; round++) {
+        for (const [id, kind, values] of [[0, 0, [NaN, 0, 0, 0]], [0, 0, [0, Infinity, 0, 0]], [0, 0, [1, 0, 0, 2]],
+            [0, 0, [1, 0, 0, NaN]], [0, 1, [1, 0, -Infinity, 0]], [0, 1, [1, 0, 0, -1]], [0, 2, [1, 0, 0, 0]], [1, 0, [1, 0, 0, 0]],
+            [1, 1, [1, 0, 0, 0]], [1, 2, [0, 0, NaN, 0]], [0, 3, [1, 0, 0, 0]], [0, last, [1, 0, 0, 0]], [2, 0, [1, 0, 0, 0]],
+            [last, 2, [1, 0, 0, 0]]]) {
+            put(values);
+            assert.equal(raw.load_set(id, kind), 0, `load_set(${id}, ${kind}) ${values}`);
+        }
+        const frames = [...unit, ...unit];
+        for (let i = 0; i < 14; i++) {
+            put(frames.with(i, NaN));
+            assert.equal(raw.bushing_set_frames(0), 0);
+        }
+        for (const at of [3, 10]) {
+            put(frames.with(at, 0));
+            assert.equal(raw.bushing_set_frames(0), 0, "zero quaternion");
+        }
+        put(frames);
+        for (const id of [1, last]) assert.equal(raw.bushing_set_frames(id), 0);
+        // A refused query leaves the buffer.
+        put([7]);
+        for (const id of [2, last]) assert.equal(raw.load_query(id), 0);
+        for (const id of [1, last]) assert.deepEqual([raw.bushing_frames(id), raw.bushing_parameters(id, 0)], [0, 0]);
+        for (const part of [3, last]) assert.equal(raw.bushing_parameters(0, part), 0);
+        assert.deepEqual(Array.from(buffer().slice(0, 2)), [7, 0]);
+    }
+    assert.deepEqual(snapshot(), before);
+    assert.equal(raw.memory.buffer.byteLength, memory);
+}
 console.log(`loads-body-access: ${rows.length} rows, largest error getters ${worst.exact}, stepped ${worst.stepped}`);
