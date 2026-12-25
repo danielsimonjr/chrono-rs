@@ -93,6 +93,35 @@ fn a_hinge_keeps_the_multipliers_of_the_compiled_hinge() {
     );
 }
 
+/// A wheel that spins on its hinge against a rotational spring at the origin: the hinge carries the weight, 9.8 N along Y,
+/// and nothing else. The compiled reaction after 60 steps is [-0, 9.8, -0, -0, -0].
+#[test]
+fn a_hinge_with_a_rotational_spring_carries_the_weight() {
+    let mut w = System::new(Vec3::Y * -9.8);
+    assert!(w.set_nsc(Some(Nsc::default())));
+    w.joint_solver = Solver::ChronoPsor;
+    let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+    ground.fixed = true;
+    w.add_body(ground);
+    let mut wheel = Body::new(1., Vec3::ZERO).unwrap();
+    wheel.inertia = Vec3::new(0.2, 0.3, 0.45);
+    wheel.angular_velocity = Vec3::Z * 130.;
+    w.add_body(wheel);
+    w.add_torsion(1, 0, Vec3::Z, 1., 0., 0.).unwrap();
+    let hinge = Joint::lock_revolute(1, 0, Frame::IDENTITY, w.bodies()).unwrap();
+    w.joints.push(hinge);
+    for _ in 0..60 {
+        w.step(DT).unwrap();
+    }
+    let got = &w.link_reaction(0).unwrap().multipliers;
+    for (g, e) in got.iter().zip([0., 9.8, 0., 0., 0.]) {
+        assert!((g - e).abs() < 1e-11, "{got:?}");
+    }
+    // The speed of the compiled wheel (rad/s).
+    let speed = w.body(1).unwrap().angular_velocity.z;
+    assert!((speed - 129.48900159700108).abs() < 1e-9, "{speed}");
+}
+
 /// The reaction is state of the last step only: a checkpoint drops it and the next step gives the same one.
 #[test]
 fn a_restored_world_gives_the_same_reaction_after_a_step() {
