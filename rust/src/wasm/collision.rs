@@ -273,6 +273,7 @@ pub extern "C" fn collision_leaves(quirks: bool) -> i32 {
             leaf_grid(&shapes, &g, density, quirks)
         };
         let Some(l) = run() else { return -1 };
+        *data = Vec::new();
         let mut out = Vec::with_capacity(1 + 2 * l.leaves.len() + 2 * l.entries.len());
         out.push(l.leaves.len() as f64);
         out.extend(l.leaves.iter().chain(&l.intersections).map(|&x| x as f64));

@@ -407,47 +407,63 @@ pub fn leaf_grid(
     }
     let size = axes(grid.bin_size);
     let origin = axes(grid.origin);
-    let mut out = LeafGrid::default();
-    // First pass: the grid of each bin, checked before anything is stored.
+    // The leaves of a bin along each axis, and the first and last one that a
+    // shape touches.
+    let split = |shapes_in_bin| grid_resolution(shapes_in_bin, size, density);
+    let touched = |bin: [u64; 3], res: [i64; 3], shape: &GridShape| {
+        let inv = [0, 1, 2].map(|i| res[i] as f64 / size[i]);
+        let corner = [0, 1, 2].map(|i| bin[i] as f64 * size[i]);
+        let (a, b) = (axes(shape.aabb_min), axes(shape.aabb_max));
+        let hi = [0, 1, 2].map(|i| b[i] - origin[i] - corner[i]);
+        let lo = [0, 1, 2].map(|i| (a[i] - origin[i] - corner[i]).min(hi[i]).max(0.));
+        bin_range((lo, hi), inv, res.map(|r| r - 1), compiled_quirks)
+    };
+    let bins = grid.entries.chunk_by(|a, b| a.0 == b.0).count();
+    let mut out = LeafGrid {
+        leaves: Vec::with_capacity(bins),
+        intersections: Vec::with_capacity(bins),
+        ..LeafGrid::default()
+    };
+    // First pass: the grid of each bin, checked before an entry is stored.
+    // The second pass repeats the ranges, which take more memory than the
+    // entries.
     let (mut leaves, mut total) = (0u64, 0u64);
-    let mut plan = Vec::new();
     for group in grid.entries.chunk_by(|a, b| a.0 == b.0) {
         let bin = hash_decode(group[0].0, grid.bins_per_axis)?;
         if bin[2] >= u64::from(grid.bins_per_axis[2]) {
             return None;
         }
-        let res = grid_resolution(group.len(), size, density);
+        let res = split(group.len());
         let count = bin_count(res)?;
-        let first = leaves;
         leaves = leaves.checked_add(count).filter(|&n| n <= MAX_GRID_BINS)?;
-        let inv = [0, 1, 2].map(|i| res[i] as f64 / size[i]);
-        let corner = [0, 1, 2].map(|i| bin[i] as f64 * size[i]);
         let mut hits = 0;
         for &(_, s) in group {
-            let shape = shapes.get(s)?;
-            let (a, b) = (axes(shape.aabb_min), axes(shape.aabb_max));
-            let hi = [0, 1, 2].map(|i| b[i] - origin[i] - corner[i]);
-            let lo = [0, 1, 2].map(|i| (a[i] - origin[i] - corner[i]).min(hi[i]).max(0.));
-            let range = bin_range((lo, hi), inv, res.map(|r| r - 1), compiled_quirks);
-            hits += range_count(range);
+            hits += range_count(touched(bin, res, shapes.get(s)?));
             if total + hits > MAX_BIN_ENTRIES {
                 return None;
             }
-            plan.push((first, res.map(|r| r as u32), range, s));
         }
         total += hits;
         out.leaves.push(count);
         out.intersections.push(hits);
     }
     out.entries.reserve_exact(total as usize);
-    for (first, res, (lo, hi), s) in plan {
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    out.entries.push((first + hash_index([x, y, z], res), s));
+    let mut first = 0;
+    for (group, count) in grid.entries.chunk_by(|a, b| a.0 == b.0).zip(&out.leaves) {
+        let bin = hash_decode(group[0].0, grid.bins_per_axis)?;
+        let res = split(group.len());
+        for &(_, s) in group {
+            let (lo, hi) = touched(bin, res, &shapes[s]);
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        let leaf = first + hash_index([x, y, z], res.map(|r| r as u32));
+                        out.entries.push((leaf, s));
+                    }
                 }
             }
         }
+        first += count;
     }
     Some(out)
 }

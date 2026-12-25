@@ -153,6 +153,10 @@ for (let i = 0; i < 4; i++) {
     write(limit);
     assert.ok(wasm.collision_leaves(false) > 0);
 }
+// One shape over a grid of 1024 x 1023 bins, each with one leaf. The grid is
+// 0.1 % larger than the shape on every side, so the outer bins stay empty.
+write([.5, 0, 1024, 1023, 1, 1, 1, 1, 0, 1, 32767, 0, 0, 0, 1024, 1023, 1]);
+assert.equal(wasm.collision_leaves(false), 1 + 4 * 1022 * 1021);
 const bytes = wasm.memory.buffer.byteLength;
 assert.ok(bytes < 96 << 20, `${bytes}`);
 console.log(`collision_utils.mjs: ${(bytes / 2 ** 20).toFixed(1)} MiB at the largest leaf grid`);
