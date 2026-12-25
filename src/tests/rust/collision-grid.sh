@@ -168,9 +168,11 @@ int main() {
     return 0;
 }
 CPP
-"$compiler" -std=c++17 -O2 -DNDEBUG -ffp-contract=off -DTHRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_CPP \
+openmp=()
+case "$(setting CH_ENABLE_OPENMP)" in ON | TRUE | 1) openmp=(-fopenmp) ;; esac
+"$compiler" -std=c++17 -O2 -DNDEBUG -ffp-contract=off "${openmp[@]}" -DTHRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_CPP \
     -DTHRUST_HOST_SYSTEM=THRUST_HOST_SYSTEM_CPP -I"$root/src" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" "$root/src/chrono/collision/multicore/"{ChBroadphase,ChCollisionUtilsBroadphase}.cpp \
     "$root/src/chrono/multicore_math/"{real2,real3,real4,matrix,vec3}.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" >"$out/collision-grid.csv"
+OMP_NUM_THREADS=1 "$tmp/reference" >"$out/collision-grid.csv"

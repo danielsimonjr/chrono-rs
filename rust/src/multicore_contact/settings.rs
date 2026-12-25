@@ -12,6 +12,34 @@ use super::Mode;
 use crate::collision::system::{BodyState, CollisionOutcome, CollisionSystem};
 use crate::math::Vec3;
 
+/// `LoggingLevel` of ChMulticoreDefines.h, with its C++ values. Nothing in
+/// Chrono::Multicore reads one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(i32)]
+pub enum LoggingLevel {
+    /// `LOG_NONE`.
+    None = 0,
+    /// `LOG_INFO`.
+    Info = 1,
+    /// `LOG_TRACE`.
+    Trace = 2,
+    /// `LOG_WARNING`.
+    Warning = 3,
+    /// `LOG_ERROR`.
+    Error = 4,
+}
+
+impl LoggingLevel {
+    /// Every level in the order of its value.
+    pub const ALL: [Self; 5] = [
+        Self::None,
+        Self::Info,
+        Self::Trace,
+        Self::Warning,
+        Self::Error,
+    ];
+}
+
 /// `SolverType` of ChMulticoreDefines.h: the iterations of the
 /// `ChSolverMulticore*` classes, then the values that name no solver class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1177,7 +1177,7 @@ console.log(s.typeName, s.capsuleLength, s.boundingBox);  // CAPSULE 3.5 {min: [
 
 ### Collision models
 
-`collision::CollisionModel` stands for `ChCollisionModel`: a list of collision shapes, each placed by a frame in the model, with the family group and mask, the envelope and safe margin in metres (single precision, as in C++) and an optional owner index. A new model has family 0, admits every family and starts with the suggested envelope and margin (0.03 m and 0.01 m). `add_cylinder` places a cylinder between two end points and `add_shapes` copies the shapes of another model. `bounding_box(true)` is the union of the shape bounds; `bounding_box(false)` returns the inverted box, as C++ does for a model that no collision system has bound. Invalid families, masks, frames and margins leave the model unchanged. One `createCollisionModels` instance holds up to 64 models.
+`collision::CollisionModel` stands for `ChCollisionModel`: a list of collision shapes, each placed by a frame in the model, with the family group and mask, the envelope and safe margin in metres (single precision, as in C++) and an optional owner index. A new model has family 0, admits every family and starts with the suggested envelope and margin (0.03 m and 0.01 m). `ModelDefaults` (`models.setDefaults`) changes that pair for later models, as the static setters do in C++; a smooth system starts without envelope. `add_cylinder` places a cylinder between two end points and `add_shapes` copies the shapes of another model. `bounding_box(true)` is the union of the shape bounds; `bounding_box(false)` returns the inverted box, as C++ does for a model that no collision system has bound. Invalid families, masks, frames and margins leave the model unchanged. One `createCollisionModels` instance holds up to 64 models.
 
 ```js
 const models = await createCollisionModels(module);
@@ -2969,6 +2969,30 @@ its pairs, as in Chrono; the default bins it where it lies (unit test in
 2^20 shape–bin intersections, 2^26 shape pairs sharing a bin and 2^20
 reported pairs.
 
+The functions behind these routines are available one by one.
+`convexSupport(module, shape, direction, {envelope, compiledQuirks})`,
+natively `collision::mpr::support_point`, `support_vertex` and
+`shape_center`, gives the point of a shape farthest along a direction,
+locally and in the global frame, and its center. A tetrahedron may name its
+nodes by four indices into a list. `createCollisionUtils(module)` returns an
+object with the rest: `flatSupport` for a plane patch, a disk and a
+rectangle, `snapToTriangle` and `findTriIndex` for the closest point on a
+triangle and the closest face of a tetrahedron with barycentric weights,
+`faceNormal` and `closestCorner` of a box, and `hashDecode` for the
+coordinates of a bin. `gridLeaves(module, scene, density)`, natively
+`collision::broadphase::leaf_grid`, splits the bins of `gridBroadphase` into
+the leaves of a two-level grid and files the shapes under them. Chrono keeps
+that code in a comment, and its broadphase has one level.
+
+The [C++ comparison](tests/collision_utils.rs) replays 729 rows: every shape
+over 22 directions, among them the axes and the limits at which the cylinder
+and the cone change branch, and six two-level grids compiled from the
+commented text. Two results differ from Chrono unless `compiledQuirks` is
+set. Inside the face of a triangle Chrono returns the weights in the order
+`(v, w, u)`, against its own comment and its other branches; the default
+order is that of the vertices. Along the axis of a disk Chrono divides by
+zero; the default answers with a point of the rim.
+
 ### Multicore collision system and ray test
 
 `collisionSystem(module, {algorithm, envelope, grid, activeBox, bodies,
@@ -3002,7 +3026,45 @@ capsule caps and gives unit normals. A segment of zero length misses
 (Chrono never ends). Unit tests cover each case. Requests take at most
 65536 shapes and bodies, 2^18 hull points, 2^17 contacts, 65536 rays,
 2^26 ray bin steps, 2^28 ray shape tests (rays times shape–bin entries)
-and, in Wasm, 2^20 input values.
+and, in Wasm, 2^20 input values and 58 MiB for a result with its record: 300
+bytes for a shape, 16 for a shape in a bin, 24 for a pair and 256 for a contact.
+
+### Models, debug lines and timers of the multicore collision system
+
+`createCollisionSystem(module, settings, {compiledQuirks})` keeps a multicore
+collision system with the settings of `collisionSystem`. `add`, `remove`,
+`clear` and `setFamily` change its models and `run(bodies)` returns the
+contacts, AABBs, grid and active flags. Other queries read the last run:
+`rays` with the bins and shapes tested so far, `shape(index)` with the global
+pose and sizes of a `ConvexShape`, `modelBox(body)`, `activeBox()` and
+`visualize({shapes, aabbs, contacts, normalScale})` with the lines that Chrono
+sends to its visualization callback, at most 2^18. With `setClock`, `timers()`
+gives the seconds of the broadphase and the narrowphase. A refused call leaves
+the models and the last run as they were. In Wasm a run with its record takes
+at most 52 MiB: 300 bytes for a shape, 16 for a shape in a bin, 24 for a pair
+and 256 for a contact. Natively these are methods of `CollisionSystem` in
+`collision::query`.
+`createCollisionSystemArchive(module)` writes and reads the archives of the
+Bullet and multicore classes, which hold class versions only.
+
+### Settings and timers of the Bullet collision system
+
+A `physics::System` (`createSystem`) stands for the Bullet collision system.
+`set_contact_breaking_threshold` (`setContactBreakingThreshold`, 0.004 m by
+default) widens the boxes that `collision_lines` draws and moves no contact, as
+in Chrono, where a contact breaks at 0.3 times the smaller margin. With a clock
+from `set_collision_clock`, `collision_timers` gives the seconds of the
+broadphase and the narrow phase since the last reset; a step resets them. The
+WebAssembly module reads no clock: `setCollisionClock` times the two phases of
+`contacts()` and a step is not timed. `clear` keeps these settings.
+
+The [C++ comparison](tests/collision_queries.rs) replays 572 rows with
+`compiledQuirks`, within 1e-12. By default the port does what the C++
+interface documents where Chrono does not: `clear` removes the shapes (Chrono
+keeps them and reads freed models in its next contact report), `remove`
+works (Chrono throws), a change of family takes effect, the box of a model
+holds its shapes (Chrono leaves it inverted), and capsules and cones are
+drawn where they collide.
 
 ### Multicore smooth contact forces
 
@@ -3279,7 +3341,8 @@ before its first file (ChDataManager.cpp:85), so a system built with
 `compiled_quirks` refuses the call and the default writes the friction
 vector that the comment asks for. `timers::TimerSet` holds the
 named timers of `ChTimerMulticore` with a clock that the caller supplies
-(`createMulticoreTimers`); the steps themselves read no clock.
+(`createMulticoreTimers`); the timers of a step are under
+[Clock and threads of a multicore step](#clock-and-threads-of-a-multicore-step).
 
 `force_network` of both systems selects the contacts that
 `ChMulticoreVisualizationVSG` draws: those past a force threshold and inside
@@ -3334,6 +3397,53 @@ recomputes its Jacobians at the new poses, so the generator reads the rows
 the step solved from D^T. A system takes at most 4096 shafts, 4096 items and
 4096 motors; one step of all three at the limit uses less than 96 MiB of
 Wasm memory.
+
+### Clock and threads of a multicore step
+
+`control_mut().set_clock` gives `SystemNsc` and `SystemSmc` a clock in
+nanoseconds. Each step then times the phases of the C++ step
+(`multicore_contact::step_timers`): `timer_step`, `timer_update`,
+`timer_collision` with its broad and narrow part, `timer_advance`,
+`timer_ls_setup`, `timer_jacobian`, `timer_ls_solve`, the stabilization and
+`timer_process_contact`. `step_stats` is the text of `PrintStepStats`.
+Without a clock the phases count their runs and the times are zero. A
+refused step keeps the times of the last one.
+
+Wasm imports nothing, so it cannot read a clock itself: `setClock` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` makes `step` stop at
+each reading and go on with the time that JavaScript brings
+(`timed_step`, `TimedStep::resume`). A clock that throws or uses the system
+ends the step, with the system as before it.
+
+`set_num_threads`, `enable_thread_tuning` and `recompute_threads` keep and
+tune the counts as the C++ does, although every step runs on one thread.
+`set_contact_container` replaces the callback for new contacts and refuses
+the container of the other contact method. C++ ignores such a container
+too, but its callback has by then replaced the old one, because every
+container registers it in the data manager of the system
+(ChContactContainerMulticore.h:44); for the same reason a new container
+without a callback leaves the old one. `compiled_quirks` does both. The
+[C++ comparison](tests/multicore_run.rs) also runs
+[in Wasm](tests/multicore_run.mjs).
+
+### Multicore items that apply loads
+
+`add_shaft_load` of `SystemNsc` and `SystemSmc` takes the items of
+`AddOtherPhysicsItem` that apply torques to shafts and add no row
+(`multicore_contact::loads::ShaftLoad`): `ChShaftsMotorLoad` and
+`ChShaftsAppliedTorque`, `ChShaftsTorsionSpring`, `ChShaftsThermalEngine`
+and `ChShaftsTorqueConverter`, from the shaft states at the start of the
+step. `add_body_load` takes a `BodyLoad`, a load of a `ChLoadContainer`.
+Two items do nothing in the compiled system, without a message:
+`GetBilateralType` (ChSystemMulticore.cpp:463) has no type for
+`ChShaftBodyTranslation`, so its row is never injected, and
+`UpdateOtherPhysics` (ChSystemMulticore.cpp:492) calls
+`VariablesFbLoadForces`, which `ChLoadContainer` does not have. Here the
+row and the loads act, as the classes document; `compiled_quirks` ignores
+them. The [C++ comparison](tests/multicore_items.rs) replays 160 compiled
+steps, half with the items as they are and half with the real classes
+inside items that the system knows. In Wasm: `addShaftLoad`, `addBodyLoad`
+and the link type `bodyTranslation`.
 
 ### Multicore moving meshes
 
