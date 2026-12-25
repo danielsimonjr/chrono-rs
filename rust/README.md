@@ -4265,6 +4265,19 @@ sampler.setSeparation(0.2);
 
 ### Bodies of a mixture
 
+`utils::benchmark` ports ChBenchmark.h. Implement `BenchmarkTest` for a model
+(`execute_step` and the times of its last step in s). `Benchmark::new(make,
+skip)` makes the model and takes the steps of a hot start; `simulate` sums the
+ten `PhaseTimers` over a batch, and `simulate_loop` and `simulate_once` do the
+work of CH_BM_SIMULATION_LOOP and CH_BM_SIMULATION_ONCE. They return the
+counters of the C++ report in ms, named by `PhaseTimers::COUNTERS`. The caller
+gives the number of iterations, which the Google benchmark library derives
+from the measured time. A `System` has no clock, so its phases stay zero
+unless the model measures them. In JavaScript `await createBenchmark(source,
+{ createTest, skip })` does the same and measures `executeStep()` itself when
+the model has no `getTimers()`. The replay utils-benchmark is equal to C++ to
+the bit.
+
 `utils::generators` ports ChGenerator and ChMixtureIngredient. A `Generator`
 holds ingredients (sphere, ellipsoid, box, cylinder, cone or capsule) with a
 share, and with constant properties or truncated normal distributions of the

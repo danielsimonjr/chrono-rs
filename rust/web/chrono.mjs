@@ -784,6 +784,89 @@ export async function createGenerator(source, options) {
     return mixtureGenerator(await instantiate(source), options);
 }
 
+const PHASE_TIMERS = ["step", "advance", "jacobian", "lsSetup", "lsSolve", "collision", "collisionBroad", "collisionNarrow",
+    "setup", "update"];
+
+// ChBenchmarkTest and ChBenchmarkFixture: a model that is stepped in batches, with its times summed over each batch.
+// createTest() returns a new model { executeStep(), getTimers() }, or a promise of one. getTimers() gives the times of the
+// last step in s, { step, advance, jacobian, lsSetup, lsSolve, collision, collisionBroad, collisionNarrow, setup, update },
+// where a time left out is 0; without it `step` is the measured time of executeStep. skip: the steps of the hot start.
+export async function createBenchmark(source, { createTest, skip = 0 }) {
+    const wasm = await instantiate(source);
+    const count = (n, most = 2 ** 24) => { check(Number.isInteger(n) && n >= 0 && n <= most); return n; };
+    check(typeof createTest === "function");
+    count(skip);
+    const names = pathString(wasm, wasm.benchmark_counters()).split("\n");
+    let test;
+    const make = async () => {
+        const made = await createTest();
+        check(typeof made?.executeStep === "function");
+        test = made;
+    };
+    const updateTimers = times => {
+        check(isArchiveRecord(times) && Object.keys(times).every(k => PHASE_TIMERS.includes(k)));
+        writeVectors(wasm, wasm.mesh_values, PHASE_TIMERS.map(k => times[k] ?? 0));
+        check(wasm.benchmark_update_timers());
+    };
+    const report = () => {
+        const values = geometryResult(wasm, wasm.benchmark_timers(true));
+        return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+    };
+    function simulate(numSteps) {
+        count(numSteps);
+        wasm.benchmark_reset_timers();
+        for (let i = 0; i < numSteps; i++) {
+            const start = performance.now();
+            test.executeStep();
+            const step = (performance.now() - start) / 1e3;
+            updateTimers(test.getTimers ? test.getTimers() : { step });
+        }
+    }
+    async function reset(numInitSteps) {
+        count(numInitSteps);
+        await make();
+        simulate(numInitSteps);
+    }
+    await reset(skip);
+    return {
+        test: () => test,
+        // Reset the timers, then take steps and add up their times.
+        simulate,
+        resetTimers: () => wasm.benchmark_reset_timers(),
+        // Add the times of a step, by default those of getTimers().
+        updateTimers: (times = test.getTimers()) => updateTimers(times),
+        // The sums of the batch in s.
+        timers() {
+            const values = geometryResult(wasm, wasm.benchmark_timers(false));
+            return Object.fromEntries(PHASE_TIMERS.map((k, i) => [k, values[i]]));
+        },
+        // The counters of the C++ report in ms.
+        report,
+        // A new model with a hot start.
+        reset,
+        // CH_BM_SIMULATION_LOOP: batches that continue the same model; the report of each repetition.
+        simulateLoop({ steps, iterations = 1, repetitions = 1 }) {
+            count(count(steps) * Math.max(count(iterations), 1) * count(repetitions, 2 ** 12));
+            return Array.from({ length: repetitions }, () => {
+                for (let i = 0; i < iterations; i++) simulate(steps);
+                return report();
+            });
+        },
+        // CH_BM_SIMULATION_ONCE: a new model with a hot start and one batch for each repetition.
+        async simulateOnce({ skip: init = 0, steps, repetitions = 1 }) {
+            count((count(init) + count(steps)) * count(repetitions, 2 ** 12));
+            const reports = [];
+            for (let r = 0; r < repetitions; r++) {
+                await reset(init);
+                simulate(steps);
+                reports.push(report());
+            }
+            return reports;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength
+    };
+}
+
 // utils::ChPDLayerSamplerBox: Poisson disk points in horizontal layers, paddingFactor * diameter apart, from the bottom of
 // the box to below its top.
 export async function samplePoissonLayers(source, { center = [0, 0, 0], halfDimensions, diameter, paddingFactor = 1.02, single = false }) {
