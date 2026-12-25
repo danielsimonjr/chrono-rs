@@ -417,7 +417,13 @@ fn decode_settings(class: SensorClass, rate: f32, d: &[f64]) -> Option<RaySettin
             let filters = decode_filters(whole(v[4])?)?;
             let camera = PhysCamera::new(width, height, lens, filters, flag(v[5])?, rate)?;
             let rendering = decode_rendering(v[6..].first_chunk()?)?;
-            RaySettings::PhysCamera(PhysCameraSensor::new(camera, rendering)?)
+            let mut settings = RaySettings::PhysCamera(PhysCameraSensor::new(camera, rendering)?);
+            // The lens of the camera has the coefficients of a radial model only; the
+            // sensor keeps them for every model, as after its setter.
+            if k != [0.; 3] && !settings.set(Setting::Radial(k.map(|k| k as f32))) {
+                return None;
+            }
+            settings
         }
         SensorClass::Depth | SensorClass::Normal | SensorClass::Segmentation => {
             let v: &[f64; 6] = rest.try_into().ok()?;
