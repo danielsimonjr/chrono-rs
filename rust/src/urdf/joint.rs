@@ -45,6 +45,8 @@ pub(super) fn parse(node: &Node, links: &BTreeMap<String, usize>) -> Result<Join
 
     let axis = match child(node, "axis")? {
         None => Vec3::X,
+        // A fixed joint has no axis, whatever its element says.
+        Some(_) if kind == Kind::Fixed => Vec3::X,
         Some(axis) => {
             let direction = vector(required(axis, "xyz")?)?;
             if direction.norm() < f64::MIN_POSITIVE {
@@ -144,6 +146,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fixed.kind, Kind::Fixed);
+        // Exporters write a zero axis for a fixed joint; urdfdom does not read it.
+        assert!(parse_joint("fixed", r#"<axis xyz="0 0 0"/>"#).is_ok());
         assert!(fixed.limits.is_none());
     }
 
