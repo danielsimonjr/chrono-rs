@@ -102,6 +102,17 @@ assert.equal(wasm.contact_material_default(2), -1);
 write([1, 2, 3]);
 assert.equal(wasm.contact_material_create(0), -1);
 assert.equal(wasm.contact_material_create(7), -1);
+// Unknown methods and kinds of the default objects, over and over, keep the memory.
+{
+    const memory = wasm.memory.buffer.byteLength;
+    for (let i = 0; i < 1000; i++) {
+        for (const [kind, code] of [[0, 2], [1, 2], [2, 0], [0xffffffff, 1], [0, 0xffffffff]])
+            assert.equal(wasm.contact_material_method(kind, code), -1);
+        for (const code of [2, 0xffffffff]) assert.equal(wasm.contact_material_composite_default(code), -1);
+        assert.deepEqual([0, 1].map(code => wasm.contact_material_composite_default(code)), [11, 13]);
+    }
+    assert.equal(wasm.memory.buffer.byteLength, memory);
+}
 console.log(`core-contact-material: ${rows.length} rows, Wasm matches`);
 
 // ChSystem::GetContactMethod of a system through the same module.
