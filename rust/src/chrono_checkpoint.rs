@@ -182,7 +182,8 @@ impl ComponentCheckpoint {
     /// Read at most 64 MiB and 100,000 total bodies and shafts.
     pub fn parse(text: &str) -> Option<Self> {
         let mut file = Checkpoint::new(Type::Component, false);
-        file.read_file(text).ok()?;
+        // The last line is the block `1 0`, of which no part is a block: its end may be absent.
+        file.read_lines(text).ok()?;
         let [np, nv] = file.counts();
         // Each body adds 7 position and 6 speed coordinates, each shaft
         // adds one of each. Body rows nevertheless store 4 quaternion rates.

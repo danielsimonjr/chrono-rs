@@ -169,8 +169,20 @@ for (const [name, text, c] of [["missing-item", cut(1), components()], ["missing
     fails(() => file.readFile(every), "file-type");
     assert.equal(file.loadState([35, 30]).x.length, 35);
     const short = cases["system-rigid"].trimEnd();
-    const truncated = await open("SYSTEM", short.slice(0, short.lastIndexOf(" ")));
+    const truncated = await open("SYSTEM", `${short.slice(0, short.lastIndexOf(" "))}\n`);
     fails(() => truncated.loadState(), "truncated");
+    // A file that was cut, and numbers that no save writes; C++ takes them, as the compiled reader does.
+    await assert.rejects(open("SYSTEM", short), RangeError);
+    await open("SYSTEM", short, { compiledQuirks: true });
+    for (const [line, asCompiled] of [["2 0 0", true], ["2 0 nan", false], ["2 0.5 0", true]]) {
+        for (const compiledQuirks of [false, true]) {
+            const spring = await open("COMPONENT", `COMPONENT\n0\n0 0\n${line}\n`, { compiledQuirks });
+            const load = () => spring.loadRotSprings([{ turns: 0, lastAngle: 0 }]);
+            if (line === "2 0 0" || (compiledQuirks && asCompiled)) assert.equal(load()[0].turns, 0);
+            else assert.throws(load, RangeError, line);
+        }
+    }
+    for (const counts of [[-1, 0], [0.5, 0], [0, 1e300]]) assert.throws(() => file.loadState(counts), undefined, `${counts}`);
     const closed = await createCheckpointFile(module, "COMPONENT");
     fails(() => closed.loadDouble(), "not-open");
     assert.deepEqual([file.format, file.type, closed.type], [messages.format, messages.system, messages.component]);
