@@ -52,6 +52,15 @@ pub struct KrylovSolution {
     pub residual: f64,
 }
 
+impl KrylovSolution {
+    /// The line that the solvers of Chrono::FSI print for an iteration with `SetVerbose(true)`
+    /// (SphLinearSolverBiCGStab.cpp:347, SphLinearSolverGMRES.cpp:233), here for the returned state.
+    pub fn verbose_line(&self) -> String {
+        let residual = crate::cxx_text::scientific_point(self.residual, 4);
+        format!("Iterations={}\t ||b-A*x||={residual}\n", self.iterations)
+    }
+}
+
 impl CsrMatrix {
     /// Solve a real square system, optionally starting from an initial guess.
     /// A zero right-hand side returns the zero solution. Both methods check

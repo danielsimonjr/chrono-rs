@@ -5,13 +5,13 @@ GetWheelMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests
 GetWheelInertia()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 GetRadius()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 GetWidth()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	51	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	52	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	51	rust/src/wheel/visual.rs add_wheel	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — Count, kind, frame, size and mesh file of the spindle shape for two offsets, both sides and every VisualizationType (record 2).
+RemoveVisualizationAssets()	52	rust/src/wheel/visual.rs remove_wheel	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The number of shapes that the class leaves on the spindle.
 ARTcar_WheelLeft(const std::string& name)	69	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
 ~ARTcar_WheelLeft()	70	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetMeshName()	72	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-GetMeshFile()	73	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetMeshName()	72	rust/src/wheel/visual.rs WheelVisual	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The mesh name and the mesh file of the class, and the shape that shows them.
+GetMeshFile()	73	rust/src/wheel/visual.rs WheelVisual	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The mesh name and the mesh file of the class, and the shape that shows them.
 ARTcar_WheelRight(const std::string& name)	83	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
 ~ARTcar_WheelRight()	84	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetMeshName()	86	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-GetMeshFile()	87	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetMeshName()	86	rust/src/wheel/visual.rs WheelVisual	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The mesh name and the mesh file of the class, and the shape that shows them.
+GetMeshFile()	87	rust/src/wheel/visual.rs WheelVisual	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The mesh name and the mesh file of the class, and the shape that shows them.

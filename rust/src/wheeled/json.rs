@@ -97,7 +97,7 @@ fn hub_brake(text: &str) -> Option<SimpleBrakeSpec> {
     (!spec.tracked).then_some(spec)
 }
 
-fn brake_part(text: &str) -> Option<BrakePart> {
+pub(super) fn brake_part(text: &str) -> Option<BrakePart> {
     if let Some(hub) = hub_brake(text) {
         return Some(BrakePart::Hub(hub));
     }
@@ -700,26 +700,33 @@ impl WalkingBeamSpec {
     }
 }
 
-enum LineKind {
+pub(super) enum LineKind<B> {
     Shaft,
     Simple,
+    /// Any driveline and the brake of an axle without brake files, see [super::ModelVehicleSpec].
+    Model(fn() -> B),
 }
 
 impl<D, B> VehicleDefinition<D, B> {
-    fn manifest(
+    pub(super) fn manifest(
         text: &str,
         parts: &BTreeMap<&str, &str>,
         omit_contact: bool,
         brake: fn(&str) -> Option<B>,
         driveline: fn(&str) -> Option<(D, usize)>,
-        kind: LineKind,
+        kind: LineKind<B>,
     ) -> Option<Self> {
         let (root, chassis) = vehicle(text, parts, omit_contact)?;
         let drive = root.object("Driveline")?;
         let articulated = root.contains("Rear Chassis");
-        let simple = matches!(kind, LineKind::Simple);
+        let (simple, absent) = match kind {
+            LineKind::Shaft => (false, None),
+            LineKind::Simple => (true, None),
+            LineKind::Model(none) => (false, Some(none)),
+        };
+        let model = absent.is_some();
         let (steering, mount) = if articulated {
-            if simple {
+            if simple || model {
                 return None;
             }
             (articulation(&root, parts, omit_contact)?, Frame::IDENTITY)
@@ -738,8 +745,8 @@ impl<D, B> VehicleDefinition<D, B> {
             (Mount::Main(Some(0)), Mount::Main(None))
         };
         let axles = [
-            axle(front, parts, front_mount, brake, None)?,
-            axle(rear, parts, rear_mount, brake, None)?,
+            axle(front, parts, front_mount, brake, absent)?,
+            axle(rear, parts, rear_mount, brake, absent)?,
         ];
         // Compare suspension mounts in the main chassis frame at zero yaw.
         let rear_origin = match &steering {
@@ -747,7 +754,10 @@ impl<D, B> VehicleDefinition<D, B> {
             _ => 0.,
         };
         let spacing = axles[0].location.x - (rear_origin + axles[1].location.x);
-        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !simple) {
+        // The suspension points of a model class can hold the distance between its axles
+        // (artcar::ARTcar_Vehicle): its suspensions share one location and it declares the wheelbase.
+        let together = simple || (model && root.contains("Wheelbase"));
+        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !together) {
             return None;
         }
         // Chrono's fallback compares local suspension coordinates even when
@@ -767,7 +777,9 @@ impl<D, B> VehicleDefinition<D, B> {
             local
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
-        let driven = driven_axles(drive, Some(wheels), axles.len())?;
+        // A driveline that takes any number of axles gives 0 wheels.
+        let wheels = (wheels > 0).then_some(wheels);
+        let driven = driven_axles(drive, wheels, axles.len())?;
         let (turning_radius, steering_angle) = steering_limits(&root)?;
         Some(Self {
             chassis,

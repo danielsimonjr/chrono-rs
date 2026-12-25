@@ -12,7 +12,7 @@
 //! with `sqrtf`. Those values carry single-precision rounding, and this port
 //! keeps them: [FLOAT_1E9], [FLOAT_THIRD], [FLOAT_THIRD_LITERAL].
 
-use super::{grid::periodic_distance, is_bce, is_fluid, length, Kernel};
+use super::{grid::periodic_distance, is_bce, is_fluid, length, Kernel, EPSILON};
 use crate::math::Vec3;
 
 /// `1.0e-9f` of CrmCalcRHS_D: the nearest `float` to 1e-9.
@@ -23,8 +23,6 @@ pub const FLOAT_THIRD: f64 = (1.0_f32 / 3.0_f32) as f64;
 pub const FLOAT_THIRD_LITERAL: f64 = 0.333_333_34_f32 as f64;
 /// `CH_1_3` of ChConstants.h.
 const THIRD: f64 = 1.0 / 3.0;
-/// `EPSILON` of SphGeneral.cuh.
-const EPSILON: f64 = 1e-8;
 
 /// Viscosity treatments in the order of `ViscosityMethod`. CRM has no
 /// viscous term for `Laminar`.

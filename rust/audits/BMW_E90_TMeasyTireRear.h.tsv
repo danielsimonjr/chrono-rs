@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 BMW_E90_TMeasyTireRear(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
 ~BMW_E90_TMeasyTireRear()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetVisualizationWidth()	39	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	39	rust/src/wheel/visual.rs TireVisual	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — Read from the class and compared exactly with the width that the description gives (record 0).
 SetTMeasyParams()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	45	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	46	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-GenerateCharacteristicPlots(const std::string& dirname)	48	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	45	rust/src/wheel/visual.rs add_tire	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — Count, kind, frame, size and mesh file of the spindle shape for two offsets, both sides and every VisualizationType (record 1).
+RemoveVisualizationAssets()	46	rust/src/wheel/visual.rs remove_tire	tireVisualization	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — The number of shapes that the class leaves on the spindle.
+GenerateCharacteristicPlots(const std::string& dirname)	48	rust/src/vehicle_models.rs characteristic_plot	characteristicPlot	rust/tests/models_cars3_visual.rs + rust/tests/models_cars3_visual.mjs — File name and text of the compiled file, byte for byte; the caller writes the file.

@@ -5561,6 +5561,8 @@ The same generators then cover the Duro, Kraz (tractor and trailer), MTV (FMTV f
 - `models-leafsprings.sh`: the tube axles of seven templates (`LeafspringAxle`, `ToeBarLeafspringAxle`, `DeDionAxle`, `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle`, `SolidThreeLinkAxle`) for `LeafSpec`, `GuidedSpec` and `TruckSpec`, with the drag link point of a toe-bar knuckle signed by the side that the class actuates.
 - `models-subsystems.sh` writes `src/vehicle_models/subsystems.tsv`: `FMTV_AntirollBarRSD` (`AntirollBarSpec`, `addAntirollBar`) and `MTV_Balancer` (`BalancerSpec`, `placeBalancer`); `Generic_AntirollBarRSD` and `FEDA_AntirollBarRSD` go to `generic-subsystems.tsv` and `feda-subsystems.tsv`.
 - `models-cars2.sh` writes one table per model folder for the subsystem classes of the BMW E90, Gator, Jeep Cherokee and G500 models that the tables above leave out: `src/vehicle_models/bmw.tsv` holds `BMW_E90_AntiRollBarFront` and `Rear` (`AntirollBarSpec`, `addAntirollBar`) and `BMW_E90_MacPhersonStrut`, whose degressive shock takes the port keys `Damping Coefficient Compression`, `Damping Coefficient Expansion`, `Degressivity Compression` and `Degressivity Expansion` and whose spring stops take the stop curve keys. `tests/models_cars2.{rs,mjs}` read every getter value back from the descriptions and the readers (exact) and compare the spring and shock forces with the class functors (2.6e-16 relative). The strut has tierod bodies of radius 0, which `StrutSpec` reads (a tierod body needs a positive mass and inertia; its radius sizes the visualization cylinder only, as in C++). `src/vehicle_models/gator.tsv` holds `Gator_SingleWishbone` (`SingleSpec`), `Gator_RigidSuspension` (`RigidAxleSpec`) and `Gator_SimpleDriveline`, which is the law of `SimpleDrivelineXWD` with one driven axle and the bias 2 (`SimpleLine`, `addSimpleDriveline`); its template name `GatorCustomDriveline` is the port key `Template Name`. `models-cars2-driveline.csv` replays its `Synchronize` across the bias ramp and after `Disconnect` (exact). `src/vehicle_models/jeep.tsv` holds `Cherokee_EngineShafts` and `Cherokee_AutomaticTransmissionShafts` (`ShaftPowertrainSpec`, with the converter maps of the class), `Cherokee_SolidAxleFront` (`SolidSpec`) and `Cherokee_SolidAxleRear` (`LeafSpec`), whose springs scale their stop curve to twice the spring rate (`set_stops`, the stop curve keys) and whose shocks are four-argument `DegressiveDamperForce`s (the port keys above). `src/vehicle_models/gclass.tsv` holds `G500_FrontAxle` (`ToeBarRigidPanhardAxle`) and `G500_RearAxle` (`RigidPanhardAxle`), read by `GuidedSpec`; their springs apply one stop curve in bump and in rebound (the stop curve keys) and their shocks are degressive with a compression and an expansion coefficient (the port keys above). `src/vehicle_models/citybus.tsv` holds `CityBus_SolidAxleFront` and `Rear` as `SolidAxle` descriptions without the `Trackbar` object: the classes leave the trackbar getters of `ChSolidAxle` pure, so C++ cannot construct them, and the generator reads the other getters through a derived class; `SolidSpec` refuses the descriptions. The tests compare 287 spring and shock forces, the springs from 0.2 m below to 0.2 m above their free length, past both stops. `jeep.tsv` also holds `Cherokee_Vehicle` after `Initialize` (`ShaftVehicleSpec`; `models-cars2-vehicle.csv` holds its locations, limits and driven axles, and the generator checks its part classes), and the shared wrapper lists `jeep::Cherokee` with the classes of the compiled wrapper: it builds the simple-map engine and transmission for every type and the TMeasy tire for every non-rigid type, so the wrapper picks the powertrain and tire model from the templates of the classes; `initialize` returns `Unsupported` until the wheeled vehicle has the simple-map powertrain and shaft brakes.
+- `models-cars3-visual.sh` writes `src/vehicle_models/cars3-visual.tsv`: the visualization width and the mesh files of the tire classes of the HMMWV, Sedan, BMW E90, ARTcar, G500, Gator, Cherokee and CityBus models, and `ARTcar_WheelLeft` and `ARTcar_WheelRight` with their mesh name. The rows complete the descriptions of the other tables. `TireVisual`, `WheelVisual` and `SpindleVisual` (`tireVisualization`) give the shapes that `AddVisualizationAssets` puts on the spindle, equal to the classes. `Mesh In Spindle Axes` (0 or 1) is a port key: the mesh of an ARTcar wheel takes neither the offset nor the turn of a right wheel. `vehicle_models::characteristic_plot` (`characteristicPlot(className, dirname)`) gives the path and the text of the Gnuplot file of `GenerateCharacteristicPlots`; the caller writes it. `compiled_quirks` gives the compiled file: `ChTMeasyTire.cpp:483` writes no text, `ChTMsimpleTire.cpp:395` leaves a quote open, and `HMMWV_TMsimpleTire.cpp:70`, `BMW_E90_TMsimpleTireFront.cpp:84` and `BMW_E90_TMsimpleTireRear.cpp:84` put no separator after the folder.
+- `models-cars3-vehicles.sh` writes `src/vehicle_models/cars3-vehicles.tsv`: `Sedan_Vehicle`, `BMW_E90_Vehicle`, `ARTcar_Vehicle`, `G500_Vehicle`, `Gator_Vehicle` and `Sedan_BrakeShafts`. A suffix names constructor arguments, not a class: `Sedan_Vehicle_Shafts`, `G500_Vehicle_Shafts`, `Gator_Vehicle_Shafts`, `Gator_Vehicle_RWD`, `Gator_Vehicle_RWD_Shafts` and `CityBus_Vehicle_Shafts`. `vehicle_models::car_vehicles::vehicle_spec(class)` reads a vehicle for `WheeledVehicle::install_model`, and `hardpoint_locations(class)` (`hardpoints(className)`) is `LogHardpointLocations`. `WheeledVehicle::spring_query`, `shock_query` and `constraint_violations` (`car.suspension(axle, side)`, `car.debugLog()`) are the getters and `DebugLog` of these classes. Several classes cast an axle to the suspension class of the other axle, which is undefined in C++; the port reads each axle through its own class. The 1394 compared values agree to 3.7e-16 (m, m/s, rad), forces to 6.0e-14 relative.
 - `models-vehicles.sh` writes `src/vehicle_models/vehicles.tsv`: `Duro_Vehicle` and `U401_Vehicle` (`ShaftVehicleSpec`, `addWheeledVehicle`), `Kraz_tractor` with its twin rear wheels (`MultiAxleSpec`, `addMultiAxleVehicle`), `Kraz_trailer` (`TrailerSpec`, `addTrailer`) and `MTV_Vehicle` with the walking beam (`WalkingBeamSpec`, `addWalkingBeamVehicle`). Each is a `WheeledVehicle` (or `WheeledTrailer`) description whose `Input File` keys name the part classes, so the parts map is the table itself:
 
 ```js
@@ -5749,7 +5751,7 @@ Nine templates count their bodies wrongly in `InitializeInertiaProperties` and `
 - ChSolidAxle leaves the track bar out of the mass.
 - ChMultiLink counts the upper arm instead of the lateral link.
 
-`Axle::constraint_violations` is `LogConstraintViolations`: per joint of one side the label of the C++ log, the joint ID and a `JointViolation` (`Joint::violation`), the norms of the position and rotation rows of `GetConstraintViolation`. The C++ prints the components in marker axes; the norms do not depend on those axes. `SuspensionSpec::hardpoint_locations` is `LogHardpointLocations`, and `SuspensionSpec::visual_shapes` gives the shapes that `AddVisualizationAssets(PRIMITIVES)` adds: the cylinders of the rigid parts in body axes, the spring and segment shapes along the spring-dampers and distance links, and none for `RemoveVisualizationAssets`. The browser functions are `suspensionViolations`, `suspensionHardpoints`, `suspensionShapes` and `suspensionAntirollBodies` (`GetAntirollBody`). `suspension-logs.csv` holds these reports of the same 26 files. The violations are compared at displaced poses, where every free body is moved by about 1 mm and turned by 0.01 rad: 194 joints agree to 8.0e-16 m and 2.8e-7, the largest in the MultiLink file, whose joint axes are not unit vectors. The 312 cylinders and 120 link shapes agree to 1.2e-15 m.
+`Axle::constraint_violations` is `LogConstraintViolations`: per joint of one side the label of the C++ log, the joint ID and a `JointViolation` (`Joint::violation`), the norms of the position and rotation rows of `GetConstraintViolation`. The C++ prints the components in marker axes; the norms do not depend on those axes. `SuspensionSpec::hardpoint_locations` is `LogHardpointLocations`, and `SuspensionSpec::visual_shapes` gives the shapes that `AddVisualizationAssets(PRIMITIVES)` adds: the cylinders of the rigid parts in body axes, the spring and segment shapes along the spring-dampers and distance links, and none for `RemoveVisualizationAssets`. The browser functions are `suspensionViolations`, `suspensionHardpoints`, `suspensionShapes` and `suspensionAntirollBodies` (`GetAntirollBody`). `suspension-logs.csv` holds these reports of the same 26 files. Three name tables of the C++ do not match their points (`ChSolidAxle`, `ChToeBarLeafspringAxle`, `ChToeBarRigidPanhardAxle`); the port gives each point the name of its `PointId`. The violations are compared at displaced poses, where every free body is moved by about 1 mm and turned by 0.01 rad: 194 joints agree to 8.0e-16 m and 2.8e-7, the largest in the MultiLink file, whose joint axes are not unit vectors. The 312 cylinders and 120 link shapes agree to 1.2e-15 m.
 
 The compiled reports have these defects, which the port does not repeat:
 
@@ -6920,7 +6922,7 @@ console.log(result.x, result.iterations, result.relativeResidual); // x ≈ [1, 
 
 - Supply zero-based row, column and value triplets for a real square matrix. The right-hand side determines its size. Duplicate entries add together. Both solvers accept an optional initial vector. The zero right-hand side returns a zero solution.
 - The example shows the defaults. Set `method: "bicgstab"` for a fixed number of workspace vectors. GMRES retains up to `restart` basis vectors, with the iteration budget shared across restarts. Right diagonal preconditioning uses unit scaling when a diagonal magnitude is at most 10⁻⁹, following `ChIterativeSolverLS.cpp`.
-- The returned relative residual is the Euclidean norm of `rhs - A*x` divided by the norm of `rhs`, with zero defined for a zero load. Invalid inputs, numerical breakdown and iteration exhaustion throw a RangeError. BiCGSTAB can break down even for nonsingular matrices. Try GMRES in that case.
+- The returned relative residual is the Euclidean norm of `rhs - A*x` divided by the norm of `rhs`, with zero defined for a zero load. With `verbose: true`, `log` is the line that the Krylov solvers of Chrono::FSI print for the last iteration (SetVerbose). Invalid inputs, numerical breakdown and iteration exhaustion throw a RangeError. BiCGSTAB can break down even for nonsingular matrices. Try GMRES in that case.
 - The WebAssembly interface accepts up to 100,000 unknowns, 1,000,000 triplets and 100,000 iterations. GMRES allows a restart size from 1 to 256 and up to 4,000,000 entries in the basis, counting the smaller of restart size, dimension and iteration budget.
 - Native Rust exposes `linear::CsrMatrix::from_triplets` and `solve_krylov(rhs, initial, options)` with `KrylovOptions`, `KrylovMethod` and `KrylovSolution`. Existing conjugate gradient and MINRES methods still check symmetry.
 
@@ -10430,182 +10432,25 @@ println!("{:?}", grains.state()?.wall_forces()[4]);
 
 The native crate has its own workspace. The main crate has no third-party packages.
 
-### Fluid particles
+### Periodic SPH flow
+
+`createSphRun` (`sph::run::System` in Rust) advances SPH fluid, alone or with bodies and FEA meshes. The example
+`periodic.mjs` drives a viscous fluid between two fixed walls with a body force along X, where the domain is periodic.
 
 ```js
-import { createFluid } from "./chrono.mjs";
+import { createSphRun } from "./chrono.mjs";
 const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
-const fluid = await createFluid(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
-    gravity: [0, 0, -9.81],
+const run = await createSphRun(source, {
+    spacing: 0.04, density: 1000, viscosity: 50, soundSpeed: 10, gravity: [0, 0, 0], bodyForce: [2, 0, 0], zeroHeight: 0,
+    box: { size: [0.32, 0.32, 0.2], sides: (1 << 5) | (1 << 4) },
+    domain: { min: [-0.18, -0.18, -0.32], max: [0.18, 0.18, 0.52], periodic: [true, true, false] },
 });
-fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
-fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
-fluid.step(0.0001);
-console.log(fluid.time, fluid.particle(0));
+run.step(1e-3);
+console.log(run.state().markers[0]);
 ```
 
-Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
-
-Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. The fluid model uses equal-mass particles and defaults to free space.
-
-#### Periodic flow and adaptive stepping
-
-Use a periodic axis for a repeating channel or a wave that leaves one side of a box and reappears on the other. In this example two particles approach one another across the X boundary.
-
-```js
-const stream = await createFluid(source, {
-    h: 0.125, mass: 2, restDensity: 1024, soundSpeed: 8,
-    artificialViscosity: 0.1,
-    periodic: { min: [0, -1, -1], max: [1, 1, 1], axes: [true, false, false] },
-});
-stream.addParticle([0.0625, 0, 0], [-1, 0, 0]);
-stream.addParticle([-0.0625, 0, 0], [1, 0, 0]);
-const wrappedX = stream.particle(1).position[0];
-const limits = stream.timeStepLimits();
-const used = stream.stepAdaptive(0.002, "euler");
-const after = stream.particle(0);
-```
-
-The second particle starts at X = 0.9375 m after wrapping. The particles are 0.125 m apart across the boundary. The recommended step is about 3.757 ms. The requested cap limits it to 2 ms and the first particle slows to 0.993949 m/s.
-
-- **Periodic domain.** Supply three finite, increasing pairs of bounds in metres. The optional `axes` array defaults to three true values. Each enabled axis must span at least three support radii, or 6h for the cubic spline and 9h for the quintic spline. Each particle wraps into `[min, max)` on insertion and at each integration stage. Other axes remain unbounded. A sparse 27-cell search uses the closest periodic image for pressure, viscosity, density, shifting and Adami wall extrapolation. The box introduces no pressure jump. Bodies and shells stay in world coordinates, including the moment arms used for reaction torques.
-- **Viscosity.** Supply `viscosity` for laminar flow, or `artificialViscosity` for Chrono’s unilateral artificial viscosity. The latter takes precedence when both are present. Its dimensionless coefficient must be finite and nonnegative. A value of 0.02 matches Chrono’s default coefficient. Zero disables viscous forces. The artificial term damps only approaching particles along the line joining their centers. Separating particles and purely transverse motion generate no artificial damping. The port retains the measured separation for momentum and the Courant estimate, including below 0.01h where Chrono substitutes an X offset.
-- **Time step.** `timeStepLimits()` estimates three durations in seconds at the current state without advancing it. The Courant limit is `h / (soundSpeed + u)`, where `u` is the largest `h |v · r| / (|r|² + 0.01 h²)` over fluid pairs using relative speed and separation vectors. The acceleration limit is `sqrt(h / maxAcceleration)` including gravity. It is infinite at zero acceleration. The recommended step is 0.3 times the smaller limit. These estimates use double precision. The CUDA acceleration calculation uses single-precision square roots.
-- **Advancing.** `stepAdaptive(maxDt)` uses the smaller of the recommendation and your positive cap. It returns the accepted duration. The default is midpoint RK2. Pass `"symplectic"` as the second argument to select the symplectic scheme. The standalone API also accepts `"euler"`. At least one particle is required. A rejected update preserves the state. Reduce the cap and retry if density becomes nonpositive. The estimate cannot guarantee stability. To sample at a target time, advance repeatedly with a cap no greater than the remaining time.
-- **Coupled systems.** Both `createCoupledSystem` and `createFlexibleSystem` accept the same periodic and viscosity settings. Call `fluidTimeStepLimits()` to include the current boundary markers in fluid acceleration. The Courant estimate uses fluid pairs only. `stepAdaptive(maxDt)` advances both systems with one shared duration and midpoint fluid integration by default. Set the cap to respect any structural stability limit.
-- **Native Rust.** Call `Fluid::set_periodic_domain(min, max, axes)` before adding particles. `set_artificial_viscosity(Some(alpha))` enables unilateral damping and `None` restores the original laminar viscosity. Use `time_step_limits()` and `step_adaptive(max_dt, midpoint)` for particles alone. With prescribed markers use `time_step_limits_with_markers(markers)` and `step_markers_adaptive(max_dt, markers)`. The latter returns the duration and midpoint reactions. Both coupling types offer `fluid_time_step_limits` and `step_adaptive`.
-
-Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package to follow a compression pulse around a 1.2 m periodic channel. At 80 ms the density range is 7.082 kg/m³ with coefficient 0.1 and 8.000 kg/m³ with zero viscosity. Both runs conserve momentum. From the source root run `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 41 samples.
-
-#### Consistent gradients and Laplacians
-
-For well sampled flows, Chrono can correct the pressure gradient, velocity divergence and viscous Laplacian locally. The option is off by default. This example samples the velocity field `[x, x², 0]` on a 3 × 3 × 3 lattice.
-
-```js
-const flow = await createFluid(source, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
-    consistency: { spacing: 1 },
-});
-for (const z of [-1, 0, 1]) {
-    for (const y of [-1, 0, 1]) {
-        for (const x of [-1, 0, 1]) {
-            flow.addParticle([x, y, z], [x, x * x, 0]);
-        }
-    }
-}
-const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
-```
-
-At the center, `centerRate.densityRate` is approximately −2 kg/m³/s and `centerRate.acceleration[1]` is approximately 1 m/s². The divergence is 1, the Y component has a Laplacian of 2 and the kinematic viscosity is 0.5 m²/s.
-
-- For standalone, rigidly coupled or shell-coupled fluid, pass `consistency: { spacing }` with the nominal initial particle spacing in metres. In Rust use `Fluid::set_consistency(Some(spacing))`, or `None` to restore the default. This enables both Chrono consistency flags together. The spacing passed to `fluidDiagnostics` controls only the reported position divergence and surface flag.
-- The force calculation uses the current neighborhood at each integration stage. Like `CfdCalcRHS_D`, it applies corrections only when the nominal kernel sum including self exceeds 0.9 and both correction matrix determinants are strictly between 0.9 and 1.1. It retains the original pair rates elsewhere, including singular Laplacian systems. The two correction matrices pass through single precision before the determinant tests and field operations.
-- Corrected particles use the dynamic viscosity divided by rest density. The corrected rates replace artificial viscosity and δ-SPH contributions locally. Boundary markers enter the local calculation through their Adami states. Reactions still use the original pair forces. Particle-specific corrections can break exact momentum balance, especially where corrected and uncorrected regions meet.
-
-Run `node consistency.mjs > consistency.csv` in the Wasm package and `cargo run --locked --example consistency -- path/to/consistency.csv` from the source root. The example measures the decay of a periodic shear wave. After 39.0625 ms the continuum solution retains 49.57% of its amplitude, the standard discretization retains 52.30% and the consistent discretization retains 52.73%. This six-layer grid resolves the wavelength coarsely. A correction that reproduces a local polynomial need not reduce the error for a sinusoidal wave.
-
-#### Density correction and particle diagnostics
-
-To inspect a particle before filtering, call `fluidDiagnostics` on the current state. This example selects particle 0, predicts its density from particle 1 and updates both particles without advancing time.
-
-```js
-const sampleFluid = await createFluid(source, {
-    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
-    densityReinit: { interval: 2 },
-});
-sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
-sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
-const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
-const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
-const updates = sampleFluid.reinitializeDensity();
-const refreshed = sampleFluid.particle(0).density;
-```
-
-Here `ids` is `[0]`, `updates` is 2 and `refreshed` equals `probeDensity.shepardDensity`, about 2.099997 kg/m³. The three fluid constructors accept these options, including systems coupled to rigid bodies or flexible shells.
-
-- **Scheduling** is off by default. Pass `densityReinit: { method: "shepard", interval: 5 }` to filter after every five successful steps. The interval is an integer from 1 through 4294967295. Each accepted step counts once, including adaptive and two-stage steps. Manual `reinitializeDensity(method)` restarts the interval and returns the number of updated particles. A failed correction leaves the state and schedule unchanged.
-- **Shepard filtering** is the default method. For each particle, it computes `sum(m W) / (1e-7 + sum(m W / rho))` over other fluid particles using their original densities. It skips particles with no positive neighbor weight. Chrono's `calcRho_kernel` would produce zero there. This port schedules by accepted steps because the CUDA caller counts force evaluations and can pass a positive counter to a kernel that writes only at zero.
-- **Direct summation** uses `"summation"` to compute `sum(m W)` including self and Adami markers, following `ReCalcDensityD_F1`. Each marker contributes one fluid particle mass. Scheduled corrections predict the final marker locations from the starting position, velocity and acceleration. Manual corrections use current locations. Summation can underestimate density near an open surface. Both methods use a minimum distance of 0.01h, respect periodic boundaries and update pressure from the selected equation of state immediately.
-- **Measurements** from `fluidDiagnostics({ spacing, threshold: 2.4 })` are in particle ID order. Each entry contains `acceleration` including gravity, `force` (mass times acceleration), `densityRate`, `fluidNeighbors` excluding self, `boundaryNeighbors`, `summedDensity` and `shepardDensity`. Use the nominal particle spacing in metres. The position divergence `positionDivergence` sums `-spacing³ r · grad W` over neighbors including walls. The flag `freeSurface` is true strictly below the threshold, which defaults to 2.4. Measurements leave time, density, the correction schedule and the last reaction loads unchanged.
-- **Box selection** with `findParticlesInBox({ center, size, rotation })` takes full positive dimensions in metres and a nonzero quaternion in `[w, x, y, z]` order. The defaults are the origin and identity rotation. It includes faces and returns IDs in insertion order, using stored positions with no periodic copies.
-- **Native Rust** exposes `Fluid::set_density_reinitialization(Some((DensityMethod::Shepard, 5)))`, `reinitialize_density`, `diagnostics` and `find_particles_in_box(frame, size)`. Use `None` to disable the schedule. For prescribed walls use `reinitialize_density_with_markers` and `diagnostics_with_markers`. Both coupling types provide `reinitialize_density` and `fluid_diagnostics` with their attached markers.
-
-Run `node density.mjs > density.csv` in the Wasm package and `cargo run --locked --example density -- path/to/density.csv` from the source root. The 216 particles travel through a periodic box with alternating layer densities of 995 and 1005 kg/m³. The unfiltered gap stays at 10 kg/m³. After eight corrections over 40 midpoint steps the Shepard gap is about 0.00000372 kg/m³. Direct summation removes the gap but gives 997.958 kg/m³ for this spacing and kernel.
-
-#### Particle shifting and symplectic stepping
-
-Two particles move together at 1 m/s along Y. Particle shifting increases the gap along X while their physical velocities stay parallel.
-
-```js
-const pair = await createFluid(source, {
-    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
-    shifting: { method: "ppst", spacing: 1 },
-});
-pair.addParticle([0, 0, 0], [0, 1, 0]);
-pair.addParticle([1, 0, 0], [0, 1, 0]);
-const stepSize = pair.stepAdaptive(0.01, "symplectic");
-const gap = pair.particle(1).position[0] - pair.particle(0).position[0];
-const velocityX = pair.particle(0).velocity[0];
-```
-
-The step lasts 0.01 s. The gap grows from 1 m to about 1.001 m, and the X velocity stays zero. The correction affects transport only. Changing positions can affect pressure and other forces on later evaluations.
-
-All three fluid factories accept an optional `shifting` object. Use a positive nominal particle `spacing` in metres, which can differ from the kernel smoothing length `h`. Choose one method and supply finite, nonnegative coefficients. Omitting the object keeps the previous behavior.
-
-- `{ method: "ppst", spacing, push: 3, pull: 1 }` uses Chrono's pairwise particle shifting technique. It treats fluid neighbors as spheres of diameter 1.241 times the spacing. It pushes overlapping neighbors apart and attracts separated neighbors within 1.25 diameters, subject to kernel support. The shift is limited to about 5% of the distance traveled at the current speed. The limiter uses the accepted full timestep during both evaluations. The values shown for `push` and `pull` are the defaults. Boundary markers are excluded.
-- `{ method: "diffusion", spacing, coefficient: 1, lower: 2, upper: 2.9 }` shifts down the concentration gradient. Both the gradient and the position divergence include Adami wall markers. The latter uses the cube of the nominal spacing as its volume. The correction is zero up to `lower`, ramps linearly to full strength at `upper` and stays there above it. The upper threshold must exceed the lower one. The values shown are the defaults. This free-surface taper can suppress shifting altogether in sparse clouds.
-- Both methods use the physical speed at the evaluation stage. They can run alongside density diffusion (`deltaSph`) and velocity smoothing (`xsph`). The Rust solver adds the fluid-only XSPH correction when requested. In this checkout the CUDA `DIFFUSION_XSPH` branch omits the XSPH sum in `ShiftingAccumulateNeighborContrib`, so that combined mode can give different positions. For separations below 0.01h, the shifting terms follow Chrono's positive-X distance substitution in both directions.
-- `step(dt, "symplectic")` and `stepAdaptive(maxDt, "symplectic")` select Chrono's two-stage symplectic fluid scheme for standalone, rigid and shell systems. After a half-step prediction it advances position by `dt * (initialVelocity + midpointShift) + 0.5 * dt² * midpointAcceleration`. Velocity and density use midpoint rates. Periodic coordinates wrap after both stages. The default remains midpoint RK2. Both schemes return midpoint reactions for coupled motion. Structural timestep limits still apply.
-- In Rust call `Fluid::set_shifting(Some(Shifting::Ppst { spacing, push, pull }))` or use `Shifting::Diffusion { spacing, coefficient, lower, upper }`. Pass `None` to switch redistribution off. Choose `fluid::Integrator::{Euler, Midpoint, Symplectic}` with `step_with(dt, method)`, `step_adaptive_with(cap, method)`, `step_markers_with(dt, markers, method)` or `step_markers_adaptive_with(cap, markers, method)`. The two coupling types provide `step_symplectic` and `step_symplectic_adaptive` with the same arguments as their default counterparts.
-
-Run `node shifting.mjs > shifting.csv` in the Wasm package and `cargo run --locked --example shifting -- path/to/shifting.csv` from the source root. A periodic 6 × 6 × 6 block drifts while falling under gravity. Alternating gaps start 15% above and below the nominal X spacing. After 62.5 ms the RMS spacing errors are 15% without shifting, 4.40% with PPST and 0.18% with diffusion. The example checks all 41 samples, momentum including gravity, and the height of a freely falling particle. The measured reduction depends on this particle distribution and parameter choice.
-
-#### Density diffusion and particle transport
-
-The fluid, rigid coupling and flexible coupling APIs accept two optional dimensionless coefficients from 0 to 1. Both default to zero. In native Rust, call `Fluid::set_stabilization(delta_sph, xsph)` before stepping.
-
-- `deltaSph` enables δ-SPH diffusion of density differences between neighbors. It also uses the interpolated density of Adami boundary markers.
-- `xsph` smooths the velocity used to advance particle positions. It averages only over other fluid particles. Pressure, viscosity and momentum use the physical velocities. At a midpoint stage, the new positions can change the subsequent forces.
-- Both terms use Chrono's minimum separation of 0.01 times the smoothing length. The existing force and continuity calculations retain the actual displacement. Reduce the step size if density changes become too large.
-
-Here two neighbors have a small initial density contrast and opposite transverse velocities. After one Euler step the contrast shrinks. The particles move less than 0.1 mm in Y while their transverse speeds remain 1 m/s.
-
-```js
-const liquid = await createFluid(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
-    deltaSph: 0.1, xsph: 0.5,
-});
-liquid.addParticle([0, 0, 0], [0, 1, 0], 1010);
-liquid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
-liquid.step(0.0001, "euler");
-const left = liquid.particle(0);
-const right = liquid.particle(1);
-```
-
-Run `node fluid.mjs chrono_rs.wasm > fluid.csv` in the Wasm package for a multi-step comparison with both terms enabled and disabled. In this 64-particle example, the final density range at 10 ms falls from 15.68 to 7.92 kg/m³ with stabilization. Both runs conserve total momentum. From the source root run `cargo run --locked --example fluid -- path/to/fluid.csv` to compare the same samples in Rust.
-
-### Prescribed wave piston
-
-In a standalone fluid use `Fluid::step_piston` or call the following
-method after adding particles. Supply the same rest coordinates on every
-step. A delayed cosine translates the moving markers along world +X.
-Align a step boundary with the delay. Marker acceleration uses the
-right-hand limit there and stays constant during the midpoint prediction.
-
-```js
-const { displacement, velocity, acceleration, force, impulse } =
-    fluid.stepPiston(1 / 4096, {
-        moving: [[0, 0, 0]], fixed: [[0.125, 0, 0]],
-        delay: 0.125, stroke: 0.001, frequency: 2,
-    });
-```
-
-The three scalars describe the start of this step in SI units. The vectors
-are the midpoint fluid force and the impulse over this step on the moving
-markers. Wall reactions are excluded. Use a stroke in metres and a positive
-frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
-and 1 Hz.
+Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package. From the source root run
+`cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 21 samples with the native step.
 
 ### SPH kernels, equations of state and grid helpers
 
@@ -10733,6 +10578,20 @@ const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
 // tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
 ```
 
+Four operations place more of ChFsiProblemSPH. `waveTank` is ChFsiProblemWavetank::ConstructWaveTank: a piston or flap wave
+maker, a bottom `profile`, side walls or a periodic Y axis, and an end wall or a beach (`Problem::construct_wave_tank`);
+`createBeachProfile(source, { type: "ramp" | "parabolic", start, alpha })` (`sph::problem::Beach`) is WaveTankRampBeach or
+WaveTankParabolicBeach.
+`solid` is an FSI body with primitive shapes and closed triangle meshes; the particles inside its marker voxels go
+(ProcessBodyMesh), and an open mesh or an interior point outside it is an error. `feaMesh` prunes at the markers of a cable or shell surface. `points` reads the two
+files of `Construct(sph_file, bce_file, ...)`. The result holds the wave maker with its motor frame, the marker count of
+each body, the text of `SetVerbose(true)` and the files of `SaveInitialMarkers`. `sph-wavetank` replays 20 problems of
+the real member functions to rounding, and 180 steps of the piston and flap motors to 1.7e-14. Two results differ from the
+compiled code unless `compiledQuirks` is set. The periodic domain of the C++ tank ends at the grid points beside the
+outer particle rows (ChFsiProblemSPH.cpp:1253), two rows short of a period; the port uses one spacing for each row. ProcessBody and ProcessBodyMesh place the geometry of a body in its center-of-mass frame, while the solid markers are in its
+reference frame; the port prunes in the reference frame. On the cylindrical grid ProcessBodyMesh often finds a closed mesh
+not watertight, because the angular cells there are narrower than the marker spacing; the port returns the same error.
+
 Natively, `Problem::build_fsi(system, bodies, props, config, step)` is the rest of `ChFsiProblemSPH::Initialize` and
 the `ChFsiSystemSPH` that couples the fluid with the multibody system: it removes the particles inside each `RigidBody`,
 builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
@@ -10771,19 +10630,55 @@ with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each pa
 DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
 `calcRho_kernel`, which writes the density only for a zero counter, so the compiled re-initialisation changes nothing
 unless `density_reinit_steps` is zero; the documented re-initialisation is the default and `compiled_quirks` gives the
-compiled one. With the generic interface (`ChFsiSystemSPH(..., use_generic_interface = true)`) `GetFsiBodyForce` and
-`GetFsiBodyTorque` stay zero, because only ChFsiInterfaceSPH stores the loads that it applies; `FsiSystem::body_load`
-reports them, as ChFsiInterfaceSPH does.
+compiled one.
+
+`fsi::Interface` is `ChFsiInterface`: the bodies and the FEA meshes of a coupling. `FsiSystem::add_fea_mesh_1d` and
+`add_fea_mesh_2d` couple the segments or triangles with xyz nodes of a `ContactSurface`, `FeaMesh` picks that surface of
+a mesh as `ChFsiSystem::AddFeaMesh1D(mesh)` does, and `store_solid_states`, `load_solid_forces` and the checks of the
+vector sizes are those of the C++ (`createFsiSpringCoupling(...).fsiInterface` in JavaScript). The FEA nodes advance
+outside the coupling: the caller gives their states to `set_nodes` and takes the fluid forces of `node_forces`, before
+the step with the CONCURRENT scheme and after it with SEQUENTIAL. `sph::run::System` takes both
+kinds of meshes, see `sph-fea-run` below. `fsi-interface` replays ten coupled steps of two bodies and nine nodes to 3.8e-13, natively and in Wasm.
+Two results differ from the compiled code unless `compiled_quirks` is set. With the generic interface
+(`InterfaceKind::Generic`) `GetFsiBodyForce` and `GetFsiBodyTorque` of the C++ stay zero, because only ChFsiInterfaceSPH
+stores the loads that it applies; the port reports the applied loads. The node directions of `NodeDirectionsMode::AVERAGE`
+are documented as unit vectors, but the C++ averages the segment vectors and triangle normals as they are; the port
+returns unit vectors.
+
+The SPH solver moves the markers of FEA meshes. `Problem::add_fea_mesh` is `ChFsiProblemSPH::AddFeaMesh` (op `feaMesh` of
+`buildSphProblem`), `System::add_fea_surface` takes one surface, and a `FsiSystem` over `sph::run::System` adds its meshes
+itself with the patterns of `set_bce_pattern_1d` and `set_bce_pattern_2d`. `set_mesh_states` places the markers on the
+nodes and `mesh_forces` returns the fluid force on each node; `use_node_directions` selects straight elements, averaged or
+given directions. `add_boundary` is `AddFsiBoundary`, fixed markers at points in a frame, and `set_active_domain_mesh_1d`
+and `set_active_domain_mesh_2d` give the nodes of one mesh their own active box. In JavaScript these are the option
+`meshes` and the functions `setMeshStates`, `meshForces`, `useNodeDirections`, `addFsiBoundary`, `setActiveDomainMesh1D`
+and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays four runs of the real kernels with two cables and two
+shells: RK2 with averaged directions, the implicit step with given directions, boxes of single meshes, and a Cam-Clay
+block. `add_rigid_body` (`addRigidBody`) is `ChFsiSystemSPH::AddRigidBody` with explicit markers at points in a frame
+relative to the body. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
+directions arrive, because the C++ reads an empty direction array there. The boundary and the direction mode are fixed
+once the run has stepped.
+
+`fsi::benchmark` is ChFsiBenchmarkTest and ChFsiBenchmarkFixture: `Benchmark::simulate` takes a batch of steps of a
+`BenchmarkTest` and adds up the timers of the coupling, the fluid and the multibody system, `report` gives the counters in
+ms, and `benchmark({ executeStep, skipSteps })` of both Wasm couplings does the same with the clock of `setClock`. The
+repetitions and statistics of the Google benchmark library stay with the caller. ChFsiBenchmarkTest::ResetTimers adds the
+step timer of the coupling once, before the batch, so the compiled Step_Total holds the previous coupling step and the
+multibody steps; the port sums the step timer of the coupling, and `compiled_quirks` gives the compiled sum.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then
 MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`, `implicit: { absTol, maxIter, beta,
-densityProjection }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity correction and
-the shifting; `record("solves")` gives the iterations; at most 2^19 neighbor entries in Wasm; the compiled self term of
+densityProjection, solver, relTol }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity
+correction and the shifting; `solver: "BICGSTAB"` or `"GMRES"` solves the pressure by that method to `absTol` or
+`relTol`, falling back on the Jacobi iteration; `record("solves")` gives the iterations and the mean density error; at most 2^19
+neighbor entries in Wasm; the compiled self term of
 the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
 `num_proximity_search_steps`; `domain: { min, max, periodic }` is SetComputationalDomain with periodic axes, which
 wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, not after the midpoint stage of SYMPLECTIC
-(SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps) for a fluid (`problem: "cfd"`) or
+(SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps; `consistentGradient` and
+`consistentLaplacian`, both set, correct the operators of the explicit fluid step as SetConsistentDerivativeDiscretization)
+for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them to rounding over 20 steps (natively 8.7e-18 for the held sphere, bit for bit for the still block and the
@@ -10801,6 +10696,15 @@ step and in `build_fsi`, which both start from the depth pressure. ProcessBody r
 the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+The functions behind the step also run one by one, against the real kernels compiled on the host (`sph-parts`, to
+4.8e-15): `createSph(source)` gives `implicitKernels` (`sph::isph::kernels`: densities, operators, the correction
+tensors of the non-conservative form, the Herschel-Bulkley viscosity, UpdateDensity and the Jacobi sweeps, which no
+setter of ChFsiFluidSystemSPH reaches all), `prescribedMotion` (BCE_Vel_Acc), `pairOperators`, `crmPairRate`,
+`modifyPressure`, `reorderMarkers`, `copySortedToOriginal`, `indexOfIndex`, `cubicSolve` and `cubicEigen`. Where the
+compiled function is wrong, `compiledQuirks` keeps its result: the volume factor in the density rate of UpdateDensity,
+the swapped node weights of a segment in BCE_Vel_Acc, and CubicSolve, which returns zeros for many cubics with real
+roots.
 
 `createSphRunFromYaml(source, label, text, catalog, { reference, compiledQuirks })` builds the same system from a fluid
 file of ChParserSphYAML and the model and solver files that it names (`Problem::from_description`,
@@ -10856,6 +10760,14 @@ run.step(1e-4);
 const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
 ```
 
+`viscosityMethod` is "laminar", or "artificialUnilateral" for a granular problem, by default. The settings that
+CheckSPHParameters refuses are errors: a granular problem with the laminar viscosity or the implicit scheme, a fluid with
+the bilateral viscosity, and Cam-Clay parameters without `mccLambda > mccKappa > 0`, `mccM > 0` and `mccVLambda > 0`. So is
+`mu2 < muS` for mu(I) (SetElasticSPH). The free-surface threshold (2.4), the shifting coefficients and the elastic and mu(I)
+parameters default to those of SPHParameters and ElasticMaterialProperties. Other defaults differ from SPHParameters: `h` is
+the spacing (there 1.2 times it), without shifting (XSPH), artificial viscosity (0.02) and delta-SPH (0.1), Tait equation of
+state (isothermal), and M = 1, kappa = 0.01 and lambda = 0.05 for Cam-Clay (zeros, which CheckSPHParameters refuses).
+
 `CrmTerrain::advance` (Advance: `FsiSystem::step` of the coupled system), `register_vehicle` (RegisterVehicle: an
 `fsi::MbdAdvance` closure that advances the vehicle), `set_active_domain` (SetActiveDomain with SetFreeFlowDuration on
 its SPH system) and the ChTerrain queries `height`, `point`, `normal` and `coefficient_friction` (0, the projection on
@@ -10879,6 +10791,21 @@ the 6-digit stream format of the C++, and `command(settings, inFile, outFile)` t
 WriteReconstructedSurface, returned instead of run. `sph-splashsurf` compares both texts byte for byte. A file holds at
 least one and at most 2^16 particles; the C++ reads the position at index -1 when there is none.
 
+`createSphOutput(source)` writes the output files of the SPH module (`sph::output` and `sph::types` natively):
+`markerFiles(markers, options)` returns the files of SaveAllCFD or SaveAllCRM at each `OutputLevel`, `particleFile` the text of
+writeParticleFileCSV, `bodyRow` and `nodeRow` the lines of the solid files, `accelerations` and `forces` the getters of a
+`MarkerGroup`, `streamVector` and `printStruct` the text forms of Real2 to Real4, and `definitions` the enumerators of
+ChFsiDefinitionsSPH.h. A running system gives the same with `createSphRun(...).outputFiles(level, frame)`, `particleFile()`
+and `group(name)`; `findParticlesInBox({ pos, rot, size }, group)` gives the indices of the markers in a box
+(FindParticlesInBox; `findInBox` of `createSphOutput` for given positions), `freeSurfaceFlags(group)` the active particles
+close to the free surface in the last force evaluation (GetFreeSurfaceFlags) and `labels()` the names of the problem and of the
+integration scheme. The caller stores the files and counts the frames, which the C++ counts in a static variable that all
+systems share. Upstream, a fluid file at `CFD_FULL` has no header and empty lines, a granular file at that level is empty,
+and the `CRM_FULL` file of a fluid has a header of 16 names over 12 values and a separator without a value
+(SphUtilsPrint.cu:47, :55 and :258). By default both full levels of a fluid write its full rows under a header that names
+them, and a granular file at `CFD_FULL` has the columns of `STATE_PRESSURE`; `compiledQuirks` keeps the compiled files. The
+files of a running implicit system leave the strain-rate columns out. A call takes at most 2^15 markers in Wasm.
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
@@ -10887,28 +10814,6 @@ outside a non-periodic axis, yet writes it into its list, so the last entry spil
 `{ compiledQuirks: true }` reproduces that in host order, the default lists every marker with all its neighbors. As in the C++ grid setup, a periodic
 axis with fewer than 3 cells and a cell shorter than the support radius are rejected; one search runs at most 2^28
 distance tests.
-
-### Fluid boundaries and rigid bodies
-
-Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
-
-```js
-import { createCoupledSystem } from "./chrono.mjs";
-const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
-const tank = await createCoupledSystem(source, {
-    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
-    gravity: [0, 0, -9.81],
-});
-const wall = tank.addBody({ fixed: true });
-tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 });
-tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
-tank.step(0.0001);
-console.log(tank.fluidLoad(wall));
-```
-
-- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. In Wasm one fluid holds at most 65,536 particles and one rigid or flexible coupling (or one wave tank) at most 65,536 boundary markers; a fluid or DEM step whose neighbor search exceeds 2,097,152 pairs fails and leaves the state unchanged. With every limit reached, one coupled step measured 67.6 MiB of Wasm memory ([fluid_limits.mjs](tests/fluid_limits.mjs)). Native builds keep the 4,194,304-marker limit and no particle or pair limit.
-- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, a "sphere" with radius, a Z-axis "cylinder" with radius and height, a "cone" with radius, `tipRadius` and height (base at z = 0) or an "annulus" with `innerRadius`, radius and height. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
-- Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
 
 ### Triangular shells
 
@@ -11479,10 +11384,6 @@ drums.world.setSmcMaterial(drum, options.coefficients);
 const rimHits = drums.cylinderContacts(0, dt, options);
 const drumCount = drums.step(dt, [options], [false]);
 ```
-
-### Flexible boundaries
-
-`await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
 
 ### FEA markers of the SPH step
 

@@ -471,6 +471,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 : x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
             continue;
         }
+        if (name === "models-cars3-vehicles") {
+            // Rows of kind 3 and 4 name a hardpoint and a joint in their fourth field.
+            const text = ["3", "4"].includes(fields[1]) ? 3 : -1;
+            assert.ok(fields.every((x, i) => i === text ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
+                "Invalid vehicle row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;
@@ -749,6 +756,9 @@ for (const path of [
     "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
     "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
+    "src/chrono_fsi/sph/physics/SphParticleRelocator.cuh",
+    "src/chrono_fsi/sph/utils/SphUtilsLogging.cuh",
+    "src/chrono_fsi/sph/utils/SphUtilsPrint.cuh",
     "src/chrono_fsi/sph/physics/SphBceManager.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/physics/ChShaftsLoads.h",

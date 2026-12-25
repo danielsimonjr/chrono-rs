@@ -566,7 +566,7 @@ fn hardpoints_match_chrono() {
             .hardpoint_locations(Vec3::new(f64::NAN, 0., 0.), false)
             .is_none());
     }
-    assert_eq!(count, 172);
+    assert_eq!(count, 394);
 }
 
 #[test]

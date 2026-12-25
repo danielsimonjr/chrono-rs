@@ -165,6 +165,15 @@ fn reference_base(base: &Body, reference: crate::math::Frame) -> Option<Body> {
     Some(origin)
 }
 
+/// The body-local coordinates of a point given in the frame `reference` of [reference_base].
+fn on_body(reference: crate::math::Frame, point: Vec3) -> Vec3 {
+    if reference == crate::math::Frame::IDENTITY {
+        point
+    } else {
+        reference.transform_point(point)
+    }
+}
+
 fn mirror(point: Vec3, side: f64) -> Vec3 {
     Vec3::new(point.x, side * point.y, point.z)
 }

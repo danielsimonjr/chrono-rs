@@ -288,6 +288,42 @@ pub fn velocity(
     Ok(result)
 }
 
+/// The sums of `collideCellDensityReInit` for the marker `index` over all markers inside the support,
+/// itself and every kind of marker: `sum(m W)`, the density (kg/m^3) that `ReCalcDensityD_F1` writes,
+/// and `sum(m W / rho)`, the filled volume fraction by which the C++ does not divide, although its
+/// comment names a normalization (SphFluidDynamics.cu:1099). No step of the C++ launches the kernel;
+/// the re-initialisation of a step is [reinitialized_density].
+pub fn density_sums(
+    p: &Params,
+    s: &State,
+    start: &[u32],
+    list: &[u32],
+    index: usize,
+) -> Result<(f64, f64), Error> {
+    let range = neighbors(s, start, list, index)?;
+    if !p.valid() {
+        return Err(Error::InvalidInput);
+    }
+    let pos_a = s.position[index];
+    let (mut density, mut volume) = (0., 0.);
+    for &j in range {
+        let j = j as usize;
+        let (dist3, _) = periodic_distance(pos_a, s.position[j], p.periods, p.eps_min_dis * p.h);
+        let d = length(dist3);
+        if d > p.h_multiplier * p.h {
+            continue;
+        }
+        let w = p.kernel.value(d, p.h);
+        density += p.marker_mass * w;
+        volume += p.marker_mass / s.rho_pres_mu[j][0] * w;
+    }
+    if density.is_finite() && volume.is_finite() {
+        Ok((density, volume))
+    } else {
+        Err(Error::NotFinite)
+    }
+}
+
 /// The density that calcRho_kernel writes for the marker `index` when its
 /// argument `density_reinit` is zero: sum(m W) / (1e-7 + sum(m W / rho)) over
 /// the other SPH markers inside the support (kg/m^3). `None` for markers that
