@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
     ChCoordsys<> tilted(VNULL, QuatFromAngleAxis(0.7, ChVector3d(1, 2, 2).GetNormalized()));
     ChCoordsys<> away(ChVector3d(0.004, -0.002, 0.003), tilted.rot);
     scene(0, 0, 0.015, 0.08, along, 0.006, 0, 120);
-    scene(1, 0, 0.02, 0.15, tilted, 0.004, 40, 100);
+    scene(1, 0, 0.02, 0.15, tilted, 0.004, 45, 100);
     scene(2, 0, 0.015, 0.08, away, 0, -1, 80);
     scene(3, 1, 0.015, 0.08, along, 0.006, 0, 120);
     scene(4, 2, 0.02, 0.15, tilted, 0.004, 0, 100);
