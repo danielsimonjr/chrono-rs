@@ -1,5 +1,5 @@
 //! The visualization assets and the characteristic plots of the tire classes of the HMMWV, Sedan, BMW E90, ARTcar,
-//! G500, Gator, Cherokee and CityBus models and of the two ARTcar wheels against the compiled classes
+//! G500, Gator, Cherokee, CityBus and MAN models and of the two ARTcar wheels against the compiled classes
 //! (src/tests/rust/models-cars3-visual.sh): models-cars3-visual.csv (GetVisualizationWidth, AddVisualizationAssets,
 //! RemoveVisualizationAssets, GetMeshName, GetMeshFile and the steady TMeasy forces) and models-cars3-plots.txt (the
 //! files of GenerateCharacteristicPlots).
@@ -16,7 +16,7 @@ const FRAME: f64 = 1e-15;
 // The plot script holds six digits, so half a unit of the sixth digit relative to a leading 1.
 const SCRIPT: f64 = 5.0001e-6;
 
-const CLASSES: [&str; 21] = [
+const CLASSES: [&str; 23] = [
     "HMMWV_TMeasyTire",
     "HMMWV_TMsimpleTire",
     "HMMWV_FialaTire",
@@ -38,6 +38,8 @@ const CLASSES: [&str; 21] = [
     "Cherokee_TMeasyTire",
     "CityBus_TMeasyTire",
     "CityBus_Pac02Tire",
+    "MAN_TMeasyTire",
+    "MAN_TMsimpleTire",
 ];
 const WHEELS: [&str; 2] = ["ARTcar_WheelLeft", "ARTcar_WheelRight"];
 
@@ -130,9 +132,9 @@ fn the_assets_of_the_tire_classes_match_cpp() {
             _ => {}
         }
     }
-    assert_eq!([sizes, assets], [21, 336]);
+    assert_eq!([sizes, assets], [23, 368]);
     // The compiled frames are reproduced to the last bit or one off.
-    println!("tire assets: 357 records, largest frame error {worst:.1e}");
+    println!("tire assets: 391 records, largest frame error {worst:.1e}");
 }
 
 #[test]
@@ -150,9 +152,9 @@ fn the_assets_of_the_artcar_wheels_match_cpp() {
         let label = format!("{class} {:?}", &row[2..5]);
         let mut spindle = SpindleVisual::new(side(row[3]), row[2]).unwrap();
         spindle.add_wheel(&w, vis(row[4])).unwrap();
-        let mesh = spindle
-            .shapes()
-            .any(|(_, s)| matches!(s, SpindleShape::Mesh { file, .. } if Some(file) == w.mesh.as_ref()));
+        let mesh = spindle.shapes().any(
+            |(_, s)| matches!(s, SpindleShape::Mesh { file, .. } if Some(file) == w.mesh.as_ref()),
+        );
         // The compiled shape carries GetMeshName, which the table holds.
         assert_eq!(if mesh { 0. } else { -1. }, row[5], "{label}: GetMeshName");
         worst = worst.max(compare(&spindle, &row[6..17], &label));
@@ -180,7 +182,7 @@ fn plots() -> Vec<(&'static str, &'static str, &'static str)> {
 #[test]
 fn the_compiled_characteristic_plots_match_cpp() {
     let list = plots();
-    assert_eq!(list.len(), 15);
+    assert_eq!(list.len(), 17);
     let mut beside = Vec::new();
     for (class, file, text) in list {
         let compiled = vehicle_models::characteristic_plot(class, "DIR", "NAME", true).unwrap();
@@ -189,7 +191,10 @@ fn the_compiled_characteristic_plots_match_cpp() {
         // The documented file is in the folder, holds curves and closes its quotes.
         let (path, script) =
             vehicle_models::characteristic_plot(class, "DIR", "NAME", false).unwrap();
-        assert!(path.starts_with("DIR/") && !path.starts_with("DIR//"), "{path}");
+        assert!(
+            path.starts_with("DIR/") && !path.starts_with("DIR//"),
+            "{path}"
+        );
         assert_eq!(script.matches("$Force").count(), 6, "{class}");
         assert!(
             script.lines().all(|l| l.matches('\'').count() % 2 == 0),
@@ -205,7 +210,8 @@ fn the_compiled_characteristic_plots_match_cpp() {
         [
             "HMMWV_TMsimpleTire",
             "BMW_E90_TMsimpleTireFront",
-            "BMW_E90_TMsimpleTireRear"
+            "BMW_E90_TMsimpleTireRear",
+            "MAN_TMsimpleTire"
         ]
     );
 }
@@ -233,13 +239,17 @@ fn the_tmeasy_curves_match_the_compiled_forces() {
         assert!((slip - row[3]).abs() < 1e-12);
         for (a, b) in [(one, row[4]), (two, row[5])] {
             let e = (a - b).abs() / b.abs().max(1.);
-            assert!(e <= SCRIPT, "{} slip {slip}: {a} against {b}", CLASSES[class]);
+            assert!(
+                e <= SCRIPT,
+                "{} slip {slip}: {a} against {b}",
+                CLASSES[class]
+            );
             worst = worst.max(e);
         }
         seen += 1;
     }
-    assert_eq!(seen, 462);
-    println!("TMeasy curves: 462 records, largest relative error {worst:.1e} (six digits)");
+    assert_eq!(seen, 504);
+    println!("TMeasy curves: 504 records, largest relative error {worst:.1e} (six digits)");
 }
 
 #[test]

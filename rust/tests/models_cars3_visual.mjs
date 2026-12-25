@@ -15,7 +15,8 @@ const CLASSES = ["HMMWV_TMeasyTire", "HMMWV_TMsimpleTire", "HMMWV_FialaTire", "H
     "Sedan_TMeasyTire", "Sedan_TMsimpleTire", "Sedan_Pac02Tire", "BMW_E90_TMeasyTireFront", "BMW_E90_TMeasyTireRear",
     "BMW_E90_TMsimpleTireFront", "BMW_E90_TMsimpleTireRear", "ARTcar_TMeasyTire", "ARTcar_RigidTire",
     "G500_TMeasyTireFront", "G500_TMeasyTireRear", "Gator_TMeasyTire_Front", "Gator_TMeasyTire_Rear",
-    "Cherokee_TMeasyTire", "CityBus_TMeasyTire", "CityBus_Pac02Tire"];
+    "Cherokee_TMeasyTire", "CityBus_TMeasyTire", "CityBus_Pac02Tire", "MAN_TMeasyTire",
+    "MAN_TMsimpleTire"];
 const WHEELS = ["ARTcar_WheelLeft", "ARTcar_WheelRight"];
 const KINDS = ["none", "primitives", "mesh", "collision"];
 const models = await createVehicleModels(module);
@@ -78,10 +79,10 @@ for (const row of rows) {
         });
     }
 }
-assert.deepEqual(seen, [21, 336, 32, 462]);
+assert.deepEqual(seen, [23, 368, 32, 504]);
 
 const plots = (await read("models-cars3-plots.txt")).split("== ").slice(1);
-assert.equal(plots.length, 15);
+assert.equal(plots.length, 17);
 for (const part of plots) {
     const [name, file] = part.split("\n", 2), text = part.slice(name.length + file.length + 2);
     assert.deepEqual(models.characteristicPlot(name, "DIR", { name: "NAME", compiledQuirks: true }), { file, text });
@@ -117,5 +118,5 @@ await assert.rejects(tireVisualization(module, models.json(WHEELS[0])
     assert.ok(raw.vehicle_model_plot(0) > 8192);
     assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
 }
-console.log(`cars3 visual: 389 asset records, largest frame error ${frame.toExponential(1)}; ` +
-    `462 forces, largest relative error ${force.toExponential(1)}; ${plots.length} plot files equal`);
+console.log(`cars3 visual: 423 asset records, largest frame error ${frame.toExponential(1)}; ` +
+    `504 forces, largest relative error ${force.toExponential(1)}; ${plots.length} plot files equal`);

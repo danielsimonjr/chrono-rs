@@ -71,6 +71,14 @@ citybus	CityBus_TMeasyTire	Visualization|Characteristic Plot File	s	/37x12.5x16.
 citybus	CityBus_TMeasyTire	Visualization|Characteristic Plot Title	s	37x12.5x16.5
 citybus	CityBus_Pac02Tire	Visualization|Mesh Filename Left	s	citybus/CityBusTire.obj
 citybus	CityBus_Pac02Tire	Visualization|Mesh Filename Right	s	citybus/CityBusTire.obj
+man	MAN_TMeasyTire	Visualization|Mesh Filename Left	s	MAN/meshes/MAN_tire.obj
+man	MAN_TMeasyTire	Visualization|Mesh Filename Right	s	MAN/meshes/MAN_tire.obj
+man	MAN_TMeasyTire	Visualization|Characteristic Plot File	s	/14.00R20_
+man	MAN_TMeasyTire	Visualization|Characteristic Plot Title	s	14.00R20
+man	MAN_TMsimpleTire	Visualization|Mesh Filename Left	s	MAN/meshes/MAN_tire.obj
+man	MAN_TMsimpleTire	Visualization|Mesh Filename Right	s	MAN/meshes/MAN_tire.obj
+man	MAN_TMsimpleTire	Visualization|Characteristic Plot File	s	14.00R20_
+man	MAN_TMsimpleTire	Visualization|Characteristic Plot Title	s	14.00R20
 artcar	ARTcar_WheelLeft	Name	s	ARTcar_WheelLeft
 artcar	ARTcar_WheelLeft	Type	s	Wheel
 artcar	ARTcar_WheelLeft	Template	s	Wheel

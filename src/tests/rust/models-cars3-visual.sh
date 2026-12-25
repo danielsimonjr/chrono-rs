@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash models-cars3-visual.sh BUILD OUT
 # The visualization assets and the characteristic plots of the tire classes of
-# the HMMWV, Sedan, BMW E90, ARTcar, G500, Gator, Cherokee and CityBus models
+# the HMMWV, Sedan, BMW E90, ARTcar, G500, Gator, Cherokee, CityBus and MAN models
 # and of the two ARTcar wheels, from the compiled classes. Writes into OUT:
 #  - cars3-visual.tsv: the keys "Visualization|..." of each tire class (mesh
 #    files; the width where the class does not return its tire width) and the
@@ -36,7 +36,7 @@
 #    BMW_E90_TMsimpleTireRear, ARTcar_TMeasyTire, ARTcar_RigidTire,
 #    G500_TMeasyTireFront, G500_TMeasyTireRear, Gator_TMeasyTire_Front,
 #    Gator_TMeasyTire_Rear, Cherokee_TMeasyTire, CityBus_TMeasyTire,
-#    CityBus_Pac02Tire.
+#    CityBus_Pac02Tire, MAN_TMeasyTire, MAN_TMsimpleTire.
 #  - plots.txt: for each TMsimple and TMeasy class "== CLASS", the path of the
 #    plot file with the folder argument written as DIR and the part name as
 #    NAME, and the text of the file. The slip velocity and the spin that
@@ -89,6 +89,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_TMeasyTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_TMsimpleTire.h"
 #include "chrono_models/vehicle/jeep/Cherokee_TMeasyTire.h"
+#include "chrono_models/vehicle/man/tire/MAN_TMeasyTire.h"
+#include "chrono_models/vehicle/man/tire/MAN_TMsimpleTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_Pac02Tire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMeasyTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMsimpleTire.h"
@@ -197,6 +199,8 @@ int main(int, char** argv) {
         tire<jeep::Cherokee_TMeasyTire>("jeep", "Cherokee_TMeasyTire"),
         tire<citybus::CityBus_TMeasyTire>("citybus", "CityBus_TMeasyTire"),
         tire<citybus::CityBus_Pac02Tire>("citybus", "CityBus_Pac02Tire"),
+        tire<man::MAN_TMeasyTire>("man", "MAN_TMeasyTire"),
+        tire<man::MAN_TMsimpleTire>("man", "MAN_TMsimpleTire"),
     };
     const VisualizationType types[] = {VisualizationType::NONE, VisualizationType::PRIMITIVES, VisualizationType::MESH,
                                        VisualizationType::COLLISION};
@@ -343,7 +347,7 @@ for class in artcar/ARTcar_{TMeasyTire,RigidTire,Wheel} \
     bmw/BMW_E90_{TMeasyTireFront,TMeasyTireRear,TMsimpleTireFront,TMsimpleTireRear} \
     citybus/CityBus_{TMeasy,Pac02}Tire gator/Gator_TMeasyTire gclass/G500_TMeasyTire \
     hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02}Tire jeep/Cherokee_TMeasyTire \
-    sedan/Sedan_{TMeasy,TMsimple,Pac02}Tire; do
+    man/tire/MAN_{TMeasy,TMsimple}Tire sedan/Sedan_{TMeasy,TMsimple,Pac02}Tire; do
     sources+=("$models/$class.cpp")
 done
 flags=(-std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control -DCH_API_COMPILE_MODELS
