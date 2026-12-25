@@ -178,7 +178,7 @@ fn constraints(joint: &Joint) -> Option<usize> {
         Joint::Distance { .. } | Joint::DistanceAt { .. } => 1,
         Joint::Anchored { rotation, .. } => match rotation {
             Rotation::Free | Rotation::LockSpherical { .. } => 3,
-            Rotation::Universal { .. } => 4,
+            Rotation::Universal { .. } | Rotation::UniversalMarkers { .. } => 4,
             Rotation::Hinge { .. } | Rotation::LockRevolute { .. } => 5,
             Rotation::Locked(_) | Rotation::LockFixed { .. } => 6,
         },

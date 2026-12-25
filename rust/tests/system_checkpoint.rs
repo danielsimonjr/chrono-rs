@@ -463,6 +463,53 @@ fn every_supported_content_continues_to_the_bit() {
     }
 }
 
+/// The universal joint with the frame of ChMultiLink is a ChLinkUniversal in the file: 4 constraints.
+#[test]
+fn the_compiled_universal_joint_continues_to_the_bit() {
+    let v = Vec3::new;
+    let build = || {
+        let mut sys = springs();
+        local(
+            &mut sys,
+            1.5,
+            v(3., 0., 0.2),
+            turn(0.3, 1., 2., 0.),
+            v(0., 0.1, 0.),
+            v(0.3, -0.2, 0.1),
+        );
+        let b = sys.bodies().to_vec();
+        // Axes that are neither unit vectors nor perpendicular, as ChMultiLink makes them.
+        let (a, c) = (v(0., 1.001, 0.002), v(0.001, 0., 0.999));
+        let joint = Joint::universal_compiled(3, 0, v(3., 0.1, 0.2), a, c, &b).unwrap();
+        assert!(matches!(
+            joint,
+            Joint::Anchored {
+                rotation: Rotation::UniversalMarkers { .. },
+                ..
+            }
+        ));
+        sys.joints.push(joint);
+        sys
+    };
+    let (h, mut sys) = (1e-3, build());
+    let count = |text: &str| {
+        let internal = read(text).internal.unwrap();
+        internal.history.unwrap().multipliers.len()
+    };
+    let mut plain = springs();
+    run(&mut plain, 30, h);
+    run(&mut sys, 30, h);
+    let text = sys.save_checkpoint().unwrap();
+    assert_eq!(count(&text), count(&plain.save_checkpoint().unwrap()) + 4);
+    let mut copy = build();
+    copy.load_checkpoint(&text).unwrap();
+    for step in 0..30 {
+        assert_eq!(state_bits(&copy), state_bits(&sys), "{step}");
+        run(&mut sys, 1, h);
+        run(&mut copy, 1, h);
+    }
+}
+
 /// Two spheres that fall on a fixed one. The file has no contacts, as in C++, and no step starts from the last ones.
 #[test]
 fn a_system_with_contacts() {
