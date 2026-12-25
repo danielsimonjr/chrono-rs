@@ -121,6 +121,22 @@ raw([0, 0, 0, 1, 0, 0, 0, ...zeros(6), nd, NaN, ...zeros(nd - 1), 0]);
 assert.equal(wasm.ffrf_body_initialize(), 0);
 assert.equal(rawError(), texts.get("elastic_nonfinite"));
 body.forceToRest();
+// IntStateGetIncrement: a frame translation gives that difference in the frame block of dv and zero elsewhere; a
+// wrong length or a nonfinite value is refused.
+{
+    const { x } = body.state();
+    const xNew = x.slice();
+    const frame = body.numPositions - body.numCoordinatesModal - 7;
+    xNew[frame] += 0.5;
+    const dv = body.stateGetIncrement(xNew, x);
+    const at = body.numVelocities - body.numCoordinatesModal - 6;
+    assert.deepEqual(dv, dv.map((_, i) => (i === at ? xNew[frame] - x[frame] : 0)));
+    assert.equal(dv.length, body.numVelocities);
+    assert.throws(() => body.stateGetIncrement(xNew.slice(1), x), RangeError);
+    // A nonfinite value stops in the wrapper; Body::state_get_increment refuses it too (fea_ffrf_body.rs).
+    xNew[0] = NaN;
+    assert.throws(() => body.stateGetIncrement(xNew, x), RangeError);
+}
 // The constructor refusals that a component file can carry, each from an edited copy of the compiled model.
 const edited = async (label, edit) => {
     const broken = JSON.parse(documents[0]);

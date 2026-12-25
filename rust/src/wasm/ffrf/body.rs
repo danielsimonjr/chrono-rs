@@ -139,6 +139,33 @@ pub extern "C" fn ffrf_body_scatter() -> bool {
     done.map_or_else(refused, |()| true)
 }
 
+/// `IntStateGetIncrement`: DATA holds two position states of [ffrf_body_state] layout, `x_new` then `x`; DATA becomes
+/// the increment `dv` and its count is returned, or 0 with the message and DATA kept.
+#[no_mangle]
+pub extern "C" fn ffrf_body_increment() -> usize {
+    let input = Input::take();
+    let values = with_body(|b| {
+        let np = b.num_positions();
+        if input.len() != 2 * np {
+            return Err(BodyError(
+                "FFRF state increment has an invalid size or nonfinite values".into(),
+            ));
+        }
+        b.state_get_increment(&input[..np], &input[np..])
+    });
+    match values {
+        // The increment (velocity size) is shorter than the two position states it came from.
+        Ok(v) => {
+            let limit = input.len();
+            input.publish_within(v, limit)
+        }
+        Err(e) => {
+            refused(e);
+            0
+        }
+    }
+}
+
 /// One step of `dt` seconds with the EULER_IMPLICIT_LINEARIZED timestepper (`DoStepDynamics`), the stabilization
 /// clamped at `recovery` (the system's maximum penetration recovery speed; negative for no clamp). False with the
 /// body unchanged for a failed step.

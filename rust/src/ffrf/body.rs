@@ -826,6 +826,29 @@ impl Body {
     pub fn reactions(&self) -> [f64; 6] {
         self.reactions
     }
+
+    /// `IntStateGetIncrement` (ChFfrfBody.cpp:653): the speed-level increment `dv` that takes the position state `x`
+    /// to `x_new`, the inverse of the timestepper increment. Positions and modal coordinates are differences; each
+    /// rotation (of an xyzrot boundary node and of the frame) is the rotation vector of `q⁻¹ q_new`, in local axes.
+    /// Both states have [Integrable::num_positions] values (wxyz quaternions); other lengths and nonfinite values are
+    /// refused. Uses the rigid blocks of [crate::timestepper::StateLayout].
+    pub fn state_get_increment(&self, x_new: &[f64], x: &[f64]) -> Result<Vec<f64>, BodyError> {
+        let bad =
+            || BodyError("FFRF state increment has an invalid size or nonfinite values".into());
+        let np = self.num_positions();
+        if x.len() != np || x_new.len() != np {
+            return Err(bad());
+        }
+        let mut blocks: Vec<usize> = if self.per_node == 6 {
+            (0..self.nodes.len()).map(|k| 6 * k).collect()
+        } else {
+            vec![]
+        };
+        blocks.push(self.nb);
+        crate::timestepper::StateLayout::new(self.num_velocities_total(), &blocks)
+            .and_then(|layout| layout.get_increment(x_new, x))
+            .map_err(|_| bad())
+    }
 }
 
 impl Integrable for Body {

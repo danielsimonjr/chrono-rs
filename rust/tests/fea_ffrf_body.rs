@@ -508,3 +508,39 @@ fn bounds_the_history_text() {
     history.write_within(&mut body, 0., full.len()).unwrap();
     assert_eq!(history.close(), full);
 }
+
+/// `IntStateGetIncrement` inverts the timestepper increment `IntStateIncrement` (ChFfrfBody.cpp:643-661) for the xyz
+/// body and the xyzrot body: positions and modal coordinates by difference, each node and frame rotation by the
+/// rotation vector of `q⁻¹ q_new`. Wrong lengths and nonfinite values are refused.
+#[test]
+fn inverts_the_state_increment() {
+    let rows = rows();
+    for m in 0..2 {
+        let body = initialized(m, &rows);
+        let (np, nv) = (body.num_positions(), body.num_velocities());
+        let (mut x, mut v) = (vec![0.; np], vec![0.; nv]);
+        body.state_gather(&mut x, &mut v);
+        let dv: Vec<f64> = (0..nv).map(|i| 1e-2 * (1. + i as f64).sin()).collect();
+        let mut x_new = vec![0.; np];
+        body.state_increment_x(&mut x_new, &x, &dv);
+        let back = body.state_get_increment(&x_new, &x).unwrap();
+        compare(&format!("increment {m}"), &back, &dv, 1e-13);
+        // A pure translation of the frame: the frame block of dv holds it, every other entry is zero.
+        let mut shifted = x.clone();
+        let frame = np - body.num_coordinates_modal() - 7;
+        shifted[frame] += 0.5;
+        let d = body.state_get_increment(&shifted, &x).unwrap();
+        let at = nv - body.num_coordinates_modal() - 6;
+        for (i, &value) in d.iter().enumerate() {
+            let expected = if i == at {
+                shifted[frame] - x[frame]
+            } else {
+                0.
+            };
+            assert_eq!(value, expected, "entry {i}");
+        }
+        assert!(body.state_get_increment(&x[1..], &x).is_err());
+        shifted[0] = f64::NAN;
+        assert!(body.state_get_increment(&shifted, &x).is_err());
+    }
+}

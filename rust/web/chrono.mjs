@@ -31792,6 +31792,15 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
             writeVectors(wasm, wasm.mesh_values, [time], x, v, a, reactions);
             if (!wasm.ffrf_body_scatter()) fail();
         },
+        // IntStateGetIncrement: the speed-level increment dv that takes the position state x to xNew (positions and
+        // modal coordinates by difference, rotations by the rotation vector of q^-1 q_new in local axes).
+        stateGetIncrement(xNew, x) {
+            check(xNew?.length === numPositions && x?.length === numPositions);
+            writeVectors(wasm, wasm.mesh_values, xNew, x);
+            const count = wasm.ffrf_body_increment();
+            if (count === 0) fail();
+            return Array.from(geometryResult(wasm, count));
+        },
         // DoStepDynamics(dt) with EULER_IMPLICIT_LINEARIZED; recoverySpeed clamps the stabilization (null: none).
         step(dt, { recoverySpeed = 0.6 } = {}) {
             check(Number.isFinite(dt));
