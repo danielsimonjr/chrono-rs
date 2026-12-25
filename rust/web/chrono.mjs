@@ -2411,7 +2411,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const discMethods = ["single", "four-points", "envelope"];
     let registeredPair = null, registeredPoint = null, display = null, onProximity = null, onAddContact = null;
     // The hooks of ChSystem::AdvanceDynamics and the items of ChSystem::AddBatch.
-    let endOfStep = null, collisionCallbacks = new Map(), nextCallback = 0, batch = [];
+    let endOfStep = null, endOfStepSet = false, collisionCallbacks = new Map(), nextCallback = 0, batch = [];
     const addBatchKind = { body: "addBody", shaft: "addShaft", mesh: "addMesh", ode: "addExternalOde", dae: "addExternalDae" };
     const itemOf = ([kind, index]) => ({ kind: ITEM_KINDS[kind], index });
     function itemList(count) {
@@ -2444,7 +2444,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             batch.shift();
         }
         const report = withCallbackContacts(world, step);
-        endOfStep?.(world);
+        const callback = endOfStep;
+        if (callback) {
+            // A step inside the callback runs without it. The callback can set another one or none.
+            [endOfStep, endOfStepSet] = [null, false];
+            try {
+                callback(world);
+            } finally {
+                if (!endOfStepSet) endOfStep ??= callback;
+            }
+        }
         return report;
     }
     // Run `use` with the contacts of the callbacks in the system. Those of addContact stay as they are.
@@ -2759,7 +2768,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
         registeredPair = registeredPoint = display = onProximity = onAddContact = null;
-        endOfStep = null;
+        [endOfStep, endOfStepSet] = [null, true];
         collisionCallbacks = new Map();
         batch = [];
         counts.bodies = 0;
@@ -2788,10 +2797,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 });
             },
             // ChSystem::CustomEndOfStep: `callback` gets the system after each accepted step(),
-            // stepFiltered(), stepExplicit(), stepProjected() and stepImplicitHydraulics(); null removes it.
+            // stepFiltered(), stepExplicit(), stepProjected() and stepImplicitHydraulics(); null removes it. A step inside
+            // the callback does not call it again.
             setEndOfStepCallback(callback) {
                 check(callback === null || typeof callback === "function");
-                endOfStep = callback;
+                [endOfStep, endOfStepSet] = [callback, true];
             },
             // ChSystem::RegisterCustomCollisionCallback: `callback` gets the system before each of these steps and in
             // computeCollisions(), and returns the contacts to add, as contacts() lists them ({ a, b, depth, normal, pointA,

@@ -164,6 +164,30 @@ assert.throws(() => w.registerCustomCollisionCallback(null), RangeError);
     assert.throws(() => s.computeCollisions(), RangeError);
     assert.equal(s.time, dt);
 }
+// A step inside the callback of the end of a step does not call it again, and the callback can take itself out.
+{
+    const s = await createSystem(module);
+    let calls = 0;
+    s.setEndOfStepCallback(world => {
+        calls++;
+        if (calls < 9) world.step(dt);
+        if (calls === 2) world.setEndOfStepCallback(null);
+    });
+    s.step(dt);
+    assert.deepEqual([calls, s.time], [1, 2 * dt]);
+    s.step(dt);
+    s.step(dt);
+    assert.deepEqual([calls, s.time], [2, 5 * dt]);
+    // One that fails stays.
+    s.setEndOfStepCallback(() => { calls++; throw new Error("stop"); });
+    for (let i = 0; i < 2; i++) assert.throws(() => s.step(dt), /stop/);
+    assert.equal(calls, 4);
+    // reset() inside the callback forgets it.
+    s.setEndOfStepCallback(world => { calls++; world.reset(); });
+    s.step(dt);
+    s.step(dt);
+    assert.deepEqual([calls, s.time], [5, dt]);
+}
 // The contacts of a custom collision callback join those of addContact, which keep their own materials, and the callback of
 // registerAddContactCallback sees them: the same step as with addContact alone, bit for bit.
 {
