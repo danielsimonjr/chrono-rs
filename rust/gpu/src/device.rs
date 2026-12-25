@@ -149,11 +149,6 @@ pub struct Kernel {
 // Empty until the first compilation is complete. Its lock makes other threads wait.
 type Slot = Arc<Mutex<Option<wgpu::ComputePipeline>>>;
 
-// The Vulkan loader walks its list of instances and devices without a lock while it
-// loads the functions of a new device (`vkGetDeviceProcAddr`), and crashes when
-// another thread opens a device at that time. One thread opens a device at a time.
-static OPEN: Mutex<()> = Mutex::new(());
-
 /// An open device with its queue and compiled pipelines. Clones share all three.
 #[derive(Clone, Debug)]
 pub struct Gpu {
@@ -168,7 +163,6 @@ pub struct Gpu {
 impl Gpu {
     /// Open a device. No window or display server is necessary.
     pub fn new(options: Options) -> Result<Self, Error> {
-        let opening = lock(&OPEN);
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = options.backends;
         // The Vulkan loader looks up the device of an object name without a lock, and
@@ -192,7 +186,6 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| Error::Device(e.to_string()))?;
-        drop(opening);
         let fault = Arc::new(Mutex::new(None));
         // The default handler panics.
         let first = fault.clone();
