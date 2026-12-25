@@ -617,14 +617,15 @@ mod tests {
         for w in &mut worlds {
             (0..100).for_each(|_| w.step(dt).unwrap());
         }
-        // The step holds the angle and the speed of its start: 0.1 + 2 t from t = 0 to 0.099 s.
-        assert!((turn(&worlds[0]) - 0.3).abs() < 1e-4);
+        // The step ends at the angle of its end and holds the speed of its start, 0.1 + 2 t from t = 0 to 0.099 s.
+        // Largest measured error 1.1e-16.
+        assert!((turn(&worlds[0]) - 0.3).abs() < 1e-15);
         let travel = 0.1 * 0.1 + 2. * dt * dt * 4950.;
-        assert!((turn(&worlds[1]) - travel).abs() < 1e-6);
-        assert!((worlds[3].bodies()[1].position.z - travel).abs() < 1e-6);
+        assert!((turn(&worlds[1]) - travel).abs() < 1e-15);
+        assert!((worlds[3].bodies()[1].position.z - travel).abs() < 1e-15);
         // Torque over the moment of inertia gives the speed.
         let speed = worlds[2].bodies()[1].angular_velocity.z;
-        assert!((speed - travel / 0.5).abs() < 1e-6);
+        assert!((speed - travel / 0.5).abs() < 1e-15);
         // Body 2 takes the opposite torque.
         let mut free = motors(Modulation::Constant(0.4)).remove(2);
         free.body_mut(0).unwrap().fixed = false;
@@ -634,7 +635,7 @@ mod tests {
             turn + b.mass() * b.position.cross(b.velocity).z
         };
         let [first, second] = [0, 1].map(|i| spin(&free.bodies()[i]));
-        assert!(second > 1e-4 && (first + second).abs() < 1e-9);
+        assert!(second > 1e-4 && (first + second).abs() < 1e-15);
     }
 
     #[test]
