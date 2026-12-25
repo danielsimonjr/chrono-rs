@@ -1630,6 +1630,51 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const acceleration = i => query(i, 7, zero);
     const angularAcceleration = i => query(i, 8, zero);
     const readFrame = (body, kind, other = 0) => frameResult(wasm, wasm.moving_frame?.(id(body), kind, other));
+    // The values of a shaft of the system (ChSystem::AddShaft).
+    function readSystemShaft(shaft) {
+        check(wasm.system_shaft_read(index(shaft, 2 ** 31)) === 5);
+        const [inertia, angle, speed, torque, fixed] = geometryResult(wasm, 5);
+        return { inertia, angle, speed, torque, fixed: fixed === 1 };
+    }
+    // A ChMarker moving frame of marker_read, 19 values from `at`.
+    function markerMotion(d, at) {
+        const v = k => Array.from(d.subarray(at + k, at + k + 3));
+        return { position: v(0), orientation: Array.from(d.subarray(at + 3, at + 7)), velocity: v(7),
+            angularVelocity: v(10), acceleration: v(13), angularAcceleration: v(16) };
+    }
+    function readMarker(marker) {
+        check(wasm.marker_read(index(marker, 2 ** 31)) === 71);
+        const d = geometryResult(wasm, 71);
+        return { body: d[0], motionType: MARKER_MOTION_TYPES[d[1]], local: markerMotion(d, 2),
+            absolute: markerMotion(d, 21), rest: { position: Array.from(d.subarray(40, 43)),
+                orientation: Array.from(d.subarray(43, 47)) }, axis: Array.from(d.subarray(47, 50)), identifier: d[50],
+            laws: [51, 56, 61, 66].map(k => modulationObject(d.subarray(k, k + 5))) };
+    }
+    function readForce(force) {
+        check(wasm.force_read(index(force, 2 ** 31)) === 77);
+        const d = geometryResult(wasm, 77);
+        const v = k => Array.from(d.subarray(k, k + 3));
+        return { body: d[0], mode: d[1] ? "torque" : "force", frame: d[2] ? "world" : "body",
+            alignment: d[3] ? "world" : "body", magnitude: d[4], rest: v(5), direction: v(8), pointAbs: v(11),
+            pointRel: v(14), dirAbs: v(17), dirRel: v(20), totalAbs: v(23), totalRel: v(26), bodyForce: v(29),
+            bodyTorque: v(32), qf: Array.from(d.subarray(35, 42)),
+            laws: [42, 47, 52, 57, 62, 67, 72].map(k => modulationObject(d.subarray(k, k + 5))) };
+    }
+    function nameBytes(name) {
+        check(typeof name === "string");
+        writeBytes(wasm, new TextEncoder().encode(name));
+    }
+    // A bare pose as [position, orientation] for bodyMotion.
+    function posePair(frame) {
+        const { p, q, rest } = poseFields(frame);
+        check(Object.keys(rest).length === 0);
+        return [p, q];
+    }
+    function bodyMotion(body, kind, vectors) {
+        check(vectors.every(v => v?.length >= 3 && v.length <= 4));
+        writeVectors(wasm, wasm.mesh_values, ...vectors.map(v => Array.from(v)));
+        check(wasm.set_body_motion(id(body), kind));
+    }
     function setReference(body, kind, frame) {
         const { p, q, rest } = poseFields(frame);
         check(Object.keys(rest).length === 0 && wasm.set_body_reference?.(id(body), kind, ...p, ...q));
@@ -3207,12 +3252,203 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [bodies, active, sleeping, fixed, links] = data;
             return { bodies, active, sleeping, fixed, links };
         },
-        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: the rigid world holds no
-        // shaft, so all are 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
+        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal of the shafts of
+        // addShaft; shafts do not sleep, so the sleeping count is 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
         shaftCounts() {
             const [shafts, sleeping, fixed, total] = geometryResult(wasm, wasm.system_shaft_counts());
             return { shafts, sleeping, fixed, total };
         },
+        // ChSystem::AddShaft: inertia in kg m², angle in rad, speed in rad/s, applied torque in N m. The shafts step
+        // with the bodies in one solve; this train is apart from the standalone shaft train of createSystem.
+        addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false, ...rest } = {}) {
+            check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
+            const i = wasm.system_shaft_add(inertia, angle, speed, torque, fixed);
+            check(i >= 0);
+            return i;
+        },
+        systemShaft: shaft => readSystemShaft(shaft),
+        setSystemShaft(shaft, values) {
+            check(values && typeof values === "object");
+            const { inertia, angle, speed, torque, fixed, ...rest } = { ...readSystemShaft(shaft), ...values };
+            check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
+            check(wasm.system_shaft_set(index(shaft, 2 ** 31), inertia, angle, speed, torque, fixed));
+        },
+        // A ChShaftsGear (ratio = speed b / speed a) and the ChShaftBodyRotation and ChShaftBodyTranslation of a
+        // shaft and a body, with the axis (and the point) in body coordinates.
+        addShaftGear(a, b, ratio) {
+            const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
+            check(i >= 0);
+            return i;
+        },
+        addShaftBodyRotation(shaft, body, axis) {
+            const i = wasm.system_shaft_coupling(0, index(shaft, 2 ** 31), id(body), ...vector(axis), 0, 0, 0);
+            check(i >= 0);
+            return i;
+        },
+        addShaftBodyTranslation(shaft, body, axis, point) {
+            const i = wasm.system_shaft_coupling(1, index(shaft, 2 ** 31), id(body), ...vector(axis), ...vector(point));
+            check(i >= 0);
+            return i;
+        },
+        // ChSystem::RemoveShaft (refused while a shaft item uses the shaft), RemoveAllShafts (with the shaft items)
+        // and GetShafts (the indices of the shafts that were not removed).
+        removeShaft(shaft) {
+            check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
+        },
+        removeAllShafts: () => wasm.system_shafts_remove_all(),
+        shaftIds() {
+            const n = wasm.system_shaft_ids();
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setShaftName(shaft, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_shaft_set_name(index(shaft, 2 ** 31)));
+        },
+        searchShaft(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.system_shaft_search();
+            return i < 0 ? null : i;
+        },
+        // ChBody::AddMarker: a ChMarker at the center of mass of `body`; laws are modulations ({ kind: "constant" |
+        // "ramp" | "sine" | "sineStep", ... }) of x, y, z (m) and the angle (rad) about `axis` (body axes). The marker
+        // moves with the step; marker(m) reads its laws and its frames, relative to the body and absolute.
+        addMarker(body, { name, axis = [0, 0, 1], laws = [], ...rest } = {}) {
+            check(Object.keys(rest).length === 0 && Array.isArray(laws) && laws.length <= 4);
+            const b = id(body);
+            const values = [0, 1, 2, 3].map(k => modulationArguments(laws[k] ?? { kind: "constant", value: 0 }));
+            if (name !== undefined) nameBytes(name);
+            writeVectors(wasm, wasm.mesh_values, vector(axis), ...values);
+            const m = wasm.marker_add(b, name !== undefined);
+            check(m >= 0);
+            return m;
+        },
+        // ChMarker::SetMotionX (0), Y (1), Z (2), SetMotionAngle (3).
+        setMarkerLaw(marker, law, modulation) {
+            check(wasm.marker_set_law(index(marker, 2 ** 31), index(law, 4), ...modulationArguments(modulation)));
+        },
+        setMarkerAxis(marker, axis) {
+            check(wasm.marker_set_axis(index(marker, 2 ** 31), ...vector(axis)));
+        },
+        // ChMarker::SetMotionType: "functions", "keyframed" or "external".
+        setMarkerMotionType(marker, type) {
+            check(wasm.marker_set_motion_type(index(marker, 2 ** 31), index(MARKER_MOTION_TYPES.indexOf(type), 3)));
+        },
+        // ChMarker::ImposeRelativeTransform, or ImposeAbsoluteTransform with { absolute: true }: the rest frame
+        // follows so that the laws at the current time put the marker at `frame`.
+        imposeMarkerTransform(marker, frame, { absolute = false } = {}) {
+            check(typeof absolute === "boolean");
+            writeVectors(wasm, wasm.mesh_values, ...posePair(frame));
+            check(wasm.marker_impose(index(marker, 2 ** 31), absolute));
+        },
+        // ChMarker::UpdatedExternalTime(prevtime, time): a frame changed from outside since the last call, with laws
+        // constant zero, gets finite-difference rates and the motion type "keyframed".
+        markerUpdatedExternalTime(marker, prevtime, time) {
+            check(Number.isFinite(prevtime) && Number.isFinite(time));
+            check(wasm.marker_external_time(index(marker, 2 ** 31), prevtime, time));
+        },
+        // ChMarker::SetAbsCoordsys, SetAbsCoordsysDt and SetAbsCoordsysDt2: the absolute frame (world axes) until the
+        // next update.
+        setMarkerAbsFrame(marker, frame) {
+            const { velocity = [0, 0, 0], angularVelocity = [0, 0, 0], acceleration = [0, 0, 0],
+                angularAcceleration = [0, 0, 0], ...pose } = frame ?? {};
+            writeVectors(wasm, wasm.mesh_values, ...posePair(pose), ...[velocity, angularVelocity, acceleration,
+                angularAcceleration].map(vector));
+            check(wasm.marker_set_abs_frame(index(marker, 2 ** 31)));
+        },
+        setMarkerBody(marker, body) {
+            check(wasm.marker_set_body(index(marker, 2 ** 31), id(body)));
+        },
+        marker: readMarker,
+        removeMarker(marker) {
+            check(wasm.marker_remove(index(marker, 2 ** 31)));
+        },
+        removeAllMarkers: body => wasm.markers_remove_all(id(body)),
+        markerIds(body) {
+            const n = wasm.marker_ids(id(body));
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setMarkerName(marker, name) {
+            nameBytes(name);
+            check(wasm.marker_set_name(index(marker, 2 ** 31)));
+        },
+        // ChBody::SearchMarker on `body`, or ChSystem::SearchMarker over every body without it.
+        searchMarker(name, body) {
+            nameBytes(name);
+            const i = wasm.marker_search(body === undefined ? -1 : id(body));
+            return i < 0 ? null : i;
+        },
+        // SearchMarker(int id) of ChBody on `body`, or of ChSystem without it: the marker with the identifier of
+        // marker(m).identifier.
+        searchMarkerId(identifier, body) {
+            check(Number.isInteger(identifier) && identifier >= 0 && identifier < 2 ** 32);
+            const i = wasm.marker_search_id(identifier, body === undefined ? -1 : id(body));
+            return i < 0 ? null : i;
+        },
+        // ChBody::AddForce: a ChForce ("force", N, or "torque", N m) on `body`, its direction and component laws
+        // fixed in the body ("body") or world ("world") axes. The forces act in each step at its start;
+        // setCompiledQuirks({ cachedWeight }) applies the sums of the last update, as the compiled ChBody.
+        addForce(body, { mode = "force", alignment = "body", name, ...rest } = {}) {
+            check(Object.keys(rest).length === 0);
+            const values = [id(body), index(FORCE_MODES.indexOf(mode), 2), index(FORCE_FRAMES.indexOf(alignment), 2)];
+            if (name !== undefined) nameBytes(name);
+            const f = wasm.force_add(...values, name !== undefined);
+            check(f >= 0);
+            return f;
+        },
+        // ChForce::SetApplicationPointModulationX (0), Y (1), Z (2), SetForceModulationX (3), Y (4), Z (5),
+        // SetMagnitudeModulation (6).
+        setForceLaw(force, law, modulation) {
+            check(wasm.force_set_law(index(force, 2 ** 31), index(law, 7), ...modulationArguments(modulation)));
+        },
+        // ChForce::SetApplicationPointAbs ({ world: true }) or SetApplicationPointRel, in m.
+        setForcePoint(force, point, { world = false } = {}) {
+            check(typeof world === "boolean" && wasm.force_set_point(index(force, 2 ** 31), ...vector(point), world));
+        },
+        // ChForce::SetDirAbs ({ world: true }) or SetDirRel; the direction is normalized.
+        setForceDirection(force, direction, { world = false } = {}) {
+            check(typeof world === "boolean" && wasm.force_set_direction(index(force, 2 ** 31), ...vector(direction), world));
+        },
+        setForceMagnitude(force, magnitude) {
+            check(Number.isFinite(magnitude) && wasm.force_set_magnitude(index(force, 2 ** 31), magnitude));
+        },
+        // ChForce::SetMode ("force", "torque"), SetFrame ("body", "world") and SetAlignment ("body", "world").
+        setForceOptions(force, options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { mode, frame, alignment, ...unknown } = options;
+            check(Object.keys(unknown).length === 0);
+            const f = index(force, 2 ** 31);
+            // Every value is checked before the first one is set.
+            const settings = [[FORCE_MODES, mode], [FORCE_FRAMES, frame], [FORCE_FRAMES, alignment]]
+                .map(([names, value]) => (value === undefined ? null : index(names.indexOf(value), 2)));
+            settings.forEach((value, k) => value === null || check(wasm.force_set_option(f, k, value)));
+        },
+        setForceBody(force, body) {
+            check(wasm.force_set_body(index(force, 2 ** 31), id(body)));
+        },
+        // The setup with its seven laws and the state of the last update: points, directions, total force, body force (world axes)
+        // and torque (body axes), and GetQf.
+        force: readForce,
+        removeForce(force) {
+            check(wasm.force_remove(index(force, 2 ** 31)));
+        },
+        removeAllForces: body => wasm.forces_remove_all(id(body)),
+        forceIds(body) {
+            const n = wasm.force_ids(id(body));
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        setForceName(force, name) {
+            nameBytes(name);
+            check(wasm.force_set_name(index(force, 2 ** 31)));
+        },
+        searchForce(body, name) {
+            nameBytes(name);
+            const i = wasm.force_search(id(body));
+            return i < 0 ? null : i;
+        },
+        // ChAssembly::ForceToRest: every body and every shaft of the system at rest at the same pose.
+        forceToRestAll() { wasm.system_force_to_rest(); },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {
             check(wasm.body_force_to_rest?.(id(body)));
@@ -3244,13 +3480,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
         // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping;
         // revoluteSphericalJacobian loads the compiled plane row of ChLinkRevoluteSpherical;
-        // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late.
+        // cachedLoads takes the loads and bushings from the last update, so that their setters act one step late;
+        // markerUpdates gives the markers the body acceleration of the step before and the compiled rest frame of
+        // imposeMarkerTransform; rotationRateAlong gives referenceFrame the point speed that ChFrameMoving computes
+        // after setCoordsys, setRotationMatrix or setRotDt left a quaternion derivative with a part along the quaternion.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
-                revoluteSphericalJacobian = false, cachedLoads = false, ...unknown } = options;
+                revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
+                ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
-                revoluteSphericalJacobian, cachedLoads];
+                revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
@@ -3829,6 +4069,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const size = wasm.model_bounds(id(body), local);
             return size === 0 ? null : readBounds(size);
         },
+        // ChPhysicsItem::GetCenter: the midpoint of the world bounds of modelBounds, or null without them.
+        modelCenter(body) {
+            const b = this.modelBounds(body);
+            return b && b.min.map((v, k) => (v + b.max[k]) / 2);
+        },
         collisionBounds() {
             return readBounds(wasm.collision_bounds());
         },
@@ -4334,6 +4579,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setReferenceToCom: (i, pose) => setReference(i, 0, pose),
         setComToReference: (i, pose) => setReference(i, 1, pose),
         setReferenceToWorld: (i, pose) => setReference(i, 2, pose),
+        // ChBodyFrame::operator= with a ChFrameMoving (all fields of movingFrame()) or a ChFrame (a pose: the angular
+        // velocity and acceleration become zero, the linear ones stay).
+        setMovingFrame(i, f) {
+            check(f && typeof f === "object");
+            const { position, orientation, velocity, angularVelocity, acceleration, angularAcceleration, ...rest } = f;
+            check(Object.keys(rest).length === 0);
+            bodyMotion(i, 0, [position, orientation, velocity, angularVelocity, acceleration, angularAcceleration]);
+        },
+        assignFrame: (i, pose) => bodyMotion(i, 1, posePair(pose)),
+        // ChBodyAuxRef::SetCoordsys and SetFrameCOMToAbs: the center-of-mass pose; the quaternion derivatives stay.
+        setCoordsys: (i, pose) => bodyMotion(i, 2, posePair(pose)),
+        setFrameComToAbs: (i, pose) => bodyMotion(i, 2, posePair(pose)),
+        // ChBodyAuxRef::SetRot(ChMatrix33): three rows of a rotation matrix whose columns are the body axes.
+        setRotationMatrix(i, rows) {
+            check(rows?.length === 3);
+            bodyMotion(i, 3, Array.from(rows));
+        },
+        setRotDt: (i, qdt) => bodyMotion(i, 4, [qdt]),
+        setAngularVelocityLocal: (i, w) => bodyMotion(i, 5, [w]),
+        setCoordsysDt: (i, velocity, qdt) => bodyMotion(i, 6, [velocity, qdt]),
+        // ChBodyAuxRef::GetFrameCOMToRef: the center-of-mass frame in the reference frame (the inverse of referenceToCom).
+        frameComToReference: i => frameResult(wasm, wasm.body_reference?.(id(i), 2), false),
         linearMomentum: i => query(i, 5, zero),
         angularMomentum: i => query(i, 6, zero),
         kineticEnergy: i => wasm.kinetic_energy(id(i)),
@@ -8331,6 +8598,18 @@ export async function createModalEigen(source) {
                 modes: columns(v.slice(start + count * n), n),
             };
         },
+        // ChModalAnalysis(freq_spans, scaleCq): the spans [count, frequency in Hz] with GetNumRequestedModes and the
+        // position clipping that the C++ starts with (SetClipPositionCoords; positionsOnly of the solves).
+        analysis(spans, { scaleConstraints = true } = {}) {
+            check(Array.isArray(spans) && spans.length > 0 && spans.length <= 1024 && typeof scaleConstraints === "boolean");
+            check(spans.every(s => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite)));
+            writeVectors(wasm, wasm.mesh_values, ...spans);
+            const count = wasm.modal_analysis_spans(spans.length, scaleConstraints);
+            check(count === 2 + 2 * spans.length);
+            const d = geometryResult(wasm, count);
+            return { numRequestedModes: d[0], clipPositionCoords: d[1] === 1, scaleConstraints,
+                frequencySpans: spans.map((_, k) => [d[2 + 2 * k], d[3 + 2 * k]]) };
+        },
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
         // request [count, frequency], the base frequency in Hz as ChModalAnalysis::ChFreqSpan; the module turns it
         // into the angular frequency 2 pi frequency of the C++ eigensolvers, as GetRequests does. Eigenvalues and vectors are [re, im] pairs; a vector holds
@@ -11318,7 +11597,9 @@ function shaftApi(wasm, coupled) {
             check(Number.isFinite(phase) && Number.isFinite(rate) &&
                 wasm.shaft_drive_reference_set(index(id, counts.links), phase, rate));
         },
-        drivenMotorState(id) {
+        // wrapped lies in [-pi, pi] as ChShaftsMotor documents it; compiledQuirks gives the compiled fmod(angle, 2 pi).
+        drivenMotorState(id, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
             const size = wasm.shaft_drive_state(index(id, counts.links));
             check(size === 24);
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
@@ -11330,7 +11611,8 @@ function shaftApi(wasm, coupled) {
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
                 avoidDrift: !!avoid, command: [value, derivative], angle, speed, acceleration: tracked ? acceleration : null,
-                turns, wrapped, load, reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
+                turns, wrapped: compiledQuirks ? wasm.motor_angle_wrapped(angle, true) : wrapped, load,
+                reactions: [reactionA, reactionB], violation: mode === 1 ? violation : null,
             };
         },
         // ChShaftsTorsionSpring, sampled before solving like a torque motor.
@@ -11369,6 +11651,19 @@ function shaftApi(wasm, coupled) {
         torsionState(id) {
             const [twist, rate, torque, energy, lossPower] = sample(wasm.shaft_torsion_read, 5, index(id, counts.links));
             return { twist, rate, torque, energy, lossPower };
+        },
+        // The ChShaft counts: one coordinate per shaft, in one loadable block. block is the index of GetSubBlockSize.
+        shaftCoordinates(block = 0) {
+            check(Number.isInteger(block) && block >= 0 && block <= 0xffffffff);
+            const [numCoordsPosLevel, loadableNumCoordsPosLevel, loadableNumCoordsVelLevel, numFieldCoords, numSubBlocks,
+                subBlockSize] = [0, 1, 2, 3, 4, 5].map(query => wasm.shaft_coordinates(query, block));
+            return { numCoordsPosLevel, loadableNumCoordsPosLevel, loadableNumCoordsVelLevel, numFieldCoords, numSubBlocks,
+                subBlockSize };
+        },
+        // GetShaft1, GetShaft2, GetTorsionalStiffness, GetTorsionalDamping and GetRestPhase of a torsion link.
+        torsionSettings(id) {
+            const [a, b, stiffness, damping, rest] = sample(wasm.shaft_torsion_settings, 5, index(id, counts.links));
+            return { shafts: [a, b], stiffness, damping, rest };
         },
         addGear(a, b, ratio) {
             endpoints(a, b);
@@ -11554,6 +11849,21 @@ function shaftApi(wasm, coupled) {
             check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest, compiledQuirks));
             return counts.links++;
         },
+        // GetTeethStiffness, GetTeethDamping, GetRestPhase, GetTransmissionRatio, GetGearRadius1 and GetGearRadius2 of an
+        // elastic gear, given its radius A (the link keeps the torsional coefficients).
+        elasticGearSettings(id, radiusA) {
+            check(Number.isFinite(radiusA) && radiusA > 0);
+            const [stiffness, damping, rest, ratio, radius1, radius2] =
+                sample(wasm.shaft_elastic_gear_settings, 6, index(id, counts.links), radiusA);
+            return { stiffness, damping, rest, ratio, radius1, radius2 };
+        },
+        // ChShaftsElasticGear::SetTransmissionRatioFromRadii: the ratio of addElasticGear for radii ra and rb.
+        elasticGearRatio(ra, rb, internal = false) {
+            check([ra, rb].every(Number.isFinite) && typeof internal === "boolean");
+            const ratio = wasm.shaft_elastic_gear_ratio(ra, rb, internal);
+            check(Number.isFinite(ratio));
+            return ratio;
+        },
         // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
         elasticGearState(id, radiusA) {
             check(Number.isFinite(radiusA));
@@ -11577,22 +11887,33 @@ function shaftApi(wasm, coupled) {
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
         // backlash up to the last tooth, with pitch and phase in radians. As in
         // the ChShaftsFreewheel constructor, the default is 24 teeth (pitch 2π/24).
+        // compiledQuirks finds the last tooth with the rounded floor of the C++ class, which can lose a tooth.
         addFreewheel(a, b, options = {}) {
             endpoints(a, b);
             check(options && typeof options === "object" && !Array.isArray(options));
-            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0 } = options;
-            check(typeof forward === "boolean" && Number.isFinite(phase));
+            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0, compiledQuirks = false } = options;
+            check(typeof forward === "boolean" && typeof compiledQuirks === "boolean" && Number.isFinite(phase));
             check(Number.isFinite(pitch) && pitch >= 0);
             if (teeth !== undefined) {
                 check(options.pitch === undefined && Number.isSafeInteger(teeth) && teeth > 0);
             }
-            const spacing = teeth === undefined ? pitch : 2 * Math.PI / teeth;
-            check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === counts.links);
+            check(teeth === undefined || teeth <= 0xffffffff);
+            const spacing = teeth === undefined ? pitch : wasm.shaft_freewheel_teeth_step(teeth);
+            check(wasm.shaft_freewheel(a, b, forward, spacing, phase, compiledQuirks) === counts.links);
             return counts.links++;
         },
         freewheelState(id) {
             const [record, gap] = sample(wasm.shaft_freewheel_read, 2, index(id, counts.links));
             return { record, gap };
+        },
+        // The ChShaftsFreewheel getters. reactions is [GetReaction1, GetReaction2] of the last step. engaged and free are
+        // false: the train solves the freewheel as a one-sided row, where C++ has no engaged state.
+        freewheelQuery(id) {
+            const q = sample(wasm.shaft_freewheel_query, 13, index(id, counts.links));
+            const [ratchetingStep, , , , phase, maxReached, violation, teethVane] = q;
+            return { ratchetingStep, jamming: q[1] === 1, ratcheting: q[2] === 1, freeForward: q[3] === 1, phase,
+                maxReached, violation, teethVane, engaged: q[8] === 1, free: q[9] === 1, reactions: [q[10], q[11]],
+                bilateralConstraints: q[12] };
         },
         setTorque(id, torque) {
             check(Number.isFinite(torque) && wasm.shaft_torque(index(id, counts.shafts), torque));
@@ -11736,6 +12057,16 @@ export async function swingBalancer(source, chassisJson, balancerJson,
     }));
 }
 
+// GetMotorNumTurns and GetMotorAngleWrapped of a rotation motor whose multi-turn angle (GetMotorAngle) is angle, in rad.
+// wrapped lies in [-pi, pi] as the C++ documentation states; compiledQuirks gives the compiled fmod(angle, 2 pi).
+export async function motorAngleParts(source, angle, { compiledQuirks = false } = {}) {
+    check(Number.isFinite(angle) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const turns = wasm.motor_angle_turns(angle), wrapped = wasm.motor_angle_wrapped(angle, compiledQuirks);
+    check(Number.isFinite(turns) && Number.isFinite(wrapped));
+    return { turns, wrapped };
+}
+
 // Both the coupling axis and the translation anchor are body-local.
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
@@ -11768,7 +12099,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(coupling >= 0);
         refreshTrain();
         const range = start => Array.from({ length: n }, (_, i) => start + i);
-        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling) };
+        // GetNumCoordsPosLevel and GetNumConstraints (every row is bilateral).
+        const numConstraints = wasm.driveline_constraints(linear, hold);
+        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling),
+            numCoordsPosLevel: n, numConstraints };
     }
     function refreshTrain() {
         counts.shafts = wasm.shaft_count();
@@ -13093,6 +13427,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const hold = ["free", "prismatic", "spherical"].indexOf(guide);
             check(inertia?.length === 3 && Object.keys(other).length === 0);
             return drivelineMotor(1, a, b, frameA, frameB, hold, direction, inertia);
+        },
+        // ChLinkMotorLinearDriveline::GetInnerShaft2RotDirection of the motor that holds the coupling, as it was given.
+        innerShaft2RotDirection(coupling) {
+            const id = index(coupling, 2 ** 31);
+            const direction = [0, 1, 2].map(axis => wasm.driveline_direction(id, axis));
+            check(direction.every(Number.isFinite));
+            return direction;
         },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
@@ -27407,6 +27748,9 @@ export async function createRectangularBatch(source, {
 }
 
 const MODULATION_KINDS = ["constant", "ramp", "sine", "sineStep"];
+const MARKER_MOTION_TYPES = ["functions", "keyframed", "external"];
+const FORCE_MODES = ["force", "torque"];
+const FORCE_FRAMES = ["body", "world"];
 
 // A modulation is { kind: "constant", value } | { kind: "ramp", intercept, slope } |
 // { kind: "sine", amplitude, frequencyHz, phase, shift } | { kind: "sineStep", start, end, from, to }.
@@ -27427,6 +27771,26 @@ function modulationObject([kind, a, b, c, d]) {
     return [{ kind: "constant", value: a }, { kind: "ramp", intercept: a, slope: b },
         { kind: "sine", amplitude: a, frequencyHz: b, phase: c, shift: d },
         { kind: "sineStep", start: a, end: b, from: c, to: d }][kind];
+}
+
+// ChBodyEasyClusterOfSpheres: mass (kg), barycenter (m), inertia about it (kg m², rows) and the sphere centers
+// relative to the barycenter, for spheres { position, radius } of one density (kg/m³). Overlaps count twice, as in
+// the C++. Pass mass, inertia diagonal and inertiaXY to addBody for the body.
+export async function clusterOfSpheres(source, spheres, density) {
+    check(Array.isArray(spheres) && spheres.length > 0 && spheres.length <= 65536 && Number.isFinite(density));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...spheres.map(({ position, radius, ...rest }) => {
+        check(Object.keys(rest).length === 0 && Number.isFinite(radius));
+        return [...vector(position), radius];
+    }));
+    const n = wasm.cluster_of_spheres(spheres.length, density);
+    check(n === 13 + 3 * spheres.length);
+    const d = geometryResult(wasm, n);
+    const inertia = [0, 3, 6].map(r => Array.from(d.slice(4 + r, 7 + r)));
+    return { mass: d[0], barycenter: Array.from(d.slice(1, 4)), inertia,
+        inertiaDiagonal: [inertia[0][0], inertia[1][1], inertia[2][2]],
+        inertiaXY: [inertia[0][1], inertia[0][2], inertia[1][2]],
+        offsets: spheres.map((_, k) => Array.from(d.slice(13 + 3 * k, 16 + 3 * k))) };
 }
 
 // ChLinkForce: actuator, spring and damper terms of one link coordinate.

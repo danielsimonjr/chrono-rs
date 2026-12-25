@@ -80,6 +80,9 @@ fn fresh_model_and_system_bounds() {
                 "world {} {id}",
                 row[0]
             );
+            // ChPhysicsItem::GetCenter is the middle of the world bounds.
+            let w = expected(&row[18..]);
+            assert_eq!(world.model_center(id).unwrap(), Some((w.min + w.max) * 0.5));
         }
         assert_eq!(world.collision_bounds().unwrap(), expected(&scene[0][24..]));
     }
@@ -97,6 +100,8 @@ fn unbound_shapes_and_live_reference_frames() {
     let id = world.add_body(Body::new(1., Vec3::X * 100.).unwrap());
     assert!(world.model_bounds(id + 1, false).is_err());
     assert_eq!(world.model_bounds(id, true).unwrap(), None);
+    assert_eq!(world.model_center(id).unwrap(), None);
+    assert!(world.model_center(id + 1).is_err());
     assert_eq!(world.collision_bounds().unwrap(), empty);
     let b = world.body_mut(id).unwrap();
     b.mask = 0;

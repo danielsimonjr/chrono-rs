@@ -89,3 +89,27 @@ for (const { name, build, table } of motors) {
     }
     console.log(`${name}: ${rows.length} rows, position ${worst[0].toExponential(2)}, speed ${worst[1].toExponential(2)}, reaction ${worst[2].toExponential(2)}`);
 }
+
+// GetNumCoordsPosLevel, GetNumConstraints, GetNumConstraintsBilateral and GetInnerShaft2RotDirection, exact.
+{
+    const rows = (await readFile(new URL("motor-driveline-queries.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 7);
+    const spins = [[0, 0, 1], [0, 2, 0], [0.3, -0.4, 1.2]], s = scenes[1];
+    for (const row of rows) {
+        const system = await createShaftCoupledSystem(module, [0, 0, -9.80665]), { world } = system;
+        const bodies = [0, 1].map(i => world.addBody({ mass: [2, 5][i], position: s.x[i] }));
+        const motor = row[0] === 1
+            ? system.addLinearDriveline(...bodies, ...s.frames,
+                { guide: ["free", "prismatic", "spherical"][row[1]], direction: spins[row[1]] })
+            : system.addRotationDriveline(...bodies, ...s.frames,
+                { spindle: ["free", "revolute", "cylindrical", "oldham"][row[1]] });
+        assert.deepEqual([motor.numCoordsPosLevel, motor.numConstraints, motor.numConstraints], row.slice(2, 5));
+        for (const coupling of motor.couplings) {
+            if (row[0] === 1) assert.deepEqual(system.innerShaft2RotDirection(coupling), row.slice(5));
+            else assert.throws(() => system.innerShaft2RotDirection(coupling), RangeError);
+        }
+        assert.throws(() => system.innerShaft2RotDirection(motor.couplings.at(-1) + 1), RangeError);
+    }
+    console.log(`queries: ${rows.length} rows exact`);
+}

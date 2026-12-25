@@ -12,10 +12,22 @@ impl Modulation {
     /// Scalar multiplier at the current simulation time in seconds.
     /// Sinusoidal frequencies are in Hz and phases in radians.
     pub fn value(&self, time: f64) -> Option<f64> {
+        let sample = self.sample(time)?;
+        sample[0].is_finite().then_some(sample[0])
+    }
+
+    /// Whether every parameter is finite.
+    pub fn is_finite(&self) -> bool {
+        self.pack().iter().all(|v| v.is_finite())
+    }
+
+    /// The value and its first three derivatives at the time in seconds (`ChFunction::GetVal`, `GetDer`, `GetDer2`,
+    /// `GetDer3`). None for a time that is not finite.
+    pub fn sample(&self, time: f64) -> Option<functions::Sample> {
         if !time.is_finite() {
             return None;
         }
-        let sample = match *self {
+        Some(match *self {
             Self::Constant(v) => functions::constant(v),
             Self::Ramp { intercept, slope } => functions::ramp(time, intercept, slope),
             Self::Sine {
@@ -30,8 +42,7 @@ impl Modulation {
                 from,
                 to,
             } => functions::sine_step(time, start, from, end, to),
-        };
-        sample[0].is_finite().then_some(sample[0])
+        })
     }
 }
 

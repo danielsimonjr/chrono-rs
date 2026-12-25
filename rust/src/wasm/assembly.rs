@@ -1,5 +1,8 @@
 //! Multibody assembly operations on the instance's rigid-body system.
+mod body_easy;
+mod markers_forces;
 mod moving;
+mod system_shafts;
 
 use super::{
     geometry::{DATA, INPUT},
@@ -675,7 +678,10 @@ pub extern "C" fn body_reference(id: usize, kind: u32) -> usize {
         let Some(body) = world.body(id) else { return 0 };
         match kind {
             0 => write_frame(body.reference_to_com.into(), false),
-            1 => write_frame(body.reference_moving_frame(), true),
+            1 => world
+                .reference_moving_frame(id)
+                .map_or(0, |frame| write_frame(frame, true)),
+            2 => write_frame(body.reference_to_com.inverse().into(), false),
             _ => 0,
         }
     })
@@ -707,6 +713,52 @@ pub extern "C" fn set_body_reference(
             1 => body.set_com_to_reference(frame),
             2 => body.set_reference_to_world(frame),
             _ => return false,
+        }
+        .is_ok()
+    })
+}
+
+/// The frame setters of ChBodyFrame and ChBodyAuxRef on body `id`, with the numbers that `mesh_values` holds:
+/// kind 0 `operator=(ChFrameMoving)` (position, quaternion wxyz, velocity, angular velocity, acceleration, angular
+/// acceleration: 19), 1 `operator=(ChFrame)` (position, quaternion: 7), 2 `SetCoordsys` (7), 3 `SetRot(ChMatrix33)`
+/// (nine entries row by row), 4 `SetRotDt` (quaternion derivative: 4), 5 `SetAngVelLocal` (3), 6 `SetCoordsysDt`
+/// (velocity, quaternion derivative: 7). False with the body unchanged for an unknown body or kind, a count that
+/// differs or a value that the setter rejects.
+#[no_mangle]
+pub extern "C" fn set_body_motion(id: usize, kind: u32) -> bool {
+    const COUNTS: [usize; 7] = [19, 7, 7, 9, 4, 3, 7];
+    let Some(values) = DATA
+        .with_borrow(|data| (COUNTS.get(kind as usize) == Some(&data.len())).then(|| data.clone()))
+    else {
+        return false;
+    };
+    let v = |i: usize| Vec3::new(values[i], values[i + 1], values[i + 2]);
+    let q = |i: usize| Quat::new(values[i], values[i + 1], values[i + 2], values[i + 3]);
+    // Only the kinds with at least seven numbers read a pose.
+    let pose = || Frame {
+        position: v(0),
+        rotation: q(3),
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        match kind {
+            0 => body.set_moving_frame(MovingFrame {
+                frame: pose(),
+                velocity: v(7),
+                angular_velocity: v(10),
+                acceleration: v(13),
+                angular_acceleration: v(16),
+            }),
+            1 => body.assign_frame(pose()),
+            2 => body.set_coordsys(pose()),
+            3 => body.set_rotation_matrix(crate::mbd_matrix::Matrix(
+                [0, 3, 6].map(|r| [values[r], values[r + 1], values[r + 2]]),
+            )),
+            4 => body.set_rot_dt(q(0)),
+            5 => body.set_angular_velocity_local(v(0)),
+            _ => body.set_coordsys_dt(v(0), q(3)),
         }
         .is_ok()
     })
