@@ -6,6 +6,7 @@
 # (0, 0, 0.5) for 1.5 s with throttle 0.5 and steering 0.3 from 0.3 s (time t in s, read as ChSystem::GetChTime gives
 # it). At the first step with t >= 0.8, before Synchronize, Relocate((10, -5), 1) puts the reference frame at x 10 m,
 # y -5 m with yaw 1 rad and turns every vehicle body and its velocities with it.
+# The solver takes 4096 sweeps from 0.3 s to 0.4 s, where the steering jumps, and its default of 150 otherwise.
 # OUT/relocate.csv, headerless, 17 significant digits, one row every 20 steps, at step 0 and right after the
 # relocation (step -1):
 #   step, time, chassis reference position xyz, reference quaternion e0 e1 e2 e3, GetSpeed, spindle omegas FL FR RL
@@ -82,6 +83,8 @@ int main(int argc, char** argv) {
         in.m_steering = t >= 0.3 ? 0.3 : 0;
         in.m_braking = 0;
         in.m_clutch = 0;
+        // The steering jump needs more sweeps than the 150 of the ChVehicle solver.
+        sys->GetSolver()->AsIterative()->SetMaxIterations(t >= 0.3 && t < 0.4 ? 4096 : 150);
         terrain.Synchronize(t);
         vehicle.Synchronize(t, in, terrain);
         terrain.Advance(step);
