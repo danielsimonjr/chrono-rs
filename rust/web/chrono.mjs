@@ -4207,7 +4207,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Springs of addSpring, addSpringAt and addTsda.
         removeSpring: spring => removeLink(2, spring),
         removeTorsion: link => removeLink(3, link),
-        // ChSystem::RemoveAllLinks: every joint, spring and torsion link; refused when a load reads a joint.
+        // ChSystem::RemoveAllLinks: every joint, spring, torsion link and mesh link; refused when a load reads a joint.
         removeAllLinks() { check(wasm.system_remove?.(5, 0)); },
         // ChSystem::Clear: every body, link, load and terrain goes; the time, the settings and the callbacks stay, and
         // body handles start again from 0.
@@ -4280,8 +4280,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
         },
         removeAllShafts: () => wasm.system_shafts_remove_all(),
-        // ChSystem::GetLinks: the joints, springs and torsion links as items { kind: "joint" | "spring" | "torsion", index }, in
-        // the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
+        // ChSystem::GetLinks: the joints, springs, torsion links and mesh links as items { kind: "joint" | "spring" | "torsion" |
+        // "meshLink", index }, in the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
         links: () => itemList(wasm.system_item_list(false)),
         numLinksActive: () => wasm.system_active_links(),
         // ChSystem::GetOtherPhysicsItems: the items of addExternalOde and addExternalDae, { kind: "external", index }.
@@ -4328,7 +4328,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // ChSystem::AddMesh: `build` receives the empty mesh with the calls of createMixedMesh and adds nodes, elements and
         // loads; the system then steps it with the bodies in one linear system. Returns the index of the mesh. The other
         // calls: mesh (reads it and sets node states and loads), addMeshLink, meshLinkReaction, meshIds, removeMesh (refused
-        // while a link uses the mesh), removeAllMeshes (with the links), setMeshName, searchMesh, setMeshAutomaticGravity.
+        // while a link uses the mesh; removeItem({ kind: "meshLink", index }) removes a link), removeAllMeshes (with the links), setMeshName, searchMesh, setMeshAutomaticGravity.
         addMesh(build) {
             check(typeof build === "function" && wasm.fea_step_new(0, 0, 0));
             build(mixedMeshMethods(wasm));
@@ -25179,7 +25179,7 @@ function denseShape(m) {
     return [rows, columns];
 }
 // The items of a system, in the order of crate::physics::Item.
-const ITEM_KINDS = ["body", "shaft", "joint", "spring", "torsion", "mesh", "external"];
+const ITEM_KINDS = ["body", "shaft", "joint", "spring", "torsion", "mesh", "external", "meshLink"];
 function matrixText(wasm, count) {
     check(count >= 0);
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, count));

@@ -6,7 +6,7 @@
 //! `ChSolverSparseLU`: the velocities of the bodies, of the shafts and of the mesh nodes with the multipliers of all
 //! bilateral rows. Limits and contacts stay for the solver of the system. A removed mesh keeps its index, as a removed
 //! body does, until [System::remove_all_meshes] frees all indices. Units: m, kg, s, N.
-use super::{object::ObjectInfo, Body, Error, StepFailure, System};
+use super::{object::ObjectInfo, Body, Error, LinkKind, StepFailure, System};
 use crate::{
     ancf_core::{BodyPose, JoinedStep, Link, MAX_ELEMENTS, MAX_MATRIX_ENTRIES, MAX_UNKNOWNS},
     fea::step::Mesh,
@@ -16,7 +16,7 @@ use crate::{
 
 /// Most meshes that one system holds, removed ones included.
 pub const MAX_MESHES: usize = 256;
-/// Most links between mesh nodes and bodies of one system.
+/// Most links between mesh nodes and bodies of one system, removed ones included.
 pub const MAX_MESH_LINKS: usize = 4096;
 
 #[derive(Debug)]
@@ -39,7 +39,8 @@ struct MeshLink {
 pub(super) struct MeshItems {
     // None at the index of a removed mesh.
     meshes: Vec<Option<MeshItem>>,
-    links: Vec<MeshLink>,
+    // None at the index of a removed link.
+    links: Vec<Option<MeshLink>>,
 }
 
 impl Clone for MeshItems {
@@ -62,7 +63,7 @@ pub(super) struct MeshStep {
     items: Box<MeshItems>,
     /// Index of each mesh, the first unknown of its part and the part.
     parts: Vec<(usize, usize, JoinedStep)>,
-    /// Number of rows of each link in the block; 0 for a link between fixed ends.
+    /// Number of rows of each held link in the block; 0 for a link between fixed ends.
     link_rows: Vec<usize>,
     block: Option<Block>,
 }
@@ -186,7 +187,7 @@ impl System {
         let Some(items) = self.meshes.as_deref_mut() else {
             return false;
         };
-        if items.links.iter().any(|l| l.mesh == id) {
+        if items.links.iter().flatten().any(|l| l.mesh == id) {
             return false;
         }
         let removed = items.meshes.get_mut(id).and_then(Option::take).is_some();
@@ -201,6 +202,8 @@ impl System {
     pub fn remove_all_meshes(&mut self) -> usize {
         let count = self.mesh_count();
         self.meshes = None;
+        self.link_order.retain(|mark| mark.kind != LinkKind::Mesh);
+        self.items.forget_mesh_links();
         self.force_update();
         count
     }
@@ -215,7 +218,7 @@ impl System {
         self.body(link.ends().1)?;
         let items = self.meshes.as_deref_mut()?;
         let kind = std::mem::discriminant(&link);
-        let repeated = items.links.iter().any(|l| {
+        let repeated = items.links.iter().flatten().any(|l| {
             l.mesh == mesh
                 && l.link.ends() == link.ends()
                 && std::mem::discriminant(&l.link) == kind
@@ -223,12 +226,30 @@ impl System {
         if !valid || repeated || items.links.len() >= MAX_MESH_LINKS {
             return None;
         }
-        items.links.push(MeshLink {
+        items.links.push(Some(MeshLink {
             mesh,
             link,
             reaction: vec![0.; Mesh::link_rows(&link)],
-        });
-        Some(items.links.len() - 1)
+        }));
+        let id = items.links.len() - 1;
+        self.mark_link(LinkKind::Mesh);
+        Some(id)
+    }
+
+    /// `ChSystem::RemoveLink` for a link between a mesh node and a body. The index stays reserved. False, with the system
+    /// unchanged, for a missing link.
+    pub fn remove_mesh_link(&mut self, id: usize) -> bool {
+        let links = self.meshes.as_deref_mut().map(|items| &mut items.links);
+        let link = links.and_then(|links| links.get_mut(id)?.take());
+        if link.is_some() {
+            self.force_update();
+        }
+        link.is_some()
+    }
+
+    /// Number of indices of these links, those of removed ones included.
+    pub(super) fn mesh_link_slots(&self) -> usize {
+        self.meshes.as_deref().map_or(0, |items| items.links.len())
     }
 
     /// `ChLinkNodeFrame::Initialize(node, body, pos)`: the link that holds a node of mesh `mesh` at the point `point`
@@ -268,21 +289,22 @@ impl System {
         self.mesh(mesh)?.joined_mate_fix((node, body), &pose(b))
     }
 
-    /// Link `id` between a mesh node and a body, with the index of its mesh.
+    /// Link `id` between a mesh node and a body, with the index of its mesh. None for a missing or removed one.
     pub fn mesh_link(&self, id: usize) -> Option<(usize, &Link)> {
-        let link = self.meshes.as_deref()?.links.get(id)?;
+        let link = self.meshes.as_deref()?.links.get(id)?.as_ref()?;
         Some((link.mesh, &link.link))
     }
 
-    /// Number of links between mesh nodes and bodies.
+    /// Number of links between mesh nodes and bodies that were not removed.
     pub fn mesh_link_count(&self) -> usize {
-        self.meshes.as_deref().map_or(0, |items| items.links.len())
+        let items = self.meshes.as_deref();
+        items.map_or(0, |items| items.links.iter().flatten().count())
     }
 
     /// The multipliers of the rows of a link between a mesh node and a body in the last step (N, and N m for the three
     /// rotation rows of [Link::MateFix]): for [Link::NodeFrame] the force on the node in the frame of the link.
     pub fn mesh_link_reaction(&self, id: usize) -> Option<&[f64]> {
-        let link = self.meshes.as_deref()?.links.get(id)?;
+        let link = self.meshes.as_deref()?.links.get(id)?.as_ref()?;
         Some(&link.reaction)
     }
 
@@ -295,7 +317,7 @@ impl System {
     pub(super) fn uses_body_in_meshes(&self, id: usize) -> bool {
         self.meshes
             .as_deref()
-            .is_some_and(|items| items.links.iter().any(|l| l.link.ends().1 == id))
+            .is_some_and(|items| items.links.iter().flatten().any(|l| l.link.ends().1 == id))
     }
 
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
@@ -338,7 +360,7 @@ impl System {
             parts.push((id, first, part));
         }
         let mut link_rows = Vec::with_capacity(items.links.len());
-        for link in &items.links {
+        for link in items.links.iter().flatten() {
             let (node, body) = link.link.ends();
             let item = items.meshes[link.mesh].as_ref();
             let mesh = item.map(|m| &m.mesh).ok_or_else(|| fail(Some(link.mesh)))?;
@@ -393,7 +415,7 @@ impl System {
                 .map_err(|_| fail(id))?;
         }
         let mut at = 0;
-        for (link, count) in items.links.iter_mut().zip(step.link_rows) {
+        for (link, count) in items.links.iter_mut().flatten().zip(step.link_rows) {
             link.reaction.fill(0.);
             for (r, impulse) in link
                 .reaction

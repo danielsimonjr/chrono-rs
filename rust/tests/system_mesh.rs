@@ -10,7 +10,7 @@ use chrono_rs::{
     fea::step::{CorotTetra, Element, Mesh},
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{Body, Error, Nsc, Smc, StepFailure, System, MAX_MESHES},
+    physics::{Body, Error, Item, Nsc, Smc, StepFailure, System, MAX_MESHES},
     shaft::Shaft,
     tetra::Rayleigh,
     timestepper::{ExplicitMethod, ExplicitStepper, Projection, Type},
@@ -521,4 +521,59 @@ fn force_to_rest_stops_the_meshes() {
     }
     let moved = |(_, v, a): &(Vec<f64>, Vec<f64>, Vec<f64>)| v.iter().chain(a).any(|&c| c != 0.);
     assert!(before.iter().any(moved));
+}
+
+/// The links between mesh nodes and bodies are links of the system: they are in its list, its counts, its search and its
+/// removal functions (ChAssembly keeps them in `linklist`). A mesh without its link leaves the body alone.
+#[test]
+fn mesh_links_are_links_of_the_system() {
+    let mut world = System::new(Vec3::new(0., 0., -10.));
+    let body = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let held = |world: &System| (world.link_count(), world.mesh_link_count(), world.links());
+    let mesh = world.add_mesh(tetra(0.).0).unwrap();
+    assert!(world.set_mesh_automatic_gravity(mesh, false));
+    let link = |world: &mut System, node| {
+        let link = world.node_frame_link(mesh, node, body, None).unwrap();
+        world.add_mesh_link(mesh, link).unwrap()
+    };
+    let first = link(&mut world, 0);
+    let other = world.add_body(Body::new(1., Vec3::new(5., 0., 0.)).unwrap());
+    let weld = Joint::weld(body, other, world.bodies()).unwrap();
+    world.joints.push(weld);
+    let second = link(&mut world, 1);
+    let order = vec![
+        Item::MeshLink(first),
+        Item::Joint(0),
+        Item::MeshLink(second),
+    ];
+    assert_eq!(held(&world), (3, 2, order));
+    assert!(world.remove(Item::Joint(0)));
+    assert!(world.set_item_name(Item::MeshLink(second), "hook"));
+    assert_eq!(world.search_link("hook"), Some(Item::MeshLink(second)));
+    assert!(world.show_hierarchy(0).contains("hook [MeshLink]"));
+    world.step(1e-3).unwrap();
+    // The mesh slows the body down.
+    assert!(world.bodies()[body].velocity.z > -0.99e-2);
+    assert!(world.is_updated() && !world.remove_mesh(mesh));
+    assert!(world.remove(Item::MeshLink(first)) && !world.is_updated());
+    assert!(!world.remove(Item::MeshLink(first)) && !world.contains(Item::MeshLink(first)));
+    assert!(world.mesh_link(first).is_none() && world.mesh_link_reaction(first).is_none());
+    assert_eq!(held(&world), (1, 1, vec![Item::MeshLink(second)]));
+    world.step(1e-3).unwrap();
+    assert!(world.remove_all_links());
+    assert_eq!(held(&world), (0, 0, vec![]));
+    let before = world.bodies()[body].velocity.z;
+    world.step(1e-3).unwrap();
+    assert!((world.bodies()[body].velocity.z - before + 1e-2).abs() < 1e-14);
+    // The indices of removed links stay reserved until all meshes go, and then a new link has no old name.
+    assert_eq!(link(&mut world, 2), 2);
+    assert_eq!(world.remove_all_meshes(), 1);
+    assert_eq!(held(&world), (0, 0, vec![]));
+    let mesh = world.add_mesh(tetra(0.).0).unwrap();
+    for node in 0..2 {
+        let link = world.node_frame_link(mesh, node, body, None).unwrap();
+        assert_eq!(world.add_mesh_link(mesh, link), Some(node));
+    }
+    assert_eq!(held(&world).2, [Item::MeshLink(0), Item::MeshLink(1)]);
+    assert_eq!(world.search_link("hook"), None);
 }

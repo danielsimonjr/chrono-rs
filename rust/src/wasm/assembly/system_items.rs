@@ -1,6 +1,6 @@
 //! The items of the instance's system as one list (ChAssembly::GetLinks, Search, Remove, ShowHierarchy) and the calls of a
 //! ChSystem that update it without a step. An item is a kind (body, shaft, joint, spring, torsion link, mesh, external
-//! item, from 0) with its index.
+//! item, link of a mesh node, from 0) with its index.
 use super::{input_name, DATA, WORLD};
 use crate::{
     geometry::Contact,
@@ -17,6 +17,7 @@ fn item(kind: u32, id: usize) -> Option<Item> {
         4 => Item::Torsion(id),
         5 => Item::Mesh(id),
         6 => Item::External(id),
+        7 => Item::MeshLink(id),
         _ => return None,
     })
 }
@@ -31,6 +32,7 @@ fn write(items: impl IntoIterator<Item = Item>) -> usize {
         Item::Torsion(i) => [4., i as f64],
         Item::Mesh(i) => [5., i as f64],
         Item::External(i) => [6., i as f64],
+        Item::MeshLink(i) => [7., i as f64],
     };
     let values: Vec<f64> = items.into_iter().flat_map(pair).collect();
     let count = values.len() / 2;

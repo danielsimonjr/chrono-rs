@@ -1175,9 +1175,10 @@ struct WeightCache {
 enum LinkKind {
     Spring,
     Torsion,
+    Mesh,
 }
 
-// A spring or torsion link and the number of joints the system held when it was added.
+// A spring, torsion or mesh link and the number of joints the system held when it was added.
 #[derive(Clone, Copy, Debug)]
 struct LinkMark {
     kind: LinkKind,

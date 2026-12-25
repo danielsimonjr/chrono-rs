@@ -157,8 +157,8 @@ impl System {
         true
     }
 
-    /// ChSystem::RemoveAllLinks: [Self::remove_joint], [Self::remove_spring] and [Self::remove_torsion] for every link
-    /// not yet removed. Returns false without a change when a load of the system reads one of the joints.
+    /// ChSystem::RemoveAllLinks: [Self::remove_joint], [Self::remove_spring], [Self::remove_torsion] and
+    /// [Self::remove_mesh_link] for every link not yet removed. Returns false without a change when a load of the system reads one of the joints.
     pub fn remove_all_links(&mut self) -> bool {
         let joints: Vec<usize> = (0..self.joints.len())
             .filter(|i| !self.removed_links.joints.contains(i))
@@ -177,6 +177,9 @@ impl System {
         }
         for i in 0..self.torsion.len() {
             self.remove_torsion(i);
+        }
+        for i in 0..self.mesh_link_slots() {
+            self.remove_mesh_link(i);
         }
         true
     }
@@ -249,6 +252,7 @@ impl System {
             - removed.joints.len()
             - removed.springs.len()
             - removed.torsion.len()
+            + self.mesh_link_count()
     }
 
     /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the timestepper

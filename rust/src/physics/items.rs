@@ -22,6 +22,8 @@ pub enum Item {
     Joint(usize),
     Spring(usize),
     Torsion(usize),
+    /// A link between a mesh node and a body, an index of [System::mesh_link].
+    MeshLink(usize),
     Mesh(usize),
     /// A ChExternalDynamicsODE or ChExternalDynamicsDAE.
     External(usize),
@@ -58,7 +60,7 @@ pub(super) struct Registry {
     /// Whether a step runs: the steps inside it, as those of the coupled solve with shafts, run no hooks.
     stepping: bool,
     /// The number of items at the last update of the system.
-    updated: Option<[usize; 12]>,
+    updated: Option<[usize; 13]>,
 }
 
 impl Clone for Registry {
@@ -94,6 +96,11 @@ impl Registry {
         self.end_of_step = old.end_of_step;
         self.collision = old.collision;
         self.next_callback = old.next_callback;
+    }
+
+    /// Remove the identities of the links between mesh nodes and bodies, whose indices start again.
+    pub(super) fn forget_mesh_links(&mut self) {
+        self.info.retain(|i, _| !matches!(i, Item::MeshLink(_)));
     }
 
     /// Remove the callback of the end of a step.
@@ -170,13 +177,14 @@ impl System {
             Item::Joint(i) => self.remove_joint(i),
             Item::Spring(i) => self.remove_spring(i),
             Item::Torsion(i) => self.remove_torsion(i),
+            Item::MeshLink(i) => self.remove_mesh_link(i),
             Item::Mesh(i) => self.remove_mesh(i),
             Item::External(i) => self.remove_external(i),
         }
     }
 
-    /// `ChSystem::GetLinks`: the joints, springs and torsion links that were not removed, in the order in which they were
-    /// added. After a joint was taken out of [System::joints] or a checkpoint was read, the springs and torsion links can
+    /// `ChSystem::GetLinks`: the joints, springs, torsion links and links between mesh nodes and bodies that were not
+    /// removed, in the order in which they were added. After a joint was taken out of [System::joints] or a checkpoint was read, the springs and torsion links can
     /// stand after joints that were added later.
     pub fn links(&self) -> Vec<Item> {
         let removed = &self.removed_links;
@@ -184,16 +192,19 @@ impl System {
             Item::Joint(i) => !removed.joints.contains(i),
             Item::Spring(i) => !removed.springs.contains(i),
             Item::Torsion(i) => !removed.torsion.contains(i),
+            Item::MeshLink(i) => self.mesh_link(*i).is_some(),
             _ => true,
         };
         let (joints, springs, torsions) =
             (self.joints.len(), self.springs.len(), self.torsion.len());
-        let mut links = Vec::with_capacity(joints + springs + torsions);
-        let (mut joint, mut spring, mut torsion) = (0, 0, 0);
+        let mesh_links = self.mesh_link_slots();
+        let mut links = Vec::with_capacity(joints + springs + torsions + mesh_links);
+        let (mut joint, mut spring, mut torsion, mut mesh_link) = (0, 0, 0, 0);
         for mark in &self.link_order {
             let (next, count, item): (_, _, fn(usize) -> Item) = match mark.kind {
                 LinkKind::Spring => (&mut spring, springs, Item::Spring),
                 LinkKind::Torsion => (&mut torsion, torsions, Item::Torsion),
+                LinkKind::Mesh => (&mut mesh_link, mesh_links, Item::MeshLink),
             };
             if *next >= count {
                 continue;
@@ -207,6 +218,7 @@ impl System {
         links.extend((joint..joints).map(Item::Joint));
         links.extend((spring..springs).map(Item::Spring));
         links.extend((torsion..torsions).map(Item::Torsion));
+        links.extend((mesh_link..mesh_links).map(Item::MeshLink));
         links.retain(live);
         links
     }
@@ -234,6 +246,7 @@ impl System {
             Item::Joint(i) => i < self.joints.len() && !removed.joints.contains(&i),
             Item::Spring(i) => i < self.springs.len() && !removed.springs.contains(&i),
             Item::Torsion(i) => i < self.torsion.len() && !removed.torsion.contains(&i),
+            Item::MeshLink(i) => self.mesh_link(i).is_some(),
             Item::Mesh(i) => self.mesh(i).is_some(),
             Item::External(i) => self.external_ids().contains(&i),
         }
@@ -348,6 +361,7 @@ impl System {
             let kind = match item {
                 Item::Spring(_) => "Spring",
                 Item::Torsion(_) => "Torsion",
+                Item::MeshLink(_) => "MeshLink",
                 _ => "Joint",
             };
             line(format_args!(
@@ -472,12 +486,13 @@ impl System {
         report
     }
 
-    fn update_counts(&self) -> [usize; 12] {
-        let mut counts = [0; 12];
+    fn update_counts(&self) -> [usize; 13] {
+        let mut counts = [0; 13];
         counts[..9].copy_from_slice(&self.item_counts());
         counts[9] = self.shaft_ids().len();
         counts[10] = self.mesh_ids().len();
         counts[11] = self.external_ids().len();
+        counts[12] = self.mesh_link_count();
         counts
     }
 
