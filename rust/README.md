@@ -1577,7 +1577,8 @@ of every class. `write_json` and `write_binary` give the bytes of the compiled c
 and `read_json` and `read_binary` a typed law that `sample` evaluates; operands that
 several laws hold stay shared. An unregistered class is an error with its name.
 A graph has at most 48 levels and 2^20 evaluations in a sample, all integrals together
-1,000,000 table values, and `samples` takes 100,000 arguments. Where the compiled class
+1,000,000 table values and 2^24 evaluations, and `samples` takes 100,000 arguments and
+2^26 evaluations. Where the compiled class
 cannot read its own archive, the default writes what it can read and `compiled_quirks`
 the compiled bytes. The archive of a rotation curve has no knots: a curve with other
 than uniform knots is refused. In JavaScript use `loadFunctionArchive`, and

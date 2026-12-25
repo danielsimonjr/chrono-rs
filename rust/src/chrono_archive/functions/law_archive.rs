@@ -27,7 +27,7 @@ use super::class_table::{
     function_class, Family, FunctionClass, Kind, OwnVersion, FUNCTION_CLASSES,
 };
 use super::law::{Field, Fields, FunctionLaw, PositionLaw, RotationLaw, SharedLaw};
-use super::law::{ScalarLaw, SegmentLine};
+use super::law::{ScalarLaw, SegmentLine, MAX_TABLE_WORK};
 use crate::{
     chrono_serialization::{
         archive_in::ArchiveIn,
@@ -281,7 +281,9 @@ struct Reader<'a> {
     archive: &'a Archive,
     // None while the operands of a law are read: a law that holds itself.
     laws: HashMap<usize, Option<SharedLaw>>,
+    // Of the tables of the integrals so far.
     table_values: u64,
+    table_work: u64,
 }
 
 impl Reader<'_> {
@@ -453,10 +455,17 @@ impl Reader<'_> {
         }
         self.laws.insert(object, None);
         let fields = self.object(object, Family::Scalar)?;
-        self.table_values += fields.table_values();
+        let (values, work) = fields.table_cost();
+        self.table_values += values;
+        self.table_work += work;
         if self.table_values > MAX_TABLE_VALUES {
             return Err(format!(
                 "the integrals hold more than {MAX_TABLE_VALUES} values"
+            ));
+        }
+        if self.table_work > MAX_TABLE_WORK {
+            return Err(format!(
+                "the tables of the integrals take more than {MAX_TABLE_WORK} evaluations"
             ));
         }
         let law = SharedLaw::new(ScalarLaw::from_fields(fields)?)?;
@@ -560,6 +569,7 @@ impl FunctionLaw {
             archive: &archive,
             laws: HashMap::new(),
             table_values: 0,
+            table_work: 0,
         };
         let object = laws.target(&value.value, name)?;
         Ok(match family {

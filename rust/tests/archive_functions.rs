@@ -4,7 +4,7 @@
 use chrono_rs::{
     chrono_archive::{
         Family, FunctionArchiveOptions, FunctionLaw, PositionLaw, RotationLaw, ScalarLaw,
-        SegmentLine, SharedLaw, FUNCTION_CLASSES, MAX_LAW_DEPTH,
+        SegmentLine, SharedLaw, FUNCTION_CLASSES, MAX_LAW_DEPTH, MAX_TABLE_WORK,
     },
     chrono_serialization::binary::LongWidth,
     function_law::{ConstFunction, PolyFunction, RampFunction},
@@ -458,6 +458,69 @@ fn graphs_are_limited_in_depth_and_work() {
         .unwrap_err()
         .contains("evaluations"));
     assert_eq!(law.value(0.), 16384.);
+}
+
+/// A sum over `count` integrals of `samples` values each. All share one integrand, a sum
+/// of itself over 12 levels: the document stays small while each table asks for many
+/// evaluations.
+fn integrals(count: usize, samples: usize) -> String {
+    let mut id = 0;
+    let mut open = |class: &str| {
+        id += 1;
+        (id, format!("{{\"_type\":\"{class}\",\"_object_ID\":{id},"))
+    };
+    let mut cost = String::from("null");
+    for level in 0..13 {
+        let (own, head) = open(["ChFunctionOperator", "ChFunctionConst"][usize::from(level == 0)]);
+        cost = match level {
+            0 => format!("{head}\"m_constant\":1}}"),
+            _ => {
+                let below = own - 1;
+                format!(
+                    "{head}\"m_first_fun\":{cost},\
+                     \"m_second_fun\":{{\"_type\":\"\",\"_reference_ID\":{below}}},\
+                     \"operation_type\":\"ADD\"}}"
+                )
+            }
+        };
+    }
+    let mut law = String::new();
+    for k in 0..count {
+        let (_, head) = open("ChFunctionIntegral");
+        let integrand = match k {
+            0 => cost.clone(),
+            _ => "{\"_type\":\"\",\"_reference_ID\":13}".into(),
+        };
+        let table = format!(
+            "{head}\"m_integrand_fun\":{integrand},\"m_integration_order\":1,\"m_offset\":0,\
+             \"m_x_start\":0,\"m_x_end\":1,\"m_num_samples\":{samples}}}"
+        );
+        law = match k {
+            0 => table,
+            _ => {
+                let (_, head) = open("ChFunctionOperator");
+                format!(
+                    "{head}\"m_first_fun\":{law},\"m_second_fun\":{table},\"operation_type\":\"ADD\"}}"
+                )
+            }
+        };
+    }
+    format!("{{\"fun\":{law}}}")
+}
+
+#[test]
+fn the_tables_of_all_integrals_share_one_work_limit() {
+    let read =
+        |count, samples| FunctionLaw::from_members(Family::Scalar, &integrals(count, samples));
+    // One evaluation of the integrand is 2^13 - 1 of laws, and a table takes two of them
+    // for each value.
+    let most = (MAX_TABLE_WORK / 2 / 8191) as usize;
+    assert_eq!(most, 1024);
+    let limit = format!("the tables of the integrals take more than {MAX_TABLE_WORK} evaluations");
+    assert!(read(1, most).is_ok());
+    assert_eq!(read(1, most + 1).unwrap_err(), limit);
+    assert!(read(4, most / 4).is_ok());
+    assert_eq!(read(4, most / 4 + 1).unwrap_err(), limit);
 }
 
 /// The text from `at` to the next quote.

@@ -27,7 +27,7 @@ use std::sync::Arc;
 /// law without a derivative of its own differences its operands, so that the work grows
 /// with each level of a graph.
 pub const MAX_WORK: u64 = 1 << 20;
-/// Most evaluations that the table of an integral makes.
+/// Most evaluations that the tables of all integrals of one archive make.
 pub const MAX_TABLE_WORK: u64 = 1 << 24;
 /// Most arguments of one [FunctionLaw::samples].
 pub const MAX_SAMPLES: usize = 100_000;
@@ -91,11 +91,15 @@ impl Fields {
         function: Function -> SharedLaw, line: Line -> SegmentLine
     );
 
-    /// The size of the table of an integral, else 0.
-    pub(super) fn table_values(&self) -> u64 {
-        match (self.class.name, self.fields.as_slice().last()) {
-            ("ChFunctionIntegral", Some(Field::Unsigned(n))) => (*n).into(),
-            _ => 0,
+    /// The values in the table of an integral and the evaluations that it takes, else
+    /// zeros.
+    pub(super) fn table_cost(&self) -> (u64, u64) {
+        match (self.class.name, self.fields.as_slice()) {
+            ("ChFunctionIntegral", [Field::Function(integrand), .., Field::Unsigned(n)]) => {
+                let values = u64::from(*n);
+                (values, 2 * values * integrand.0.value)
+            }
+            _ => (0, 0),
         }
     }
 
@@ -465,9 +469,6 @@ impl ScalarLaw {
                 let (integrand, order) = (f.function()?, f.int()?);
                 let [offset, start, end] = f.reals()?;
                 let samples = f.unsigned()?;
-                if u64::from(samples) * 2 * integrand.0.value > MAX_TABLE_WORK {
-                    return Err("the table of an integral takes too many evaluations".into());
-                }
                 LinkedIntegral::new(start, end, samples as usize, offset, integrand).map(|mut i| {
                     i.table_mut().set_order(order);
                     Self::Integral(i)
