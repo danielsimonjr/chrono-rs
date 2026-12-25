@@ -131,6 +131,7 @@ assert.equal(quirks, 4);
 
 // The documented behaviour of the three defects.
 assert.throws(() => json.readJointType("Screw"));
+assert.throws(() => json.readTsdaFunctor({ "Free Length": 0.5, "Spring Coefficient": 90, "Spring Curve Data": [[0, 0], [1, 5]] }));
 const data = json.createMapData();
 data.read([[0, 1], [2, 5], [1, -3]]);
 data.read([[7, 8], [9, 10]]);
@@ -194,6 +195,14 @@ assert.equal(zeros.length, size);
 assert.equal(flow.length, size);
 assert.ok("error" in (await memory(false, `${zeros} `)).record);
 assert.ok("error" in (await memory(true, `${flow} `)).record);
+// Options of 2^20 bytes and one byte more.
+for (const extra of [0, 1]) {
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const bytes = new TextEncoder().encode(`${'{"function":"ReadFileJSON"}'.padEnd(size + extra)}[1]`);
+    const offset = wasm.input_buffer(bytes.length) >>> 0;
+    new Uint8Array(wasm.memory.buffer, offset, bytes.length).set(bytes);
+    assert.equal(wasm.chrono_io_read(size + extra, false) > 0, extra === 0);
+}
 assert.equal(json.readFileJson(zeros).length, size / 2 - 1);
 assert.throws(() => json.readFileJson(`${zeros} `));
 console.log(`chrono_io_readers: 210 documents, largest relative error ${largest.toExponential(2)}`);

@@ -3732,6 +3732,31 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
   replay io-checkpoint-block compares the line byte for byte and the
   values to the bit.
 
+### Checkpoint files of ChCheckpointASCII
+
+`chrono_io::checkpoint::Checkpoint` and `createCheckpointFile` write and read the text of
+`ChCheckpointASCII`, byte for byte: a `SYSTEM` file with the state vectors, accelerations, internal
+states, multipliers and timestepper, or a `COMPONENT` file with bodies, shafts, joints, couples,
+springs, motors and other items.
+
+```js
+const file = await createCheckpointFile(module, "COMPONENT");
+file.readFile(text);
+const states = file.load(components);     // the same lists with the states of the file
+const again = await createCheckpointFile(module, "COMPONENT");
+again.setTime(file.getTime());
+again.save(states);
+again.writeFile();                        // equal to text
+```
+
+A load takes the components as they are, because the file does not name the kinds. A refused call
+throws the message of the C++ exception and changes nothing; C++ leaves the lists before the failure
+loaded. Files of the two older `SYSTEM` layouts load too. In C++ a second `ReadFile` on one object reads
+the first file again (ChCheckpointASCII.cpp:175); here it replaces the file. C++ writes two or more ODE
+states of a `ChLinkTSDA` in a column that it cannot read back (ChCheckpointASCII.cpp:438 and :653). They
+are written on one line and read in both forms; `compiledQuirks: true` keeps the column. A native file has
+at most 64 MiB, and one call in JavaScript at most 4 MiB of text and 2 MiB of values.
+
 ### Sparse solves, vehicle drivers and broadcasts
 
 - `createDirectSolver` accepts `symmetricLower: true` to mirror lower

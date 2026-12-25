@@ -26891,6 +26891,107 @@ export async function readBodyShapesCheckpoint(source, text, { contactMethod = "
     return bodies;
 }
 
+// ChCheckpointASCII: the text file of the states of a system or of lists of components. type is "SYSTEM" or "COMPONENT".
+// The saves append to the output and the loads take the lines of the file of readFile, in the same order. A refused call throws
+// the message of the C++ exception and changes nothing. compiledQuirks writes two or more states of a spring in a column, which
+// C++ cannot read back.
+//
+// A SYSTEM state is { x, v, acceleration, items, multipliers, timestepper, stepper }, without the last members in files of older
+// versions. Components have the lists of ChAssembly::Components: bodies { position, orientation, velocity, orientationRate },
+// shafts [position, speed], joints (the entries of the internal state, numbers or bytes as "x0a1b"), couples (the state of a
+// speed motor or null), tsdas (the ODE states), rsdas { turns, lastAngle }, bushings (a number of loads), lin_motors and
+// rot_motors ({}, { state } or { pos, speed }, and the angle of a rotation motor) and items { x, v, acceleration, multipliers,
+// internal }. A load takes the components as they are, which give the kinds and sizes, and returns the loaded ones.
+// One call takes at most 4 MiB of the file and 2 MiB of values.
+export async function createCheckpointFile(source, type, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean" && (type === "SYSTEM" || type === "COMPONENT"));
+    const wasm = await instantiate(source);
+    const encoder = new TextEncoder();
+    let time = 0, counts = [0, 0], out = "", input;
+    function call(method, value, text = "") {
+        // JSON has no negative zero in JavaScript.
+        const options = JSON.stringify({ type, method, value, compiled_quirks: compiledQuirks },
+            (_, v) => (Object.is(v, -0) ? "-0" : v));
+        const head = encoder.encode(options);
+        writeBytes(wasm, head, encoder.encode(text));
+        const { value: result, error } = JSON.parse(exchangeText(wasm, wasm.chrono_io_checkpoint(head.length)));
+        if (error !== undefined) throw new RangeError(error);
+        return result;
+    }
+    const save = method => value => {
+        const added = call(`Save${method}`, value);
+        check(out.length + added.text.length <= 64 << 20);
+        out += added.text;
+        counts = method === "State" ? added.counts : counts.map((n, i) => n + added.counts[i]);
+    };
+    const load = method => value => {
+        if (input === undefined) throw new RangeError("Input checkpoint file not open");
+        const { value: loaded, used } = call(`Load${method}`, value, input);
+        input = input.slice(used);
+        return loaded;
+    };
+    const saveList = (method, list) => value => save(method)({ [list]: value });
+    const loadList = (method, list) => value => load(method)({ [list]: value })[list];
+    return {
+        type,
+        format: "ASCII",
+        // Nothing to prepare, as in C++.
+        initialize() {},
+        setTime: value => (check(Number.isFinite(value)), time = value),
+        getTime: () => time,
+        // The numbers of position and velocity coordinates.
+        getCounts: () => [...counts],
+        // WriteFile: the text of the file.
+        writeFile: () => `${type}\n${call("SaveTime", time).text}${counts[0]} ${counts[1]}\n${out}`,
+        // ReadFile of the text of a file.
+        readFile(text) {
+            check(typeof text === "string" && /^[\x00-\x7f]*$/.test(text));
+            const file = call("ReadFile", undefined, text);
+            [time, counts, input] = [file.time, file.counts, text.slice(file.used)];
+        },
+        saveState: save("State"),
+        // numbers is [np, nv] of the system, those of the file by default.
+        loadState(numbers = counts) {
+            check(numbers.length === 2);
+            if (numbers[0] !== counts[0] || numbers[1] !== counts[1]) throw new RangeError("Inconsistent number of states");
+            return load("State")(numbers);
+        },
+        save: save(""),
+        load: load(""),
+        saveBodies: saveList("Bodies", "bodies"),
+        loadBodies: loadList("Bodies", "bodies"),
+        saveShafts: saveList("Shafts", "shafts"),
+        loadShafts: loadList("Shafts", "shafts"),
+        saveJoints: saveList("Joints", "joints"),
+        loadJoints: loadList("Joints", "joints"),
+        saveCouples: saveList("Couples", "couples"),
+        loadCouples: loadList("Couples", "couples"),
+        saveLinSprings: saveList("LinSprings", "tsdas"),
+        loadLinSprings: loadList("LinSprings", "tsdas"),
+        saveRotSprings: saveList("RotSprings", "rsdas"),
+        loadRotSprings: loadList("RotSprings", "rsdas"),
+        saveBodyBodyLoads: saveList("BodyBodyLoads", "bushings"),
+        loadBodyBodyLoads: loadList("BodyBodyLoads", "bushings"),
+        saveLinMotors: saveList("LinMotors", "lin_motors"),
+        loadLinMotors: loadList("LinMotors", "lin_motors"),
+        saveRotMotors: saveList("RotMotors", "rot_motors"),
+        loadRotMotors: loadList("RotMotors", "rot_motors"),
+        saveItems: saveList("Items", "items"),
+        loadItems: loadList("Items", "items"),
+        saveDouble: save("Double"),
+        loadDouble: load("Double"),
+        saveInteger: save("Integer"),
+        loadInteger: load("Integer"),
+        saveVector: save("Vector"),
+        // The vector of size numbers.
+        loadVector: load("Vector"),
+        saveVector3: save("ChVector3"),
+        loadVector3: load("ChVector3"),
+        saveQuaternion: save("ChQuaternion"),
+        loadQuaternion: load("ChQuaternion"),
+    };
+}
+
 // One call of a ChUtilsJSON or ChUtilsYAML reader. Throws an Error with the path of the node for a refused document.
 function ioRead(wasm, yaml, name, options, document) {
     const encoder = new TextEncoder();

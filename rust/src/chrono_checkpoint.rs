@@ -92,6 +92,20 @@ impl BodyState {
             && self.angular_velocity().is_finite()
     }
 
+    /// The state of the 14 numbers of a line of `SaveBodies`. None for another count or a state that is not of a body.
+    pub(crate) fn from_fields(values: &[f64]) -> Option<Self> {
+        let &[x, y, z, qw, qx, qy, qz, vx, vy, vz, dw, dx, dy, dz] = values else {
+            return None;
+        };
+        let state = Self {
+            position: Vec3::new(x, y, z),
+            orientation: Quat::new(qw, qx, qy, qz),
+            velocity: Vec3::new(vx, vy, vz),
+            orientation_rate: Quat::new(dw, dx, dy, dz),
+        };
+        state.valid().then_some(state)
+    }
+
     /// Update pose and velocity only, preserving mass, shape and fixed status.
     pub fn apply(&self, body: &mut Body) -> Option<()> {
         self.valid().then(|| self.assign(body))

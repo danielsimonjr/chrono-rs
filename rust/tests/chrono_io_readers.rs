@@ -393,6 +393,35 @@ fn typed_readers() {
 }
 
 #[test]
+fn two_laws_in_one_element_are_refused() {
+    let v = |t: &str| Value::parse(t).unwrap();
+    let linear = r#"{"Free Length":0.5,"Free Angle":0.5,"Spring Coefficient":90"#;
+    let two = format!(r#"{linear},"Spring Curve Data":[[0,0],[1,5]]}}"#);
+    let one = v(&format!("{linear}}}"));
+    assert!(json::read_tsda_functor(&one).is_some());
+    assert!(json::read_rsda_functor(&one).is_some());
+    assert!(json::read_tsda_functor(&v(&two)).is_none());
+    assert!(json::read_rsda_functor(&v(&two)).is_none());
+}
+
+#[test]
+fn yaml_outside_the_subset_is_refused() {
+    let read = |text: &str| YamlDocument::parse(text).and_then(|d| d.read_vector("v"));
+    assert_eq!(read("v: [1, 2, 3]\n"), Ok(Vec3::new(1., 2., 3.)));
+    for text in [
+        "v: !!seq [1, 2, 3]\n",
+        "v: &a [1, 2, 3]\n",
+        "w: &a [1, 2, 3]\nv: *a\n",
+    ] {
+        assert!(read(text).is_err(), "{text}");
+    }
+    let flow = YamlDocument::parse("r: {location: [1, 0, 0], orientation: [1, 0, 0, 0]}\n");
+    assert!(flow
+        .and_then(|d| d.read_coordinate_system("r", true))
+        .is_err());
+}
+
+#[test]
 fn invalid_json_is_refused() {
     for (name, documents) in [
         (

@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 4491 | 4245 | 22129 | 83.1% |
-| Rust items | 3650 | 4250 | 22965 | 86.3% |
-| JavaScript items | 4015 | 4274 | 22576 | 84.9% |
-| Tests | 4192 | 4292 | 22381 | 84.2% |
+| Entries | 4455 | 4245 | 22165 | 83.3% |
+| Rust items | 3614 | 4250 | 23001 | 86.4% |
+| JavaScript items | 3979 | 4274 | 22612 | 85.0% |
+| Tests | 4156 | 4292 | 22417 | 84.4% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -225,7 +225,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-link-mask](tests/core-link-mask.csv) | 15 × 23/31/39/63 | ChLinkMask and ChLinkMaskLF rows through setters, counts, copies and resizing | [Rust](tests/core_link_mask.rs) · [Wasm](tests/core_link_mask.mjs) | [Generator](../src/tests/rust/core-link-mask.sh) |
 | [core-body-frame](tests/core-body-frame.csv) | 9 × 53 | ChBodyFrame of a ChBody: both applied-force wrenches, points and directions in both frames, and an accumulator after local and world forces and torques | [Rust](tests/core_body_frame.rs) · [Wasm](tests/core_body_frame.mjs) | [Generator](../src/tests/rust/core-body-frame.sh) |
 | [core-body-motion](tests/core-body-motion.csv) | 60 × 38 | Frame setters of ChBodyAuxRef (SetRot with a matrix, SetCoordsys, SetRotDt, SetAngVelLocal, SetCoordsysDt, SetPos, SetFrameCOMToAbs) with the moved reference frame, and the ChFrameMoving and ChFrame assignments of ChBodyFrame on a ChBody | [Rust](tests/core_body_motion.rs) · [Wasm](tests/core_body_motion.mjs) | [Generator](../src/tests/rust/core-body-motion.sh) |
-| [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint. The block lines of ChCheckpointWriter and ChCheckpointReader against ChCheckpointASCII::WriteBlock and ParseBlock (every entry kind, the values read back to the bit, 13 failure messages and the subnormal line that ParseBlock refuses) are in [io-checkpoint-block.txt](tests/io-checkpoint-block.txt): [native replay](tests/io_checkpoint_block.rs) · [Wasm replay](tests/io_checkpoint_block.mjs) · [generator](../src/tests/rust/io-checkpoint-block.sh) | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
+| [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint. The block lines of ChCheckpointWriter and ChCheckpointReader against ChCheckpointASCII::WriteBlock and ParseBlock (every entry kind, the values read back to the bit, 13 failure messages and the subnormal line that ParseBlock refuses) are in [io-checkpoint-block.txt](tests/io-checkpoint-block.txt): [native replay](tests/io_checkpoint_block.rs) · [Wasm replay](tests/io_checkpoint_block.mjs) · [generator](../src/tests/rust/io-checkpoint-block.sh). Eleven files of ChCheckpointASCII, five systems with their history, two older layouts and four component files are read and written byte for byte in [io-checkpoint-ascii.txt](tests/io-checkpoint-ascii.txt), with the messages of the C++ exceptions: [native replay](tests/io_checkpoint_ascii.rs) · [Wasm replay](tests/io_checkpoint_ascii.mjs) · [generator](../src/tests/rust/io-checkpoint-ascii.sh) | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
 | [core-integral](tests/core-integral.csv) | 84 × 11 | Cumulative trapezoids, interpolation and three numerical derivatives | [Rust](tests/core_integral.rs) · [Wasm](tests/core_integral.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-profile](tests/core-profile.csv) | 60 × 11 | Fractional acceleration ramps and cubic fillets with zero-initialized Eigen matrices | [Rust](tests/core_profile.rs) · [Wasm](tests/core_profile.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-jerk](tests/core-jerk.csv) | 173 × 26 | Seven-phase motion, reached limits, end speeds and infeasibility | [Rust](tests/core_jerk.rs) · [Wasm](tests/core_jerk.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
@@ -1936,7 +1936,7 @@ the C++ links when run in a full checkout.
 | [ChBodyFrame.cpp](../src/chrono/physics/ChBodyFrame.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-frame](tests/core-body-frame.csv) |
 | [ChBodyAuxRef.cpp](../src/chrono/physics/ChBodyAuxRef.cpp) · [ChBodyFrame.h](../src/chrono/physics/ChBodyFrame.h) | [physics](src/physics.rs) | `createSystem` | [core-body-motion](tests/core-body-motion.csv) |
 | [ChContactMaterial.cpp](../src/chrono/physics/ChContactMaterial.cpp) · [ChContactMaterialNSC.cpp](../src/chrono/physics/ChContactMaterialNSC.cpp) · [ChContactMaterialSMC.cpp](../src/chrono/physics/ChContactMaterialSMC.cpp) | [physics](src/physics.rs) | `combineContactMaterials` | [core-contact-material](tests/core-contact-material.csv) |
-| [ChCheckpointASCII.cpp](../src/chrono/input_output/ChCheckpointASCII.cpp) · [ChCheckpointBlock.cpp](../src/chrono/input_output/ChCheckpointBlock.cpp) | [chrono_checkpoint](src/chrono_checkpoint.rs) | `readChronoCheckpoint` · `createCheckpointWriter` · `createCheckpointReader` | [core-checkpoint](tests/core-checkpoint.csv) |
+| [ChCheckpointASCII.cpp](../src/chrono/input_output/ChCheckpointASCII.cpp) · [ChCheckpointBlock.cpp](../src/chrono/input_output/ChCheckpointBlock.cpp) | [chrono_checkpoint](src/chrono_checkpoint.rs) | `readChronoCheckpoint` · `createCheckpointFile` · `createCheckpointWriter` · `createCheckpointReader` | [core-checkpoint](tests/core-checkpoint.csv) |
 | [ChFunctionIntegral.cpp](../src/chrono/functions/ChFunctionIntegral.cpp) | [integral](src/integral.rs) | `createIntegral` | [core-integral](tests/core-integral.csv) |
 | [ChFunctionConstAcc.cpp](../src/chrono/functions/ChFunctionConstAcc.cpp) · [ChFunctionFillet3.cpp](../src/chrono/functions/ChFunctionFillet3.cpp) | [motion_profile](src/motion_profile.rs) | `createMotionProfiles` | [core-profile](tests/core-profile.csv) |
 | [ChFunctionConstJerk.cpp](../src/chrono/functions/ChFunctionConstJerk.cpp) | [constant_jerk](src/constant_jerk.rs) | `createConstantJerk` | [core-jerk](tests/core-jerk.csv) |
@@ -2160,8 +2160,7 @@ sequence editing and exhaustive input coverage remain open.
   constructor sets `picture`. `OutputNames` gives one `/` and `pic` by default,
   the compiled names with `compiled_quirks`.
 - Remaining: binary shapes for system classes, ChArchiveOutASCII,
-  ChObjectExplorer, ChCheckpoint blocks, WriteVisualizationAssets and the
-  ChPovRay FEA shapes.
+  ChObjectExplorer and the ChPovRay FEA shapes.
 
 ### System archive exchange
 
