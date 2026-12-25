@@ -228,6 +228,19 @@ pub enum View<'a> {
 }
 
 impl View<'_> {
+    /// The buffer kinds that ChFilterVisualize takes.
+    pub const SHOWN: [BufferKind; 9] = [
+        BufferKind::R8,
+        BufferKind::Rgba8,
+        BufferKind::Rgba16,
+        BufferKind::RgbdHalf4,
+        BufferKind::Semantic,
+        BufferKind::Depth,
+        BufferKind::Normal,
+        BufferKind::Di,
+        BufferKind::Radar,
+    ];
+
     /// The opaque RGBA8 image that `ChFilterVisualize::Apply` uploads for the
     /// buffer, in the back-ends without CUDA (ChFilterVisualize.cpp:219-331):
     /// the OptiX build hands the raw numbers to OpenGL and refuses an RGBD

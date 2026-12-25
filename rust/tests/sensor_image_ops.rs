@@ -172,6 +172,8 @@ fn malformed_images_are_refused() {
     let image = [0; 8];
     assert!(resize_nearest(&image, [2, 1], 4, [0, 1]).is_none());
     assert!(resize_nearest(&image, [2, 1], 4, [MAX_RAYS + 1, 1]).is_none());
+    let largest = resize_nearest(&image, [2, 1], 4, [MAX_RAYS, 1]).unwrap();
+    assert_eq!(largest.len(), 4 * MAX_RAYS);
     assert!(resize_nearest(&image, [2, 1], 4, [usize::MAX, 2]).is_none());
     assert!(resize_nearest(&image, [3, 1], 4, [1, 1]).is_none());
     assert!(resize_nearest(&image, [8, 1], 0, [1, 1]).is_none());

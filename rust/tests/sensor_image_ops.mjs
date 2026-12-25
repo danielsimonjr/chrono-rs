@@ -87,4 +87,32 @@ drawSensorImage(canvas, Uint8Array.from({ length: 16 }, (_, i) => i), 1, 4);
 assert.deepEqual([canvas.width, canvas.height, canvas.style.imageRendering, put[1], put[2]], [1, 4, "pixelated", 0, 0]);
 assert.deepEqual(Array.from(put[0].data), [12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3]);
 assert.throws(() => drawSensorImage(canvas, new Uint8Array(4), 2, 1), RangeError);
-console.log(`sensor_image_ops.mjs: ${rows} images`);
+// The largest buffers of a sensor: 2^21 pixels, or 2^20 radar returns, each in a fresh instance.
+const peaks = [];
+for (const [buffer, elementSize, w, h, dual] of [["RGBA16", 8, 2048, 1024], ["RGBDHalf4", 8, 2048, 1024], ["Normal", 12, 2048, 1024],
+    ["DI", 8, 2048, 1024, true], ["Radar", 32, 1024, 1024]]) {
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const largest = await createImageFilters(module);
+    const data = new Uint8Array(elementSize * w * h * (dual ? 2 : 1));
+    assert.equal(largest.view(buffer, { width: w, height: h, data, dual: dual ?? false }).length, 4 * w * h, buffer);
+    const above = new Uint8Array(elementSize * (w + 1) * h * (dual ? 2 : 1));
+    assert.throws(() => largest.view(buffer, { width: w + 1, height: h, data: above, dual: dual ?? false }), RangeError);
+    const kind = ["R8", "RGBA8", "RGBA16", "RGBDHalf4", "Half4", "Semantic", "Depth", "Float4", "Normal", "DI", "XYZI", "Radar"].indexOf(buffer);
+    assert.ok(wasm.image_input(false, data.length));
+    assert.equal(wasm.image_view(kind, w, h, dual ?? false, false), 4 * w * h);
+    peaks.push(wasm.memory.buffer.byteLength / 2 ** 20);
+    assert.ok(peaks.at(-1) < 96, `${buffer}: ${peaks.at(-1)} MiB`);
+}
+// A refused view keeps its bytes.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const at = wasm.image_input(false, 4) >>> 0;
+    new Uint8Array(wasm.memory.buffer, at, 4).set([1, 2, 3, 4]);
+    for (const args of [[1, 2, 1, false, false], [4, 1, 1, false, false], [99, 1, 1, false, false], [1, 1, 1, true, false]]) {
+        assert.equal(wasm.image_view(...args), 0);
+        assert.equal(wasm.image_output(false) >>> 0, at);
+        assert.deepEqual([...new Uint8Array(wasm.memory.buffer, at, 4)], [1, 2, 3, 4]);
+    }
+    assert.equal(wasm.image_view(1, 1, 1, false, false), 4);
+}
+console.log(`sensor_image_ops.mjs: ${rows} images, ${Math.max(...peaks).toFixed(1)} MiB`);

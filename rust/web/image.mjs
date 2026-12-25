@@ -29,11 +29,12 @@ export async function createImageFilters(source) {
     const { exports: wasm } = await WebAssembly.instantiate(module);
     check(typeof wasm.image_input === "function");
 
-    function run(input, Input, Output, command, ...args) {
+    const run = (input, Input, Output, command, ...args) => runWithin(4 * limit, input, Input, Output, command, ...args);
+    function runWithin(most, input, Input, Output, command, ...args) {
         const floats = Input === Float32Array;
         check(floats ? input instanceof Float32Array || input instanceof Float64Array
             : input instanceof Uint8Array || input instanceof Uint8ClampedArray);
-        check(input.length > 0 && input.length <= 4 * limit);
+        check(input.length > 0 && input.length <= most);
         const addr = wasm.image_input(floats, input.length) >>> 0;
         check(addr);
         new Input(wasm.memory.buffer, addr, input.length).set(input);
@@ -175,7 +176,9 @@ export async function createImageFilters(source) {
             const kind = viewKinds.indexOf(buffer);
             check(kind >= 0 && size(width) && size(height) && typeof dual === "boolean");
             const Input = data instanceof Float32Array ? Float32Array : Uint8Array;
-            return run(data, Input, Uint8Array, wasm.image_view, kind, width, height, dual, Input === Float32Array);
+            const floats = Input === Float32Array;
+            return runWithin(floats ? 4 * limit : 16 * limit, data, Input, Uint8Array, wasm.image_view, kind, width, height,
+                dual, floats);
         },
         depthRgba(depth, range, options) {
             if (range === undefined) return convert(4, depth, Uint8Array, options);

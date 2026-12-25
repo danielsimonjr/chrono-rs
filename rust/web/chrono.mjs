@@ -13828,10 +13828,11 @@ export async function createSensorManager(source) {
             // ChFilterAccess::Apply: queue the buffer that the caller made from a launch of `update` with the filters
             // before the access filter at place `filter` of the list. `data` is a typed array in the layout of the
             // C++ pixel structs, row by row; `returns`, `dual`, `invalid` and `clusters` belong to lidar and radar
-            // buffers. All queues hold 48 MiB at most.
+            // buffers. All queues hold 44 MiB at most.
             deliver(index, filter, launch, { width, height, data, returns = 0, dual = false, invalid = 0, clusters = [] }) {
                 check([index, filter, width, height, launch?.launched].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff));
                 check(ArrayBuffer.isView(data) && Number.isFinite(launch.timeStamp) && Array.isArray(clusters));
+                if (data.byteLength + 28 * clusters.length > 44 * 2 ** 20) return false;
                 writeVectors(wasm, wasm.mesh_values, [returns, bit(dual), invalid],
                     ...clusters.map(({ centroid, velocity, amplitude }) => [...vector(centroid), ...vector(velocity), amplitude]));
                 writeBytes(wasm, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));

@@ -49,12 +49,16 @@ pub const FILTER_BUDGET: usize = 32 << 20;
 pub const FSI_BUDGET: usize = 1 << 20;
 
 /// The bytes of the buffers that the access filters of all ray-traced
-/// sensors may hold, with those that the user reads. A full image copy on
-/// its way in and out comes on top.
-pub const FRAME_BUDGET: usize = 48 << 20;
+/// sensors may hold, with those that the user reads. A copy of the largest
+/// frame on its way in or out comes on top, and both stay below 96 MiB.
+pub const FRAME_BUDGET: usize = 44 << 20;
+
+fn cost_of(length: usize, clusters: usize) -> usize {
+    length + 64 + clusters * size_of::<RadarCluster>()
+}
 
 fn frame_cost(f: &SensorFrame) -> usize {
-    f.bytes().len() + 64 + f.meta.clusters.len() * size_of::<RadarCluster>()
+    cost_of(f.bytes().len(), f.meta.clusters.len())
 }
 
 fn frames_held() -> usize {
@@ -639,7 +643,7 @@ pub extern "C" fn sensor_change(h: i32, index: usize, what: u32) -> bool {
                 })
             }
             7 => {
-                let (seed, v) = d.split_last()?;
+                let (seed, v) = d.split_last().filter(|(_, v)| v.len() == 27)?;
                 let v: Vec<f32> = v.iter().map(|&v| v as f32).collect();
                 Setting::Model(decode_model(&v, whole(*seed)?)?)
             }
@@ -1076,11 +1080,12 @@ fn decode_meta(d: &[f64]) -> Option<FrameMeta> {
 
 /// `ChFilterAccess::Apply` of filter `filter` in the list of the rendered
 /// sensor `index`: queue the buffer that the caller made from a launch. The
-/// elements are the bytes of INPUT, taken from there, in the layout of the
+/// elements are the bytes of INPUT, moved from there, in the layout of the
 /// C++ pixel structs; DATA holds the return count, the dual flag, the
 /// invalid returns and seven values for each radar cluster (centroid,
-/// velocity, amplitude). Returns false, with nothing queued, for a filter
-/// that is no access filter, a wrong size or past [FRAME_BUDGET].
+/// velocity, amplitude). Returns false, with nothing queued and INPUT kept,
+/// for a filter that is no access filter, a wrong size or past
+/// [FRAME_BUDGET].
 #[no_mangle]
 pub extern "C" fn manager_deliver(
     h: i32,
@@ -1091,33 +1096,29 @@ pub extern "C" fn manager_deliver(
     launched: u32,
     time_stamp: f32,
 ) -> bool {
-    let bytes = INPUT.with_borrow_mut(std::mem::take);
+    let length = INPUT.with_borrow(Vec::len);
     let frame = || {
-        let kind = with_manager(h, |m| {
+        let (kind, dropped) = with_manager(h, |m| {
             let s = m.rendered_sensor(index)?;
-            match s.base().filter_list().nth(filter)?.kind() {
-                FilterKind::Access(kind) => Some(kind),
-                _ => None,
-            }
+            let FilterKind::Access(kind) = s.base().filter_list().nth(filter)?.kind() else {
+                return None;
+            };
+            let queue = s.access_queues().find(|(i, _)| *i == filter);
+            let dropped = queue.and_then(|(_, q)| q.next_dropped().map(frame_cost));
+            Some((kind, dropped.unwrap_or(0)))
         })
         .flatten()?;
+        // The cost of the clusters counts before they are decoded.
+        let clusters = DATA.with_borrow(|d| d.len().saturating_sub(3) / 7);
+        if frames_held() - dropped + cost_of(length, clusters) > FRAME_BUDGET {
+            return None;
+        }
         let meta = DATA.with_borrow(|d| decode_meta(d))?;
+        SensorFrame::fits(kind, [width, height], length, time_stamp, &meta)?;
+        let bytes = INPUT.take();
         SensorFrame::new(kind, [width, height], bytes, launched, time_stamp, meta)
     };
     let Some(frame) = frame() else { return false };
-    let dropped = with_manager(h, |m| {
-        let queue = m
-            .rendered_sensor(index)?
-            .access_queues()
-            .find(|(i, _)| *i == filter)?
-            .1;
-        queue.next_dropped().map(frame_cost)
-    })
-    .flatten()
-    .unwrap_or(0);
-    if frames_held() - dropped + frame_cost(&frame) > FRAME_BUDGET {
-        return false;
-    }
     with_manager(h, |m| m.deliver(index, filter, frame)).unwrap_or(false)
 }
 

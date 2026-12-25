@@ -18,9 +18,19 @@ thread_local! {
     pub(super) static FLOATS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
-fn reserve<T: Copy + Default>(data: &mut Vec<T>, length: usize) -> *mut T {
+// The largest byte input: the buffer of a frame of 2^21 pixels with up to 16
+// bytes each, or of 2^20 radar returns. The filters check their own pixel count.
+const MAX_BYTES: usize = 16 * MAX_RAYS;
+// A staging buffer above this size is freed for an input of the other type.
+const KEPT_BYTES: usize = 4 * MAX_RAYS;
+
+fn reserve<T: Copy + Default>(data: &mut Vec<T>, length: usize, most: usize) -> *mut T {
     data.clear();
-    if !(1..=4 * MAX_RAYS).contains(&length) || data.try_reserve_exact(length).is_err() {
+    if data.capacity() < length {
+        // Free the old memory before the new one is allocated.
+        *data = Vec::new();
+    }
+    if !(1..=most).contains(&length) || data.try_reserve_exact(length).is_err() {
         return std::ptr::null_mut();
     }
     data.resize(length, T::default());
@@ -30,9 +40,15 @@ fn reserve<T: Copy + Default>(data: &mut Vec<T>, length: usize) -> *mut T {
 #[no_mangle]
 pub extern "C" fn image_input(floats: bool, length: usize) -> *mut u8 {
     if floats {
-        FLOATS.with_borrow_mut(|data| reserve(data, length).cast())
+        if BYTES.with_borrow(Vec::capacity) > KEPT_BYTES {
+            BYTES.take();
+        }
+        FLOATS.with_borrow_mut(|data| reserve(data, length, 4 * MAX_RAYS).cast())
     } else {
-        BYTES.with_borrow_mut(|data| reserve(data, length))
+        if FLOATS.with_borrow(Vec::capacity) > KEPT_BYTES / size_of::<f32>() {
+            FLOATS.take();
+        }
+        BYTES.with_borrow_mut(|data| reserve(data, length, MAX_BYTES))
     }
 }
 
@@ -155,6 +171,9 @@ pub extern "C" fn image_exposure_correct(
 /// start of the byte input, and the rest of it.
 fn image_pair(data: &[u8], width: usize, height: usize) -> Option<(&[u8], &[u8], &[u8])> {
     let size = width.checked_mul(height)?.checked_mul(4)?;
+    if size > 2 * MAX_RAYS {
+        return None;
+    }
     let (candidate, rest) = data.split_at_checked(size)?;
     let (reference, rest) = rest.split_at_checked(size)?;
     Some((candidate, reference, rest))
@@ -396,9 +415,17 @@ pub extern "C" fn image_view(
             dual,
             ..FrameMeta::default()
         };
-        // A bad kind or size keeps nothing of the input.
-        let bytes = BYTES.take();
-        SensorFrame::new(kind, [width, height], bytes, 0, 0., meta).and_then(|f| f.view_rgba8())
+        let size = [width, height];
+        let length = BYTES.with_borrow(Vec::len);
+        // The view of a frame above MAX_RAYS pixels or of another kind is refused with the
+        // bytes in place.
+        let shown = View::SHOWN.contains(&kind)
+            && u64::from(width) * u64::from(height) <= MAX_RAYS as u64
+            && SensorFrame::fits(kind, size, length, 0., &meta).is_some();
+        if !shown {
+            return 0;
+        }
+        SensorFrame::new(kind, size, BYTES.take(), 0, 0., meta).and_then(|f| f.view_rgba8())
     };
     replace(&BYTES, result)
 }
