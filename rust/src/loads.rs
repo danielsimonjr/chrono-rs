@@ -128,6 +128,10 @@ pub struct Response {
 }
 
 mod body;
+pub use body::LoadFunction;
+pub(crate) use body::{apply_body_loads, LoadFunctions};
+mod body_mesh;
+pub use body_mesh::{BodyForceLoad, BodyMeshLoad};
 mod bushing;
 pub use bushing::BushingJacobians;
 /// The step of the forward differences of `ChLoadCustomMultiple::ComputeJacobian` (ChLoad.cpp:419), in the units of each
@@ -141,13 +145,23 @@ pub use custom::{
     LoadModel, PairSpringLoad, LOAD_FD_DELTA, MAX_LOADABLES,
 };
 mod held;
+mod hydrodynamics;
 pub(crate) use held::HeldLoads;
 mod link;
+mod loadable;
+mod loader;
+pub use loadable::{ElementLoadable, Loadable, Nf, MAX_LOAD_COORDS};
+pub use loader::{
+    FieldForce, ForceOnSurface, Load, Loader, LoaderForce, LoaderRule, MAX_LOADER_POINTS,
+};
 mod node;
+mod node_load;
 pub use link::LinkLoad;
 pub use node::{node_force, node_pair_loads, NodeBushing, NodeSpring};
+pub use node_load::{NodeForceFn, NodeLaw, NodeLoad, NodeLoadable};
 mod relative;
 mod step;
+pub use hydrodynamics::{HydrodynamicLoad, MAX_HYDRODYNAMIC_ENTRIES};
 use relative::relative;
 pub(crate) use step::{add_custom_load_terms, apply_custom_loads};
 pub use step::{SystemLoad, MAX_SYSTEM_LOADS};
