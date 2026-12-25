@@ -11,6 +11,8 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const words = async name => (await readFile(new URL(name, import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split(","));
+// The code of mrole_VehicleFull in vehicle_models::truck_vehicle::TRUCK_VEHICLES.
+const TRUCK_FULL = 11;
 const numbers = async name => (await words(name)).map(row => row.map(Number));
 const models = await createVehicleModels(module);
 
@@ -192,11 +194,42 @@ for (const [index, [options, nb, windows, locked]] of cases.entries()) {
     console.log("models truck wrappers: mrole_Reduced", Object.keys(options).join(), "largest errors", worst.map(v => v.toPrecision(2)).join(" "));
 }
 
-// The raw exports refuse malformed text without growing the memory.
+// The raw text exports, refused and accepted, in one instance: after one round of every call the memory no longer grows.
 {
     const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const send = text => {
+        const bytes = new TextEncoder().encode(text);
+        const at = raw.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    };
+    assert.ok(raw.truck_vehicle_add(TRUCK_FULL, 0, 0, 0.5, 1, 0, 0, 0, 0, 0, 0, 0, 0) > 0);
+    const long = "n".repeat(1024);
+    const calls = [
+        ["", () => raw.vehicle_model_parts(), n => n === -1],
+        ["mrole_Reduced\0speed=NaN", () => raw.vehicle_model_parts(), n => n === -1],
+        ["mrole_Full\0tire=3\0operation=2", () => raw.vehicle_model_parts(), n => n > 100],
+        ["", () => raw.vehicle_model_mesh_tire(), n => n === -1],
+        ["mrole_RigidTire", () => raw.vehicle_model_mesh_tire(), n => n > 100],
+        [`Duro_TMsimpleTire\0${long}\0${long}`, () => raw.vehicle_model_tire_plots(false), n => n > 2048],
+        [`Duro_TMsimpleTire\0${long}n\0${long}`, () => raw.vehicle_model_tire_plots(false), n => n === -1],
+        [`Duro_TMsimpleTire\0${long}\0${long}n`, () => raw.vehicle_model_tire_plots(false), n => n === -1],
+        ["mrole_VehicleFull", () => raw.truck_hardpoints(false), n => n > 100],
+        ["Kraz", () => raw.truck_hardpoints(false), n => n === -1],
+        ["", () => raw.truck_debug_log(0, 7), n => n > 500],
+        ["", () => raw.truck_debug_log(1, 7), n => n === -1],
+        ["", () => raw.truck_suspension_query(0, 3, 1), n => n === 6],
+        ["", () => raw.truck_suspension_query(0, 4, 0), n => n === 0],
+    ];
+    const round = () => {
+        for (const [text, call, right] of calls) {
+            send(text);
+            assert.ok(right(call()), `${text.slice(0, 40)} ${call}`);
+        }
+    };
+    round();
     const start = raw.memory.buffer.byteLength;
-    for (let i = 0; i < 1000; i++) assert.equal(raw.vehicle_model_parts(), -1);
+    for (let i = 0; i < 100; i++) round();
     assert.equal(raw.memory.buffer.byteLength, start);
-    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
+    assert.ok(start <= 8 * 2 ** 20, `${start} bytes`);
+    console.log(`models truck wrappers: ${start} bytes after ${101 * calls.length} raw calls`);
 }
