@@ -1,4 +1,4 @@
-OPEN: May rust-vehicle-cosim merge origin/rust-robot-rest2 and origin/rust-assets-io2 before they are in main?
+ANSWERED: May rust-vehicle-cosim merge origin/rust-robot-rest2 and origin/rust-assets-io2 before they are in main?
 
 Facts:
 - `ChVehicleCosimTerrainNodeSCM` with the MESH interface casts rays at contact triangles with a radius. `Mesh::rounded` of `rust/src/scm/mesh.rs` on rust-robot-rest2 does that; main does not have it.
