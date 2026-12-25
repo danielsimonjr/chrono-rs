@@ -1,4 +1,16 @@
-OPEN: Port CameraVolumetricShader against a shimmed reference build, and leave ChSensorManager m_num_keyframes as n/a?
+OPEN: Do two facts change the "n/a" of camera_volumetric_shader.cuh: SchlickPhase compiles, and a VDBVOL material reaches the shader?
+
+Facts:
+1. SchlickPhase (camera_volumetric_shader.cuh:22-26) stands outside `#ifdef USE_SENSOR_NVDB`, so it compiles in every build and needs no shim. Its only call (:159) is inside the block that does not compile. The general rule in LEAD.md says to port when only one of its two facts is true.
+2. camera_shader.cuh:78-85 calls CameraVolumetricShader for a material with `BSDFType::VDBVOL` on any object, not only on a volume. In the default build the body is empty, so the C++ leaves the payload of the ray at its defaults. The ray-traced material of the port (`rays::Reflectance`) has no such case.
+
+Present decision: all six rows are "n/a", as ordered, and the reason of each row states what is true for it.
+
+What an answer changes: for 1, one function with a table of 20 values from the compiled header. For 2, one case of `Reflectance` on the CPU and in rays.wgsl, with a scene of optix-camera.sh. Both are small and need no NanoVDB. A later lane can do them.
+
+---
+
+ANSWERED: Port CameraVolumetricShader against a shimmed reference build, and leave ChSensorManager m_num_keyframes as n/a?
 
 Facts, CameraVolumetricShader (src/chrono_sensor/optix/shaders/camera_volumetric_shader.cuh:39):
 - Its body is under USE_SENSOR_NVDB and needs the NanoVDB headers, which are not in this repository.
