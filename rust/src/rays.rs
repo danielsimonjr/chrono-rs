@@ -23,7 +23,8 @@ pub use camera::{
 };
 pub use light::Light;
 pub use material::{
-    BsdfType, Hapke, Material, Reflectance, TextureFiles, TextureMap, Textures, MAX_TEXTURE_NAME,
+    schlick_phase, BsdfType, Hapke, Material, Reflectance, TextureFiles, TextureMap, Textures,
+    MAX_TEXTURE_NAME,
 };
 pub use mesh::Mesh;
 pub use random::Random;
