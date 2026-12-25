@@ -560,6 +560,9 @@ pub extern "C" fn multicore_system_set_active_box(smooth: bool) -> bool {
     .is_some()
 }
 
+// The points (x, y) of one curve.
+type Curve = Vec<[f64; 2]>;
+
 // A shaft load from DATA by `kind` (see multicore_system_add_shaft_load).
 fn shaft_load_record(kind: u32, first: usize, second: usize) -> Option<ShaftLoad> {
     let shaft = |v: f64| code(v, MAX_SHAFTS);
@@ -567,11 +570,11 @@ fn shaft_load_record(kind: u32, first: usize, second: usize) -> Option<ShaftLoad
         return None;
     }
     // The curves after `head` values.
-    let curves = |d: &[f64], head: usize| -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>)> {
+    let curves = |d: &[f64], head: usize| -> Option<(Curve, Curve)> {
         if d.len() != head + 2 * (first + second) {
             return None;
         }
-        let mut all: Vec<[f64; 2]> = d[head..].chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+        let mut all: Curve = d[head..].as_chunks::<2>().0.to_vec();
         let rest = all.split_off(first);
         Some((all, rest))
     };
