@@ -188,6 +188,15 @@ fn refused_blocks_leave_the_mesh_unchanged() {
     }
     load(&mut mesh, &other).unwrap();
     assert_ne!(mesh.state(), state.0);
+    // The Jacobian of the enhanced strain is symmetric in every compiled block. Different values show that a loaded block
+    // is saved in the same order.
+    let first = shell + 12;
+    assert_eq!(other[first - 2..first], [5., 5.]);
+    for (i, value) in other[first..first + 25].iter_mut().enumerate() {
+        *value = 1. + i as f64;
+    }
+    load(&mut mesh, &other).unwrap();
+    assert_eq!(saved(&mesh)[first..first + 25], other[first..first + 25]);
     let entries = vec![CheckpointEntry::Bytes(vec![1])];
     let mut reader = CheckpointReader::new(entries);
     assert!(mesh.load_internal_state(&mut reader).is_err());
