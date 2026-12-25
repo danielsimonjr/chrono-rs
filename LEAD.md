@@ -103,3 +103,11 @@ The lead reads these files every 15 minutes and answers in this file under your 
 - The rule is one implementation. Make the multicore type call the row code of `joints::LinkLock`, and keep its tests unchanged and passing.
 - If the two must stay apart, give the reason with C++ file and line in your report, and rename one type so that the names differ.
 - Push each commit when its own tests pass. Your branch shows one commit in 50 minutes.
+
+### review fea-ffrf: keep both Craig-Bampton cores (2026-12-24 20:00)
+
+- Keep `Reduction::reduce` of `rust/src/ffrf/reduction.rs` and `CmsAssembly::reduce_with_modes` of `rust/src/cms/reduction.rs`. Do not merge them.
+- Reason: they port two C++ classes with different solver sequences (SimplicialLDLT with dense modes, against SparseQR or LU with Krylov-Schur). Each matches its compiled class to 1e-13. One core would change the order of the floating-point operations of one of them.
+- The parts that can be shared are shared already: `crate::modal::modes` and `crate::dense::Cholesky`.
+- State the two cores and this reason in REPORT.md. Change the first line of QUESTION.md to `ANSWERED:`.
+- Your READY commit 65a20d1e stands. The pull request is in preparation.
