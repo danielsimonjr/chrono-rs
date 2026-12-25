@@ -20958,8 +20958,9 @@ export async function createNodeField(source) {
         // local coordinates over fields, nodes, components), or { coefficients:
         // [[k, r, m], ...] } per field and unit of volume, integrated over the
         // element. nodes: [{ position, data: [{ fixed, state, stateDt }, ...] per
-        // field }], elements: lists of 4 or 8 node indices, krm: tangent blocks
-        // (ChElementDataKRM). pointStates are the kinds of the states that the
+        // field }], elements: lists of 4 or 8 node indices, orders: the quadrature
+        // order per element (0 or left out for the default, 1 of a tetrahedron and
+        // 2 of a hexahedron), krm: tangent blocks (ChElementDataKRM). pointStates are the kinds of the states that the
         // material keeps at each quadrature point, states their data { fixed,
         // mass, state, stateDt, load, acceleration } per element, point and state,
         // zero when left out. offsets [x, w] of the model and fieldOffsets per
@@ -20972,13 +20973,13 @@ export async function createNodeField(source) {
         // positive mass), per element { points, nodes, lumpedMass, krm: { variables,
         // matrix } or null }, toDescriptor and fromDescriptor, and scattered, the
         // time and point states after IntStateScatter(x2, w) with a.
-        genericModel({ fields, pointStates = [], krm = false, law, nodes, elements, states = [], offsets = [0, 0], fieldOffsets }) {
+        genericModel({ fields, pointStates = [], krm = false, law, nodes, elements, orders = [], states = [], offsets = [0, 0], fieldOffsets }) {
             const code = k => {
                 const [name, n] = Array.isArray(k) ? k : [k, 0];
                 check(Object.hasOwn(kinds, name) && Number.isInteger(n), "kind");
                 return { code: kinds[name], n, size: name === "generic" ? n : name === "vector" || name === "displacement" ? 3 : 1 };
             };
-            check([fields, pointStates, nodes, elements, states].every(Array.isArray) && typeof krm === "boolean", "model");
+            check([fields, pointStates, nodes, elements, orders, states].every(Array.isArray) && typeof krm === "boolean", "model");
             const all = fields.map(code), points = pointStates.map(code);
             const vector = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite), "values"), v);
             const some = (v, n) => v === undefined ? new Array(n).fill(0) : vector(v, n);
@@ -20996,12 +20997,18 @@ export async function createNodeField(source) {
             head.push(elements.length);
             elements.forEach((e, i) => {
                 check(e?.length === 4 || e?.length === 8, "element");
-                head.push(e.length, ...e);
+                head.push(e.length, ...e, orders[i] ?? 0);
                 const size = (e.length * width) ** 2;
                 if (law?.matrices) for (const m of ["K", "R", "M"]) for (const v of vector(law.matrices[i]?.[m], size)) head.push(v);
             });
             if (!law?.matrices) all.forEach((_, f) => head.push(...vector(law?.coefficients?.[f], 3)));
-            const expected = points.length * elements.reduce((sum, e) => sum + (e.length === 8 ? 8 : 1), 0);
+            // The quadrature points of an element; the rules of a tetrahedron end at order 5.
+            const count = (e, order) => e.length === 8 ? (order || 2) ** 3 : [1, 1, 4, 5, 11, 15][order];
+            check(orders.length <= elements.length && elements.every((e, i) => {
+                const order = orders[i] ?? 0;
+                return Number.isInteger(order) && order >= 0 && order <= (e.length === 8 ? 10 : 5);
+            }), "orders");
+            const expected = points.length * elements.reduce((sum, e, i) => sum + count(e, orders[i] ?? 0), 0);
             check(states.length === 0 || states.length === expected, "states");
             for (let i = 0; i < expected; ++i) {
                 const s = states[i] ?? {}, k = points[i % points.length];
@@ -21431,7 +21438,7 @@ export async function createFieldFrameLink(source) {
 //   model: "deformation" (default), "thermal", "thermoDeformation" with expansion (1/K) and rest (K), or "generic", a
 //     temperature and a displacement field with pointStates, per element and point {temperature, pos};
 //   nodes: at most 4,000 {reference, pos, vel, temperature} (m, m/s, K); elements: at most 2,000 arrays of 4 or 8 node
-//     indices; order: the quadrature order of the hexahedra of the first three models, 0 for the default;
+//     indices; order: the quadrature order of the hexahedra, 0 for the default;
 //   extractPosition: ExtractPos as position extractor; color: [r, g, b]; colormap: a name of colormapTypes or null;
 //   properties: at most 8 {extract, of, min, max}: extract is a name of fieldExtractors, of null or a name of
 //     fieldWrappers, which turns a vector or tensor into a scalar. A colormap shows the last property.
@@ -21475,7 +21482,7 @@ export async function createFieldDrawer(source) {
         }
         values.push(order, expansion, rest);
         for (const points of pointStates) {
-            check(Array.isArray(points) && points.length <= 8, "pointStates");
+            check(Array.isArray(points) && points.length <= 1000, "pointStates");
             for (const p of points) values.push(p?.temperature, ...vec(p?.pos));
         }
         values.push(extractPosition ? 1 : 0, shrink, map, ...vec(color), properties.length);

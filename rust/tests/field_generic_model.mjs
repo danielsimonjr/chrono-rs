@@ -40,25 +40,26 @@ function read(row) {
     const width = fields.reduce((sum, k) => sum + k.n, 0);
     const nodes = list(() => ({ position: take(3),
         data: fields.map(k => ({ fixed: one() === 1, state: take(k.n), stateDt: take(k.n) })) }));
-    const matrices = [];
+    const matrices = [], orders = [];
     const elements = list(() => {
         const ids = take(one()), size = (ids.length * width) ** 2;
+        orders.push(one());
         if (law === 1) matrices.push({ K: take(size), R: take(size), M: take(size) });
         return ids;
     });
     const coefficients = law === 2 ? fields.map(() => take(3)) : null;
-    const states = elements.flatMap(e => Array.from({ length: e.length === 8 ? 8 : 1 }, () => points.map(k => ({
+    const states = elements.flatMap((e, i) => Array.from({ length: e.length === 8 ? orders[i] ** 3 : 1 }, () => points.map(k => ({
         fixed: one() === 1, mass: one(), state: take(k.n), stateDt: take(k.n), load: take(k.n), acceleration: take(k.n) }))).flat());
     const fieldOffsets = fields.map(() => take(2)), offsets = take(2);
     const [time, c] = take(2), factors = take(3), [nx, nv] = take(2);
     const vectors = { x: take(nx), x2: take(nx), v: take(nv), w: take(nv), a: take(nv), dv: take(nv) };
     assert.equal(at, row.length);
-    return { model: { fields: fields.map(spec), pointStates: points.map(spec), krm, nodes, elements, states, offsets, fieldOffsets,
+    return { model: { fields: fields.map(spec), pointStates: points.map(spec), krm, nodes, elements, orders, states, offsets, fieldOffsets,
         law: law === 1 ? { matrices } : { coefficients } }, call: { time, c, factors, scatterTime: time + 1, ...vectors } };
 }
 
 const cases = all.filter(r => r[0] === 1);
-assert.equal(cases.length, 4);
+assert.equal(cases.length, 5);
 for (const row of cases) {
     const id = row[1], { model, call } = read(row);
     const rows = kind => all.filter(r => r[0] === kind && r[1] === id).map(r => r.slice(2));
@@ -95,6 +96,7 @@ bad({ states: model.states.slice(1) });
 bad({ law: { coefficients: [[1, 1, 1]] } });
 bad({ law: { coefficients: [[1, 1, 1], [1, NaN, 1]] } });
 bad({ offsets: [3, 1e9] });
+for (const orders of [[3], [11], [-1], [1.5], [2, 2]]) bad({ orders });
 for (const change of [{ x: call.x.slice(1) }, { v: call.v.slice(1) }, { time: NaN }, { factors: [1, 0] }, { x: call.x.slice(-3), x2: call.x.slice(-3) }])
     assert.throws(() => good.evaluate({ ...call, ...change }));
 // A law without mass gives no lumped mass and no error.
@@ -114,6 +116,12 @@ const filled = n => genericModel({ fields: ["scalar"], pointStates: ["displaceme
 const long = n => ({ x: Array(8 + 40 * n).fill(1), v: Array(8 + 40 * n).fill(1) });
 assert.equal(filled(1365).evaluate(long(1365)).numCoordsPosLevel, 54600);
 assert.throws(() => filled(1366).evaluate(long(1366)));
+// The most quadrature points: 32 hexahedra of order 10 hold 32,000 of 32,768.
+const fine = n => genericModel({ fields: ["scalar"], law: { coefficients: [[1, 1, 1]] }, nodes: cube.map(position => ({ position })),
+    elements: Array(n).fill([0, 1, 2, 3, 4, 5, 6, 7]), orders: Array(n).fill(10), fieldOffsets: [[0, 0]] });
+const eight = { x: Array(8).fill(1), v: Array(8).fill(1) };
+assert.equal(fine(32).evaluate(eight).elements.length, 32);
+assert.throws(() => fine(33).evaluate(eight));
 assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`field-generic-model: ${compared} values compared through WebAssembly, largest relative error ${worst}, `
     + `${memory.buffer.byteLength >> 20} MiB after the largest models`);

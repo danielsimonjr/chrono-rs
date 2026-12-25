@@ -27,7 +27,7 @@ const MAX_INPUT: usize = 1 << 20;
 /// [MAX_NODES]) and per node its reference, position and speed (m, m/s) and
 /// temperature (K); the element count (at most [MAX_ELEMENTS]) and each
 /// element as its node count (4 or 8) and node indices; the quadrature
-/// order of the hexahedra (0 for the default) of models 1 to 3; the
+/// order of the hexahedra (0 for the default); the
 /// expansion coefficient and rest temperature of model 3; for model 4 per
 /// element and point its temperature and position; 1 for
 /// AddPositionExtractor(ExtractPos()); the shrink factor of
@@ -149,7 +149,10 @@ fn answer(model: u32, glyphs: bool, quirks: bool, values: &[f64]) -> Option<Vec<
                 d.set_state_dt(&[n.vel.x, n.vel.y, n.vel.z]).ok()?;
             }
             for ids in &elements {
-                m.add_element(ids).ok()?;
+                let id = m.add_element(ids).ok()?;
+                if ids.len() == 8 {
+                    m.set_quadrature_order(id, order).ok()?;
+                }
             }
             m.setup_initial();
             for id in 0..e {

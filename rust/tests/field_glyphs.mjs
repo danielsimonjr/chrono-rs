@@ -90,6 +90,10 @@ assert.equal(drawer.glyphs({ ...base, properties: [{ extract: "stressCauchy", of
 const generic = { ...base, model: "generic", pointStates: [states.slice(0, 1), states.slice(1)], properties: [{ extract: "pointTemperature" }] };
 assert.deepEqual(drawer.glyphs(generic).values[0], states.map(s => s.temperature));
 assert.deepEqual(drawer.glyphs({ ...generic, compiledQuirks: true }).values[0], states.map(() => 0));
+const third = Array.from({ length: 27 }, (_, i) => ({ temperature: 300 + i, pos: [i, 0, 0] }));
+const fine = drawer.glyphs({ ...generic, order: 3, pointStates: [states.slice(0, 1), third] });
+assert.deepEqual(fine.values[0], [states[0], ...third].map(s => s.temperature));
+assert.throws(() => drawer.glyphs({ ...generic, order: 3 }));
 const tensor = { ...base, properties: [{ extract: "greenLagrangeStrain" }], colormap: "PLASMA", color: [0, 0, 0] };
 assert.ok(drawer.glyphs(tensor).colors.every(c => c.some(x => x > 0)));
 assert.ok(drawer.glyphs({ ...tensor, compiledQuirks: true }).colors.flat().every(x => x === 0));

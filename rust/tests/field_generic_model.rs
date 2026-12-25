@@ -96,15 +96,16 @@ fn read(row: &[f64]) -> Case {
         })
         .collect();
     let mut matrices = Vec::new();
-    let elements: Vec<Vec<usize>> = (0..r.index())
+    let elements: Vec<(Vec<usize>, usize)> = (0..r.index())
         .map(|_| {
             let n = r.index();
             let ids = r.take(n).iter().map(|&v| v as usize).collect();
+            let order = r.index();
             if law == 1 {
                 let size = (n * width).pow(2);
                 matrices.push(std::array::from_fn(|_| r.take(size).to_vec()));
             }
-            ids
+            (ids, order)
         })
         .collect();
     let law = if law == 1 {
@@ -123,8 +124,10 @@ fn read(row: &[f64]) -> Case {
             d.set_fixed(*fixed);
         }
     }
-    for (i, ids) in elements.iter().enumerate() {
+    for (i, (ids, order)) in elements.iter().enumerate() {
         assert_eq!(m.add_element(ids), Ok(i));
+        m.set_quadrature_order(i, Some(*order)).unwrap();
+        assert_eq!(m.quadrature_order(i), Some(*order));
     }
     m.setup_initial();
     for id in 0..elements.len() {
@@ -298,7 +301,7 @@ fn model_calls_match_compiled_models() {
             assert!(data.element_data.krm().is_none());
         }
     }
-    assert_eq!(cases, 4);
+    assert_eq!(cases, 5);
     println!("largest relative error {worst:e}");
 }
 
@@ -413,4 +416,66 @@ fn bad_calls_leave_model_and_vectors_unchanged() {
     assert!(m.remove_element(inverted));
     m.load_krm_matrices(2., 0., 0.).unwrap();
     assert_eq!(block(&m)[0], 2. * loaded[0]);
+}
+
+// SetQuadratureOrder: the point states follow the order, a refused order
+// changes nothing, and the limits of the points hold at their last value.
+#[test]
+fn quadrature_order_sizes_the_point_states() {
+    let kinds = [FieldKind::Scalar];
+    let law = || Integrating(PointCoefficients(vec![[1., 0., 1.]]));
+    let mut m = GenericModel::new(&kinds, &kinds, false, law()).unwrap();
+    for k in 0..8 {
+        let (x, y, z) = ((k + 1) / 2 % 2, k / 2 % 2, k / 4);
+        m.add_node(Vec3::new(x as f64, y as f64, z as f64)).unwrap();
+    }
+    let hexahedron = [0, 1, 2, 3, 4, 5, 6, 7];
+    m.add_element(&hexahedron).unwrap();
+    m.add_element(&hexahedron).unwrap();
+    m.set_quadrature_order(0, Some(3)).unwrap();
+    let sizes =
+        |m: &GenericModel<_>| [0, 1].map(|i| m.data_per_element(i).unwrap().matpoints_data.len());
+    assert_eq!(sizes(&m), [27, 8]);
+    m.setup_initial();
+    m.setup();
+    assert_eq!((sizes(&m), m.num_coords_vel_level()), ([27, 8], 35));
+    m.point_states_mut(1, 7).unwrap()[0]
+        .set_state(&[4.])
+        .unwrap();
+    for order in [0, 11] {
+        assert_eq!(
+            m.set_quadrature_order(0, Some(order)),
+            Err(Error::InvalidInput)
+        );
+    }
+    assert_eq!(m.set_quadrature_order(2, None), Err(Error::InvalidInput));
+    // The same order keeps the states, a new one starts without them.
+    m.set_quadrature_order(1, Some(2)).unwrap();
+    assert_eq!(m.point_states().last().unwrap().state(), [4.]);
+    m.set_quadrature_order(1, Some(1)).unwrap();
+    m.setup();
+    assert_eq!((sizes(&m), m.num_coords_vel_level()), ([27, 1], 28));
+    assert_eq!(m.point_states().last().unwrap().state(), [0.]);
+    m.set_quadrature_order(0, None).unwrap();
+    assert_eq!((sizes(&m), m.quadrature_order(0)), ([8, 1], Some(2)));
+    assert!(m.remove_element(0));
+    assert_eq!(m.quadrature_order(0), None);
+
+    // 32 hexahedra of order 10 hold 32,000 of 32,768 points, one more is refused.
+    for _ in 0..32 {
+        let id = m.add_element(&hexahedron).unwrap();
+        m.set_quadrature_order(id, Some(10)).unwrap();
+    }
+    let id = m.add_element(&hexahedron).unwrap();
+    assert_eq!(
+        m.set_quadrature_order(id, Some(10)),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(m.quadrature_order(id), Some(2));
+    m.set_quadrature_order(id, Some(9)).unwrap();
+    // 32,000 + 729 + 1 points: 38 are left, four hexahedra of 8 take 32.
+    for _ in 0..4 {
+        m.add_element(&hexahedron).unwrap();
+    }
+    assert_eq!(m.add_element(&hexahedron), Err(Error::InvalidInput));
 }

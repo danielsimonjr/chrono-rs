@@ -9212,7 +9212,9 @@ return nothing (ChFEModelThermoDeformation.h:505 and :515); with
 src/chrono/fea/multiphysics/ChFEModel.h: a model on up to eight `NodeField`s
 with an element law of the caller. An `ElementLaw` gives the internal loads
 and K, R and M of one element (ChFEModelGeneric); `Integrating` makes one
-from a `PointLaw` with the quadrature loop of ChFEModelIntegrating.
+from a `PointLaw` with the quadrature loop of ChFEModelIntegrating, of the
+order that `set_quadrature_order` gives an element; a new order sizes the
+point states again, where the class reads past the end of its point data.
 `ElementMatrices` and `PointCoefficients` are the linear laws of the two
 kinds. The states that a material keeps at its points are degrees of freedom
 of the model: `setup` numbers the free ones, and the IntState, IntLoad and
@@ -9224,7 +9226,7 @@ positive is refused, where a release build of the class divides by zero. A
 call that is refused leaves the model and the vectors as they were. In
 JavaScript, `genericModel` of `createNodeField` builds such a model with a
 linear law and `evaluate` answers all of these calls. The
-[field-generic-model](PARITY.md) replay matches four compiled models within
+[field-generic-model](PARITY.md) replay matches five compiled models within
 1e-14, natively and through WebAssembly.
 
 ### Field node joined to a body

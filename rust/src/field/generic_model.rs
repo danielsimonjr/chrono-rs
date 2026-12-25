@@ -31,6 +31,8 @@ pub const MAX_NODE_COORDS: usize = 32;
 pub const MAX_POINT_STATES: usize = 8;
 /// Most states at the points of all elements together.
 pub const MAX_STATES: usize = 1 << 15;
+/// Most quadrature points of all elements together.
+pub const MAX_POINTS: usize = 1 << 15;
 /// Most matrix coefficients of all [ElementData::Krm] together, 8 MiB.
 pub const MAX_KRM_VALUES: usize = 1 << 20;
 
@@ -88,6 +90,8 @@ pub struct ElementView<'a> {
     pub id: usize,
     pub shape: &'a FieldElement,
     pub data: &'a DataPerElement,
+    /// GetQuadratureOrder of the element.
+    pub order: usize,
     fields: &'a [NodeField],
 }
 
@@ -169,13 +173,13 @@ pub trait PointLaw {
 }
 
 /// ChFEModelIntegrating: the element law that sums a point law over the
-/// quadrature points of the default order.
+/// quadrature points of the order of the element.
 #[derive(Clone, Debug)]
 pub struct Integrating<P>(pub P);
 
-fn quadrature(shape: &FieldElement) -> Option<Vec<QuadraturePoint>> {
-    let points = shape.points(shape.default_order()).ok()?;
-    let rule = shape.quadrature(shape.default_order())?;
+fn quadrature(e: &ElementView) -> Option<Vec<QuadraturePoint>> {
+    let points = e.shape.points(e.order).ok()?;
+    let rule = e.shape.quadrature(e.order)?;
     let all = points.into_iter().zip(rule).enumerate();
     Some(
         all.map(|(index, (p, (_, eta)))| QuadraturePoint {
@@ -191,12 +195,11 @@ fn quadrature(shape: &FieldElement) -> Option<Vec<QuadraturePoint>> {
 
 impl<P: PointLaw> ElementLaw for Integrating<P> {
     fn internal_loads(&self, e: &ElementView, fi: &mut [f64]) -> bool {
-        quadrature(e.shape)
-            .is_some_and(|points| points.iter().all(|p| self.0.internal_loads(e, p, fi)))
+        quadrature(e).is_some_and(|points| points.iter().all(|p| self.0.internal_loads(e, p, fi)))
     }
 
     fn krm_matrices(&self, e: &ElementView, h: &mut [f64], kf: f64, rf: f64, mf: f64) -> bool {
-        quadrature(e.shape).is_some_and(|points| {
+        quadrature(e).is_some_and(|points| {
             points.iter().all(|p| {
                 let factors = [kf * p.s, rf * p.s, mf * p.s];
                 self.0.krm_matrices(e, p, h, factors)
@@ -309,6 +312,9 @@ pub struct GenericModel<L> {
     point_kinds: Vec<FieldKind>,
     with_krm: bool,
     elements: Vec<Option<(FieldElement, DataPerElement)>>,
+    // The quadrature order and the number of points of every element id.
+    orders: Vec<(usize, usize)>,
+    points: usize,
     krm_values: usize,
     states: usize,
     offset_x: usize,
@@ -358,6 +364,8 @@ impl<L: ElementLaw> GenericModel<L> {
             point_kinds: point_kinds.to_vec(),
             with_krm,
             elements: Vec::new(),
+            orders: Vec::new(),
+            points: 0,
             krm_values: 0,
             states: 0,
             offset_x: 0,
@@ -399,6 +407,7 @@ impl<L: ElementLaw> GenericModel<L> {
         let krm = if self.with_krm { size * size } else { 0 };
         let states = points * self.point_kinds.len();
         if self.elements.len() >= MAX_ELEMENTS
+            || self.points + points > MAX_POINTS
             || self.krm_values + krm > MAX_KRM_VALUES
             || self.states + states > MAX_STATES
         {
@@ -407,9 +416,42 @@ impl<L: ElementLaw> GenericModel<L> {
         let mut data = DataPerElement::new(points, nodes.len());
         data.nodes.copy_from_slice(nodes);
         self.elements.push(Some((shape, data)));
+        self.orders.push((shape.default_order(), points));
+        self.points += points;
         self.krm_values += krm;
         self.states += states;
         Ok(self.elements.len() - 1)
+    }
+
+    /// SetQuadratureOrder of one element; `None` restores the default. When
+    /// the order changes, the points of the element start with new states,
+    /// which take their offsets at the next [GenericModel::setup]. The class
+    /// sizes the point data once (ChFEModel.h:262 and 292), so a higher
+    /// order set after SetupInitial reads past their end; here they follow
+    /// the order.
+    pub fn set_quadrature_order(&mut self, id: usize, order: Option<usize>) -> Result<(), Error> {
+        let element = self.elements.get_mut(id).and_then(Option::as_mut);
+        let (shape, data) = element.ok_or(Error::InvalidInput)?;
+        let order = order.unwrap_or(shape.default_order());
+        let points = shape.point_count(order).map_err(|_| Error::InvalidInput)?;
+        let (old, before) = self.orders[id];
+        let total = self.points - before + points;
+        let states =
+            self.states - before * self.point_kinds.len() + points * self.point_kinds.len();
+        if total > MAX_POINTS || states > MAX_STATES {
+            return Err(Error::InvalidInput);
+        }
+        if order != old {
+            // Empty before SetupInitial, and no point data at all after it
+            // for a material without states.
+            if let Some(first) = data.matpoints_data.first() {
+                let new = first.iter().filter_map(|d| FieldData::new(d.kind()));
+                data.matpoints_data = vec![new.collect(); points];
+            }
+        }
+        self.orders[id] = (order, points);
+        (self.points, self.states) = (total, states);
+        Ok(())
     }
 
     /// GetField, to read or set the node data and the field offsets.
@@ -494,12 +536,11 @@ impl<L: ElementLaw> GenericModel<L> {
         };
         let coords = self.num_per_node_coords_vel_level();
         let nodes = self.positions.len();
-        for (shape, data) in self.elements.iter_mut().flatten() {
-            let points = if states.is_empty() {
-                0
-            } else {
-                shape.point_count(shape.default_order()).unwrap_or_default()
+        for (element, &(_, points)) in self.elements.iter_mut().zip(&self.orders) {
+            let Some((shape, data)) = element else {
+                continue;
             };
+            let points = if states.is_empty() { 0 } else { points };
             data.matpoints_data = vec![states.clone(); points];
             if self.with_krm {
                 let size = data.nodes.len() * coords;
@@ -670,6 +711,7 @@ impl<L: ElementLaw> GenericModel<L> {
             id,
             shape,
             data,
+            order: self.orders.get(id)?.0,
             fields: &self.fields,
         })
     }
@@ -882,14 +924,20 @@ impl<L: ElementLaw> FieldModel for GenericModel<L> {
         Some((shape, &data.nodes))
     }
 
+    fn quadrature_order(&self, id: usize) -> Option<usize> {
+        self.elements.get(id)?.as_ref()?;
+        self.orders.get(id).map(|o| o.0)
+    }
+
     fn remove_element(&mut self, id: usize) -> bool {
         let coords = self.num_per_node_coords_vel_level();
-        let Some((shape, data)) = self.elements.get_mut(id).and_then(Option::take) else {
+        let Some((_, data)) = self.elements.get_mut(id).and_then(Option::take) else {
             return false;
         };
         let size = data.nodes.len() * coords;
         self.krm_values -= if self.with_krm { size * size } else { 0 };
-        let points = shape.point_count(shape.default_order()).unwrap_or_default();
+        let points = self.orders[id].1;
+        self.points -= points;
         self.states -= points * self.point_kinds.len();
         true
     }

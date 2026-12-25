@@ -2,6 +2,7 @@
 //! ChFEModelGeneric or ChFEModelIntegrating model and answers its state,
 //! load and descriptor calls.
 use super::field_nodes::{input, kind, publish, take_index, take_vec3};
+use crate::field::deformation::MAX_HEXAHEDRON_ORDER;
 use crate::field::fe_model::FieldModel;
 use crate::field::generic_model::{
     ElementLaw, ElementMatrices, ElementView, GenericModel, Integrating, PointCoefficients,
@@ -62,7 +63,7 @@ fn read_state(it: &mut Input, d: &mut FieldData) -> Option<()> {
 /// the law (1 element matrices, 2 point coefficients); the node count and
 /// per node its position in m and per field the fixed flag, State and
 /// StateDt; the element count and per element the node count (4 or 8), the
-/// node indices and for law 1 the row-major K, R and M; for law 2 k, r and
+/// node indices, its quadrature order (0 for the default) and for law 1 the row-major K, R and M; for law 2 k, r and
 /// m per field; per element, point and state the fixed flag, the mass,
 /// State, StateDt, Load and an acceleration (the mass and acceleration
 /// count for a displacement only); per field its offsets x and w; the
@@ -121,7 +122,12 @@ fn answer(values: Vec<f64>) -> Option<Vec<f64>> {
     for _ in 0..e {
         let count = take_index(&mut it, 8)?;
         let ids = (0..count).map(|_| take_index(&mut it, n.checked_sub(1)?));
-        elements.push(ids.collect::<Option<Vec<_>>>()?);
+        let ids = ids.collect::<Option<Vec<_>>>()?;
+        let order = match take_index(&mut it, MAX_HEXAHEDRON_ORDER)? {
+            0 => None,
+            order => Some(order),
+        };
+        elements.push((ids, order));
         if law == 1 {
             let size = (count * coords).pow(2);
             let mut one = || take(&mut it, size).map(<[f64]>::to_vec);
@@ -144,8 +150,9 @@ fn answer(values: Vec<f64>) -> Option<Vec<f64>> {
             *m.node_data_mut(f, i)? = d;
         }
     }
-    for ids in &elements {
-        m.add_element(ids).ok()?;
+    for (ids, order) in &elements {
+        let id = m.add_element(ids).ok()?;
+        m.set_quadrature_order(id, *order).ok()?;
     }
     m.setup_initial();
     for id in 0..e {

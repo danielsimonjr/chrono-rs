@@ -8,7 +8,7 @@
 #     per state, 1 when the element data is ChElementDataKRM, law (1 for
 #     element matrices, 2 for point coefficients), nodes, per node its
 #     position and per field fixed, State, StateDt; elements, per element
-#     node count, node indices, for law 1 the row-major K, R and M; for law
+#     node count, node indices, quadrature order, for law 1 the row-major K, R and M; for law
 #     2 per field k, r, m; per element, point and state fixed, mass, State,
 #     StateDt, Load and acceleration; per field the offsets x and w; the
 #     offsets of the model; time, c, the K, R and M factors, sizes nx and
@@ -224,7 +224,8 @@ static void set_nodes(ChFieldElementTetrahedron4& e, const Nodes& nodes, const s
 
 template <class M, class Element, class Fields>
 static void run(int id, Fields fields, std::vector<std::pair<int, int>> kinds, std::vector<std::pair<int, int>> states,
-                std::vector<ChVector3d> positions, std::vector<std::vector<int>> connectivity) {
+                std::vector<ChVector3d> positions, std::vector<std::vector<int>> connectivity,
+                std::vector<int> orders = {}) {
     typedef Open<M> Model;
     ChSystemNSC sys;
     auto model = std::make_shared<Model>(fields);
@@ -256,6 +257,8 @@ static void run(int id, Fields fields, std::vector<std::pair<int, int>> kinds, s
             model->GetField(f)->AddNode(n);
     for (size_t e = 0; e < elements.size(); ++e)
         set_nodes(*elements[e], nodes, connectivity[e]);
+    for (size_t e = 0; e < orders.size(); ++e)
+        elements[e]->SetQuadratureOrder(orders[e]);
 
     bool krm = model->ElementData(elements[0]).element_data.GetKRM() != nullptr;
     in.insert(in.end(), {krm ? 1. : 0., (double)Model::law_kind, (double)nodes.size()});
@@ -280,6 +283,7 @@ static void run(int id, Fields fields, std::vector<std::pair<int, int>> kinds, s
         in.push_back((double)connectivity[e].size());
         for (int n : connectivity[e])
             in.push_back(n);
+        in.push_back(elements[e]->GetQuadratureOrder());
         if (Model::law_kind == 1) {
             int size = per_node * (int)connectivity[e].size();
             for (int k = 0; k < 3; ++k) {
@@ -519,6 +523,10 @@ int main() {
     run<ByElement<ST, ChElementDataKRM>, ChFieldElementTetrahedron4>(
         4, std::make_tuple(chrono_types::make_shared<ChFieldScalar>(), chrono_types::make_shared<ChFieldTemperature>()),
         {{1, 1}, {3, 1}}, {{6, 3}, {6, 2}, {5, 3}}, tets, {{1, 2, 3, 0}, {1, 3, 2, 4}});
+    // Quadrature orders other than the default 2 of a hexahedron.
+    typedef std::tuple<ChFieldTemperature> T;
+    run<ByPoint<T, ChElementDataKRM>, ChFieldElementHexahedron8>(
+        5, std::make_tuple(chrono_types::make_shared<ChFieldTemperature>()), {{3, 1}}, {{6, 2}}, bar, {first, second}, {3, 1});
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$out/model.cpp" \

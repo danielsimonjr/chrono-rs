@@ -349,6 +349,13 @@ fn defaults_follow_the_documentation() {
     assert_eq!(scalars(&d.properties[0]), want);
     let d = glyphs(&g, std::slice::from_ref(&t), true);
     assert_eq!(scalars(&d.properties[0]), [0.; 9]);
+    // The points of a generic model follow the quadrature order of its element.
+    let mut fine = models.generic();
+    fine.set_quadrature_order(1, Some(3)).unwrap();
+    let stress = std::slice::from_ref(&mises);
+    let points = glyphs(&models.deformation(3), stress, false).points;
+    let d = glyphs(&fine, std::slice::from_ref(&t), false);
+    assert_eq!((d.points.len(), d.points), (28, points));
     // A scalar of the nodes is not read at the points.
     let both = [VisualExtractor::Node(NodeQuantity::Temperature), t];
     let d = glyphs(&g, &both, false);
