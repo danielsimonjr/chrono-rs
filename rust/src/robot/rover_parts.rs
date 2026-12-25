@@ -409,9 +409,9 @@ pub trait RoverModel {
     /// Places the wheels on a Soil Contact Model grid, as an `SCMTerrain` in the
     /// system of the rover. The soil loads act from the next step on, and
     /// [`Self::soil`] reads the grid. The active domains of the grid name the wheels by
-    /// their part index. `rays` selects the ray test of the collision meshes. The
-    /// shapes have no envelope, as in a system with smooth contacts
-    /// ([`Self::use_smooth_contacts`]). False, with nothing changed, when a
+    /// their part index. `rays` selects the ray test of the collision meshes, which
+    /// have the envelope of the system: 10 mm, and none after
+    /// [`Self::use_smooth_contacts`]. The grid takes the meshes as they are now. False, with nothing changed, when a
     /// wheel has no mesh or the grid does not take the meshes.
     fn set_soil(&mut self, mut grid: Grid, rays: SoilRays) -> bool {
         let rover = self.state_mut();
@@ -428,11 +428,12 @@ pub trait RoverModel {
                 .iter()
                 .map(|&p| to_com.transform_point(p))
                 .collect();
-            let build = match rays {
-                SoilRays::Bullet => Mesh::rounded,
-                SoilRays::Reference => Mesh::new,
+            let (faces, sweep) = (mesh.faces().to_vec(), body.mesh_sweep_radius);
+            let envelope = body.collision_envelope;
+            let swept = match rays {
+                SoilRays::Bullet => Mesh::rounded(vertices, faces, sweep, envelope),
+                SoilRays::Reference => Mesh::new(vertices, faces, sweep + envelope),
             };
-            let swept = build(vertices, mesh.faces().to_vec(), contact::SWEEP_RADIUS);
             let id = rover.first + index;
             if swept
                 .and_then(|m| grid.add_body(id, Some(m), None))

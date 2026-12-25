@@ -216,7 +216,8 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
         triangles.push([r.usize()?, r.usize()?, r.usize()?]);
     }
     if margin < 0. {
-        return Mesh::rounded(vertices, triangles, -margin);
+        let envelope = r.f64()?;
+        return Mesh::new(vertices, triangles, -margin)?.with_envelope(envelope);
     }
     Mesh::new(vertices, triangles, margin)
 }
@@ -388,7 +389,7 @@ impl Grid {
             }
             w.bool(collider.mesh.is_some())?;
             if let Some(mesh) = &collider.mesh {
-                // A negative margin is the radius of a rounded mesh.
+                // A negative margin is the radius of a rounded mesh, whose envelope follows the triangles.
                 let sign = if mesh.is_rounded() { -1. } else { 1. };
                 w.f64(sign * mesh.margin())?;
                 w.usize(mesh.vertices().len())?;
@@ -400,6 +401,9 @@ impl Grid {
                     w.usize(a)?;
                     w.usize(b)?;
                     w.usize(c)?;
+                }
+                if let Some(envelope) = mesh.envelope() {
+                    w.f64(envelope)?;
                 }
             }
         }
@@ -1214,13 +1218,13 @@ mod tests {
         g.add_body(9, Some(mesh), Some(material)).unwrap();
         g.add_body(1, None, None).unwrap();
         let corners = vec![Vec3::ZERO, Vec3::X, Vec3::Y];
-        let rounded = Mesh::rounded(corners, vec![[0, 1, 2]], 0.02).unwrap();
+        let rounded = Mesh::rounded(corners, vec![[0, 1, 2]], 0.015, 0.01).unwrap();
         g.add_body(3, Some(rounded), None).unwrap();
         let clean = save(&g).unwrap();
-        for (id, round, margin) in [(9, false, 0.01), (3, true, 0.02)] {
+        for (id, envelope, margin) in [(9, None, 0.01), (3, Some(0.01), 0.025)] {
             let restored = load(&clean).unwrap();
             let mesh = restored.colliders[&id].mesh.as_ref().unwrap();
-            assert_eq!((mesh.is_rounded(), mesh.margin()), (round, margin));
+            assert_eq!((mesh.envelope(), mesh.margin()), (envelope, margin));
         }
         g.state.cells[0].stress.pressure = 99.;
         g.state.cells[0].body = Some(9);

@@ -11,7 +11,7 @@ const files = { chassis: "chassis", wheel: "wheel", upperLeft: "L_up_sus", upper
     lowerRight: "R_bt_sus", uprightLeft: "L_steer", uprightRight: "R_steer" };
 const meshes = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([key, file]) =>
     [key, await readFile(new URL(`../../data/robot/viper/col/viper_${file}.obj`, import.meta.url), "utf8")])));
-const BOUNDS = [[4e-5, 2e-3, 0.24, 0.24, 4e-5], [1e-10, 1e-9, 1e-3, 1e-3, 1e-10]];
+const BOUNDS = [[1e-9, 1e-7, 1e-2, 2e-3, 2e-7], [1e-12, 1e-9, 1e-8, 1e-8, 1e-12]];
 const wheels = [1, 5, 9, 13];
 const about = (axis, a) => [Math.cos(a / 2), ...axis.map(x => x * Math.sin(a / 2))];
 const [w, x] = about([1, 0, 0], 0.004), [c, , y] = about([0, 1, 0], 0.003);
@@ -80,7 +80,7 @@ assert.equal(robot.soilNode(0, 0).level, 0.01);
 assert.ok(robot.soilLoad(1).force[2] > 0 && robot.soil().active > 0);
 assert.throws(() => robot.soilNode(151, 0), RangeError);
 
-// The largest grid, 2^17 nodes with heights and a soil map, all ray-cast. One more column is refused by the Wasm entry too.
+// The largest grid, 2^17 nodes with heights and a soil map, all ray-cast. One more column is refused.
 let memory;
 const instantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async (...args) => {

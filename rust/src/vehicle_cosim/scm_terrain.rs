@@ -172,7 +172,12 @@ impl Terrain for ScmTerrain {
                 .mesh
                 .take()
                 .map(|m| {
-                    Mesh::rounded(m.vertices().to_vec(), m.faces().to_vec(), self.proxy_radius)
+                    Mesh::rounded(
+                        m.vertices().to_vec(),
+                        m.faces().to_vec(),
+                        self.proxy_radius,
+                        0.,
+                    )
                 })
                 .map(|m| m.ok_or(CosimError::Invalid("unsupported proxy geometry")))
                 .transpose()?;

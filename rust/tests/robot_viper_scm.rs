@@ -17,13 +17,12 @@ const DELTA: f64 = 0.02;
 const WHEELS: [usize; 4] = [1, 5, 9, 13];
 /// Bounds of position in m, velocities in m/s and rad/s, soil force in N, soil torque in N m and node levels in m.
 ///
-/// Reference rays: velocities hold 1e-9 as in robot_viper_step.rs, and 40 steps of 1 ms turn that into 4e-11 m. The
-/// damping of 3e4 Pa s/m over 200 nodes of 4e-4 m^2 gives 2.4e3 N s/m and the elastic stiffness of 2e8 Pa/m 1.6e7 N/m,
-/// so the force holds 1e-3 N.
-const REFERENCE: [f64; 5] = [1e-10, 1e-9, 1e-3, 1e-3, 1e-10];
-/// Bullet returns the hit points in single precision: 1.5e-8 m at a height of 0.25 m, which are 3 Pa or 1.2e-3 N on
-/// one node and 0.24 N on 200 nodes at worst. On 5 kg wheels that is 0.05 m/s^2 for 40 ms, 2e-3 m/s and 4e-5 m.
-const BULLET: [f64; 5] = [4e-5, 2e-3, 0.24, 0.24, 4e-5];
+/// Reference rays: the solver of the joints stops at 1e-10 m/s, and the elastic stiffness of the soil under a wheel,
+/// 1.6e7 N/m, turns the 1e-16 m of the rounding into 2e-9 N.
+const REFERENCE: [f64; 5] = [1e-12, 1e-9, 1e-8, 1e-8, 1e-12];
+/// The convex cast of Bullet stops within 1e-7 m of a rounded mesh (`scm-rounded-rays.csv`), which is 20 Pa or 8e-3 N on
+/// one node. The five bounds hold for the wheels of 5 kg over 40 ms.
+const BULLET: [f64; 5] = [1e-9, 1e-7, 1e-2, 2e-3, 2e-7];
 
 macro_rules! data {
     ($file:literal) => {

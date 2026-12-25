@@ -16,7 +16,7 @@
 //! its initial 1.225 kg/m^3 while temperature and pressure change.
 //! `SetGroundAirDensity` ignores its argument and assigns `rho0 = rho`.
 //! Here the density is also constant, as compiled, and `set_ground_air_density`
-//! stores its argument as documented. The C++ never attaches the drag force to
+//! stores its argument as documented, or not with the compiled quirks. The C++ never attaches the drag force to
 //! the chassis (`Copter.h:258-261`), so its drag is computed and does not act;
 //! here it acts unless `set_compiled_quirks(true)`. Units are SI. Propeller speeds are in rad/s
 //! in the motors and in rev/s in the thrust law.

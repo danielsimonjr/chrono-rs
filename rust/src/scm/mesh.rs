@@ -15,7 +15,8 @@ const MAX_ELEMENTS: usize = 1 << 18;
 pub struct Mesh {
     surface: Arc<TriangleMesh>,
     margin: f64,
-    rounded: bool,
+    // The envelope of a rounded mesh in metres, None for a plain one.
+    envelope: Option<f64>,
 }
 
 impl Mesh {
@@ -32,20 +33,38 @@ impl Mesh {
         Some(Self {
             surface: Arc::new(TriangleMesh::new(vertices, triangles).ok()?),
             margin,
-            rounded: false,
+            envelope: None,
         })
     }
 
-    /// The mesh as a ray of Bullet meets it (`cbtChTriangleShape::rayTest`): each
-    /// face moved by `radius` toward the ray origin, a cylinder of `radius` around
-    /// each edge and a sphere at each vertex, with `radius` the swept-sphere radius of
-    /// the collision mesh plus the envelope of its model, in metres. [`Self::new`] gives
-    /// the hits of `EnableRaycastGpuReference`, which moves the hit of a face only.
-    /// The limits are those of [`Self::new`].
-    pub fn rounded(vertices: Vec<Vec3>, triangles: Vec<[usize; 3]>, radius: f64) -> Option<Self> {
-        Mesh::new(vertices, triangles, radius).map(|mesh| Mesh {
-            rounded: radius > 0.,
-            ..mesh
+    /// The mesh as `ChCollisionSystemBullet::RayHit` meets it: each face moved toward the ray
+    /// origin (`cbtChTriangleShape::rayTest`), a cylinder around each edge and a sphere at each
+    /// vertex, all with the radius `sweep + envelope`, and the hit moved back by `envelope` along the
+    /// normal of the part that it meets. `sweep` is the swept-sphere radius of the collision mesh
+    /// and `envelope` the envelope of its model, in metres. [`Self::new`] gives the hits of
+    /// `EnableRaycastGpuReference`, which moves the hit of a face only. The limits are those of
+    /// [`Self::new`]; without a radius the mesh is the plain one.
+    pub fn rounded(
+        vertices: Vec<Vec3>,
+        triangles: Vec<[usize; 3]>,
+        sweep: f64,
+        envelope: f64,
+    ) -> Option<Self> {
+        if !(sweep >= 0. && envelope >= 0.) {
+            return None;
+        }
+        let mesh = Mesh::new(vertices, triangles, sweep + envelope)?;
+        if mesh.margin > 0. {
+            return mesh.with_envelope(envelope);
+        }
+        Some(mesh)
+    }
+
+    /// The mesh as a rounded one with its margin as the radius, `envelope` of which is the envelope.
+    pub(super) fn with_envelope(self, envelope: f64) -> Option<Self> {
+        (self.margin > 0. && (0. ..=self.margin).contains(&envelope)).then_some(Mesh {
+            envelope: Some(envelope),
+            ..self
         })
     }
 
@@ -63,7 +82,12 @@ impl Mesh {
 
     /// True for a mesh of [`Self::rounded`] with a radius above zero.
     pub fn is_rounded(&self) -> bool {
-        self.rounded
+        self.envelope.is_some()
+    }
+
+    /// The envelope of a rounded mesh in metres, which is a part of [`Self::margin`]; None for a plain mesh.
+    pub fn envelope(&self) -> Option<f64> {
+        self.envelope
     }
 
     /// Emit each upward ray crossing as (node, raw Z, corrected Z). The grid
@@ -75,7 +99,7 @@ impl Mesh {
         remaining: &mut usize,
         mut emit: impl FnMut(usize, f64, f64),
     ) -> Option<()> {
-        if self.rounded {
+        if let Some(envelope) = self.envelope {
             let (vertices, faces) = (self.vertices(), self.triangles());
             let r = self.margin;
             let world = project(vertices, faces, r, frame, grid, remaining)?;
@@ -86,11 +110,12 @@ impl Mesh {
                     let row = y.checked_mul(grid.columns)?;
                     for x in xs.clone() {
                         let index = row.checked_add(x)?;
-                        if let Some(z) = rounded_entry(corners, r, grid.point(index)) {
-                            if !z.is_finite() {
+                        if let Some((z, slope)) = rounded_entry(corners, r, grid.point(index)) {
+                            let hit = z - envelope * slope;
+                            if !hit.is_finite() {
                                 return None;
                             }
-                            emit(index, z, z);
+                            emit(index, z, hit);
                         }
                     }
                 }
@@ -156,10 +181,15 @@ fn project(
 }
 
 /// Height at which an upward ray at the XY of `ray` enters the solid of all points
-/// within `r` of the triangle.
-fn rounded_entry(corners: [Vec3; 3], r: f64, ray: Vec3) -> Option<f64> {
+/// within `r` of the triangle, and the Z part of the unit outward normal there.
+fn rounded_entry(corners: [Vec3; 3], r: f64, ray: Vec3) -> Option<(f64, f64)> {
     let [a, b, c] = corners;
-    let mut best = f64::INFINITY;
+    let mut best = (f64::INFINITY, 0.);
+    let mut meet = |z: f64, slope: f64| {
+        if z < best.0 {
+            best = (z, slope);
+        }
+    };
     let (ab, ac) = (b - a, c - a);
     // The face below the triangle: the ray, moved back by r along the normal, crosses
     // the triangle itself.
@@ -173,7 +203,7 @@ fn rounded_entry(corners: [Vec3; 3], r: f64, ray: Vec3) -> Option<f64> {
         let u = (p.x * ac.y - p.y * ac.x) / signed;
         let v = (ab.x * p.y - ab.y * p.x) / signed;
         if u >= 0. && v >= 0. && u + v <= 1. {
-            best = a.z + u * ab.z + v * ac.z + n.z * r;
+            meet(a.z + u * ab.z + v * ac.z + n.z * r, n.z);
         }
     }
     for (p, q) in [(a, b), (b, c), (c, a)] {
@@ -187,15 +217,15 @@ fn rounded_entry(corners: [Vec3; 3], r: f64, ray: Vec3) -> Option<f64> {
             let s = (-bb - disc.sqrt()) / aa;
             let along = (w.dot(edge) + s * edge.z) / ee;
             if (0. ..=1.).contains(&along) {
-                best = best.min(p.z + s);
+                meet(p.z + s, (s - along * edge.z) / r);
             }
         }
         let height = r * r - w.dot(w);
         if height >= 0. {
-            best = best.min(p.z - height.sqrt());
+            meet(p.z - height.sqrt(), -height.sqrt() / r);
         }
     }
-    (best < f64::INFINITY).then_some(best)
+    (best.0 < f64::INFINITY).then_some(best)
 }
 
 // The body's rigid collision surface and an optional SCM-specific override
@@ -273,7 +303,9 @@ mod tests {
     fn rounded_mesh_has_faces_cylinders_and_spheres() {
         let r = 0.1;
         let v = [Vec3::Z, Vec3::new(3., 0., 1.), Vec3::new(0., 3., 1.)];
-        let entry = |v: [Vec3; 3], x: f64, y: f64| rounded_entry(v, r, Vec3::new(x, y, 0.));
+        let entry = |v: [Vec3; 3], x: f64, y: f64| {
+            rounded_entry(v, r, Vec3::new(x, y, 0.)).map(|hit| hit.0)
+        };
         for corners in [v, [v[0], v[2], v[1]]] {
             for (x, y, z) in [
                 (0.5, 0.5, 0.9),
@@ -293,8 +325,52 @@ mod tests {
         let upright = [Vec3::ZERO, Vec3::new(3., 0., 0.), Vec3::new(0., 0., 3.)];
         assert!((entry(upright, 1., 0.06).unwrap() + 0.08).abs() < 1e-15);
         // Without a radius the hits are those of the plain mesh.
-        let mesh = Mesh::rounded(v.to_vec(), vec![[0, 1, 2]], 0.).unwrap();
-        assert!(!mesh.is_rounded() && Mesh::rounded(v.to_vec(), vec![[0, 1, 2]], -r).is_none());
+        let mesh = Mesh::rounded(v.to_vec(), vec![[0, 1, 2]], 0., 0.).unwrap();
+        assert!(!mesh.is_rounded() && mesh.envelope().is_none());
+        for (sweep, envelope) in [(-r, r), (r, -r), (-r, 0.), (0., f64::NAN)] {
+            assert!(Mesh::rounded(v.to_vec(), vec![[0, 1, 2]], sweep, envelope).is_none());
+        }
+    }
+
+    // Rays of ChCollisionSystemBullet::RayHit at single triangles of a collision mesh, with and without an envelope. The
+    // convex cast of Bullet stops within 1e-7 m of the surface.
+    #[test]
+    fn rounded_hits_match_the_compiled_rays() {
+        const SWEEP: f64 = 0.005;
+        const CAST: f64 = 1e-7;
+        let mut mesh = None;
+        let (mut hits, mut rays, mut largest) = ([0; 2], 0, 0_f64);
+        for line in include_str!("../../tests/scm-rounded-rays.csv").lines() {
+            let v: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            if v[0] == 0. {
+                let corners: Vec<Vec3> = v[4..]
+                    .chunks(3)
+                    .map(|p| Vec3::new(p[0], p[1], p[2]))
+                    .collect();
+                mesh = Some(Mesh::rounded(corners, vec![[0, 1, 2]], SWEEP, v[3]).unwrap());
+                continue;
+            }
+            let mesh = mesh.as_ref().unwrap();
+            let grid = Grid::new(Vec3::new(v[1], v[2], 0.), 1, 1, 1., Soil::default()).unwrap();
+            let mut entry = (f64::INFINITY, 0.);
+            let mut remaining = MAX_TESTS;
+            mesh.rasterize(Frame::IDENTITY, &grid, &mut remaining, |_, raw, hit| {
+                if raw < entry.0 {
+                    entry = (raw, hit);
+                }
+            })
+            .unwrap();
+            rays += 1;
+            assert_eq!(entry.0.is_finite(), v[3] == 1., "{line}");
+            if v[3] == 1. {
+                let error = (entry.1 - v[4]).abs();
+                assert!(error < CAST, "{line}: {}", entry.1);
+                largest = largest.max(error);
+                hits[usize::from(mesh.envelope().unwrap() > 0.)] += 1;
+            }
+        }
+        assert!(hits[0] > 200 && hits[1] > 400, "{rays} rays, {hits:?} hits");
+        println!("{rays} rays, {hits:?} hits, largest {largest:e} m");
     }
 
     #[test]
