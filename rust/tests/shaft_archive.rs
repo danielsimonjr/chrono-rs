@@ -74,6 +74,15 @@ fn train() -> Train {
         compiled_quirks: false,
     };
     t.links.push(Link::elastic_gear(3, 7, teeth, &s).unwrap());
+    // The compiled variants have records of their own.
+    let compiled = ElasticGear {
+        compiled_quirks: true,
+        ..teeth
+    };
+    t.links
+        .push(Link::elastic_gear(4, 8, compiled, &s).unwrap());
+    t.links
+        .push(Link::freewheel_compiled(6, 5, false, 0.3, 0.02, &s).unwrap());
     let mut engine = Engine::new([10, 11]);
     assert!(engine.set_torque_curve(vec![[-10., 2.], [0., 6.], [10., 4.]]));
     assert!(engine.set_throttle(0.6));

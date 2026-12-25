@@ -1,6 +1,6 @@
 //! ChShaftsFreewheel against the compiled class (src/tests/rust/shaft-freewheel.sh): four ratchets that run free, engage
-//! on a tooth, drag the second shaft and run free again, and two that are set past their tooth and recover at 0.6 rad/s;
-//! every getter of the class at each sampled step.
+//! on a tooth, drag the second shaft and run free again, two that are set past their tooth and recover at 0.6 rad/s, and
+//! one that starts on a tooth that the compiled floor loses; every getter of the class at each sampled step.
 //! Tolerances: the train stops its projected sweeps at 1e-10 rad/s per step and the C++ PSOR at 1e-15, over 1200 steps of
 //! 1e-3 s: angles, speeds and angle queries take 1e-10 rad and the reactions (impulses over the step) 1e-7 N m. Tooth
 //! indices, flags, the step, the phase and the row count are exact.
@@ -24,16 +24,22 @@ fn case(id: usize) -> ([Shaft; 2], Link) {
         inertia,
         ..Shaft::default()
     });
-    shafts[0].speed = [1., -1., 1., 0.5, 1., -1.][id];
-    shafts[0].angle = if id == 3 { 0.3 } else { 0. };
+    shafts[0].speed = [1., -1., 1., 0.5, 1., -1., 0.][id];
+    shafts[0].angle = if matches!(id, 3 | 6) { 0.3 } else { 0. };
     let (forward, pitch, phase) = match id {
         0 => (true, ratcheting_step(24).unwrap(), 0.),
         1 => (false, ratcheting_step(16).unwrap(), 0.05),
         2 => (true, 0., 0.),
         3 => (true, 0.5, -0.2),
-        _ => (id == 4, ratcheting_step(24).unwrap(), 0.),
+        4 | 5 => (id == 4, ratcheting_step(24).unwrap(), 0.),
+        _ => (true, 0.1, 0.1),
     };
-    let link = Link::freewheel(0, 1, forward, pitch, phase, &shafts).unwrap();
+    let add = if id == 6 {
+        Link::freewheel_compiled
+    } else {
+        Link::freewheel
+    };
+    let link = add(0, 1, forward, pitch, phase, &shafts).unwrap();
     assert!(
         matches!(link, Link::Freewheel { forward: f, pitch: p, .. } if f == forward && p == pitch)
     );
@@ -43,9 +49,9 @@ fn case(id: usize) -> ([Shaft; 2], Link) {
 #[test]
 fn freewheel_follows_the_compiled_class() {
     let rows = rows();
-    assert_eq!(rows.len(), 6 * 122);
+    assert_eq!(rows.len(), 7 * 122);
     let mut worst = [0_f64; 2];
-    for id in 0..6 {
+    for id in 0..7 {
         let (mut shafts, link) = case(id);
         let mut links = [link];
         let (mut done, mut reaction) = (0, 0.);
@@ -98,6 +104,25 @@ fn freewheel_follows_the_compiled_class() {
         }
     }
     eprintln!("freewheel: angle {:e}, torque {:e}", worst[0], worst[1]);
+}
+
+// The default keeps the tooth at 0.3 rad that the compiled floor loses in case 6: A is pushed back and does not move,
+// where the compiled wheel falls back by one tooth.
+#[test]
+fn the_default_holds_the_tooth_that_the_compiled_floor_loses() {
+    let (start, compiled) = case(6);
+    let default = Link::freewheel(0, 1, true, 0.1, 0.1, &start).unwrap();
+    let relative = |link: Link| {
+        let (mut shafts, mut links) = (start, [link]);
+        shafts[1].fixed = true;
+        for _ in 0..400 {
+            shafts[0].torque = -10.;
+            advance(&mut shafts, &mut links, DT).unwrap();
+        }
+        shafts[0].angle
+    };
+    assert!((relative(default) - 0.3).abs() < 1e-10);
+    assert!((relative(compiled) - 0.2).abs() < 1e-10);
 }
 
 #[test]

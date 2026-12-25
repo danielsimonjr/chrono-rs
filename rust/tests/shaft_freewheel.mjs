@@ -8,13 +8,13 @@ const module = await WebAssembly.compile(await readFile(
 const DT = 1e-3, ANGLE = 1e-10, TORQUE = 1e-7;
 const rows = (await readFile(new URL("shaft-freewheel.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 6 * 122);
+assert.equal(rows.length, 7 * 122);
 const options = [{ teeth: 24 }, { teeth: 16, phase: 0.05, forward: false }, { pitch: 0 }, { pitch: 0.5, phase: -0.2 }, {},
-    { forward: false }];
+    { forward: false }, { pitch: 0.1, phase: 0.1, compiledQuirks: true }];
 const worst = [0, 0];
-for (let id = 0; id < 6; id++) {
+for (let id = 0; id < 7; id++) {
     const train = await createShaftSystem(module);
-    const a = train.addShaft({ inertia: 2, speed: [1, -1, 1, 0.5, 1, -1][id], angle: id === 3 ? 0.3 : 0 });
+    const a = train.addShaft({ inertia: 2, speed: [1, -1, 1, 0.5, 1, -1, 0][id], angle: id === 3 || id === 6 ? 0.3 : 0 });
     const b = train.addShaft({ inertia: 3 });
     const wheel = train.addFreewheel(a, b, options[id]);
     const sign = id === 1 || id === 5 ? -1 : 1;
@@ -48,5 +48,13 @@ const gear = train.addGear(a, b, 2);
 assert.throws(() => train.freewheelQuery(gear), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { teeth: 0 }), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { teeth: 2 ** 32 }), RangeError);
+assert.throws(() => train.addFreewheel(a, b, { compiledQuirks: 1 }), RangeError);
+// The default keeps a tooth at 0.3 rad that the compiled floor loses.
+{
+    const t = await createShaftSystem(module);
+    const [c, d] = [t.addShaft({ angle: 0.3 }), t.addShaft()];
+    const vane = options => t.freewheelQuery(t.addFreewheel(c, d, { pitch: 0.1, phase: 0.1, ...options })).teethVane;
+    assert.deepEqual([vane({}), vane({ compiledQuirks: true })], [2, 1]);
+}
 assert.equal(train.freewheelQuery(train.addFreewheel(a, b, { teeth: 4 })).ratchetingStep, Math.PI / 2);
 console.log(`freewheel: ${rows.length} rows, angle ${worst[0].toExponential(2)}, torque ${worst[1].toExponential(2)}`);

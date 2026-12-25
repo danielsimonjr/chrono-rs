@@ -10,6 +10,7 @@
 #  3: SetRatchetingModeStep(0.5), SetPhase(-0.2), free forward, A at angle 0.3 rad and 0.5 rad/s
 #  4: case 0, but A is set back by 0.4 rad after step 500, past the last tooth: the recovery is limited to 0.6 rad/s
 #  5: case 4 mirrored: SetFreeBackward, A at -1 rad/s, A set forward by 0.4 rad after step 500
+#  6: SetRatchetingModeStep(0.1), SetPhase(0.1), A at rest at 0.3 rad: the compiled floor of GetLastTooth gives 0.2 rad
 # Headerless cpp.csv, one row before the first step and then after step 1 and every 10th of 1200 steps: case, step,
 # time, angle A, angle B, speed A, speed B, GetReaction1, GetReaction2, GetConstraintViolation,
 # GetMaxReachedRelativeRotation, GetCurrentTeethVane, IsEngaged, GetRatchetingStep, IsModeJamming, IsModeRatcheting,
@@ -37,7 +38,7 @@ using namespace chrono;
 int main() {
     std::cout << std::setprecision(17);
     const double dt = 1e-3;
-    for (int id = 0; id < 6; id++) {
+    for (int id = 0; id < 7; id++) {
         ChSystemNSC sys;
         auto solver = chrono_types::make_shared<ChSolverPSOR>();
         solver->SetMaxIterations(5000);
@@ -49,8 +50,8 @@ int main() {
         a->SetInertia(2);
         b->SetInertia(3);
         const double sign = id == 1 || id == 5 ? -1 : 1;
-        a->SetPosDt(id == 3 ? 0.5 : sign);
-        if (id == 3) a->SetPos(0.3);
+        a->SetPosDt(id == 3 ? 0.5 : id == 6 ? 0 : sign);
+        if (id == 3 || id == 6) a->SetPos(0.3);
         sys.AddShaft(a);
         sys.AddShaft(b);
         auto wheel = chrono_types::make_shared<ChShaftsFreewheel>();
@@ -65,6 +66,9 @@ int main() {
             wheel->SetPhase(-0.2);
         } else if (id == 5) {
             wheel->SetFreeBackward();
+        } else if (id == 6) {
+            wheel->SetRatchetingModeStep(0.1);
+            wheel->SetPhase(0.1);
         }
         wheel->Initialize(a, b);
         sys.Add(wheel);

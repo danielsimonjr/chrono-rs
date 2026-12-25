@@ -25,6 +25,9 @@ async function train() {
     t.addTorsionLoad(8, 9, 40, 0.3);
     t.addTorsion(2, 7, 25, 0.2, 0.1);
     t.addElasticGear(3, 7, 2e4, 5, 0.05, -1.5, 0.02);
+    // The compiled variants have records of their own.
+    t.addElasticGear(4, 8, 2e4, 5, 0.05, -1.5, 0.02, { compiledQuirks: true });
+    t.addFreewheel(6, 5, { forward: false, pitch: 0.3, phase: 0.02, compiledQuirks: true });
     t.setThrottle(t.addEngine(10, 11, [[-10, 2], [0, 6], [10, 4]]), 0.6);
     t.addTorqueConverter(9, 10, 11, [[0, 4], [1, 8]]);
     return t;

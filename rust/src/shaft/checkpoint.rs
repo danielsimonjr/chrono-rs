@@ -360,8 +360,10 @@ fn write_train(
                 pitch,
                 phase,
                 record,
+                compiled_quirks,
             } => {
-                w.u8(4)?;
+                // Tag 15 for the compiled quirks (not read by older readers).
+                w.u8(if compiled_quirks { 15 } else { 4 })?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.bool(forward)?;
@@ -563,13 +565,14 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 c: r.usize()?,
                 ratios: [r.f64()?, r.f64()?, r.f64()?],
             },
-            4 => Link::Freewheel {
+            tag @ (4 | 15) => Link::Freewheel {
                 a,
                 b,
                 forward: r.bool()?,
                 pitch: r.f64()?,
                 phase: r.f64()?,
                 record: if r.bool()? { Some(r.f64()?) } else { None },
+                compiled_quirks: tag == 15,
             },
             5 => Link::Motor {
                 a,
@@ -1332,7 +1335,9 @@ mod tests {
 
     #[test]
     fn freewheel_history_survives_checkpoint_and_reversal() {
-        for forward in [true, false] {
+        for (forward, compiled_quirks) in
+            [(true, false), (false, false), (true, true), (false, true)]
+        {
             let speed = if forward { 3. } else { -3. };
             let mut shafts = [
                 Shaft { speed, ..SHAFT },
@@ -1348,6 +1353,7 @@ mod tests {
                 pitch: 0.1,
                 phase: 0.025,
                 record: None,
+                compiled_quirks,
             }];
             let fresh = load(&save(&shafts, &links, &[]).unwrap()).unwrap();
             assert!(matches!(
@@ -1398,6 +1404,7 @@ mod tests {
                 pitch,
                 phase,
                 record,
+                compiled_quirks: false,
             };
             assert!(save(&[SHAFT; 2], &[link], &[]).is_none());
         }

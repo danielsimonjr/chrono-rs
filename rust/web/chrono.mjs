@@ -11188,18 +11188,19 @@ function shaftApi(wasm, coupled) {
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
         // backlash up to the last tooth, with pitch and phase in radians. As in
         // the ChShaftsFreewheel constructor, the default is 24 teeth (pitch 2π/24).
+        // compiledQuirks finds the last tooth with the rounded floor of the C++ class, which can lose a tooth.
         addFreewheel(a, b, options = {}) {
             endpoints(a, b);
             check(options && typeof options === "object" && !Array.isArray(options));
-            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0 } = options;
-            check(typeof forward === "boolean" && Number.isFinite(phase));
+            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0, compiledQuirks = false } = options;
+            check(typeof forward === "boolean" && typeof compiledQuirks === "boolean" && Number.isFinite(phase));
             check(Number.isFinite(pitch) && pitch >= 0);
             if (teeth !== undefined) {
                 check(options.pitch === undefined && Number.isSafeInteger(teeth) && teeth > 0);
             }
             check(teeth === undefined || teeth <= 0xffffffff);
             const spacing = teeth === undefined ? pitch : wasm.shaft_freewheel_teeth_step(teeth);
-            check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === counts.links);
+            check(wasm.shaft_freewheel(a, b, forward, spacing, phase, compiledQuirks) === counts.links);
             return counts.links++;
         },
         freewheelState(id) {

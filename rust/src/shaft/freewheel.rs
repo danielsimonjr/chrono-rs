@@ -103,6 +103,7 @@ pub(super) fn evaluate(link: Link, relative: f64) -> Option<(f64, f64)> {
         pitch,
         phase,
         record,
+        compiled_quirks,
         ..
     } = link
     else {
@@ -119,6 +120,15 @@ pub(super) fn evaluate(link: Link, relative: f64) -> Option<(f64, f64)> {
     };
     if pitch == 0. {
         return Some((reached, 0.));
+    }
+    if compiled_quirks {
+        let tooth = if forward {
+            phase + pitch * ((reached - phase) / pitch).floor()
+        } else {
+            phase - pitch * ((phase - reached) / pitch).floor()
+        };
+        let gap = relative - tooth;
+        return gap.is_finite().then_some((reached, gap));
     }
 
     // Reduce both angles before subtracting. This keeps the difference
@@ -159,6 +169,7 @@ mod tests {
             pitch,
             phase,
             record,
+            compiled_quirks: false,
         }
     }
 
@@ -189,6 +200,59 @@ mod tests {
         // Even an unrepresentable tooth index can have a finite gap.
         let tiny = ratchet(true, f64::MIN_POSITIVE, 0., None);
         assert_eq!(evaluate(tiny, f64::MAX), Some((f64::MAX, 0.)));
+    }
+
+    // The snap onto a tooth has a width of 8 epsilon times the largest of the record, the phase and the pitch, and never
+    // more than 1e-8 of the pitch. A record inside it counts the tooth as reached; one outside it does not.
+    #[test]
+    fn the_snap_onto_a_tooth_ends_at_its_tolerance() {
+        for dir in [1., -1.] {
+            // Tooth 4 rad, pitch 0.5: the tolerance is 32 epsilon, and the numbers just below 4 are 2 epsilon apart.
+            let wheel = ratchet(dir > 0., 0.5, 0., None);
+            for (below, gap) in [(15., 0.), (17., 0.5 - 34. * f64::EPSILON)] {
+                let record = 4. - below * 2. * f64::EPSILON;
+                assert_eq!(
+                    evaluate(wheel, dir * record),
+                    Some((dir * record, dir * gap))
+                );
+            }
+            // Past the tooth they are 4 epsilon apart.
+            for (above, gap) in [(8., 0.), (9., 36. * f64::EPSILON)] {
+                let record = 4. + above * 4. * f64::EPSILON;
+                assert_eq!(
+                    evaluate(wheel, dir * record),
+                    Some((dir * record, dir * gap))
+                );
+            }
+            // At 2^20 rad with a pitch of 2^-7 rad, 8 epsilon of the record is 1.9e-9 rad and the cap is 7.8e-11 rad;
+            // the numbers are 2^-32 = 2.3e-10 rad apart, so the next number is outside the cap.
+            let fine = ratchet(dir > 0., 0.0078125, 0., None);
+            let (tooth, next) = (1048576., 1048576. + 2f64.powi(-32));
+            assert_eq!(evaluate(fine, dir * tooth), Some((dir * tooth, 0.)));
+            assert_eq!(
+                evaluate(fine, dir * next),
+                Some((dir * next, dir * 2f64.powi(-32)))
+            );
+        }
+    }
+
+    // GetLastTooth of the compiled class (ChShaftsFreewheel.cpp:123): (0.3 - 0.1) / 0.1 rounds below 2.
+    #[test]
+    fn the_compiled_floor_loses_a_tooth_that_the_default_keeps() {
+        for dir in [1., -1.] {
+            let shafts = [0.3 * dir, 0.].map(|angle| Shaft {
+                angle,
+                ..Shaft::default()
+            });
+            let (forward, phase) = (dir > 0., 0.1 * dir);
+            let default = Link::freewheel(0, 1, forward, 0.1, phase, &shafts).unwrap();
+            let compiled = Link::freewheel_compiled(0, 1, forward, 0.1, phase, &shafts).unwrap();
+            let teeth = |link: Link| link.freewheel_query(&shafts).unwrap().teeth_vane;
+            assert_eq!((teeth(default), teeth(compiled)), (2. * dir, dir));
+            assert_eq!(default.freewheel_state(&shafts), Some((0.3 * dir, 0.)));
+            let (record, gap) = compiled.freewheel_state(&shafts).unwrap();
+            assert!(record == 0.3 * dir && (gap - 0.1 * dir).abs() < 1e-15);
+        }
     }
 
     #[test]

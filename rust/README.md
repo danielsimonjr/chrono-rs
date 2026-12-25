@@ -11768,7 +11768,10 @@ phase, the record, the violation past the last tooth, the tooth index and both r
 freewheel as a one-sided row, where the C++ class has no engaged state, so `engaged` and `free` are false as with a
 C++ VI solver; the engage and release decision that the class makes with a linear solver has no counterpart.
 A shaft that is set back past the last tooth returns to it at 0.6 rad/s at most, the default recovery speed of
-ChSystem. `shaft-freewheel.sh` steps six ratchets with a converged PSOR; the [replay](tests/shaft_freewheel.rs) agrees to
+ChSystem. The compiled `GetLastTooth` takes a floor without a tolerance and loses a tooth when a record on a tooth
+rounds below it (step and phase 0.1 rad, record 0.3 rad); the default keeps that tooth, and
+`addFreewheel(a, b, {compiledQuirks: true})` (`Link::freewheel_compiled`) gives the compiled floor.
+`shaft-freewheel.sh` steps seven ratchets with a converged PSOR; the [replay](tests/shaft_freewheel.rs) agrees to
 1.4e-11 rad and 2.7e-8 N·m. `addFreewheel(a, b, {teeth})` takes its step from `shaft::ratcheting_step`.
 
 `shaftCoordinates(block)` gives the counts of ChShaft (`Shaft::COORDINATES`, `Shaft::SUB_BLOCKS`,

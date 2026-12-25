@@ -120,6 +120,9 @@ pub enum Link {
         phase: f64,
         /// Highest (lowest when backward) relative angle reached, in radians.
         record: Option<f64>,
+        /// Find the last tooth with the rounded floor of the compiled ChShaftsFreewheel::GetLastTooth, which loses a tooth
+        /// when a record on a tooth rounds below it (see [Link::freewheel_compiled]).
+        compiled_quirks: bool,
     },
     /// Clutch with optional asymmetric limits and linear-solver history.
     /// `capacity` is the unmodulated forward limit. Install with
@@ -211,7 +214,30 @@ impl Link {
             pitch,
             phase,
             record: Some(shafts.get(a)?.angle - shafts.get(b)?.angle),
+            compiled_quirks: false,
         };
+        link.freewheel_state(shafts)?;
+        Some(link)
+    }
+
+    /// [Link::freewheel] with the last tooth of the compiled `ChShaftsFreewheel::GetLastTooth`
+    /// (ChShaftsFreewheel.cpp:123): `phase + step floor((record - phase) / step)` without a tolerance. A pitch and a phase
+    /// of 0.1 rad and a record of 0.3 rad give the tooth at 0.2 rad there, although the third tooth has been reached.
+    pub fn freewheel_compiled(
+        a: usize,
+        b: usize,
+        forward: bool,
+        pitch: f64,
+        phase: f64,
+        shafts: &[Shaft],
+    ) -> Option<Self> {
+        let mut link = Self::freewheel(a, b, forward, pitch, phase, shafts)?;
+        if let Self::Freewheel {
+            compiled_quirks, ..
+        } = &mut link
+        {
+            *compiled_quirks = true;
+        }
         link.freewheel_state(shafts)?;
         Some(link)
     }

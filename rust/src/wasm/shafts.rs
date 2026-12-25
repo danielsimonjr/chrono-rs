@@ -259,12 +259,18 @@ pub extern "C" fn shaft_freewheel(
     forward: bool,
     pitch: f64,
     phase: f64,
+    compiled_quirks: bool,
 ) -> i32 {
     if !TRAIN.with_borrow(has_room) {
         return -1;
     }
+    let add = if compiled_quirks {
+        Link::freewheel_compiled
+    } else {
+        Link::freewheel
+    };
     TRAIN.with_borrow_mut(|train| {
-        let Some(link) = Link::freewheel(a, b, forward, pitch, phase, &train.shafts) else {
+        let Some(link) = add(a, b, forward, pitch, phase, &train.shafts) else {
             return -1;
         };
         append_id(&mut train.links, link)
