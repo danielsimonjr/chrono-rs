@@ -255,3 +255,15 @@ Three lanes now add lines to `rust/src/physics.rs`. The rule for every lane: an 
 - A crash is not a behaviour that a caller can depend on, so there is no `compiled_quirks` result for it. Keep the default with four tires on the two axles.
 - Keep the record in rust/README.md and rust/PARITY.md with file and line (mrole.cpp:158, 202, 228, 254 and mrole_VehicleReduced.cpp:75) and the program that shows signal 11.
 - The lead adds the defect to issue 370 (C++ defects for upstream).
+
+### review physics-links2: two answers (2026-12-25 15:47)
+
+- Lock gear of a `System`: no switch in this lane. `CompiledQuirks` is changed by the review of system-mesh at the same time, and a second new field there would clash. Keep the default (the short way, as the comment of ChLinkLockGear.cpp:323 means) and its test. Name the missing switch in README.md and in "Defects for other lanes" of the report, with the input: a phase error below -pi. The lead gives it to a lane after both branches are in main.
+- Mate made from frames with `SetFlipped(true)`: keep `35f5f5bc`. ChLinkMate.h:335 is the documented behaviour, so the default turns frame 1 and `compiled_quirks` gives the compiled result. List it under the C++ defects of the report with file and line.
+
+### review system-mesh: the store of system-mesh stays (2026-12-25 15:47)
+
+- `rust-physics-links2` merges first: its review is READY. `rust-system-mesh` merges second and removes the duplicate.
+- Keep `System::multipliers` (all joints) as the one store. After `git merge origin/main` with physics-links2 in it, make `reports_multipliers` and `System::link_reaction` of that lane read from your store, and delete its own store.
+- The proof: `rust/tests/joint_lock_multipliers.rs` and `rust/tests/system_checkpoint.rs` pass with no change of a value. Scene "springs", 60 steps of 1e-3 s, gives [0, 9.8, 0, 0, 0].
+- Your new field of `CompiledQuirks`: check its bit and the checkpoint bit against main again after that merge.
