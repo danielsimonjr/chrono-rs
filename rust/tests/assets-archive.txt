@@ -1,0 +1,4672 @@
+@ ChVisualShapeBox
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeBox",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeBox"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gbox"	: 
+		{
+			"_version_ChBox"	: 0,
+			"_version_N6chrono8ChVolumeE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "BOX",
+			"lengths"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			}
+		}
+	}
+}
+= same
+@ ChVisualShapeSphere
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeSphere",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeSphere"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gsphere"	: 
+		{
+			"_version_ChSphere"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "SPHERE",
+			"rad"	: 0
+		}
+	}
+}
+= same
+@ ChVisualShapeEllipsoid
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeEllipsoid",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeEllipsoid"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gellipsoid"	: 
+		{
+			"_version_ChEllipsoid"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "ELLIPSOID",
+			"rad"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			}
+		}
+	}
+}
+= same
+@ ChVisualShapeCylinder
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeCylinder",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeCylinder"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gcylinder"	: 
+		{
+			"_version_ChCylinder"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "CYLINDER",
+			"r"	: 0,
+			"h"	: 0
+		}
+	}
+}
+= same
+@ ChVisualShapeCapsule
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeCapsule",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeCapsule"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gcapsule"	: 
+		{
+			"_version_ChCapsule"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "CAPSULE",
+			"r"	: 0,
+			"h"	: 0
+		}
+	}
+}
+= same
+@ ChVisualShapeCone
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeCone",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeCone"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gcone"	: 
+		{
+			"_version_ChCone"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "CONE",
+			"r"	: 0,
+			"h"	: 0
+		}
+	}
+}
+= same
+@ ChVisualShapeRoundedBox
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeRoundedBox",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeRoundedBox"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gbox"	: 
+		{
+			"_version_ChRoundedBox"	: 0,
+			"_version_N6chrono8ChVolumeE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "ROUNDED_BOX",
+			"lengths"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			"srad"	: 0
+		}
+	}
+}
+= same
+@ ChVisualShapeRoundedCylinder
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeRoundedCylinder",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeRoundedCylinder"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"groundedcyl"	: 
+		{
+			"_version_ChRoundedCylinder"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "ROUNDED_CYLINDER",
+			"r"	: 0,
+			"h"	: 0,
+			"sr"	: 0
+		}
+	}
+}
+= same
+@ ChVisualShapeModelFile
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeModelFile",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeModelFile"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"filename"	: "",
+		"scale"	: 
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 1,
+			"y"	: 1,
+			"z"	: 1
+		}
+	}
+}
+= same
+@ ChVisualShapeLine
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLineSegment",
+			"_object_ID"	: 1000000002,
+			"_version_ChLineSegment"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_SEGMENT",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"pA"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			"pB"	: 
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			}
+		},
+		"m_num_render_points"	: 200,
+		"m_thickness"	: 10,
+		"m_name"	: ""
+	}
+}
+= same
+@ ChVisualShapePath
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapePath",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapePath"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gpath"	: 
+		{ 
+			"_type"	: "ChLinePath",
+			"_object_ID"	: 1000000002,
+			"_version_ChLinePath"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_PATH",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"lines"	: 
+			[ 
+			],
+			"end_times"	: 
+			[ 
+			],
+			"durations"	: 
+			[ 
+			]
+		},
+		"npoints"	: 200,
+		"thickness"	: 10
+	}
+}
+= same
+@ ChVisualShapeTriangleMesh
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeTriangleMesh",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeTriangleMesh"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"trimesh"	: 
+		{ 
+			"_type"	: "ChTriangleMeshConnected",
+			"_object_ID"	: 1000000002,
+			"_version_ChTriangleMeshConnected"	: 0,
+			"_version_N6chrono14ChTriangleMeshE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+			"m_vertices"	: 
+			[ 
+			],
+			"m_normals"	: 
+			[ 
+			],
+			"m_UV"	: 
+			[ 
+			],
+			"m_colors"	: 
+			[ 
+			],
+			"m_face_v_indices"	: 
+			[ 
+			],
+			"m_face_n_indices"	: 
+			[ 
+			],
+			"m_face_uv_indices"	: 
+			[ 
+			],
+			"m_face_col_indices"	: 
+			[ 
+			],
+			"m_face_mat_indices"	: 
+			[ 
+			],
+			"m_filename"	: "",
+			"m_properties_per_vertex"	: 
+			[ 
+			],
+			"m_properties_per_face"	: 
+			[ 
+			]
+		},
+		"wireframe"	: false,
+		"backface_cull"	: false,
+		"name"	: "",
+		"scale"	: 
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 1,
+			"y"	: 1,
+			"z"	: 1
+		},
+		"fixed_connectivity"	: false,
+		"modified_vertices"	: 
+		[ 
+		]
+	}
+}
+= same
+@ ChVisualShapeSurface
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeSurface",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeSurface"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"gsurface"	: 
+		{ 
+			"_reference_ID"	: 0
+		},
+		"wireframe"	: false,
+		"resolution_U"	: 5,
+		"resolution_V"	: 5
+	}
+}
+= same
+@ ChGlyphs
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+		],
+		"draw_mode"	: "GLYPH_POINT",
+		"zbuffer_hide"	: true,
+		"m_properties"	: 
+		[ 
+		]
+	}
+}
+= same
+@ ChVisualShapeFEA
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeFEA",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeFEA"	: 0,
+		"obj"	: 
+		{ 
+			"_reference_ID"	: 0
+		},
+		"fem_data_type"	: "1",
+		"fem_data_type"	: "NONE",
+		"fem_glyph"	: 
+		{
+		},
+		"colorscale_min"	: 0,
+		"colorscale_max"	: 1,
+		"symbols_scale"	: 1,
+		"symbols_thickness"	: 0.002,
+		"shrink_elements"	: false,
+		"shrink_factor"	: 0.9,
+		"wireframe"	: false,
+		"backface_cull"	: false,
+		"zbuffer_hide"	: true,
+		"smooth_faces"	: false,
+		"undeformed_reference"	: false,
+		"beam_resolution"	: 8,
+		"beam_resolution_section"	: 10,
+		"shell_resolution"	: 2,
+		"meshcolor"	: 
+		{
+			"_version_ChColor"	: 0,
+			"R"	: 1,
+			"G"	: 1,
+			"B"	: 1
+		},
+		"symbolscolor"	: 
+		{
+			"R"	: 0,
+			"G"	: 0.5,
+			"B"	: 0.5
+		},
+		"m_trimesh_shape"	: 
+		{ 
+			"_type"	: "ChVisualShapeTriangleMesh",
+			"_object_ID"	: 1000000002,
+			"_version_ChVisualShapeTriangleMesh"	: 0,
+			"_version_N6chrono13ChVisualShapeE"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: true,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"trimesh"	: 
+			{ 
+				"_type"	: "ChTriangleMeshConnected",
+				"_object_ID"	: 1000000003,
+				"_version_ChTriangleMeshConnected"	: 0,
+				"_version_N6chrono14ChTriangleMeshE"	: 0,
+				"_version_N6chrono10ChGeometryE"	: 0,
+				"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+				"m_vertices"	: 
+				[ 
+				],
+				"m_normals"	: 
+				[ 
+				],
+				"m_UV"	: 
+				[ 
+				],
+				"m_colors"	: 
+				[ 
+				],
+				"m_face_v_indices"	: 
+				[ 
+				],
+				"m_face_n_indices"	: 
+				[ 
+				],
+				"m_face_uv_indices"	: 
+				[ 
+				],
+				"m_face_col_indices"	: 
+				[ 
+				],
+				"m_face_mat_indices"	: 
+				[ 
+				],
+				"m_filename"	: "",
+				"m_properties_per_vertex"	: 
+				[ 
+				],
+				"m_properties_per_face"	: 
+				[ 
+				]
+			},
+			"wireframe"	: false,
+			"backface_cull"	: false,
+			"name"	: "",
+			"scale"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 1,
+				"z"	: 1
+			},
+			"fixed_connectivity"	: false,
+			"modified_vertices"	: 
+			[ 
+			]
+		},
+		"m_glyphs_shape"	: 
+		{ 
+			"_type"	: "ChGlyphs",
+			"_object_ID"	: 1000000004,
+			"_version_ChGlyphs"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: false,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"points"	: 
+			[ 
+			],
+			"draw_mode"	: "GLYPH_POINT",
+			"zbuffer_hide"	: true,
+			"m_properties"	: 
+			[ 
+			]
+		},
+		"normal_accumulators"	: 
+		[ 
+		],
+		"m_tag"	: -1
+	}
+}
+= differs
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeFEA",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeFEA"	: 0,
+		"obj"	: 
+		{ 
+			"_reference_ID"	: 0
+		},
+		"fem_data_type"	: "1",
+		"fem_data_type"	: "NODE_DOT_POS",
+		"fem_glyph"	: 
+		{
+		},
+		"colorscale_min"	: 0,
+		"colorscale_max"	: 1,
+		"symbols_scale"	: 1,
+		"symbols_thickness"	: 0.002,
+		"shrink_elements"	: false,
+		"shrink_factor"	: 0.9,
+		"wireframe"	: false,
+		"backface_cull"	: false,
+		"zbuffer_hide"	: true,
+		"smooth_faces"	: false,
+		"undeformed_reference"	: false,
+		"beam_resolution"	: 8,
+		"beam_resolution_section"	: 10,
+		"shell_resolution"	: 2,
+		"meshcolor"	: 
+		{
+			"_version_ChColor"	: 0,
+			"R"	: 1,
+			"G"	: 1,
+			"B"	: 1
+		},
+		"symbolscolor"	: 
+		{
+			"R"	: 0,
+			"G"	: 0.5,
+			"B"	: 0.5
+		},
+		"m_trimesh_shape"	: 
+		{ 
+			"_type"	: "ChVisualShapeTriangleMesh",
+			"_object_ID"	: 1000000002,
+			"_version_ChVisualShapeTriangleMesh"	: 0,
+			"_version_N6chrono13ChVisualShapeE"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: true,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"trimesh"	: 
+			{ 
+				"_type"	: "ChTriangleMeshConnected",
+				"_object_ID"	: 1000000003,
+				"_version_ChTriangleMeshConnected"	: 0,
+				"_version_N6chrono14ChTriangleMeshE"	: 0,
+				"_version_N6chrono10ChGeometryE"	: 0,
+				"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+				"m_vertices"	: 
+				[ 
+				],
+				"m_normals"	: 
+				[ 
+				],
+				"m_UV"	: 
+				[ 
+				],
+				"m_colors"	: 
+				[ 
+				],
+				"m_face_v_indices"	: 
+				[ 
+				],
+				"m_face_n_indices"	: 
+				[ 
+				],
+				"m_face_uv_indices"	: 
+				[ 
+				],
+				"m_face_col_indices"	: 
+				[ 
+				],
+				"m_face_mat_indices"	: 
+				[ 
+				],
+				"m_filename"	: "",
+				"m_properties_per_vertex"	: 
+				[ 
+				],
+				"m_properties_per_face"	: 
+				[ 
+				]
+			},
+			"wireframe"	: false,
+			"backface_cull"	: false,
+			"name"	: "",
+			"scale"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 1,
+				"z"	: 1
+			},
+			"fixed_connectivity"	: false,
+			"modified_vertices"	: 
+			[ 
+			]
+		},
+		"m_glyphs_shape"	: 
+		{ 
+			"_type"	: "ChGlyphs",
+			"_object_ID"	: 1000000004,
+			"_version_ChGlyphs"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: false,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"points"	: 
+			[ 
+			],
+			"draw_mode"	: "GLYPH_POINT",
+			"zbuffer_hide"	: true,
+			"m_properties"	: 
+			[ 
+			]
+		},
+		"normal_accumulators"	: 
+		[ 
+		],
+		"m_tag"	: -1
+	}
+}
+@ ChVisualMaterial
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualMaterial",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualMaterial"	: 0,
+		"Ka"	: 
+		{
+			"_version_ChColor"	: 0,
+			"R"	: 0.2,
+			"G"	: 0.2,
+			"B"	: 0.2
+		},
+		"Kd"	: 
+		{
+			"R"	: 1,
+			"G"	: 1,
+			"B"	: 1
+		},
+		"Ks"	: 
+		{
+			"R"	: 0.2,
+			"G"	: 0.2,
+			"B"	: 0.2
+		},
+		"Ke"	: 
+		{
+			"R"	: 0,
+			"G"	: 0,
+			"B"	: 0
+		},
+		"fresnel_max"	: 1,
+		"fresnel_min"	: 0,
+		"fresnel_exp"	: 5,
+		"Ns"	: 88,
+		"d"	: 1,
+		"illum"	: 0,
+		"roughness"	: 0,
+		"metallic"	: 0,
+		"use_specular_workflow"	: true,
+		"kd_texture"	: 
+		{
+			"_version_ChTexture"	: 0,
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"_version_N6chrono9ChVector2IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"ks_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"ke_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"normal_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"metallic_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"roughness_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"opacity_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"weight_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"disp_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		},
+		"ao_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 1,
+				"y"	: 1
+			}
+		}
+	}
+}
+= same
+@ ChTexture
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChTexture",
+		"_object_ID"	: 1000000001,
+		"_version_ChTexture"	: 0,
+		"m_filename"	: "",
+		"m_scale"	: 
+		{
+			"_version_N6chrono9ChVector2IdEE"	: 0,
+			"x"	: 1,
+			"y"	: 1
+		}
+	}
+}
+= same
+@ ChCamera
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChCamera",
+		"_object_ID"	: 1000000001,
+		"_version_ChCamera"	: 0,
+		"position"	: 
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 0,
+			"y"	: 1,
+			"z"	: 1
+		},
+		"aimpoint"	: 
+		{
+			"x"	: 0,
+			"y"	: 0,
+			"z"	: 0
+		},
+		"upvector"	: 
+		{
+			"x"	: 0,
+			"y"	: 1,
+			"z"	: 0
+		},
+		"angle"	: 50,
+		"fov"	: 3,
+		"hvratio"	: 1.3333333333333333,
+		"isometric"	: false
+	}
+}
+= same
+@ ChColormap
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChColormap",
+		"_object_ID"	: 1000000001,
+		"_version_ChColormap"	: 0
+	}
+}
+= error: Cannot call CallConstructorDefault(). Class  not registered, and is without default constructor.
+@ ChVisualModel
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualModel",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualModel"	: 0,
+		"m_shapes"	: 
+		[ 
+		]
+	}
+}
+= same
+@ box
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeBox",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeBox"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+			{ 
+				"_type"	: "ChVisualMaterial",
+				"_object_ID"	: 1000000002,
+				"_version_ChVisualMaterial"	: 0,
+				"Ka"	: 
+				{
+					"_version_ChColor"	: 0,
+					"R"	: 0.1,
+					"G"	: 0.2,
+					"B"	: 0.3
+				},
+				"Kd"	: 
+				{
+					"R"	: 0.4,
+					"G"	: 0.5,
+					"B"	: 0.6
+				},
+				"Ks"	: 
+				{
+					"R"	: 0.7,
+					"G"	: 0.8,
+					"B"	: 0.9
+				},
+				"Ke"	: 
+				{
+					"R"	: 0.15,
+					"G"	: 0.25,
+					"B"	: 0.35
+				},
+				"fresnel_max"	: 0.75,
+				"fresnel_min"	: 0.125,
+				"fresnel_exp"	: 3.5,
+				"Ns"	: 33.3,
+				"d"	: 0.65,
+				"illum"	: 4,
+				"roughness"	: 0.31,
+				"metallic"	: 0.21,
+				"use_specular_workflow"	: true,
+				"kd_texture"	: 
+				{
+					"_version_ChTexture"	: 0,
+					"m_filename"	: "kd.png",
+					"m_scale"	: 
+					{
+						"_version_N6chrono9ChVector2IdEE"	: 0,
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ks_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ke_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"normal_texture"	: 
+				{
+					"m_filename"	: "dir/n.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"metallic_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"roughness_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"opacity_texture"	: 
+				{
+					"m_filename"	: "op.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"weight_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"disp_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ao_texture"	: 
+				{
+					"m_filename"	: "ao.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				}
+			},
+			{ 
+				"_type"	: "ChVisualMaterial",
+				"_object_ID"	: 1000000003,
+				"Ka"	: 
+				{
+					"R"	: 0.05,
+					"G"	: 0.2,
+					"B"	: 0.3
+				},
+				"Kd"	: 
+				{
+					"R"	: 0.4,
+					"G"	: 0.25,
+					"B"	: 0.6
+				},
+				"Ks"	: 
+				{
+					"R"	: 0.7,
+					"G"	: 0.8,
+					"B"	: 0.45
+				},
+				"Ke"	: 
+				{
+					"R"	: 0.15,
+					"G"	: 0.25,
+					"B"	: 0.175
+				},
+				"fresnel_max"	: 0.75,
+				"fresnel_min"	: 0.125,
+				"fresnel_exp"	: 3.5,
+				"Ns"	: 33.3,
+				"d"	: 0.325,
+				"illum"	: 4,
+				"roughness"	: 0.31,
+				"metallic"	: 0.21,
+				"use_specular_workflow"	: true,
+				"kd_texture"	: 
+				{
+					"m_filename"	: "kd.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ks_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ke_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"normal_texture"	: 
+				{
+					"m_filename"	: "dir/n.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"metallic_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"roughness_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"opacity_texture"	: 
+				{
+					"m_filename"	: "op.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"weight_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"disp_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ao_texture"	: 
+				{
+					"m_filename"	: "ao.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				}
+			},
+			{ 
+				"_type"	: "ChVisualMaterial",
+				"_reference_ID"	: 1000000002
+			}
+		],
+		"gbox"	: 
+		{
+			"_version_ChBox"	: 0,
+			"_version_N6chrono8ChVolumeE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "BOX",
+			"lengths"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 0.3333333333333333
+			}
+		}
+	}
+}
+= same
+@ sphere
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeSphere",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeSphere"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+			{ 
+				"_type"	: "ChVisualMaterial",
+				"_object_ID"	: 1000000002,
+				"_version_ChVisualMaterial"	: 0,
+				"Ka"	: 
+				{
+					"_version_ChColor"	: 0,
+					"R"	: 0.2,
+					"G"	: 0.2,
+					"B"	: 0.2
+				},
+				"Kd"	: 
+				{
+					"R"	: 1,
+					"G"	: 1,
+					"B"	: 1
+				},
+				"Ks"	: 
+				{
+					"R"	: 0.2,
+					"G"	: 0.2,
+					"B"	: 0.2
+				},
+				"Ke"	: 
+				{
+					"R"	: 0,
+					"G"	: 0,
+					"B"	: 0
+				},
+				"fresnel_max"	: 1,
+				"fresnel_min"	: 0,
+				"fresnel_exp"	: 5,
+				"Ns"	: 88,
+				"d"	: 1,
+				"illum"	: 0,
+				"roughness"	: 0,
+				"metallic"	: 0,
+				"use_specular_workflow"	: true,
+				"kd_texture"	: 
+				{
+					"_version_ChTexture"	: 0,
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"_version_N6chrono9ChVector2IdEE"	: 0,
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"ks_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"ke_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"normal_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"metallic_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"roughness_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"opacity_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"weight_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"disp_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				},
+				"ao_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 1,
+						"y"	: 1
+					}
+				}
+			}
+		],
+		"gsphere"	: 
+		{
+			"_version_ChSphere"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "SPHERE",
+			"rad"	: 0.1
+		}
+	}
+}
+= same
+@ ellipsoid
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeEllipsoid",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeEllipsoid"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gellipsoid"	: 
+		{
+			"_version_ChEllipsoid"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "ELLIPSOID",
+			"rad"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0.5,
+				"y"	: 1,
+				"z"	: 0.35
+			}
+		}
+	}
+}
+= same
+@ cylinder
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeCylinder",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeCylinder"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gcylinder"	: 
+		{
+			"_version_ChCylinder"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "CYLINDER",
+			"r"	: 0.3,
+			"h"	: 2
+		}
+	}
+}
+= same
+@ capsule
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeCapsule",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeCapsule"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gcapsule"	: 
+		{
+			"_version_ChCapsule"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "CAPSULE",
+			"r"	: 0.3,
+			"h"	: 2
+		}
+	}
+}
+= same
+@ cone
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeCone",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeCone"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gcone"	: 
+		{
+			"_version_ChCone"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "CONE",
+			"r"	: 0.3,
+			"h"	: 2
+		}
+	}
+}
+= same
+@ rounded box
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeRoundedBox",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeRoundedBox"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gbox"	: 
+		{
+			"_version_ChRoundedBox"	: 0,
+			"_version_N6chrono8ChVolumeE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "ROUNDED_BOX",
+			"lengths"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 3
+			},
+			"srad"	: 0.1
+		}
+	}
+}
+= same
+@ rounded cylinder
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeRoundedCylinder",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeRoundedCylinder"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"groundedcyl"	: 
+		{
+			"_version_ChRoundedCylinder"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "ROUNDED_CYLINDER",
+			"r"	: 1,
+			"h"	: 2,
+			"sr"	: 0.1
+		}
+	}
+}
+= same
+@ barrel
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeBarrel",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeBarrel"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"Hlow"	: -0.5,
+		"Hsup"	: 0.6,
+		"Rvert"	: 0.35,
+		"Rhor"	: 0.2,
+		"Roffset"	: 0.2
+	}
+}
+= same
+@ model file
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeModelFile",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeModelFile"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"filename"	: "models/bunny.obj",
+		"scale"	: 
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 1,
+			"y"	: 2,
+			"z"	: 0.1
+		}
+	}
+}
+= same
+@ line segment
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLineSegment",
+			"_object_ID"	: 1000000002,
+			"_version_ChLineSegment"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_SEGMENT",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"pA"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 3
+			},
+			"pB"	: 
+			{
+				"x"	: 4,
+				"y"	: 5,
+				"z"	: 0.1
+			}
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve segment"
+	}
+}
+= same
+@ line arc
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLineArc",
+			"_object_ID"	: 1000000002,
+			"_version_ChLineArc"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_ARC",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"origin"	: 
+			{
+				"_version_N6chrono10ChCoordsysIdEE"	: 0,
+				"pos"	: 
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 1,
+					"y"	: 2,
+					"z"	: 3
+				},
+				"rot"	: 
+				{
+					"_version_N6chrono12ChQuaternionIdEE"	: 0,
+					"e0"	: 0.9887710779360422,
+					"e1"	: 0.14943813247359922,
+					"e2"	: 0,
+					"e3"	: 0
+				}
+			},
+			"radius"	: 0.7,
+			"angle1"	: 1.5,
+			"angle2"	: 0.2,
+			"counterclockwise"	: true
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve arc"
+	}
+}
+= same
+@ line bspline
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLineBSpline",
+			"_object_ID"	: 1000000002,
+			"_version_ChLineBSpline"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"m_points"	: 
+			[ 
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 0.1,
+					"z"	: 0
+				},
+				{
+					"x"	: 2,
+					"y"	: 1,
+					"z"	: 0
+				},
+				{
+					"x"	: 3,
+					"y"	: 0,
+					"z"	: 1
+				}
+			],
+			"m_knots"	: 
+			{
+				"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+				"rows"	: 7,
+				"columns"	: 1,
+				"data"	: 
+				[ 
+					0,
+					0,
+					0,
+					0.5,
+					1,
+					1,
+					1
+				]
+			},
+			"m_p"	: 2
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve bspline"
+	}
+}
+= same
+@ line nurbs
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLineNurbs",
+			"_object_ID"	: 1000000002,
+			"_version_ChLineNurbs"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"m_points"	: 
+			[ 
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 0.1,
+					"z"	: 0
+				},
+				{
+					"x"	: 2,
+					"y"	: 1,
+					"z"	: 0
+				},
+				{
+					"x"	: 3,
+					"y"	: 0,
+					"z"	: 1
+				}
+			],
+			"m_weights"	: 
+			{
+				"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+				"rows"	: 4,
+				"columns"	: 1,
+				"data"	: 
+				[ 
+					1,
+					1,
+					1,
+					1
+				]
+			},
+			"m_knots"	: 
+			{
+				"rows"	: 8,
+				"columns"	: 1,
+				"data"	: 
+				[ 
+					0,
+					0,
+					0,
+					0,
+					1,
+					1,
+					1,
+					1
+				]
+			},
+			"m_p"	: 3
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve nurbs"
+	}
+}
+= same
+@ line bezier
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLineBezier",
+			"_object_ID"	: 1000000002,
+			"_version_ChLineBezier"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_BEZIER",
+			"closed"	: false,
+			"complexityU"	: 4,
+			"m_path"	: 
+			{ 
+				"_object_ID"	: 1000000003,
+				"_version_N6chrono13ChBezierCurveE"	: 0,
+				"m_points"	: 
+				[ 
+					{
+						"_version_N6chrono9ChVector3IdEE"	: 0,
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 1,
+						"y"	: 0.1,
+						"z"	: 0
+					},
+					{
+						"x"	: 2,
+						"y"	: 1,
+						"z"	: 0
+					},
+					{
+						"x"	: 3,
+						"y"	: 0,
+						"z"	: 1
+					}
+				],
+				"m_inCV"	: 
+				[ 
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 0.6666666666666665,
+						"y"	: -0.15999999999999998,
+						"z"	: 0.044444444444444446
+					},
+					{
+						"x"	: 1.666666666666667,
+						"y"	: 0.96,
+						"z"	: -0.15555555555555556
+					},
+					{
+						"x"	: 2.6666666666666665,
+						"y"	: 0.52,
+						"z"	: 0.5777777777777777
+					}
+				],
+				"m_outCV"	: 
+				[ 
+					{
+						"x"	: 0.33333333333333326,
+						"y"	: -0.07999999999999999,
+						"z"	: 0.022222222222222223
+					},
+					{
+						"x"	: 1.3333333333333335,
+						"y"	: 0.36,
+						"z"	: -0.044444444444444446
+					},
+					{
+						"x"	: 2.333333333333333,
+						"y"	: 1.04,
+						"z"	: 0.15555555555555556
+					},
+					{
+						"x"	: 3,
+						"y"	: 0,
+						"z"	: 1
+					}
+				],
+				"m_maxNumIters"	: 50,
+				"m_sqrDistTol"	: 1e-06,
+				"m_cosAngleTol"	: 1e-04,
+				"m_paramTol"	: 1e-05
+			}
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve bezier"
+	}
+}
+= unread
+@ line poly
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLinePoly",
+			"_object_ID"	: 1000000002,
+			"_version_ChLinePoly"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_POLY",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"points"	: 
+			[ 
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 1,
+					"y"	: 0.1,
+					"z"	: 0
+				},
+				{
+					"x"	: 2,
+					"y"	: 1,
+					"z"	: 0
+				},
+				{
+					"x"	: 3,
+					"y"	: 0,
+					"z"	: 1
+				}
+			],
+			"degree"	: 1
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve poly"
+	}
+}
+= same
+@ line path
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeLine",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeLine"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"m_line"	: 
+		{ 
+			"_type"	: "ChLinePath",
+			"_object_ID"	: 1000000002,
+			"_version_ChLinePath"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_PATH",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"lines"	: 
+			[ 
+				{ 
+					"_type"	: "ChLineSegment",
+					"_object_ID"	: 1000000003,
+					"_version_ChLineSegment"	: 0,
+					"ChGeometry__Type"	: "LINE_SEGMENT",
+					"closed"	: false,
+					"complexityU"	: 2,
+					"pA"	: 
+					{
+						"_version_N6chrono9ChVector3IdEE"	: 0,
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"pB"	: 
+					{
+						"x"	: 1,
+						"y"	: 0,
+						"z"	: 0
+					}
+				},
+				{ 
+					"_type"	: "ChLineSegment",
+					"_object_ID"	: 1000000004,
+					"ChGeometry__Type"	: "LINE_SEGMENT",
+					"closed"	: false,
+					"complexityU"	: 2,
+					"pA"	: 
+					{
+						"x"	: 1,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"pB"	: 
+					{
+						"x"	: 1,
+						"y"	: 2,
+						"z"	: 0
+					}
+				}
+			],
+			"end_times"	: 
+			[ 
+				1,
+				1.5
+			],
+			"durations"	: 
+			[ 
+				1,
+				0.5
+			]
+		},
+		"m_num_render_points"	: 17,
+		"m_thickness"	: 2.5,
+		"m_name"	: "curve path"
+	}
+}
+= same
+@ path
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapePath",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapePath"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gpath"	: 
+		{ 
+			"_type"	: "ChLinePath",
+			"_object_ID"	: 1000000002,
+			"_version_ChLinePath"	: 0,
+			"_version_N6chrono6ChLineE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "LINE_PATH",
+			"closed"	: false,
+			"complexityU"	: 2,
+			"lines"	: 
+			[ 
+				{ 
+					"_type"	: "ChLineSegment",
+					"_object_ID"	: 1000000003,
+					"_version_ChLineSegment"	: 0,
+					"ChGeometry__Type"	: "LINE_SEGMENT",
+					"closed"	: false,
+					"complexityU"	: 2,
+					"pA"	: 
+					{
+						"_version_N6chrono9ChVector3IdEE"	: 0,
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"pB"	: 
+					{
+						"x"	: 1,
+						"y"	: 0,
+						"z"	: 0
+					}
+				},
+				{ 
+					"_type"	: "ChLineSegment",
+					"_object_ID"	: 1000000004,
+					"ChGeometry__Type"	: "LINE_SEGMENT",
+					"closed"	: false,
+					"complexityU"	: 2,
+					"pA"	: 
+					{
+						"x"	: 1,
+						"y"	: 0,
+						"z"	: 0
+					},
+					"pB"	: 
+					{
+						"x"	: 1,
+						"y"	: 2,
+						"z"	: 0
+					}
+				}
+			],
+			"end_times"	: 
+			[ 
+				1,
+				1.5
+			],
+			"durations"	: 
+			[ 
+				1,
+				0.5
+			]
+		},
+		"npoints"	: 33,
+		"thickness"	: 3.25
+	}
+}
+= same
+@ triangle mesh
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeTriangleMesh",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeTriangleMesh"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+			{ 
+				"_type"	: "ChVisualMaterial",
+				"_object_ID"	: 1000000002,
+				"_version_ChVisualMaterial"	: 0,
+				"Ka"	: 
+				{
+					"_version_ChColor"	: 0,
+					"R"	: 0.1,
+					"G"	: 0.2,
+					"B"	: 0.3
+				},
+				"Kd"	: 
+				{
+					"R"	: 0.4,
+					"G"	: 0.5,
+					"B"	: 0.6
+				},
+				"Ks"	: 
+				{
+					"R"	: 0.7,
+					"G"	: 0.8,
+					"B"	: 0.9
+				},
+				"Ke"	: 
+				{
+					"R"	: 0.15,
+					"G"	: 0.25,
+					"B"	: 0.35
+				},
+				"fresnel_max"	: 0.75,
+				"fresnel_min"	: 0.125,
+				"fresnel_exp"	: 3.5,
+				"Ns"	: 33.3,
+				"d"	: 0.65,
+				"illum"	: 4,
+				"roughness"	: 0.31,
+				"metallic"	: 0.21,
+				"use_specular_workflow"	: true,
+				"kd_texture"	: 
+				{
+					"_version_ChTexture"	: 0,
+					"m_filename"	: "kd.png",
+					"m_scale"	: 
+					{
+						"_version_N6chrono9ChVector2IdEE"	: 0,
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ks_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ke_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"normal_texture"	: 
+				{
+					"m_filename"	: "dir/n.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"metallic_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"roughness_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"opacity_texture"	: 
+				{
+					"m_filename"	: "op.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"weight_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"disp_texture"	: 
+				{
+					"m_filename"	: "",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				},
+				"ao_texture"	: 
+				{
+					"m_filename"	: "ao.png",
+					"m_scale"	: 
+					{
+						"x"	: 0.5,
+						"y"	: 0.1
+					}
+				}
+			}
+		],
+		"trimesh"	: 
+		{ 
+			"_type"	: "ChTriangleMeshConnected",
+			"_object_ID"	: 1000000003,
+			"_version_ChTriangleMeshConnected"	: 0,
+			"_version_N6chrono14ChTriangleMeshE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+			"m_vertices"	: 
+			[ 
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 0
+				},
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 0.3333333333333333
+				}
+			],
+			"m_normals"	: 
+			[ 
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 1
+				},
+				{
+					"x"	: 1,
+					"y"	: 0,
+					"z"	: 0
+				}
+			],
+			"m_UV"	: 
+			[ 
+				{
+					"x"	: 0,
+					"y"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 0
+				},
+				{
+					"x"	: 0,
+					"y"	: 1
+				}
+			],
+			"m_colors"	: 
+			[ 
+				{
+					"R"	: 1,
+					"G"	: 0,
+					"B"	: 0
+				},
+				{
+					"R"	: 0,
+					"G"	: 0.1,
+					"B"	: 0
+				}
+			],
+			"m_face_v_indices"	: 
+			[ 
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 2
+				},
+				{
+					"x"	: 0,
+					"y"	: 2,
+					"z"	: 3
+				}
+			],
+			"m_face_n_indices"	: 
+			[ 
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 1,
+					"z"	: 1
+				}
+			],
+			"m_face_uv_indices"	: 
+			[ 
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 2
+				},
+				{
+					"x"	: 1,
+					"y"	: 2,
+					"z"	: 0
+				}
+			],
+			"m_face_col_indices"	: 
+			[ 
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 1
+				},
+				{
+					"x"	: 1,
+					"y"	: 0,
+					"z"	: 1
+				}
+			],
+			"m_face_mat_indices"	: 
+			[ 
+				0,
+				1
+			],
+			"m_filename"	: "assets/panel.obj",
+			"m_properties_per_vertex"	: 
+			[ 
+				{ 
+					"_type"	: "ChPropertyScalar",
+					"_object_ID"	: 1000000004,
+					"name"	: "temperature",
+					"data"	: 
+					[ 
+						12,
+						25,
+						30,
+						16
+					],
+					"min"	: 0,
+					"max"	: 50
+				}
+			],
+			"m_properties_per_face"	: 
+			[ 
+			]
+		},
+		"wireframe"	: true,
+		"backface_cull"	: true,
+		"name"	: "panel",
+		"scale"	: 
+		{
+			"x"	: 1,
+			"y"	: 2,
+			"z"	: 3
+		},
+		"fixed_connectivity"	: true,
+		"modified_vertices"	: 
+		[ 
+			3,
+			1
+		]
+	}
+}
+= same
+@ surface
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeSurface",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeSurface"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"gsurface"	: 
+		{ 
+			"_type"	: "ChSurfaceNurbs",
+			"_object_ID"	: 1000000002,
+			"_version_ChSurfaceNurbs"	: 0,
+			"_version_N6chrono9ChSurfaceE"	: 0,
+			"_version_N6chrono10ChGeometryE"	: 0,
+			"ChGeometry__Type"	: "NONE",
+			"wireframe"	: false,
+			"m_points"	: 
+			{
+				"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+				"rows"	: 3,
+				"columns"	: 2,
+				"data"	: 
+				[ 
+					{
+						"_version_N6chrono9ChVector3IdEE"	: 0,
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 0,
+						"y"	: 1,
+						"z"	: 0
+					},
+					{
+						"x"	: 1,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 1,
+						"y"	: 1,
+						"z"	: 0.1
+					},
+					{
+						"x"	: 2,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 2,
+						"y"	: 1,
+						"z"	: 0.2
+					}
+				]
+			},
+			"m_weights"	: 
+			{
+				"rows"	: 3,
+				"columns"	: 2,
+				"data"	: 
+				[ 
+					1,
+					1,
+					1,
+					1,
+					1,
+					1
+				]
+			},
+			"m_knots_u"	: 
+			{
+				"rows"	: 6,
+				"columns"	: 1,
+				"data"	: 
+				[ 
+					0,
+					0,
+					0,
+					1,
+					1,
+					1
+				]
+			},
+			"m_knots_v"	: 
+			{
+				"rows"	: 4,
+				"columns"	: 1,
+				"data"	: 
+				[ 
+					0,
+					0,
+					1,
+					1
+				]
+			},
+			"m_p_u"	: 2,
+			"m_p_v"	: 1
+		},
+		"wireframe"	: true,
+		"resolution_U"	: 7,
+		"resolution_V"	: 9
+	}
+}
+= same
+@ glyph points
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 3
+			}
+		],
+		"draw_mode"	: "GLYPH_POINT",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 1,
+						"G"	: 1,
+						"B"	: 1
+					},
+					{
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= error: Cannot call CallConstructorDefault(). Class  not registered, and is without default constructor.
+@ glyph vectors
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 3
+			},
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1,
+				"y"	: 0,
+				"z"	: 0
+			}
+		],
+		"draw_mode"	: "GLYPH_VECTOR",
+		"zbuffer_hide"	: true,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "V",
+				"data"	: 
+				[ 
+					{
+						"x"	: 4,
+						"y"	: 5,
+						"z"	: 6
+					},
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0.1
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "rot",
+				"data"	: 
+				[ 
+					{
+						"_version_N6chrono12ChQuaternionIdEE"	: 0,
+						"e0"	: 0.9689124217106447,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0.24740395925452294
+					},
+					{
+						"e0"	: 0,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0
+					},
+					{
+						"e0"	: 0,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000004,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					},
+					{
+						"R"	: 1,
+						"G"	: 1,
+						"B"	: 1
+					},
+					{
+						"R"	: 0,
+						"G"	: 1,
+						"B"	: 0
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= error: Cannot call CallConstructorDefault(). Class  not registered, and is without default constructor.
+@ glyph frames
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 3
+			}
+		],
+		"draw_mode"	: "GLYPH_COORDSYS",
+		"zbuffer_hide"	: true,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "rot",
+				"data"	: 
+				[ 
+					{
+						"_version_N6chrono12ChQuaternionIdEE"	: 0,
+						"e0"	: 0.9689124217106447,
+						"e1"	: 0,
+						"e2"	: 0.24740395925452294,
+						"e3"	: 0
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= error: Cannot call CallConstructorDefault(). Class  not registered, and is without default constructor.
+@ glyph tensors
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: false,
+		"is_mutable"	: true,
+		"is_double_faced"	: true,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 2,
+				"z"	: 3
+			}
+		],
+		"draw_mode"	: "GLYPH_TENSOR",
+		"zbuffer_hide"	: true,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "rot",
+				"data"	: 
+				[ 
+					{
+						"_version_N6chrono12ChQuaternionIdEE"	: 0,
+						"e0"	: 0.9689124217106447,
+						"e1"	: 0.24740395925452294,
+						"e2"	: 0,
+						"e3"	: 0
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "eigenvalues",
+				"data"	: 
+				[ 
+					{
+						"x"	: 3,
+						"y"	: -2,
+						"z"	: 1
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000004,
+				"name"	: "heat",
+				"data"	: 
+				[ 
+					7.5
+				],
+				"min"	: -1,
+				"max"	: 9
+			}
+		]
+	}
+}
+= error: Cannot call CallConstructorDefault(). Class  not registered, and is without default constructor.
+@ fea
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeFEA",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeFEA"	: 0,
+		"obj"	: 
+		{ 
+			"_reference_ID"	: 0
+		},
+		"fem_data_type"	: "9",
+		"fem_data_type"	: "NODE_VECT_SPEED",
+		"fem_glyph"	: 
+		{
+		},
+		"colorscale_min"	: -1,
+		"colorscale_max"	: 2.5,
+		"symbols_scale"	: 0.3,
+		"symbols_thickness"	: 0.01,
+		"shrink_elements"	: true,
+		"shrink_factor"	: 0.8,
+		"wireframe"	: true,
+		"backface_cull"	: true,
+		"zbuffer_hide"	: false,
+		"smooth_faces"	: true,
+		"undeformed_reference"	: true,
+		"beam_resolution"	: 6,
+		"beam_resolution_section"	: 12,
+		"shell_resolution"	: 3,
+		"meshcolor"	: 
+		{
+			"_version_ChColor"	: 0,
+			"R"	: 0.1,
+			"G"	: 0.2,
+			"B"	: 0.3
+		},
+		"symbolscolor"	: 
+		{
+			"R"	: 0.4,
+			"G"	: 0.5,
+			"B"	: 0.6
+		},
+		"m_trimesh_shape"	: 
+		{ 
+			"_type"	: "ChVisualShapeTriangleMesh",
+			"_object_ID"	: 1000000002,
+			"_version_ChVisualShapeTriangleMesh"	: 0,
+			"_version_N6chrono13ChVisualShapeE"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: true,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"trimesh"	: 
+			{ 
+				"_type"	: "ChTriangleMeshConnected",
+				"_object_ID"	: 1000000003,
+				"_version_ChTriangleMeshConnected"	: 0,
+				"_version_N6chrono14ChTriangleMeshE"	: 0,
+				"_version_N6chrono10ChGeometryE"	: 0,
+				"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+				"m_vertices"	: 
+				[ 
+				],
+				"m_normals"	: 
+				[ 
+				],
+				"m_UV"	: 
+				[ 
+				],
+				"m_colors"	: 
+				[ 
+				],
+				"m_face_v_indices"	: 
+				[ 
+				],
+				"m_face_n_indices"	: 
+				[ 
+				],
+				"m_face_uv_indices"	: 
+				[ 
+				],
+				"m_face_col_indices"	: 
+				[ 
+				],
+				"m_face_mat_indices"	: 
+				[ 
+				],
+				"m_filename"	: "",
+				"m_properties_per_vertex"	: 
+				[ 
+				],
+				"m_properties_per_face"	: 
+				[ 
+				]
+			},
+			"wireframe"	: false,
+			"backface_cull"	: false,
+			"name"	: "",
+			"scale"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 1,
+				"z"	: 1
+			},
+			"fixed_connectivity"	: false,
+			"modified_vertices"	: 
+			[ 
+			]
+		},
+		"m_glyphs_shape"	: 
+		{ 
+			"_type"	: "ChGlyphs",
+			"_object_ID"	: 1000000004,
+			"_version_ChGlyphs"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: false,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"points"	: 
+			[ 
+			],
+			"draw_mode"	: "GLYPH_POINT",
+			"zbuffer_hide"	: true,
+			"m_properties"	: 
+			[ 
+			]
+		},
+		"normal_accumulators"	: 
+		[ 
+		],
+		"m_tag"	: 42
+	}
+}
+= differs
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualShapeFEA",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualShapeFEA"	: 0,
+		"obj"	: 
+		{ 
+			"_reference_ID"	: 0
+		},
+		"fem_data_type"	: "9",
+		"fem_data_type"	: "9",
+		"fem_glyph"	: 
+		{
+		},
+		"colorscale_min"	: -1,
+		"colorscale_max"	: 2.5,
+		"symbols_scale"	: 0.3,
+		"symbols_thickness"	: 0.01,
+		"shrink_elements"	: true,
+		"shrink_factor"	: 0.8,
+		"wireframe"	: true,
+		"backface_cull"	: true,
+		"zbuffer_hide"	: false,
+		"smooth_faces"	: true,
+		"undeformed_reference"	: true,
+		"beam_resolution"	: 6,
+		"beam_resolution_section"	: 12,
+		"shell_resolution"	: 3,
+		"meshcolor"	: 
+		{
+			"_version_ChColor"	: 0,
+			"R"	: 0.1,
+			"G"	: 0.2,
+			"B"	: 0.3
+		},
+		"symbolscolor"	: 
+		{
+			"R"	: 0.4,
+			"G"	: 0.5,
+			"B"	: 0.6
+		},
+		"m_trimesh_shape"	: 
+		{ 
+			"_type"	: "ChVisualShapeTriangleMesh",
+			"_object_ID"	: 1000000002,
+			"_version_ChVisualShapeTriangleMesh"	: 0,
+			"_version_N6chrono13ChVisualShapeE"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: true,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"trimesh"	: 
+			{ 
+				"_type"	: "ChTriangleMeshConnected",
+				"_object_ID"	: 1000000003,
+				"_version_ChTriangleMeshConnected"	: 0,
+				"_version_N6chrono14ChTriangleMeshE"	: 0,
+				"_version_N6chrono10ChGeometryE"	: 0,
+				"ChGeometry__Type"	: "TRIANGLEMESH_CONNECTED",
+				"m_vertices"	: 
+				[ 
+				],
+				"m_normals"	: 
+				[ 
+				],
+				"m_UV"	: 
+				[ 
+				],
+				"m_colors"	: 
+				[ 
+				],
+				"m_face_v_indices"	: 
+				[ 
+				],
+				"m_face_n_indices"	: 
+				[ 
+				],
+				"m_face_uv_indices"	: 
+				[ 
+				],
+				"m_face_col_indices"	: 
+				[ 
+				],
+				"m_face_mat_indices"	: 
+				[ 
+				],
+				"m_filename"	: "",
+				"m_properties_per_vertex"	: 
+				[ 
+				],
+				"m_properties_per_face"	: 
+				[ 
+				]
+			},
+			"wireframe"	: false,
+			"backface_cull"	: false,
+			"name"	: "",
+			"scale"	: 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 1,
+				"y"	: 1,
+				"z"	: 1
+			},
+			"fixed_connectivity"	: false,
+			"modified_vertices"	: 
+			[ 
+			]
+		},
+		"m_glyphs_shape"	: 
+		{ 
+			"_type"	: "ChGlyphs",
+			"_object_ID"	: 1000000004,
+			"_version_ChGlyphs"	: 0,
+			"is_visible"	: true,
+			"is_mutable"	: false,
+			"is_double_faced"	: false,
+			"material_list"	: 
+			[ 
+			],
+			"points"	: 
+			[ 
+			],
+			"draw_mode"	: "GLYPH_POINT",
+			"zbuffer_hide"	: true,
+			"m_properties"	: 
+			[ 
+			]
+		},
+		"normal_accumulators"	: 
+		[ 
+		],
+		"m_tag"	: 42
+	}
+}
+@ texture
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChTexture",
+		"_object_ID"	: 1000000001,
+		"_version_ChTexture"	: 0,
+		"m_filename"	: "wood.png",
+		"m_scale"	: 
+		{
+			"_version_N6chrono9ChVector2IdEE"	: 0,
+			"x"	: 0.1,
+			"y"	: 4
+		}
+	}
+}
+= same
+@ material
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualMaterial",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualMaterial"	: 0,
+		"Ka"	: 
+		{
+			"_version_ChColor"	: 0,
+			"R"	: 0.1,
+			"G"	: 0.2,
+			"B"	: 0.3
+		},
+		"Kd"	: 
+		{
+			"R"	: 0.4,
+			"G"	: 0.5,
+			"B"	: 0.6
+		},
+		"Ks"	: 
+		{
+			"R"	: 0.7,
+			"G"	: 0.8,
+			"B"	: 0.9
+		},
+		"Ke"	: 
+		{
+			"R"	: 0.15,
+			"G"	: 0.25,
+			"B"	: 0.35
+		},
+		"fresnel_max"	: 0.75,
+		"fresnel_min"	: 0.125,
+		"fresnel_exp"	: 3.5,
+		"Ns"	: 33.3,
+		"d"	: 0.65,
+		"illum"	: 4,
+		"roughness"	: 0.31,
+		"metallic"	: 0.21,
+		"use_specular_workflow"	: true,
+		"kd_texture"	: 
+		{
+			"_version_ChTexture"	: 0,
+			"m_filename"	: "kd.png",
+			"m_scale"	: 
+			{
+				"_version_N6chrono9ChVector2IdEE"	: 0,
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"ks_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"ke_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"normal_texture"	: 
+		{
+			"m_filename"	: "dir/n.png",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"metallic_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"roughness_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"opacity_texture"	: 
+		{
+			"m_filename"	: "op.png",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"weight_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"disp_texture"	: 
+		{
+			"m_filename"	: "",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		},
+		"ao_texture"	: 
+		{
+			"m_filename"	: "ao.png",
+			"m_scale"	: 
+			{
+				"x"	: 0.5,
+				"y"	: 0.1
+			}
+		}
+	}
+}
+= same
+@ camera
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChCamera",
+		"_object_ID"	: 1000000001,
+		"_version_ChCamera"	: 0,
+		"position"	: 
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 1,
+			"y"	: 2,
+			"z"	: 3
+		},
+		"aimpoint"	: 
+		{
+			"x"	: 0.1,
+			"y"	: 0,
+			"z"	: 0
+		},
+		"upvector"	: 
+		{
+			"x"	: 0,
+			"y"	: 0,
+			"z"	: 1
+		},
+		"angle"	: 33,
+		"fov"	: 1.25,
+		"hvratio"	: 1.7777777777777777,
+		"isometric"	: true
+	}
+}
+= same
+@ model
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChVisualModel",
+		"_object_ID"	: 1000000001,
+		"_version_ChVisualModel"	: 0,
+		"m_shapes"	: 
+		[ 
+			{
+				"_version_N6chrono21ChVisualShapeInstanceE"	: 0,
+				"shape"	: 
+				{ 
+					"_type"	: "ChVisualShapeBox",
+					"_object_ID"	: 1000000002,
+					"_version_ChVisualShapeBox"	: 0,
+					"_version_N6chrono13ChVisualShapeE"	: 0,
+					"is_visible"	: false,
+					"is_mutable"	: true,
+					"is_double_faced"	: true,
+					"material_list"	: 
+					[ 
+						{ 
+							"_type"	: "ChVisualMaterial",
+							"_object_ID"	: 1000000003,
+							"_version_ChVisualMaterial"	: 0,
+							"Ka"	: 
+							{
+								"_version_ChColor"	: 0,
+								"R"	: 0.1,
+								"G"	: 0.2,
+								"B"	: 0.3
+							},
+							"Kd"	: 
+							{
+								"R"	: 0.4,
+								"G"	: 0.5,
+								"B"	: 0.6
+							},
+							"Ks"	: 
+							{
+								"R"	: 0.7,
+								"G"	: 0.8,
+								"B"	: 0.9
+							},
+							"Ke"	: 
+							{
+								"R"	: 0.15,
+								"G"	: 0.25,
+								"B"	: 0.35
+							},
+							"fresnel_max"	: 0.75,
+							"fresnel_min"	: 0.125,
+							"fresnel_exp"	: 3.5,
+							"Ns"	: 33.3,
+							"d"	: 0.65,
+							"illum"	: 4,
+							"roughness"	: 0.31,
+							"metallic"	: 0.21,
+							"use_specular_workflow"	: true,
+							"kd_texture"	: 
+							{
+								"_version_ChTexture"	: 0,
+								"m_filename"	: "kd.png",
+								"m_scale"	: 
+								{
+									"_version_N6chrono9ChVector2IdEE"	: 0,
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"ks_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"ke_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"normal_texture"	: 
+							{
+								"m_filename"	: "dir/n.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"metallic_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"roughness_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"opacity_texture"	: 
+							{
+								"m_filename"	: "op.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"weight_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"disp_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"ao_texture"	: 
+							{
+								"m_filename"	: "ao.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							}
+						},
+						{ 
+							"_type"	: "ChVisualMaterial",
+							"_object_ID"	: 1000000004,
+							"Ka"	: 
+							{
+								"R"	: 0.05,
+								"G"	: 0.2,
+								"B"	: 0.3
+							},
+							"Kd"	: 
+							{
+								"R"	: 0.4,
+								"G"	: 0.25,
+								"B"	: 0.6
+							},
+							"Ks"	: 
+							{
+								"R"	: 0.7,
+								"G"	: 0.8,
+								"B"	: 0.45
+							},
+							"Ke"	: 
+							{
+								"R"	: 0.15,
+								"G"	: 0.25,
+								"B"	: 0.175
+							},
+							"fresnel_max"	: 0.75,
+							"fresnel_min"	: 0.125,
+							"fresnel_exp"	: 3.5,
+							"Ns"	: 33.3,
+							"d"	: 0.325,
+							"illum"	: 4,
+							"roughness"	: 0.31,
+							"metallic"	: 0.21,
+							"use_specular_workflow"	: true,
+							"kd_texture"	: 
+							{
+								"m_filename"	: "kd.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"ks_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"ke_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"normal_texture"	: 
+							{
+								"m_filename"	: "dir/n.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"metallic_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"roughness_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"opacity_texture"	: 
+							{
+								"m_filename"	: "op.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"weight_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"disp_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							},
+							"ao_texture"	: 
+							{
+								"m_filename"	: "ao.png",
+								"m_scale"	: 
+								{
+									"x"	: 0.5,
+									"y"	: 0.1
+								}
+							}
+						},
+						{ 
+							"_type"	: "ChVisualMaterial",
+							"_reference_ID"	: 1000000003
+						}
+					],
+					"gbox"	: 
+					{
+						"_version_ChBox"	: 0,
+						"_version_N6chrono8ChVolumeE"	: 0,
+						"_version_N6chrono10ChGeometryE"	: 0,
+						"ChGeometry__Type"	: "BOX",
+						"lengths"	: 
+						{
+							"_version_N6chrono9ChVector3IdEE"	: 0,
+							"x"	: 1,
+							"y"	: 2,
+							"z"	: 0.3333333333333333
+						}
+					}
+				},
+				"frame"	: 
+				{
+					"_version_N6chrono7ChFrameIdEE"	: 0,
+					"m_csys"	: 
+					{
+						"_version_N6chrono10ChCoordsysIdEE"	: 0,
+						"pos"	: 
+						{
+							"x"	: 1,
+							"y"	: 2,
+							"z"	: 3
+						},
+						"rot"	: 
+						{
+							"_version_N6chrono12ChQuaternionIdEE"	: 0,
+							"e0"	: 0.992197667229329,
+							"e1"	: 0,
+							"e2"	: 0.12467473338522769,
+							"e3"	: 0
+						}
+					}
+				},
+				"wireframe"	: false
+			},
+			{
+				"shape"	: 
+				{ 
+					"_type"	: "ChVisualShapeSphere",
+					"_object_ID"	: 1000000005,
+					"_version_ChVisualShapeSphere"	: 0,
+					"is_visible"	: false,
+					"is_mutable"	: true,
+					"is_double_faced"	: true,
+					"material_list"	: 
+					[ 
+						{ 
+							"_type"	: "ChVisualMaterial",
+							"_object_ID"	: 1000000006,
+							"Ka"	: 
+							{
+								"R"	: 0.2,
+								"G"	: 0.2,
+								"B"	: 0.2
+							},
+							"Kd"	: 
+							{
+								"R"	: 1,
+								"G"	: 1,
+								"B"	: 1
+							},
+							"Ks"	: 
+							{
+								"R"	: 0.2,
+								"G"	: 0.2,
+								"B"	: 0.2
+							},
+							"Ke"	: 
+							{
+								"R"	: 0,
+								"G"	: 0,
+								"B"	: 0
+							},
+							"fresnel_max"	: 1,
+							"fresnel_min"	: 0,
+							"fresnel_exp"	: 5,
+							"Ns"	: 88,
+							"d"	: 1,
+							"illum"	: 0,
+							"roughness"	: 0,
+							"metallic"	: 0,
+							"use_specular_workflow"	: true,
+							"kd_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"ks_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"ke_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"normal_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"metallic_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"roughness_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"opacity_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"weight_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"disp_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							},
+							"ao_texture"	: 
+							{
+								"m_filename"	: "",
+								"m_scale"	: 
+								{
+									"x"	: 1,
+									"y"	: 1
+								}
+							}
+						}
+					],
+					"gsphere"	: 
+					{
+						"_version_ChSphere"	: 0,
+						"ChGeometry__Type"	: "SPHERE",
+						"rad"	: 0.1
+					}
+				},
+				"frame"	: 
+				{
+					"m_csys"	: 
+					{
+						"pos"	: 
+						{
+							"x"	: 0,
+							"y"	: 0,
+							"z"	: 0
+						},
+						"rot"	: 
+						{
+							"e0"	: 1,
+							"e1"	: 0,
+							"e2"	: 0,
+							"e3"	: 0
+						}
+					}
+				},
+				"wireframe"	: false
+			},
+			{
+				"shape"	: 
+				{ 
+					"_type"	: "ChVisualShapeBox",
+					"_reference_ID"	: 1000000002
+				},
+				"frame"	: 
+				{
+					"m_csys"	: 
+					{
+						"pos"	: 
+						{
+							"x"	: 0,
+							"y"	: 0,
+							"z"	: 0.5
+						},
+						"rot"	: 
+						{
+							"e0"	: 1,
+							"e1"	: 0,
+							"e2"	: 0,
+							"e3"	: 0
+						}
+					}
+				},
+				"wireframe"	: true
+			}
+		]
+	}
+}
+= same
+@ update NONE
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+		],
+		"draw_mode"	: "GLYPH_POINT",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+		]
+	}
+}
+= unread
+@ update NODE_DOT_POS
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1.0053739708993557,
+				"y"	: 0.5732078412493004,
+				"z"	: -0.3172632177993188
+			},
+			{
+				"x"	: 2,
+				"y"	: 0,
+				"z"	: 1
+			},
+			{
+				"x"	: -0.36449005434370707,
+				"y"	: 0.8553613987407643,
+				"z"	: 0.2012557522873927
+			},
+			{
+				"x"	: 0.339242179871475,
+				"y"	: -0.07605088363735087,
+				"z"	: 0.9376198624677421
+			},
+			{
+				"x"	: 1.0140503144142712,
+				"y"	: 1.3449132679889788,
+				"z"	: 0.9153743832025902
+			}
+		],
+		"draw_mode"	: "GLYPH_POINT",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread
+@ update NODE_CSYS
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 2,
+				"y"	: 0,
+				"z"	: 1
+			}
+		],
+		"draw_mode"	: "GLYPH_COORDSYS",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "rot",
+				"data"	: 
+				[ 
+					{
+						"_version_N6chrono12ChQuaternionIdEE"	: 0,
+						"e0"	: 0,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0
+					},
+					{
+						"e0"	: 0,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0
+					},
+					{
+						"e0"	: 0.9800665778412416,
+						"e1"	: 0,
+						"e2"	: 0,
+						"e3"	: 0.19866933079506122
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread
+@ update NODE_VECT_SPEED
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1.0053739708993557,
+				"y"	: 0.5732078412493004,
+				"z"	: -0.3172632177993188
+			},
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: -0.36449005434370707,
+				"y"	: 0.8553613987407643,
+				"z"	: 0.2012557522873927
+			},
+			{
+				"x"	: 0.339242179871475,
+				"y"	: -0.07605088363735087,
+				"z"	: 0.9376198624677421
+			},
+			{
+				"x"	: 1.0140503144142712,
+				"y"	: 1.3449132679889788,
+				"z"	: 0.9153743832025902
+			}
+		],
+		"draw_mode"	: "GLYPH_VECTOR",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "V",
+				"data"	: 
+				[ 
+					{
+						"x"	: 0,
+						"y"	: 0.7,
+						"z"	: -0
+					},
+					{
+						"x"	: 0.06999999999999999,
+						"y"	: 0.7,
+						"z"	: -0.13999999999999999
+					},
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 0.13999999999999999,
+						"y"	: 0.7,
+						"z"	: -0.27999999999999997
+					},
+					{
+						"x"	: 0.21000000000000002,
+						"y"	: 0.7,
+						"z"	: -0.42000000000000004
+					},
+					{
+						"x"	: 0.27999999999999997,
+						"y"	: 0.7,
+						"z"	: -0.5599999999999999
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 1,
+						"G"	: 1,
+						"B"	: 1
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread
+@ update NODE_VECT_ACCEL
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: 1.0053739708993557,
+				"y"	: 0.5732078412493004,
+				"z"	: -0.3172632177993188
+			},
+			{
+				"x"	: 0,
+				"y"	: 0,
+				"z"	: 0
+			},
+			{
+				"x"	: -0.36449005434370707,
+				"y"	: 0.8553613987407643,
+				"z"	: 0.2012557522873927
+			},
+			{
+				"x"	: 0.339242179871475,
+				"y"	: -0.07605088363735087,
+				"z"	: 0.9376198624677421
+			},
+			{
+				"x"	: 1.0140503144142712,
+				"y"	: 1.3449132679889788,
+				"z"	: 0.9153743832025902
+			}
+		],
+		"draw_mode"	: "GLYPH_VECTOR",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "V",
+				"data"	: 
+				[ 
+					{
+						"x"	: 0.21,
+						"y"	: -0,
+						"z"	: 0.35
+					},
+					{
+						"x"	: 0.21,
+						"y"	: -0.06999999999999999,
+						"z"	: 0.35
+					},
+					{
+						"x"	: 0,
+						"y"	: 0,
+						"z"	: 0
+					},
+					{
+						"x"	: 0.21,
+						"y"	: -0.13999999999999999,
+						"z"	: 0.35
+					},
+					{
+						"x"	: 0.21,
+						"y"	: -0.21000000000000002,
+						"z"	: 0.35
+					},
+					{
+						"x"	: 0.21,
+						"y"	: -0.27999999999999997,
+						"z"	: 0.35
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 1,
+						"G"	: 1,
+						"B"	: 1
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					},
+					{
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread
+@ update ELEM_TENS_STRAIN
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0.2450315241067809,
+				"y"	: 0.3381295890881785,
+				"z"	: 0.205403099238954
+			},
+			{
+				"x"	: 0.2450315241067809,
+				"y"	: 0.3381295890881785,
+				"z"	: 0.205403099238954
+			},
+			{
+				"x"	: 0.2450315241067809,
+				"y"	: 0.3381295890881785,
+				"z"	: 0.205403099238954
+			},
+			{
+				"x"	: 0.49854410271034866,
+				"y"	: 0.6743579060854231,
+				"z"	: 0.43424669503960156
+			},
+			{
+				"x"	: 0.49854410271034866,
+				"y"	: 0.6743579060854231,
+				"z"	: 0.43424669503960156
+			},
+			{
+				"x"	: 0.49854410271034866,
+				"y"	: 0.6743579060854231,
+				"z"	: 0.43424669503960156
+			}
+		],
+		"draw_mode"	: "GLYPH_VECTOR",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "V",
+				"data"	: 
+				[ 
+					{
+						"x"	: -0.031556944296105914,
+						"y"	: 0.046904726102009645,
+						"z"	: -0.019664617048014574
+					},
+					{
+						"x"	: 0.0015557031744847364,
+						"y"	: 0.010719731743543216,
+						"z"	: 0.02307254912676937
+					},
+					{
+						"x"	: 0.11846184641894739,
+						"y"	: 0.06390351445247679,
+						"z"	: -0.03767767480537554
+					},
+					{
+						"x"	: 0.03015857999902157,
+						"y"	: -0.04370207188662926,
+						"z"	: 0.0064086238258474135
+					},
+					{
+						"x"	: -0.006059715038832392,
+						"y"	: 0.0006463576304162956,
+						"z"	: 0.032924317939807386
+					},
+					{
+						"x"	: 0.1299094775957167,
+						"y"	: 0.09288868332994339,
+						"z"	: 0.022086261806650704
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					},
+					{
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					},
+					{
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					},
+					{
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					},
+					{
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					},
+					{
+						"R"	: 0.1,
+						"G"	: 0.2,
+						"B"	: 0.3
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread
+@ update ELEM_TENS_STRESS
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0.2450315241067809,
+				"y"	: 0.3381295890881785,
+				"z"	: 0.205403099238954
+			},
+			{
+				"x"	: 0.2450315241067809,
+				"y"	: 0.3381295890881785,
+				"z"	: 0.205403099238954
+			},
+			{
+				"x"	: 0.2450315241067809,
+				"y"	: 0.3381295890881785,
+				"z"	: 0.205403099238954
+			},
+			{
+				"x"	: 0.49854410271034866,
+				"y"	: 0.6743579060854231,
+				"z"	: 0.43424669503960156
+			},
+			{
+				"x"	: 0.49854410271034866,
+				"y"	: 0.6743579060854231,
+				"z"	: 0.43424669503960156
+			},
+			{
+				"x"	: 0.49854410271034866,
+				"y"	: 0.6743579060854231,
+				"z"	: 0.43424669503960156
+			}
+		],
+		"draw_mode"	: "GLYPH_VECTOR",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "V",
+				"data"	: 
+				[ 
+					{
+						"x"	: -0.23148584343979148,
+						"y"	: 0.14438845386692675,
+						"z"	: 0.04068317682528806
+					},
+					{
+						"x"	: -0.21583751852266028,
+						"y"	: -0.17216126649815186,
+						"z"	: -0.6170912129980104
+					},
+					{
+						"x"	: 0.7410620128654472,
+						"y"	: 1.3687062004248778,
+						"z"	: -0.6410513883926937
+					},
+					{
+						"x"	: 0.3964829245708,
+						"y"	: -0.26166776789235247,
+						"z"	: -0.18017715230317652
+					},
+					{
+						"x"	: 0.40345981422428046,
+						"y"	: -0.08279252597362634,
+						"z"	: 1.0080582373424525
+					},
+					{
+						"x"	: 0.9739789465018122,
+						"y"	: 1.6508466001202076,
+						"z"	: -0.254234919473202
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					},
+					{
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					},
+					{
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					},
+					{
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					},
+					{
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					},
+					{
+						"R"	: 1,
+						"G"	: 0,
+						"B"	: 0
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread
+@ update ELEM_VECT_DP
+{ 
+	"asset"	: 
+	{ 
+		"_type"	: "ChGlyphs",
+		"_object_ID"	: 1000000001,
+		"_version_ChGlyphs"	: 0,
+		"_version_N6chrono13ChVisualShapeE"	: 0,
+		"is_visible"	: true,
+		"is_mutable"	: false,
+		"is_double_faced"	: false,
+		"material_list"	: 
+		[ 
+		],
+		"points"	: 
+		[ 
+			{
+				"_version_N6chrono9ChVector3IdEE"	: 0,
+				"x"	: 0.25,
+				"y"	: 0.25,
+				"z"	: 0.25
+			}
+		],
+		"draw_mode"	: "GLYPH_VECTOR",
+		"zbuffer_hide"	: false,
+		"m_properties"	: 
+		[ 
+			{ 
+				"_object_ID"	: 1000000002,
+				"name"	: "V",
+				"data"	: 
+				[ 
+					{
+						"x"	: 1.4,
+						"y"	: -0.7,
+						"z"	: 0.35
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			},
+			{ 
+				"_object_ID"	: 1000000003,
+				"name"	: "color",
+				"data"	: 
+				[ 
+					{
+						"_version_ChColor"	: 0,
+						"R"	: 0.4,
+						"G"	: 0.5,
+						"B"	: 0.6
+					}
+				],
+				"min"	: 0,
+				"max"	: 1
+			}
+		]
+	}
+}
+= unread

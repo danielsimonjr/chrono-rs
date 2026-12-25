@@ -3,9 +3,9 @@ Generic_FialaTire(const std::string& name)	36	rust/src/vehicle_models.rs json	cr
 ~Generic_FialaTire()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNormalStiffnessForce(double depth)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetNormalDampingForce(double depth, double velocity)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-GetVisualizationWidth()	42	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GetVisualizationWidth()	42	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the width of the class against the compiled class, exact
 SetFialaParams()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
-AddVisualizationAssets(VisualizationType vis)	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
-RemoveVisualizationAssets()	50	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+AddVisualizationAssets(VisualizationType vis)	49	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the side mesh of the class for MESH, else the cylinder, on both sides with two wheel offsets, against the compiled class, exact
+RemoveVisualizationAssets()	50	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/models_tire_visual.rs + rust/tests/models_tire_visual.mjs — the shapes left on the spindle after the call are those of the compiled class

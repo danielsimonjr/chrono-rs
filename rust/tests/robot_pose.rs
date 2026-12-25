@@ -3,6 +3,62 @@ use chrono_rs::{
     pose_trajectory::{PoseTrajectory, Position, Rotation, TimeLaw, Timing},
 };
 
+fn timing(i: usize) -> Timing {
+    let law = [
+        TimeLaw::Linear,
+        TimeLaw::Poly345,
+        TimeLaw::ConstAcc,
+        TimeLaw::Cycloidal,
+    ][i % 4];
+    if i % 8 < 4 {
+        Timing::Single(law)
+    } else {
+        Timing::Piecewise(law)
+    }
+}
+
+/// The position follows its own law; as compiled it follows that of the rotation.
+#[test]
+fn each_channel_has_its_own_law() {
+    let points = [
+        Frame::IDENTITY,
+        Frame::new(Vec3::X * 2., Quat::new(0., 0., 0., 1.)),
+    ];
+    let timings = [
+        Timing::Single(TimeLaw::Poly345),
+        Timing::Single(TimeLaw::Linear),
+    ];
+    let mut path = PoseTrajectory::default();
+    for quirks in [false, true] {
+        path.set_compiled_quirks(quirks);
+        assert!(path.setup(
+            4.,
+            &points,
+            Position::Line,
+            Rotation::BSpline1,
+            timings,
+            None
+        ));
+        // 10 s^3 - 15 s^4 + 6 s^5 at a quarter of the path.
+        let u = if quirks { 0.25 } else { 53. / 512. };
+        assert!((path.parameter(1.).unwrap() - u).abs() < 1e-15);
+        assert!((path.rotation_parameter(1.).unwrap() - 0.25).abs() < 1e-15);
+        assert!((path.evaluate(1.).unwrap().position.x - 2. * u).abs() < 1e-15);
+        let manual = path.setup(
+            4.,
+            &points,
+            Position::Line,
+            Rotation::BSpline1,
+            timings,
+            Some(&[4.]),
+        );
+        // As compiled, given durations keep the times of the call before.
+        let kept: &[f64] = if quirks { &[0., 4.] } else { &[] };
+        assert!(manual && path.cumulative() == kept);
+    }
+    assert!(PoseTrajectory::default().rotation_parameter(1.).is_none());
+}
+
 #[test]
 fn chrono_operation_space() {
     let points = [
@@ -14,29 +70,15 @@ fn chrono_operation_space() {
     ];
     let mut rows = include_str!("robot-pose.csv").lines();
     for i in 0..9 {
-        let law = [
-            TimeLaw::Linear,
-            TimeLaw::Poly345,
-            TimeLaw::ConstAcc,
-            TimeLaw::Cycloidal,
-        ][i % 4];
-        let timing = if i % 8 < 4 {
-            Timing::Single(law)
-        } else {
-            Timing::Piecewise(law)
-        };
+        // The position law of the reference is the next one; as compiled it has no effect.
+        let timings = [timing(i + 1), timing(i)];
         let pos = [Position::Line, Position::BSpline2, Position::Bezier][i % 3];
         let rot = [Rotation::BSpline1, Rotation::BSpline2, Rotation::Squad][i / 3];
         let manual = (i % 2 != 0).then_some([1., 0.5, 1.5, 1.]);
-        let path = PoseTrajectory::new(
-            4.,
-            &points,
-            pos,
-            rot,
-            timing,
-            manual.as_ref().map(|d| d.as_slice()),
-        )
-        .unwrap();
+        let mut path = PoseTrajectory::default();
+        path.set_compiled_quirks(true);
+        let durations = manual.as_ref().map(|d| d.as_slice());
+        assert!(path.setup(4., &points, pos, rot, timings, durations));
         assert_eq!(path.duration(), 4.);
         if manual.is_some() {
             assert!(path.cumulative().is_empty());
@@ -63,11 +105,12 @@ fn chrono_operation_space() {
             assert_eq!(path.durations(), &row[5..9]);
             let time = row[4];
             let u = path.parameter(time).unwrap();
+            let v = path.rotation_parameter(time).unwrap();
             let Frame {
                 position: p,
                 rotation: q,
             } = path.evaluate(time).unwrap();
-            for (a, b) in [u, u, p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+            for (a, b) in [u, v, p.x, p.y, p.z, q.w, q.x, q.y, q.z]
                 .into_iter()
                 .zip(&row[9..])
             {
@@ -90,7 +133,7 @@ fn pure_rotation_needs_explicit_time() {
             &points,
             Position::Line,
             Rotation::BSpline1,
-            Timing::Single(TimeLaw::Linear),
+            [Timing::Single(TimeLaw::Linear); 2],
             durations,
         )
     };

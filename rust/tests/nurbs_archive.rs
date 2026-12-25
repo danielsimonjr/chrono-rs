@@ -58,7 +58,7 @@ fn dimensions_tags_and_wireframe() {
             "ChMatrix_dense_version_tagE\":1",
             "ChMatrix_dense_version_tagE\":0",
         ),
-        ("[0.5, 1.0,", "[-0.5, 1.0,"),
+        ("[0.5,1,", "[-0.5,1,"),
         ("ChVector3IdEE", "ChVector3IfEE"),
         ("NONE", "SURFACE"),
     ] {

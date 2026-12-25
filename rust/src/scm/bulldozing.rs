@@ -102,6 +102,8 @@ struct Column {
     pressure: f64,
     ceiling: Option<f64>,
     selected: bool,
+    // The transfers of SCMTerrain.cpp, see [`Grid::set_compiled_quirks`].
+    compiled: bool,
 }
 
 impl Column {
@@ -118,6 +120,14 @@ impl Column {
     // RemoveMaterialFromNode can also lower the node when its remainder
     // alone paid for the entire transfer.
     fn remove(&mut self, amount: f64) {
+        if self.compiled && self.material.remainder >= amount {
+            if self.material.remainder > amount {
+                self.material.remainder -= amount;
+            }
+            self.level -= amount;
+            self.material.reference_level -= amount;
+            return;
+        }
         let stored = amount.min(self.material.remainder);
         self.material.remainder -= stored;
         let drop = amount - stored;
@@ -171,6 +181,7 @@ impl Bulldozing {
         dt: f64,
     ) -> Option<Erosion> {
         let n = hits.len();
+        let compiled = grid.compiled_quirks();
         let mut cols: Vec<_> = grid
             .state
             .cells
@@ -182,6 +193,7 @@ impl Bulldozing {
                 pressure: 0.,
                 ceiling: hits[i].map(|h| h.level),
                 selected: false,
+                compiled,
             })
             .collect();
         for &(i, cell) in updates {
@@ -191,7 +203,7 @@ impl Bulldozing {
         // A lifted collider can free previously blocked soil even when no
         // new patch forms. Never raise a node through the current ray hit.
         for col in &mut cols {
-            if col.pressure <= 0. && col.material.remainder > 0. {
+            if !compiled && col.pressure <= 0. && col.material.remainder > 0. {
                 let loose = std::mem::take(&mut col.material.remainder);
                 col.add(loose);
             }
@@ -222,7 +234,8 @@ impl Bulldozing {
         for _ in 0..self.iterations {
             for &i in &front {
                 for j in neighbors(i, grid.columns, n) {
-                    if !cols[j].selected && cols[j].ceiling.is_none() {
+                    let known = compiled && grid.recorded[j];
+                    if !cols[j].selected && cols[j].ceiling.is_none() && !known {
                         continue;
                     }
                     let flow = (cols[i].material.remainder - cols[j].material.remainder) / 8.;
@@ -280,7 +293,12 @@ impl Bulldozing {
                 let patch = hits[i]?.patch;
                 // A material change may reduce the plastic correction.
                 // Only new positive plastic flow produces loose soil.
-                rate[patch] += cell.stress.plastic_flow.max(0.);
+                let compiled = cols[i].compiled;
+                rate[patch] += if compiled {
+                    cell.stress.plastic_flow
+                } else {
+                    cell.stress.plastic_flow.max(0.)
+                };
                 for j in neighbors(i, width, cols.len()) {
                     if cols[j].pressure <= 0. {
                         edges.push((patch, j));
@@ -312,7 +330,7 @@ impl Bulldozing {
         // If the entire finite grid is loaded there is no boundary.
         // Hold each source's material until it can be placed.
         for &(i, cell) in updates {
-            if cell.stress.pressure > 0. && counts[hits[i]?.patch] == 0 {
+            if cell.stress.pressure > 0. && counts[hits[i]?.patch] == 0 && !cols[i].compiled {
                 cols[i].material.remainder +=
                     cell.stress.plastic_flow.max(0.) * dt * self.flow_factor;
             }

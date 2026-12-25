@@ -106,11 +106,15 @@ fn brake_part(text: &str) -> Option<BrakePart> {
 }
 
 impl SuspensionSpec {
-    /// The spec as the compiled C++ reader stores it: [SaeSpec::with_compiled_quirks] for the SAE leaf spring axles,
-    /// unchanged for the other templates.
+    /// The spec as the compiled C++ reads and installs it: [SaeSpec::with_compiled_quirks] for the SAE leaf spring axles,
+    /// [MultiLinkSpec::compiled_quirks] for the multi-link, unchanged for the other templates.
     pub fn with_compiled_quirks(self) -> Self {
         match self {
             Self::Sae(s) => Self::Sae(Box::new(s.with_compiled_quirks())),
+            Self::Multi(mut s) => {
+                s.compiled_quirks = true;
+                Self::Multi(s)
+            }
             other => other,
         }
     }

@@ -3,13 +3,16 @@
 //! of the class in a document, so one `Writer` or `Reader` serves a whole
 //! document.
 use crate::{
+    json::write_string,
     math::{Frame, Quat, Vec3},
     vehicle_json::Object,
 };
 use std::{
+    any::Any,
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
+    sync::Arc,
 };
 
 // The parsed fields take about 30 times the memory of the text, which must
@@ -29,6 +32,16 @@ pub(crate) mod class {
     pub const QUATERNION: &str = "N6chrono12ChQuaternionIdEE";
     pub const FRAME: &str = "N6chrono7ChFrameIdEE";
     pub const MATRIX: &str = "N6chrono26ChMatrix_dense_version_tagE";
+    pub const COLOR: &str = "ChColor";
+}
+
+// The shortest digits that read back as `x`. Rust writes 1e300 without an exponent.
+fn digits(x: f64) -> String {
+    if x == 0. || (1e-5..1e16).contains(&x.abs()) {
+        x.to_string()
+    } else {
+        format!("{x:?}")
+    }
 }
 
 /// Builds one JSON document in field order.
@@ -36,19 +49,31 @@ pub(crate) struct Writer {
     out: String,
     seen: BTreeSet<&'static str>,
     next_id: u32,
+    // The IDs of the shared objects written so far, by address.
+    shared: BTreeMap<usize, u32>,
 }
 
 impl Writer {
-    /// Write the document `{"root": {...}}`.
+    /// Write the document `{"root": {...}}` of at most 2 MiB.
     pub fn document(root: &str, fields: impl FnOnce(&mut Self) -> Option<()>) -> Option<String> {
+        Self::document_within(MAX_BYTES, root, fields)
+    }
+
+    /// `document` of at most `limit` bytes.
+    pub fn document_within(
+        limit: usize,
+        root: &str,
+        fields: impl FnOnce(&mut Self) -> Option<()>,
+    ) -> Option<String> {
         let mut w = Self {
             out: "{".into(),
             seen: BTreeSet::new(),
             next_id: FIRST_ID,
+            shared: BTreeMap::new(),
         };
         w.object(root, fields)?;
         w.out.push('}');
-        (w.out.len() <= MAX_BYTES).then_some(w.out)
+        (w.out.len() <= limit).then_some(w.out)
     }
 
     fn separate(&mut self) {
@@ -59,7 +84,8 @@ impl Writer {
 
     fn key(&mut self, key: &str) {
         self.separate();
-        let _ = write!(self.out, "\"{key}\":");
+        write_string(key, &mut self.out);
+        self.out.push(':');
     }
 
     /// A field whose JSON text is `value`.
@@ -69,12 +95,26 @@ impl Writer {
     }
 
     pub fn number(&mut self, key: &str, value: f64) -> Option<()> {
-        value.is_finite().then(|| self.raw(key, value))
+        value.is_finite().then(|| self.raw(key, digits(value)))
     }
 
-    /// Text without quotes, escapes or control characters.
+    /// Text, with the escapes of JSON. C++ writes it as it is.
     pub fn text(&mut self, key: &str, value: &str) {
-        self.raw(key, format_args!("\"{value}\""));
+        self.key(key);
+        write_string(value, &mut self.out);
+    }
+
+    /// A `float`, in its own shortest digits.
+    pub fn float(&mut self, key: &str, value: f64) -> Option<()> {
+        let value = value as f32;
+        let plain = value == 0. || (1e-5..1e16).contains(&value.abs());
+        value.is_finite().then(|| {
+            if plain {
+                self.raw(key, value);
+            } else {
+                self.raw(key, format_args!("{value:?}"));
+            }
+        })
     }
 
     pub fn object(
@@ -116,7 +156,7 @@ impl Writer {
         for &x in values {
             x.is_finite().then_some(())?;
             self.separate();
-            let _ = write!(self.out, "{x}");
+            self.out.push_str(&digits(x));
         }
         self.out.push(']');
         Some(())
@@ -128,9 +168,12 @@ impl Writer {
         }
     }
 
-    /// The `_type` and `_object_ID` of an object kept by pointer. Returns the ID.
+    /// The `_type` and `_object_ID` of an object kept by pointer. Returns the ID. An
+    /// unregistered class, with the empty name, has no `_type`.
     pub fn identity(&mut self, class: &str) -> u32 {
-        self.text("_type", class);
+        if !class.is_empty() {
+            self.text("_type", class);
+        }
         self.object_id()
     }
 
@@ -142,6 +185,42 @@ impl Writer {
         id
     }
 
+    /// A `std::shared_ptr` field: the object with its identity at the first use of the
+    /// pointer, a reference to it after that, and null for None.
+    pub fn shared<T>(
+        &mut self,
+        key: &str,
+        class: &str,
+        object: Option<&Arc<T>>,
+        fields: impl FnOnce(&mut Self, &T) -> Option<()>,
+    ) -> Option<()> {
+        match object {
+            None => {
+                self.null(key);
+                Some(())
+            }
+            Some(object) => self.object(key, |w| w.pointer(class, object, fields)),
+        }
+    }
+
+    /// The fields of a [Writer::shared] object, inside its braces.
+    pub fn pointer<T>(
+        &mut self,
+        class: &str,
+        object: &Arc<T>,
+        fields: impl FnOnce(&mut Self, &T) -> Option<()>,
+    ) -> Option<()> {
+        let address = Arc::as_ptr(object) as usize;
+        if let Some(&id) = self.shared.get(&address) {
+            self.text("_type", class);
+            self.raw("_reference_ID", id);
+            return Some(());
+        }
+        let id = self.identity(class);
+        self.shared.insert(address, id);
+        fields(self, object)
+    }
+
     /// Whether the text is still within the limit of a document.
     pub fn fits(&self) -> bool {
         self.out.len() <= MAX_BYTES
@@ -151,7 +230,7 @@ impl Writer {
         self.raw(key, "{\"_reference_ID\":0}");
     }
 
-    fn xyz(&mut self, v: Vec3) -> Option<()> {
+    pub fn xyz(&mut self, v: Vec3) -> Option<()> {
         self.version(class::VECTOR, 0);
         self.number("x", v.x)?;
         self.number("y", v.y)?;
@@ -168,11 +247,34 @@ impl Writer {
 
     /// ChVector2d.
     pub fn vector2(&mut self, key: &str, [x, y]: [f64; 2]) -> Option<()> {
-        self.object(key, |w| {
-            w.version(class::VECTOR2, 0);
-            w.number("x", x)?;
-            w.number("y", y)
-        })
+        self.object(key, |w| w.xy([x, y]))
+    }
+
+    pub fn xy(&mut self, [x, y]: [f64; 2]) -> Option<()> {
+        self.version(class::VECTOR2, 0);
+        self.number("x", x)?;
+        self.number("y", y)
+    }
+
+    /// A ChColor, whose channels are floats.
+    pub fn color(&mut self, key: &str, rgb: [f32; 3]) -> Option<()> {
+        self.object(key, |w| w.rgb(rgb))
+    }
+
+    pub fn rgb(&mut self, rgb: [f32; 3]) -> Option<()> {
+        self.version(class::COLOR, 0);
+        for (key, x) in ["R", "G", "B"].into_iter().zip(rgb) {
+            self.float(key, x.into())?;
+        }
+        Some(())
+    }
+
+    pub fn quaternion(&mut self, q: [f64; 4]) -> Option<()> {
+        self.version(class::QUATERNION, 0);
+        for (key, x) in ["e0", "e1", "e2", "e3"].into_iter().zip(q) {
+            self.number(key, x)?;
+        }
+        Some(())
     }
 
     /// ChCoordsys.
@@ -182,11 +284,7 @@ impl Writer {
             w.vector("pos", frame.position)?;
             w.object("rot", |w| {
                 let q = frame.rotation;
-                w.version(class::QUATERNION, 0);
-                w.number("e0", q.w)?;
-                w.number("e1", q.x)?;
-                w.number("e2", q.y)?;
-                w.number("e3", q.z)
+                w.quaternion([q.w, q.x, q.y, q.z])
             })
         })
     }
@@ -201,11 +299,21 @@ impl Writer {
 
     /// A column of a dense matrix.
     pub fn column(&mut self, key: &str, values: &[f64]) -> Option<()> {
+        self.matrix(key, [values.len(), 1], |w| w.numbers("data", values))
+    }
+
+    /// A dense matrix of `[rows, columns]`, whose field `data` is written by `data`.
+    pub fn matrix(
+        &mut self,
+        key: &str,
+        size: [usize; 2],
+        data: impl FnOnce(&mut Self) -> Option<()>,
+    ) -> Option<()> {
         self.object(key, |w| {
             w.version(class::MATRIX, 1);
-            w.raw("rows", values.len());
-            w.raw("columns", 1);
-            w.numbers("data", values)
+            w.raw("rows", size[0]);
+            w.raw("columns", size[1]);
+            data(w)
         })
     }
 }
@@ -235,11 +343,19 @@ impl<'a> Node<'a> {
         (self.used.get() == self.object.keys().count()).then_some(())
     }
 
+    /// Takes back the count of one field that is read a second time.
+    pub fn unread(&self) {
+        self.used.set(self.used.get() - 1);
+    }
     pub fn has(&self, key: &str) -> bool {
         self.object.contains(key)
     }
     pub fn node(&self, key: &str) -> Option<Node<'a>> {
         self.count(self.object.object(key)).map(Node::new)
+    }
+    /// [Node::node] without counting it as read.
+    pub fn peek(&self, key: &str) -> Option<Node<'a>> {
+        self.object.object(key).map(Node::new)
     }
     pub fn nodes(&self, key: &str) -> Option<Vec<Node<'a>>> {
         let list = self.count(self.object.objects(key))?;
@@ -266,6 +382,11 @@ impl<'a> Node<'a> {
     pub fn numbers(&self, key: &str) -> Option<Vec<f64>> {
         self.count(self.object.numbers(key).map(<[f64]>::to_vec))
     }
+    /// The first of `keys` that the first object of a list has.
+    pub fn first_of<'k>(&self, key: &str, keys: &[&'k str]) -> Option<&'k str> {
+        let first = self.object.objects(key)?.first()?;
+        keys.iter().find(|k| first.contains(k)).copied()
+    }
     /// This object as JSON text, which reads every field.
     pub fn whole(&self) -> Option<String> {
         self.used.set(self.object.keys().count());
@@ -287,6 +408,11 @@ pub(crate) struct Reader {
     /// `_reference_ID` that C++ writes at a second use of one pointer.
     pub geometries: BTreeMap<u32, super::AnyGeometry>,
     pub shapes: BTreeMap<u32, crate::collision::CollisionShape>,
+    /// The document may leave out the class versions and the `_object_ID` of an object
+    /// that is not referenced.
+    lenient: bool,
+    // The objects read by [Reader::shared], by `_object_ID`.
+    shared: BTreeMap<u32, Arc<dyn Any + Send + Sync>>,
 }
 
 impl Reader {
@@ -304,7 +430,26 @@ impl Reader {
         name: Option<&str>,
         fields: impl FnOnce(&mut Self, &Node) -> Option<T>,
     ) -> Option<T> {
-        if text.len() > MAX_BYTES {
+        Self::default().read_document(MAX_BYTES, text, name, |r, n, _| fields(r, n))
+    }
+
+    /// A reader of plain records: class versions and unused object IDs are optional.
+    pub fn lenient() -> Self {
+        Self {
+            lenient: true,
+            ..Self::default()
+        }
+    }
+
+    /// Read `{"name": {...}}` of at most `limit` bytes, with the name.
+    pub fn read_document<T>(
+        mut self,
+        limit: usize,
+        text: &str,
+        name: Option<&str>,
+        fields: impl FnOnce(&mut Self, &Node, &str) -> Option<T>,
+    ) -> Option<T> {
+        if text.len() > limit {
             return None;
         }
         let root = Object::parse_archive(text)?;
@@ -314,7 +459,7 @@ impl Reader {
             return None;
         }
         let node = Node::new(root.object(key)?);
-        let value = fields(&mut Self::default(), &node)?;
+        let value = fields(&mut self, &node, key)?;
         node.done()?;
         Some(value)
     }
@@ -350,6 +495,9 @@ impl Reader {
 
     pub fn version(&mut self, node: &Node, class: &'static str, version: u32) -> Option<()> {
         let key = format!("_version_{class}");
+        if self.lenient && !node.has(&key) {
+            return Some(());
+        }
         if self.seen.insert(class) {
             (node.id(&key)? == version).then_some(())
         } else {
@@ -361,6 +509,56 @@ impl Reader {
     pub fn identity(&mut self, node: &Node) -> Option<u32> {
         let id = node.id("_object_ID")?;
         (id != 0 && self.ids.insert(id)).then_some(id)
+    }
+
+    /// Whether the document has one object, with the ID that C++ gives it.
+    pub fn single_object(&self) -> bool {
+        self.ids.len() == 1 && self.ids.contains(&FIRST_ID)
+    }
+
+    /// A `std::shared_ptr` field: the object that `fields` reads, or the one read before
+    /// under the ID of a reference. Some(None) for the null pointer.
+    pub fn shared<T: Any + Send + Sync>(
+        &mut self,
+        node: &Node,
+        key: &str,
+        fields: impl FnOnce(&mut Self, &Node) -> Option<T>,
+    ) -> Option<Option<Arc<T>>> {
+        self.object(node, key, |r, n| r.pointer(n, fields))
+    }
+
+    /// [Reader::shared] of the object itself.
+    pub fn pointer<T: Any + Send + Sync>(
+        &mut self,
+        n: &Node,
+        fields: impl FnOnce(&mut Self, &Node) -> Option<T>,
+    ) -> Option<Option<Arc<T>>> {
+        if n.has("_reference_ID") {
+            if n.has("_type") {
+                n.text("_type")?;
+            }
+            let id = n.id("_reference_ID")?;
+            if id == 0 {
+                return Some(None);
+            }
+            let object = self.shared.get(&id)?.clone();
+            return object.downcast().ok().map(Some);
+        }
+        let id = self.optional_identity(n)?;
+        let object = Arc::new(fields(self, n)?);
+        if let Some(id) = id {
+            self.shared.insert(id, object.clone());
+        }
+        Some(Some(object))
+    }
+
+    /// [Reader::identity], or Some(None) for a plain record without one.
+    pub fn optional_identity(&mut self, node: &Node) -> Option<Option<u32>> {
+        if self.lenient && !node.has("_object_ID") {
+            Some(None)
+        } else {
+            self.identity(node).map(Some)
+        }
     }
 
     /// Whether a pointer field is null.
@@ -389,10 +587,35 @@ impl Reader {
     }
 
     pub fn vector2(&mut self, node: &Node, key: &str) -> Option<[f64; 2]> {
-        self.object(node, key, |r, n| {
-            r.version(n, class::VECTOR2, 0)?;
-            Some([n.number("x")?, n.number("y")?])
-        })
+        self.object(node, key, Self::xy)
+    }
+
+    pub fn xy(&mut self, n: &Node) -> Option<[f64; 2]> {
+        self.version(n, class::VECTOR2, 0)?;
+        Some([n.number("x")?, n.number("y")?])
+    }
+
+    /// The channels of a ChColor, each in `[0, 1]`.
+    pub fn color(&mut self, node: &Node, key: &str) -> Option<[f32; 3]> {
+        self.object(node, key, Self::rgb)
+    }
+
+    pub fn rgb(&mut self, n: &Node) -> Option<[f32; 3]> {
+        self.version(n, class::COLOR, 0)?;
+        let rgb = [n.number("R")?, n.number("G")?, n.number("B")?];
+        rgb.iter()
+            .all(|x| (0.0..=1.).contains(x))
+            .then(|| rgb.map(|x| x as f32))
+    }
+
+    pub fn quaternion(&mut self, n: &Node) -> Option<[f64; 4]> {
+        self.version(n, class::QUATERNION, 0)?;
+        Some([
+            n.number("e0")?,
+            n.number("e1")?,
+            n.number("e2")?,
+            n.number("e3")?,
+        ])
     }
 
     /// A ChCoordsys. A zero quaternion (CSYSNULL) is not a rotation; it is
@@ -426,13 +649,8 @@ impl Reader {
             r.version(n, class::COORDSYS, 0)?;
             let position = r.vector(n, "pos")?;
             let rotation = r.object(n, "rot", |r, n| {
-                r.version(n, class::QUATERNION, 0)?;
-                Some(Quat::new(
-                    n.number("e0")?,
-                    n.number("e1")?,
-                    n.number("e2")?,
-                    n.number("e3")?,
-                ))
+                let [w, x, y, z] = r.quaternion(n)?;
+                Some(Quat::new(w, x, y, z))
             })?;
             Some((position, rotation))
         })
@@ -446,10 +664,22 @@ impl Reader {
     }
 
     pub fn column(&mut self, node: &Node, key: &str) -> Option<Vec<f64>> {
+        let ([_, columns], data) = self.matrix(node, key, |_, n| n.numbers("data"))?;
+        (columns == 1).then_some(data)
+    }
+
+    /// The `[rows, columns]` of a dense matrix and its field `data`, read by `data`.
+    pub fn matrix<T>(
+        &mut self,
+        node: &Node,
+        key: &str,
+        data: impl FnOnce(&mut Self, &Node) -> Option<Vec<T>>,
+    ) -> Option<([usize; 2], Vec<T>)> {
         self.object(node, key, |r, n| {
             r.version(n, class::MATRIX, 1)?;
-            let data = n.numbers("data")?;
-            (n.id("rows")? as usize == data.len() && n.id("columns")? == 1).then_some(data)
+            let size = [n.id("rows")? as usize, n.id("columns")? as usize];
+            let data = data(r, n)?;
+            (size[0].checked_mul(size[1])? == data.len()).then_some((size, data))
         })
     }
 }

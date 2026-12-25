@@ -16,7 +16,8 @@ const here = new URL(".", import.meta.url);
 const RIG = { pose: 1e-12, velocity: 2e-9, force: 0, other: 1e-12 };
 const TERRAIN = { pose: 0, velocity: 0, force: 1e-10, other: 0 };
 const CLOSED = { pose: 2e-12, velocity: 2e-9, force: 1e-5, other: 2e-12 };
-const SCM = { pose: 6e-5, velocity: 5e-3, force: 140, other: 6e-5 };
+// vehicle_cosim_scm.rs gives the origin: Bullet returns the hit points in single precision.
+const SCM = { pose: 1e-6, velocity: 1e-4, force: 0.24, other: 1e-6 };
 const MIB = 1 << 20;
 
 async function drive(cosim, runner, net) {
@@ -167,8 +168,7 @@ if (!isMainThread) {
     for (const r of ranks) within(`closed rank ${r}`, out[r].errors, CLOSED);
     for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);
     assert.ok(Math.abs(out[0].slip - 0.25) < 1e-6, `${out[0].slip}`);
-    // The same over SCM terrain (vehicle_cosim_scm.rs: edge crossings of the
-    // tire mesh leave 6e-5 m, 5e-3 m/s and 140 N).
+    // The same over SCM terrain.
     out = await run({ rig: true, scm: true });
     for (const r of ranks) within(`SCM rank ${r}`, out[r].errors, SCM);
     for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);

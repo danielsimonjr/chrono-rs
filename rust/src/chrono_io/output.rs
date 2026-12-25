@@ -18,7 +18,11 @@
 //! of 126 x 126 nodes) and at most [MAX_VIOLATIONS] constraint violations; the
 //! `SERIES` buffers hold at most [MAX_SERIES_VALUES] numbers. A write past a limit
 //! is refused with [OutputError::Size].
+use crate::cxx_text::general;
+use crate::fea::elements::node::{FeaNode, NodeKind};
+use crate::fea::elements::node_rot::FeaFrameNode;
 use crate::math::{Quat, Vec3};
+use crate::mbs_yaml::utils::OutputSettings;
 
 /// Most component sets, components, FEA nodes and channels of one write, together.
 pub const MAX_ITEMS: usize = 16_384;
@@ -61,6 +65,19 @@ impl OutputFormat {
             Self::None => "NONE",
         }
     }
+}
+
+/// `ChOutput::Settings::PrintInfo`: the text that C++ prints. The rate has six significant
+/// digits.
+pub fn print_info(settings: &OutputSettings) -> String {
+    let OutputSettings { format, mode, fps } = settings;
+    if *format == OutputFormat::None.as_str() {
+        return "no output\n".into();
+    }
+    format!(
+        "output\n  format:               {format}\n  mode:                 {mode}\n  output FPS:           {}\n",
+        general(*fps, 6)
+    )
 }
 
 /// File name of an output database: `<stem>.<MODE>.txt` for ASCII and
@@ -184,6 +201,39 @@ pub struct NodeState {
     pub rot: Option<(Quat, Vec3)>,
     /// Slope of `ChNodeFEAxyzD` nodes.
     pub slope: Option<Vec3>,
+}
+
+impl NodeState {
+    /// `ChOutput::GetMeshNodeState` of a node without rotational coordinates. None for a type
+    /// that C++ does not support: the field node and the curvature node. The slope is the first
+    /// one of a node with position gradients.
+    pub fn from_node(id: u32, node: &FeaNode) -> Option<Self> {
+        let slope = match node.kind() {
+            NodeKind::Xyz => None,
+            NodeKind::XyzD | NodeKind::XyzDD | NodeKind::XyzDDD => Some(node.value(1)?),
+            NodeKind::XyzP | NodeKind::Curv => return None,
+        };
+        Some(Self {
+            id,
+            pos: node.value(0)?,
+            lin_vel: node.rate(0)?,
+            rot: None,
+            slope,
+        })
+    }
+
+    /// `ChOutput::GetMeshNodeState` of a node with a rotation. The angular velocity is that in
+    /// the absolute frame.
+    pub fn from_frame_node(id: u32, node: &FeaFrameNode) -> Self {
+        let rot = node.rot();
+        Self {
+            id,
+            pos: node.pos(),
+            lin_vel: node.pos_dt(),
+            rot: Some((rot, rot.rotate(node.ang_vel_local()))),
+            slope: None,
+        }
+    }
 }
 
 /// `ChAssembly::Components::MeshNodes`: the supported selected nodes of one mesh.

@@ -9,5 +9,5 @@ GetGeometry	37	rust/src/render/model.rs Shape::geometry	createVisualShape shape.
 GetHalflengths	40	rust/src/render/model.rs Shape::half_lengths	createVisualShape shape.getHalflengths	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Half lengths against the compiled class. The POV-Ray box of rust/src/exchange_povray.rs Geometry::Box writes the same values (rust/tests/exchange_povray.rs (not named)).
 GetLengths	43	rust/src/render/model.rs Shape::lengths	createVisualShape shape.getLengths	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Full side lengths.
 GetBoundingBox	46	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
-ArchiveOut	49	missing	missing	missing — Visual asset serialization.
-ArchiveIn	52	missing	missing	missing — Visual asset deserialization.
+ArchiveOut	49	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	52	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

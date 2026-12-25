@@ -210,6 +210,7 @@ mod force;
 mod limit;
 pub(crate) mod rsda;
 pub(crate) mod tsda;
+mod winding;
 pub use force::LinkForce;
 pub use limit::LinkLimit;
 pub use rsda::{LinkRsda, RsdaSample, RsdaTorque};

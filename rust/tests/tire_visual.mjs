@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { tireVisualization } from "../web/chrono.mjs";
+import { replay } from "./common/tire_shapes.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -14,51 +15,8 @@ const TIRES = await Promise.all(["TMeasyTire", "FialaTire", "Pac89Tire", "Pac02T
     .map(name => read(`tire/HMMWV_${name}.json`)));
 const TIR = await read("tire/HMMWV_Pac02Tire.tir");
 const WHEEL = await read("wheel/HMMWV_Wheel.json");
-const TOLERANCE = 1e-15;
-// The files hold comments.
-const plain = text => text.replace(/\/\/[^\n]*/g, "").replace(/\/\*[^]*?\*\//g, "");
-const rows = (await readFile(new URL("tire-visual.csv", import.meta.url), "utf8")).trim().split("\n")
-    .map(l => l.split(",").map(Number));
-let largest = 0;
-const close = (actual, expected, what) => {
-    const error = Math.abs(actual - expected);
-    assert.ok(error <= TOLERANCE, `${what}: ${actual} vs ${expected}`);
-    largest = Math.max(largest, error);
-};
-const options = (i, extra) => ({ ...(i === 3 ? { tir: TIR } : {}), ...extra });
-let count = 0;
-for (const row of rows) {
-    const i = row[1];
-    if (row[0] === 0) {
-        const r = await tireVisualization(module, WHEEL, TIRES[i], options(i, { wheel: "none", tire: "none" }));
-        close(r.visualizationWidth, row[2], "GetVisualizationWidth");
-        close(r.radius, row[3], "GetRadius");
-        assert.equal(r.shapes.length, 0);
-        count++;
-        continue;
-    }
-    const side = row[3] === 0 ? "left" : "right";
-    const vis = ["none", "primitives", "mesh", "collision"][row[4]];
-    const r = await tireVisualization(module, WHEEL, TIRES[i],
-        options(i, { side, offset: row[2], wheel: vis, tire: vis }));
-    assert.equal(r.side, side, "ChWheel::GetSide");
-    const { "Visualization": { "Mesh Filename Left": l, "Mesh Filename Right": m } = {} } = JSON.parse(plain(TIRES[i]));
-    assert.equal(r.tireMeshFile, row[5] < 0 ? null : [l, m][row[5]], "tire GetMeshFilename");
-    assert.equal(r.wheelMeshFile, row[6] === 0 ? "hmmwv/hmmwv_rim.obj" : null, "wheel GetMeshFilename");
-    assert.equal(r.shapes.length, row[7]);
-    r.shapes.forEach((s, k) => {
-        const c = row.slice(8 + 10 * k, 18 + 10 * k);
-        assert.equal(s.part, k === 0 ? "wheel" : "tire");
-        assert.equal(s.kind, c[0] === 0 ? "cylinder" : "mesh");
-        if (s.kind === "mesh") assert.equal(s.file, k === 0 ? "hmmwv/hmmwv_rim.obj" :
-            vis === "mesh" ? [l, m][row[3]] : JSON.parse(plain(TIRES[i]))["Contact Mesh"]["Mesh Filename"]);
-        [...s.position, ...s.rotation, s.radius, s.height].forEach((x, j) => close(x, c[1 + j], `shape ${k} ${j}`));
-    });
-    const removed = await tireVisualization(module, WHEEL, TIRES[i],
-        options(i, { side, offset: row[2], wheel: vis, tire: vis, remove: ["wheel", "tire"] }));
-    assert.equal(removed.shapes.length, row[8 + 10 * row[7]]);
-    count++;
-}
+const { count, largest } = await replay(module, await readFile(new URL("tire-visual.csv", import.meta.url), "utf8"),
+    i => ({ tire: TIRES[i], wheel: WHEEL, ...(i === 3 ? { tir: TIR } : {}) }));
 assert.equal(count, 91);
 // The parts are removed separately.
 {

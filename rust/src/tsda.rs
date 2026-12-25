@@ -34,6 +34,18 @@ pub enum Response {
         midstroke: [f64; 2],
         bump: [f64; 2],
     },
+    /// AirCoilSpringBistopForce in FEDA_DoubleWishbone.cpp: a coil spring of `rate` N/m beside an air spring. The
+    /// piston of `radius` m closes a column of gas that is `height` m high at the rest length, with `pressure` Pa there,
+    /// and the gas follows `p h^exponent = constant`. The gas pushes without limit as the column closes: the force is
+    /// infinite from there on, where the class divides by zero or takes a power of a negative height. An element accepts
+    /// it as its spring only.
+    AirCoil {
+        rate: f64,
+        pressure: f64,
+        radius: f64,
+        height: f64,
+        exponent: f64,
+    },
 }
 
 // MapSpringDamperForce uses the nearest cell even outside the grid.
@@ -96,6 +108,21 @@ impl Response {
                         .all(|c| c.is_finite() && *c >= 0.)
             }
             Self::Linear(c) => c.is_finite() && *c >= 0.,
+            Self::AirCoil {
+                rate,
+                pressure,
+                radius,
+                height,
+                exponent,
+            } => {
+                let positive = |v: &f64| v.is_finite() && *v > 0.;
+                rate.is_finite()
+                    && *rate >= 0.
+                    && [pressure, radius, height, exponent]
+                        .into_iter()
+                        .all(positive)
+                    && self.evaluate(0., 0., 0.).is_finite()
+            }
             Self::Curve(rows) => {
                 !rows.is_empty()
                     && rows.iter().flatten().all(|v| v.is_finite())
@@ -145,6 +172,20 @@ impl Response {
                 }
             }
             Self::Linear(c) => c * x,
+            Self::AirCoil {
+                rate,
+                pressure,
+                radius,
+                height,
+                exponent,
+            } => {
+                let column = height + x;
+                if column <= 0. {
+                    return f64::NEG_INFINITY;
+                }
+                let force = pressure * (std::f64::consts::PI * radius * radius);
+                rate * x - force * (height / column).powf(*exponent)
+            }
             Self::Curve(rows) => curve(rows, x),
         }
     }
@@ -243,7 +284,11 @@ impl ForceLaw {
         self.rest_length.is_finite()
             && self.rest_length >= 0.
             && self.preload.is_finite()
-            && matches!(self.spring, Response::Linear(_) | Response::Curve(_))
+            && matches!(
+                self.spring,
+                Response::Linear(_) | Response::Curve(_) | Response::AirCoil { .. }
+            )
+            && !matches!(self.damper, Response::AirCoil { .. })
             && (!matches!(self.damper, Response::Map { .. })
                 || (self.spring == Response::Linear(0.) && self.stops.is_none()))
             && !matches!(self.damper, Response::Banded { .. } if self.spring != Response::Linear(0.) || self.stops.is_some())
@@ -322,9 +367,21 @@ impl ForceLaw {
             "Bumpstop Minimum Length",
             "Bumpstop Maximum Length",
         ];
+        // Port keys of AirCoilSpringBistopForce, which complete "Spring Coefficient" (Pa, m, m, -).
+        const AIR: [&str; 4] = [
+            "Air Spring Pressure",
+            "Air Spring Piston Radius",
+            "Air Spring Column Height",
+            "Air Spring Exponent",
+        ];
+        let air = AIR.iter().any(|k| part.contains(k));
         if BANDED.iter().any(|k| part.contains(k)) {
             // A damper-only functor: no other force, length or stop keys.
             let other = [
+                AIR[0],
+                AIR[1],
+                AIR[2],
+                AIR[3],
                 K,
                 C,
                 SPRING,
@@ -364,7 +421,7 @@ impl ForceLaw {
             return law.valid().then_some(law);
         }
         let split = SPLIT.iter().any(|k| part.contains(k));
-        if split && part.contains(C) {
+        if (split && part.contains(C)) || (air && !part.contains(K)) {
             return None;
         }
         let linear = part.contains(K) || part.contains(C) || split;
@@ -438,7 +495,17 @@ impl ForceLaw {
         };
         let law = Self {
             rest_length,
-            spring: Response::read(part, K, SPRING)?,
+            spring: if air {
+                Response::AirCoil {
+                    rate: part.number(K)?,
+                    pressure: part.number(AIR[0])?,
+                    radius: part.number(AIR[1])?,
+                    height: part.number(AIR[2])?,
+                    exponent: part.number(AIR[3])?,
+                }
+            } else {
+                Response::read(part, K, SPRING)?
+            },
             damper: if degressive {
                 if split {
                     Response::Degressive {
@@ -719,5 +786,48 @@ mod tests {
         ] {
             assert!(ForceLaw::from_json(text).is_none(), "{text}");
         }
+    }
+
+    const AIR: &str = r#"{"Free Length": 0.5, "Spring Coefficient": 100, "Preload": 7, "Air Spring Pressure": 1000,
+        "Air Spring Piston Radius": 0.5, "Air Spring Column Height": 0.25, "Air Spring Exponent": 2}"#;
+
+    #[test]
+    fn air_spring_follows_its_gas_law() {
+        let law = ForceLaw::from_json(AIR).unwrap();
+        let area = std::f64::consts::PI / 4.;
+        close(law.force(0.5, 3.), 7. + 1000. * area);
+        // Half the column: four times the pressure.
+        close(law.force(0.375, 0.), 7. + 12.5 + 4000. * area);
+        close(law.force(0.75, 0.), 7. - 25. + 250. * area);
+        // The column is closed: FEDA_DoubleWishbone.cpp divides by zero at 0.25 m and gives NaN below.
+        for length in [0.25, 0.2, 0.] {
+            assert_eq!(law.force(length, 0.), f64::INFINITY);
+        }
+        for (old, new) in [
+            ("1000", "0"),
+            ("1000", "-1"),
+            ("1000", "1e999"),
+            ("Radius\": 0.5", "Radius\": 1e200"),
+            ("Height\": 0.25", "Height\": 0"),
+            ("Exponent\": 2", "Exponent\": -2"),
+            ("\"Air Spring Exponent\": 2", "\"Damping Coefficient\": 2"),
+            (
+                "\"Spring Coefficient\": 100",
+                "\"Damping Coefficient\": 100",
+            ),
+            (
+                "\"Spring Coefficient\": 100",
+                "\"Spring Curve Data\": [[0,0],[1,1]]",
+            ),
+        ] {
+            assert!(AIR.contains(old), "{old}");
+            assert!(
+                ForceLaw::from_json(&AIR.replace(old, new)).is_none(),
+                "{new}"
+            );
+        }
+        let mut damper = law.clone();
+        damper.damper = law.spring.clone();
+        assert!(!damper.valid());
     }
 }

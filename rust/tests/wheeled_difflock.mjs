@@ -1,14 +1,12 @@
 // car.lockAxleDifferential, car.lockCentralDifferential and car.disconnectDriveline (ChWheeledVehicle::
 // LockAxleDifferential, LockCentralDifferential and DisconnectDriveline) through Wasm, against the compiled vehicle
-// table of rust/tests/wheeled_difflock.rs (wheeled-difflock.csv), with the same declared tolerances: x 5e-3 m,
-// y 5e-3 m, z 3e-4 m, speed 0.02 m/s, spindle omegas 1 rad/s front and 0.5 rad/s rear, motorshaft 0.75 rad/s and
-// driveshaft 0.5 rad/s. The driver reads the time as a sum of steps.
+// table of rust/tests/wheeled_difflock.rs (wheeled-difflock.csv), with the same tolerances (TOLERANCE). The driver reads the time as a sum of steps.
 // Usage: node wheeled_difflock.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [5e-3, 5e-3, 3e-4, 0.02, 1, 1, 0.5, 0.5, 0.75, 0.5];
+const TOLERANCE = [2e-3, 4e-4, 3e-4, 0.02, 0.8, 0.6, 0.3, 0.25, 0.75, 0.5];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -38,8 +36,12 @@ for (const variant of [0, 1]) {
     world.setJointSolver("chrono-bb");
     world.setBbContactSettings({ maxIterations: 150 });
     world.setMaxPenetrationRecoverySpeed(0.6);
+    // The compiled terms of the vehicle without contacts, as in wheeled_sync.mjs.
+    world.setCompiledQuirks({ revoluteSphericalJacobian: true });
     world.resetWheelTerrain(0, Math.fround(0.9));
     const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+    car.setBrakeLag(true);
+    car.setPowertrainLag(true);
     for (const wheel of car.wheels) {
         world.fitTMeasy(wheel, tire);
         world.setTireForceLag(wheel, true);

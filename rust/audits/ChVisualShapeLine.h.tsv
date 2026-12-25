@@ -12,5 +12,5 @@ GetNumRenderPoints	50	rust/src/line_spline.rs DisplayLine.positions	createLinePo
 GetThickness	53	rust/src/assets/shape.rs LineShape::thickness	createAssetShapes line.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 10.
 SetThickness	56	rust/src/assets/shape.rs LineShape::set_thickness	createAssetShapes line.setThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
 GetBoundingBox	59	rust/src/assets/shape.rs LineShape::bounding_box	createAssetShapes line.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The knots of a ChLineBezier; the empty box of ChGeometry for a segment and the default line.
-ArchiveOut	62	missing	missing	missing — Visual shape serialization.
-ArchiveIn	65	missing	missing	missing — Visual shape deserialization.
+ArchiveOut	62	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++, token for token.
+ArchiveIn	65	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — The text of C++ comes back unchanged.

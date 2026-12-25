@@ -4,9 +4,9 @@ ChGlyphs()	64	rust/src/glyphs.rs Glyphs::Points	createGlyphs.irrlicht	rust/tests
 ~ChGlyphs()	65	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetDrawMode	68	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Enum variant or mode argument.
 SetDrawMode	75	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Rebuild each batch by mode.
-Reserve	80	missing	missing	missing — No mutable property resizing.
+Reserve	80	rust/src/assets/glyph_shape.rs GlyphShape::reserve	createGlyphShape.reserve	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Kept values and new defaults; largest shape and one above.
 GetNumberOfGlyphs	83	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Length of the input vector.
-GetGlyphsSize	87	missing	missing	missing — Caller retains size.
+GetGlyphsSize	87	rust/src/assets/glyph_shape.rs GlyphShape::glyphs_size	createGlyphShape.getGlyphsSize	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — 0.002 m by default.
 SetGlyphsSize	91	rust/src/glyphs.rs Glyphs::irrlicht	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Size input.
 SetZbufferHide	95	rust/src/glyphs.rs Glyphs::irrlicht	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Depth argument.
 GetZbufferHide	96	rust/src/glyphs.rs GlyphBuffer.zbuffer_hide	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Depth flag returned.
@@ -15,7 +15,7 @@ SetGlyphVector	104	rust/src/glyphs.rs Glyphs::Vectors	createGlyphs.irrlicht	rust
 SetGlyphVectorLocal	108	rust/src/glyphs.rs Glyphs::Vectors	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Renderer ignores stored rotation. No local rotation property storage.
 SetGlyphCoordsys	116	rust/src/glyphs.rs Glyphs::Frames	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Colored local axes.
 SetGlyphTensor	120	rust/src/glyphs.rs Glyphs::Tensors	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Signed axis pairs.
-getProperties	123	missing	missing	missing — No generic property objects.
-AddProperty	127	missing	missing	missing — No custom properties.
-ArchiveOut	130	missing	missing	missing — No shape serialization.
-ArchiveIn	133	missing	missing	missing — No shape deserialization.
+getProperties	123	rust/src/assets/glyph_shape.rs GlyphShape::properties_per_glyph	createGlyphShape.getProperties	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Name, kind, values and range of each property.
+AddProperty	127	rust/src/assets/glyph_shape.rs GlyphShape::add_property	createGlyphShape.addProperty	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — One value for each glyph is required.
+ArchiveOut	130	rust/src/assets/archive.rs Asset::to_archive	writeAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — Class names of the properties are added; compiled_quirks leaves them out.
+ArchiveIn	133	rust/src/assets/archive.rs Asset::from_archive	readAssetArchive	rust/tests/assets_archive.rs + rust/tests/assets_archive.mjs — C++ cannot read its own properties.
