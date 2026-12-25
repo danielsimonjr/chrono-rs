@@ -14,7 +14,7 @@ use chrono_rs::{
 const CSV: &str = include_str!("peri-container.csv");
 const DT: f64 = 1. / 256.;
 /// Absolute tolerance in m and m/s, as in peri_container.rs.
-const TOL: f64 = 1e-11;
+const TOL: f64 = 1e-13;
 const G: Vec3 = Vec3 {
     x: 0.,
     y: 0.,
@@ -231,10 +231,13 @@ fn a_restored_run_with_broken_bonds_continues_bit_for_bit() {
     continued(model, 6, 12);
 }
 
-/// Two bonded blocks fall on a box and meet a moving ball.
-fn impact(fragments: bool) -> System {
-    let material = brittle(0.02);
-    let part = |first: usize| Part::brittle(material, (first..first + 9).collect(), None);
+/// Two blocks of one matter fall on a box and meet a moving ball.
+fn impact(matter: Matter, fragments: bool) -> System {
+    let part = |first: usize| Part {
+        matter: matter.clone(),
+        nodes: (first..first + 9).collect(),
+        horizon: None,
+    };
     let mut nodes = cloud(false, 0.05);
     for node in &mut nodes {
         node.fixed = false;
@@ -254,7 +257,10 @@ fn impact(fragments: bool) -> System {
         model.set_projectile_envelopes([0.03, 0.02]).unwrap();
         let mut soft = ContactMaterialNsc::default();
         soft.friction.static_friction = 0.3;
+        // PSOR averages the diagonals of a contact and does not converge
+        // when only its normal row is this compliant.
         soft.compliance = 1e-4;
+        soft.compliance_t = 1e-4;
         let hard = ContactMaterialNsc::default();
         model
             .set_surfaces(vec![soft, hard], vec![0.45; 18])
@@ -286,20 +292,46 @@ fn impact(fragments: bool) -> System {
 }
 
 #[test]
-fn contact_obstacles_and_impacts_survive_a_restart() {
-    for fragments in [false, true] {
-        let mut model = impact(fragments);
+fn contact_obstacles_and_impacts_survive_a_restart_for_every_law() {
+    let laws = [
+        Matter::Brittle(brittle(0.02)),
+        implicit(0.01, 0.02),
+        Matter::Springs(springs(Some(0.02))),
+        Matter::Linear(LINEAR),
+        Matter::Springs(springs(None)),
+        Matter::Liquid(liquid(false)),
+        Matter::Liquid(liquid(true)),
+    ];
+    for (k, fragments) in (0..14).map(|i| (i / 2, i % 2 == 1)) {
+        let mut model = impact(laws[k].clone(), fragments);
+        if let Matter::Linear(_) = laws[k] {
+            for part in 0..2 {
+                let limits = LinearLimits {
+                    bulk_damping: 0.5,
+                    max_stretch: 0.02,
+                    compiled_quirks: false,
+                };
+                model.set_linear_limits(part, limits).unwrap();
+            }
+        }
+        if k == 1 {
+            model.set_solver(1e-9, 20_000).unwrap();
+        }
+        if k == 2 {
+            model.set_compiled_quirks(true).unwrap();
+        }
         let (mut hits, mut restarts) = (0, 0);
         for _ in 0..40 {
             let mut copy = restore(&model);
             model.step(DT, &[]).unwrap();
             copy.step(DT, &[]).unwrap();
             assert_eq!(model, copy);
+            let damaged = k > 3 || model.damage().broken > 0;
             hits += model.impacts().len();
-            restarts += usize::from(!model.impacts().is_empty());
+            restarts += usize::from(damaged && !model.impacts().is_empty());
         }
-        assert!(hits > 0 && restarts > 1);
-        assert!(model.damage().broken > 0);
+        // Restarts with impacts and, where bonds can break, broken bonds.
+        assert!(hits > 0 && restarts > 2, "law {k}: {hits} {restarts}");
     }
 }
 
