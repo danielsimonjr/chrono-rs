@@ -1,9 +1,22 @@
-ANSWERED: May rust-vehicle-cosim merge origin/rust-robot-rest2 and origin/rust-assets-io2 before they are in main?
+QUESTION (vehicle-cosim): may this lane change `rust/src/physics/contact.rs` for a framed shape?
 
-Facts:
-- `ChVehicleCosimTerrainNodeSCM` with the MESH interface casts rays at contact triangles with a radius. `Mesh::rounded` of `rust/src/scm/mesh.rs` on rust-robot-rest2 does that; main does not have it.
-- `OutputVisualizationData` of the rigid and granular OMP nodes writes `utils::WriteVisualizationAssets`. `write_visualization_assets` of `rust/src/chrono_io/utils.rs` on rust-assets-io2 does that; main does not have it.
+The rigid terrain node differs from the compiled C++ by 5e-5 (relative) because of two rules of Bullet that
+`detect` in `rust/src/physics/contact.rs:520-560` and `scalar_direct` in `rust/src/geometry/mesh/scalar_query.rs:145` do
+not apply. README names the second one under `bullet-compound` ("The physics step does not apply either rule yet").
 
-Present decision: no merge. The other rows come first. If the two branches are still not in main at the end, the lane takes the needed files unchanged from them, so that a later merge has no conflict.
+A shape with a frame (here the container box of ChVehicleCosimTerrainNodeRigid.cpp `Construct`, at (dimX / 2, 0, -0.1))
+is the child of a compound:
 
-What an answer changes: with a yes, the lane merges the two branches and calls their items.
+1. cbtCompoundCollisionAlgorithm passes the child as shape A of the narrow phase, whatever the proxy order. The port
+   takes the proxy order (`candidates.proxy_precedes`).
+2. The manifold keeps and refreshes the points with the transform of the body, not of the child.
+
+Proof: with a local edit of the two places, the largest relative error of the vertex forces over scenes 0 to 4 of
+`vehicle-cosim-terrain-nodes.csv` (sphere proxies on the container, 40 steps each, Hertz, Hooke, Flores, Plain Coulomb,
+welded container) goes from 7.3e-5 to 1.4e-15. The edit is reverted.
+
+Proposal: one field on `Body` (the shape is the child of a compound; false by default, so that every other replay keeps
+its bits), and the two rules under it. The lane physics-contact2 reported READY.
+
+The lane does not wait. Without a yes, the replay keeps a bound with this cause beside it, and the defect is in REPORT.md
+under "Defects for other lanes".
