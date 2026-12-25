@@ -81,6 +81,15 @@ impl<C> fmt::Debug for AddContactCallback<C> {
     }
 }
 
+impl<C: Default + 'static> AddContactCallback<C> {
+    /// The callback in a system of the other contact method: it sees the
+    /// contacts with an empty composite material and changes nothing. C++
+    /// hands it the composite of the wrong type.
+    pub(super) fn foreign<D>(self) -> AddContactCallback<D> {
+        AddContactCallback::new(move |contact, _| (self.0)(contact, &mut C::default()))
+    }
+}
+
 /// A contact container for `ChSystem::SetContactContainer` with the callback
 /// registered in it. The contacts themselves are kept by the system, as the
 /// C++ containers keep them in its data manager.

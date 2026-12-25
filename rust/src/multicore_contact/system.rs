@@ -459,17 +459,24 @@ impl SystemNsc {
 
     /// `SetContactContainer`: the callback of `container` replaces that of
     /// the present one. False, with nothing changed, for the container of a
-    /// smooth-contact system, which C++ ignores without a message. The
-    /// callback of an ignored container still replaces the old one in C++,
-    /// as every container registers it in the data manager of the system
-    /// (ChContactContainerMulticore.h:44). Contacts added for the next step
-    /// belong to the system and stay.
+    /// smooth-contact system, which C++ ignores without a message. Contacts
+    /// added for the next step belong to the system and stay.
+    ///
+    /// Every C++ container registers its callback in the data manager of
+    /// the system (ChContactContainerMulticore.h:44). So with
+    /// `compiled_quirks` the callback of an ignored container replaces the
+    /// old one, and a container without a callback leaves the old one.
     pub fn set_contact_container(&mut self, container: ContactContainer) -> bool {
-        let ContactContainer::Nsc(callback) = container else {
-            return false;
+        let (callback, own) = match container {
+            ContactContainer::Nsc(callback) => (callback, true),
+            ContactContainer::Smc(callback) => (callback.map(AddContactCallback::foreign), false),
         };
-        self.hooks.callback = callback;
-        true
+        if self.compiled_quirks {
+            self.hooks.callback = callback.or(self.hooks.callback.take());
+        } else if own {
+            self.hooks.callback = callback;
+        }
+        own
     }
 
     /// `GetAddContactCallback`.
@@ -1880,17 +1887,24 @@ impl SystemSmc {
 
     /// `SetContactContainer`: the callback of `container` replaces that of
     /// the present one. False, with nothing changed, for the container of a
-    /// non-smooth system, which C++ ignores without a message. The
-    /// callback of an ignored container still replaces the old one in C++,
-    /// as every container registers it in the data manager of the system
-    /// (ChContactContainerMulticore.h:44). Contacts added for the next step
-    /// belong to the system and stay.
+    /// non-smooth system, which C++ ignores without a message. Contacts
+    /// added for the next step belong to the system and stay.
+    ///
+    /// Every C++ container registers its callback in the data manager of
+    /// the system (ChContactContainerMulticore.h:44). So with
+    /// `compiled_quirks` the callback of an ignored container replaces the
+    /// old one, and a container without a callback leaves the old one.
     pub fn set_contact_container(&mut self, container: ContactContainer) -> bool {
-        let ContactContainer::Smc(callback) = container else {
-            return false;
+        let (callback, own) = match container {
+            ContactContainer::Smc(callback) => (callback, true),
+            ContactContainer::Nsc(callback) => (callback.map(AddContactCallback::foreign), false),
         };
-        self.hooks.callback = callback;
-        true
+        if self.compiled_quirks {
+            self.hooks.callback = callback.or(self.hooks.callback.take());
+        } else if own {
+            self.hooks.callback = callback;
+        }
+        own
     }
 
     /// `GetAddContactCallback`.

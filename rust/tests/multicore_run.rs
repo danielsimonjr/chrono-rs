@@ -394,7 +394,9 @@ fn set_num_threads_gives_the_compiled_counts() {
 
 #[test]
 fn set_contact_container_replaces_the_callback() {
-    for row in rows(4.) {
+    let reference = rows(4.);
+    assert_eq!(reference.len(), 10);
+    for (row, quirks) in reference.iter().flat_map(|r| [(r, false), (r, true)]) {
         let calls = [(); 2].map(|()| Arc::new(AtomicUsize::new(0)));
         let count = |k: usize| {
             let calls = Arc::clone(&calls[k]);
@@ -411,8 +413,17 @@ fn set_contact_container_replaces_the_callback() {
             }
         };
         let smooth = row[1] == 1.;
-        let mut n = nsc(true, false);
-        let mut s = smc(true, false);
+        let mut n = SystemNsc::with_quirks(quirks);
+        let mut s = SystemSmc::with_quirks(quirks);
+        for (body, shape) in bodies(true) {
+            n.add_body(
+                body.clone(),
+                &[(shape.clone(), ContactMaterialNsc::default())],
+            )
+            .unwrap();
+            s.add_body(body, &[(shape, ContactMaterialSmc::default())])
+                .unwrap();
+        }
         let mut set = |c: ContactContainer| {
             if smooth {
                 s.set_contact_container(c)
@@ -424,6 +435,10 @@ fn set_contact_container_replaces_the_callback() {
         match row[2] as i32 {
             1 => assert!(set(container(1, smooth))),
             2 => assert!(!set(container(1, !smooth))),
+            3 | 4 if smooth == (row[2] == 3.) => {
+                assert_eq!(set(ContactContainer::Smc(None)), smooth);
+            }
+            3 | 4 => assert_eq!(set(ContactContainer::Nsc(None)), !smooth),
             _ => {}
         }
         if smooth {
@@ -432,13 +447,12 @@ fn set_contact_container_replaces_the_callback() {
             n.step(1e-3).unwrap();
         }
         let got = calls.map(|c| c.load(Ordering::Relaxed) as f64);
-        if row[2] == 2. {
-            // The compiled callback of the ignored container replaces the
-            // first (ChContactContainerMulticore.h:44); here it does not.
-            assert_eq!(row[3..5], [0., 1.]);
-            assert_eq!(got, [1., 0.]);
-        } else {
-            assert_eq!(got, row[3..5]);
-        }
+        // Every C++ container registers its callback in the system
+        // (ChContactContainerMulticore.h:44). By default the callback comes
+        // from the container in use: an ignored one changes nothing and one
+        // without a callback has none.
+        let documented = [[1., 0.], [0., 1.], [1., 0.], [0., 0.], [1., 0.]][row[2] as usize];
+        let expected = if quirks { &row[3..5] } else { &documented };
+        assert_eq!(got, expected, "case {} quirks {quirks}", row[2]);
     }
 }

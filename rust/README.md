@@ -3417,7 +3417,8 @@ tune the counts as the C++ does, although every step runs on one thread.
 the container of the other contact method. C++ ignores such a container
 too, but its callback has by then replaced the old one, because every
 container registers it in the data manager of the system
-(ChContactContainerMulticore.h:44). The
+(ChContactContainerMulticore.h:44); for the same reason a new container
+without a callback leaves the old one. `compiled_quirks` does both. The
 [C++ comparison](tests/multicore_run.rs) also runs
 [in Wasm](tests/multicore_run.mjs).
 

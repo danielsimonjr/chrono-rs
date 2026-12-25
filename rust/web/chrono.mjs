@@ -36319,7 +36319,7 @@ function setMulticoreGrid(wasm, smooth, { binSize, gridDensity, activeBox }) {
 // What both multicore systems share. `step` runs a step, `before` runs the
 // callback of setAddContactCallback on the contacts of the next step;
 // `methods` go into the returned object.
-function multicoreHooks(wasm, smooth) {
+function multicoreHooks(wasm, smooth, compiledQuirks) {
     const composite = smooth ? CONTACT_MATERIAL_FIELDS.smcComposite : CONTACT_MATERIAL_FIELDS.nscComposite;
     const material = smooth ? multicoreSmcMaterial : multicoreNscMaterial;
     const list = n => {
@@ -36479,11 +36479,15 @@ function multicoreHooks(wasm, smooth) {
         // SetContactContainer with {contactMethod: "NSC" or "SMC", callback}:
         // the callback replaces that of setAddContactCallback. False, with
         // nothing changed, for the container of the other contact method.
+        // With compiledQuirks its callback still replaces the old one, and a
+        // container without a callback leaves the old one, as in C++. Such a
+        // callback gets the composite of this system and may change it.
         setContactContainer({ contactMethod, callback: onAddContact }) {
             check(contactMethod === "NSC" || contactMethod === "SMC");
-            if ((contactMethod === "SMC") !== smooth) return false;
-            methods.setAddContactCallback(onAddContact);
-            return true;
+            check(onAddContact === undefined || typeof onAddContact === "function");
+            const own = (contactMethod === "SMC") === smooth;
+            if (compiledQuirks ? onAddContact : own) methods.setAddContactCallback(onAddContact);
+            return own;
         },
         // The clock of the next steps, a function that gives nanoseconds as
         // a BigInt (default performance.now); null stops the timing. The
@@ -36834,7 +36838,7 @@ export async function createMulticoreSystem(source, {
     for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link);
     for (const motor of motors) addMulticoreMotor(wasm.multicore_nsc_add_motor, motor);
     const count = bodies.length;
-    const hooks = multicoreHooks(wasm, false);
+    const hooks = multicoreHooks(wasm, false, Boolean(compiledQuirks));
     return {
         ...hooks.methods,
         // SolveSystem: the step without its end. The impulses, contacts and
@@ -37055,7 +37059,7 @@ export async function createMulticoreSmcSystem(source, {
     for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link);
     for (const motor of motors) addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor);
     const count = bodies.length;
-    const hooks = multicoreHooks(wasm, true);
+    const hooks = multicoreHooks(wasm, true, Boolean(compiledQuirks));
     return {
         ...hooks.methods,
         // host_SetContactForcesMap: for every body its index among the bodies

@@ -16,11 +16,11 @@ const TOL = 1e-15;
 const NAMES = ["step", "update", "collision", "advance", "ChIterativeSolverMulticore_Setup", "ChIterativeSolverMulticore_Matrices",
     "ChIterativeSolverMulticore_Solve", "ChIterativeSolverMulticore_Stab", "ChIterativeSolverMulticoreSMC_ProcessContact"];
 
-async function create(smooth, contact, gear) {
+async function create(smooth, contact, gear, compiledQuirks = false) {
     const options = { bodies: [
         { mass: 1, inertia: [1, 1, 1], position: [0, 0, 0], fixed: true, shapes: [{ type: "box", size: [2, 2, .1], position: [0, 0, -.1] }] },
         { mass: 1, inertia: [1, 1, 1], position: [0, 0, contact ? .0999 : 1], shapes: [{ type: "sphere", size: [.1] }] }] };
-    const sim = await (smooth ? createMulticoreSmcSystem : createMulticoreSystem)(wasm, options);
+    const sim = await (smooth ? createMulticoreSmcSystem : createMulticoreSystem)(wasm, { ...options, compiledQuirks });
     if (gear) {
         for (let k = 0; k < 2; ++k) sim.addShaft({ inertia: 1 });
         sim.addShaftLink({ type: "gear", shafts: [0, 1], ratio: 2 });
@@ -123,20 +123,20 @@ for (const smooth of [false, true]) {
     assert.throws(() => plain.setNumThreads(2 ** 31), RangeError);
 
     const cases = kind(4).filter(r => r[1] === Number(smooth));
-    assert.equal(cases.length, 3);
-    for (const [, , c, first, second] of cases) {
-        const target = await create(smooth, true, false);
+    assert.equal(cases.length, 5);
+    for (const [[, , c, ...compiled], quirks] of cases.flatMap(r => [[r, false], [r, true]])) {
+        const target = await create(smooth, true, false, quirks);
         const calls = [0, 0];
         const container = (k, contactMethod) => ({ contactMethod, callback: () => { ++calls[k]; } });
         const [own, other] = smooth ? ["SMC", "NSC"] : ["NSC", "SMC"];
         assert.equal(target.setContactContainer(container(0, own)), true);
         if (c === 1) assert.equal(target.setContactContainer(container(1, own)), true);
         if (c === 2) assert.equal(target.setContactContainer(container(1, other)), false);
+        if (c > 2) assert.equal(target.setContactContainer({ contactMethod: c === 3 ? own : other }), c === 3);
         target.step(1e-3);
-        // The compiled callback of an ignored container replaces the first
-        // (ChContactContainerMulticore.h:44); here it does not.
-        if (c === 2) assert.deepEqual([first, second, ...calls], [0, 1, 1, 0]);
-        else assert.deepEqual(calls, [first, second]);
+        // By default the callback comes from the container in use. In C++ every container registers its own in the
+        // system (ChContactContainerMulticore.h:44).
+        assert.deepEqual(calls, quirks ? compiled : [[1, 0], [0, 1], [1, 0], [0, 0], [1, 0]][c], `case ${c}`);
         assert.throws(() => target.setContactContainer({ contactMethod: "none" }), RangeError);
     }
 }

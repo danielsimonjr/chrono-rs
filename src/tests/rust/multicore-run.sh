@@ -25,7 +25,9 @@
 #      the first container; 1: SetContactContainer with the second of the
 #      same type; 2: with a second of the other type, which the system
 #      ignores, while its callback has already replaced the first one: every
-#      container registers in the data manager of the system
+#      container registers in the data manager of the system; 3 and 4: as 1
+#      and 2 with a second container that registers no callback, so that the
+#      first callback stays
 # multicore-run.txt holds PrintStepStats of scene 5 and of scene 1, with a
 # line of ten "=" between them, after a step whose timers were set to the
 # times that a clock gives which reads k^2 ms at its reading k. The compiled
@@ -123,7 +125,7 @@ struct Counter : ChContactContainer::AddContactCallback {
 
 template <class System, class Material, class Own, class Other>
 static void containers(std::ofstream& out, int smooth) {
-    for (int c = 0; c < 3; ++c) {
+    for (int c = 0; c < 5; ++c) {
         System sys;
         build<Material>(sys, true, false);
         auto a = chrono_types::make_shared<Counter>();
@@ -139,6 +141,10 @@ static void containers(std::ofstream& out, int smooth) {
             auto second = chrono_types::make_shared<Other>(sys.data_manager);
             second->RegisterAddContactCallback(b);
             sys.SetContactContainer(second);
+        } else if (c == 3) {
+            sys.SetContactContainer(chrono_types::make_shared<Own>(sys.data_manager));
+        } else if (c == 4) {
+            sys.SetContactContainer(chrono_types::make_shared<Other>(sys.data_manager));
         }
         sys.DoStepDynamics(1e-3);
         out << "4," << smooth << ',' << c << ',' << a->calls << ',' << b->calls << '\n';
