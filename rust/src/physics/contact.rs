@@ -647,6 +647,25 @@ pub(super) fn resisted(bodies: &[Body], hit: &Hit) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Both phases, as the system runs them.
+    fn run_both(
+        sweep: &mut Sweep,
+        bodies: &[Body],
+        hits: &mut Vec<Hit>,
+        solver: Option<crate::joints::Solver>,
+        smc: bool,
+        mesh_mode: MeshContactMode,
+        previous: &ChildPairs,
+    ) -> Result<ChildPairs, Error> {
+        let dispatch = Dispatch {
+            solver,
+            smc,
+            mesh_mode,
+        };
+        find_pairs(sweep, bodies, dispatch)?;
+        detect(sweep, bodies, hits, dispatch, previous)
+    }
     use crate::math::Vec3;
 
     fn fixed_squares(count: usize, fan: Option<usize>) -> crate::physics::System {
@@ -891,7 +910,7 @@ mod tests {
             support.mesh_sweep_radius = 1. / 32.;
             let bodies = [sphere, support];
             let mut hits = vec![];
-            detect(
+            run_both(
                 &mut sweep,
                 &bodies,
                 &mut hits,
@@ -933,7 +952,7 @@ mod tests {
             [cylinder(Vec3::ZERO), capsule(offset)],
         ] {
             for bodies in [[a.clone(), b.clone()], [b, a]] {
-                detect(
+                run_both(
                     &mut sweep,
                     &bodies,
                     &mut hits,
@@ -954,7 +973,7 @@ mod tests {
                 }
             }
         }
-        detect(
+        run_both(
             &mut sweep,
             &[],
             &mut hits,
@@ -979,7 +998,7 @@ mod tests {
             capsule(Vec3::Z * 15.5),
         ];
         let mut hits = Vec::new();
-        detect(
+        run_both(
             &mut Sweep::default(),
             &bodies,
             &mut hits,
