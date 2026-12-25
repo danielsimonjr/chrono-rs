@@ -26577,6 +26577,7 @@ function lockBody(body) {
     const zero = [0, 0, 0];
     const { position, rotation, velocity = zero, angularVelocity = zero, acceleration = zero,
         angularAcceleration = zero } = body;
+    check(Array.isArray(rotation) && rotation.length === 4);
     const values = [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity),
         ...vector(acceleration), ...vector(angularAcceleration)];
     check(values.length === 19 && values.every(Number.isFinite));
@@ -26656,13 +26657,18 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
         setForce(dof, { active, actuator, stiffness, damping, actuatorModulation, springModulation,
             damperModulation } = {}) {
             const d = pick(LOCK_FORCE_DOFS, dof);
-            if (active !== undefined) { check(typeof active === "boolean"); check(wasm.link_lock_force(d, 0, Number(active))); }
-            [[1, actuator], [2, stiffness], [3, damping]].forEach(([field, value]) => {
-                if (value !== undefined) { check(Number.isFinite(value)); check(wasm.link_lock_force(d, field, value)); }
-            });
-            [actuatorModulation, springModulation, damperModulation].forEach((m, target) => {
-                if (m) check(wasm.link_lock_force_modulation(d, target, ...modulationArguments(m)));
-            });
+            // Check every field first: a refused one leaves the term as it was.
+            check(active === undefined || typeof active === "boolean");
+            const values = [[1, actuator], [2, stiffness], [3, damping]].filter(([, value]) => value !== undefined);
+            check(values.every(([, value]) => Number.isFinite(value)));
+            const modulations = [actuatorModulation, springModulation, damperModulation]
+                .map((m, target) => [target, m]).filter(([, m]) => m !== undefined)
+                .map(([target, m]) => [target, ...modulationArguments(m)]);
+            // Only a sine step can still be refused: its end must follow its start.
+            check(modulations.every(([, kind, start, end]) => kind !== 3 || end > start));
+            if (active !== undefined) check(wasm.link_lock_force(d, 0, Number(active)));
+            for (const [field, value] of values) check(wasm.link_lock_force(d, field, value));
+            for (const m of modulations) check(wasm.link_lock_force_modulation(d, ...m));
         },
         // The setter names of createLinkLimit: set(name, value), flags and modulations.
         setLimit(dof, name, value) {
@@ -26678,6 +26684,14 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
         },
         setMotion(which, modulation) {
             check(wasm.link_lock_motion(pick(LOCK_MOTIONS, which), ...modulationArguments(modulation)));
+        },
+        // GetMotionX, Y, Z, Ang1, Ang2 and Ang3 as modulation objects and GetMotionAxis; null without motion functions.
+        motion() {
+            const count = wasm.link_lock_motion_state();
+            if (count === 0) return null;
+            const v = Array.from(geometryResult(wasm, count));
+            const laws = LOCK_MOTIONS.map((name, i) => [name, modulationObject(v.slice(5 * i, 5 * i + 5))]);
+            return { ...Object.fromEntries(laws), axis: v.slice(30, 33) };
         },
         setMotionAxis(axis) { check(wasm.link_lock_motion_axis(...vector(axis))); },
         setRotationRepresentation(name, { compiledQuirks = false } = {}) {
@@ -26716,6 +26730,8 @@ export async function createLinkLock(source, { type = "lock", motion = false } =
                 relCoordsysViolationDt: coords(v, 59), relCoordsysViolationDt2: coords(v, 66),
                 type: LOCK_TYPES[v[73]], rotationRepresentation: LOCK_REPRESENTATIONS[v[74]] ?? null,
                 disabled: v[75] === 1, broken: v[76] === 1, mask: Array.from(v.slice(77, 84), b => b === 1),
+                // GetVisualModelFrame: marker 2 in world axes at the pose of body 2.
+                visualModelFrame: coords(v, 84), compiledQuirks: v[91] === 1,
             };
         },
         rows() {

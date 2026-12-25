@@ -212,6 +212,49 @@ for (; at < table.length; at++) {
     assert.deepEqual(revolute.state().mask, [false, true, false, false, false, false, true]);
 }
 
+// The getters of the motion functions, and the visual frame (marker 2 in world axes).
+{
+    const link = await makeCase(14);
+    assert.deepEqual(link.motion(), {
+        x: { kind: "ramp", intercept: 0.1, slope: 0.5 }, y: sine(0.2, 1.5, 0.3),
+        z: { kind: "sineStep", start: 0.1, end: 0.6, from: -0.05, to: 0.15 }, ang1: sine(0.6, 0.8, 0.2),
+        ang2: { kind: "constant", value: 0 }, ang3: { kind: "constant", value: 0 }, axis: [0.48, 0.6, 0.64],
+    });
+    const revolute = await makeCase(8);
+    assert.equal(revolute.motion(), null);
+    const frame = revolute.state().visualModelFrame, q = quat(-0.3, [0.8, 0, 0.6]);
+    [0.75, 0.05, 0.1].forEach((x, i) => assert.ok(Math.abs(frame.pos[i] - x) < 1e-14));
+    const sign = Math.sign(frame.rot[0] * q[0]);
+    q.forEach((x, i) => assert.ok(Math.abs(sign * frame.rot[i] - x) < 1e-14));
+    // A refused field leaves the whole force term as it was.
+    const term = { active: true, stiffness: 5, springModulation: { kind: "sineStep", start: 1, end: 1, from: 0, to: 1 } };
+    const saved = revolute.checkpoint();
+    assert.throws(() => revolute.setForce("x", term), RangeError);
+    assert.throws(() => revolute.setForce("x", { active: true, damping: NaN }), RangeError);
+    assert.throws(() => revolute.setForce("x", { active: true, damperModulation: null }), RangeError);
+    assert.throws(() => revolute.setBodies({ position: [0, 0, 0] }, { position: [0, 0, 0] }), RangeError);
+    assert.deepEqual(revolute.checkpoint(), saved);
+}
+
+// Angle sets: the imposed rates are the time derivatives of the imposed rotation, by central differences.
+for (const name of ANGLE_SETS) {
+    const link = await createLinkLock(module, { motion: true });
+    const rest = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+    link.setBodies(rest, rest);
+    link.initialize(rest);
+    imposeAngleSet(link, name);
+    // With both bodies at rest the violation is the conjugate of the imposed rotation, so its rates are too.
+    const at = t => { link.update(t); return link.state(); };
+    const h = 1e-4, [a, b, c] = [at(0.37 - h), at(0.37), at(0.37 + h)];
+    b.relCoordsysViolationDt2.rot.forEach((v, i) => {
+        const second = (c.relCoordsysViolationDt.rot[i] - a.relCoordsysViolationDt.rot[i]) / (2 * h);
+        assert.ok(Math.abs(v - second) < 1e-4, `${name} ${i}: ${v} vs ${second}`);
+    });
+    assert.ok(Math.hypot(...b.relCoordsysViolationDt2.rot) > 0.5);
+    link.setCompiledQuirks(true);
+    assert.ok(Math.hypot(...at(0.37).relCoordsysViolationDt2.rot) < 0.05);
+}
+
 // The compiled quirks: the limits of a FREE joint have no effect, and the limits after a locked E0 row read the
 // multiplier before their own. The documented joint, the default, applies each row.
 {

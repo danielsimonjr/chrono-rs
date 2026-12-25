@@ -10,6 +10,7 @@ use crate::{
         BushingType, LinkBushing, LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof,
         LockType, RotRepresentation,
     },
+    loads::Modulation,
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
@@ -280,10 +281,11 @@ fn coords(c: &LockCoords) -> [f64; 7] {
 /// Writes the counts (constraints, bilateral, unilateral), relM, relM_dt, relM_dtdt (7 each), the relative angle,
 /// axis (3), angle-axis (3), angular speed (3) and acceleration (3), distance and its rate, accumulated force (3) and
 /// torque (3), marker 2 in body 2 (7), relC, relC_dt, relC_dtdt (7 each), then the type value, the representation
-/// value (-1 without motion), disabled, broken, and the lock modes of the seven rows (1 lock, 0 free): 84 values.
+/// value (-1 without motion), disabled, broken, the lock modes of the seven rows (1 lock, 0 free), the visual model frame
+/// (marker 2 in world axes at the stored pose of body 2, 7) and the compiled quirks flag: 92 values.
 #[no_mangle]
 pub extern "C" fn link_lock_state() -> usize {
-    LOCK.with_borrow(|(link, _)| {
+    LOCK.with_borrow(|(link, [_, b2])| {
         let s = link.lock_state();
         let mut v = vec![
             link.num_constraints() as f64,
@@ -325,6 +327,28 @@ pub extern "C" fn link_lock_state() -> usize {
                 .is_some_and(|r| r.mode() == crate::physics::link_mask::ConstraintMode::Lock);
             v.push(f64::from(lock));
         }
+        let visual = link.visual_model_frame(b2);
+        v.extend(coords(&LockCoords {
+            pos: visual.position,
+            rot: visual.rotation,
+        }));
+        v.push(f64::from(link.compiled_quirks()));
+        publish(&v)
+    })
+}
+
+/// Writes the motion functions of a ChLinkLockLock (`GetMotionX`, `Y`, `Z`, `Ang1`, `Ang2`, `Ang3`: the kind and four
+/// parameters of `link_force_modulation` each), then `GetMotionAxis` (3): 33 values; zero for another type.
+#[no_mangle]
+pub extern "C" fn link_lock_motion_state() -> usize {
+    LOCK.with_borrow(|(link, _)| {
+        let Some(m) = link.motion() else {
+            return 0;
+        };
+        let mut v = [m.x, m.y, m.z, m.ang1, m.ang2, m.ang3]
+            .map(Modulation::pack)
+            .concat();
+        v.extend([m.axis.x, m.axis.y, m.axis.z]);
         publish(&v)
     })
 }

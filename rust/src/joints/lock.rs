@@ -940,6 +940,11 @@ impl LinkLock {
         &self.state
     }
 
+    /// `GetVisualModelFrame` of ChLinkMarkers: marker 2 in world axes at the pose of body 2.
+    pub fn visual_model_frame(&self, body2: &LockBodyState) -> Frame {
+        Frame::new(body2.position, body2.rotation) * self.marker2
+    }
+
     /// `GetConstraintViolation`.
     pub fn constraint_violation(&self) -> &[f64] {
         &self.state.c
@@ -1544,8 +1549,8 @@ impl LinkLock {
     /// the disabled and broken flags of the mask, both markers, the rest length, every force and limit term and the
     /// motion functions, then the state that the next update reads: whether the markers were placed, the imposed
     /// coordinates (an active limit holds them) and the multipliers and reaction of the last scatter. The archive of a
-    /// ChLinkLock stores the type, the mask, the rest length and the distance force only, and that of a ChLinkLockLock
-    /// the motion functions. The port keeps every setting, so that the next [Self::update] of the joint of
+    /// ChLinkLock stores the type, the mask, the rest length and the distance force only, and that of a ChLinkLockLock the
+    /// rest length and the motion functions. The port keeps every setting, so that the next [Self::update] of the joint of
     /// [Self::read_archive] gives the same bits. The other values of the last update are not stored.
     pub fn write_archive(&self) -> Vec<u8> {
         let mut w = crate::archive::Writer::new(*b"LOCK");

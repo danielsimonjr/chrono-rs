@@ -827,3 +827,13 @@ fn angle_sets_impose_their_time_derivatives() {
         assert!(link.lock_state().delta_c_dtdt.rot.norm() < 0.05);
     }
 }
+
+#[test]
+fn visual_model_frame_follows_marker_2() {
+    // ChLinkMarkers::GetVisualModelFrame is the world frame of marker 2.
+    let (link, [_, b2]) = case(8);
+    let f = link.visual_model_frame(&b2);
+    assert!((f.position - Vec3::new(0.75, 0.05, 0.1)).norm() < 1e-14);
+    let q = quat(-0.3, Vec3::new(0.8, 0., 0.6));
+    assert!((f.rotation.conjugate() * q).vector().norm() < 1e-14);
+}
