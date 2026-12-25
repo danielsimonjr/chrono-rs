@@ -1,6 +1,6 @@
-OPEN: may system-mesh add one read-only function to rust/src/joints.rs for the constraint rows of every joint?
+ANSWERED: may system-mesh add one read-only function to rust/src/joints.rs for the constraint rows of every joint?
 
-Work goes on without the answer. No commit touches `joints.rs` for this yet.
+Answer in LEAD.md: yes, one small read-only function at the end of the file, in one commit with its user.
 
 1. The 28 open constraint rows of ChSystem.h and ChAssembly.h need Cq, C, Ct and the reactions of every joint. Today the
    functions refuse any joint but the distance link. `project_stiff` in `rust/src/joints.rs` builds these rows and solves
