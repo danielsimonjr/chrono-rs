@@ -159,6 +159,14 @@ for (const [c, name, options] of [[0, "M113", placed], [2, "Marder", quirks],
     const { tracks } = input(c);
     const names = [0, 1].map(i => namesOf(tracks[i] ?? tracks[0]));
     const record = models.trackedModelRecord(name, options, names);
+    if (c === 0) {
+        // The shapes of the chassis change nothing in the records of the tracks but the identifiers of new objects.
+        const values = r => JSON.stringify(r, (key, v) => /^(id|body[12]id)$/.test(key) ? undefined : v);
+        const chassisHulls = readFileSync(
+            new URL("../../data/vehicle/M113/meshes/Chassis_Hulls.obj", import.meta.url), "utf8");
+        const shaped = { ...options, chassisCollision: "hulls", chassisHulls };
+        assert.equal(values(models.trackedModelRecord(name, shaped, names)), values(record));
+    }
     tracks.forEach((t, i) => check(c, record[i], t));
     assert.throws(() => models.trackedModelRecord(name, options, names.slice(1)), RangeError);
     assert.throws(() => models.trackedModelRecord(name, options, [names[0], { ...names[1], roadWheels: [] }]), RangeError);
