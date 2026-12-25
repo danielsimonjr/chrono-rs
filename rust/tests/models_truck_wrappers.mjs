@@ -43,8 +43,10 @@ for (const r of choices) {
     assert.equal(parts.tire, r[10], r.join());
     assert.equal(brakes(parts.vehicle), r[11], r.join());
     const tire = JSON.parse(models.json(parts.tire));
-    assert.equal(tire.Design?.["Mass [kg]"] ?? tire.Mass, Number(r[12]), r.join());
-    assert.equal(parts.maxTireSpeed ?? 0, Number(r[13]), r.join());
+    assert.equal(tire.Design?.["Mass [kg]"] ?? tire.Mass, Number(r[13]), r.join());
+    assert.equal(parts.maxTireSpeed ?? 0, Number(r[14]), r.join());
+    assert.equal(JSON.parse(models.json(parts.vehicle))["Steering Subsystems"].map(x => x["Input File"]).join("|"),
+        r[12], r.join());
 }
 assert.equal(choices.length, 72);
 {
@@ -99,85 +101,96 @@ for (const [name, options] of [["mrole", {}], ["LMTV", { tire: "pac02" }], ["mro
 }
 
 // mrole_Reduced against models-truck-wrappers-run.csv and -states.csv.
-const rows = await numbers("models-truck-wrappers-run.csv");
-const [head, ...states] = await numbers("models-truck-wrappers-states.csv");
-assert.deepEqual([rows.length, states.length], [21, 21]);
-const nb = head[1];
-assert.deepEqual(head.slice(0, 4), [-1, 10, 15, 4]);
 const BOUNDS = [2e-13, 3e-13, 6e-13, 5e-15, 5e-14, 8e-14, 8e-14, 2e-11, 3e-9, 3e-9, 5e-10, 5e-10, undefined, 2e-11,
     2e-11, 1e-8, 7e-7];
-const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-const { world } = system;
-world.setJointSolver("chrono-bb");
-world.setBbContactSettings({ maxIterations: 4096 });
-world.setMaxPenetrationRecoverySpeed(0.6);
-world.resetWheelTerrain(0, Math.fround(0.9));
-for (const name of ["UAZBUS", "UAZBUS_SAE", "LMTV", "mrole_Full", "Duro"]) {
-    assert.throws(() => system.addVehicleModel(name, { tire: "tmeasy" }), RangeError, name);
-}
-const car = system.addVehicleModel("mrole_Reduced", { tire: "tmeasy", position: [0, 0, 0.64] });
-car.setBrakeLag(true);
-car.setPowertrainLag(true);
-const installed = system.checkpoint();
-const positions = [];
-for (let id = 0; ; id++) {
-    try { positions.push(world.state(id).position); } catch { break; }
-}
-const bodyMap = Array.from({ length: nb }, (_, c) => {
-    const p = states[0].slice(6 + 13 * c, 9 + 13 * c);
-    const found = positions.flatMap((q, j) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 1e-9 ? [j] : []);
-    assert.equal(found.length, 1, `body ${c}`);
-    return found[0];
-});
-const SHAFTS = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
-const vehicleState = r => {
-    const at = 6 + 13 * nb, tires = at + 2 * SHAFTS.length, brakesAt = tires + 32;
-    return {
-        bodies: bodyMap.map((id, c) => {
-            const b = r.slice(6 + 13 * c, 19 + 13 * c);
-            return { id, position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10),
-                angularVelocity: b.slice(10, 13) };
-        }),
-        shafts: SHAFTS.map((id, c) => ({ id, angle: r[at + 2 * c], speed: r[at + 2 * c + 1] })),
-        tires: Array.from({ length: 4 }, (_, w) => {
-            const t = r.slice(tires + 8 * w, tires + 8 * w + 8);
-            return { bristles: t.slice(0, 2), lagged: { force: t.slice(2, 5), moment: t.slice(5, 8) } };
-        }),
-        brakes: r.slice(brakesAt, brakesAt + 4).map(torque => torque / 10000),
-        gear: r[2], shiftElapsed: r[1] - r[3], outputTorque: r[4], throttle: r[5], steering: null,
-    };
-};
-// The rack follows the steering of the step before, see rust/tests/models_truck_wrappers.rs.
-const inputs = (t, before) => ({
-    throttle: t < 0.05 || t > 0.3 ? 0 : Math.min(1, (t - 0.05) / 0.1),
-    steering: before > 0.1 ? 0.6 * Math.sin(4 * Math.PI * (before - 0.1)) : 0,
-    braking: t > 0.32 ? 0.8 : 0,
-});
-const worst = Array(18).fill(0);
-for (let k = 0; k + 1 < states.length; k++) {
-    system.restore(installed);
+const runRows = await numbers("models-truck-wrappers-run.csv");
+const stateRows = await numbers("models-truck-wrappers-states.csv");
+const ofCase = (table, index) => table.filter(r => r[0] === index).map(r => r.slice(1));
+// The cases of the generator: options of addVehicleModel, moving bodies, windows and locked differentials.
+const cases = [[{}, 10, 20, false], [{ speed: 20, aerodynamicDrag: [0.5, 5, 1.2] }, 10, 8, true],
+    [{ chassisFixed: true }, 9, 8, false]];
+for (const [index, [options, nb, windows, locked]] of cases.entries()) {
+    const rows = ofCase(runRows, index);
+    const [head, ...states] = ofCase(stateRows, index);
+    assert.deepEqual([rows.length, states.length], [windows + 1, windows + 1]);
+    assert.deepEqual(head.slice(0, 4), [-1, nb, 15, 4]);
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world } = system;
+    world.setJointSolver("chrono-bb");
     world.setBbContactSettings({ maxIterations: 4096 });
-    car.restartFrom(vehicleState(states[k]));
-    let t = states[k][1], before = t - 1e-3;
-    for (let i = 0; i < 20; i++) {
-        car.synchronize(inputs(t, before));
-        before = t;
-        t += 1e-3;
-        car.advance(1e-3);
+    world.setMaxPenetrationRecoverySpeed(0.6);
+    world.resetWheelTerrain(0, Math.fround(0.9));
+    for (const name of ["UAZBUS", "UAZBUS_SAE", "LMTV", "mrole_Full", "Duro"]) {
+        assert.throws(() => system.addVehicleModel(name, { tire: "tmeasy" }), RangeError, name);
     }
-    const s = car.state(), c = rows[k + 1].slice(2);
-    const r = [...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.gear, s.engineSpeed, s.motorshaftSpeed,
-        s.driveshaftSpeed, s.outputTorque, s.mass];
-    assert.equal(r[12], c[12], `gear at step ${rows[k + 1][0]}`);
-    assert.ok(Math.abs(r[17] - c[17]) <= 1e-12 * c[17]);
-    for (let column = 0; column < 17; column++) {
-        if (column === 12) continue;
-        const error = Math.abs(r[column] - c[column]);
-        worst[column] = Math.max(worst[column], error);
-        assert.ok(error <= BOUNDS[column], `column ${column} step ${rows[k + 1][0]}: ${r[column]} ${c[column]}`);
+    const car = system.addVehicleModel("mrole_Reduced", { tire: "tmeasy", position: [0, 0, 0.64], ...options });
+    if (locked) {
+        car.lockAxleDifferential(0, true);
+        car.lockCentralDifferential(true);
     }
+    car.setBrakeLag(true);
+    car.setPowertrainLag(true);
+    const installed = system.checkpoint();
+    const positions = [];
+    for (let id = 0; ; id++) {
+        try { positions.push(world.state(id).position); } catch { break; }
+    }
+    const bodyMap = Array.from({ length: nb }, (_, c) => {
+        const p = states[0].slice(6 + 13 * c, 9 + 13 * c);
+        const found = positions.flatMap((q, j) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 1e-9 ? [j] : []);
+        assert.equal(found.length, 1, `body ${c}`);
+        return found[0];
+    });
+    const SHAFTS = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
+    const vehicleState = r => {
+        const at = 6 + 13 * nb, tires = at + 2 * SHAFTS.length, brakesAt = tires + 32;
+        return {
+            bodies: bodyMap.map((id, c) => {
+                const b = r.slice(6 + 13 * c, 19 + 13 * c);
+                return { id, position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10),
+                    angularVelocity: b.slice(10, 13) };
+            }),
+            shafts: SHAFTS.map((id, c) => ({ id, angle: r[at + 2 * c], speed: r[at + 2 * c + 1] })),
+            tires: Array.from({ length: 4 }, (_, w) => {
+                const t = r.slice(tires + 8 * w, tires + 8 * w + 8);
+                return { bristles: t.slice(0, 2), lagged: { force: t.slice(2, 5), moment: t.slice(5, 8) } };
+            }),
+            brakes: r.slice(brakesAt, brakesAt + 4).map(torque => torque / 10000),
+            gear: r[2], shiftElapsed: r[1] - r[3], outputTorque: r[4], throttle: r[5], steering: null,
+        };
+    };
+    // The rack follows the steering of the step before, see rust/tests/models_truck_wrappers.rs.
+    const inputs = (t, before) => ({
+        throttle: t < 0.05 || t > 0.3 ? 0 : Math.min(1, (t - 0.05) / 0.1),
+        steering: before > 0.1 ? 0.6 * Math.sin(4 * Math.PI * (before - 0.1)) : 0,
+        braking: t > 0.32 ? 0.8 : 0,
+    });
+    const worst = Array(18).fill(0);
+    for (let k = 0; k + 1 < states.length; k++) {
+        system.restore(installed);
+        world.setBbContactSettings({ maxIterations: 4096 });
+        car.restartFrom(vehicleState(states[k]));
+        let t = states[k][1], before = t - 1e-3;
+        for (let i = 0; i < 20; i++) {
+            car.synchronize(inputs(t, before));
+            before = t;
+            t += 1e-3;
+            car.advance(1e-3);
+        }
+        const s = car.state(), c = rows[k + 1].slice(2);
+        const r = [...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.gear, s.engineSpeed, s.motorshaftSpeed,
+            s.driveshaftSpeed, s.outputTorque, s.mass];
+        assert.equal(r[12], c[12], `gear at step ${rows[k + 1][0]}`);
+        assert.ok(Math.abs(r[17] - c[17]) <= 1e-12 * c[17]);
+        for (let column = 0; column < 17; column++) {
+            if (column === 12) continue;
+            const error = Math.abs(r[column] - c[column]);
+            worst[column] = Math.max(worst[column], error);
+            assert.ok(error <= BOUNDS[column], `column ${column} step ${rows[k + 1][0]}: ${r[column]} ${c[column]}`);
+        }
+    }
+    console.log("models truck wrappers: mrole_Reduced", Object.keys(options).join(), "largest errors", worst.map(v => v.toPrecision(2)).join(" "));
 }
-console.log("models truck wrappers: mrole_Reduced largest errors", worst.map(v => v.toPrecision(2)).join(" "));
 
 // The raw exports refuse malformed text without growing the memory.
 {

@@ -8,9 +8,9 @@
 #    [rad/s], drag applied. Types are the option names of the port; "-" where the wrapper has no such member.
 #  - choices.csv: one row per option set after Initialize: wrapper, the options tire, engine, transmission, brake,
 #    steering, operation ("-" where the wrapper has no setter), then the class names (typeid) of the vehicle, the
-#    engine and the transmission ("-" without a powertrain), the tire of every wheel and the brake of every axle, the
-#    tire mass [kg] and GetMaxTireSpeed [m/s] (0 where the wrapper has none). A type that leaves the wheels of a
-#    wrapper without tires is left out: Initialize then calls a null tire. mrole_Reduced has no rows: mrole::Initialize
+#    engine and the transmission ("-" without a powertrain), the tire of every wheel, the brake of every axle and the
+#    steering mechanisms, the tire mass [kg] and GetMaxTireSpeed [m/s] (0 where the wrapper has none). A type that
+#    leaves the wheels of a wrapper without tires is left out: Initialize then calls a null tire. mrole_Reduced has no rows: mrole::Initialize
 #    puts tires on the axles 2 and 3 (mrole.cpp:158, 202, 228, 254), which mrole_VehicleReduced does not have, and
 #    crashes for every tire type.
 #  - run.csv, states.csv: mrole_Reduced with TMeasy tires at (0, 0, 0.64) on a flat RigidTerrain patch (friction 0.9f).
@@ -23,13 +23,18 @@
 #    at 0.315 s. Driver inputs (time t in s): throttle 0 until 0.05 s, then
 #    (t - 0.05) / 0.1 up to 1 and 0 after 0.3 s; steering 0.6 sin(4 pi (t - 0.1)) after 0.1 s; braking 0.8 after
 #    0.32 s.
+#    Three cases: 0 as above; 1 for 0.16 s with a forward speed of 20 m/s, a drag of 0.5 x 5 m^2 x 1.2 kg/m^3, the
+#    differential of the axle 0 and the central one locked after the initialization; 2 for 0.16 s with a fixed chassis.
+#    ChChassis::Synchronize only stores the drag; the load is evaluated in the next Update, after the step. The program
+#    updates the load container after Synchronize, so that a step takes the drag of its own speed as in the port.
+#    Without it the drag is one step late: 2.3e-8 m and 1.2e-6 m/s after 20 steps from 20 m/s.
 #    One row every 20 steps and at step 0 (after Initialize, before the first Synchronize).
-#    run.csv: step, time [s], chassis reference position xyz [m], rotation e0..e3, GetSpeed [m/s], spindle angular
+#    run.csv: case, step, time [s], chassis reference position xyz [m], rotation e0..e3, GetSpeed [m/s], spindle angular
 #    speeds FL FR RL RR [rad/s], gear, engine motorshaft, transmission motorshaft and driveshaft speeds [rad/s],
 #    powertrain output torque [N.m], vehicle mass [kg].
-#    states.csv: a first row "-1,nb,ns,nt", the masses of the moving bodies and the inertias of the shafts in system
-#    order; then per row step, time, gear, time of the last shift, output torque, throttle of the last Synchronize; per
-#    moving body COM position, rotation e0..e3, COM velocity and angular velocity in world axes; per shaft angle and
+#    states.csv: for each case a first row "case,-1,nb,ns,nt", the masses of the moving bodies and the inertias of the
+#    shafts in system order; then per row case, step, time, gear, time of the last shift, output torque, throttle of
+#    the last Synchronize; per moving body COM position, rotation e0..e3, COM velocity and angular velocity in world axes; per shaft angle and
 #    speed; per tire (axle order, left then right) the Dahl states brx, bry and the force and moment of the last
 #    Advance in the contact frame; per brake GetBrakeTorque.
 # The program reads private members, so it is built with -fno-access-control.
@@ -178,7 +183,9 @@ static void choice(FILE* f, const char* wrapper, TireModelType tire, EngineModel
     m.Initialize();
     auto& v = m.GetVehicle();
     auto power = v.GetPowertrainAssembly();
-    std::string tire_class, brake_class;
+    std::string tire_class, brake_class, steering_class;
+    for (auto& mechanism : v.m_steerings)
+        steering_class += (steering_class.empty() ? "" : "|") + cls(*mechanism);
     double mass = 0;
     for (auto& axle : v.GetAxles()) {
         for (auto& wheel : axle->GetWheels()) {
@@ -190,12 +197,13 @@ static void choice(FILE* f, const char* wrapper, TireModelType tire, EngineModel
         }
         brake_class += (brake_class.empty() ? "" : "|") + cls(*axle->m_brake_left);
     }
-    std::fprintf(f, "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s", wrapper, name_of(TIRES, tire),
+    std::fprintf(f, "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s", wrapper, name_of(TIRES, tire),
                  has_powertrain<W> ? name_of(ENGINES, engine) : "-",
                  has_powertrain<W> ? name_of(TRANSMISSIONS, transmission) : "-", has_brake<W> ? name_of(BRAKES, brake) : "-",
                  has_steering<W> ? name_of(STEERINGS, steering) : "-", has_operation<W> ? names[operation] : "-",
                  cls(v).c_str(), power ? cls(*power->GetEngine()).c_str() : "-",
-                 power ? cls(*power->GetTransmission()).c_str() : "-", tire_class.c_str(), brake_class.c_str());
+                 power ? cls(*power->GetTransmission()).c_str() : "-", tire_class.c_str(), brake_class.c_str(),
+                 steering_class.c_str());
     p(f, mass);
     p(f, speed);
     std::fprintf(f, "\n");
@@ -226,15 +234,23 @@ static void choices(FILE* f, const char* wrapper, bool every_tire) {
                 choice<W>(f, wrapper, t, E, X, B, S, o);
 }
 
-static void run(FILE* f, FILE* g) {
+// Options of a replay case: 0 none; 1 forward speed, drag and locked differentials; 2 fixed chassis.
+static void run(FILE* f, FILE* g, int option, int steps) {
     mrole::mrole_Reduced model;
     model.SetTireType(TireModelType::TMEASY);
     model.SetInitPosition(ChCoordsys<>(ChVector3d(0, 0, 0.64), QUNIT));
+    if (option == 1) {
+        model.SetInitFwdVel(20);
+        model.SetAerodynamicDrag(0.5, 5, 1.2);
+    }
+    model.SetChassisFixed(option == 2);
     model.m_vehicle = model.CreateVehicle();
     model.m_vehicle->SetCollisionSystemType(model.m_collsysType);
     std::dynamic_pointer_cast<ChRigidChassis>(model.m_vehicle->GetChassis())->m_geometry.coll_boxes.clear();
     model.m_vehicle->SetInitWheelAngVel(model.m_initOmega);
     model.m_vehicle->Initialize(model.m_initPos, model.m_initFwdVel);
+    if (model.m_apply_drag)
+        model.m_vehicle->GetChassis()->SetAerodynamicDrag(model.m_Cd, model.m_area, model.m_air_density);
     model.m_vehicle->InitializePowertrain(chrono_types::make_shared<ChPowertrainAssembly>(
         chrono_types::make_shared<mrole::mrole_EngineShafts>("Engine"),
         chrono_types::make_shared<mrole::mrole_AutomaticTransmissionShafts>("Transmission")));
@@ -246,6 +262,10 @@ static void run(FILE* f, FILE* g) {
         }
     model.m_vehicle->EnableBrakeLocking(model.m_brake_locking);
     model.m_vehicle->InitializeInertiaProperties();
+    if (option == 1) {
+        model.LockAxleDifferential(0, true);
+        model.LockCentralDifferential(0, true);
+    }
     auto& vehicle = model.GetVehicle();
     auto sys = model.GetSystem();
     sys->GetSolver()->AsIterative()->SetMaxIterations(4096);
@@ -266,7 +286,7 @@ static void run(FILE* f, FILE* g) {
     for (auto& axle : vehicle.GetAxles())
         for (auto& wheel : axle->GetWheels())
             tires.push_back(std::dynamic_pointer_cast<ChTMeasyTire>(wheel->GetTire()));
-    std::fprintf(g, "-1,%d,%d,%d", (int)bodies.size(), (int)shafts.size(), (int)tires.size());
+    std::fprintf(g, "%d,-1,%d,%d,%d", option, (int)bodies.size(), (int)shafts.size(), (int)tires.size());
     for (auto& b : bodies)
         p(g, b->GetMass());
     for (auto& s : shafts)
@@ -274,13 +294,13 @@ static void run(FILE* f, FILE* g) {
     std::fprintf(g, "\n");
     const double step = 1e-3;
     double shift_time = 0, throttle = 0;
-    for (int i = 0; i <= 400; i++) {
+    for (int i = 0; i <= steps; i++) {
         const double t = sys->GetChTime();
         if (i % 20 == 0) {
             const auto& ref = vehicle.GetChassisBody()->GetFrameRefToAbs();
             const auto& x = ref.GetPos();
             const auto& q = ref.GetRot();
-            std::fprintf(f, "%d", i);
+            std::fprintf(f, "%d,%d", option, i);
             for (double v : {t, x.x(), x.y(), x.z(), q.e0(), q.e1(), q.e2(), q.e3(), vehicle.GetSpeed()})
                 p(f, v);
             for (int a = 0; a < 2; a++)
@@ -291,7 +311,7 @@ static void run(FILE* f, FILE* g) {
                              power->GetOutputTorque(), vehicle.GetMass()})
                 p(f, v);
             std::fprintf(f, "\n");
-            std::fprintf(g, "%d", i);
+            std::fprintf(g, "%d,%d", option, i);
             for (double v : {t, (double)transmission->GetCurrentGear(), shift_time, power->GetOutputTorque(), throttle})
                 p(g, v);
             for (auto& b : bodies) {
@@ -320,7 +340,7 @@ static void run(FILE* f, FILE* g) {
                     p(g, brake->GetBrakeTorque());
             std::fprintf(g, "\n");
         }
-        if (i == 400)
+        if (i == steps)
             break;
         DriverInputs in;
         in.m_throttle = t < 0.05 || t > 0.3 ? 0 : std::min(1.0, (t - 0.05) / 0.1);
@@ -330,6 +350,7 @@ static void run(FILE* f, FILE* g) {
         const int gear = transmission->GetCurrentGear();
         terrain.Synchronize(t);
         model.Synchronize(t, in, terrain);
+        model.GetChassis()->m_container_external->Update(sys->GetChTime(), UpdateFlags::UPDATE_ALL);
         terrain.Advance(step);
         model.Advance(step);
         if (transmission->GetCurrentGear() != gear)
@@ -357,7 +378,9 @@ int main(int argc, char** argv) {
     std::fclose(f);
     f = open("run.csv");
     FILE* g = open("states.csv");
-    run(f, g);
+    run(f, g, 0, 400);
+    run(f, g, 1, 160);
+    run(f, g, 2, 160);
     std::fclose(f);
     std::fclose(g);
 }

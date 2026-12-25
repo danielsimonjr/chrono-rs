@@ -10,7 +10,8 @@
 //! from the compiled state of every row ([WheeledVehicle::restart_from]) and compares the row 20 steps of 1 ms later,
 //! with 4096 Barzilai-Borwein sweeps on both sides; each bound of [BOUNDS] stands beside the largest error measured.
 //! As in tests/wheeled_sync.rs, a compiled step without contacts applies the brake, engine and converter torques of
-//! the update before it ([WheeledVehicle::set_brake_lag], [WheeledVehicle::set_powertrain_lag]).
+//! the update before it ([WheeledVehicle::set_brake_lag], [WheeledVehicle::set_powertrain_lag]). The rack is late in
+//! the same way, so it gets the steering of the step before; the drag load is updated by the generator.
 use chrono_rs::{
     coupled::Couplings,
     json::Value,
@@ -185,6 +186,13 @@ fn brakes(class: &str) -> Vec<String> {
     axles.iter().map(name).collect()
 }
 
+fn steerings(class: &str) -> Vec<String> {
+    let json = Value::parse(&vehicle_models::json(class).unwrap()).unwrap();
+    let list = json.get("Steering Subsystems").unwrap();
+    let name = |a: &Value| a.get("Input File").unwrap().as_str().unwrap().to_owned();
+    list.as_array().unwrap().iter().map(name).collect()
+}
+
 fn tire_mass(class: &str) -> f64 {
     let json = Value::parse(&vehicle_models::json(class).unwrap()).unwrap();
     let design = json.get("Design");
@@ -207,12 +215,13 @@ fn options_choose_the_compiled_classes() {
         assert_eq!(power, (r[8], r[9]), "{r:?}");
         assert_eq!(parts.tire, r[10], "{r:?}");
         assert_eq!(brakes(parts.vehicle).join("|"), r[11], "{r:?}");
+        assert_eq!(steerings(parts.vehicle).join("|"), r[12], "{r:?}");
         assert_eq!(
             tire_mass(parts.tire),
-            r[12].parse::<f64>().unwrap(),
+            r[13].parse::<f64>().unwrap(),
             "{r:?}"
         );
-        let speed = r[13].parse::<f64>().unwrap();
+        let speed = r[14].parse::<f64>().unwrap();
         assert_eq!(m.max_tire_speed().unwrap_or(0.), speed, "{r:?}");
     }
     assert_eq!(rows.len(), ROWS);
@@ -309,11 +318,22 @@ fn inputs(t: f64, before: f64) -> DriverCommands {
     d
 }
 
-fn mrole() -> ModelVehicle {
+/// The vehicle of a case of the generator: 0 without options; 1 with 20 m/s, drag and two locked differentials; 2 with
+/// a fixed chassis.
+fn mrole(case: usize) -> ModelVehicle {
     let mut model = VehicleModel::new("mrole_Reduced").unwrap();
     model.set_tire_type(TireKind::TMeasy);
     assert!(model.set_init_position(Frame::new(Vec3::new(0., 0., 0.64), Quat::IDENTITY)));
+    if case == 1 {
+        assert!(model.set_init_fwd_vel(20.));
+        assert!(model.set_aerodynamic_drag(0.5, 5., 1.2));
+    }
+    model.set_chassis_fixed(case == 2);
     let mut m = model.initialize().unwrap();
+    if case == 1 {
+        m.lock_axle_differential(Some(0), true).unwrap();
+        m.lock_central_differential(true).unwrap();
+    }
     *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     assert!(m.world.set_bb_contact_settings(BbContactSettings {
         max_iterations: 4096,
@@ -403,19 +423,26 @@ const BOUNDS: [Option<f64>; 18] = [
     Some(2e-11), // engine motorshaft (rad/s), 2.6e-12
     Some(2e-11), // transmission motorshaft, 3.6e-12
     Some(1e-8),  // driveshaft, 1.8e-9
-    Some(7e-7),  // output torque (N·m), 1.3e-7
+    Some(7e-7),  // output torque (N·m), 1.9e-7
     None,
 ];
 
-#[test]
-fn mrole_reduced_steps_as_the_compiled_wrapper() {
-    let rows = numbers(include_str!("models-truck-wrappers-run.csv"));
-    let states = numbers(include_str!("models-truck-wrappers-states.csv"));
+/// The rows of `text` that belong to `case`, without their first column.
+fn of_case(text: &str, case: usize) -> Vec<Vec<f64>> {
+    let mut rows = numbers(text);
+    rows.retain(|r| r[0] == case as f64);
+    rows.iter().map(|r| r[1..].to_vec()).collect()
+}
+
+/// The restarted replay of a case against [BOUNDS]; returns the compiled rows and the last brake torque.
+fn replay_case(case: usize, windows: usize, moving: usize) -> (Vec<Vec<f64>>, f64) {
+    let rows = of_case(include_str!("models-truck-wrappers-run.csv"), case);
+    let states = of_case(include_str!("models-truck-wrappers-states.csv"), case);
     let (head, states) = states.split_first().unwrap();
-    assert_eq!((rows.len(), states.len()), (21, 21));
-    let base = mrole();
+    assert_eq!((rows.len(), states.len()), (windows + 1, windows + 1));
+    let base = mrole(case);
     let bodies = head[1] as usize;
-    assert_eq!(head[..4], [-1., 10., 15., 4.]);
+    assert_eq!(head[..4], [-1., moving as f64, 15., 4.]);
     let inertias = &head[4 + bodies..];
     for (&id, &j) in SHAFTS.iter().zip(inertias) {
         assert_eq!(base.train.shafts[id].inertia, j);
@@ -456,13 +483,13 @@ fn mrole_reduced_steps_as_the_compiled_wrapper() {
         row(&m)
     };
     // The windows do not depend on each other: four threads, each with its own vehicle.
-    let windows = &states[..states.len() - 1];
+    let starts = &states[..windows];
     let reached: Vec<Vec<f64>> = std::thread::scope(|scope| {
-        let threads: Vec<_> = windows
-            .chunks(windows.len().div_ceil(4))
+        let threads: Vec<_> = starts
+            .chunks(windows.div_ceil(4))
             .map(|part| {
                 scope.spawn(|| {
-                    let base = mrole();
+                    let base = mrole(case);
                     part.iter().map(|s| replay(&base, s)).collect::<Vec<_>>()
                 })
             })
@@ -472,7 +499,7 @@ fn mrole_reduced_steps_as_the_compiled_wrapper() {
             .flat_map(|t| t.join().unwrap())
             .collect()
     });
-    assert_eq!(reached.len(), 20);
+    assert_eq!(reached.len(), windows);
     for (r, next) in reached.iter().zip(&rows[1..]) {
         let c = &next[2..];
         assert_eq!(r[12], c[12], "gear at step {}", next[0]);
@@ -490,11 +517,37 @@ fn mrole_reduced_steps_as_the_compiled_wrapper() {
             );
         }
     }
-    println!("mrole_Reduced: largest errors {worst:?}");
+    println!("mrole_Reduced case {case}: largest errors {worst:?}");
+    let brake = states[windows][from_brakes(bodies)];
+    (rows, brake)
+}
+
+#[test]
+fn mrole_reduced_steps_as_the_compiled_wrapper() {
+    let (rows, brake) = replay_case(0, 20, 10);
     // The run loads, drives, steers and brakes the vehicle, so that the columns can fail.
     assert!(rows.iter().any(|r| r[15] > 5.) && rows.iter().any(|r| r[18] > 300.));
     assert!(rows.iter().any(|r| (r[10] - r[11]).abs() > 0.1));
-    assert!(states.last().unwrap()[from_brakes(bodies)] > 1000.);
+    assert!(brake > 1000.);
+}
+
+/// `SetInitFwdVel`, `SetAerodynamicDrag`, `LockAxleDifferential` and `LockCentralDifferential`.
+#[test]
+fn mrole_reduced_with_speed_drag_and_locks_steps_as_the_compiled_wrapper() {
+    let (rows, _) = replay_case(1, 8, 10);
+    assert_eq!(rows[0][9], 20.);
+    // The locked front axle turns as one (2.3e-12 rad/s apart) before the steering while the open rear one does not.
+    // Without either lock the replay misses the spindle speeds by 0.05 rad/s or more, without the drag by 6e-6 rad/s
+    // and the speed by 3.5e-4 m/s.
+    assert!((rows[6][10] - rows[6][11]).abs() < 1e-11);
+    assert!((rows[6][12] - rows[6][13]).abs() > 0.1);
+}
+
+/// `SetChassisFixed`.
+#[test]
+fn mrole_reduced_with_a_fixed_chassis_steps_as_the_compiled_wrapper() {
+    let (rows, _) = replay_case(2, 8, 9);
+    assert!(rows.iter().all(|r| r[4] == 0.64 && r[9] == 0.));
 }
 
 fn from_brakes(bodies: usize) -> usize {
@@ -518,22 +571,6 @@ fn mrole_reduced_forwards_the_options_and_the_locks() {
         .unwrap();
     assert_eq!(given.bodies().len(), m.world.bodies().len() + 1);
     assert!(car.car.chassis.body > ground);
-    // Forward speed and drag: half of 0.5 x 5 m^2 x 1.2 kg/m^3 x (20 m/s)^2 slows the free vehicle by 600 N.
-    model.set_chassis_fixed(false);
-    assert!(model.set_init_fwd_vel(20.));
-    let speed = |model: &VehicleModel| {
-        let mut m = model.initialize().unwrap();
-        assert!((m.ref_frame().unwrap().velocity.x - 20.).abs() < 1e-12);
-        m.synchronize(&DriverCommands::default()).unwrap();
-        m.advance(TIME_STEP).unwrap();
-        (m.ref_frame().unwrap().velocity.x, m.mass().unwrap())
-    };
-    let (free, mass) = speed(&model);
-    assert!(model.set_aerodynamic_drag(0.5, 5., 1.2));
-    let slowed = free - speed(&model).0;
-    let expected = 600. / mass * TIME_STEP;
-    // The spindles and shafts add to the inertia that the drag slows, the free suspension takes some of it away.
-    assert!((slowed / expected - 1.).abs() < 0.5, "{slowed} {expected}");
     let line = m.vehicle.car.line.clone();
     let modulation = |m: &ModelVehicle, c: usize| m.train.clutch_state(c).unwrap().modulation;
     m.lock_axle_differential(Some(1), true).unwrap();

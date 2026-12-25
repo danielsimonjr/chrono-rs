@@ -234,7 +234,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (/^models-truck-wrappers-(choices|defaults)$/.test(name)) {
             // Wrapper, option and class names, "-" for a member that the wrapper lacks, then numbers.
-            const words = name.endsWith("choices") ? 12 : 10;
+            const words = name.endsWith("choices") ? 13 : 10;
             assert.ok(fields.every((x, i) => i < words ? /^[A-Za-z0-9_|-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))),
                 "Invalid truck wrapper row");
             continue;
