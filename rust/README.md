@@ -2073,8 +2073,9 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
   `EnableRaycastGpuReference`). A grid has at most 131,072 nodes. `soil()` gives the counts of the last step,
   `soilLoad(i)` the force and torque on a part and `soilNode(column, row)` one node.
   Over 40 to 60 steps of a turning Viper with bulldozing and `compiledQuirks` the
-  reference rays follow the C++ to 1e-10 m and 1e-3 N, the Bullet rays, single
-  precision in the C++, to 4e-5 m and 0.24 N (`robot_viper_scm.rs`).
+  reference rays follow the C++ to 1e-12 m and 1e-8 N, the Bullet rays, single
+  precision in the C++, to 1e-9 m and 0.01 N (`robot_viper_scm.rs`). Only the
+  wheels meet the soil, whatever `enableCollision` says.
 - `partName(i)`, `setPartName`, `setVisualize`, `enableCollision`, `setPartMesh`,
   `visualShapes()`, `collisionShapes()` and `setWheelType("simple")` give the names,
   files and switches of the C++ parts. `fixChassis(on)`, and `fixSuspension(on)` of a
@@ -2165,7 +2166,10 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   collide. `useSmoothContacts()` takes `ChSystemSMC`. With non-smooth
   contacts the sled and the wheels keep the friction of
   `setFrictionCoefficients`, and `ChSolverBB` runs up to 4096 iterations,
-  which leaves the C++ of 20000 iterations by up to 3.3e-5 m in 10 steps.
+  which leaves the C++ of 20000 iterations by up to 4.3e-5 m in 10 steps.
+  The other pairs take the smaller friction of the two bodies. The C++ sets a
+  friction for each pair, so the friction of links that meet each other on a
+  floor below 0.8 is the one of the floor here and 0.8 there.
   `contacts()` and `reportContacts()` list the contacts.
 - `visualShapes()`, `collisionShapes()` and `collisionFilters()` give the
   shapes, families and masks; `setVisualization(target, type)` selects no

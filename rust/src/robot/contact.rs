@@ -28,7 +28,8 @@ const FLOOR: (f64, f64) = (20., 1.);
 const FLOOR_MASS: f64 = 4e5;
 
 /// Contact material of `DefaultContactMaterial` for NSC contacts: friction 0.4
-/// in single precision and restitution 0.
+/// in single precision and restitution 0. After `use_smooth_contacts` the shapes take the
+/// elasticity of its SMC branch, [`super::rover_parts::ELASTICITY`].
 pub fn default_material() -> Material {
     Material {
         friction: Some(f64::from(0.4_f32)),

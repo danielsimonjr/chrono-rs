@@ -428,7 +428,7 @@ pub trait RoverModel {
 
     /// Places the wheels on a Soil Contact Model grid, as an `SCMTerrain` in the
     /// system of the rover. The soil loads act from the next step on, and
-    /// [`Self::soil`] reads the grid. The active domains of the grid name the wheels by
+    /// [`Self::soil`] reads the grid. The other parts do not meet the soil. The active domains of the grid name the wheels by
     /// their part index. `rays` selects the ray test of the collision meshes, which
     /// have the envelope of the system: 10 mm, and none after
     /// [`Self::use_smooth_contacts`]. The grid takes the meshes as they are now. False, with nothing changed, when a
