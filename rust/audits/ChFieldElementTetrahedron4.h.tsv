@@ -8,16 +8,16 @@ SetTetrahedronNode(unsigned int n	51	rust/src/field/deformation.rs FieldElement:
 SetNodes(std::shared_ptr<ChNodeFEAfieldXYZ> nodeA	54	rust/src/field/deformation.rs FieldElement::Tetrahedron4	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Array literal.
 GetNumNodes()	64	rust/src/field/deformation.rs FieldElement::nodes	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Length of the node array.
 GetNode(unsigned int n)	67	rust/src/field/deformation.rs FieldElement::nodes	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Index into the array.
-GetSpatialDimensions()	70	missing: always three	missing	missing: constant
+GetSpatialDimensions()	70	rust/src/field/deformation.rs FieldElement::spatial_dimensions	createNodeField element.query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — Read back from the class.
 ComputeN(const ChVector3d eta, ChRowVectorDynamic<>& N)	73	rust/src/field/deformation.rs FieldElement::shape	createFieldStressMaterial element	rust/tests/field_deformation.rs (not named) + rust/tests/field_deformation.mjs — Consistent mass.
 ComputedNde(const ChVector3d eta, ChMatrixDynamic<>& dNde)	77	rust/src/field/deformation.rs FieldElement::shape_derivatives	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Through F and B.
 ComputeJ(const ChVector3d eta, ChMatrix33d& J)	85	rust/src/field/deformation.rs FieldElement::jacobian	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Signed determinant; nonpositive values are rejected (rust/src/field/deformation/tests.rs).
 ComputeJinv(const ChVector3d eta, ChMatrix33d& Jinv)	88	rust/src/field/deformation.rs FieldElement::quadrature	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Cross-product rows, inside the point setup.
 GetNumQuadraturePointsForOrder(const int order)	91	rust/src/field/deformation.rs FieldElement::quadrature	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Order 1 shortcut, tetrahedron tables above.
 GetMaterialPointWeight(const int order, const int i, double& weight	94	rust/src/field/deformation.rs FieldElement::quadrature	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Weights include 1/6.
-Update()	100	missing: no per-step element state	missing	missing: empty upstream
+Update()	100	rust/src/field/deformation.rs FieldElement::update	createNodeField element.query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — No per-step state.
 IsTetrahedronIntegrationCompatible()	103	rust/src/field/heat.rs tetra_volume_source	createFieldHeat volumeSource	rust/tests/field_heat.rs — Tetrahedron rules.
-IsTrianglePrismIntegrationCompatible()	104	missing: always false	missing	missing: constant
+IsTrianglePrismIntegrationCompatible()	104	rust/src/field/deformation.rs FieldElement::is_triangle_prism_integration_compatible	createNodeField element.query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — False, read back from the class.
 GetNumFaces()	106	rust/src/field/heat.rs tetra_face_nodes	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) — Faces 0–3.
 BuildFace(int i_face	107	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs — Face index.
-SetupInitial(ChSystem* system)	113	missing: no system setup	missing	missing: empty upstream
+SetupInitial(ChSystem* system)	113	rust/src/field/deformation.rs FieldElement::setup_initial	createNodeField element.query	rust/tests/field_elements.rs + rust/tests/field_elements.mjs — No system setup.

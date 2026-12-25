@@ -628,6 +628,49 @@ impl StressMaterial {
         Ok(m)
     }
 
+    /// GetMaterialA of ChMaterial3DStressParallel; None for other materials.
+    pub fn material_a(&self) -> Option<&StressMaterial> {
+        match self {
+            Self::Parallel(a, _, _) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// GetMaterialB of ChMaterial3DStressParallel; None for other materials.
+    pub fn material_b(&self) -> Option<&StressMaterial> {
+        match self {
+            Self::Parallel(_, b, _) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The isotropic elastic part: of St Venant, Neo-Hookean and the von
+    /// Mises material; None for the others.
+    pub fn elastic(&self) -> Option<&Elastic> {
+        match self {
+            Self::StVenant(e) | Self::NeoHookean(e) => Some(e),
+            Self::Plastic(p) => Some(p.elastic()),
+            _ => None,
+        }
+    }
+
+    /// The elastic part to change, as [StressMaterial::elastic].
+    pub fn elastic_mut(&mut self) -> Option<&mut Elastic> {
+        match self {
+            Self::StVenant(e) | Self::NeoHookean(e) => Some(e),
+            Self::Plastic(p) => Some(p.elastic_mut()),
+            _ => None,
+        }
+    }
+
+    /// The coefficients of the two viscous laws; None for the others.
+    pub fn viscous(&self) -> Option<&Viscous> {
+        match self {
+            Self::ViscoLinear(v) | Self::ViscoNewton(v) => Some(v),
+            _ => None,
+        }
+    }
+
     /// Checks the nesting depth of parallel materials.
     pub fn validate(&self) -> Result<(), Error> {
         fn depth(m: &StressMaterial, level: usize) -> Result<(), Error> {
