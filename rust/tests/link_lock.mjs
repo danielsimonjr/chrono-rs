@@ -1,0 +1,173 @@
+// ChLinkLock, ChLinkMarkers and ChLinkLockLock replayed through Wasm from the same CSV as link_lock.rs
+// (src/tests/rust/link-lock.sh). Tolerance: 1e-11 absolute, as in the native replay.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createLinkLock } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const table = (await readFile(new URL("link-lock.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const TOL = 1e-11;
+let worst = 0;
+
+const norm = v => { const n = Math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2); return v.map(x => x / n); };
+const quat = (angle, axis) => { const a = norm(axis), s = Math.sin(angle / 2); return [Math.cos(angle / 2), ...a.map(x => x * s)]; };
+const mul = (p, q) => [
+    p[0] * q[0] - p[1] * q[1] - p[2] * q[2] - p[3] * q[3],
+    p[0] * q[1] + p[1] * q[0] + p[2] * q[3] - p[3] * q[2],
+    p[0] * q[2] - p[1] * q[3] + p[2] * q[0] + p[3] * q[1],
+    p[0] * q[3] + p[1] * q[2] - p[2] * q[1] + p[3] * q[0]];
+
+function bodies(rest) {
+    if (rest) {
+        const b = { position: [0.5, 0, 0], rotation: [1, 0, 0, 0] };
+        return [b, { ...b }];
+    }
+    return [
+        { position: [0.3, -0.2, 0.5], rotation: quat(0.7, [1, 2, 3]), velocity: [0.4, -0.1, 0.25],
+            angularVelocity: [0.3, -0.5, 0.8], acceleration: [0.2, 0.1, -0.3], angularAcceleration: [-0.4, 0.6, 0.2] },
+        { position: [1.1, 0.4, -0.3], rotation: quat(1.1, [-2, 1, 0.5]), velocity: [-0.2, 0.3, 0.1],
+            angularVelocity: [-0.6, 0.2, 0.4], acceleration: [0.05, -0.2, 0.15], angularAcceleration: [0.3, -0.1, 0.5] },
+    ];
+}
+
+const TYPES = ["lock", "spherical", "pointPlane", "pointLine", "cylindrical", "prismatic", "planePlane", "oldham",
+    "revolute", "free", "align", "parallel", "perpend", "revolutePrismatic"];
+const sine = (amplitude, frequencyHz, phase) => ({ kind: "sine", amplitude, frequencyHz, phase, shift: 0 });
+
+async function makeCase(c) {
+    const rest = c === 21;
+    let [b1, b2] = bodies(rest);
+    const code = c <= 13 ? c : [16, 18, 19, 20].includes(c) ? 8 : c === 22 ? 1 : 0;
+    const link = await createLinkLock(module, code === 0 ? { motion: true } : { type: TYPES[code] });
+    link.setBodies(b1, b2);
+    let f1 = { position: [0.7, 0.1, 0.2], rotation: quat(0.4, [0, 0.6, 0.8]) };
+    let f2 = { position: [0.75, 0.05, 0.1], rotation: quat(-0.3, [0.8, 0, 0.6]) };
+    if (rest) f1 = f2 = { position: [0.5, 0, 0], rotation: [1, 0, 0, 0] };
+    link.initialize(f1, f2);
+    if (c === 14 || c === 17) {
+        link.setMotion("x", { kind: "ramp", intercept: 0.1, slope: 0.5 });
+        link.setMotion("y", sine(0.2, 1.5, 0.3));
+        link.setMotion("z", { kind: "sineStep", start: 0.1, end: 0.6, from: -0.05, to: 0.15 });
+        link.setMotion("ang1", sine(0.6, 0.8, 0.2));
+        link.setMotionAxis([0.48, 0.6, 0.64]);
+    }
+    if (c === 15) {
+        const set = (dof, stiffness, damping, actuator) => link.setForce(dof, { active: true, stiffness, damping, actuator });
+        set("x", 100, 3, 0.5); set("y", 200, 4, -0.25); set("z", 300, 5, 0.75);
+        set("rx", 10, 0.3, 0.05); set("ry", 20, 0.4, -0.02); set("rz", 30, 0.5, 0.01);
+        set("d", 50, 2, 0.1); set("rp", 15, 0.6, 0.03);
+        link.setRestLength(0.2);
+    }
+    if (c === 16 || c === 17) {
+        const L = (dof, pairs) => pairs.forEach(([n, v]) => link.setLimit(dof, n, v));
+        L("z", [["active", true], ["min", -0.4], ["max", -0.05], ["maxCushion", 0.1]]);
+        L("x", [["active", true], ["min", -0.3], ["max", 0.6], ["minCushion", 0.2], ["maxCushion", 0.5]]);
+        L("rz", [["active", true], ["min", -0.2], ["max", 0.3], ["upperRow", false]]);
+        L("ry", [["active", true], ["min", -1.5], ["max", 1.0], ["minCushion", 0.4]]);
+        L("d", [["active", true], ["penalty", true], ["min", 0.1], ["max", 0.12], ["maxCushion", 0.05]]);
+        L("rp", [["active", true], ["maxCushion", 0.3]]);
+        link.setLimitModulation("rp", "polarMax", { kind: "constant", value: 0.4 });
+    }
+    if (c === 17) {
+        for (const dof of ["z", "x", "rz", "ry"]) link.setLimit(dof, "active", false);
+        link.update(0.1);
+        link.setLimit("z", "active", true);
+    }
+    if (c === 18 || c === 22) {
+        link.lock(true);
+        b2 = { ...b2, position: b2.position.map((x, i) => x + [0.05, -0.02, 0.03][i]),
+            rotation: mul(quat(0.1, [0, 0, 1]), b2.rotation) };
+        link.setBodies(b1, b2);
+    }
+    if (c === 19) link.setDisabled(true);
+    if (c === 20) { link.setLimit("x", "active", true); link.changeType("prismatic"); }
+    link.update(0.37);
+    return link;
+}
+
+const multipliers = m => Array.from({ length: m }, (_, j) => 0.3 + 0.7 * j - 0.15 * j * j);
+const flat = c => [...c.pos, ...c.rot];
+
+let at = 0;
+for (let c = 0; c <= 22; c++) {
+    const link = await makeCase(c);
+    const s = link.state();
+    const rows = [[0, [s.constraints, s.bilateral, s.unilateral, ...flat(s.relM), ...flat(s.relMDt), ...flat(s.relMDt2),
+        s.relAngle, ...s.relAxis, ...s.relAngleAxis, ...s.relativeAngVel, ...s.relativeAngAcc, s.distance,
+        s.distanceDt, ...s.accumulatedForce, ...s.accumulatedTorque, ...flat(s.marker2)]]];
+    link.rows().forEach((r, k) => rows.push([1, [k, r.c, r.cDt, r.cDt2, r.ct, r.qc, ...r.cq1, ...r.cq2, ...r.cqw1,
+        ...r.cqw2]]));
+    const l = multipliers(s.constraints);
+    const loads = link.loads(l, { c: 2, cClamp: 30, recoveryClamp: 0.1, cCt: 3, cCqL: 0.5, cF: 1.5 });
+    l.forEach((v, j) => rows.push([2, [j, v, loads.constraintC[j], loads.constraintCClamped[j], loads.constraintCt[j]]]));
+    rows.push([3, [...loads.reactionForce, ...loads.reactionTorque, ...loads.residualCqL, ...loads.residualF]]);
+    if (s.rotationRepresentation !== null) {
+        rows.push([4, [...flat(s.relCoordsysViolation), ...flat(s.relCoordsysViolationDt),
+            ...flat(s.relCoordsysViolationDt2)]]);
+    }
+    for (const [kind, values] of rows) {
+        const row = table[at];
+        assert.deepEqual([row[0], row[1]], [kind, c], `row ${at}`);
+        assert.equal(row.length - 2, values.length, `row ${at}`);
+        values.forEach((v, i) => {
+            worst = Math.max(worst, Math.abs(v - row[2 + i]));
+            assert.ok(Math.abs(v - row[2 + i]) <= TOL, `case ${c} kind ${kind} column ${i}: ${v} vs ${row[2 + i]}`);
+        });
+        at++;
+    }
+}
+assert.equal(at, table.length);
+
+// Rejected input leaves the joint unchanged; every compiled SetRotationRepresentation throws.
+{
+    const link = await createLinkLock(module, { motion: true });
+    const [b1, b2] = bodies(false);
+    link.setBodies(b1, b2);
+    link.initialize({ position: [0.7, 0.1, 0.2], rotation: [1, 0, 0, 0] });
+    link.update(0.2);
+    const before = link.state();
+    assert.throws(() => link.setBodies({ ...b1, rotation: [2, 0, 0, 0] }, b2), RangeError);
+    assert.throws(() => link.update(NaN), RangeError);
+    assert.throws(() => link.setMotionAxis([1, 1, 0]), RangeError);
+    assert.throws(() => link.setMotion("x", { kind: "constant", value: Infinity }), RangeError);
+    assert.throws(() => link.setRotationRepresentation("cardanAnglesXyz", { compiledQuirks: true }), RangeError);
+    assert.throws(() => link.setRotationRepresentation("rodrigues"), RangeError);
+    assert.throws(() => link.loads([1, 2, 3]), RangeError);
+    assert.throws(() => link.loads(new Array(14).fill(0)), RangeError);
+    assert.throws(() => link.changeType("hinge"), RangeError);
+    assert.throws(() => link.lock(true), RangeError);
+    assert.deepEqual(link.state(), before);
+    link.setRotationRepresentation("cardanAnglesXyz");
+    assert.equal(link.state().rotationRepresentation, "cardanAnglesXyz");
+    await assert.rejects(createLinkLock(module, { type: "revolute", motion: true }), RangeError);
+    const revolute = await createLinkLock(module, { type: "revolute" });
+    assert.throws(() => revolute.setMotion("x", { kind: "constant", value: 1 }), RangeError);
+    assert.deepEqual(revolute.state().mask, [true, true, true, false, true, true, false]);
+    revolute.buildLinkMask([false, true, false, false, false, false, true]);
+    assert.deepEqual(revolute.state().mask, [false, true, false, false, false, false, true]);
+}
+
+// ArchiveOut and ArchiveIn round trip; SupportsCheckpoint is false while a limit is active.
+{
+    const limited = await makeCase(17);
+    assert.equal(limited.supportsCheckpoint(), false);
+    const forced = await makeCase(15);
+    assert.equal(forced.supportsCheckpoint(), true);
+    const bytes = forced.checkpoint();
+    const copy = await createLinkLock(module, { type: "free" });
+    const [b1, b2] = bodies(false);
+    copy.setBodies(b1, b2);
+    copy.restore(bytes);
+    copy.update(0.37);
+    forced.update(0.37);
+    assert.deepEqual(copy.state(), forced.state());
+    const bad = Uint8Array.from(bytes);
+    bad[20] ^= 1;
+    assert.throws(() => copy.restore(bad), RangeError);
+    assert.throws(() => copy.restore(new Uint8Array(4097)), RangeError);
+    assert.deepEqual(copy.state(), forced.state());
+}
+
+if (process.env.REPORT_ERRORS) console.log("link-lock wasm worst error", worst, "over", at, "rows");

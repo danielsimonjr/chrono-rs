@@ -25989,6 +25989,144 @@ export async function createLinkLimit(source) {
     };
 }
 
+const LOCK_TYPES = ["lock", "spherical", "pointPlane", "pointLine", "cylindrical", "prismatic", "planePlane",
+    "oldham", "revolute", "free", "align", "parallel", "perpend", "trajectory", "clearance", "revolutePrismatic"];
+const LOCK_FORCE_DOFS = ["d", "rp", "x", "y", "z", "rx", "ry", "rz"];
+const LOCK_LIMIT_DOFS = ["x", "y", "z", "rx", "ry", "rz", "rp", "d"];
+const LOCK_MOTIONS = ["x", "y", "z", "ang1", "ang2", "ang3"];
+const LOCK_REPRESENTATIONS = ["angleAxis", "eulerAnglesZxz", "cardanAnglesZxy", "cardanAnglesZyx", "cardanAnglesXyz",
+    "rodrigues"];
+
+function lockBody(body) {
+    check(body && typeof body === "object");
+    const zero = [0, 0, 0];
+    const { position, rotation, velocity = zero, angularVelocity = zero, acceleration = zero,
+        angularAcceleration = zero } = body;
+    const values = [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity),
+        ...vector(acceleration), ...vector(angularAcceleration)];
+    check(values.length === 19 && values.every(Number.isFinite));
+    return values;
+}
+
+function lockFrame(frame) {
+    check(frame && typeof frame === "object" && Array.isArray(frame.rotation) && frame.rotation.length === 4);
+    return [...vector(frame.position), ...frame.rotation];
+}
+
+// ChLinkLock of `type` (a name of LOCK_TYPES), or a ChLinkLockLock with `motion: true`: ChLinkLock::Update of the
+// two body states and the queries of ChLinkMarkers. A body is { position, rotation, velocity, angularVelocity,
+// acceleration, angularAcceleration } with the angular terms in body axes; a frame is { position, rotation }.
+export async function createLinkLock(source, { type = "lock", motion = false } = {}) {
+    const kind = LOCK_TYPES.indexOf(type);
+    check(kind >= 0 && typeof motion === "boolean");
+    const wasm = await instantiate(source);
+    check(wasm.link_lock_create(kind, motion));
+    const pick = (list, name) => { const i = list.indexOf(name); check(i >= 0); return i; };
+    const coords = (v, i) => ({ pos: Array.from(v.slice(i, i + 3)), rot: Array.from(v.slice(i + 3, i + 7)) });
+    return {
+        setBodies(body1, body2) {
+            writeVectors(wasm, wasm.mesh_values, [...lockBody(body1), ...lockBody(body2)]);
+            check(wasm.link_lock_bodies());
+        },
+        initialize(frame1, frame2 = frame1, { relative = false } = {}) {
+            check(typeof relative === "boolean");
+            writeVectors(wasm, wasm.mesh_values, [...lockFrame(frame1), ...lockFrame(frame2)]);
+            check(wasm.link_lock_initialize(relative));
+        },
+        // Fields active, actuator, stiffness, damping and the modulations of createLinkForce.
+        setForce(dof, { active, actuator, stiffness, damping, actuatorModulation, springModulation,
+            damperModulation } = {}) {
+            const d = pick(LOCK_FORCE_DOFS, dof);
+            if (active !== undefined) { check(typeof active === "boolean"); check(wasm.link_lock_force(d, 0, Number(active))); }
+            [[1, actuator], [2, stiffness], [3, damping]].forEach(([field, value]) => {
+                if (value !== undefined) { check(Number.isFinite(value)); check(wasm.link_lock_force(d, field, value)); }
+            });
+            [actuatorModulation, springModulation, damperModulation].forEach((m, target) => {
+                if (m) check(wasm.link_lock_force_modulation(d, target, ...modulationArguments(m)));
+            });
+        },
+        // The setter names of createLinkLimit: set(name, value), flags and modulations.
+        setLimit(dof, name, value) {
+            const op = LINK_LIMIT_SETTERS[name] ?? LINK_LIMIT_FLAGS[name];
+            check(op !== undefined);
+            if (op >= 8) check(typeof value === "boolean"); else check(Number.isFinite(value));
+            check(wasm.link_lock_limit(pick(LOCK_LIMIT_DOFS, dof), op, Number(value)));
+        },
+        setLimitModulation(dof, name, modulation) {
+            const target = LINK_LIMIT_MODULATIONS[name];
+            check(target !== undefined);
+            check(wasm.link_lock_limit_modulation(pick(LOCK_LIMIT_DOFS, dof), target, ...modulationArguments(modulation)));
+        },
+        setMotion(which, modulation) {
+            check(wasm.link_lock_motion(pick(LOCK_MOTIONS, which), ...modulationArguments(modulation)));
+        },
+        setMotionAxis(axis) { check(wasm.link_lock_motion_axis(...vector(axis))); },
+        setRotationRepresentation(name, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            check(wasm.link_lock_representation(pick(LOCK_REPRESENTATIONS, name), compiledQuirks));
+        },
+        setRestLength(length) { check(Number.isFinite(length) && wasm.link_lock_rest_length(length)); },
+        setDisabled(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(0, flag, 0)); },
+        setBroken(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(1, flag, 0)); },
+        lock(flag) { check(typeof flag === "boolean" && wasm.link_lock_op(2, flag, 0)); },
+        changeType(name) { check(wasm.link_lock_op(3, false, pick(LOCK_TYPES, name))); },
+        buildLinkMask(mask) {
+            check(Array.isArray(mask) && mask.length === 7 && mask.every(b => typeof b === "boolean"));
+            check(wasm.link_lock_op(4, false, mask.reduce((bits, b, i) => bits | (Number(b) << i), 0)));
+        },
+        update(time) { check(Number.isFinite(time) && wasm.link_lock_update(time)); },
+        supportsCheckpoint: () => wasm.link_lock_supports_checkpoint() === 1,
+        // ArchiveOut and ArchiveIn: the bytes of the binary archive of the joint.
+        checkpoint: () => Uint8Array.from(geometryResult(wasm, wasm.link_lock_checkpoint())),
+        restore(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length <= 4096);
+            writeVectors(wasm, wasm.mesh_values, Array.from(bytes));
+            check(wasm.link_lock_restore(bytes.length));
+        },
+        state() {
+            const v = geometryResult(wasm, wasm.link_lock_state());
+            const vec = i => Array.from(v.slice(i, i + 3));
+            return {
+                constraints: v[0], bilateral: v[1], unilateral: v[2],
+                relM: coords(v, 3), relMDt: coords(v, 10), relMDt2: coords(v, 17),
+                relAngle: v[24], relAxis: vec(25), relAngleAxis: vec(28), relativeAngVel: vec(31),
+                relativeAngAcc: vec(34), distance: v[37], distanceDt: v[38], accumulatedForce: vec(39),
+                accumulatedTorque: vec(42), marker2: coords(v, 45), relCoordsysViolation: coords(v, 52),
+                relCoordsysViolationDt: coords(v, 59), relCoordsysViolationDt2: coords(v, 66),
+                type: LOCK_TYPES[v[73]], rotationRepresentation: LOCK_REPRESENTATIONS[v[74]] ?? null,
+                disabled: v[75] === 1, broken: v[76] === 1, mask: Array.from(v.slice(77, 84), b => b === 1),
+            };
+        },
+        rows() {
+            const count = wasm.link_lock_rows();
+            if (count === 0) return [];
+            const v = geometryResult(wasm, count);
+            return Array.from({ length: count / 31 }, (_, k) => {
+                const r = v.slice(31 * k, 31 * k + 31);
+                return { c: r[0], cDt: r[1], cDt2: r[2], ct: r[3], qc: r[4], cq1: Array.from(r.slice(5, 12)),
+                    cq2: Array.from(r.slice(12, 19)), cqw1: Array.from(r.slice(19, 25)), cqw2: Array.from(r.slice(25, 31)) };
+            });
+        },
+        // Multipliers of every row; the factors of IntLoadConstraint_C, the clamp, IntLoadConstraint_Ct,
+        // IntLoadResidual_CqL and IntLoadResidual_F.
+        loads(multipliers, { c = 1, cClamp = 1, recoveryClamp = 0.1, cCt = 1, cCqL = 1, cF = 1 } = {}) {
+            check(Array.isArray(multipliers) && multipliers.length <= 13);
+            writeVectors(wasm, wasm.mesh_values, multipliers);
+            const count = wasm.link_lock_loads(c, cClamp, recoveryClamp, cCt, cCqL, cF);
+            check(count > 0);
+            const v = geometryResult(wasm, count);
+            const m = multipliers.length, at = 3 * m;
+            return {
+                constraintC: Array.from({ length: m }, (_, j) => v[3 * j]),
+                constraintCClamped: Array.from({ length: m }, (_, j) => v[3 * j + 1]),
+                constraintCt: Array.from({ length: m }, (_, j) => v[3 * j + 2]),
+                reactionForce: Array.from(v.slice(at, at + 3)), reactionTorque: Array.from(v.slice(at + 3, at + 6)),
+                residualCqL: Array.from(v.slice(at + 6, at + 18)), residualF: Array.from(v.slice(at + 18, at + 30)),
+            };
+        },
+    };
+}
+
 // ChPathSteeringControllerPID on a Chrono 3-column or 9-column Bezier path.
 export async function createPathSteering(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&

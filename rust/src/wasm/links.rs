@@ -21,7 +21,7 @@ thread_local! {
     static LIMIT: RefCell<LinkLimit> = RefCell::new(LinkLimit::new());
 }
 
-fn modulation(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<Modulation> {
+pub(super) fn modulation(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<Modulation> {
     Modulation::unpack(kind, [a, b, c, d])
 }
 
@@ -29,7 +29,7 @@ fn motor_function(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<MotorFunc
     MotorFunction::unpack(u8::try_from(index(kind)?).ok()?, [a, b, c, d])
 }
 
-fn publish(values: &[f64]) -> usize {
+pub(super) fn publish(values: &[f64]) -> usize {
     if !values.iter().all(|v| v.is_finite()) {
         return 0;
     }
@@ -42,7 +42,7 @@ fn publish(values: &[f64]) -> usize {
 
 // Field 0 is the active flag (0 or 1), 1 the actuator force, 2 the spring
 // coefficient and 3 the damping coefficient.
-fn force_set(f: &mut LinkForce, field: f64, value: f64) -> bool {
+pub(super) fn force_set(f: &mut LinkForce, field: f64, value: f64) -> bool {
     let Some(field) = index(field) else {
         return false;
     };
@@ -59,7 +59,7 @@ fn force_set(f: &mut LinkForce, field: f64, value: f64) -> bool {
 }
 
 // Target 0 is the actuator modulation, 1 the spring and 2 the damper.
-fn force_modulate(f: &mut LinkForce, target: f64, value: Option<Modulation>) -> bool {
+pub(super) fn force_modulate(f: &mut LinkForce, target: f64, value: Option<Modulation>) -> bool {
     let (Some(target), Some(value)) = (index(target), value) else {
         return false;
     };
@@ -74,7 +74,7 @@ fn force_modulate(f: &mut LinkForce, target: f64, value: Option<Modulation>) -> 
 // Operations: 0 SetMax, 1 SetMin, 2 SetMaxCushion, 3 SetMinCushion, 4 spring
 // coefficient max, 5 min, 6 damping coefficient max, 7 min, 8 active flag,
 // 9 penalty flag, 10 lower row active, 11 upper row active. Flags take 0 or 1.
-fn limit_set(l: &mut LinkLimit, op: f64, value: f64) -> bool {
+pub(super) fn limit_set(l: &mut LinkLimit, op: f64, value: f64) -> bool {
     let Some(op) = index(op) else {
         return false;
     };
@@ -105,7 +105,7 @@ fn limit_set(l: &mut LinkLimit, op: f64, value: f64) -> bool {
 }
 
 // Targets: 0 spring max, 1 spring min, 2 damper max, 3 damper min, 4 polar angle max.
-fn limit_modulate(l: &mut LinkLimit, target: f64, value: Option<Modulation>) -> bool {
+pub(super) fn limit_modulate(l: &mut LinkLimit, target: f64, value: Option<Modulation>) -> bool {
     let (Some(target), Some(value)) = (index(target), value) else {
         return false;
     };

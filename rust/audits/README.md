@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 0 | 7 | 163 | 100.0% |
-| src/chrono/physics | 110 | 3593 | 1589 | 196 | 1808 | 53.2% |
+| src/chrono/physics | 110 | 3593 | 1443 | 223 | 1927 | 57.2% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 6559 | 3731 | 20575 | 75.8% |
+| **All folders** | 1528 | 30865 | 6413 | 3758 | 20694 | 76.3% |
 
 ## Entries by header
 
@@ -537,7 +537,7 @@ item or a test that never names the item.
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 0 | 35 | 2 / 0 / 35 | 2 / 0 / 35 | 2 / 0 / 35 | 94.6% | 94.6% | 94.6% |
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 0 | 2 | 22 | 0 / 2 / 22 | 0 / 3 / 21 | 0 / 3 / 21 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 0 | 3 | 37 | 0 / 3 / 37 | 0 / 3 / 37 | 0 / 3 / 37 | 100.0% | 100.0% | 100.0% |
-| [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 115 | 0 | 15 | 103 / 0 / 27 | 108 / 0 / 22 | 110 / 0 / 20 | 20.8% | 16.9% | 15.4% |
+| [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 0 | 22 | 108 | 0 / 22 / 108 | 0 / 22 / 108 | 0 / 22 / 108 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLockBrake.h](ChLinkLockBrake.h.tsv) | 16 | 10 | 0 | 6 | 6 / 0 / 10 | 8 / 0 / 8 | 10 / 0 / 6 | 62.5% | 50.0% | 37.5% |
 | [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 22 | 0 | 4 | 18 / 0 / 8 | 18 / 0 / 8 | 22 / 0 / 4 | 30.8% | 30.8% | 15.4% |
 | [ChLinkLockGear.h](ChLinkLockGear.h.tsv) | 49 | 31 | 0 | 18 | 19 / 0 / 30 | 28 / 0 / 21 | 31 / 0 / 18 | 61.2% | 42.9% | 36.7% |
@@ -546,8 +546,8 @@ item or a test that never names the item.
 | [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 27 | 0 | 7 | 24 / 0 / 10 | 24 / 0 / 10 | 27 / 0 / 7 | 29.4% | 29.4% | 20.6% |
 | [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 12 | 8 | 0 | 4 | 2 / 0 / 10 | 6 / 0 / 6 | 4 / 0 / 8 | 83.3% | 50.0% | 66.7% |
 | [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 7 | 0 | 6 | 5 / 0 / 8 | 5 / 0 / 8 | 7 / 0 / 6 | 61.5% | 61.5% | 46.2% |
-| [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 25 | 0 | 7 | 25 / 0 / 7 | 25 / 0 / 7 | 25 / 0 / 7 | 21.9% | 21.9% | 21.9% |
-| [ChLinkMask.h](ChLinkMask.h.tsv) | 36 | 6 | 0 | 30 | 2 / 0 / 34 | 6 / 0 / 30 | 2 / 0 / 34 | 94.4% | 83.3% | 94.4% |
+| [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 0 | 4 | 28 | 0 / 4 / 28 | 0 / 4 / 28 | 0 / 4 / 28 | 100.0% | 100.0% | 100.0% |
+| [ChLinkMask.h](ChLinkMask.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 16 | 8 | 0 | 8 | 7 / 0 / 9 | 7 / 0 / 9 | 8 / 0 / 8 | 56.3% | 56.3% | 50.0% |
 | [ChLinkMotionImposed.h](ChLinkMotionImposed.h.tsv) | 15 | 11 | 0 | 4 | 8 / 0 / 7 | 8 / 0 / 7 | 11 / 0 / 4 | 46.7% | 46.7% | 26.7% |
 | [ChLinkMotor.h](ChLinkMotor.h.tsv) | 10 | 4 | 0 | 6 | 2 / 0 / 8 | 4 / 0 / 6 | 4 / 0 / 6 | 80.0% | 60.0% | 60.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 6559 | 3731 | 20575 | 5274 / 3736 / 21855 | 5887 / 3761 / 21217 | 6137 / 3778 / 20950 | 80.6% | 78.3% | 77.3% |
+| **All reviewed declarations** | 30865 | 6413 | 3758 | 20694 | 5144 / 3763 / 21958 | 5748 / 3788 / 21329 | 6000 / 3805 / 21060 | 81.0% | 78.8% | 77.8% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

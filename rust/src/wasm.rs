@@ -527,6 +527,7 @@ mod joint_trajectory;
 mod kirchhoff;
 mod line_path;
 mod linear;
+mod link_lock;
 mod links;
 mod load_hooks;
 mod loads;

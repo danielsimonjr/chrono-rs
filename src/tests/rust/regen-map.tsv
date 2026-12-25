@@ -526,6 +526,7 @@ line-bezier.csv	line-bezier		line-bezier.csv
 line-poly.csv	line-poly		line-poly.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
+link-lock.csv	link-lock		cpp.csv
 lumped-history.csv	lumped		lumped-history.csv
 lumped-psor.csv	lumped		lumped-psor.csv
 lumped-scalar.csv	lumped		lumped-scalar.csv

@@ -1496,6 +1496,7 @@ mod distance_tests;
 mod gear;
 pub(crate) mod implicit;
 mod link;
+mod lock;
 mod marker;
 mod motion_imposed;
 mod motor_rotation;
@@ -1508,6 +1509,10 @@ mod universal;
 mod violation;
 pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
+pub use lock::{
+    LinkLock, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState,
+    LockType, RotRepresentation,
+};
 pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
