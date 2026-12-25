@@ -24,7 +24,7 @@ impl System {
         stepper: ExplicitStepper,
     ) -> Result<ExplicitReport, Error> {
         self.step_failure = None;
-        let report = self.advance_explicit(dt, stepper, None)?;
+        let report = self.with_step_hooks(|s| s.advance_explicit(dt, stepper, None))?;
         Ok(ExplicitReport {
             solve_calls: report.solve_calls,
             lumping_error: report.lumping_error,
@@ -48,7 +48,7 @@ impl System {
         {
             return Err(Error::InvalidStep);
         }
-        self.advance_explicit(dt, stepper, Some(projection))
+        self.with_step_hooks(|s| s.advance_explicit(dt, stepper, Some(projection)))
     }
 
     pub(super) fn advance_explicit(
@@ -58,7 +58,7 @@ impl System {
         projection: Option<Projection>,
     ) -> Result<ProjectedReport, Error> {
         let end = self.time + dt;
-        if self.sleeping_in_use() {
+        if self.sleeping_in_use() || !self.custom_contacts().is_empty() {
             return Err(Error::InvalidEnvironment);
         }
         if !end.is_finite() || end <= self.time || stepper.penalty.is_some_and(|p| !p.valid()) {

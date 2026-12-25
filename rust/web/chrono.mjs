@@ -1820,6 +1820,56 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const discMethods = ["single", "four-points", "envelope"];
     let registeredPair = null, registeredPoint = null, display = null, onProximity = null;
+    // The hooks of ChSystem::AdvanceDynamics and the items of ChSystem::AddBatch.
+    let endOfStep = null, collisionCallbacks = new Map(), nextCallback = 0, batch = [];
+    const addBatchKind = { body: "addBody", shaft: "addShaft", mesh: "addMesh", ode: "addExternalOde", dae: "addExternalDae" };
+    const itemOf = ([kind, index]) => ({ kind: ITEM_KINDS[kind], index });
+    function itemList(count) {
+        if (!count) return [];
+        const data = geometryResult(wasm, 2 * count);
+        return Array.from({ length: count }, (_, i) => itemOf(data.slice(2 * i, 2 * i + 2)));
+    }
+    function itemArgs(item) {
+        const kind = ITEM_KINDS.indexOf(item?.kind);
+        check(kind >= 0);
+        return [kind, index(item.index, 2 ** 31)];
+    }
+    function searchItem(among, name) {
+        nameBytes(name);
+        return itemList(wasm.system_item_search(among))[0] ?? null;
+    }
+    // The contacts of the registered custom collision callbacks, as readContacts returns contacts.
+    function callbackContacts(world) {
+        return [...collisionCallbacks.values()].flatMap(callback => {
+            const contacts = callback(world);
+            check(Array.isArray(contacts));
+            return contacts;
+        });
+    }
+    // A step of the system `world` between the hooks of ChSystem::AdvanceDynamics.
+    function hooked(world, step) {
+        while (batch.length) {
+            // An item that is refused stays in the batch and fails the step.
+            world.add(...batch[0]);
+            batch.shift();
+        }
+        const custom = collisionCallbacks.size > 0;
+        if (custom) setCustomContacts(callbackContacts(world));
+        let report;
+        try {
+            report = step();
+        } finally {
+            // The contacts of a failed step do not wait for the next one.
+            if (custom) setCustomContacts([]);
+        }
+        endOfStep?.(world);
+        return report;
+    }
+    function setCustomContacts(contacts) {
+        writeVectors(wasm, wasm.mesh_values, contacts.flatMap(c => [c.a, c.b, c.depth, c.effectiveRadius ?? 0,
+            ...vector(c.normal), ...vector(c.pointA), ...vector(c.pointB)]));
+        check(wasm.system_custom_contacts());
+    }
     function collisionLines(flags, normalScale = 1) {
         check(Number.isInteger(flags) && flags >= 0 && flags <= 7 && Number.isFinite(normalScale));
         const size = wasm.collision_lines(flags, normalScale);
@@ -1902,25 +1952,93 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
         registeredPair = registeredPoint = display = onProximity = null;
+        endOfStep = null;
+        collisionCallbacks = new Map();
+        batch = [];
         counts.bodies = 0;
         counts.removed = new Set();
         counts.scanGeneration = {};
     };
     if (importedBodies === undefined) reset(gravity);
     else counts.bodies = importedBodies;
+    const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
     return {
         ...(coupled ? {} : {
             reset,
             step(dt) {
-                if (registeredPair || registeredPoint) {
-                    runFiltered(dt, {
-                        broadphase: registeredPair ?? undefined,
-                        narrowphase: registeredPoint ?? undefined,
-                    }, true);
-                } else {
-                    check(Number.isFinite(dt));
-                    checkStep(wasm, wasm.step(dt));
+                hooked(this, () => {
+                    if (registeredPair || registeredPoint) {
+                        runFiltered(dt, {
+                            broadphase: registeredPair ?? undefined,
+                            narrowphase: registeredPoint ?? undefined,
+                        }, true);
+                    } else {
+                        check(Number.isFinite(dt));
+                        checkStep(wasm, wasm.step(dt));
+                    }
+                });
+            },
+            // ChSystem::CustomEndOfStep: `callback` gets the system after each accepted step(),
+            // stepFiltered(), stepExplicit(), stepProjected() and stepImplicitHydraulics(); null removes it.
+            setEndOfStepCallback(callback) {
+                check(callback === null || typeof callback === "function");
+                endOfStep = callback;
+            },
+            // ChSystem::RegisterCustomCollisionCallback: `callback` gets the system before each of these steps and in
+            // computeCollisions(), and returns the contacts to add, as contacts() lists them ({ a, b, depth, normal, pointA,
+            // pointB, effectiveRadius }, the normal from a to b, depth negative for penetration). The explicit and hydraulic steps solve
+            // no contacts and fail when it returns one. Returns the handle for unregisterCustomCollisionCallback. reset() forgets the callbacks.
+            registerCustomCollisionCallback(callback) {
+                check(typeof callback === "function" && collisionCallbacks.size < 64);
+                collisionCallbacks.set(nextCallback, callback);
+                return nextCallback++;
+            },
+            unregisterCustomCollisionCallback(handle) { check(collisionCallbacks.delete(handle)); },
+            // ChSystem::ComputeCollisions: detect the contacts at the current poses and return their number, with those of
+            // the custom collision callbacks.
+            computeCollisions() {
+                const contacts = callbackContacts(this);
+                setCustomContacts(contacts);
+                const count = wasm.system_compute_collisions();
+                setCustomContacts([]);
+                check(count >= 0);
+                return count;
+            },
+            // ChSystem::Add of an item by its kind: "body", "shaft", "mesh", "ode" or "dae" with the arguments of addBody,
+            // addShaft, addMesh, addExternalOde or addExternalDae, and "link" with the name of the add function of a joint,
+            // spring or torsion link and its arguments. Returns the item, { kind, index }.
+            add(kind, ...args) {
+                if (kind === "link") {
+                    const [name, ...rest] = args, before = wasm.system_item_list(false);
+                    check(typeof name === "string" && /^add[A-Z]/.test(name) && typeof this[name] === "function");
+                    this[name](...rest);
+                    const links = this.links();
+                    check(links.length === before + 1);
+                    return links.at(-1);
                 }
+                check(Object.hasOwn(addBatchKind, kind));
+                const index = this[addBatchKind[kind]](...args);
+                return { kind: kind === "ode" || kind === "dae" ? "external" : kind, index };
+            },
+            // ChSystem::AddBatch and FlushBatch: keep the arguments of add() until the next step() or flushBatch(), which
+            // returns the items. An item that is refused throws; those before it are added and those after it still wait.
+            // flushBatch() takes the refused item out of the batch, step() leaves it there.
+            addBatch(...args) {
+                check(batch.length < 65536 && (args[0] === "link" || Object.hasOwn(addBatchKind, args[0])));
+                batch.push(args);
+                wasm.system_force_update();
+            },
+            flushBatch() {
+                const added = [];
+                while (batch.length) added.push(this.add(...batch.shift()));
+                return added;
+            },
+            batchLength: () => batch.length,
+            // ChSystem::Remove of an item { kind, index }.
+            removeItem(item) {
+                const args = itemArgs(item);
+                if (item.kind === "body") return this.removeBody(item.index);
+                check(wasm.system_item_remove(...args));
             },
         }),
         ...loadApi(wasm, id),
@@ -1968,9 +2086,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 check(Number.isFinite(dt) && dt > 0 && Number.isInteger(maxIterations)
                     && maxIterations > 0 && maxIterations <= 100000
                     && Number.isFinite(tolerance) && tolerance > 0);
-                const count = wasm.hydraulic_step_implicit?.(dt, maxIterations, tolerance);
-                check(count >= 0);
-                return count;
+                return hooked(this, () => {
+                    const count = wasm.hydraulic_step_implicit?.(dt, maxIterations, tolerance);
+                    check(count >= 0);
+                    return count;
+                });
             },
             // Exactly two unloaded swept meshes in zero gravity with scalar
             // BB NSC. Contact reports cover the final discrete substep only.
@@ -2026,8 +2146,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 registeredPoint = callback;
             },
             getNarrowphaseCallback: () => registeredPoint,
-            stepFiltered: (dt, options) => runFiltered(dt, options, false),
-            ...rigidStateApi(wasm, counts),
+            stepFiltered(dt, options) { hooked(this, () => runFiltered(dt, options, false)); },
+            ...stateApi,
+            stepExplicit(...args) { return hooked(this, () => stateApi.stepExplicit(...args)); },
+            stepProjected(...args) { return hooked(this, () => stateApi.stepProjected(...args)); },
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
                 counts.bodies = loadCheckpoint(wasm, 0, bytes);
@@ -3304,6 +3426,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
         },
         removeAllShafts: () => wasm.system_shafts_remove_all(),
+        // ChSystem::GetLinks: the joints, springs and torsion links as items { kind: "joint" | "spring" | "torsion", index }, in
+        // the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
+        links: () => itemList(wasm.system_item_list(false)),
+        numLinksActive: () => wasm.system_active_links(),
+        // ChSystem::GetOtherPhysicsItems: the items of addExternalOde and addExternalDae, { kind: "external", index }.
+        otherItems: () => itemList(wasm.system_item_list(true)),
+        removeAllOtherItems: () => wasm.system_remove_all_external(),
+        // ChObj::GetName and SetName of an item. The name of a link or external item is null until one is set or
+        // showHierarchy() gives it the default one. A checkpoint does not store the names of these.
+        itemName(item) {
+            const size = wasm.system_item_name(...itemArgs(item));
+            return size < 0 ? null : matrixText(wasm, size);
+        },
+        setItemName(item, name) {
+            nameBytes(name);
+            check(wasm.system_item_set_name(...itemArgs(item)));
+        },
+        // ChSystem::Search, SearchLink and SearchOtherPhysicsItem: the first item with this name, or null.
+        search: name => searchItem(0, name),
+        searchLink: name => searchItem(1, name),
+        searchOtherItem: name => searchItem(2, name),
+        // ChSystem::ShowHierarchy: the text with the identifiers and names of all items.
+        showHierarchy(level = 0) {
+            check(Number.isInteger(level) && level >= 0 && level <= 64);
+            return matrixText(wasm, wasm.system_show_hierarchy(level));
+        },
+        // ChSystem::Update: set the time (s) and update the markers and forces to it, without a step.
+        update(time) { check(Number.isFinite(time) && wasm.system_update(time)); },
+        // ChSystem::IsUpdated: false until a step, and after an item was added or removed or forceUpdate() was called.
+        isUpdated: () => wasm.system_is_updated(),
         shaftIds() {
             const n = wasm.system_shaft_ids();
             return n ? Array.from(geometryResult(wasm, n)) : [];
@@ -21970,6 +22122,8 @@ function denseShape(m) {
     check(denseArray(data).length === rows * columns);
     return [rows, columns];
 }
+// The items of a system, in the order of crate::physics::Item.
+const ITEM_KINDS = ["body", "shaft", "joint", "spring", "torsion", "mesh", "external"];
 function matrixText(wasm, count) {
     check(count >= 0);
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, count));

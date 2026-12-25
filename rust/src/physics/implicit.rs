@@ -391,7 +391,7 @@ impl System {
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
-        if self.sleeping_in_use() {
+        if self.sleeping_in_use() || !self.custom_contacts().is_empty() {
             return Err(Error::InvalidEnvironment);
         }
         if !end.is_finite() || end <= self.time {

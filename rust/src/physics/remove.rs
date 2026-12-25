@@ -275,6 +275,7 @@ impl System {
         self.smc = old.smc;
         self.smc_force = old.smc_force;
         self.callbacks = old.callbacks;
+        self.items.keep_callbacks(old.items);
         self.visualization = old.visualization;
     }
 }

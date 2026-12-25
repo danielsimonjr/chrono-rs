@@ -1239,6 +1239,7 @@ pub struct System {
     sweep: Sweep,
     proximity: proximity::Proximities,
     callbacks: callbacks::Callbacks,
+    items: items::Registry,
     visualization: Option<VisualizationCallback>,
     hits: Vec<Hit>,
     // Contacts of a custom collision callback, added to the next accepted step only.
@@ -1334,6 +1335,7 @@ impl System {
             sweep: Sweep::default(),
             proximity: proximity::Proximities::default(),
             callbacks: callbacks::Callbacks::default(),
+            items: Default::default(),
             visualization: None,
             hits: Vec::new(),
             custom_hits: Vec::new(),
@@ -1932,7 +1934,8 @@ impl System {
     /// distance (negative for penetration). They take the materials of their bodies. As
     /// in Chrono, the broadphase and narrowphase callbacks and the filters of
     /// [Self::step_filtered] do not see them. An accepted step clears them; a failed
-    /// step keeps them. A checkpoint does not store them. Returns false, with the
+    /// step keeps them. The explicit, implicit and hydraulic steps solve no contacts and fail
+    /// while some wait. A checkpoint does not store them. Returns false, with the
     /// pending list unchanged, for an invalid contact or more than 16,384 contacts (a
     /// step takes about 1.6 KiB per contact).
     pub fn set_custom_contacts(&mut self, hits: &[Hit]) -> bool {
@@ -2141,10 +2144,7 @@ impl System {
         self.link_order.push(LinkMark { kind, joints });
     }
 
-    /// The links of the sleeping pass, as (body, partner) with `None` for the world, in the order they were added
-    /// (ChAssembly::linklist): a spring or torsion link comes after the joints that the system held when it was
-    /// added. Joints are a public list without such a record: a joint removed from it moves the later links one
-    /// place, and springs and torsion links of a restored checkpoint, which holds no order, come after the joints.
+    /// The links of the sleeping pass, as (body, partner) with `None` for the world, in the order of [Self::links].
     fn sleeping_links(&self) -> Vec<(usize, Option<usize>)> {
         let joint = |joint: &crate::joints::Joint| match (joint, joint.bodies()) {
             (crate::joints::Joint::Guide { .. }, [body, _]) => (body, None),
@@ -2155,52 +2155,13 @@ impl System {
             let [a, b] = link.bodies();
             (a, Some(b))
         };
-        let live_joints = |range: std::ops::Range<usize>| {
-            range
-                .filter(|i| !self.removed_links.joints.contains(i))
-                .map(|i| joint(&self.joints[i]))
+        let bodies = |item| match item {
+            Item::Joint(i) => Some(joint(&self.joints[i])),
+            Item::Spring(i) => Some(spring(&self.springs[i])),
+            Item::Torsion(i) => Some(torsion(&self.torsion[i])),
+            _ => None,
         };
-        let mut links =
-            Vec::with_capacity(self.joints.len() + self.springs.len() + self.torsion.len());
-        let (mut joints, mut springs, mut torsions) = (0, 0, 0);
-        for mark in &self.link_order {
-            let next = match mark.kind {
-                LinkKind::Spring => self.springs.get(springs).map(spring),
-                LinkKind::Torsion => self.torsion.get(torsions).map(torsion),
-            };
-            let Some(next) = next else { continue };
-            let until = mark.joints.min(self.joints.len()).max(joints);
-            links.extend(live_joints(joints..until));
-            joints = until;
-            let removed = match mark.kind {
-                LinkKind::Spring => &self.removed_links.springs,
-                LinkKind::Torsion => &self.removed_links.torsion,
-            };
-            let index = match mark.kind {
-                LinkKind::Spring => springs,
-                LinkKind::Torsion => torsions,
-            };
-            if !removed.contains(&index) {
-                links.push(next);
-            }
-            match mark.kind {
-                LinkKind::Spring => springs += 1,
-                LinkKind::Torsion => torsions += 1,
-            }
-        }
-        links.extend(live_joints(joints..self.joints.len()));
-        let (springs, torsions) = (springs..self.springs.len(), torsions..self.torsion.len());
-        links.extend(
-            springs
-                .filter(|i| !self.removed_links.springs.contains(i))
-                .map(|i| spring(&self.springs[i])),
-        );
-        links.extend(
-            torsions
-                .filter(|i| !self.removed_links.torsion.contains(i))
-                .map(|i| torsion(&self.torsion[i])),
-        );
-        links
+        self.links().into_iter().filter_map(bodies).collect()
     }
 
     /// Number of rotational springs installed in this system.
@@ -2532,7 +2493,7 @@ impl System {
 
     /// Step a copy of this system. The cause of a failure stays here when the caller drops the copy.
     fn step_copy(&mut self, copy: &mut Self, dt: f64) -> Result<(), Error> {
-        let result = copy.step(dt);
+        let result = copy.step_without_end(dt);
         self.step_failure = copy.step_failure;
         result
     }
@@ -2580,9 +2541,10 @@ impl System {
         self.compiled_quirks
     }
 
-    /// `ChSystem::ForceUpdate`: the next step updates the system at its start. Only
+    /// `ChSystem::ForceUpdate`: the next step updates the system at its start. [Self::is_updated],
     /// [CompiledQuirks::cached_weight] and [CompiledQuirks::cached_loads] read it.
     pub fn force_update(&mut self) {
+        self.mark_outdated();
         self.weight_cache.items = None;
         if let Some(held) = &mut self.held_loads {
             held.items = None;
@@ -2668,6 +2630,10 @@ impl System {
     /// not finite at the end of the step fails it with [Error::InvalidBody]. The other types refuse a system with
     /// forces or shafts with [Error::InvalidEnvironment].
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.with_step_hooks(|system| system.step_updated(dt))
+    }
+
+    fn step_updated(&mut self, dt: f64) -> Result<(), Error> {
         if self.timestepper == crate::timestepper::Type::EulerImplicitLinearized {
             // step_selected applies the forces and updates the markers.
             return self.step_items(dt);
@@ -2762,19 +2728,21 @@ impl System {
         mut point: impl FnMut(&Hit) -> bool,
     ) -> Result<(), Error> {
         let mut decisions = std::collections::BTreeMap::new();
-        self.step_selected(
-            dt,
-            |_| {},
-            None,
-            |hits, _| {
-                hits.retain(|hit| {
-                    let (a, b) = (hit.a, hit.b);
-                    let key = (a.min(b), a.max(b));
-                    *decisions.entry(key).or_insert_with(|| pair(a, b)) && point(hit)
-                });
-                Ok(())
-            },
-        )
+        self.with_step_hooks(|system| {
+            system.step_selected(
+                dt,
+                |_| {},
+                None,
+                |hits, _| {
+                    hits.retain(|hit| {
+                        let (a, b) = (hit.a, hit.b);
+                        let key = (a.min(b), a.max(b));
+                        *decisions.entry(key).or_insert_with(|| pair(a, b)) && point(hit)
+                    });
+                    Ok(())
+                },
+            )
+        })
     }
 
     pub(crate) fn step_selected(
@@ -3314,6 +3282,10 @@ pub(crate) use marker::{stale_acceleration, stale_world};
 pub use marker::{Marker, MarkerMotion, MotionType, MAX_LONG_NAME_BYTES, MAX_MARKERS, SHORT_NAME};
 mod rows;
 pub use rows::ConstraintRow;
+mod items;
+pub use items::{
+    CustomCollisionCallback, EndOfStepCallback, Item, NewItem, MAX_BATCH, MAX_COLLISION_CALLBACKS,
+};
 mod distance;
 pub use distance::DistanceLink;
 mod explicit;

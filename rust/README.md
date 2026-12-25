@@ -12742,6 +12742,28 @@ no constraint links or only spherical constraints, PSOR accepts initial
 linear velocity and quaternion rates tangent to the stored rotation.
 See [floating assemblies](tests/archive_free.mjs).
 
+### Items of a system
+
+An item of a system is `{kind, index}` (`physics::Item`): a body, shaft, joint, spring, torsion link, mesh or external dynamics
+item. `world.add(kind, ...)` puts one in the list of its kind and `world.removeItem(item)` takes it out; the other items keep
+their indices. `world.addBatch(kind, ...)` keeps one until the next step or `world.flushBatch()`, so a callback can add items
+while a step runs. `world.links()` lists the joints, springs and torsion links in the order in which they were added, and
+`world.otherItems()` the external items. `world.search(name)`, `searchLink` and `searchOtherItem` find the first item with a
+name, which `world.setItemName(item, name)` sets. `world.showHierarchy()` returns the text of `ChSystem::ShowHierarchy`.
+
+`world.setEndOfStepCallback(callback)` takes the place of an override of `ChSystem::CustomEndOfStep`.
+`world.registerCustomCollisionCallback(callback)` adds the contacts that the callback returns to each step.
+`world.computeCollisions()` counts the contacts at the current poses, `world.update(time)` sets the time with the markers and
+forces that follow it, and `world.isUpdated()` tells whether an item was added or removed since the last step.
+
+The [replay](tests/system_items.rs) edits one system 16 times and compares each state with the compiled one. Two things differ:
+
+- A compiled `ChLinkLock` adds a marker to each of its bodies, which the hierarchy lists. A joint here holds its own frames.
+- The brackets of a link hold its kind, where the compiled text has the compiler's name of the class.
+
+The loads, feeders and shaft links, which a `ChSystem` keeps among its other physics items, have their own lists. A checkpoint
+stores neither the batch, the callbacks nor the names of links and external items.
+
 ### Constraint rows of all joints
 
 `world.loadConstraintJacobians()` (`System::load_constraint_jacobians`) returns the scalar constraints that a step solves for

@@ -232,6 +232,18 @@ impl System {
         tolerance: f64,
     ) -> Result<usize, Error> {
         self.step_failure = None;
+        self.with_step_hooks(|s| s.solve_implicit_hydraulics(dt, max_iterations, tolerance))
+    }
+
+    fn solve_implicit_hydraulics(
+        &mut self,
+        dt: f64,
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> Result<usize, Error> {
+        if !self.custom_contacts().is_empty() {
+            return Err(Error::InvalidEnvironment);
+        }
         let time = self.time + dt;
         if !time.is_finite()
             || time <= self.time
