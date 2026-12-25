@@ -1,4 +1,4 @@
-OPEN: Is "n/a" right for the 17 functions of the Metal shader source string (rust/audits/ChMetalRTShaderMSL.h.tsv)?
+ANSWERED: 16 rows stay "n/a" and name the OptiX function; `cameraPost()` has no such function and is ported (1e37945e).
 
 Facts:
 - The reason names the shader source string and the Rust item that does the work. It is not a handle of the Metal library, and the functions compile for the host, as `denoiseMain` does in src/tests/rust/metal-despeckle.sh.
