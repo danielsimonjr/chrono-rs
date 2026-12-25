@@ -3,9 +3,9 @@ class ChApi ChVisualShapeBox	27	rust/src/render/model.rs Shape::Box	createRender
 ChVisualShapeBox()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name BOX.
 ChVisualShapeBox(double length_x, double length_y, double length_z)	30	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Side lengths.
 ChVisualShapeBox(const ChVector3d& lengths)	31	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Side lengths.
-ChVisualShapeBox(const ChBox& box)	32	missing	missing	missing — No geometry object argument.
+ChVisualShapeBox(const ChBox& box)	32	rust/src/render/model.rs Shape::from_geometry	createVisualShape shapes.fromGeometry	rust/tests/assets_shape_geometry.rs + rust/tests/assets_shape_geometry.mjs — Bounding box and sizes of the shape built from a ChBox against the compiled class; the default ChBox gives zero sizes.
 ~ChVisualShapeBox()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-GetGeometry	37	missing	missing	missing — No geometry object.
+GetGeometry	37	rust/src/render/model.rs Shape::geometry	createVisualShape shape.getGeometry	rust/tests/assets_shape_geometry.rs + rust/tests/assets_shape_geometry.mjs — The ChBox of the shape against the compiled GetGeometry; None for sizes the geometry refuses.
 GetHalflengths	40	rust/src/render/model.rs Shape::half_lengths	createVisualShape shape.getHalflengths	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Half lengths against the compiled class. The POV-Ray box of rust/src/exchange_povray.rs Geometry::Box writes the same values (rust/tests/exchange_povray.rs (not named)).
 GetLengths	43	rust/src/render/model.rs Shape::lengths	createVisualShape shape.getLengths	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Full side lengths.
 GetBoundingBox	46	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.

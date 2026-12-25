@@ -10970,6 +10970,11 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
   the arguments of the C++ constructors (`f.ellipsoid(ax, ay, az)` takes
   full axes) and returns objects with `getBoundingBox`, `getRadius` and
   the other C++ getters. The replay assets-shapes checks them.
+  `Shape::from_geometry` takes a `geometry::AnyGeometry` (ChVisualShapeBox(const
+  ChBox&) and the others) and `Shape::geometry` is GetGeometry; in JavaScript
+  `shapes.fromGeometry({ type: "box", lengths })` returns a shape with
+  `getGeometry()`. A geometry without sizes is the default one. The replay
+  assets-shape-geometry checks them against the compiled classes.
 - `color::Color` follows ChColor (`to_hsv`, `from_hsv`, `interp`, `mix`)
   and `color::Colormap` ChColormap (`sample_range`, `type_name`,
   `data_filename`, `image_filename`). `interp` clamps its fraction as

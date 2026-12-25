@@ -234,6 +234,7 @@ assets-color.csv	assets-color		cpp.csv
 assets-data-shapes.csv	assets-data-shapes		cpp.csv
 assets-material.csv	assets-material		cpp.csv
 assets-point-point.csv	assets-point-point		cpp.csv
+assets-shape-geometry.txt	assets-shape-geometry		cpp.txt
 assets-visual-model.txt	assets-visual-model		cpp.txt
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv

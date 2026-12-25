@@ -2,9 +2,9 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapeCapsule	27	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Equal buffers for h = 2 r. Other sizes keep hemispheres.
 ChVisualShapeCapsule()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name CAPSULE.
 ChVisualShapeCapsule(double radius, double height)	30	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/assets_shapes.rs + rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Getters and bounding box of the variant against the compiled shape (assets-shapes). Radius and length of the cylinder part.
-ChVisualShapeCapsule(const ChCapsule& cap)	31	missing	missing	missing — No geometry object argument.
+ChVisualShapeCapsule(const ChCapsule& cap)	31	rust/src/render/model.rs Shape::from_geometry	createVisualShape shapes.fromGeometry	rust/tests/assets_shape_geometry.rs + rust/tests/assets_shape_geometry.mjs — Bounding box and sizes of the shape built from a ChCapsule against the compiled class; the default ChCapsule gives zero sizes.
 ~ChVisualShapeCapsule()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-GetGeometry	36	missing	missing	missing — No geometry object.
+GetGeometry	36	rust/src/render/model.rs Shape::geometry	createVisualShape shape.getGeometry	rust/tests/assets_shape_geometry.rs + rust/tests/assets_shape_geometry.mjs — The ChCapsule of the shape against the compiled GetGeometry; None for sizes the geometry refuses.
 GetRadius	39	rust/src/render/model.rs Shape::radius	createVisualShape shape.getRadius	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Radius against C++.
 GetHeight	42	rust/src/render/model.rs Shape::height	createVisualShape shape.getHeight	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Height against C++.
 GetLength	45	rust/src/render/model.rs Shape::length	createVisualShape shape.getLength	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — The height plus both caps.

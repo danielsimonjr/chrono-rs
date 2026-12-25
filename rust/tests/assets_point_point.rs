@@ -91,6 +91,7 @@ fn getters_defaults_and_rejections() {
     // Before the first update the C++ base holds a zero-length segment.
     assert_eq!(spring.segments(), [[Vec3::ZERO; 2]]);
     let segment = PointPointShape::segment();
+    assert_eq!(segment.kind(), PointPointKind::Segment);
     assert_eq!(segment.radius(), None);
     assert_eq!(segment.resolution(), None);
     assert_eq!(segment.turns(), None);

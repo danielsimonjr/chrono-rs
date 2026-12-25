@@ -92,6 +92,14 @@ assert.equal(l.getNumRenderPoints(), 64);
 const pa = s.path;
 r = find(4, 0);
 assert.deepEqual([pa.getNumRenderPoints(), pa.getThickness(), ...flat(pa.getBoundingBox())], r);
+assert.equal(pa.getPathGeometry(), null);
+pa.setPathGeometry({ pieces: [{ type: "segment", start: [0, 0, 0], end: [1, 2, 2] }] });
+assert.deepEqual(pa.getPathGeometry(), { pieces: 1, duration: 1, length: 3 });
+// As in C++, the bounding box ignores the path.
+assert.deepEqual(flat(pa.getBoundingBox()), r.slice(2));
+assert.throws(() => pa.setPathGeometry({ pieces: [] }), RangeError);
+assert.throws(() => pa.setPathGeometry({ pieces: [{ type: "segment", start: [0, 0, NaN], end: [1, 2, 2] }] }), RangeError);
+assert.deepEqual(pa.getPathGeometry(), { pieces: 1, duration: 1, length: 3 });
 pa.setNumRenderPoints(17);
 pa.setThickness(0.25);
 assert.deepEqual([pa.getNumRenderPoints(), pa.getThickness()], find(4, 1));

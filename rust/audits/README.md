@@ -23,7 +23,7 @@ item or a test that never names the item.
 | C++ folder | Headers | Entries | Open | N/A | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | src/chrono | 1 | 1 | 0 | 1 | 0 | — |
-| src/chrono/assets | 27 | 538 | 137 | 24 | 377 | 73.3% |
+| src/chrono/assets | 27 | 538 | 118 | 24 | 396 | 77.0% |
 | src/chrono/collision | 25 | 425 | 18 | 32 | 375 | 95.4% |
 | src/chrono/collision/bullet | 3 | 109 | 29 | 40 | 40 | 58.0% |
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 6501 | 3728 | 20636 | 76.0% |
+| **All folders** | 1528 | 30865 | 6482 | 3728 | 20655 | 76.1% |
 
 ## Entries by header
 
@@ -212,19 +212,19 @@ item or a test that never names the item.
 | [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 5 | 2 | 23 | 5 / 2 / 23 | 5 / 2 / 23 | 5 / 2 / 23 | 82.1% | 82.1% | 82.1% |
 | [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 2 | 1 | 23 | 2 / 1 / 23 | 2 / 1 / 23 | 2 / 1 / 23 | 92.0% | 92.0% | 92.0% |
 | [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 2 | 1 | 14 | 2 / 1 / 14 | 2 / 1 / 14 | 2 / 1 / 14 | 87.5% | 87.5% | 87.5% |
-| [ChVisualShapeBox.h](ChVisualShapeBox.h.tsv) | 12 | 4 | 1 | 7 | 4 / 1 / 7 | 4 / 1 / 7 | 4 / 1 / 7 | 63.6% | 63.6% | 63.6% |
-| [ChVisualShapeCapsule.h](ChVisualShapeCapsule.h.tsv) | 12 | 4 | 1 | 7 | 4 / 1 / 7 | 4 / 1 / 7 | 4 / 1 / 7 | 63.6% | 63.6% | 63.6% |
-| [ChVisualShapeCone.h](ChVisualShapeCone.h.tsv) | 11 | 4 | 1 | 6 | 4 / 1 / 6 | 4 / 1 / 6 | 4 / 1 / 6 | 60.0% | 60.0% | 60.0% |
-| [ChVisualShapeCylinder.h](ChVisualShapeCylinder.h.tsv) | 11 | 4 | 1 | 6 | 4 / 1 / 6 | 4 / 1 / 6 | 4 / 1 / 6 | 60.0% | 60.0% | 60.0% |
-| [ChVisualShapeEllipsoid.h](ChVisualShapeEllipsoid.h.tsv) | 12 | 4 | 1 | 7 | 4 / 1 / 7 | 4 / 1 / 7 | 4 / 1 / 7 | 63.6% | 63.6% | 63.6% |
+| [ChVisualShapeBox.h](ChVisualShapeBox.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChVisualShapeCapsule.h](ChVisualShapeCapsule.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChVisualShapeCone.h](ChVisualShapeCone.h.tsv) | 11 | 2 | 1 | 8 | 2 / 1 / 8 | 2 / 1 / 8 | 2 / 1 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChVisualShapeCylinder.h](ChVisualShapeCylinder.h.tsv) | 11 | 2 | 1 | 8 | 2 / 1 / 8 | 2 / 1 / 8 | 2 / 1 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChVisualShapeEllipsoid.h](ChVisualShapeEllipsoid.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
 | [ChVisualShapeFEA.h](ChVisualShapeFEA.h.tsv) | 25 | 8 | 0 | 17 | 6 / 0 / 19 | 7 / 0 / 18 | 8 / 0 / 17 | 76.0% | 72.0% | 68.0% |
 | [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 2 | 1 | 12 | 2 / 1 / 12 | 2 / 1 / 12 | 2 / 1 / 12 | 85.7% | 85.7% | 85.7% |
 | [ChVisualShapeModelFile.h](ChVisualShapeModelFile.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
-| [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 4 | 1 | 8 | 2 / 1 / 10 | 4 / 1 / 8 | 2 / 1 / 10 | 83.3% | 66.7% | 83.3% |
-| [ChVisualShapePointPoint.h](ChVisualShapePointPoint.h.tsv) | 15 | 1 | 0 | 14 | 0 / 0 / 15 | 0 / 0 / 15 | 1 / 0 / 14 | 100.0% | 100.0% | 93.3% |
-| [ChVisualShapeRoundedBox.h](ChVisualShapeRoundedBox.h.tsv) | 13 | 4 | 1 | 8 | 4 / 1 / 8 | 4 / 1 / 8 | 4 / 1 / 8 | 66.7% | 66.7% | 66.7% |
-| [ChVisualShapeRoundedCylinder.h](ChVisualShapeRoundedCylinder.h.tsv) | 12 | 4 | 1 | 7 | 4 / 1 / 7 | 4 / 1 / 7 | 4 / 1 / 7 | 63.6% | 63.6% | 63.6% |
-| [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 4 | 1 | 5 | 4 / 1 / 5 | 4 / 1 / 5 | 4 / 1 / 5 | 55.6% | 55.6% | 55.6% |
+| [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 2 | 1 | 10 | 2 / 1 / 10 | 2 / 1 / 10 | 2 / 1 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChVisualShapePointPoint.h](ChVisualShapePointPoint.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChVisualShapeRoundedBox.h](ChVisualShapeRoundedBox.h.tsv) | 13 | 2 | 1 | 10 | 2 / 1 / 10 | 2 / 1 / 10 | 2 / 1 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChVisualShapeRoundedCylinder.h](ChVisualShapeRoundedCylinder.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 2 | 1 | 7 | 2 / 1 / 7 | 2 / 1 / 7 | 2 / 1 / 7 | 77.8% | 77.8% | 77.8% |
 | [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 6 | 1 | 9 | 6 / 1 / 9 | 6 / 1 / 9 | 6 / 1 / 9 | 60.0% | 60.0% | 60.0% |
 | [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 2 | 1 | 18 | 2 / 1 / 18 | 2 / 1 / 18 | 2 / 1 / 18 | 90.0% | 90.0% | 90.0% |
 | [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 6501 | 3728 | 20636 | 5229 / 3733 / 21903 | 5854 / 3757 / 21254 | 6076 / 3774 / 21015 | 80.7% | 78.4% | 77.6% |
+| **All reviewed declarations** | 30865 | 6482 | 3728 | 20655 | 5213 / 3733 / 21919 | 5836 / 3757 / 21272 | 6059 / 3774 / 21032 | 80.8% | 78.5% | 77.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

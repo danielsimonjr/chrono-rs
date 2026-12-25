@@ -22299,13 +22299,9 @@ export async function lineSegmentFrame(source, start, end) {
         rotation: [0, 1, 2].map(i => Array.from(out.subarray(3 + 3 * i, 6 + 3 * i))) };
 }
 
-// ChLinePath times use the sum of the piece durations. Arc angles are radians, or
-// degrees with `degrees: true` as ChLineArc::SetAngle1deg. A single piece of
-// duration 1 is a standalone ChLineSegment or ChLineArc. `compiledQuirks` selects
-// the compiled C++ edits, arc length and closing gap (see LinePath in Rust).
-export async function createLinePath(source, { pieces, closed = false, compiledQuirks = false }) {
-    check(typeof closed === "boolean" && typeof compiledQuirks === "boolean" && Array.isArray(pieces) &&
-        pieces.length >= 1 && pieces.length <= 100_000);
+// The pieces of a ChLinePath as the numbers of the Wasm piece decoder.
+function linePathData(pieces) {
+    check(Array.isArray(pieces) && pieces.length >= 1 && pieces.length <= 100_000);
     function encode(piece) {
         const data = new Float64Array(13);
         check(piece && typeof piece === "object");
@@ -22348,6 +22344,16 @@ export async function createLinePath(source, { pieces, closed = false, compiledQ
         data.set(row, offset);
         offset += row.length;
     }
+    return data;
+}
+
+// ChLinePath times use the sum of the piece durations. Arc angles are radians, or
+// degrees with `degrees: true` as ChLineArc::SetAngle1deg. A single piece of
+// duration 1 is a standalone ChLineSegment or ChLineArc. `compiledQuirks` selects
+// the compiled C++ edits, arc length and closing gap (see LinePath in Rust).
+export async function createLinePath(source, { pieces, closed = false, compiledQuirks = false }) {
+    check(typeof closed === "boolean" && typeof compiledQuirks === "boolean");
+    const data = linePathData(pieces);
     const validIndex = i => Number.isInteger(i) && i >= 0 && i < 100_000;
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, data);
@@ -26310,9 +26316,10 @@ const visualShapeTypes = ["BARREL", "BOX", "CAPSULE", "CONE", "CYLINDER", "DIE",
 export async function createVisualShape(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.visual_shape_query === "function");
-    function make(type, a = 0, b = 0, c = 0, d = 0, e = 0) {
+    function make(type, a = 0, b = 0, c = 0, d = 0, e = 0, geometry) {
         const kind = visualShapeTypes.indexOf(type);
-        const v = Array.from(geometryResult(wasm, wasm.visual_shape_query(kind, a, b, c, d, e)));
+        const v = Array.from(geometryResult(wasm, geometry ? wasm.visual_shape_from_geometry(kind, ...geometry)
+            : wasm.visual_shape_query(kind, a, b, c, d, e)));
         const vec = i => v.slice(i, i + 3);
         const has = i => !Number.isNaN(v[i]);
         const shape = {
@@ -26327,10 +26334,44 @@ export async function createVisualShape(source) {
         if (has(21)) shape.getSphereRadius = () => v[21];
         if (has(22)) Object.assign(shape, { getHlow: () => v[22], getHsup: () => v[23], getRvert: () => v[24],
             getRhor: () => v[25], getRoffset: () => v[26] });
+        if (geometry) shape.getGeometry = () => geometryOf(type, v.slice(27));
         return shape;
     }
     const all = (...values) => check(values.every(Number.isFinite));
+    // The geometry objects of the primitive shapes, keyed by their createVisualShape names.
+    const geometries = {
+        box: ["BOX", ["lengths"]], sphere: ["SPHERE", ["radius"]], ellipsoid: ["ELLIPSOID", ["axes"]],
+        cylinder: ["CYLINDER", ["radius", "height"]], capsule: ["CAPSULE", ["radius", "height"]],
+        cone: ["CONE", ["radius", "height"]], roundedBox: ["ROUNDEDBOX", ["lengths", "sphereRadius"]],
+        roundedCylinder: ["ROUNDEDCYL", ["radius", "height", "sphereRadius"]],
+    };
+    function geometryOf(type, sizes) {
+        const [name, [, fields]] = Object.entries(geometries).find(([, [t]]) => t === type);
+        const out = { type: name };
+        let i = 0;
+        for (const f of fields) {
+            const vectorField = f === "lengths" || f === "axes";
+            out[f] = vectorField ? sizes.slice(i, i + 3) : sizes[i];
+            i += vectorField ? 3 : 1;
+        }
+        return out;
+    }
     return {
+        // ChVisualShapeBox(const ChBox&) and the other constructors from a geometry object:
+        // { type, lengths } of a box or rounded box (with sphereRadius), { radius } of a sphere,
+        // { axes } of an ellipsoid, { radius, height } of a cylinder, capsule or cone (and
+        // sphereRadius of a rounded cylinder). Without sizes it is the default geometry. The
+        // shape has getGeometry().
+        fromGeometry(geometry) {
+            check(geometry && typeof geometry === "object" && Object.hasOwn(geometries, geometry.type));
+            const [type, fields] = geometries[geometry.type];
+            const given = fields.filter(f => geometry[f] !== undefined);
+            check(given.length === 0 || given.length === fields.length);
+            const sizes = given.flatMap(f => (f === "lengths" || f === "axes" ? vector(geometry[f]) : [geometry[f]]));
+            all(...sizes);
+            const args = [...sizes, 0, 0, 0, 0].slice(0, 4);
+            return make(type, 0, 0, 0, 0, 0, [given.length === 0, ...args]);
+        },
         box: (lx, ly, lz) => (all(lx, ly, lz), make("BOX", lx, ly, lz)),
         sphere: r => (all(r), make("SPHERE", r)),
         ellipsoid: (ax, ay, az) => (all(ax, ay, az), make("ELLIPSOID", ax / 2, ay / 2, az / 2)),
@@ -26495,7 +26536,21 @@ export async function createAssetShapes(source) {
         setLineGeometryBezier(text) { writeText(wasm, text); ok(wasm.asset_shape_line_bezier()); },
         setLineGeometrySegment(a, b) { ok(wasm.asset_shape_line_segment(...a.map(number), ...b.map(number))); },
     });
-    const path = curve(3, {});
+    const path = curve(3, {
+        // SetPathGeometry: the pieces and closed flag of createLinePath.
+        setPathGeometry({ pieces, closed = false }) {
+            check(typeof closed === "boolean");
+            writeVectors(wasm, wasm.mesh_values, linePathData(pieces));
+            ok(wasm.asset_shape_path_set(closed));
+        },
+        // GetPathGeometry: null for the default shape, else its piece count, duration and length.
+        getPathGeometry() {
+            const n = wasm.asset_shape_path_get();
+            if (n === 0) return null;
+            const [pieces, duration, length] = geometryResult(wasm, n);
+            return { pieces, duration, length };
+        },
+    });
     const mesh = {
         ...flags(4, ["setWireframe", "setBackfaceCull"]),
         setFixedConnectivity: () => ok(wasm.asset_shape_set_flag(4, 2, true)),

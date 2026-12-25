@@ -272,6 +272,28 @@ pub extern "C" fn asset_shape_line_segment(
     1
 }
 
+/// ChVisualShapePath::SetPathGeometry of the pieces of `createLinePath` in the number buffer.
+/// Returns 1, or 0 with the shape unchanged for invalid pieces.
+#[no_mangle]
+pub extern "C" fn asset_shape_path_set(closed: bool) -> u32 {
+    let Some(path) = DATA.with_borrow(|data| super::line_path::decode(data, closed)) else {
+        return 0;
+    };
+    SHAPES.with_borrow_mut(|s| s.path.set_path_geometry(Arc::new(path)));
+    1
+}
+
+/// ChVisualShapePath::GetPathGeometry: [piece count, duration, length] in the number buffer;
+/// returns 3, or 0 for the default shape without a path.
+#[no_mangle]
+pub extern "C" fn asset_shape_path_get() -> usize {
+    let values = SHAPES.with_borrow(|s| {
+        let p = s.path.path_geometry()?;
+        Some(vec![p.elements().len() as f64, p.duration(), p.length()])
+    });
+    values.map_or(0, output)
+}
+
 /// Starts a point-point shape: kind 0 ChVisualShapeSegment, 1 ChVisualShapeSpring(radius,
 /// resolution, turns), 2 ChVisualShapeRotSpring(radius, resolution). Returns 1, or 0 with the
 /// shape unchanged for an unknown kind, a resolution that is not a whole number from 0 to

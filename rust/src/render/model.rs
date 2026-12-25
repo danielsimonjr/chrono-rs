@@ -8,7 +8,7 @@ use super::{
 use crate::{
     assets::{self, vsg},
     color::Color,
-    geometry::Aabb,
+    geometry::{Aabb, AnyGeometry},
     glyphs::GlyphBuffer,
     line_path::LinePath,
     line_spline::Line,
@@ -87,6 +87,70 @@ pub fn report_unsupported(
 }
 
 impl Shape {
+    /// The constructors from a geometry object: ChVisualShapeBox(const ChBox&),
+    /// ChVisualShapeSphere(const ChSphere&) and those of ChEllipsoid, ChCylinder, ChCapsule,
+    /// ChCone, ChRoundedBox and ChRoundedCylinder. The default geometry gives zero sizes.
+    /// None for a geometry that no primitive shape wraps.
+    pub fn from_geometry(geometry: &AnyGeometry) -> Option<Self> {
+        let z = Vec3::new(0., 0., 0.);
+        Some(match geometry {
+            AnyGeometry::Box(b) => Self::Box(b.map_or(z, |b| b.lengths())),
+            AnyGeometry::Sphere(s) => Self::Sphere(s.map_or(0., |s| s.radius())),
+            AnyGeometry::Ellipsoid(e) => Self::Ellipsoid(e.map_or(z, |e| e.semiaxes())),
+            AnyGeometry::Cylinder(c) => Self::Cylinder {
+                radius: c.map_or(0., |c| c.radius()),
+                height: c.map_or(0., |c| c.height()),
+            },
+            AnyGeometry::Capsule(c) => Self::Capsule {
+                radius: c.map_or(0., |c| c.radius()),
+                height: c.map_or(0., |c| c.height()),
+            },
+            AnyGeometry::Cone(c) => Self::Cone {
+                radius: c.map_or(0., |c| c.radius()),
+                height: c.map_or(0., |c| c.height()),
+            },
+            AnyGeometry::RoundedBox(b) => Self::RoundedBox {
+                lengths: b.map_or(z, |b| b.lengths()),
+                radius: b.map_or(0., |b| b.sphere_radius()),
+            },
+            AnyGeometry::RoundedCylinder(c) => Self::RoundedCylinder {
+                radius: c.map_or(0., |c| c.radius()),
+                height: c.map_or(0., |c| c.height()),
+                rim: c.map_or(0., |c| c.sphere_radius()),
+            },
+            _ => return None,
+        })
+    }
+
+    /// `GetGeometry` of the primitive shapes. None for the other shapes, and for sizes that
+    /// the geometry object refuses (negative or not finite).
+    pub fn geometry(&self) -> Option<AnyGeometry> {
+        use crate::geometry::{
+            Capsule, Cone, Cuboid, Cylinder, Ellipsoid, RoundedBox, RoundedCylinder, Sphere,
+        };
+        Some(match *self {
+            Self::Box(l) => AnyGeometry::Box(Some(Cuboid::sized(l)?)),
+            Self::Sphere(r) => AnyGeometry::Sphere(Some(Sphere::sized(r)?)),
+            Self::Ellipsoid(a) => AnyGeometry::Ellipsoid(Some(Ellipsoid::sized(a * 2.)?)),
+            Self::Cylinder { radius, height } => {
+                AnyGeometry::Cylinder(Some(Cylinder::sized(radius, height)?))
+            }
+            Self::Capsule { radius, height } => {
+                AnyGeometry::Capsule(Some(Capsule::sized(radius, height)?))
+            }
+            Self::Cone { radius, height } => AnyGeometry::Cone(Some(Cone::sized(radius, height)?)),
+            Self::RoundedBox { lengths, radius } => {
+                AnyGeometry::RoundedBox(Some(RoundedBox::sized(lengths, radius)?))
+            }
+            Self::RoundedCylinder {
+                radius,
+                height,
+                rim,
+            } => AnyGeometry::RoundedCylinder(Some(RoundedCylinder::sized(radius, height, rim)?)),
+            _ => return None,
+        })
+    }
+
     /// The default construction of the C++ class of a type name: zero sizes.
     /// None for a type that is not a primitive.
     pub fn zero(type_name: &str) -> Option<Self> {
