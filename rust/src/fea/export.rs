@@ -8,12 +8,12 @@
 //! valid or holds the numbers of another element:
 //! - an element of another type is left out. C++ counts it in CELLS,
 //!   CELL_TYPES and the data without a line for its nodes
-//!   (ChMeshExporter.cpp:53, 126);
+//!   (ChMeshExporter.cpp:47, 121);
 //! - CELL_DATA counts the bricks. C++ omits them but writes their values
-//!   (ChMeshExporter.cpp:163-171);
+//!   (ChMeshExporter.cpp:155-163);
 //! - a brick has the deflection and strain zero, and the third strain of a
 //!   cable is zero. C++ repeats the values of the element before
-//!   (ChMeshExporter.cpp:177-201).
+//!   (ChMeshExporter.cpp:167-187).
 
 use crate::beam::ancf::CableElement;
 use crate::cxx_text::general;

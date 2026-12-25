@@ -65,7 +65,7 @@ impl AncfShellMesh {
     /// Read a Medit file. Every vertex needs a quadrilateral with an area; C++ gives the others a director that is
     /// not a number. Edges, triangles and tetrahedra are read and left out.
     ///
-    /// With `compiled_quirks` the corner areas of C and D are exchanged, as ChMeshFileLoader.cpp:634-641 adds
+    /// With `compiled_quirks` the corner areas of C and D are exchanged, as ChMeshFileLoader.cpp:628-650 adds
     /// them (it names the position of D `pos3`), which changes directors and areas where these differ.
     pub fn medit(text: &str, placement: Placement, compiled_quirks: bool) -> Result<Self, Error> {
         let (mesh, elements) = medit::parse(text)?;
@@ -130,7 +130,7 @@ pub struct BstShellMesh {
     /// An edge of more than two triangles joins the first two of the file; the others see the second.
     ///
     /// The edge of a single triangle has no far vertex. The compiled loader reads `m_face_v_indices[-1]` there
-    /// (ChMeshFileLoader.cpp:754-767), before the start of the array, so it has no defined result to follow.
+    /// (ChMeshFileLoader.cpp:761-794), before the start of the array, so it has no defined result to follow.
     pub elements: Vec<([usize; 3], [Option<usize>; 3])>,
 }
 
