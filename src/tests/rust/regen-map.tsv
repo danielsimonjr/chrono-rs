@@ -788,6 +788,7 @@ robot-pose.csv	robot-pose		cpp.csv
 robot-robosimian.csv	robot-robosimian		robot-robosimian.csv
 robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
+robot-setup.csv	robot-setup		cpp.csv
 robot-shapes.csv	robot-shapes		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-

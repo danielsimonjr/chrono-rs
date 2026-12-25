@@ -1,5 +1,8 @@
 use super::geometry::{fields, pose, DATA};
-use crate::pose_trajectory::{PoseTrajectory, Position, Rotation, TimeLaw, Timing};
+use crate::{
+    joint_trajectory::TrajectoryInterpolator,
+    pose_trajectory::{PoseTrajectory, Position, Rotation, TimeLaw, Timing},
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -46,17 +49,85 @@ pub extern "C" fn pose_trajectory_new(
         } else {
             Timing::Piecewise(base)
         };
-        let path = PoseTrajectory::new(duration, &frames, position, rotation, timing, manual)?;
-        data.clear();
-        data.extend_from_slice(path.durations());
-        data.extend_from_slice(path.cumulative());
-        Some(path)
+        PoseTrajectory::new(duration, &frames, position, rotation, timing, manual)
     }) else {
         return 0;
     };
-    let size = path.durations().len() + path.cumulative().len();
     TRAJECTORY.with(|slot| slot.replace(Some(path)));
-    size
+    pose_trajectory_times()
+}
+
+/// `TrajectoryInterpolatorOperationSpace()`: no waypoints and no times.
+#[no_mangle]
+pub extern "C" fn pose_trajectory_default() {
+    TRAJECTORY.set(Some(PoseTrajectory::default()));
+}
+
+/// Total time, number of durations, durations and cumulative times.
+#[no_mangle]
+pub extern "C" fn pose_trajectory_times() -> usize {
+    TRAJECTORY.with_borrow(|slot| {
+        let Some(path) = slot else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([path.duration(), path.durations().len() as f64]);
+            data.extend_from_slice(path.durations());
+            data.extend_from_slice(path.cumulative());
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pose_trajectory_total(total: f64) -> bool {
+    TRAJECTORY.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|path| path.set_total_motion_time(total))
+    })
+}
+
+/// One duration for each leg in the input array.
+#[no_mangle]
+pub extern "C" fn pose_trajectory_durations() -> bool {
+    DATA.with_borrow(|data| {
+        TRAJECTORY
+            .with_borrow_mut(|slot| slot.as_mut().is_some_and(|path| path.set_durations(data)))
+    })
+}
+
+/// Position and signed quaternion of each waypoint. 0 without waypoints.
+#[no_mangle]
+pub extern "C" fn pose_trajectory_waypoints() -> usize {
+    TRAJECTORY.with_borrow(|slot| {
+        let Some(path) = slot else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            for (p, q) in path.positions().iter().zip(path.rotations()) {
+                data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            }
+            data.len()
+        })
+    })
+}
+
+/// Position and signed quaternion of the geometric functions at the path coordinate `u`.
+#[no_mangle]
+pub extern "C" fn pose_trajectory_geometry(u: f64) -> usize {
+    let Some((p, q)) = TRAJECTORY.with_borrow(|slot| {
+        let path = slot.as_ref()?;
+        Some((path.position_at(u)?, path.rotation_at(u)?))
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        data.len()
+    })
 }
 
 #[no_mangle]

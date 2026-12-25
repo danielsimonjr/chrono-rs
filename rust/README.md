@@ -1833,6 +1833,13 @@ For a pure rotation, set durations explicitly.
 - `createJointTrajectory` returns displacements **relative to the first
   waypoint**. Add the first configuration for absolute angles.
   `sample(t)` includes velocity, acceleration and jerk for each axis.
+- Without options these factories give the default-constructed C++ objects.
+  `setupCoords`, `setupGeomData` and `setup` fill or change them. The compiled
+  setters keep the joint count of the kinematics and the tool reference of the
+  SCARA inverse, and a second joint-space `setup` appends to the old motion;
+  `compiledQuirks` gives that.
+- `inverseOrSeed` of the numerical arm returns the seed when no stage
+  converges, as `GetIK` does, with the warnings that a verbose object prints.
 - `createPoseTrajectory` accepts frame waypoints and combines
   `position` (`line`, `bspline2`, `bezier`) with `rotation` (`bspline1`,
   `bspline2`, `squad`). Use unit quaternions and at least three poses for

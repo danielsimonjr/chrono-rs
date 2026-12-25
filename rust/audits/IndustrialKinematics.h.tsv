@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
-class CH_MODELS_API IndustrialKinematics	33	missing — No shared base type; SphericalArm, Scara and NumericalArm are standalone structs	missing	missing — Base holds only a joint count and a verbosity flag.
-IndustrialKinematics()	36	missing	missing	missing — No empty state; construction requires the full geometry.
+class CH_MODELS_API IndustrialKinematics	33	rust/src/industrial_kinematics.rs IndustrialKinematics	createSphericalArm().state; createScara().state; createNumericalArm().dof	rust/tests/robot_setup.rs + rust/tests/robot_setup.mjs — Joint count and verbosity of the three derived classes against C++.
+IndustrialKinematics()	36	rust/src/spherical_arm.rs SphericalArm::default; rust/src/scara.rs Scara::default; rust/src/numerical_arm.rs NumericalArm::default	createSphericalArm; createScara; createNumericalArm	rust/tests/robot_setup.rs + rust/tests/robot_setup.mjs — No joints and not verbose, as in C++ (cases 0, 10, 20).
 ~IndustrialKinematics()	39	missing — n/a: destructor; Rust drops the value	missing — n/a: destructor; the Wasm instance owns the value	missing — n/a: destructor
 GetNumJoints() const	42	rust/src/numerical_arm.rs NumericalArm::dof (fixed array sizes 6 in SphericalArm and 4 in Scara)	createNumericalArm().dof	rust/tests/robot_numerical.rs + rust/tests/robot_numerical.mjs — dof equals frame count minus one for 1, 3, 6 and 7 joints.
-SetVerbose(bool verbose)	45	missing — No console output; failures are returned as None or Err	missing	missing — Only toggles console warnings; no numeric effect.
+SetVerbose(bool verbose)	45	rust/src/industrial_kinematics.rs IndustrialKinematics::set_verbose	createNumericalArm().setVerbose	rust/tests/robot_setup.rs + rust/tests/robot_setup.mjs — The three warnings of the numerical solver, character by character (cases 33 to 36), and none when quiet.

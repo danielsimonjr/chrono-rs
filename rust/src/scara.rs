@@ -1,7 +1,10 @@
 // Copyright (c) 2024 projectchrono.org. BSD license, see LICENSE.
 //! Chrono IndustrialKinematicsSCARA analytical RRRP robot model.
 
-use crate::math::{Frame, Quat, Vec3};
+use crate::{
+    industrial_kinematics::IndustrialKinematics,
+    math::{Frame, Quat, Vec3},
+};
 
 /// Five zero-configuration frames for three revolute joints, the prismatic
 /// joint and the tool center point. All actuation is along local Z.
@@ -10,7 +13,44 @@ pub struct Scara {
     relative: [Frame; 5],
     lengths: [f64; 5],
     tool_rotation: Quat,
+    tool_offset: Vec3,
     reference_z: f64,
+    right_elbow: bool,
+    joints: usize,
+    verbose: bool,
+    compiled_quirks: bool,
+}
+
+/// `IndustrialKinematicsSCARA()`: no joints, five identity frames, zero lengths
+/// and the right elbow. `setup_coords` and `setup_geometry` fill it.
+impl Default for Scara {
+    fn default() -> Self {
+        Self {
+            relative: [Frame::IDENTITY; 5],
+            lengths: [0.; 5],
+            tool_rotation: Quat::IDENTITY,
+            tool_offset: Vec3::ZERO,
+            reference_z: 0.,
+            right_elbow: true,
+            joints: 0,
+            verbose: false,
+            compiled_quirks: false,
+        }
+    }
+}
+
+impl IndustrialKinematics for Scara {
+    fn num_joints(&self) -> usize {
+        self.joints
+    }
+
+    fn verbose(&self) -> bool {
+        self.verbose
+    }
+
+    fn set_verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
 }
 
 fn checked(f: Frame) -> Option<Frame> {
@@ -22,13 +62,73 @@ impl Scara {
     /// Absolute shoulder, elbow, wrist, screw and tool frames. Lengths are
     /// `[H, L1, L2, D, L3]`, with positive L1 and L2 and other lengths
     /// nonnegative. The caller supplies mutually consistent frames and lengths.
-    pub fn new(mut frames: [Frame; 5], lengths: [f64; 5]) -> Option<Self> {
+    pub fn new(frames: [Frame; 5], lengths: [f64; 5]) -> Option<Self> {
+        let mut robot = Self::default();
+        (robot.setup_geometry(lengths, true) && robot.setup_coords(frames)).then_some(robot)
+    }
+
+    /// `SetupGeomData`: the lengths `[H, L1, L2, D, L3]` and the elbow that
+    /// `inverse_selected` uses. False, with nothing changed, for lengths that `new` rejects.
+    pub fn setup_geometry(&mut self, lengths: [f64; 5], right_elbow: bool) -> bool {
         if !lengths.iter().all(|&l| l.is_finite() && l >= 0.)
             || lengths[1] == 0.
             || lengths[2] == 0.
         {
-            return None;
+            return false;
         }
+        self.lengths = lengths;
+        self.right_elbow = right_elbow;
+        true
+    }
+
+    /// `SetupCoords`: the five absolute zero-configuration frames. False, with
+    /// nothing changed, for a frame that is not finite.
+    ///
+    /// The robot then has four joints, and the inverse measures the tool turn
+    /// and travel from the new tool frame. The C++ sets the joint count and the
+    /// tool reference in its constructor only
+    /// (`IndustrialKinematicsSCARA.cpp:25-33`, `:56-61`), so a later
+    /// `SetupCoords` leaves the inverse on the old tool frame;
+    /// `set_compiled_quirks(true)` gives that.
+    pub fn setup_coords(&mut self, frames: [Frame; 5]) -> bool {
+        let Some((relative, rotation, offset)) = Self::chain(frames) else {
+            return false;
+        };
+        let (rotation, offset, joints) = if self.compiled_quirks {
+            (self.tool_rotation, self.tool_offset, self.joints)
+        } else {
+            (rotation, offset, 4)
+        };
+        // GetIK transforms the initial world TCP offset as a point, including
+        // the inverse base translation, even when the shoulder is displaced.
+        let reference_z = relative[0].inverse_transform_point(offset).z;
+        if !reference_z.is_finite() {
+            return false;
+        }
+        self.relative = relative;
+        self.tool_rotation = rotation;
+        self.tool_offset = offset;
+        self.reference_z = reference_z;
+        self.joints = joints;
+        true
+    }
+
+    /// With `true`, `setup_coords` keeps the joint count and the tool reference, as compiled.
+    pub fn set_compiled_quirks(&mut self, compiled: bool) {
+        self.compiled_quirks = compiled;
+    }
+
+    /// The lengths `[H, L1, L2, D, L3]` in m.
+    pub fn lengths(&self) -> [f64; 5] {
+        self.lengths
+    }
+
+    /// True when `inverse_selected` gives the right-elbow solution.
+    pub fn right_elbow(&self) -> bool {
+        self.right_elbow
+    }
+
+    fn chain(mut frames: [Frame; 5]) -> Option<([Frame; 5], Quat, Vec3)> {
         for f in &mut frames {
             *f = checked(*f)?;
         }
@@ -40,16 +140,8 @@ impl Scara {
                 rotation: parent.rotation.conjugate() * frames[i].rotation,
             })?;
         }
-        // GetIK transforms the initial world TCP offset as a point, including
-        // the inverse base translation, even when the shoulder is displaced.
         let offset = frames[4].position - frames[0].position;
-        let reference_z = frames[0].inverse_transform_point(offset).z;
-        reference_z.is_finite().then_some(Self {
-            relative,
-            lengths,
-            tool_rotation: frames[4].rotation,
-            reference_z,
-        })
+        Some((relative, frames[4].rotation, offset))
     }
 
     /// Tool center point pose for three angles in radians and axial travel.
@@ -69,12 +161,21 @@ impl Scara {
         )
     }
 
+    /// `GetIK` with the elbow of `setup_geometry`, see `inverse`.
+    pub fn inverse_selected(&self, target: Frame) -> Option<[f64; 4]> {
+        self.inverse(target, self.right_elbow)
+    }
+
     /// Chrono's analytical inverse. The right elbow gives a nonnegative
     /// second angle. Unreachable wrist radii are clamped, and tool rotation
     /// is measured as the magnitude of a rotation vector, not signed yaw.
     /// For translated shoulders the original axial offset convention also
     /// affects travel. Check the forward pose when exact reach is required.
     pub fn inverse(&self, target: Frame, right_elbow: bool) -> Option<[f64; 4]> {
+        // The C++ writes past the end of an empty vector for an object without joints.
+        if self.joints == 0 {
+            return None;
+        }
         let target = checked(target)?;
         let t = self.relative[0].inverse_transform_point(target.position);
         let delta = self.tool_rotation.conjugate() * target.rotation;

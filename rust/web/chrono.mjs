@@ -23725,16 +23725,56 @@ export async function createIndustrialArm(source, {
     };
 }
 
+// The two flags of an IndustrialKinematics object. setVerbose is SetVerbose; compiled quirks keep the joint count
+// (and the SCARA tool reference) in setupCoords, as compiled.
+function kinematicsFlags(apply) {
+    let verbose = false, compiled = false;
+    return {
+        setVerbose(on) {
+            check(typeof on === "boolean" && apply(on, compiled));
+            verbose = on;
+        },
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && apply(verbose, on));
+            compiled = on;
+        },
+    };
+}
+
 // SCARA frames are absolute shoulder, elbow, wrist, screw and tool poses.
 // Joint values are [angle1, angle2, angle3, travel], angles in radians.
-export async function createScara(source, { frames, lengths }) {
-    check(Array.isArray(frames) && frames.length === 5 && lengths?.length === 5);
-    const poses = Array.from(frames, packArmPose);
-    const dimensions = Array.from(lengths);
+// Without frames and lengths the robot is IndustrialKinematicsSCARA(): no joints until setupCoords and setupGeomData.
+export async function createScara(source, { frames, lengths } = {}) {
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, ...poses, dimensions);
-    check(wasm.scara_new());
+    if (frames === undefined && lengths === undefined) {
+        wasm.scara_default();
+    } else {
+        check(Array.isArray(frames) && frames.length === 5 && lengths?.length === 5);
+        writeVectors(wasm, wasm.mesh_values, ...Array.from(frames, packArmPose), Array.from(lengths));
+        check(wasm.scara_new());
+    }
     return {
+        ...kinematicsFlags((verbose, compiled) => wasm.scara_flags(verbose, compiled)),
+        // { joints, verbose, rightElbow, lengths: [H, L1, L2, D, L3] }.
+        state() {
+            const row = Array.from(geometryResult(wasm, wasm.scara_state()));
+            return { joints: row[0], verbose: row[1] === 1, rightElbow: row[2] === 1, lengths: row.slice(3) };
+        },
+        setupCoords(coords) {
+            check(Array.isArray(coords) && coords.length === 5);
+            writeVectors(wasm, wasm.mesh_values, ...Array.from(coords, packArmPose));
+            check(wasm.scara_coords());
+        },
+        setupGeomData(dimensions, rightElbow = true) {
+            check(dimensions?.length === 5 && typeof rightElbow === "boolean");
+            writeVectors(wasm, wasm.mesh_values, Array.from(dimensions));
+            check(wasm.scara_geometry(rightElbow));
+        },
+        // GetIK with the elbow of setupGeomData.
+        inverseSelected(target) {
+            writeVectors(wasm, wasm.mesh_values, packArmPose(target));
+            return Array.from(geometryResult(wasm, wasm.scara_inverse_selected()));
+        },
         forward(joints) {
             check(joints?.length === 4);
             const q = Array.from(joints);
@@ -23754,21 +23794,25 @@ export async function createScara(source, { frames, lengths }) {
 // Six revolute joints and tool, in absolute zero-angle poses. The two
 // shoulder/elbow corrections and all motor angles are expressed in radians.
 // Omit [H, L1, L2, L3] to measure lengths from the initial frames.
+// Without options the arm is IndustrialKinematics6dofSpherical(): no joints until setupCoords and setupGeomData.
 export async function createSphericalArm(source, options) {
-    check(Object.prototype.toString.call(options) === "[object Object]");
-    const { frames, verticalAngles, lengths, ...unknown } = options;
-    check(!Object.keys(unknown).length && Array.isArray(frames) && frames.length === 7);
+    check(options === undefined || Object.prototype.toString.call(options) === "[object Object]");
+    const { frames, verticalAngles, lengths, ...unknown } = options ?? {};
+    check(!Object.keys(unknown).length && (options === undefined || (Array.isArray(frames) && frames.length === 7)));
     function numbers(values, size) {
         check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === size);
         return Array.from(values);
     }
-    const poses = Array.from(frames, packArmPose);
-    const angles = numbers(verticalAngles, 2);
-    const dimensions = lengths === undefined ? [] : numbers(lengths, 4);
     const wasm = await instantiate(source);
     check(typeof wasm.spherical_arm_new === "function");
-    writeVectors(wasm, wasm.mesh_values, ...poses, angles, dimensions);
-    check(wasm.spherical_arm_new());
+    if (options === undefined) {
+        wasm.spherical_arm_default();
+    } else {
+        const angles = numbers(verticalAngles, 2);
+        const dimensions = lengths === undefined ? [] : numbers(lengths, 4);
+        writeVectors(wasm, wasm.mesh_values, ...Array.from(frames, packArmPose), angles, dimensions);
+        check(wasm.spherical_arm_new());
+    }
     function output(count, expected) {
         check(count === expected);
         return Array.from(geometryResult(wasm, count));
@@ -23787,7 +23831,25 @@ export async function createSphericalArm(source, options) {
         relativeFrames: () => initial(1),
         lengths: () => output(wasm.spherical_arm_lengths(), 4),
         link,
-        forward: joints => link(joints, 6),
+        ...kinematicsFlags((verbose, compiled) => wasm.spherical_arm_flags(verbose, compiled)),
+        // { joints, verbose, verticalAngles, lengths: [H, L1, L2, L3] }.
+        state() {
+            const row = output(wasm.spherical_arm_state(), 8);
+            return { joints: row[0], verbose: row[1] === 1, verticalAngles: row.slice(2, 4), lengths: row.slice(4) };
+        },
+        setupCoords(coords) {
+            check(Array.isArray(coords) && coords.length === 7);
+            writeVectors(wasm, wasm.mesh_values, ...Array.from(coords, packArmPose));
+            check(wasm.spherical_arm_coords());
+        },
+        setupGeomData(angles, dimensions) {
+            const values = [...numbers(angles, 2), ...numbers(dimensions, 4)];
+            check(values.every(Number.isFinite) && wasm.spherical_arm_geometry(...values));
+        },
+        forward(joints) {
+            writeVectors(wasm, wasm.mesh_values, numbers(joints, 6));
+            return armPose(output(wasm.spherical_arm_forward(), 7));
+        },
         // Assumes IndustrialRobot6dof wrist axes. Chrono clamps unreachable
         // targets and sets angle 6 to zero at wrist lock. Verify with forward().
         inverse(target) {
@@ -23835,15 +23897,45 @@ export async function createScaraModel(source, options) {
 
 // Absolute home frames from base through tool. Joint angles are radians
 // around each parent frame's local Z axis.
+// Without frames the arm is IndustrialKinematicsNdofNumerical(): no joints until setupCoords.
 export async function createNumericalArm(source, frames) {
-    check(Array.isArray(frames) && frames.length >= 2 && frames.length <= 65);
-    const dof = frames.length - 1;
-    const home = Array.from(frames, packArmPose);
+    const pack = coords => {
+        check(Array.isArray(coords) && coords.length >= 2 && coords.length <= 65);
+        writeVectors(wasm, wasm.mesh_values, ...Array.from(coords, packArmPose));
+    };
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, ...home);
-    check(wasm.numerical_arm_setup());
+    if (frames === undefined) {
+        wasm.numerical_arm_default();
+    } else {
+        pack(frames);
+        check(wasm.numerical_arm_setup());
+    }
+    let dof = wasm.numerical_arm_state();
     return {
-        dof,
+        get dof() {
+            return dof;
+        },
+        ...kinematicsFlags((verbose, compiled) => wasm.numerical_arm_flags(verbose, compiled)),
+        get verbose() {
+            return wasm.numerical_arm_state() >= 128;
+        },
+        setupCoords(coords) {
+            pack(coords);
+            check(wasm.numerical_arm_coords());
+            dof = wasm.numerical_arm_state() % 128;
+        },
+        // GetIK: the solution, or the seed when no stage converges, with the warnings that a verbose C++ object
+        // prints: "revertToSeed", "fallback" or "substepsFailed".
+        inverseOrSeed(target, initial, { tolerance = 1e-6, maxIterations = 10, substeps = 0 } = {}) {
+            check(initial?.length === dof && Number.isFinite(tolerance) && tolerance > 0);
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && Number.isInteger(substeps)
+                && substeps >= 0 && maxIterations * (substeps + 1) <= 10000);
+            writeVectors(wasm, wasm.mesh_values, packArmPose(target), initial);
+            const row = Array.from(geometryResult(wasm, wasm.numerical_arm_solve(tolerance, maxIterations, substeps)));
+            const end = 2 + row[1];
+            return { converged: row[0] === 1, joints: row.slice(end),
+                warnings: row.slice(2, end).map(i => ["revertToSeed", "fallback", "substepsFailed"][i]) };
+        },
         forward(q, link = dof) {
             check(q?.length === dof && Number.isInteger(link) && link >= 0 && link <= dof);
             writeVectors(wasm, wasm.mesh_values, q);
@@ -24030,6 +24122,14 @@ export async function createRobotActuation(source, options) {
         },
         setDrivingMode(on) {
             check(typeof on === "boolean" && wasm.robot_actuation_driven(on));
+        },
+        // SetVerbose: message() then gives the line that the C++ prints for the last update, null without a phase change.
+        setVerbose(on) {
+            check(typeof on === "boolean" && wasm.robot_actuation_verbose(on));
+        },
+        message() {
+            const size = wasm.robot_actuation_message();
+            return size ? readText(wasm, size) : null;
         },
     };
 }
@@ -24379,36 +24479,72 @@ export async function createViper(source, meshes, options = {}) {
     return createRover(source, "viper", VIPER_MESHES, meshes, options);
 }
 
+// The times of TrajectoryInterpolator. As in the C++, the two setters change the getters only: the motion changes
+// with the next setup, which takes the times as options.
+function trajectoryTimes(wasm, kind) {
+    const times = () => Array.from(geometryResult(wasm, wasm[`${kind}_trajectory_times`]()));
+    return {
+        get duration() {
+            return times()[0];
+        },
+        get durations() {
+            const row = times();
+            return row.slice(2, 2 + row[1]);
+        },
+        get cumulative() {
+            const row = times();
+            return row.slice(2 + row[1]);
+        },
+        setTotalMotionTime(total) {
+            check(Number.isFinite(total) && wasm[`${kind}_trajectory_total`](total));
+        },
+        setDurations(values) {
+            check(values?.length > 0);
+            writeVectors(wasm, wasm.mesh_values, Array.from(values));
+            check(wasm[`${kind}_trajectory_durations`]());
+        },
+    };
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
-export async function createJointTrajectory(source, options) {
+// Without options but compiledQuirks it is TrajectoryInterpolatorJointSpace(): no joints until setup.
+export async function createJointTrajectory(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { duration, waypoints, law = "linear", durations, ...unknown } = options;
-    const code = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(law);
-    check(!Object.keys(unknown).length && code >= 0 && Number.isFinite(duration) && duration > 0 &&
-        Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 65536);
-    const count = waypoints.length;
-    const width = waypoints[0]?.length;
-    check(Number.isInteger(width) && width > 0 && width <= 4096 && count * width <= 1000000);
-    const manual = durations !== undefined;
-    const data = new Float64Array(count * width + (manual ? count - 1 : 0));
-    function put(values, length, offset) {
-        check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === length);
-        for (let i = 0; i < length; i++) check(Number.isFinite(values[i]));
-        data.set(values, offset);
-    }
-    for (let i = 0; i < count; i++) put(waypoints[i], width, i * width);
-    if (manual) put(durations, count - 1, count * width);
+    const { compiledQuirks = false, ...motion } = options;
+    check(typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, data);
-    const times = geometryResult(wasm, wasm.joint_trajectory_create(duration, count, width, code));
+    wasm.joint_trajectory_default(compiledQuirks);
+    let width = 0;
+    function setup({ duration, waypoints, law = "linear", durations, ...unknown }) {
+        const code = ["linear", "poly345", "constAcc", "cycloidal"].indexOf(law);
+        check(!Object.keys(unknown).length && code >= 0 && Number.isFinite(duration) && duration > 0 &&
+            Array.isArray(waypoints) && waypoints.length >= 2 && waypoints.length <= 65536);
+        const count = waypoints.length;
+        const joints = waypoints[0]?.length;
+        check(Number.isInteger(joints) && joints > 0 && joints <= 4096 && count * joints <= 1000000);
+        const manual = durations !== undefined;
+        const data = new Float64Array(count * joints + (manual ? count - 1 : 0));
+        function put(values, length, offset) {
+            check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === length);
+            for (let i = 0; i < length; i++) check(Number.isFinite(values[i]));
+            data.set(values, offset);
+        }
+        for (let i = 0; i < count; i++) put(waypoints[i], joints, i * joints);
+        if (manual) put(durations, count - 1, count * joints);
+        writeVectors(wasm, wasm.mesh_values, data);
+        check(wasm.joint_trajectory_create(duration, count, joints, code));
+        width = joints;
+    }
+    if (Object.keys(motion).length) setup(motion);
     function state(time) {
-        check(Number.isFinite(time));
+        check(Number.isFinite(time) && width > 0);
         return geometryResult(wasm, wasm.joint_trajectory_sample(time));
     }
-    return {
-        durations: Array.from(times.subarray(0, count - 1)),
-        cumulative: Array.from(times.subarray(count - 1)),
+    // Object.assign keeps the getters of the times.
+    return Object.assign(trajectoryTimes(wasm, "joint"), {
+        // Setup: replaces the motion. With compiledQuirks it appends the new legs to the old motion, as compiled.
+        setup,
         evaluate(time) {
             const values = state(time);
             return Array.from({ length: width }, (_, i) => values[4 * i]);
@@ -24417,13 +24553,58 @@ export async function createJointTrajectory(source, options) {
             const values = state(time);
             return Array.from({ length: width }, (_, i) => Array.from(values.subarray(4 * i, 4 * i + 4)));
         },
-    };
+    });
 }
 
 // TrajectoryInterpolatorOperationSpace uses one law for both channels.
 // The path restarts at its first pose at and beyond the sequence end.
+// Without options it is TrajectoryInterpolatorOperationSpace(): no waypoints until setup.
 export async function createPoseTrajectory(source, options) {
-    check(Object.prototype.toString.call(options) === "[object Object]");
+    check(options === undefined || Object.prototype.toString.call(options) === "[object Object]");
+    const wasm = await instantiate(source);
+    wasm.pose_trajectory_default();
+    if (options !== undefined) setupPoseTrajectory(wasm, options);
+    const coordinate = u => check(Number.isFinite(u));
+    // Object.assign keeps the getters of the times.
+    return Object.assign(trajectoryTimes(wasm, "pose"), {
+        // Setup: replaces the waypoints, the times and the functions.
+        setup(next) {
+            check(Object.prototype.toString.call(next) === "[object Object]");
+            setupPoseTrajectory(wasm, next);
+        },
+        // GetPositions and GetRotations.
+        positions: () => poseWaypoints(wasm).map(row => row.slice(0, 3)),
+        rotations: () => poseWaypoints(wasm).map(row => row.slice(3)),
+        // GetPositionFunction and GetRotationFunction at the path coordinate u from 0 to 1; parameter(time) gives u.
+        positionAt(u) {
+            coordinate(u);
+            return Array.from(geometryResult(wasm, wasm.pose_trajectory_geometry(u))).slice(0, 3);
+        },
+        rotationAt(u) {
+            coordinate(u);
+            return Array.from(geometryResult(wasm, wasm.pose_trajectory_geometry(u))).slice(3);
+        },
+        parameter(time) {
+            check(Number.isFinite(time));
+            const u = wasm.pose_trajectory_parameter(time);
+            check(Number.isFinite(u));
+            return u;
+        },
+        evaluate(time) {
+            check(Number.isFinite(time));
+            const pose = geometryResult(wasm, wasm.pose_trajectory_evaluate(time));
+            return { position: Array.from(pose.subarray(0, 3)), rotation: Array.from(pose.subarray(3)) };
+        },
+    });
+}
+
+function poseWaypoints(wasm) {
+    const count = wasm.pose_trajectory_waypoints();
+    const data = count ? Array.from(geometryResult(wasm, count)) : [];
+    return Array.from({ length: count / 7 }, (_, i) => data.slice(7 * i, 7 * i + 7));
+}
+
+function setupPoseTrajectory(wasm, options) {
     const { waypoints, duration, durations, position = "line", rotation = "bspline1",
         law = "linear", piecewise = false, ...rest } = options;
     check(!Object.keys(rest).length && Number.isFinite(duration) && duration > 0);
@@ -24444,25 +24625,8 @@ export async function createPoseTrajectory(source, options) {
         poses.set(q, 7 * i + 3);
     }
     check(durations === undefined || durations?.length === n - 1);
-    const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, poses, durations ?? []);
-    const times = geometryResult(wasm, wasm.pose_trajectory_new(n, duration, p, r, profile + (piecewise ? 4 : 0)));
-    return {
-        duration,
-        durations: Array.from(times.subarray(0, n - 1)),
-        cumulative: Array.from(times.subarray(n - 1)),
-        parameter(time) {
-            check(Number.isFinite(time));
-            const u = wasm.pose_trajectory_parameter(time);
-            check(Number.isFinite(u));
-            return u;
-        },
-        evaluate(time) {
-            check(Number.isFinite(time));
-            const pose = geometryResult(wasm, wasm.pose_trajectory_evaluate(time));
-            return { position: Array.from(pose.subarray(0, 3)), rotation: Array.from(pose.subarray(3)) };
-        },
-    };
+    check(wasm.pose_trajectory_new(n, duration, p, r, profile + (piecewise ? 4 : 0)));
 }
 
 // The instance is private and its buffer is allocated just once. Views remain

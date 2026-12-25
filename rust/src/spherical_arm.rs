@@ -1,7 +1,10 @@
 // Copyright (c) 2024 projectchrono.org. BSD license, see LICENSE.
 //! Analytical six-axis arm from Chrono's IndustrialKinematics6dofSpherical.
 
-use crate::math::{Frame, Quat, Vec3};
+use crate::{
+    industrial_kinematics::IndustrialKinematics,
+    math::{Frame, Quat, Vec3},
+};
 use std::f64::consts::FRAC_PI_2;
 
 /// Six revolute joints acting about local Z, followed by the tool center point.
@@ -11,6 +14,39 @@ pub struct SphericalArm {
     relative: [Frame; 7],
     vertical_angles: [f64; 2],
     lengths: [f64; 4],
+    joints: usize,
+    verbose: bool,
+    compiled_quirks: bool,
+}
+
+/// `IndustrialKinematics6dofSpherical()`: no joints, seven identity frames, and
+/// zero angles and lengths. `setup_coords` and `setup_geometry` fill it.
+impl Default for SphericalArm {
+    fn default() -> Self {
+        Self {
+            absolute: [Frame::IDENTITY; 7],
+            relative: [Frame::IDENTITY; 7],
+            vertical_angles: [0.; 2],
+            lengths: [0.; 4],
+            joints: 0,
+            verbose: false,
+            compiled_quirks: false,
+        }
+    }
+}
+
+impl IndustrialKinematics for SphericalArm {
+    fn num_joints(&self) -> usize {
+        self.joints
+    }
+
+    fn verbose(&self) -> bool {
+        self.verbose
+    }
+
+    fn set_verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
 }
 
 fn checked(frame: Frame) -> Option<Frame> {
@@ -22,18 +58,55 @@ impl SphericalArm {
     /// Supply absolute zero-configuration frames, the shoulder and elbow
     /// adjustments from vertical in radians, and lengths `[H, L1, L2, L3]`.
     /// L1 and L2 must be positive. H and the tool length L3 may be zero.
-    pub fn new(
-        mut frames: [Frame; 7],
-        vertical_angles: [f64; 2],
-        lengths: [f64; 4],
-    ) -> Option<Self> {
+    pub fn new(frames: [Frame; 7], vertical_angles: [f64; 2], lengths: [f64; 4]) -> Option<Self> {
+        let mut arm = Self::default();
+        (arm.setup_geometry(vertical_angles, lengths) && arm.setup_coords(frames)).then_some(arm)
+    }
+
+    /// `SetupGeomData`: the vertical angles in radians and the lengths
+    /// `[H, L1, L2, L3]`. False, with nothing changed, for the values that `new` rejects.
+    pub fn setup_geometry(&mut self, vertical_angles: [f64; 2], lengths: [f64; 4]) -> bool {
         if !vertical_angles.into_iter().all(f64::is_finite)
             || !lengths.into_iter().all(|v| v.is_finite() && v >= 0.)
             || lengths[1] == 0.
             || lengths[2] == 0.
         {
-            return None;
+            return false;
         }
+        self.vertical_angles = vertical_angles;
+        self.lengths = lengths;
+        true
+    }
+
+    /// `SetupCoords`: the seven absolute zero-configuration frames. False, with
+    /// nothing changed, for a frame that is not finite.
+    ///
+    /// The arm then has six joints. The C++ keeps the joint count of a
+    /// default-constructed object at 0 (`IndustrialKinematics6dofSpherical.cpp:53-58`),
+    /// so its `GetFK(u)` returns the base frame; `set_compiled_quirks(true)` gives that.
+    pub fn setup_coords(&mut self, frames: [Frame; 7]) -> bool {
+        let Some((absolute, relative)) = Self::chain(frames) else {
+            return false;
+        };
+        self.absolute = absolute;
+        self.relative = relative;
+        if !self.compiled_quirks {
+            self.joints = 6;
+        }
+        true
+    }
+
+    /// With `true`, `setup_coords` keeps the joint count, as compiled.
+    pub fn set_compiled_quirks(&mut self, compiled: bool) {
+        self.compiled_quirks = compiled;
+    }
+
+    /// The vertical angles in radians.
+    pub fn vertical_angles(&self) -> [f64; 2] {
+        self.vertical_angles
+    }
+
+    fn chain(mut frames: [Frame; 7]) -> Option<([Frame; 7], [Frame; 7])> {
         for frame in &mut frames {
             *frame = checked(*frame)?;
         }
@@ -45,12 +118,7 @@ impl SphericalArm {
                 rotation: parent.rotation.conjugate() * frames[i].rotation,
             })?;
         }
-        Some(Self {
-            absolute: frames,
-            relative,
-            vertical_angles,
-            lengths,
-        })
+        Some((frames, relative))
     }
 
     /// Infer lengths from successive origins of frames 0, 1, 2, 4 and 6.
@@ -108,9 +176,9 @@ impl SphericalArm {
         Some(frames)
     }
 
-    /// World tool pose at the specified six angles in radians.
+    /// World tool pose at the specified six angles in radians; the base frame for an arm without joints.
     pub fn forward(&self, q: [f64; 6]) -> Option<Frame> {
-        self.link(q, 6)
+        self.link(q, self.joints)
     }
 
     /// Chrono's principal elbow solution in radians. Assumes the wrist
@@ -120,6 +188,10 @@ impl SphericalArm {
     /// forward pose before relying on the result, particularly at negative
     /// wrist lock where the original convention may change the orientation.
     pub fn inverse(&self, target: Frame) -> Option<[f64; 6]> {
+        // The C++ writes past the end of an empty vector for an object without joints.
+        if self.joints == 0 {
+            return None;
+        }
         let target = checked(target)?;
         let base = self.relative[0];
         let q06 = base.rotation.conjugate() * target.rotation;
