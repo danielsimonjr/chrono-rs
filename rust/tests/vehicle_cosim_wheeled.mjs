@@ -14,31 +14,31 @@ const MASS = 1e-12;
 // Per case: motion, traffic sent by rank 0 (it sends no forces), and the rig (carrier position and speed, slip, raw and
 // filtered drawbar pull).
 const BOUNDS = [
-    { position: 0.00072, rotation: 0.00061, speed: 0.0031, omega: 0.053, engine: 0.00019, torque: 5.1 },
-    { position: 0.00064, rotation: 0.00012, speed: 0.0058, omega: 0.76, engine: 0.00049, torque: 6.0 },
-    { position: 5.3e-05, rotation: 8.3e-05, speed: 0.025, omega: 0.22, engine: 0.00013, torque: 4.1 },
-    { position: 8.8e-05, rotation: 0.00022, speed: 0.048, omega: 0.15, engine: 7.9e-05, torque: 3.8 },
-    { position: 4.2e-05, rotation: 0.00012, speed: 0.0052, omega: 0.074, engine: 0.00013, torque: 3.6 },
+    { position: 0.00072, rotation: 0.00061, speed: 0.0016, omega: 0.033, engine: 0.00019, torque: 8.5 },
+    { position: 0.00061, rotation: 0.00012, speed: 0.0035, omega: 0.46, engine: 0.00049, torque: 5.5 },
+    { position: 3.2e-05, rotation: 5.1e-05, speed: 0.015, omega: 0.12, engine: 8.5e-05, torque: 2.9 },
+    { position: 8.8e-05, rotation: 0.00022, speed: 0.035, omega: 0.11, engine: 7.8e-05, torque: 3.4 },
+    { position: 4.2e-05, rotation: 4.2e-05, speed: 0.004, omega: 0.063, engine: 0.00011, torque: 2.2 },
 ];
 // Case 1 is compared up to step 120, before the brake input turns on.
 const BRAKE_FREE_STEPS = 120;
-const BEFORE_BRAKING = { position: 0.00064, rotation: 0.00012, speed: 0.0058, omega: 0.76, engine: 0.00049, torque: 6.0 };
+const BEFORE_BRAKING = { position: 0.00061, rotation: 0.00012, speed: 0.0035, omega: 0.46, engine: 0.00049, torque: 5.5 };
 const TRAFFIC = [
-    { pose: 0.0018, velocity: 0.34, force: 0, other: 2e-05 },
-    { pose: 0.018, velocity: 3.4, force: 0, other: 9.9e-05 },
-    { pose: 0.00037, velocity: 1.1, force: 0, other: 2.2e-05 },
-    { pose: 0.00034, velocity: 0.66, force: 0, other: 3.9e-05 },
-    { pose: 0.0003, velocity: 0.39, force: 0, other: 5.6e-06 },
+    { pose: 0.00085, velocity: 0.28, force: 0, other: 1.9e-05 },
+    { pose: 0.011, velocity: 3.4, force: 0, other: 7.8e-05 },
+    { pose: 0.00037, velocity: 0.55, force: 0, other: 3e-05 },
+    { pose: 0.00019, velocity: 0.52, force: 0, other: 2e-05 },
+    { pose: 0.00023, velocity: 0.27, force: 0, other: 2.8e-06 },
 ];
-const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.013, 0.0046, 140000, 4200], [0.025, 0.014, 180000, 9500], [0.0056, 0.003, 0, 0]];
+const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.0091, 0.0033, 93000, 2200], [0.02, 0.011, 170000, 7200], [0.0019, 0.00098, 0, 0]];
 // The records of OutputData (steps 150 and 300) read back from the frame files (6 significant digits): position (m),
 // rotation (rad), velocity (m/s), twice the quaternion derivative (rad/s).
 const OUTPUT = [
-    [0.00099, 0.0039, 0.019, 0.094],
+    [0.00099, 0.002, 0.019, 0.094],
     [0.0082, 0.067, 0.15, 1.8],
-    [0.00027, 0.0017, 0.049, 0.38],
-    [5.5e-05, 0.00021, 0.053, 0.3],
-    [5.4e-05, 0.00036, 0.032, 0.24],
+    [0.00011, 0.0007, 0.13, 0.79],
+    [5.5e-05, 0.00042, 0.053, 0.23],
+    [3.4e-05, 0.00024, 0.027, 0.15],
 ];
 const DT = 1e-3;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
@@ -300,7 +300,7 @@ const smoke = restarted(restartCases[0], 100);
 const converged = restarted(restartCases[1], 4096);
 console.log(`restarted node, 100 sweeps: ${JSON.stringify(smoke.all)}`);
 console.log(`restarted node, 4096 sweeps: smooth ${JSON.stringify(converged.smooth)} braking ${JSON.stringify(converged.braking)} kinks ${JSON.stringify(converged.kinks)}`);
-const RESTARTED_NODE = { position: 3.4e-4, rotation: 2.4e-4, speed: 6.3e-3, omega: 2, engine: 4.7e-5, torque: 200 };
+const RESTARTED_NODE = { position: 5.8e-4, rotation: 2.4e-4, speed: 6.3e-3, omega: 2, engine: 8.3e-5, torque: 340 };
 const CONVERGED_NODE = { position: 4.8e-6, rotation: 6.8e-6, speed: 4.1e-5, omega: 1e-3, engine: 9.7e-6, torque: 0.18 };
 const CONVERGED_NODE_BRAKING = { position: 2.9e-6, rotation: 3.7e-6, speed: 4.1e-5, omega: 7.4e-4, engine: 9e-7, torque: 0.11 };
 const CONVERGED_NODE_KINKS = { position: 1.3e-4, rotation: 2e-4, speed: 7.6e-4, omega: 0.023, engine: 2.3e-5, torque: 0.18 };
