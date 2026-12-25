@@ -13,7 +13,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{
         AlignmentFrame, Body, CompiledQuirks, Force, ForceType, Marker, MotionType, ReferenceFrame,
-        System, MAX_FORCES, MAX_MARKERS,
+        System, MAX_FORCES, MAX_LONG_NAME_BYTES, MAX_MARKERS, SHORT_NAME,
     },
     shaft::{checkpoint::Train, Shaft},
     timestepper::Type,
@@ -897,4 +897,36 @@ fn a_system_holds_a_bounded_number_of_markers_and_forces() {
         assert_eq!(world.add_force(0, Force::new()), Some(k));
     }
     assert!(world.add_force(0, Force::new()).is_none());
+}
+
+#[test]
+fn the_long_names_of_markers_and_forces_are_bounded() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let long = "x".repeat(4096);
+    let marker = |name: &str| {
+        let mut m = Marker::new();
+        assert!(m.set_name(name));
+        m
+    };
+    let mut force = Force::new();
+    assert!(force.set_name(&long));
+    for _ in 0..MAX_LONG_NAME_BYTES / long.len() - 1 {
+        assert!(world.add_marker(0, marker(&long)).is_some());
+    }
+    let f = world.add_force(0, force.clone()).unwrap();
+    // One more long name is refused in each way; a short one is not, and a renamed item gives its bytes back.
+    let count = world.body_markers(0).len();
+    assert!(world.add_marker(0, marker(&long)).is_none());
+    assert!(world.add_force(0, force).is_none());
+    let short = "y".repeat(SHORT_NAME);
+    let m = world.add_marker(0, marker(&short)).unwrap();
+    assert!(!world.edit_marker(m, |m| assert!(m.set_name(&long))));
+    assert_eq!(world.marker(m).unwrap().info().name(), short);
+    assert!(world.edit_force(f, |f| assert!(f.set_name(&long))));
+    assert!(world.edit_force(f, |f| assert!(f.set_name("short"))));
+    assert!(world.edit_marker(m, |m| assert!(m.set_name(&long))));
+    assert!(!world.edit_force(f, |f| assert!(f.set_name(&long))));
+    assert_eq!(world.body_markers(0).len(), count + 1);
+    assert_eq!(world.force(f).unwrap().info().name(), "short");
 }

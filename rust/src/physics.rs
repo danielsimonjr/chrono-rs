@@ -3230,7 +3230,7 @@ mod body_easy;
 pub use body_easy::{ClusterOfSpheres, MAX_CLUSTER_SPHERES};
 mod marker;
 pub(crate) use marker::{stale_acceleration, stale_world};
-pub use marker::{Marker, MarkerMotion, MotionType, MAX_MARKERS};
+pub use marker::{Marker, MarkerMotion, MotionType, MAX_LONG_NAME_BYTES, MAX_MARKERS, SHORT_NAME};
 mod distance;
 pub use distance::{DistanceLink, DistanceRow};
 mod explicit;

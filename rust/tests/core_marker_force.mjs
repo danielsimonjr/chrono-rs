@@ -200,14 +200,18 @@ console.log(`core-marker-force: ${rows.length} steps, largest scaled error ${wor
     const full = await createSystem(module);
     WebAssembly.instantiate = instantiate;
     const b = full.addBody({ mass: 1 });
-    for (const add of [() => full.addMarker(b), () => full.addForce(b)]) {
-        for (let i = 0; i < 16384; i++) add();
-        assert.throws(add, RangeError);
+    // Names of 128 bytes are always accepted; the longer ones take at most 4 MiB together.
+    const name = "x".repeat(128), long = "x".repeat(4096);
+    for (const add of [n => full.addMarker(b, { name: n }), n => full.addForce(b, { name: n })]) {
+        for (let i = 0; i < 16384; i++) add(i < 512 ? long : name);
+        assert.throws(() => add(name), RangeError);
     }
+    assert.throws(() => full.setMarkerName(1000, long), RangeError);
     assert.deepEqual([full.markerIds(b).length, full.forceIds(b).length], [16384, 16384]);
-    for (let i = 0; i < 5; i++) full.step(DT);
+    // The allocator settles within the first 50 steps.
+    for (let i = 0; i < 60; i++) full.step(DT);
     const bytes = raw.exports.memory.buffer.byteLength;
     assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
-    for (let i = 0; i < 45; i++) full.step(DT);
+    for (let i = 0; i < 60; i++) full.step(DT);
     assert.equal(raw.exports.memory.buffer.byteLength, bytes);
 }

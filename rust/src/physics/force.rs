@@ -333,7 +333,10 @@ impl System {
     /// that holds [MAX_FORCES] forces.
     pub fn add_force(&mut self, body: usize, mut force: Force) -> Option<usize> {
         let b = self.body(body)?;
-        if self.forces.len() >= MAX_FORCES || !force.update(b, self.time) {
+        if self.forces.len() >= MAX_FORCES
+            || !self.names_fit(0, force.info.name().len())
+            || !force.update(b, self.time)
+        {
             return None;
         }
         force.body = body;
@@ -360,7 +363,8 @@ impl System {
         let mut trial = force.clone();
         edit(&mut trial);
         trial.body = force.body;
-        if !trial.update(body, self.time) {
+        let names = (force.info.name().len(), trial.info.name().len());
+        if !self.names_fit(names.0, names.1) || !trial.update(body, self.time) {
             return false;
         }
         self.forces[id] = Some(trial);

@@ -19,6 +19,13 @@ use crate::{
 /// Most markers that one system holds.
 pub const MAX_MARKERS: usize = 16_384;
 
+/// Most bytes that the names of more than [SHORT_NAME] bytes of all markers and forces of one system take together:
+/// a step copies the markers and forces with their names.
+pub const MAX_LONG_NAME_BYTES: usize = 1 << 22;
+
+/// A name of a marker or force with no more bytes is always accepted.
+pub const SHORT_NAME: usize = 128;
+
 /// `ChMarker::MotionType`: the laws drive the marker (FUNCTIONS, the default), a change of its frame from outside
 /// was differenced (KEYFRAMED), or another item moves it (EXTERNAL). Only FUNCTIONS applies the laws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -387,11 +394,11 @@ impl Marker {
 
 impl System {
     /// `ChBody::AddMarker`: attach `marker` to body `body` and return the index of the marker in the system. The
-    /// absolute frame follows the body at once. None, with the system unchanged, for a missing body or a system that
-    /// holds [MAX_MARKERS] markers.
+    /// absolute frame follows the body at once. None, with the system unchanged, for a missing body, a system that
+    /// holds [MAX_MARKERS] markers or a name past [MAX_LONG_NAME_BYTES].
     pub fn add_marker(&mut self, body: usize, mut marker: Marker) -> Option<usize> {
         let b = self.body(body)?;
-        if self.markers.len() >= MAX_MARKERS {
+        if self.markers.len() >= MAX_MARKERS || !self.names_fit(0, marker.info.name().len()) {
             return None;
         }
         marker.body = body;
@@ -407,10 +414,23 @@ impl System {
         self.markers.get(id)?.as_ref()
     }
 
+    /// Whether the long names of the markers and forces stay within [MAX_LONG_NAME_BYTES] when a name of `old` bytes
+    /// becomes one of `new` bytes.
+    pub(super) fn names_fit(&self, old: usize, new: usize) -> bool {
+        if new <= SHORT_NAME {
+            return true;
+        }
+        let long = |n: usize| if n > SHORT_NAME { n } else { 0 };
+        let markers = self.markers.iter().flatten().map(|m| m.info.name().len());
+        let forces = self.forces.iter().flatten().map(|f| f.info().name().len());
+        let used: usize = markers.chain(forces).map(long).sum();
+        used - long(old) + new <= MAX_LONG_NAME_BYTES
+    }
+
     /// Change marker `id` through `edit` (its name, laws, axis or motion type); the absolute frame is not updated
     /// until the next step or [System::update_markers]. False for a missing marker.
     pub fn edit_marker(&mut self, id: usize, edit: impl FnOnce(&mut Marker)) -> bool {
-        let Some(Some(marker)) = self.markers.get_mut(id) else {
+        let Some(Some(marker)) = self.markers.get(id) else {
             return false;
         };
         let mut trial = marker.clone();
@@ -419,7 +439,11 @@ impl System {
             return false;
         }
         trial.body = marker.body;
-        *marker = trial;
+        let names = (marker.info.name().len(), trial.info.name().len());
+        if !self.names_fit(names.0, names.1) {
+            return false;
+        }
+        self.markers[id] = Some(trial);
         true
     }
 
