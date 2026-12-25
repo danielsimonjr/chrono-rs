@@ -135,25 +135,15 @@ impl SensorFrame {
     pub fn new(
         kind: BufferKind,
         [width, height]: [u32; 2],
-        bytes: Vec<u8>,
+        mut bytes: Vec<u8>,
         launched: u32,
         time_stamp: f32,
         meta: FrameMeta,
     ) -> Option<Self> {
-        let lidar = matches!(kind, BufferKind::Di | BufferKind::Xyzi);
-        let radar = matches!(kind, BufferKind::Radar | BufferKind::RadarXyz);
-        let echoes = if meta.dual { 2 } else { 1 };
-        let count = (width as usize)
-            .checked_mul(height as usize)?
-            .checked_mul(echoes)?;
-        let valid = count > 0
-            && bytes.len() == count.checked_mul(kind.element_size()?)?
-            && meta.returns as usize <= count
-            && (lidar || !meta.dual)
-            && (lidar || radar || meta.returns == 0)
-            && (radar || (meta.invalid == 0 && meta.clusters.is_empty()))
-            && time_stamp.is_finite();
-        valid.then_some(Self {
+        Self::fits(kind, [width, height], bytes.len(), time_stamp, &meta)?;
+        // A queue counts the length of its frames, so they keep no spare memory.
+        bytes.shrink_to_fit();
+        Some(Self {
             kind,
             width,
             height,
@@ -162,6 +152,30 @@ impl SensorFrame {
             time_stamp,
             meta,
         })
+    }
+
+    /// Whether [Self::new] takes a buffer of `length` bytes.
+    pub(crate) fn fits(
+        kind: BufferKind,
+        [width, height]: [u32; 2],
+        length: usize,
+        time_stamp: f32,
+        meta: &FrameMeta,
+    ) -> Option<()> {
+        let lidar = matches!(kind, BufferKind::Di | BufferKind::Xyzi);
+        let radar = matches!(kind, BufferKind::Radar | BufferKind::RadarXyz);
+        let echoes = if meta.dual { 2 } else { 1 };
+        let count = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(echoes)?;
+        let valid = count > 0
+            && length == count.checked_mul(kind.element_size()?)?
+            && meta.returns as usize <= count
+            && (lidar || !meta.dual)
+            && (lidar || radar || meta.returns == 0)
+            && (radar || (meta.invalid == 0 && meta.clusters.is_empty()))
+            && time_stamp.is_finite();
+        valid.then_some(())
     }
 
     pub fn kind(&self) -> BufferKind {
@@ -195,6 +209,7 @@ impl SensorFrame {
             self.bytes.truncate(copied);
             self.meta = FrameMeta::default();
         }
+        self.bytes.shrink_to_fit();
         self
     }
 }

@@ -456,6 +456,9 @@ impl fmt::Display for AddError {
 
 impl std::error::Error for AddError {}
 
+/// The most bodies in the list of [SensorManager::sprites].
+pub const MAX_SPRITE_BODIES: usize = 4096;
+
 /// ChSensorManager.
 #[derive(Debug)]
 pub struct SensorManager {
@@ -470,6 +473,7 @@ pub struct SensorManager {
     engines: Vec<Engine>,
     scene: Option<Scene>,
     materials: Vec<Material>,
+    sprites: Vec<usize>,
     fsi: Vec<FsiSphRenderSource>,
     next_fsi: i32,
     reconstructions: u32,
@@ -502,6 +506,7 @@ impl SensorManager {
             engines: Vec::new(),
             scene: None,
             materials: Vec::new(),
+            sprites: Vec::new(),
             fsi: Vec::new(),
             next_fsi: 0,
             reconstructions: 0,
@@ -820,6 +825,38 @@ impl SensorManager {
     /// The scene of the last reconstruction.
     pub fn scene(&self) -> Option<&Scene> {
         self.scene.as_ref()
+    }
+
+    /// `ChOptixScene::AddSprite`: keep the index of a body that is only for
+    /// visualization, once more if it is in the list. As in C++, no engine
+    /// draws the list. Returns false at [MAX_SPRITE_BODIES].
+    pub fn add_sprite(&mut self, body: usize) -> bool {
+        let room = self.sprites.len() < MAX_SPRITE_BODIES;
+        if room {
+            self.sprites.push(body);
+        }
+        room
+    }
+
+    /// `ChOptixScene::SetSprites`: replace the list. Returns false with the
+    /// old list kept above [MAX_SPRITE_BODIES].
+    pub fn set_sprites(&mut self, bodies: &[usize]) -> bool {
+        let fits = bodies.len() <= MAX_SPRITE_BODIES;
+        if fits {
+            self.sprites = bodies.to_vec();
+        }
+        fits
+    }
+
+    /// `ChOptixScene::GetSprite`: None past the end, where C++ reads outside
+    /// its list.
+    pub fn sprite(&self, index: usize) -> Option<usize> {
+        self.sprites.get(index).copied()
+    }
+
+    /// `ChOptixScene::GetSprites`.
+    pub fn sprites(&self) -> &[usize] {
+        &self.sprites
     }
 
     /// `AttachFsiSphSystem`: render the fluid markers of an SPH system as

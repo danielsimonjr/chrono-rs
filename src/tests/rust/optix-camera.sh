@@ -2,6 +2,9 @@
 # Images of the colour camera shaders of chrono_sensor (camera_raygen.cu, phys_cam_raygen.cu and the programs that they
 # call), compiled for the host with optix-host. The buffers keep the full float precision instead of half floats.
 # OUT/optix-integrators.csv holds two scenes rendered with VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT.
+# OUT/optix-epsilon.csv holds the last scene with SetSceneEpsilon(2.5), in an additional row e,epsilon.
+# OUT/optix-volume.csv holds two scenes with materials of BSDFType::VDBVOL, whose shader is empty without USE_SENSOR_NVDB.
+# OUT/optix-phase.csv holds SchlickPhase: cosine,k,value.
 # Rows after the scene rows of optix-host/scene.h (m has other columns here):
 #   m,Kd (3),Ks (3),Ke (3),power,opacity,roughness,metallic,specular workflow,BSDF,scale (2),Hapke w b c Bs0 hs phi theta,
 #     textures Kd Kn Ks metallic roughness opacity weight (index or -1)
@@ -28,6 +31,8 @@ sed -n '/^static ChOptixLight Make/,/^}/p' "$root/src/chrono_sensor/optix/ChOpti
 # The body of ComputeEnvironmentCDF, from the sizes of the image to the last loop.
 sed -n '/^    const int img_w = img.w;/,/^    CUDA_ERROR_CHECK/p' "$root/src/chrono_sensor/optix/ChOptixScene.cpp" | sed '$d; /printf/d' > "$tmp/cdf.inc"
 grep -q host_cdf_lat "$tmp/cdf.inc"
+sed -n '/ float SchlickPhase(/,/^}/p' "$root/src/chrono_sensor/optix/shaders/camera_volumetric_shader.cuh" > "$tmp/phase.inc"
+test -s "$tmp/phase.inc"
 cat > "$tmp/main.cpp" <<'CPP'
 #include <array>
 #include <functional>
@@ -36,6 +41,8 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono/assets/ChVisualMaterial.h"
 using namespace host;
 #include "lights.inc"
+#include "math_constants.h"
+#include "phase.inc"
 extern "C" {
 void __raygen__camera();
 void __raygen__phys_camera();
@@ -226,6 +233,62 @@ int main(int, char** argv) {
         populate(s.world, motion, faces, materials, false);
         s.world.finish(0, motion ? .125f : 0);
     };
+    // Boxes and spheres only: every light with a shape or a cone, both integrators, fog.
+    auto volume = [&](Studio& s, int i) {
+        s.world.materials[i].bsdf_type = BSDFType::VDBVOL;
+        row("h", {double(i), double(int(BSDFType::VDBVOL))});
+    };
+    auto simple = [&](float epsilon, bool empty = false) {
+        row("w", {double(scene++)});
+        Studio s;
+        opaque(s, false);
+        if (empty) volume(s, 2);
+        five_lights(s);
+        s.rectangle({1.5f, .5f, 4}, {1.2f, 1, .8f}, 12, {1.5f, 0, 0}, {0, -1, .2f}, false);
+        s.disk({4, 1, 2.6f}, {.8f, 1.1f, .9f}, 15, {-1, 0, -.6f}, 1.1f, false);
+        populate(s.world, false, 1, 4, false, -1, false);
+        s.world.finish(0, 0);
+        if (epsilon != params.scene_epsilon) row("e", {params.scene_epsilon = epsilon});
+        s.background(BackgroundMode::GRADIENT, {.2f, .3f, .8f}, {.8f, .7f, .6f}, 0, {.1f, .15f, .2f}, {.7f, .7f, .8f}, .06f);
+        render(6, still, View(), legacy, true, true, 50);
+        render(6, still, View(), path, true, true, 51);
+    };
+    if (argv[2] && std::string(argv[2]) == "epsilon") {
+        simple(2.5f);
+        fclose(out);
+        return 0;
+    }
+    if (argv[2] && std::string(argv[2]) == "phase") {
+        for (float k : {-.9f, -.35f, 0.f, .6f, .99f}) for (float cosine : {-1.f, -.4f, .3f, .95f, 1.f})
+            fprintf(out, "%.9g,%.9g,%.9g\n", cosine, k, SchlickPhase(cosine, k));
+        fclose(out);
+        return 0;
+    }
+    if (argv[2] && std::string(argv[2]) == "volume") {
+        simple(1e-3f, true);
+        // Transparent, below another material, and with an integrator that no surface has.
+        row("w", {double(scene++)});
+        Studio s;
+        for (int i = 0; i < 5; i++) {
+            MaterialParameters m = s.material();
+            m.Kd = {.9f - .1f * i, .3f + .1f * i, .6f};
+            m.Ke = {.2f, .1f, .3f}; m.emissive_power = .5f;
+            m.roughness = .3f + .1f * i;
+            if (i == 1) m.transparency = .35f;
+            s.add(m);
+        }
+        volume(s, 1);
+        volume(s, 3);
+        five_lights(s);
+        populate(s.world, false, 1, 4, false, 3);
+        s.world.finish(0, 0);
+        s.background(BackgroundMode::GRADIENT, {.1f, .2f, .5f}, {.9f, .8f, .7f}, 0, {.1f, .1f, .1f}, {.5f, .5f, .5f}, .05f);
+        render(6, still, View(), legacy, false, true, 52);
+        render(7, still, View(), legacy, true, false, 53);
+        render(6, still, View(), Integrator::VOLUMETRIC, false, true, 54);
+        fclose(out);
+        return 0;
+    }
     if (argv[2]) {  // OUT/optix-integrators.csv: the integrators that camera_shader.cuh does not dispatch.
         const Integrator others[] = {Integrator::VOLUMETRIC, Integrator::TRANSIENT, Integrator::TIMEGATED, Integrator::MITRANSIENT};
         {
@@ -344,22 +407,13 @@ int main(int, char** argv) {
         render(6, still, View(), legacy, false, false, 40);
         render(6, still, View(), path, true, false, 41);
     }
-    {   // Boxes and spheres only: every light with a shape or a cone, both integrators, fog.
-        row("w", {double(scene++)});
-        Studio s;
-        opaque(s, false);
-        five_lights(s);
-        s.rectangle({1.5f, .5f, 4}, {1.2f, 1, .8f}, 12, {1.5f, 0, 0}, {0, -1, .2f}, false);
-        s.disk({4, 1, 2.6f}, {.8f, 1.1f, .9f}, 15, {-1, 0, -.6f}, 1.1f, false);
-        populate(s.world, false, 1, 4, false, -1, false);
-        s.world.finish(0, 0);
-        s.background(BackgroundMode::GRADIENT, {.2f, .3f, .8f}, {.8f, .7f, .6f}, 0, {.1f, .15f, .2f}, {.7f, .7f, .8f}, .06f);
-        render(6, still, View(), legacy, true, true, 50);
-        render(6, still, View(), path, true, true, 51);
-    }
+    simple(1e-3f);
     fclose(out);
 }
 CPP
 optix_build "$tmp/main.cpp" "$tmp/main" box.cu sphere.cu cylinder.cu material_shaders.cu miss.cu camera_raygen.cu phys_cam_raygen.cu
 "$tmp/main" "$out/optix-camera.csv"
 "$tmp/main" "$out/optix-integrators.csv" integrators
+"$tmp/main" "$out/optix-epsilon.csv" epsilon
+"$tmp/main" "$out/optix-volume.csv" volume
+"$tmp/main" "$out/optix-phase.csv" phase

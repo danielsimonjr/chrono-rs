@@ -476,12 +476,7 @@ impl PhysCamera {
         let mut image = if f.defocus {
             self.defocus().apply(rgbd, w, h)?
         } else {
-            let mut copy = rgbd.to_vec();
-            copy.as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .for_each(|p| p[3] = 1.);
-            copy
+            crate::sensor::convert::rgbd_image(rgbd)?
         };
         let c = self.control;
         if f.vignetting {

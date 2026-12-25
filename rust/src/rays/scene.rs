@@ -511,6 +511,35 @@ impl Scene {
         Some(())
     }
 
+    /// Move the vertices of the mesh of an object, and of all objects that
+    /// share it: `UpdateDeformableMeshes` of ChOptixPipeline and
+    /// ChOptixGeometry, see [Mesh::deformed]. Returns the number of changed
+    /// objects, or `None` with the scene kept for another geometry or invalid
+    /// values. A [super::device::Setup] of the scene must be made again.
+    pub fn deform(
+        &mut self,
+        object: usize,
+        vertices: Vec<Vec3>,
+        normals: Vec<Vec3>,
+    ) -> Option<usize> {
+        let Geometry::Mesh { mesh: old, .. } = &self.objects.get(object)?.geometry else {
+            return None;
+        };
+        let (old, new) = (Arc::clone(old), Arc::new(old.deformed(vertices, normals)?));
+        let mut next = self.objects.clone();
+        let mut count = 0;
+        for o in &mut next {
+            if let Geometry::Mesh { mesh, .. } = &mut o.geometry {
+                if Arc::ptr_eq(mesh, &old) {
+                    *mesh = Arc::clone(&new);
+                    count += 1;
+                }
+            }
+        }
+        self.set_objects(next, self.keys)?;
+        Some(count)
+    }
+
     // Update the inverse rotations and the hierarchy.
     fn place(&mut self, rebuild: bool) -> Option<()> {
         let mut boxes = Vec::new();

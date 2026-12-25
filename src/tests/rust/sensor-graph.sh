@@ -11,7 +11,7 @@
 #     input   0-17 in the order of BufferKind::ALL (R8 ... Tachometer), 18 none
 #     result  the output buffer kind, -1 null buffer, -2 incompatible buffer type, -3 incompatible sensor type,
 #             -4 another exception followed by its text (; for a comma, \n for a line break), -5 crash, -6 no buffer
-# and OUT/names.csv, OUT/settings.csv and OUT/access.csv (see the end).
+# and OUT/defaults.csv, OUT/names.csv, OUT/settings.csv, OUT/access.csv and OUT/window.csv (see the end).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -350,6 +350,12 @@ int main(int argc, char** argv) {
     for (int k = 100; k <= 117; k++)
         if (k != 104 && k != 107)
             filters.push_back(k);
+    if (argc == 2) {
+        std::FILE* file = std::fopen(argv[1], "w");
+        for (int k : filters)
+            std::fprintf(file, "%d,%s\n", k, make_filter(k)->Name().c_str());
+        return std::fclose(file);
+    }
     for (int c = 0; c < 12; c++)
         for (int k : filters)
             for (int in = 0; in <= 18; in++)
@@ -372,6 +378,8 @@ wait
 "$compiler" "${flags[@]}" "$out/graph.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
     -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/graph"
 "$out/graph" > "$out/cpp.csv"
+# The names that the constructors give without a name argument. Rows of OUT/defaults.csv: filter,name.
+"$out/graph" "$out/defaults.csv"
 # The enum names of ChSensorUtils for every ordinal and two beyond. Rows of OUT/names.csv: kind,ordinal,name with
 # kind 0 CameraLensModelType, 1 CameraNoiseModelType, 2 LightType, 3 LidarReturnMode, 4 LidarNoiseModelType.
 cat > "$out/names.cpp" <<'CPP'
@@ -721,3 +729,189 @@ CPP
 "$compiler" "${flags[@]}" "$out/access.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
     -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/access"
 "$out/access" > "$out/access.csv"
+# The point cloud windows: ChFilterVisualizePointCloud, ChFilterRadarXYZVisualize and ChFilterRadarVisualizeCluster with
+# USE_SENSOR_GLFW on a stand-in of OpenGL that keeps the matrices of the fixed-function calls in f64, as the OpenGL 2.1
+# specification defines them, and the vertices of glBegin. Rows of OUT/window.csv:
+#   0,case,kind,clusters,points,a,b,c,d         kind 0 lidar (a is the zoom), 1 radar, 2 radar clusters (field of view,
+#                                               vertical field of view, near and far plane)
+#   1,case,width,height,m00,m01,...,m33         the size of the window and projection times model view, by rows
+#   2,case,input...,x,y,z,r,g,b                 the element of the buffer (4 values of a lidar, 8 of a radar), its vertex
+#                                               and color
+#   3,case,vertices                             the vertices that Apply draws
+gl=$out/gl
+mkdir -p "$gl/GL" "$gl/GLFW" "$gl/obj"
+cat > "$gl/GL/glew.h" <<'H'
+#pragma once
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+typedef int GLsizei;
+typedef std::array<double, 16> HostMatrix;  // by rows
+struct HostGl {
+    std::vector<HostMatrix> stack[2] = {{HostMatrix{}}, {HostMatrix{}}};
+    int mode = 0;
+    float color[3] = {1, 1, 1};
+    std::vector<std::array<float, 6>> vertices;
+    HostMatrix drawn[2];
+};
+inline HostGl host_gl;
+inline HostMatrix host_product(const HostMatrix& a, const HostMatrix& b) {
+    HostMatrix c{};
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            for (int k = 0; k < 4; k++)
+                c[4 * i + j] += a[4 * i + k] * b[4 * k + j];
+    return c;
+}
+inline void host_multiply(const HostMatrix& m) {
+    auto& top = host_gl.stack[host_gl.mode].back();
+    top = host_product(top, m);
+}
+enum { GL_MODELVIEW = 0, GL_PROJECTION = 1, GL_COLOR_BUFFER_BIT = 0x4000, GL_POINTS = 0 };
+inline void glMatrixMode(int mode) { host_gl.mode = mode; }
+inline void glLoadIdentity() { host_gl.stack[host_gl.mode].back() = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; }
+inline void glPushMatrix() { auto& s = host_gl.stack[host_gl.mode]; s.push_back(HostMatrix(s.back())); }
+inline void glPopMatrix() { host_gl.stack[host_gl.mode].pop_back(); }
+inline void glOrtho(double l, double r, double b, double t, double n, double f) {
+    host_multiply({2 / (r - l), 0, 0, -(r + l) / (r - l), 0, 2 / (t - b), 0, -(t + b) / (t - b), 0, 0, -2 / (f - n),
+                   -(f + n) / (f - n), 0, 0, 0, 1});
+}
+inline void glFrustum(double l, double r, double b, double t, double n, double f) {
+    host_multiply({2 * n / (r - l), 0, (r + l) / (r - l), 0, 0, 2 * n / (t - b), (t + b) / (t - b), 0, 0, 0,
+                   -(f + n) / (f - n), -2 * f * n / (f - n), 0, 0, -1, 0});
+}
+inline void glRotatef(float angle, float x, float y, float z) {
+    double a = angle * std::acos(-1.) / 180, n = std::sqrt(double(x) * x + double(y) * y + double(z) * z);
+    double c = std::cos(a), s = std::sin(a), X = x / n, Y = y / n, Z = z / n;
+    host_multiply({X * X * (1 - c) + c, X * Y * (1 - c) - Z * s, X * Z * (1 - c) + Y * s, 0,
+                   Y * X * (1 - c) + Z * s, Y * Y * (1 - c) + c, Y * Z * (1 - c) - X * s, 0,
+                   X * Z * (1 - c) - Y * s, Y * Z * (1 - c) + X * s, Z * Z * (1 - c) + c, 0, 0, 0, 0, 1});
+}
+inline void glViewport(int, int, int, int) {}
+inline void glClear(int) {}
+inline void glPointSize(float) {}
+inline void glBegin(int) { host_gl.vertices.clear(); }
+inline void glEnd() { host_gl.drawn[0] = host_gl.stack[0].back(); host_gl.drawn[1] = host_gl.stack[1].back(); }
+inline void glFlush() {}
+inline void glColor3f(float r, float g, float b) { host_gl.color[0] = r; host_gl.color[1] = g; host_gl.color[2] = b; }
+inline void glVertex3f(float x, float y, float z) {
+    host_gl.vertices.push_back({x, y, z, host_gl.color[0], host_gl.color[1], host_gl.color[2]});
+}
+H
+cat > "$gl/GLFW/glfw3.h" <<'H'
+#pragma once
+struct GLFWwindow { int width, height; };
+inline void glfwDestroyWindow(GLFWwindow* w) { delete w; }
+inline void glfwMakeContextCurrent(GLFWwindow*) {}
+inline void glfwSwapBuffers(GLFWwindow*) {}
+inline void glfwPollEvents() {}
+inline void glfwSetWindowSize(GLFWwindow* w, int width, int height) { *w = {width, height}; }
+inline void glfwGetFramebufferSize(GLFWwindow* w, int* width, int* height) { *width = w->width; *height = w->height; }
+H
+cat > "$gl/window.cpp" <<'CPP'
+#include <cstdio>
+#include <functional>
+#include <sstream>
+// The members of the filters are private: the standard headers come first.
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChSystemNSC.h"
+#define private public
+#define protected public
+#include "chrono_sensor/filters/ChFilterRadarVisualizeCluster.h"
+#include "chrono_sensor/filters/ChFilterRadarXYZVisualize.h"
+#include "chrono_sensor/filters/ChFilterVisualizePointCloud.h"
+#undef private
+#undef protected
+#include "chrono_sensor/sensors/ChLidarSensor.h"
+#include "chrono_sensor/sensors/ChRadarSensor.h"
+using namespace chrono;
+using namespace chrono::sensor;
+// The base class without its image window: ChFilterVisualize.cpp needs a real OpenGL.
+ChFilterVisualize::ChFilterVisualize(int w, int h, std::string name, bool fullscreen)
+    : ChFilter(name), m_w(w), m_h(h), m_fullscreen(fullscreen) {}
+ChFilterVisualize::~ChFilterVisualize() {}
+void ChFilterVisualize::Apply() {}
+void ChFilterVisualize::Initialize(std::shared_ptr<ChSensor>, std::shared_ptr<SensorBuffer>&) {}
+void ChFilterVisualize::CreateGlfwWindow(std::string) { m_window.reset(new GLFWwindow{m_w, m_h}); }
+std::mutex ChFilterVisualize::s_glfwMutex;
+int ChFilterVisualize::s_windowCount = 0;
+static int number = 0;
+template <class Filter, class Buffer, class Pixel>
+void show(int kind, std::shared_ptr<ChSensor> sensor, Filter& filter, std::vector<Pixel> points, int clusters,
+          std::vector<float> view) {
+    auto buffer = std::make_shared<Buffer>();
+    buffer->Width = static_cast<unsigned>(points.size() + 1);
+    buffer->Height = 1;
+    // One element beyond the returns stays out of the window.
+    buffer->Buffer = std::shared_ptr<Pixel[]>(new Pixel[points.size() + 1]());
+    std::copy(points.begin(), points.end(), buffer->Buffer.get());
+    buffer->Beam_return_count = static_cast<unsigned>(points.size());
+    if constexpr (std::is_same_v<Pixel, RadarXYZReturn>)
+        buffer->Num_clusters = clusters;
+    std::shared_ptr<SensorBuffer> in = buffer;
+    filter.Initialize(sensor, in);
+    filter.Apply();
+    view.resize(4);
+    std::printf("0,%d,%d,%d,%zu", number, kind, clusters, points.size());
+    for (float v : view)
+        std::printf(",%.17g", v);
+    std::printf("\n1,%d,%d,%d", number, filter.m_window->width, filter.m_window->height);
+    for (double v : host_product(host_gl.drawn[1], host_gl.drawn[0]))
+        std::printf(",%.17g", v);
+    std::printf("\n");
+    for (size_t i = 0; i < host_gl.vertices.size(); i++) {
+        std::printf("2,%d", number);
+        for (size_t k = 0; k < sizeof(Pixel) / 4; k++)
+            std::printf(",%.9g", reinterpret_cast<float*>(&points[i])[k]);
+        for (float v : host_gl.vertices[i])
+            std::printf(",%.9g", v);
+        std::printf("\n");
+    }
+    std::printf("3,%d,%zu\n", number++, host_gl.vertices.size());
+}
+int main() {
+    ChSystemNSC sys;
+    auto body = chrono_types::make_shared<ChBody>();
+    sys.AddBody(body);
+    ChFrame<double> pose;
+    auto lidar = chrono_types::make_shared<ChLidarSensor>(body, 10.f, pose, 4, 2, 1.f, 0.2f, -0.2f, 100.f);
+    unsigned state = 7;
+    auto next = [&state](float low, float high) {
+        state = state * 1664525u + 1013904223u;
+        return low + (high - low) * ((state >> 8) / 16777216.f);
+    };
+    for (float zoom : {1.f, 0.37f, 12.5f}) {
+        ChFilterVisualizePointCloud filter(640, 480, zoom);
+        std::vector<PixelXYZI> points;
+        for (int i = 0; i < 12; i++)
+            points.push_back({next(-30, 30), next(-30, 30), next(-5, 5), next(0, 1.2f)});
+        show<ChFilterVisualizePointCloud, SensorDeviceXYZIBuffer>(0, lidar, filter, points, 0, {zoom});
+    }
+    struct Lens { float h, v, far, near; };
+    for (Lens l : {Lens{1.f, 0.4f, 100.f, 0.2f}, Lens{2.7f, 0.1f, 350.f, 1.f}, Lens{0.3f, 1.9f, 20.f, 0.013f}}) {
+        auto radar = chrono_types::make_shared<ChRadarSensor>(body, 10.f, pose, 4, 2, l.h, l.v, l.far, l.near);
+        for (int clusters : {0, 1, 3}) {
+            std::vector<RadarXYZReturn> points;
+            for (int i = 0; i < 8; i++)
+                points.push_back({next(0, 50), next(-20, 20), next(-5, 5), next(-3, 3), next(-3, 3), next(-3, 3),
+                                  next(0, 1.5f), static_cast<float>(clusters ? i % clusters : 0)});
+            ChFilterRadarXYZVisualize all(640, 480, 1.f);
+            show<ChFilterRadarXYZVisualize, SensorDeviceRadarXYZBuffer>(1, radar, all, points, clusters, {l.h, l.v, l.near, l.far});
+            ChFilterRadarVisualizeCluster grouped(640, 480, 1.f);
+            show<ChFilterRadarVisualizeCluster, SensorDeviceRadarXYZBuffer>(2, radar, grouped, points, clusters, {l.h, l.v, l.near, l.far});
+        }
+    }
+}
+CPP
+for f in "$sensor"/filters/{ChFilterVisualizePointCloud,ChFilterRadarXYZVisualize,ChFilterRadarVisualizeCluster}.cpp "$gl/window.cpp"; do
+    "$compiler" "${flags[@]}" -I"$gl" -DUSE_SENSOR_GLFW -DCH_API_COMPILE_SENSOR -c "$f" -o "$gl/obj/$(basename "$f" .cpp).o" &
+done
+wait
+others=()
+for f in "$out"/obj/*.o; do
+    case $f in *Visualize*) ;; *) others+=("$f") ;; esac
+done
+"$compiler" "$gl"/obj/*.o "${others[@]}" -L"$build/lib" -lChrono_core -Wl,--unresolved-symbols=ignore-all \
+    -Wl,-rpath,"$build/lib" -o "$gl/window"
+"$gl/window" > "$out/window.csv"
