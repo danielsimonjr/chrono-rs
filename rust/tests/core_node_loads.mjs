@@ -169,6 +169,22 @@ for (const bad of [{ node: { position: [0, 0, 0] }, law: { type: "spring", stiff
     { node: { position: [0, 0, 0], slopeVelocity: [1, 0, 0] }, law: { type: "absolute", force: [1, 0, 0] } }])
     await assert.rejects(createNodeLoad(module, bad));
 
+// A function law gives a bushing each ChFunction of the displacement (SetFunctionForceX, Y and Z).
+{
+    const laws = (await createSystem(module)).functionLaws();
+    const force = [[[0, 0], [0.1, 30], [0.3, 40]], [[-1, 5], [1, 5]], [[-0.2, -8], [0, 0], [0.2, 2]]].map(points => {
+        const law = laws.create("INTERP");
+        for (const [x, y] of points) law.addPoint(x, y);
+        return law;
+    });
+    const damping = [1, 2, 3];
+    const load = await createNodeLoad(module, {
+        node: { position: [1.2, 0.5, -0.1], velocity: [0.5, 0, 1] }, nodeB: { position: [1, 0.5, 0], velocity: [0, -1, 0] },
+        law: (x, v) => x.map((x, i) => force[i].sample(x)[0] - damping[i] * v[i]),
+    });
+    [35 - 0.5, 5 - 2, -4 - 3].forEach((f, i) => assert.ok(Math.abs(load.force()[i] - f) < 1e-13));
+}
+
 // The raw export: another kind, a cut record and a wrong number of answers are refused; the largest residual fits.
 {
     const { exports: wasm } = await WebAssembly.instantiate(module, {});

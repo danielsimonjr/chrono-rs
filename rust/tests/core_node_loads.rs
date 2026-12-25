@@ -2,9 +2,10 @@
 //! of core-node-loads.csv).
 use chrono_rs::{
     fea::elements::FeaNode,
+    functions::Interpolator,
     loads::{
-        BodyLoadable, ElementLoadable, ForceOnSurface, Load, Loadable, Loader, LoaderRule,
-        Modulation, NodeBushing, NodeLaw, NodeLoad, NodeLoadable, NodeSpring,
+        BodyLoadable, ElementLoadable, ForceOnSurface, Load, LoadFunction, Loadable, Loader,
+        LoaderRule, Modulation, NodeBushing, NodeLaw, NodeLoad, NodeLoadable, NodeSpring,
     },
     math::{Frame, Quat, Vec3},
 };
@@ -443,4 +444,36 @@ fn refused_node_loads() {
         assert!(load.set_application_frame_b(bad).is_none());
         assert_eq!(load.application_frame_b(), frame);
     }
+}
+
+/// `SetFunctionForceX`, `Y` and `Z` take each ChFunction. [NodeBushing] has the laws of [Modulation]; a law of another
+/// type goes in [NodeLaw::Custom] with the sum of ChLoadsNodeXYZ.cpp:169-171 and :269-271.
+#[test]
+fn a_bushing_takes_any_function_of_the_displacement() {
+    let table = |points: &[(f64, f64)]| {
+        let table = Interpolator::new(points.to_vec(), false).unwrap();
+        LoadFunction::new(move |x: f64| table.sample(x)[0])
+    };
+    let force = [
+        table(&[(0., 0.), (0.1, 30.), (0.3, 40.)]),
+        table(&[(-1., 5.), (1., 5.)]),
+        table(&[(-0.2, -8.), (0., 0.), (0.2, 2.)]),
+    ];
+    let damping = Vec3::new(1., 2., 3.);
+    let bushing = NodeLaw::Custom(Arc::new(move |x: Vec3, v: Vec3| {
+        let at = |i: usize, x: f64| force[i].value(x).unwrap_or(f64::NAN);
+        Vec3::new(at(0, x.x), at(1, x.y), at(2, x.z))
+            - Vec3::new(damping.x * v.x, damping.y * v.y, damping.z * v.z)
+    }));
+    let node = |x: Vec3, v: Vec3| {
+        let mut node = FeaNode::xyz(x).unwrap();
+        node.set_rate(0, v).unwrap();
+        node
+    };
+    let a = node(Vec3::new(1.2, 0.5, -0.1), Vec3::new(0.5, 0., 1.));
+    let b = node(Vec3::new(1., 0.5, 0.), Vec3::new(0., -1., 0.));
+    let mut load = NodeLoad::between_nodes(a, b, bushing).unwrap();
+    load.update(0.).unwrap();
+    // Halfway in the second interval of X, a constant in Y, halfway in the first interval of Z.
+    assert!((load.force() - Vec3::new(35. - 0.5, 5. - 2., -4. - 3.)).norm() < 1e-13);
 }
