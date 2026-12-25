@@ -68,3 +68,21 @@ pub extern "C" fn spring_evaluate(kfactor: f64, rfactor: f64, mfactor: f64) -> u
         None => 0,
     }
 }
+
+/// `GetSpringCoefficient`, `GetDampingCoefficient` and `GetNode(0..1)` (the
+/// reference positions): 8 values. Zero before a spring exists.
+#[no_mangle]
+pub extern "C" fn spring_properties() -> usize {
+    let Some(out) = SPRING.with_borrow(|slot| {
+        let s = slot.as_ref()?;
+        let (a, b) = (s.node(0)?, s.node(1)?);
+        Some([s.stiffness(), s.damping(), a.x, a.y, a.z, b.x, b.y, b.z])
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
